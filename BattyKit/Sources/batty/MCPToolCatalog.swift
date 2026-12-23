@@ -41,6 +41,7 @@ nonisolated enum MCPArgumentError: Error, Equatable, CustomStringConvertible {
     case notInEnum(String, allowed: [String])
     case belowMinimum(String, minimum: Int)
     case aboveMaximum(String, maximum: Int)
+    case containsNUL(String)
     case missingRequired(String)
     case missingOneOf([String])
 
@@ -51,6 +52,7 @@ nonisolated enum MCPArgumentError: Error, Equatable, CustomStringConvertible {
         case let .notInEnum(name, allowed): "argument \"\(name)\" must be one of: \(allowed.joined(separator: ", "))"
         case let .belowMinimum(name, minimum): "argument \"\(name)\" must be at least \(minimum)"
         case let .aboveMaximum(name, maximum): "argument \"\(name)\" must be at most \(maximum)"
+        case let .containsNUL(name): "argument \"\(name)\" must not contain a NUL character (U+0000)"
         case let .missingRequired(name): "missing required argument \"\(name)\""
         case let .missingOneOf(names): "pass exactly one of \(names.map { "\"\($0)\"" }.joined(separator: " or "))"
         }
@@ -251,11 +253,13 @@ nonisolated struct MCPToolCatalog: Sendable {
         case let ("number", .double(number)):
             if let maximum = property.maximum, !(number <= Double(maximum)) { throw .aboveMaximum(key, maximum: maximum) }
         case let ("string", .string(text)):
+            if text.contains("\0") { throw .containsNUL(key) }
             if let allowed = property.enumValues, !allowed.contains(text) { throw .notInEnum(key, allowed: allowed) }
         case let ("array", .array(elements)):
             // Array properties are string lists (a trailing `-- <command…>`).
             for element in elements {
-                guard case .string = element else { throw .wrongType(key, expected: "array of strings") }
+                guard case let .string(text) = element else { throw .wrongType(key, expected: "array of strings") }
+                if text.contains("\0") { throw .containsNUL(key) }
             }
         default:
             throw .wrongType(key, expected: property.type)

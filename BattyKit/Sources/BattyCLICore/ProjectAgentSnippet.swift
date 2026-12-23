@@ -21,10 +21,35 @@ public nonisolated enum ProjectAgentSnippet {
         """
 
     public enum SnippetError: Error, Equatable, CustomStringConvertible {
-        case unmatchedMarker
+        case unmatchedMarker(file: String)
+        case notUTF8(file: String)
+        case unreadable(file: String, reason: String)
 
         public var description: String {
-            "the file has an unmatched \(beginMarker) / \(endMarker) marker; fix it by hand first"
+            switch self {
+            case let .unmatchedMarker(file):
+                "\(file) has an unmatched \(beginMarker) / \(endMarker) marker; fix it by hand first"
+            case let .notUTF8(file):
+                "\(file) isn't UTF-8 text, so it was left untouched; convert it to UTF-8, or add the section by hand"
+            case let .unreadable(file, reason):
+                "\(file) can't be read, so it was left untouched: \(reason)"
+            }
+        }
+    }
+
+    /// The section for one project file, worked out but not written.
+    public struct Change: Sendable {
+        /// The file as the project names it, which may be a link.
+        public let file: URL
+        /// Nil when the file doesn't exist yet.
+        public let existing: String?
+        public let newText: String
+        fileprivate let hasBOM: Bool
+        fileprivate let config: AgentConfigFile
+
+        /// Keeps a link, the file's access rights and a UTF-8 BOM.
+        public func write() throws {
+            try config.write((hasBOM ? AgentConfigFile.utf8BOM : Data()) + Data(newText.utf8))
         }
     }
 
@@ -37,22 +62,47 @@ public nonisolated enum ProjectAgentSnippet {
 
     /// `AGENTS.md` when Claude Code will see it (no `CLAUDE.md`, or one that
     /// imports `@AGENTS.md`); else an existing `CLAUDE.md`; else a new `AGENTS.md`.
-    public static func targetFile(in directory: URL, fileManager: FileManager = .default) -> URL {
+    /// Throws for a `CLAUDE.md` that can't be used: which file Claude Code loads is then unknown.
+    public static func targetFile(in directory: URL, fileManager: FileManager = .default) throws(SnippetError) -> URL {
         let agents = directory.appending(path: "AGENTS.md", directoryHint: .notDirectory)
         let claude = directory.appending(path: "CLAUDE.md", directoryHint: .notDirectory)
+        guard let claudeText = try read(claude).content?.text else { return agents }
         let hasAgents = fileManager.fileExists(atPath: agents.path(percentEncoded: false))
-        let claudeText = try? String(contentsOf: claude, encoding: .utf8)
-        if hasAgents && (claudeText == nil || claudeText!.contains("@AGENTS.md")) {
-            return agents
+        return hasAgents && claudeText.contains("@AGENTS.md") ? agents : claude
+    }
+
+    /// The change for the file `targetFile(in:)` picks in `directory`.
+    public static func change(in directory: URL) throws(SnippetError) -> Change {
+        let file = try targetFile(in: directory)
+        let (config, content) = try read(file)
+        let newText = try apply(to: content?.text, file: file.path(percentEncoded: false))
+        return Change(file: file, existing: content?.text, newText: newText, hasBOM: content?.hasBOM ?? false, config: config)
+    }
+
+    /// The text without its BOM. A NUL means another encoding, such as UTF-16 without a BOM.
+    public static func text(from data: Data, file: String) throws(SnippetError) -> (text: String, hasBOM: Bool) {
+        let bom = AgentConfigFile.utf8BOM
+        let hasBOM = data.starts(with: bom)
+        guard !data.contains(0), let text = String(data: hasBOM ? data.dropFirst(bom.count) : data, encoding: .utf8) else {
+            throw .notUTF8(file: file)
         }
-        if claudeText != nil {
-            return claude
+        return (text, hasBOM)
+    }
+
+    private static func read(_ file: URL) throws(SnippetError) -> (config: AgentConfigFile, content: (text: String, hasBOM: Bool)?) {
+        let path = file.path(percentEncoded: false)
+        let config: AgentConfigFile
+        do {
+            config = try AgentConfigFile.open(file)
+        } catch {
+            throw .unreadable(file: path, reason: error.localizedDescription)
         }
-        return agents
+        guard let original = config.original else { return (config, nil) }
+        return (config, try text(from: original, file: path))
     }
 
     /// Inserts the block, or replaces the existing one; text outside the markers is kept byte for byte.
-    public static func apply(to existing: String?) throws(SnippetError) -> String {
+    public static func apply(to existing: String?, file: String = "the file") throws(SnippetError) -> String {
         guard let existing, !existing.isEmpty else { return block + "\n" }
         let begins = existing.ranges(of: beginMarker)
         let ends = existing.ranges(of: endMarker)
@@ -61,7 +111,7 @@ public nonisolated enum ProjectAgentSnippet {
             return existing + separator + block + "\n"
         }
         guard begins.count == 1, ends.count == 1, let begin = begins.first, let end = ends.first, begin.upperBound <= end.lowerBound else {
-            throw .unmatchedMarker
+            throw .unmatchedMarker(file: file)
         }
         var result = existing
         result.replaceSubrange(begin.lowerBound..<end.upperBound, with: block)

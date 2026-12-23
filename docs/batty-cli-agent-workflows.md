@@ -894,7 +894,7 @@ batty pane close --pane "$pane_id"
 | `8` | `project open` only: the Project's startup commands need the user's approval and the prompt in Batty went unanswered | Nothing was opened and the prompt was withdrawn. Ask the user to be at Batty and answer it, then run the command again; do not look for a way around the prompt. |
 | `9` | `--wait`/`pane wait` only: the command ran and exited non-zero | Read `exitCode`; the command failed, not Batty. |
 | `10` | `--wait`/`pane wait` only: the wait ended without an exit status | Read `waitResult`. After `timedOut` the command is still running: `pane wait` resumes, don't re-run it. |
-| `64` | Invalid CLI syntax | Correct the invocation; do not retry unchanged. |
+| `64` | Invalid CLI syntax, or an empty value for a path or command (`--cwd ""`), as an unset shell variable gives | Correct the invocation; do not retry unchanged. |
 
 **`batty new`'s exit `4` is an exception to the "retry a stale target" advice
 above:** it means the poll timed out waiting to see the new Session, not that

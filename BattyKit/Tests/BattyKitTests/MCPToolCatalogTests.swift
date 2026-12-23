@@ -816,4 +816,19 @@ extension MCPToolCatalogTests {
         let arguments = try catalog(flags).arguments(forToolName: "project_edit", callArguments: ["target": .string("Demo"), "no-shared": .bool(true)])
         #expect(arguments.contains("--no-shared") && !arguments.contains("--shared"))
     }
+
+    @Test func aNULInAStringIsRejected() {
+        #expect(throws: MCPArgumentError.containsNUL("title")) {
+            try catalog().arguments(forToolName: "notify", callArguments: ["title": .string("a\0b")])
+        }
+        #expect(throws: MCPArgumentError.containsNUL("view")) {
+            try catalog().arguments(forToolName: "pane_split", callArguments: ["view": .string("git-status\0")])
+        }
+    }
+
+    @Test func aNULInAListElementIsRejected() {
+        #expect(throws: MCPArgumentError.containsNUL("command")) {
+            try catalog().arguments(forToolName: "server_start", callArguments: ["port": .int(8083), "command": .array([.string("go"), .string("run\0")])])
+        }
+    }
 }

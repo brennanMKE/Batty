@@ -7,23 +7,12 @@ public struct SessionURLBuilder {
 
     /// Resolves a user-supplied path string into an absolute, standardized
     /// directory path. Returns `nil` if the path does not exist or is not a
-    /// directory. Relative paths are resolved against `currentDirectory`.
+    /// directory, or the string is blank. Relative paths are resolved against `currentDirectory`.
     public nonisolated static func resolve(
         path input: String,
         currentDirectory: String = FileManager.default.currentDirectoryPath
     ) -> String? {
-        let expanded = (input as NSString).expandingTildeInPath
-        let url: URL
-        if expanded.hasPrefix("/") {
-            url = URL(filePath: expanded)
-        } else {
-            url = URL(filePath: currentDirectory).appending(path: expanded)
-        }
-        var standardized = url.standardizedFileURL.path(percentEncoded: false)
-        // Strip trailing slash that URL(filePath:) may add for directories.
-        if standardized.hasSuffix("/"), standardized != "/" {
-            standardized = String(standardized.dropLast())
-        }
+        guard let standardized = PathArgument.absolute(input, currentDirectory: currentDirectory) else { return nil }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: standardized, isDirectory: &isDir),
               isDir.boolValue

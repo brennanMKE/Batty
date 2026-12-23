@@ -2,6 +2,7 @@
 
 import Foundation
 import Testing
+@testable import batty
 @testable import BattyKit
 
 struct SessionURLBuilderTests {
@@ -96,5 +97,12 @@ struct SessionURLBuilderTests {
         }
         let parsed = SessionURLBuilder.sessionPath(from: url)
         #expect(parsed == original)
+    }
+
+    @Test func anEmptyFolderIsNotTheCurrentFolder() {
+        #expect(SessionURLBuilder.resolve(path: "", currentDirectory: "/tmp") == nil)
+        #expect(SessionURLBuilder.resolve(path: " ", currentDirectory: "/tmp") == nil)
+        #expect(WorkingDirectoryArgument.resolve("", currentDirectory: "/tmp") == .failure(.empty))
+        #expect(throws: (any Error).self) { try ServerServeCommand.parse([""]) }
     }
 }

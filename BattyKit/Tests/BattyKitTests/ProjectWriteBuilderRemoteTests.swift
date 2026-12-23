@@ -4,6 +4,7 @@ import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import batty
 
 /// `ProjectWriteBuilder.applyRemote` (#0911): the CLI's remote fields,
 /// applied as the Project Editor applies them.
@@ -100,5 +101,20 @@ struct ProjectWriteBuilderRemoteTests {
         let stored = remote(folder: "/srv/kept", opensOn: .remote)
         let made = try apply(ProjectWriteRequest(color: "red"), to: stored)
         #expect(made == stored)
+    }
+
+    /// Neither an empty nor a blank `--path` gets as far as a request that clears or sets the folder.
+    @Test(arguments: ["", " "])
+    func anEmptyProjectPathIsNotNoPath(path: String) {
+        for arguments in [["edit", "B", "--path", path], ["create", "--name", "B", "--path", path],
+                          ["create", "--name", "B", "--path", path, "--remote", "gordon", "--remote-root", "/srv/b"]] {
+            do {
+                _ = try BattyCLI.parseAsRoot(["project"] + arguments)
+                Issue.record("accepted \(arguments)")
+            } catch {
+                #expect(BattyCLI.exitCode(for: error).rawValue == 64)
+                #expect(BattyCLI.message(for: error).contains("use --no-path") == (arguments[0] == "edit"))
+            }
+        }
     }
 }

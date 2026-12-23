@@ -68,4 +68,40 @@ struct AgentIntegrationModelTests {
         #expect(try String(contentsOf: file, encoding: .utf8) == newText)
         #expect(newText.contains(ProjectAgentSnippet.beginMarker))
     }
+
+    @Test func aSnippetForAFileThatIsNotUTF8IsRefused() async throws {
+        let fixture = try AgentInstallFixture()
+        defer { fixture.cleanUp() }
+        let file = fixture.root.appending(path: "AGENTS.md")
+        let contents = try #require("Regeln f\u{FC}r Agenten\n".data(using: .isoLatin1))
+        try contents.write(to: file)
+        let model = try model(fixture, runner: RecordingCommandRunner())
+        await model.beginSnippet(directory: fixture.root)
+        guard case let .failed(message) = model.state else {
+            Issue.record("expected a refusal, got \(model.state)")
+            return
+        }
+        #expect(message.contains("isn't UTF-8 text"))
+        await model.confirmSnippet()
+        #expect(try Data(contentsOf: file) == contents)
+    }
+
+    @Test(arguments: [true, false])
+    func aSnippetIsNotWrittenOverAFileChangedDuringThePreview(existed: Bool) async throws {
+        let fixture = try AgentInstallFixture()
+        defer { fixture.cleanUp() }
+        let file = fixture.root.appending(path: "AGENTS.md")
+        if existed { try Data("# Rules\n".utf8).write(to: file) }
+        let model = try model(fixture, runner: RecordingCommandRunner())
+        await model.beginSnippet(directory: fixture.root)
+        guard case .snippetPreview = model.state else {
+            Issue.record("expected a snippet preview, got \(model.state)")
+            return
+        }
+        let edited = Data("# Edited meanwhile\n".utf8)
+        try edited.write(to: file)
+        await model.confirmSnippet()
+        #expect(model.state == .failed("AGENTS.md changed in the meantime, so it was left untouched; try again"))
+        #expect(try Data(contentsOf: file) == edited)
+    }
 }

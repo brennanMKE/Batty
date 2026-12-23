@@ -87,6 +87,14 @@ struct ProjectLayoutDocumentTests {
         #expect(rooted.resolvingFiles(against: "/x").root == rooted.root)
     }
 
+    @Test func anEmptyFileInALayoutIsRefused() {
+        let tab = #"{"preset": "singlePane", "panes": [{"kind": "terminal", "tabs": [{"background": {"file": ""}}]}]}"#
+        #expect(throws: ProjectLayoutDocumentError.emptyValue(path: "panes[0].tabs[0].background.file")) { try parse(tab) }
+        let pane = #"{"root": {"kind": "terminal", "background": {"file": " "}}}"#
+        #expect(throws: ProjectLayoutDocumentError.emptyValue(path: "root.background.file")) { try parse(pane) }
+        #expect(ProjectLayoutDocumentError.emptyValue(path: "root.background.file").message.hasPrefix("root.background.file: is empty"))
+    }
+
     @Test func requestRoundTripsThroughJSON() throws {
         let layouts: [ProjectWriteRequest.LayoutSource] = [
             .preset("twoByTwoGrid"),

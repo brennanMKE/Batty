@@ -86,7 +86,7 @@ pane_id=$("$BATTY" pane split --horizontal --cwd ./web --command "npm run dev") 
 | `7` | Can't tell which app bundle to target. A local install problem; stop. |
 | `8` | `project open` only: the startup-command prompt went unanswered. Ask the human, then retry. |
 | `9`, `10` | `--wait`/`pane wait`, not a Batty failure: `9` the command exited non-zero (read `exitCode`); `10` no exit status (read `waitResult`; after a timeout use `pane wait`, never re-run). |
-| `64` | Invalid syntax. Fix the invocation. |
+| `64` | Invalid syntax. Fix the invocation. An empty value (`--cwd ""`) is refused; check your variables. |
 
 ## 7. Dev servers and looking at a page
 
@@ -117,7 +117,7 @@ Stop or unshare only the servers you started or shared.
 
 `batty mcp` serves the `capabilities` verbs minus `mcp`, `agent install` and `agent context`.
 A tool's name is the verb path with `_` (`pane_split`); its parameters are `inputSchema` without `json`. Start-up lists a core set (every tool in Claude Code); `batty_tools` with `enable` loads the `servers`, `projects` or `bells` group and returns their schemas (if your host loads schemas on demand, search for or select the new tools before calling them), and `batty_tools` with `call` and `arguments` runs any tool when your host doesn't refresh its tool list.
-Errors start `exit <code>:` (see §6); a waited command's failure is a normal result with `exitCode`, not an `exit <code>:` error. Omitted targets resolve through `BATTY_*`, except `pane_close`, `session_close` and `tab_close`: pass the id, or `self: true`.
+Errors start `exit <code>:` (see §6); a waited command's failure is a normal result with `exitCode`, not an `exit <code>:` error. An error that names a signal means the command didn't finish: look before trying again. Omitted targets resolve through `BATTY_*`, except `pane_close`, `session_close` and `tab_close`: pass the id, or `self: true`.
 
 ## 10. Adding Batty to your global instructions
 

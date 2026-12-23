@@ -57,6 +57,7 @@ struct NewSessionCommand: ParsableCommand {
         if json, noWait {
             throw ValidationError("--json has no effect with --no-wait, which exits before there is anything to report")
         }
+        try refuseEmpty([(path, "the folder for the new Session")])
     }
 
     /// One-time pre-dispatch check's own connection timeout — matches

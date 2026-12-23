@@ -352,6 +352,10 @@ struct RemoteOpenCommand: ParsableCommand {
         return ["name": name ?? "", "reason": reason ?? "", "agent": agent ?? "", "creatorOnly": creatorOnly ? "true" : ""]
     }
 
+    nonisolated func validate() throws {
+        try refuseEmpty([(cwd, "--cwd"), (command.isEmpty ? nil : command.joined(), "the command after --")])
+    }
+
     nonisolated func request() throws -> RemoteOpenRequest {
         RemoteOpenRequest(server: server, workingDirectory: cwd, command: command.isEmpty ? nil : ShellCommandJoiner.join(command),
                           paneID: try RemoteCLI.paneID(pane), split: split,

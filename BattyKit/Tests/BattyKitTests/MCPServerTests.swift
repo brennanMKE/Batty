@@ -497,6 +497,62 @@ nonisolated struct MCPServerTests {
         }
     }
 
+    @Test func aNULInAnArgumentIsRefusedAndTheServerGoesOn() async throws {
+        let runner = ScriptedRunner(result: Self.ok)
+        try await MCPHarness.withHarness(runner: runner) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"notify","arguments":{"title":"a\u0000b"}}}"#)
+            let refusal = try await harness.reply("notify")
+            #expect(refusal["result"]?["isError"] == .bool(true))
+            #expect(text(refusal) == #"invalid arguments: argument "title" must not contain a NUL character (U+0000)"#)
+            harness.send(#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#)
+            let pong = try await harness.reply("ping")
+            #expect(pong["id"] == .int(2))
+            #expect(pong["result"] != nil)
+        }
+        #expect(runner.calls.withLock { $0 }.isEmpty)
+    }
+
+    /// The reply to one call of `tool` whose `batty` is a script with `body`.
+    private func reply(tool: String, arguments: String = "{}", body: String) async throws -> MCPJSONValue {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "batty-1128-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let script = dir.appending(path: "batty")
+        try "#!/bin/sh\n\(body)\n".write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return try await MCPHarness.withHarness(runner: SubprocessToolRunner(executableURL: script)) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"\#(tool)","arguments":\#(arguments)}}"#)
+            return try await harness.reply(tool)
+        }
+    }
+
+    @Test(arguments: [9, 10, 11, 4, 12])
+    func aToolCallWhoseProcessWasKilledIsAnError(_ signal: Int) async throws {
+        let result = try await reply(tool: "notify", arguments: #"{"title":"hi"}"#, body: "echo partial; echo why >&2; kill -\(signal) $$")
+        #expect(result["result"]?["isError"] == .bool(true))
+        #expect(text(result) ==
+            "The batty command was stopped by signal \(signal) before it finished. It may have been done: check there before trying again.\nwhy\n\npartial\n")
+    }
+
+    @Test func aKilledReadOnlyCallDoesNotSayItMayHaveBeenDone() async throws {
+        let result = try await reply(tool: "list", body: "kill -9 $$")
+        #expect(result["result"]?["isError"] == .bool(true))
+        #expect(text(result) == "The batty command was stopped by signal 9 before it finished.")
+    }
+
+    @Test func aCommandThatExitsNineIsStillANormalResult() async throws {
+        let result = try await reply(tool: "notify", arguments: #"{"title":"hi"}"#, body: "echo reply; exit 9")
+        #expect(result["result"]?["isError"] == .bool(false))
+        #expect(text(result) == "reply\n")
+    }
+
+    @Test func aNULNeverReachesTheProcess() async {
+        let result = await SubprocessToolRunner(executableURL: URL(filePath: "/bin/echo")).run(["-n", "--command=make test\u{0} && make deploy"])
+        #expect(result.exitCode == 1)
+        #expect(result.stdout.isEmpty)
+        #expect(result.stderr.contains("NUL"))
+    }
+
     @Test func cancelledNotificationCancelsTheInFlightCall() async throws {
         let runner = SuspendingRunner()
         try await MCPHarness.withHarness(runner: runner) { harness in

@@ -7,6 +7,8 @@ nonisolated struct MCPToolRunResult: Sendable, Equatable {
     let exitCode: Int32
     let stdout: String
     let stderr: String
+    /// The signal that ended the process; `exitCode` is then 128 + the signal, as in a shell.
+    var signal: Int32?
 }
 
 nonisolated protocol MCPToolRunner: Sendable {
@@ -47,6 +49,10 @@ nonisolated struct SubprocessToolRunner: MCPToolRunner {
     }
 
     func run(_ arguments: [String]) async -> MCPToolRunResult {
+        // `Process.run()` raises an Objective-C exception for a NUL, which Swift can't catch.
+        guard !arguments.contains(where: { $0.contains("\0") }) else {
+            return MCPToolRunResult(exitCode: 1, stdout: "", stderr: "batty: an argument contains a NUL character (U+0000), so nothing was run")
+        }
         let box = ProcessBox()
         let process = box.process
         process.executableURL = executableURL
@@ -77,12 +83,14 @@ nonisolated struct SubprocessToolRunner: MCPToolRunner {
                 }
                 process.terminationHandler = { finished in
                     let status = finished.terminationStatus
+                    let signal = finished.terminationReason == .uncaughtSignal ? status : nil
                     drained.notify(queue: .global()) {
                         let (out, err) = collected.read()
                         continuation.resume(returning: MCPToolRunResult(
-                            exitCode: status,
+                            exitCode: signal.map { 128 + $0 } ?? status,
                             stdout: String(decoding: out, as: UTF8.self),
-                            stderr: String(decoding: err, as: UTF8.self)
+                            stderr: String(decoding: err, as: UTF8.self),
+                            signal: signal
                         ))
                     }
                 }

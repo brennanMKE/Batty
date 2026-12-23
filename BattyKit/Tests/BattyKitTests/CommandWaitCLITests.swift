@@ -9,7 +9,13 @@ import Testing
 struct CommandWaitCLITests {
     @Test nonisolated func waitWithoutCommandIsRejected() {
         #expect(CommandWaitCLI.validationError(wait: true, timeout: nil, command: nil) == "--wait requires -c/--command")
-        #expect(CommandWaitCLI.validationError(wait: true, timeout: nil, command: "") == "--wait requires -c/--command")
+        #expect(CommandWaitCLI.validationError(wait: true, timeout: nil, command: "")?.hasPrefix("--command is empty") == true)
+    }
+
+    @Test nonisolated func anEmptyCommandIsRefused() {
+        #expect(CommandWaitCLI.validationError(wait: false, timeout: nil, command: "")?.hasPrefix("--command is empty") == true)
+        #expect(CommandWaitCLI.validationError(wait: false, timeout: nil, command: nil) == nil)
+        #expect(throws: (any Error).self) { try ServerStartCommand.parse(["--port", "8083", "--", ""]) }
     }
 
     @Test nonisolated func multiLineCommandWithoutWaitIsRejected() {

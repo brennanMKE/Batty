@@ -192,7 +192,11 @@ struct ProjectWriteOptions: ParsableArguments {
             || !remoteOptionsUsed().isEmpty || shared
     }
 
-    nonisolated func validateCommon() throws {
+    nonisolated func validateCommon(creating: Bool, flags: FeatureFlags = .current) throws {
+        if let message = EmptyArgument.message(path, "--path") {
+            throw ValidationError(creating || !flags.listsRemoteCLI ? message : message + "; to clear the folder use --no-path")
+        }
+        try refuseEmpty([(layout, "--layout"), (backgroundFile, "--background-file")])
         if color != nil, colorHex != nil { throw ValidationError("--color and --color-hex can't be used together") }
         if symbol != nil, symbolName != nil { throw ValidationError("--symbol and --symbol-name can't be used together") }
         if [theme != nil, themeDark != nil || themeLight != nil, noTheme].filter({ $0 }).count > 1 {
@@ -482,7 +486,7 @@ struct ProjectCreateCommand: ParsableCommand {
     @OptionGroup var options: ProjectWriteOptions
 
     nonisolated func validate() throws {
-        try options.validateCommon()
+        try options.validateCommon(creating: true)
         try options.validateRemote(flags: .current, creating: true)
         if !options.fromSession, options.name == nil || (options.path == nil && !options.hasFolderOnAServer) {
             throw ValidationError("--name and --path are required unless --from-session; --remote with --remote-root also replaces --path")
@@ -530,7 +534,7 @@ struct ProjectEditCommand: ParsableCommand {
         if target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw ValidationError("the Project name must not be empty")
         }
-        try options.validateCommon()
+        try options.validateCommon(creating: false)
         try options.validateRemote(flags: .current, creating: false, noRemote: noRemote)
         if options.shared, noShared { throw ValidationError("--shared and --no-shared can't be used together") }
         if options.path != nil, noPath { throw ValidationError("--path and --no-path can't be used together") }

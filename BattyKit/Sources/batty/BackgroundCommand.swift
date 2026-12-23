@@ -159,6 +159,7 @@ struct BackgroundApplyCommand: ParsableCommand {
     }
 
     func validate() throws {
+        try refuseEmpty([(backgroundFile, "--background-file")])
         if [session != nil, pane != nil, tab != nil].filter({ $0 }).count > 1 { throw ValidationError(Self.levelMessage) }
         if sourceCount > 1 { throw ValidationError(Self.sourceMessage) }
         if (backgroundSet == nil) != (backgroundImage == nil) { throw ValidationError(Self.pairMessage) }

@@ -298,16 +298,23 @@ actor MCPServer {
         let runner = runner
         inFlight[id] = Task {
             let result = await runner.run(argv)
-            self.finishCall(result: result, id: id, output: output)
+            self.finishCall(toolName: name, result: result, id: id, output: output)
         }
     }
 
-    private func finishCall(result: MCPToolRunResult, id: MCPJSONValue, output: FileHandle) {
+    private func finishCall(toolName: String, result: MCPToolRunResult, id: MCPJSONValue, output: FileHandle) {
         let cancelled = inFlight[id]?.isCancelled ?? true
         inFlight[id] = nil
         // A cancelled request gets no reply (MCP cancellation).
         guard !cancelled else { return }
-        if result.exitCode == 0 {
+        if let signal = result.signal {
+            let readOnly = catalog.tools.first { $0.name == toolName }?.annotations.readOnlyHint ?? false
+            var text = "The batty command was stopped by signal \(signal) before it finished."
+            if !readOnly { text += " " + Self.mayHaveBeenDone }
+            if !result.stderr.isEmpty { text += "\n" + result.stderr }
+            if !result.stdout.isEmpty { text += "\n" + result.stdout }
+            send(result: Self.toolResult(text: text, isError: true), id: id, output: output)
+        } else if result.exitCode == 0 {
             send(result: Self.toolResult(texts: Self.successTexts(stdout: result.stdout, stderr: result.stderr), isError: false), id: id, output: output)
         } else if Self.resultExitCodes.contains(result.exitCode) {
             send(result: Self.toolResult(texts: Self.waitResultTexts(stdout: result.stdout, stderr: result.stderr), isError: false), id: id, output: output)
@@ -320,6 +327,8 @@ actor MCPServer {
             send(result: Self.toolResult(text: text, isError: true), id: id, output: output)
         }
     }
+
+    private static let mayHaveBeenDone = "It may have been done: check there before trying again."
 
     /// A successful reply: stdout, plus the remote-terminal warning (without
     /// `batty: `) when the CLI printed it, so an agent sees which Mac answered.

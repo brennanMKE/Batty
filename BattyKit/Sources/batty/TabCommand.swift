@@ -141,6 +141,7 @@ struct TabNewCommand: ParsableCommand {
         if let timeout, let error = WaitTimeout.validationError(timeout) {
             throw ValidationError("--timeout \(error)")
         }
+        try refuseEmpty([(command, "--command"), (cwd, "--cwd")])
     }
 
     nonisolated func run() throws {
@@ -161,8 +162,8 @@ struct TabNewCommand: ParsableCommand {
             switch WorkingDirectoryArgument.resolve(cwd, currentDirectory: FileManager.default.currentDirectoryPath) {
             case let .success(path):
                 workingDirectory = path
-            case let .failure(.notADirectory(path)):
-                fputs("batty: --cwd is not a directory: \(path)\n", stderr)
+            case let .failure(error):
+                fputs("batty: \(error.message)\n", stderr)
                 throw ExitCode.failure
             }
         }

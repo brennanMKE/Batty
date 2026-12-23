@@ -207,6 +207,8 @@ struct ServerStartCommand: ParsableCommand {
     nonisolated func validate() throws {
         try validatePort(port)
         guard !command.isEmpty else { throw ValidationError("give the server command after --, for example: -- go run .") }
+        if EmptyArgument.isBlank(command.joined()) { throw ValidationError("the command after -- is empty. Give one, for example: -- go run . (is a shell variable unset?)") }
+        try refuseEmpty([(cwd, "--cwd")])
         if let error = WaitTimeout.validationError(timeout) { throw ValidationError("--timeout \(error)") }
     }
 
@@ -216,8 +218,8 @@ struct ServerStartCommand: ParsableCommand {
             switch WorkingDirectoryArgument.resolve(cwd, currentDirectory: currentDirectory) {
             case .success(let resolved):
                 workingDirectory = resolved
-            case .failure(.notADirectory(let path)):
-                fputs("batty: --cwd is not a directory: \(path)\n", stderr)
+            case let .failure(error):
+                fputs("batty: \(error.message)\n", stderr)
                 throw ExitCode.failure
             }
         } else {
@@ -418,11 +420,14 @@ struct ServerServeCommand: ParsableCommand {
 
     nonisolated func validate() throws {
         if let port { try validatePort(port) }
+        try refuseEmpty([(dir, "the folder to serve")])
         try ServerWaitCLI.validate(wait: wait, timeout: timeout)
     }
 
     nonisolated func request(currentDirectory: String = FileManager.default.currentDirectoryPath, environment: [String: String] = ProcessInfo.processInfo.environment) throws -> ServerServeRequest {
-        let root = URL(fileURLWithPath: dir ?? ".", relativeTo: URL(fileURLWithPath: currentDirectory, isDirectory: true)).standardizedFileURL.path
+        guard let root = PathArgument.absolute(dir ?? ".", currentDirectory: currentDirectory) else {
+            throw ValidationError(EmptyArgument.message(dir, "the folder to serve") ?? "")
+        }
         return ServerServeRequest(
             paneID: try resolveCallingPaneID(flag: pane), root: root, port: port,
             open: open ? true : nil, inject: noInject ? false : nil, split: split,

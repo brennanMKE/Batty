@@ -31,6 +31,10 @@ struct AgentInstallCommand: ParsableCommand {
     @Flag(name: .long, help: "Write the project section without asking (required when not interactive).")
     var yes = false
 
+    nonisolated func validate() throws {
+        try refuseEmpty([(project, "--project")])
+    }
+
     nonisolated func run() throws {
         guard let executable = Bundle.main.executableURL,
               let identity = AgentGuidanceIdentity.fromBundledCLI(executableURL: executable, isBeta: ServiceNames.current == .beta)
@@ -62,37 +66,47 @@ struct AgentInstallCommand: ParsableCommand {
         if failed { throw ExitCode.failure }
     }
 
-    private nonisolated static func addSnippet(projectPath: String, dryRun: Bool, yes: Bool) -> Bool {
-        let directory = URL(filePath: projectPath, directoryHint: .isDirectory, relativeTo: URL.currentDirectory()).standardizedFileURL
+    /// `confirm` asks the user; nil when there is no terminal to ask on.
+    nonisolated static func addSnippet(
+        projectPath: String,
+        dryRun: Bool,
+        yes: Bool,
+        confirm: (() -> Bool)? = isatty(STDIN_FILENO) != 0 ? { Self.askToWrite() } : nil,
+        print: (String) -> Void = { Swift.print($0) },
+        printError: (String) -> Void = { fputs($0 + "\n", stderr) }
+    ) -> Bool {
+        guard let resolved = PathArgument.absolute(projectPath, currentDirectory: FileManager.default.currentDirectoryPath) else {
+            printError("batty: \(EmptyArgument.message(projectPath, "--project") ?? "")")
+            return false
+        }
+        let directory = URL(filePath: resolved, directoryHint: .isDirectory)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: directory.path(percentEncoded: false), isDirectory: &isDirectory), isDirectory.boolValue else {
-            fputs("batty: --project \(projectPath) is not a directory\n", stderr)
+            printError("batty: --project \(projectPath) is not a directory")
             return false
         }
-        let file = ProjectAgentSnippet.targetFile(in: directory)
-        let existing = try? String(contentsOf: file, encoding: .utf8)
-        let updated: String
+        let change: ProjectAgentSnippet.Change
         do {
-            updated = try ProjectAgentSnippet.apply(to: existing)
+            change = try ProjectAgentSnippet.change(in: directory)
         } catch {
-            fputs("batty: \(file.path(percentEncoded: false)): \(error.description)\n", stderr)
+            printError("batty: \(error.description)")
             return false
         }
-        if updated == existing {
-            print("Project: \(file.path(percentEncoded: false)) already has the current Batty section.")
+        let path = change.file.path(percentEncoded: false)
+        if change.newText == change.existing {
+            print("Project: \(path) already has the current Batty section.")
             return true
         }
-        print("Project: \(existing == nil ? "create" : "update") \(file.path(percentEncoded: false)) with:")
+        print("Project: \(change.existing == nil ? "create" : "update") \(path) with:")
         print(ProjectAgentSnippet.block)
-        switch ProjectAgentSnippet.confirmationRequired(isTTY: isatty(STDIN_FILENO) != 0, yes: yes, dryRun: dryRun) {
+        switch ProjectAgentSnippet.confirmationRequired(isTTY: confirm != nil, yes: yes, dryRun: dryRun) {
         case .preview:
             return true
         case .refuse:
-            fputs("batty: not writing \(file.lastPathComponent) without confirmation; pass --yes when not interactive\n", stderr)
+            printError("batty: not writing \(change.file.lastPathComponent) without confirmation; pass --yes when not interactive")
             return false
         case .prompt:
-            print("Write it? [y/N] ", terminator: "")
-            guard let answer = readLine(), answer.lowercased().hasPrefix("y") else {
+            guard confirm?() == true else {
                 print("Left unchanged.")
                 return true
             }
@@ -100,13 +114,18 @@ struct AgentInstallCommand: ParsableCommand {
             break
         }
         do {
-            try Data(updated.utf8).write(to: file, options: .atomic)
-            print("Wrote \(file.path(percentEncoded: false)).")
+            try change.write()
+            print("Wrote \(path).")
             return true
         } catch {
-            fputs("batty: could not write \(file.path(percentEncoded: false)): \(error.localizedDescription)\n", stderr)
+            printError("batty: could not write \(path): \(error.localizedDescription)")
             return false
         }
+    }
+
+    private nonisolated static func askToWrite() -> Bool {
+        print("Write it? [y/N] ", terminator: "")
+        return readLine()?.lowercased().hasPrefix("y") ?? false
     }
 }
 

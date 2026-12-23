@@ -47,6 +47,7 @@ nonisolated struct SubprocessToolRunnerTests {
         call.cancel()
         let result = try #require(await awaitBoundedValue { await call.value },
                                   "the cancelled run did not return within TestBounds.hangGuard")
-        #expect(result.exitCode == SIGTERM)
+        #expect(result.signal == SIGTERM)
+        #expect(result.exitCode == 128 + SIGTERM)
     }
 }

@@ -546,8 +546,8 @@ public nonisolated struct AgentGuidanceInstaller: Sendable {
     private func mergeMCPEntry(identity: AgentGuidanceIdentity, host: AgentHost, file: URL, keyPath: [String], entry: AgentJSON, stamp: String) throws -> AgentInstallOutcome {
         guard keyPath.count == 2 else { throw InstallError(message: "bad key path") }
         var root: [String: ConfigJSON] = [:]
-        let original = try? Data(contentsOf: file)
-        if let original {
+        let config = try AgentConfigFile.open(file)
+        if let original = config.original {
             guard case let .object(fields)? = try? JSONDecoder().decode(ConfigJSON.self, from: original) else {
                 return .manual("    \(file.lastPathComponent) is not strict JSON (comments?), so it was left untouched. Add this entry yourself:\n\(Self.entryText(keyPath: keyPath, entry: entry))")
             }
@@ -566,27 +566,24 @@ public nonisolated struct AgentGuidanceInstaller: Sendable {
         root[keyPath[0]] = .object(section)
         let data = try Self.encodeConfig(.object(root))
         var detail = ""
-        if let original {
-            let backup = appSupportDirectory(for: identity).appending(path: "AgentGuidanceBackups/\(stamp)/\(Self.slug(host))/\(file.lastPathComponent)", directoryHint: .notDirectory)
-            try FileManager.default.createDirectory(at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try original.write(to: backup, options: .atomic)
+        if config.original != nil {
+            let backup = backupURL(identity: identity, host: host, name: file.lastPathComponent, stamp: stamp, directory: false)
+            try config.backUp(to: backup)
             detail = "previous file backed up to \(backup.path(percentEncoded: false))"
         }
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: file, options: .atomic)
+        try config.write(data)
         return .done(detail)
     }
 
     /// Only the marked block is written; the rest of the file keeps its bytes. The previous file is backed up first.
     private func writeCodexMCPBlock(identity: AgentGuidanceIdentity, file: URL, key: String, block: String, stamp: String) throws -> AgentInstallOutcome {
-        let target = file.resolvingSymlinksInPath()
+        let config = try AgentConfigFile.open(file)
         let indented = block.split(separator: "\n").map { "    \($0)" }.joined(separator: "\n")
-        let original = try? Data(contentsOf: target)
         var existing: String?
         // `String(data:encoding:)` drops a UTF-8 BOM, so it is split off here and written back.
-        let bom = Data([0xEF, 0xBB, 0xBF])
-        let hasBOM = original?.starts(with: bom) ?? false
-        if let original {
+        let bom = AgentConfigFile.utf8BOM
+        let hasBOM = config.original?.starts(with: bom) ?? false
+        if let original = config.original {
             guard let text = String(data: hasBOM ? original.dropFirst(bom.count) : original, encoding: .utf8) else {
                 return .manual("    \(file.lastPathComponent) is not UTF-8, so it was left untouched. Add this entry yourself:\n\(indented)")
             }
@@ -602,22 +599,12 @@ public nonisolated struct AgentGuidanceInstaller: Sendable {
             merged = text
         }
         var detail = ""
-        var permissions: Any?
-        if let original {
-            permissions = try? FileManager.default.attributesOfItem(atPath: target.path(percentEncoded: false))[.posixPermissions]
-            let backup = appSupportDirectory(for: identity).appending(path: "AgentGuidanceBackups/\(stamp)/\(Self.slug(.codex))/\(file.lastPathComponent)", directoryHint: .notDirectory)
-            try FileManager.default.createDirectory(at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try original.write(to: backup, options: .atomic)
-            if let permissions {
-                try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: backup.path(percentEncoded: false))
-            }
+        if config.original != nil {
+            let backup = backupURL(identity: identity, host: .codex, name: file.lastPathComponent, stamp: stamp, directory: false)
+            try config.backUp(to: backup)
             detail = "previous file backed up to \(backup.path(percentEncoded: false))"
         }
-        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try ((hasBOM ? bom : Data()) + Data(merged.utf8)).write(to: target, options: .atomic)
-        if let permissions {
-            try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: target.path(percentEncoded: false))
-        }
+        try config.write((hasBOM ? bom : Data()) + Data(merged.utf8))
         return .done(detail)
     }
 
@@ -636,7 +623,8 @@ public nonisolated struct AgentGuidanceInstaller: Sendable {
 
     private func removeMCPEntry(identity: AgentGuidanceIdentity, host: AgentHost, file: URL, keyPath: [String], stamp: String) throws -> AgentInstallOutcome {
         guard keyPath.count == 2 else { throw InstallError(message: "bad key path") }
-        guard let original = try? Data(contentsOf: file) else { return .unchanged }
+        let config = try AgentConfigFile.open(file)
+        guard let original = config.original else { return .unchanged }
         guard case var .object(root)? = try? JSONDecoder().decode(ConfigJSON.self, from: original) else {
             return .manual("    \(file.lastPathComponent) is not strict JSON (comments?), so it was left untouched. Remove \"\(keyPath[1])\" under \"\(keyPath[0])\" yourself.")
         }
@@ -645,16 +633,15 @@ public nonisolated struct AgentGuidanceInstaller: Sendable {
         root[keyPath[0]] = .object(section)
         let data = try Self.encodeConfig(.object(root))
         let backup = backupURL(identity: identity, host: host, name: file.lastPathComponent, stamp: stamp, directory: false)
-        try FileManager.default.createDirectory(at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try original.write(to: backup, options: .atomic)
-        try data.write(to: file, options: .atomic)
+        try config.backUp(to: backup)
+        try config.write(data)
         return .done("previous file backed up to \(backup.path(percentEncoded: false))")
     }
 
     private func removeCodexMCPBlock(identity: AgentGuidanceIdentity, file: URL, key: String, stamp: String) throws -> AgentInstallOutcome {
-        let target = file.resolvingSymlinksInPath()
-        guard let original = try? Data(contentsOf: target) else { return .unchanged }
-        let bom = Data([0xEF, 0xBB, 0xBF])
+        let config = try AgentConfigFile.open(file)
+        guard let original = config.original else { return .unchanged }
+        let bom = AgentConfigFile.utf8BOM
         let hasBOM = original.starts(with: bom)
         guard let text = String(data: hasBOM ? original.dropFirst(bom.count) : original, encoding: .utf8) else {
             throw InstallError(message: "\(file.lastPathComponent) is not UTF-8; left untouched")
@@ -665,14 +652,9 @@ public nonisolated struct AgentGuidanceInstaller: Sendable {
         case let .conflict(reason): throw InstallError(message: "\(file.lastPathComponent): \(reason); left untouched")
         case let .write(newText): remaining = newText
         }
-        let permissions = try? FileManager.default.attributesOfItem(atPath: target.path(percentEncoded: false))[.posixPermissions]
         let backup = backupURL(identity: identity, host: .codex, name: file.lastPathComponent, stamp: stamp, directory: false)
-        try FileManager.default.createDirectory(at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try original.write(to: backup, options: .atomic)
-        try ((hasBOM ? bom : Data()) + Data(remaining.utf8)).write(to: target, options: .atomic)
-        if let permissions {
-            try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: target.path(percentEncoded: false))
-        }
+        try config.backUp(to: backup)
+        try config.write((hasBOM ? bom : Data()) + Data(remaining.utf8))
         return .done("previous file backed up to \(backup.path(percentEncoded: false))")
     }
 

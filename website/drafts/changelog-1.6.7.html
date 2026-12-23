@@ -1,0 +1,27 @@
+<!-- Held draft (website/.deploy-hold). At the 1.6.7 release, paste the
+     article below at the top of changelog.html's list, set the date in its
+     <h2>, and delete this file ("Per-release workflow" step 3 in
+     website/README.md). -->
+        <article id="v1-6-7">
+            <h2>1.6.7 — unreleased</h2>
+            <h3>Fixes</h3>
+            <ul>
+                <li><strong>Linked agent settings stay linked.</strong> If Cursor's <code>mcp.json</code> or OpenCode's
+                <code>opencode.json</code> is a link into a dotfiles folder, <code>batty agent install</code> and removing it
+                now change the file it points to and keep its access rights. Before, the link was replaced by a plain file.
+                (#1143)</li>
+                <li><strong><code>batty agent install --project</code> never erases a file it can't read.</strong> An
+                <code>AGENTS.md</code> or <code>CLAUDE.md</code> in another encoding than UTF-8 was replaced by the Batty
+                section alone. It is now left as it is, with a message, here and in Settings. A linked file stays linked.
+                (#1127)</li>
+                <li><strong>Batty's MCP server survives a NUL character.</strong> One in an agent's text ended the server and
+                all of the agent's Batty tools. That call is now refused. A tool call whose <code>batty</code> process was
+                killed is reported as an error instead of a success. (#1128)</li>
+                <li><strong>An empty folder or command is refused.</strong> With an unset variable,
+                <code>batty new "$DIR"</code> opened the current folder, and <code>pane split --command ""</code> a bare
+                shell. These and the other path and command options now stop with exit code 64 and name the option.
+                <strong>A script that relied on an empty value has to leave the option out.</strong> A <code>~</code> or
+                <code>~name</code> that the shell didn't expand now works for <code>server serve</code> and
+                <code>pane split --path</code>. (#1142)</li>
+            </ul>
+        </article>

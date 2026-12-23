@@ -24,6 +24,8 @@ public final class AgentIntegrationModel {
     /// Problems from the last install or refresh, for the caption under the host list.
     public private(set) var setupNote: String?
 
+    /// What `.snippetPreview` shows, kept until the user confirms.
+    @ObservationIgnored private var pendingChange: ProjectAgentSnippet.Change?
     @ObservationIgnored private let identity: @Sendable () -> AgentGuidanceIdentity?
     @ObservationIgnored private let installer: @Sendable () -> AgentGuidanceInstaller
     /// Records which hosts are installed, so later launches refresh only those.
@@ -158,27 +160,25 @@ public final class AgentIntegrationModel {
     }
 
     public func beginSnippet(directory: URL) async {
-        let result = await Task.detached { () -> Result<(URL, String), ProjectAgentSnippet.SnippetError> in
-            let file = ProjectAgentSnippet.targetFile(in: directory)
-            let existing = try? String(contentsOf: file, encoding: .utf8)
-            return Result { () throws(ProjectAgentSnippet.SnippetError) in
-                (file, try ProjectAgentSnippet.apply(to: existing))
-            }
+        let result = await Task.detached {
+            Result { () throws(ProjectAgentSnippet.SnippetError) in try ProjectAgentSnippet.change(in: directory) }
         }.value
         switch result {
-        case let .success((file, newText)):
-            state = .snippetPreview(file: file, newText: newText)
+        case let .success(change):
+            pendingChange = change
+            state = .snippetPreview(file: change.file, newText: change.newText)
         case let .failure(error):
             state = .failed(error.description)
         }
     }
 
     public func confirmSnippet() async {
-        guard case let .snippetPreview(file, newText) = state else { return }
+        guard case let .snippetPreview(file, _) = state, let change = pendingChange else { return }
+        pendingChange = nil
         state = .installing
         let error = await Task.detached { () -> String? in
             do {
-                try Data(newText.utf8).write(to: file, options: .atomic)
+                try change.write()
                 return nil
             } catch {
                 return error.localizedDescription

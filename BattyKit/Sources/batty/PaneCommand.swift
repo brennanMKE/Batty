@@ -134,6 +134,7 @@ struct PaneSplitCommand: ParsableCommand {
         if let timeout, let error = WaitTimeout.validationError(timeout) {
             throw ValidationError("--timeout \(error)")
         }
+        try refuseEmpty([(command, "--command"), (cwd, "--cwd"), (path, "--path")])
     }
 
     nonisolated static let serverDescription = "Read the view from this paired server instead of this Mac: its short name, else its full hostname, else at least 8 hex characters of its pin. Only with --view system-metrics, git-status, process-status or logs. --path is then a path on that server, sent as typed, and --pid a process on that server."
@@ -183,7 +184,7 @@ struct PaneSplitCommand: ParsableCommand {
     nonisolated static func wirePath(_ path: String?, server: String?, currentDirectory: String) -> String? {
         guard let path else { return nil }
         if server != nil { return path }
-        return URL(fileURLWithPath: path, relativeTo: URL(fileURLWithPath: currentDirectory, isDirectory: true)).path
+        return PathArgument.absolute(path, currentDirectory: currentDirectory)
     }
 
     nonisolated static func cwdValidationError(cwd: String?, view: PaneContentKind?) -> String? {
@@ -210,7 +211,7 @@ struct PaneSplitCommand: ParsableCommand {
         }
         let targetPaneID = try resolveTargetPaneID(flag: pane)
         let wireDirection: TopologySplitDirection = direction == .vertical ? .vertical : .horizontal
-        let commandOverride = command.flatMap { $0.isEmpty ? nil : $0 }
+        let commandOverride = command
         let resolvedKind = view
         if unique, resolvedKind == nil || resolvedKind == .terminal {
             fputs("batty: --unique requires a non-terminal --view <kind> (there is no sensible \"the terminal pane\" to find)\n", stderr)
@@ -244,8 +245,8 @@ struct PaneSplitCommand: ParsableCommand {
             switch WorkingDirectoryArgument.resolve(cwd, currentDirectory: FileManager.default.currentDirectoryPath) {
             case let .success(path):
                 workingDirectory = path
-            case let .failure(.notADirectory(path)):
-                fputs("batty: --cwd is not a directory: \(path)\n", stderr)
+            case let .failure(error):
+                fputs("batty: \(error.message)\n", stderr)
                 throw ExitCode.failure
             }
         }

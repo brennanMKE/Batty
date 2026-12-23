@@ -354,4 +354,10 @@ struct ServerCommandParsingTests {
         #expect(try ServerShareCommand.parse(["--port", "3000", "--tailnet"]).request().tailnet == true)
         #expect(try ServerShareCommand.parse(["--port", "3000"]).request().tailnet == nil)
     }
+
+    @Test func aBareTildeToServeIsTheHomeFolder() throws {
+        let home = URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL.path
+        #expect(try ServerServeCommand.parse(["~"]).request(currentDirectory: "/work", environment: [:]).root == home)
+        #expect(try ServerServeCommand.parse(["~/x"]).request(currentDirectory: "/work", environment: [:]).root == home + "/x")
+    }
 }

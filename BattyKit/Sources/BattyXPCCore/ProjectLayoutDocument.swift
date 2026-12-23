@@ -152,6 +152,9 @@ public nonisolated struct ProjectLayoutDocument: Codable, Sendable, Equatable {
             image = try c.decodeIfPresent(String.self, forKey: .image)
             digest = try c.decodeIfPresent(String.self, forKey: .digest)
             file = try c.decodeIfPresent(String.self, forKey: .file)
+            if let file, file.allSatisfy(\.isWhitespace) {
+                throw ProjectLayoutDocumentError.emptyValue(path: ProjectLayoutDocument.path(decoder.codingPath + [CodingKeys.file]))
+            }
             opacity = try c.decodeIfPresent(Int.self, forKey: .opacity)
             terminalOpacity = try c.decodeIfPresent(Int.self, forKey: .terminalOpacity)
         }
@@ -269,6 +272,7 @@ public nonisolated enum ProjectLayoutDocumentError: Error, Equatable, Sendable {
     case panesWithRoot
     case panesWithoutPreset
     case splitNeedsTwoChildren(path: String)
+    case emptyValue(path: String)
 
     public var message: String {
         switch self {
@@ -288,6 +292,8 @@ public nonisolated enum ProjectLayoutDocumentError: Error, Equatable, Sendable {
             "layout: \"panes\" needs a \"preset\""
         case .splitNeedsTwoChildren(let path):
             "\(path).children: a split needs at least two children"
+        case .emptyValue(let path):
+            "\(path): is empty; leave it out, or give a value"
         }
     }
 }

@@ -598,6 +598,130 @@ nonisolated struct AgentGuidanceInstallerTests {
         #expect(try Data(contentsOf: target) == Data((Self.codexFixture + "\n" + CodexConfigBlock.block(identity: identity)).utf8))
     }
 
+    private func mode(_ url: URL) throws -> Int? {
+        try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.posixPermissions] as? Int
+    }
+
+    private func isLink(_ url: URL) throws -> Bool {
+        try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.type] as? FileAttributeType == .typeSymbolicLink
+    }
+
+    /// Links `path` in the fake home to a mode 600 file in a dotfiles folder and returns that file.
+    private func linkedConfig(_ fixture: AgentInstallFixture, _ path: String, contents: String) throws -> URL {
+        let link = fixture.home.appending(path: path)
+        let target = fixture.root.appending(path: "dotfiles/\(link.lastPathComponent)")
+        try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(contents.utf8).write(to: target)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path(percentEncoded: false))
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        return target
+    }
+
+    private func servers(_ file: URL, key: String) throws -> [String: Any] {
+        let root = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        return try #require(root[key] as? [String: Any])
+    }
+
+    private static let cursorConfig = #"{"mcpServers":{"other":{"command":"x"}}}"#
+
+    @Test func cursorConfigSymlinkIsKept() throws {
+        let fixture = try AgentInstallFixture()
+        defer { fixture.cleanUp() }
+        let target = try linkedConfig(fixture, ".cursor/mcp.json", contents: Self.cursorConfig)
+        let installer = fixture.installer()
+        _ = installer.apply(installer.plan(identity: try fixture.identity()))
+        #expect(try isLink(fixture.home.appending(path: ".cursor/mcp.json")))
+        #expect(Set(try servers(target, key: "mcpServers").keys) == ["other", "batty"])
+        #expect(try mode(target) == 0o600)
+    }
+
+    @Test func openCodeConfigSymlinkIsKept() throws {
+        let fixture = try AgentInstallFixture()
+        defer { fixture.cleanUp() }
+        let target = try linkedConfig(fixture, ".config/opencode/opencode.json", contents: #"{"mcp":{"other":{"type":"local"}}}"#)
+        let installer = fixture.installer()
+        _ = installer.apply(installer.plan(identity: try fixture.identity()))
+        #expect(try isLink(fixture.home.appending(path: ".config/opencode/opencode.json")))
+        #expect(Set(try servers(target, key: "mcp").keys) == ["other", "batty"])
+        #expect(try mode(target) == 0o600)
+    }
+
+    @Test func cursorConfigPermissionsArePreserved() throws {
+        let fixture = try AgentInstallFixture()
+        defer { fixture.cleanUp() }
+        try fixture.mkdir(".cursor")
+        let config = fixture.home.appending(path: ".cursor/mcp.json")
+        try Data(Self.cursorConfig.utf8).write(to: config)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: config.path(percentEncoded: false))
+        let installer = fixture.installer()
+        _ = installer.apply(installer.plan(identity: try fixture.identity()))
+        #expect(try servers(config, key: "mcpServers")["batty"] != nil)
+        #expect(try mode(config) == 0o600)
+        let stamp = try #require(backups(fixture).first)
+        #expect(try mode(fixture.home.appending(path: "Library/Application Support/Batty/AgentGuidanceBackups/\(stamp)/cursor/mcp.json")) == 0o600)
+    }
+
+    @Test func uninstallKeepsTheCursorSymlinkAndPermissions() throws {
+        let fixture = try AgentInstallFixture()
+        defer { fixture.cleanUp() }
+        let target = try linkedConfig(fixture, ".cursor/mcp.json", contents: #"{"mcpServers":{"other":{"command":"x"},"batty":{"command":"y"}}}"#)
+        let installer = fixture.installer()
+        let report = installer.apply(installer.removalPlan(identity: try fixture.identity(), hosts: [.cursor]))
+        #expect(!report.hasFailures)
+        #expect(try isLink(fixture.home.appending(path: ".cursor/mcp.json")))
+        #expect(Set(try servers(target, key: "mcpServers").keys) == ["other"])
+        #expect(try mode(target) == 0o600)
+    }
+
+    @Test func aRelativeSymlinkIsFollowed() throws {
+        let fixture = try AgentInstallFixture()
+        defer { fixture.cleanUp() }
+        let target = try linkedConfig(fixture, ".cursor/mcp.json", contents: Self.cursorConfig)
+        let link = fixture.home.appending(path: ".cursor/mcp.json").path(percentEncoded: false)
+        try FileManager.default.removeItem(atPath: link)
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "../../dotfiles/mcp.json")
+        let installer = fixture.installer()
+        _ = installer.apply(installer.plan(identity: try fixture.identity()))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link) == "../../dotfiles/mcp.json")
+        #expect(Set(try servers(target, key: "mcpServers").keys) == ["other", "batty"])
+    }
+
+    @Test func aLinkToAMissingFileIsLeftAloneAndReported() throws {
+        let fixture = try AgentInstallFixture()
+        defer { fixture.cleanUp() }
+        let target = try linkedConfig(fixture, ".cursor/mcp.json", contents: Self.cursorConfig)
+        try FileManager.default.removeItem(at: target)
+        let installer = fixture.installer()
+        let report = installer.apply(installer.plan(identity: try fixture.identity()))
+        #expect(report.hasFailures)
+        #expect(report.render().contains("mcp.json is a link to a file that doesn't exist; left untouched"))
+        #expect(try isLink(fixture.home.appending(path: ".cursor/mcp.json")))
+        #expect(!FileManager.default.fileExists(atPath: target.path(percentEncoded: false)))
+    }
+
+    @Test(arguments: [".cursor/mcp.json", ".codex/config.toml"])
+    func anUnreadableConfigIsReportedAndLeftAlone(path: String) throws {
+        let fixture = try AgentInstallFixture()
+        let config = fixture.home.appending(path: path)
+        let name = config.path(percentEncoded: false)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: name)
+            fixture.cleanUp()
+        }
+        try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let contents = Data("not to be lost".utf8)
+        try contents.write(to: config)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: name)
+        let installer = fixture.installer()
+        let identity = try fixture.identity()
+        #expect(installer.apply(installer.plan(identity: identity)).hasFailures)
+        #expect(installer.apply(installer.removalPlan(identity: identity, hosts: [path.hasPrefix(".cursor") ? .cursor : .codex])).hasFailures)
+        #expect(try mode(config) == 0)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: name)
+        #expect(try Data(contentsOf: config) == contents)
+    }
+
     @Test func oneFailedDestinationDoesNotAbortTheRest() throws {
         let fixture = try AgentInstallFixture()
         defer { fixture.cleanUp() }

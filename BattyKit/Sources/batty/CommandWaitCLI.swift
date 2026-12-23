@@ -1,5 +1,6 @@
 // CommandWaitCLI.swift
 
+import BattyCLICore
 import BattyXPCCore
 import Foundation
 
@@ -9,7 +10,7 @@ nonisolated enum CommandWaitCLI {
     static let timeoutDescription = "Seconds --wait waits for the command to finish, counted from when it is typed, at most 86400. Defaults to 600. The shell gets up to 30 seconds more to start. The command keeps running after a timeout."
 
     static func validationError(wait: Bool, timeout: Double?, command: String?) -> String? {
-        let command = command.flatMap { $0.isEmpty ? nil : $0 }
+        if let message = EmptyArgument.message(command, "--command") { return message }
         if let timeout {
             guard wait else { return "--timeout requires --wait" }
             if let error = WaitTimeout.validationError(timeout) { return "--timeout \(error)" }
