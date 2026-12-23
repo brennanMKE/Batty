@@ -118,14 +118,15 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
     private let onDecision: @Sendable (Decision) -> Void
 
     private var pendingCheck: HostScheduledWork?
-    private var pendingDeadline: Date?
+    /// This and the other times here are the scheduler's `uptime`.
+    private var pendingDeadline: Duration?
     private var probing = false
-    private var missingSince: Date?
+    private var missingSince: Duration?
     private var execPendingPath: String?
     private var probedCDHash: Data?
     private var execFailures = 0
     private var finished = false
-    private var finishedAt: Date?
+    private var finishedAt: Duration?
     private var finishedBy: Decision?
     private var armed = false
     private var lastIgnoredState: String?
@@ -209,7 +210,7 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
     private func canRetryAfterFinish() -> Bool {
         guard let finishedAt, finishedBy != nil else { return false }
         if case .exec? = finishedBy { return false }
-        return scheduler.now.timeIntervalSince(finishedAt) >= policy.retryAfterFinish
+        return scheduler.uptime - finishedAt >= .seconds(policy.retryAfterFinish)
     }
 
     private func reopen() {
@@ -238,7 +239,7 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
     /// the deadline moved.
     @discardableResult
     private func scheduleCheck(in delay: TimeInterval) -> Bool {
-        let deadline = scheduler.now.addingTimeInterval(delay)
+        let deadline = scheduler.uptime + .seconds(delay)
         if pendingCheck != nil, let pendingDeadline, pendingDeadline <= deadline { return false }
         pendingCheck?.cancel()
         pendingDeadline = deadline
@@ -265,9 +266,9 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
             watcher?.rearm()
             onDecision(.keepRunning(.unchanged))
         case .missing:
-            let since = missingSince ?? scheduler.now
+            let since = missingSince ?? scheduler.uptime
             missingSince = since
-            if scheduler.now.timeIntervalSince(since) >= policy.missingGrace {
+            if scheduler.uptime - since >= .seconds(policy.missingGrace) {
                 logger.error("executable missing for \(self.policy.missingGrace, privacy: .public)s")
                 giveUp(new: nil)
             } else {
@@ -353,7 +354,7 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
 
     private func markFinished(_ decision: Decision) {
         finished = true
-        finishedAt = scheduler.now
+        finishedAt = scheduler.uptime
         finishedBy = decision
     }
 

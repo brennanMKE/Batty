@@ -56,7 +56,8 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
     private struct PendingTermination {
         var work: HostScheduledWork
         var remaining: [Int32]
-        var dueAt: Date
+        /// The scheduler's `uptime`.
+        var dueAt: Duration
     }
 
     /// Process groups still being escalated, by pgid.
@@ -395,7 +396,7 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
                 self.signal(pgid, signal)
             }
         }
-        terminations[pgid] = PendingTermination(work: work, remaining: next, dueAt: dependencies.scheduler.now.addingTimeInterval(delay))
+        terminations[pgid] = PendingTermination(work: work, remaining: next, dueAt: dependencies.scheduler.uptime + .seconds(delay))
     }
 
     private func groupIsGone(_ pgid: pid_t) -> Bool {
@@ -438,7 +439,9 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
     private func armUnclaimed(_ session: PTYSession, after delay: TimeInterval) {
         session.unclaimedTimer?.cancel()
         let id = session.id
-        session.unclaimedDeadline = dependencies.scheduler.now.addingTimeInterval(delay)
+        // A date from a handoff can be anything if the clock was set.
+        let delay = min(delay, configuration.unclaimedGrace)
+        session.unclaimedDeadline = dependencies.scheduler.uptime + .seconds(delay)
         session.unclaimedTimer = dependencies.scheduler.schedule(after: delay, on: queue) { [weak self] in
             guard let self, let session = sessions[id], session.attachedClient == nil, session.isExited else { return }
             logger.info("unclaimed session=\(id, privacy: .public) dropped after grace")
@@ -488,8 +491,14 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
         // Without a hello'd client nothing is attached, blocked or waiting
         // to be created, so none of that needs carrying.
         let ordered = sessions.values.sorted { $0.createdAt < $1.createdAt }
-        let pending = terminations.map { HostHandoffState.Termination(pgid: $0.key, remainingSignals: $0.value.remaining, dueAt: $0.value.dueAt) }.sorted { $0.pgid < $1.pgid }
-        return HostHandoffState(writtenByHelperVersion: HostProtocolVersion.helperVersion, protocolVersion: HostProtocolVersion.current, writtenAt: dependencies.scheduler.now, sessions: ordered.map { $0.handoffState() }, terminations: pending)
+        let pending = terminations.map { HostHandoffState.Termination(pgid: $0.key, remainingSignals: $0.value.remaining, dueAt: handoffDate($0.value.dueAt)) }.sorted { $0.pgid < $1.pgid }
+        return HostHandoffState(writtenByHelperVersion: HostProtocolVersion.helperVersion, protocolVersion: HostProtocolVersion.current, writtenAt: dependencies.scheduler.now, sessions: ordered.map { $0.handoffState(unclaimedDeadline: $0.unclaimedDeadline.map(handoffDate)) }, terminations: pending)
+    }
+
+    /// The handoff carries dates: now plus what is left of the wait.
+    private func handoffDate(_ deadline: Duration) -> Date {
+        let left = max(.zero, deadline - dependencies.scheduler.uptime)
+        return dependencies.scheduler.now.addingTimeInterval(left / .seconds(1))
     }
 
     /// Rebuilds the registry from a handed-over state, on the inherited
@@ -522,7 +531,7 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
             }
         }
         for termination in state.terminations {
-            escalate(pgid: termination.pgid, next: termination.remainingSignals, after: max(0, termination.dueAt.timeIntervalSince(now)))
+            escalate(pgid: termination.pgid, next: termination.remainingSignals, after: min(configuration.escalationDelay, max(0, termination.dueAt.timeIntervalSince(now))))
         }
         for session in invalid where !session.closing {
             terminate(session)

@@ -152,10 +152,26 @@ nonisolated final class ManualHostScheduler: HostScheduling, @unchecked Sendable
     private let lock = NSLock()
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private var elapsed: TimeInterval = 0
+    /// How far `now` moved without `uptime`.
+    private var clockOffset: TimeInterval = 0
     private var items: [Item] = []
 
     var now: Date {
-        lock.withLock { start.addingTimeInterval(elapsed) }
+        lock.withLock { start.addingTimeInterval(elapsed + clockOffset) }
+    }
+
+    var uptime: Duration {
+        lock.withLock { .seconds(elapsed) }
+    }
+
+    /// The Mac sleeps: the clock goes on, `uptime` and the timers don't.
+    func sleepMac(for seconds: TimeInterval) {
+        moveClock(by: seconds)
+    }
+
+    /// Someone sets the clock, forward or back.
+    func moveClock(by seconds: TimeInterval) {
+        lock.withLock { clockOffset += seconds }
     }
 
     func schedule(after seconds: TimeInterval, on queue: DispatchQueue, _ work: @escaping @Sendable () -> Void) -> HostScheduledWork {

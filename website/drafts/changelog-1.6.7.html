@@ -35,5 +35,9 @@
                 "%" was on a second line and its row was taller than the others. Every row now has the same height. From
                 1000% on, CPU has no decimals, and from 1000&nbsp;MB on, the list shows memory in GB. In a
                 very narrow Pane, the PID column makes room for the names. (#1195)</li>
+                <li><strong>Sleep during an update no longer ends your terminals.</strong> If the Mac went to sleep just while
+                Batty's app was being replaced, the helper that keeps terminals running could end all of them when the Mac
+                woke. It now counts only the time the Mac is awake. The helper that is running does this check, so the
+                update to 1.6.7 itself isn't protected yet; later ones are. (#1198)</li>
             </ul>
         </article>

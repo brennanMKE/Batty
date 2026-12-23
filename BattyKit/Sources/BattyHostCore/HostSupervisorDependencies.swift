@@ -31,6 +31,10 @@ public nonisolated final class HostScheduledWork: @unchecked Sendable {
 /// Where the helper's timers come from, so tests advance time explicitly.
 public nonisolated protocol HostScheduling: Sendable {
     var now: Date { get }
+    /// Time since some fixed moment, not counting time the Mac slept. Use
+    /// it to decide that something took too long; `now` counts sleep and
+    /// moves when the clock is set.
+    var uptime: Duration { get }
     /// Runs `work` on `queue` after `seconds`, unless cancelled first.
     func schedule(after seconds: TimeInterval, on queue: DispatchQueue, _ work: @escaping @Sendable () -> Void) -> HostScheduledWork
 }
@@ -39,6 +43,8 @@ public nonisolated struct DispatchHostScheduler: HostScheduling {
     public init() {}
 
     public var now: Date { Date() }
+
+    public var uptime: Duration { .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))) }
 
     public func schedule(after seconds: TimeInterval, on queue: DispatchQueue, _ work: @escaping @Sendable () -> Void) -> HostScheduledWork {
         let handle = HostScheduledWork()

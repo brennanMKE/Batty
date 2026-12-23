@@ -146,6 +146,100 @@ nonisolated struct HostSupervisorHandoffTests {
         #expect(b.signals.sent.isEmpty)
     }
 
+    /// Hands over an ended terminal that had 6 of its 10 s left when
+    /// `disturb` ran, and returns the time the state still gives it.
+    private func unclaimedRest(_ disturb: (ManualHostScheduler) -> Void) async throws -> TimeInterval {
+        let a = SupervisorHarness()
+        let first = try #require(await a.connectedClient())
+        let (id, pid) = try #require(await a.create(on: first))
+        a.watcher.exit(pid, status: 0)
+        #expect(await a.event { $0 == .reaped(id, status: 0) } != nil)
+        first.close()
+        #expect(await a.event { $0 == .clientClosed } != nil)
+        let second = try #require(await a.connectedClient())
+        second.send(.restoreComplete(claimed: []))
+        second.send(.listSessions)
+        #expect(await second.next(where: { if case .sessions = $0 { true } else { false } }) != nil)
+        second.close()
+        #expect(await a.event { $0 == .clientClosed } != nil)
+        a.scheduler.advance(by: 4)
+        disturb(a.scheduler)
+        let state = try a.supervisor.sync { try a.supervisor.exportHandoff() }
+        let deadline = try #require(state.sessions.first?.unclaimedDeadline)
+        return deadline.timeIntervalSince(a.scheduler.now)
+    }
+
+    @Test func sleepBeforeAHandoffKeepsTheRestOfTheUnclaimedGrace() async throws {
+        #expect(try await unclaimedRest { $0.sleepMac(for: 3600) } == 6)
+    }
+
+    @Test func aClockSetBackDoesNotKeepAnUnclaimedTerminal() async throws {
+        #expect(try await unclaimedRest { $0.moveClock(by: -3600) } == 6)
+    }
+
+    @Test(arguments: [3600.0, -3600.0])
+    func aTerminationInAHandoffGoesOnWithinItsNormalStep(clockJump: TimeInterval) async throws {
+        let a = SupervisorHarness()
+        let client = try #require(await a.connectedClient())
+        let (id, pid) = try #require(await a.create(on: client))
+        client.send(.close(sessionID: id))
+        #expect(await a.event { $0 == .signalled(pgid: pid, signal: SIGHUP) } != nil)
+        client.close()
+        #expect(await a.event { $0 == .clientClosed } != nil)
+        a.scheduler.advance(by: 1)
+        a.scheduler.moveClock(by: clockJump)
+        let state = try a.supervisor.sync { try a.supervisor.exportHandoff() }
+
+        let b = SupervisorHarness()
+        b.scheduler.moveClock(by: a.scheduler.now.timeIntervalSince(b.scheduler.now))
+        b.supervisor.sync { b.supervisor.resume(from: state, fdControl: RecordingFDControl()) }
+        b.scheduler.advance(by: 0.5)
+        b.supervisor.sync {}
+        #expect(b.signals.sent.isEmpty)
+        b.scheduler.advance(by: 0.5)
+        b.supervisor.sync {}
+        #expect(b.signals.signals(to: pid) == [SIGTERM])
+    }
+
+    /// An older helper wrote plain dates, which a clock change moves.
+    @Test func datesFromAnOlderHelperAreLimited() {
+        let b = SupervisorHarness()
+        let now = b.scheduler.now
+        let late = Self.session(pid: 805, masterFD: -1, exitStatus: 0, unclaimed: now.addingTimeInterval(3600))
+        let past = Self.session(pid: 806, masterFD: -1, exitStatus: 0, unclaimed: now.addingTimeInterval(-3600))
+        b.supervisor.sync { b.supervisor.resume(from: Self.state([late, past]), fdControl: RecordingFDControl()) }
+        b.scheduler.advance(by: 0)
+        b.supervisor.sync {}
+        #expect(b.supervisor.sessionInfos.map(\.id) == [late.id])
+        b.scheduler.advance(by: 9)
+        b.supervisor.sync {}
+        #expect(b.supervisor.sessionInfos.map(\.id) == [late.id])
+        b.scheduler.advance(by: 1)
+        b.supervisor.sync {}
+        #expect(b.supervisor.sessionInfos.isEmpty)
+        #expect(b.signals.sent.isEmpty)
+    }
+
+    @Test func terminationDatesFromAnOlderHelperAreLimited() {
+        let b = SupervisorHarness()
+        let now = b.scheduler.now
+        let sessions = [807, 808].map { Self.session(pid: $0, masterFD: -1, closing: true) }
+        let terminations = [
+            HostHandoffState.Termination(pgid: 807, remainingSignals: [SIGKILL], dueAt: now.addingTimeInterval(3600)),
+            HostHandoffState.Termination(pgid: 808, remainingSignals: [SIGKILL], dueAt: now.addingTimeInterval(-3600)),
+        ]
+        b.supervisor.sync { b.supervisor.resume(from: Self.state(sessions, terminations: terminations), fdControl: RecordingFDControl()) }
+        b.scheduler.advance(by: 0)
+        b.supervisor.sync {}
+        #expect(b.signals.signals(to: 808) == [SIGKILL])
+        b.scheduler.advance(by: 1)
+        b.supervisor.sync {}
+        #expect(b.signals.signals(to: 807).isEmpty)
+        b.scheduler.advance(by: 1)
+        b.supervisor.sync {}
+        #expect(b.signals.signals(to: 807) == [SIGKILL])
+    }
+
     @Test func badStateTerminatesEveryInheritedShell() async {
         let b = SupervisorHarness()
         let fdControl = RecordingFDControl()

@@ -63,7 +63,7 @@ nonisolated struct PTYSessionSIGPIPETests {
         close(fds[1])
         let pending = queue.sync {
             session.write(Data("x".utf8))
-            return session.handoffState().pendingInput
+            return session.handoffState(unclaimedDeadline: nil).pendingInput
         }
         #expect(pending.isEmpty)
         #expect(fcntl(fds[0], F_GETNOSIGPIPE) == 1)

@@ -331,6 +331,55 @@ nonisolated struct HostReplacementMonitorTests {
         #expect(await rig.decisions.next() == .exec(path: "/Applications/Batty Beta.app/Contents/Resources/bin/BattyHost"))
     }
 
+    /// Looks once a second; the first `check` is not counted.
+    private func look(_ rig: Rig, times: Int) {
+        for _ in 0..<times {
+            rig.scheduler.advance(by: 1)
+            rig.flush()
+        }
+    }
+
+    /// The app is missing for 5 s, then `disturb` runs: the grace still ends
+    /// after 30 s awake, no sooner and no later.
+    private func expectFullGrace(_ disturb: (ManualHostScheduler) -> Void) {
+        let rig = Rig()
+        rig.fake.inspection = .missing
+        rig.check()
+        look(rig, times: 5)
+        disturb(rig.scheduler)
+        look(rig, times: 24)
+        #expect(rig.decisions.buffered.isEmpty)
+        look(rig, times: 1)
+        #expect(rig.decisions.buffered == [.shutdownIncompatible(old: HostHandoffVersion.current, new: nil)])
+    }
+
+    @Test func sleepWhileTheAppIsMissingDoesNotUseUpTheGrace() {
+        expectFullGrace { $0.sleepMac(for: 3600) }
+    }
+
+    @Test func aClockSetForwardEndsNothing() {
+        expectFullGrace { $0.moveClock(by: 86400) }
+    }
+
+    @Test func aClockSetBackDoesNotStopTheGrace() {
+        expectFullGrace { $0.moveClock(by: -86400) }
+    }
+
+    @Test func anAppThatIsBackAfterTheSleepIsTakenOver() async {
+        let rig = Rig()
+        rig.fake.inspection = .missing
+        rig.check()
+        look(rig, times: 5)
+        rig.scheduler.sleepMac(for: 3600)
+        look(rig, times: 1)
+        rig.fake.inspection = .replaced(cdhash: Data([2]))
+        look(rig, times: 1)
+        #expect(rig.fake.probeCount == 1)
+        rig.fake.answerProbe(Self.compatible)
+        rig.flush()
+        #expect(rig.decisions.buffered == [.exec(path: Self.hostPath)])
+    }
+
     @Test func replacedWithNoSessionsExitsNow() async {
         let rig = Rig()
         rig.fake.inspection = .replaced(cdhash: Data([2]))
@@ -415,6 +464,21 @@ nonisolated struct HostReplacementMonitorTests {
         rig.flush()
         #expect(rig.scheduler.pendingCount == 0)
         #expect(rig.fake.probeCount == 3)
+    }
+
+    @Test func theRetryAfterFinishingCountsOnlyTimeAwake() async {
+        let rig = Rig()
+        await finishByExecFailures(rig)
+        rig.scheduler.sleepMac(for: 3600)
+        rig.monitor.trigger(.clientConnected)
+        rig.flush()
+        #expect(rig.scheduler.pendingCount == 0)
+        rig.scheduler.moveClock(by: -7200)
+        rig.scheduler.advance(by: 60)
+        rig.flush()
+        rig.monitor.trigger(.clientConnected)
+        rig.flush()
+        #expect(rig.scheduler.pendingCount == 1)
     }
 
     @Test func fileEventStaysIgnoredOnceFinished() async {

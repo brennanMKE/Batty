@@ -33,7 +33,8 @@ nonisolated final class PTYSession: @unchecked Sendable {
     var closing = false
     var watch: HostScheduledWork?
     var unclaimedTimer: HostScheduledWork?
-    var unclaimedDeadline: Date?
+    /// The scheduler's `uptime` at which the unclaimed timer fires.
+    var unclaimedDeadline: Duration?
 
     /// Each chunk read from the master, after it went into the ring.
     var onOutput: ((PTYSession, Data) -> Void)?
@@ -69,11 +70,10 @@ nonisolated final class PTYSession: @unchecked Sendable {
         self.exitStatus = state.exitStatus
         self.closing = state.closing
         self.input = PTYInputQueue(waiting: state.pendingInput, written: state.writtenPaste)
-        self.unclaimedDeadline = state.unclaimedDeadline
         self.queue = queue
     }
 
-    func handoffState() -> HostHandoffState.Session {
+    func handoffState(unclaimedDeadline: Date?) -> HostHandoffState.Session {
         HostHandoffState.Session(id: id, pid: pid, masterFD: masterFD, cols: cols, rows: rows, createdAt: createdAt, startedUptimeNanoseconds: startedUptime, clientMetadata: clientMetadata, exitStatus: exitStatus, closing: closing, pendingInput: input.waiting, writtenPaste: input.written, unclaimedDeadline: unclaimedDeadline, ring: HostHandoffState.Ring(capacity: ring.capacity, contents: ring.contents(), totalWritten: ring.totalWritten), modes: modes)
     }
 
