@@ -208,7 +208,7 @@ struct CopyRemoteSessionTests {
 
         try selectServerSession(f)
         try copy(f, model, remote: Self.folder("/srv/app"), opensOn: .remote)
-        #expect(model.validate().warnings == [.remoteServer: "Remote, Remote folder and Open on were filled in from this Session, whose terminals are on gordon."])
+        #expect(model.validate().warnings == [.remoteServer: "Server, the folder there and Open on were filled in from this Session, whose terminals are on gordon."])
         model.setRemoteServer(pin: nil)
         #expect(model.draft?.opensOn == .thisMac)
         #expect(model.validate().warnings[.remoteServer] == nil)
@@ -218,7 +218,7 @@ struct CopyRemoteSessionTests {
 
         try select(f, tabs: [remoteTab(nil)])
         try copy(f, model, remote: Self.folder(""), opensOn: .remote)
-        #expect(model.validate().warnings[.remoteServer] == "Remote and Open on were filled in from this Session, whose terminals are on gordon.")
+        #expect(model.validate().warnings[.remoteServer] == "Server and Open on were filled in from this Session, whose terminals are on gordon.")
         #expect(model.validate().errors == [.remoteFolder: "Enter the folder on gordon."])
         #expect(f.store.projectStore.project(id: stored.id) == stored)
     }
@@ -248,7 +248,7 @@ struct CopyRemoteSessionTests {
         try copy(f, model, remote: Self.folder("/srv", on: Self.rimu), opensOn: .remote)
         #expect(folders(model) == [".", "."])
         #expect(model.validate().warnings == [
-            .remoteServer: "This Session's terminals are on gordon, not on the server chosen here, so Remote is unchanged.",
+            .remoteServer: "This Session's terminals are on gordon, not on the server chosen here, so Server is unchanged.",
             .tabDirectory(slot: 0, tab: 0): CaptureTextTests.tabMeasured, .tabDirectory(slot: 0, tab: 1): CaptureTextTests.tabMeasured,
         ])
         model.setRemoteServer(pin: "aa11")

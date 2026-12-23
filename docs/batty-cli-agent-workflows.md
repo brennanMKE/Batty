@@ -506,7 +506,7 @@ there, also with `--path`; no file on this Mac is read for it.
 
 In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_*`) `project create`
 and `project edit` are refused: ask the user to choose **Projects > Save
-Session as Project…** in Batty on their Mac, with **Remote** and **Open on**
+Session as Project…** in Batty on their Mac, with **Server** and **Open on**
 set to the server. Most other verbs are refused there too; `remoteTerminal` in
 `batty capabilities --json` says what each one does.
 

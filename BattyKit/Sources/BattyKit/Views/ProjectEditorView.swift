@@ -417,7 +417,7 @@ private struct ProjectThemeRow: View {
             }
             FieldMessages(error: nil, warning: validation.warnings[.theme], identifier: "project-editor.theme")
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .padding(.bottom, 8)
         .sheet(isPresented: $isEditing) {
             ProjectThemeSheet(isPresented: $isEditing, model: model)
@@ -434,7 +434,7 @@ private struct ProjectStartupCommandsRow: View {
             toggleRow
             FieldMessages(error: nil, warning: validation.warnings[.startupCommands], identifier: "project-editor.startup-commands")
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .padding(.bottom, 8)
     }
 
@@ -497,7 +497,7 @@ private struct ProjectBackgroundRow: View {
                     .accessibilityIdentifier("project-editor.background.shared-image-message")
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .padding(.bottom, 8)
         .sheet(isPresented: $isEditing) {
             if let library = model.backgrounds, let images = model.imageLibrary {
@@ -536,64 +536,205 @@ private struct FieldMessages: View {
     }
 }
 
-private struct ProjectHeaderFields: View {
+/// A header label. It never gives way: only the text fields and the Server
+/// popup shrink in a narrow window.
+private struct HeaderLabel: View {
+    let text: LocalizedStringKey
+
+    init(_ text: LocalizedStringKey) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize()
+    }
+}
+
+/// One child at its ideal width, or at `cap` when that is wider. A
+/// `maxWidth` frame would stretch a narrow child to the cap.
+private struct CappedWidth: Layout {
+    let cap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let ideal = child.sizeThatFits(.unspecified)
+        return CGSize(width: min(ideal.width, cap), height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGFloat? {
+        subviews.first.map { bounds.minY + $0.dimensions(in: ProposedViewSize(bounds.size))[guide] }
+    }
+}
+
+/// A segmented control doesn't shrink, so Open on shows a long server name
+/// shortened in the middle.
+nonisolated func shortServerName(_ name: String) -> String {
+    name.count <= 14 ? name : "\(name.prefix(7))\u{2026}\(name.suffix(6))"
+}
+
+/// The Server row: its second child, Open on, goes beside the first when both
+/// fit at their ideal widths, else on a line of its own. The folder's text
+/// doesn't change its ideal width, so Open on stays put while the user types.
+/// Not `ViewThatFits`, which holds a copy of the controls for each choice: a
+/// field being edited would lose focus whenever the choice changes.
+private struct ServerRowLayout: Layout {
+    let spacing: CGFloat
+    let lineSpacing: CGFloat
+
+    private struct Arrangement {
+        var origins: [CGPoint] = []
+        var proposals: [ProposedViewSize] = []
+        var size = CGSize.zero
+        var firstTextBaseline: CGFloat = 0
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(subviews, width: proposal.width).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let arrangement = arrange(subviews, width: proposal.width)
+        for (index, subview) in subviews.enumerated() {
+            let origin = arrangement.origins[index]
+            subview.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y), proposal: arrangement.proposals[index])
+        }
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGFloat? {
+        guard guide == .firstTextBaseline, !subviews.isEmpty else { return nil }
+        return bounds.minY + arrange(subviews, width: proposal.width).firstTextBaseline
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat?) -> Arrangement {
+        guard let first = subviews.first else { return Arrangement() }
+        let whole = ProposedViewSize(width: width, height: nil)
+        guard subviews.count > 1 else {
+            let size = first.dimensions(in: whole)
+            return Arrangement(
+                origins: [.zero], proposals: [whole], size: CGSize(width: size.width, height: size.height),
+                firstTextBaseline: size[.firstTextBaseline])
+        }
+        let second = subviews[1]
+        let trailing = second.dimensions(in: .unspecified)
+        let isBeside = width.map { first.sizeThatFits(.unspecified).width + spacing + trailing.width <= $0 } ?? true
+        let firstProposal = isBeside ? ProposedViewSize(width: width.map { $0 - spacing - trailing.width }, height: nil) : whole
+        let leading = first.dimensions(in: firstProposal)
+        let leadingBaseline = leading[.firstTextBaseline]
+        guard isBeside else {
+            return Arrangement(
+                origins: [.zero, CGPoint(x: 0, y: leading.height + lineSpacing)],
+                proposals: [firstProposal, .unspecified],
+                size: CGSize(width: max(leading.width, trailing.width), height: leading.height + lineSpacing + trailing.height),
+                firstTextBaseline: leadingBaseline)
+        }
+        let trailingBaseline = trailing[.firstTextBaseline]
+        let baseline = max(leadingBaseline, trailingBaseline)
+        return Arrangement(
+            origins: [
+                CGPoint(x: 0, y: baseline - leadingBaseline),
+                CGPoint(x: leading.width + spacing, y: baseline - trailingBaseline),
+            ],
+            proposals: [firstProposal, .unspecified],
+            size: CGSize(
+                width: leading.width + spacing + trailing.width,
+                height: baseline + max(leading.height - leadingBaseline, trailing.height - trailingBaseline)),
+            firstTextBaseline: baseline)
+    }
+}
+
+struct ProjectHeaderFields: View {
     let model: ProjectEditorViewModel
     let validation: ProjectEditorValidation
 
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Name").font(.caption).foregroundStyle(.secondary)
-                TextField("Name", text: Binding(get: { model.draft?.name ?? "" }, set: { model.setName($0) }), prompt: Text("Project name"))
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("project-editor.name")
+        Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 4) {
+            GridRow {
+                HeaderLabel("Name")
+                nameRow
+            }
+            messageRow {
                 FieldMessages(error: validation.errors[.name], warning: nil, identifier: "project-editor.name")
             }
-            .frame(width: 200)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Root folder").font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    TextField("Root folder", text: Binding(get: { model.draft?.rootPath ?? "" }, set: { model.setRootPath($0) }), prompt: Text("/path/to/folder"))
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(.body, design: .monospaced))
-                        .accessibilityIdentifier("project-editor.root")
-                    Button("Choose\u{2026}") { chooseRoot() }
-                        .accessibilityIdentifier("project-editor.root.choose")
-                }
+            GridRow {
+                HeaderLabel("Folder")
+                folderRow
+            }
+            messageRow {
                 FieldMessages(error: validation.errors[.root], warning: validation.warnings[.root], identifier: "project-editor.root")
+            }
+            if model.showsRemoteRows {
+                GridRow(alignment: .firstTextBaseline) {
+                    HeaderLabel("Server")
+                    ProjectServerRow(model: model)
+                }
+            }
+            messageRow {
                 if model.showsRemoteRows {
-                    ProjectRemoteRows(model: model, validation: validation)
+                    ProjectServerMessages(model: model, validation: validation)
                 }
                 FieldMessages(error: nil, warning: validation.warnings[.opensOn], identifier: "project-editor.opens-on")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Session color").font(.caption).foregroundStyle(.secondary)
-                ProjectColorSwatches(model: model)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Symbol").font(.caption).foregroundStyle(.secondary)
-                ProjectSymbolPicker(model: model)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Sharing").font(.caption).foregroundStyle(.secondary)
-                Toggle(
-                    "Shared",
-                    isOn: Binding(get: { model.draft?.isShared ?? false }, set: { model.setShared($0) })
-                )
-                .toggleStyle(.checkbox)
-                .help(String(localized: "Shared Projects sync with iCloud", comment: "Project Editor and picker: help for the Shared checkbox"))
-                .accessibilityIdentifier("project-editor.shared")
             }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
+    }
+
+    private var nameRow: some View {
+        HStack(spacing: 12) {
+            TextField("Name", text: Binding(get: { model.draft?.name ?? "" }, set: { model.setName($0) }), prompt: Text("Project name"))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("project-editor.name")
+            HStack(spacing: 6) {
+                HeaderLabel("Color")
+                ProjectColorSwatches(model: model)
+                    .fixedSize()
+            }
+            HStack(spacing: 6) {
+                HeaderLabel("Symbol")
+                ProjectSymbolPicker(model: model)
+                    .fixedSize()
+            }
+            Toggle(
+                "Shared",
+                isOn: Binding(get: { model.draft?.isShared ?? false }, set: { model.setShared($0) })
+            )
+            .toggleStyle(.checkbox)
+            .fixedSize()
+            .help(String(localized: "Shared Projects sync with iCloud", comment: "Project Editor and picker: help for the Shared checkbox"))
+            .accessibilityIdentifier("project-editor.shared")
+        }
+    }
+
+    private var folderRow: some View {
+        HStack(spacing: 8) {
+            TextField("Folder", text: Binding(get: { model.draft?.rootPath ?? "" }, set: { model.setRootPath($0) }), prompt: Text("/path/to/folder"))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .font(.system(.body, design: .monospaced))
+                .accessibilityIdentifier("project-editor.root")
+            Button("Choose\u{2026}") { chooseRoot() }
+                .fixedSize()
+                .accessibilityIdentifier("project-editor.root.choose")
+        }
+    }
+
+    /// Always in the grid, so a message that comes or goes doesn't rebuild
+    /// the rows around it.
+    private func messageRow(@ViewBuilder _ messages: () -> some View) -> some View {
+        GridRow {
+            Color.clear.frame(width: 0, height: 0)
+            VStack(alignment: .leading, spacing: 4, content: messages)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
     }
 
     private func chooseRoot() {
@@ -601,86 +742,121 @@ private struct ProjectHeaderFields: View {
     }
 }
 
-/// The Remote popup, Remote folder and Open on rows. Shown only when the
-/// model's `showsRemoteRows` says so; every write is a user action.
-private struct ProjectRemoteRows: View {
+/// The Server popup and, with a server chosen, its folder and Open on. Shown
+/// only when the model's `showsRemoteRows` says so; every write is a user
+/// action.
+private struct ProjectServerRow: View {
     let model: ProjectEditorViewModel
-    let validation: ProjectEditorValidation
     @Environment(\.openSettings) private var openSettings
 
     private var serverPin: Binding<String> {
         Binding(get: { model.draft?.remote?.serverKeyHash ?? "" }, set: { model.setRemoteServer(pin: $0.isEmpty ? nil : $0) })
     }
 
+    private var chosenTitle: String {
+        model.remoteServerChoices.first { $0.pin == serverPin.wrappedValue }?.title ?? ""
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text("Remote").font(.caption).foregroundStyle(.secondary)
-                Picker("Remote", selection: serverPin) {
-                    Text("None", comment: "Project Editor: Remote popup entry for no server").tag("")
-                    ForEach(model.remoteServerChoices) { choice in
-                        Text(choice.title).tag(choice.pin)
-                    }
-                }
-                .labelsHidden()
-                .fixedSize()
-                .accessibilityIdentifier("project-editor.remote.server")
-                if model.draft?.remote != nil, !model.remoteServerIsPaired {
-                    Button("Pair\u{2026}") { openSettings() }
-                        .accessibilityIdentifier("project-editor.remote.pair")
+        ServerRowLayout(spacing: 12, lineSpacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                popup
+                if let name = model.remoteServerName {
+                    folderControls(name)
                 }
             }
-            FieldMessages(error: validation.errors[.remoteServer], warning: validation.warnings[.remoteServer], identifier: "project-editor.remote.server")
             if let name = model.remoteServerName {
-                HStack(spacing: 8) {
-                    Text("Remote folder").font(.caption).foregroundStyle(.secondary)
-                    TextField("Remote folder", text: Binding(get: { model.draft?.remote?.rootPath ?? "" }, set: { model.setRemoteRoot($0) }), prompt: Text("~/Developer/Batty"))
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(.body, design: .monospaced))
-                        .accessibilityIdentifier("project-editor.remote.folder")
-                    let recent = model.recentRemoteFolderChoices
-                    if !recent.isEmpty {
-                        Menu {
-                            ForEach(recent, id: \.self) { folder in
-                                Button(folder) { model.setRemoteRoot(folder) }
-                            }
-                        } label: {
-                            Image(systemName: "clock")
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                        .help(String(localized: "Recent folders on \(name)", comment: "Project Editor: help for the recent remote folders menu; the argument is the server's name"))
-                        .accessibilityIdentifier("project-editor.remote.folder.recent")
-                    }
-                }
-                FieldMessages(error: validation.errors[.remoteFolder], warning: nil, identifier: "project-editor.remote.folder")
-                HStack(spacing: 8) {
-                    Text("Open on").font(.caption).foregroundStyle(.secondary)
-                    Picker("Open on", selection: Binding(get: { model.draft?.opensOn ?? .thisMac }, set: { model.setOpensOn($0) })) {
-                        Text("This Mac", comment: "Project Editor: Open on choice").tag(ProjectOpensOn.thisMac)
-                        Text(name).tag(ProjectOpensOn.remote)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-                    .accessibilityIdentifier("project-editor.remote.opensOn")
-                }
-                if model.draft?.opensOn == .remote {
-                    Text("Tabs open on \(name), and \u{2318}T makes new ones there.", comment: "Project Editor: caption when a Project opens on a server; the argument is its name")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if model.draft?.isShared == true {
-                    Text("Shared Projects work best opened on \(name): your other Macs then use the same folder and the same terminals.", comment: "Project Editor: caption for a Shared Project with a server; the argument is its name")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                opensOn(name)
             }
         }
-        .padding(.top, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var popup: some View {
+        CappedWidth(cap: 170) {
+            Picker("Server", selection: serverPin) {
+                Text("None", comment: "Project Editor: Server popup entry for no server").tag("")
+                ForEach(model.remoteServerChoices) { choice in
+                    Text(choice.title).tag(choice.pin)
+                }
+            }
+            .labelsHidden()
+            .accessibilityIdentifier("project-editor.remote.server")
+        }
+        .help(chosenTitle)
+    }
+
+    @ViewBuilder
+    private func folderControls(_ name: String) -> some View {
+        if !model.remoteServerIsPaired {
+            Button("Pair\u{2026}") { openSettings() }
+                .fixedSize()
+                .accessibilityIdentifier("project-editor.remote.pair")
+        }
+        TextField(
+            String(localized: "Folder on \(name)", comment: "Project Editor: accessibility label of the Project's folder on its server; the argument is the server's name"),
+            text: Binding(get: { model.draft?.remote?.rootPath ?? "" }, set: { model.setRemoteRoot($0) }),
+            prompt: Text("~/Developer/Batty")
+        )
+        .labelsHidden()
+        .textFieldStyle(.roundedBorder)
+        .font(.system(.body, design: .monospaced))
+        .frame(minWidth: 180, idealWidth: 180, maxWidth: .infinity)
+        .accessibilityIdentifier("project-editor.remote.folder")
+        let recent = model.recentRemoteFolderChoices
+        if !recent.isEmpty {
+            Menu {
+                ForEach(recent, id: \.self) { folder in
+                    Button(folder) { model.setRemoteRoot(folder) }
+                }
+            } label: {
+                Image(systemName: "clock")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(String(localized: "Recent folders on \(name)", comment: "Project Editor: help for the recent remote folders menu; the argument is the server's name"))
+            .accessibilityIdentifier("project-editor.remote.folder.recent")
+        }
+    }
+
+    private func opensOn(_ name: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HeaderLabel("Open on")
+            Picker("Open on", selection: Binding(get: { model.draft?.opensOn ?? .thisMac }, set: { model.setOpensOn($0) })) {
+                Text("This Mac", comment: "Project Editor: Open on choice").tag(ProjectOpensOn.thisMac)
+                Text(shortServerName(name)).tag(ProjectOpensOn.remote)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+            .help(name)
+            .accessibilityValue(model.draft?.opensOn == .remote ? Text(name) : Text("This Mac", comment: "Project Editor: Open on choice"))
+            .accessibilityIdentifier("project-editor.remote.opensOn")
+        }
+    }
+}
+
+private struct ProjectServerMessages: View {
+    let model: ProjectEditorViewModel
+    let validation: ProjectEditorValidation
+
+    var body: some View {
+        FieldMessages(error: validation.errors[.remoteServer], warning: validation.warnings[.remoteServer], identifier: "project-editor.remote.server")
+        if let name = model.remoteServerName {
+            FieldMessages(error: validation.errors[.remoteFolder], warning: nil, identifier: "project-editor.remote.folder")
+            if model.draft?.opensOn == .remote {
+                Text("Tabs open on \(name), and \u{2318}T makes new ones there.", comment: "Project Editor: caption when a Project opens on a server; the argument is its name")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if model.draft?.isShared == true {
+                Text("Shared Projects work best opened on \(name): your other Macs then use the same folder and the same terminals.", comment: "Project Editor: caption for a Shared Project with a server; the argument is its name")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 
@@ -702,9 +878,10 @@ private struct ProjectColorSwatches: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 0) {
             ColorPicker("Custom color", selection: panelColor, supportsOpacity: false)
                 .labelsHidden()
+                .padding(.trailing, 6)
                 .accessibilityIdentifier("project-editor.color.custom")
             ForEach(SessionColor.allCases, id: \.rawValue) { color in
                 Button {
@@ -717,7 +894,7 @@ private struct ProjectColorSwatches: View {
                             Circle().strokeBorder(Color.primary, lineWidth: 2).frame(width: 24, height: 24)
                         }
                     }
-                    .frame(width: 26, height: 26)
+                    .frame(width: 24, height: 26)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -757,7 +934,7 @@ private struct ProjectLayoutSection: View {
                     if model.copyFromCurrentSession() == .needsConfirmation { pendingCopy = true }
                 }
                 .help(model.showsRemoteRows
-                    ? String(localized: "Replace the layout, Pane kinds and Tabs with those of the selected Session. If no server is chosen and all its terminals are on one, fills it in. Pane sizes are not copied.", comment: "Project Editor: Copy from current Session help, with the Remote rows shown")
+                    ? String(localized: "Replace the layout, Pane kinds and Tabs with those of the selected Session. If no server is chosen and all its terminals are on one, fills it in. Pane sizes are not copied.", comment: "Project Editor: Copy from current Session help, with the Server row shown")
                     : String(localized: "Replace the layout, Pane kinds and Tabs with those of the selected Session. Pane sizes are not copied.", comment: "Project Editor: Copy from current Session help"))
                 .accessibilityIdentifier("project-editor.copy-from-session")
             }

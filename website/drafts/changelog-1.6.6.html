@@ -32,6 +32,11 @@
             </ul>
             <h3>Fixes</h3>
             <ul>
+                <li><strong>The top of the Project Editor fits its window again.</strong> With a server paired, it had large
+                gaps, labels without text and fields too short to read, and it could be wider than the window. It now has
+                one row each for the name, the <strong>Folder</strong> and the <strong>Server</strong>, and everything fits
+                at the smallest window size. <strong>Server</strong> was called <strong>Remote</strong>; when you choose
+                one, its folder and <strong>Open on</strong> are in the same row. (#1092)</li>
                 <li><strong>localhost links in remote terminals.</strong> A <code>localhost</code> link in a remote
                 terminal opened your Mac's own <code>localhost</code>: nothing, or a different project's server. Batty now
                 opens the page at the other Mac's Tailscale address if the port is shared there, both when you ⌘-click and

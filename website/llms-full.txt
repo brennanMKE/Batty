@@ -1337,9 +1337,9 @@ If **Keep terminals running when Batty quits** is on in **Settings › Advanced 
 
 ## Remote Projects
 
-With Remote Terminals on and a server paired, the Project Editor shows **Remote**, **Remote folder** and **Open on** under the root folder. Choose the server and the Project's folder there (`~` is the server's home), then **Open on:** and the server's name.
+With Remote Terminals on and a server paired, the Project Editor shows a **Server** row under **Folder**. Choose the server, and the row also shows the Project's folder there (`~` is the server's home) and **Open on**. Enter the folder on the server, then choose **Open on:** and the server's name.
 
-**Projects ▸ Save Session as Project…** fills in all three when every terminal in the Session is on one Paired Server: the server, the folder the Tabs share there, and **Open on** set to the server. You can change them before you save. If the Session has terminals on more than one computer, no server is filled in, and a line under **Remote** says so.
+**Projects ▸ Save Session as Project…** fills in all three when every terminal in the Session is on one Paired Server: the server, the folder the Tabs share there, and **Open on** set to the server. You can change them before you save. If the Session has terminals on more than one computer, no server is filled in, and a line under **Server** says so.
 
 - The Project's Tabs then open on that server, in the remote folder. Opening it again finds the same terminals if they are still running, and doesn't type their startup commands again.
 - A terminal someone else controls, or another Mac made, is observed. When another Mac made it, the Tab's context menu says which one and offers **Start My Own**: a new terminal on the server in the same folder, controlled from this Mac, with the Tab's startup command if this Mac would run it on open. The other Mac's terminal keeps running, and opening the Project again on this Mac reconnects to your own. If the server can't create it, the Tab keeps observing and the menu shows why.
@@ -1394,7 +1394,7 @@ In a remote terminal, `batty` (if installed on the server) can't reach the Batty
 - **Reaches your Mac:** `batty notify`.
 - **Acts on the server:** `batty server`, `batty status` and `batty ping`. They name the server and never start Batty there.
 - **Works as usual:** `batty capabilities`, `batty mcp`, `batty agent install` and `batty agent context`.
-- **Refused:** every other command. To open another terminal, choose **File > New Remote Terminal** on your Mac; to save a Project, **Projects > Save Session as Project…** there, with **Remote** and **Open on** set to the server. For the terminals Belfry runs on the server, use the `belfry` commands.
+- **Refused:** every other command. To open another terminal, choose **File > New Remote Terminal** on your Mac; to save a Project, **Projects > Save Session as Project…** there, with **Server** and **Open on** set to the server. For the terminals Belfry runs on the server, use the `belfry` commands.
 
 `batty capabilities --json` gives the same answer for each command as `remoteTerminal`, and the MCP server lists only the tools that work there.
 

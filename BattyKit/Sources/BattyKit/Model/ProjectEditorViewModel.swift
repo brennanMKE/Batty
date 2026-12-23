@@ -139,7 +139,7 @@ final class ProjectEditorViewModel {
     /// A stored Project was loaded for editing: the user action that may fetch
     /// its Tabs' images.
     @ObservationIgnored var projectLoaded: @MainActor (Project) -> Void
-    /// The paired Belfry servers, for the Remote popup.
+    /// The paired Belfry servers, for the Server popup.
     @ObservationIgnored private let remoteServers: @MainActor () -> [RemoteServerRef]
     /// The Remote Terminals gate: the flag and the user's opt-in.
     @ObservationIgnored private let remoteGateOpen: @MainActor () -> Bool
@@ -431,7 +431,7 @@ final class ProjectEditorViewModel {
 
     // MARK: - Remote
 
-    /// One entry of the Remote popup.
+    /// One entry of the Server popup.
     struct RemoteServerChoice: Identifiable, Equatable {
         let pin: String
         let title: String
@@ -453,7 +453,7 @@ final class ProjectEditorViewModel {
             let name = remote.serverName.isEmpty ? String(remote.serverKeyHash.prefix(8)) : remote.serverName
             choices.append(RemoteServerChoice(
                 pin: remote.serverKeyHash,
-                title: String(localized: "\(name) (not paired on this Mac)", comment: "Project Editor: Remote popup entry for a server this Mac isn't paired with; the argument is its name"),
+                title: String(localized: "\(name) (not paired on this Mac)", comment: "Project Editor: Server popup entry for a server this Mac isn't paired with; the argument is its name"),
                 isPaired: false))
         }
         return choices

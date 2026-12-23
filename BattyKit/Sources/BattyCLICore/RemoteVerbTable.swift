@@ -129,7 +129,7 @@ public nonisolated enum RemoteVerbTable {
     private static let sessionsOnHost = RemoteRefusal(
         "it would show {app}'s Sessions on {host}, not the ones the user is looking at in Batty on another Mac",
         instead: "`belfry context` says what you can do in this terminal.")
-    private static let saveSessionAsProject = "Ask the user to select this terminal's Session in Batty on their Mac, choose Projects > Save Session as Project… (Save Session as New Project… if it came from a saved Project), check that Remote and Open on are {host} and Remote folder is this Session's folder there, choose a Root folder if the editor asks for one, and click Save."
+    private static let saveSessionAsProject = "Ask the user to select this terminal's Session in Batty on their Mac, choose Projects > Save Session as Project… (Save Session as New Project… if it came from a saved Project), check that Server and Open on are {host} and the folder beside Server is this Session's folder there, choose a Folder if the editor asks for one, and click Save."
     private static let askForNewTerminal = "Ask the user to select this terminal in Batty on their Mac and choose File > New Remote Terminal (then this server, if it lists several)."
     private static let useNotify = "To get the user's attention, use `{cli} notify --title <text>`."
     private static let actsOnHost = RemoteRefusal(
