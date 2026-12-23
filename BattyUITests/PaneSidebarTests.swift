@@ -189,4 +189,46 @@ nonisolated final class PaneSidebarTests: XCTestCase {
         XCTAssertFalse(eye.isEnabled,
                        "The last visible pane's eye must be disabled (≥1 visible invariant)")
     }
+
+    /// A Pane that was hidden while its neighbour was split comes back with a
+    /// width (#1147).
+    @MainActor
+    func testShowingAPaneAfterASplitGivesItAWidth() throws {
+        let app = BattyUITestHarness.launchBatty()
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        app.typeKey("d", modifierFlags: [.command])
+
+        let prefix = "pane-terminal."
+        XCTAssertTrue(
+            waitFor({ BattyScreen.identifiers(withPrefix: prefix, in: app).count == 2 }, timeout: 10),
+            "Cmd-D must give two panes"
+        )
+        let left = try XCTUnwrap(BattyScreen.elements(withPrefix: prefix, in: app).min { $0.frame.minX < $1.frame.minX })
+        let paneID = String(left.identifier.dropFirst(prefix.count))
+
+        let eye = BattyScreen.element("pane-eye-button.\(paneID)", in: app)
+        XCTAssertTrue(eye.waitForExistence(timeout: 5))
+        eye.click()
+        XCTAssertTrue(
+            waitFor({ !BattyScreen.identifiers(withPrefix: prefix, in: app).contains(prefix + paneID) }, timeout: 5),
+            "The left pane must be hidden"
+        )
+
+        app.typeKey("d", modifierFlags: [.command])
+        XCTAssertTrue(
+            waitFor({ BattyScreen.identifiers(withPrefix: prefix, in: app).count == 2 }, timeout: 10),
+            "Cmd-D must split the visible pane"
+        )
+
+        let row = BattyScreen.element("pane-row.\(paneID)", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+
+        let shown = BattyScreen.element(prefix + paneID, in: app)
+        XCTAssertTrue(shown.waitForExistence(timeout: 5), "The hidden pane must be shown again")
+        XCTAssertTrue(waitFor({ shown.frame.width > 100 }, timeout: 5),
+                      "The pane must come back with a usable width, got \(shown.frame.width)")
+    }
 }

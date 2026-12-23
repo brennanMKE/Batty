@@ -51,6 +51,15 @@
                 <strong>A script that relied on an empty value has to leave the option out.</strong> A <code>~</code> or
                 <code>~name</code> that the shell didn't expand now works for <code>server serve</code> and
                 <code>pane split --path</code>. (#1142)</li>
+                <li><strong>After a relaunch, a hidden Pane no longer has the focus.</strong> If the Pane you used last
+                couldn't be restored, such as an LM Studio Pane, the focus could go to a hidden terminal, and ⌘W closed it
+                unseen. A visible Pane now gets the focus. (#1145)</li>
+                <li><strong>A hidden Pane comes back with a size.</strong> If you split a terminal while the Pane beside it was
+                hidden, showing that Pane again gave it the focus but no width. It now comes back with its share of the
+                space. (#1147)</li>
+                <li><strong>Hiding a Pane goes back to the one you used before,</strong> as closing one does, instead of to the
+                first Pane. ⌃⌘-arrow now moves the nearest divider you can see; beside a hidden Pane it changed that Pane's
+                size and nothing moved. (#1150)</li>
                 <li><strong><code>batty project edit</code> with an image no longer undoes other changes.</strong> A change
                 saved to the Project while the image was downloading, in the Project Editor, by another command or on
                 another Mac, was put back to what it was. Now only the options you give are changed, so an agent can run

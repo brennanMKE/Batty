@@ -1053,13 +1053,36 @@ public final class SplitTree {
         in newRoot: SplitTreeNode,
         history: [UUID]
     ) -> UUID {
-        if let fromHistory = history.first(where: { newRoot.findPane(id: $0)?.isHidden == false }) {
+        visibleSuccessor(sibling: sibling, in: newRoot, history: history) ?? newRoot.firstLeafPaneID
+    }
+
+    /// The Pane that takes the focus when the focused Pane `id` is hidden: the
+    /// one closing it would focus (`removePane(id:)`), but nil instead of a
+    /// hidden Pane when no other Pane is visible. Call it before hiding.
+    func focusSuccessor(hiding id: UUID) -> UUID? {
+        Self.visibleSuccessor(
+            sibling: SplitTreeNode.siblingSubtree(of: id, in: root),
+            in: root,
+            history: focusHistory,
+            excluding: id
+        )
+    }
+
+    /// The last used visible Pane, then the first visible one of `sibling`,
+    /// then the first visible one of `root`.
+    private static func visibleSuccessor(
+        sibling: SplitTreeNode?,
+        in root: SplitTreeNode,
+        history: [UUID],
+        excluding excluded: UUID? = nil
+    ) -> UUID? {
+        if let fromHistory = history.first(where: { $0 != excluded && root.findPane(id: $0)?.isHidden == false }) {
             return fromHistory
         }
         if let visibleSiblingLeaf = sibling?.firstVisibleLeafPaneID {
             return visibleSiblingLeaf
         }
-        return newRoot.firstVisibleLeafPaneID ?? newRoot.firstLeafPaneID
+        return root.visibleLeafPanes.first { $0.id != excluded }?.id
     }
 
     public func updateRatio(forSplitID id: UUID, to newRatio: Double) {
@@ -1088,10 +1111,11 @@ public final class SplitTree {
     /// axis (`.left`/`.right` need a `.horizontal` ancestor, `.up`/`.down` a
     /// `.vertical` one) — not necessarily the immediate parent, since a
     /// perpendicular parent split has no meaningful effect along that axis
-    /// and the search walks past it to the next ancestor out. No matching
-    /// ancestor anywhere on the path (a single unsplit pane, or every
-    /// ancestor is perpendicular) is a silent no-op — nothing visibly
-    /// resizes, and nothing should.
+    /// and the search walks past it to the next ancestor out. It also walks
+    /// past an ancestor with an entirely hidden side, which has no divider on
+    /// screen. No matching ancestor anywhere on the path (a single unsplit
+    /// pane, or every ancestor is perpendicular or has a hidden side) is a
+    /// silent no-op — nothing visibly resizes, and nothing should.
     ///
     /// `.left`/`.up` decrease the ratio (shrink the left/top child, grow the
     /// right/bottom child); `.right`/`.down` increase it — each arrow moves
@@ -1158,8 +1182,9 @@ extension SplitTreeNode {
     }
 
     /// Deepest ancestor split containing `paneID` whose `direction` matches
-    /// `axis` — see `SplitTree.resizeFocusedSplit` for why this walks past a
-    /// nearer, perpendicular ancestor instead of stopping there. `nil` when
+    /// `axis` and whose divider is on screen (neither side entirely hidden) —
+    /// see `SplitTree.resizeFocusedSplit` for why this walks past a nearer
+    /// ancestor instead of stopping there. `nil` when
     /// `paneID` isn't in this subtree, or no ancestor on its path matches.
     func nearestAncestorSplitID(containing paneID: UUID, matchingAxis axis: SplitDirection) -> UUID? {
         ancestorSearch(containing: paneID, matchingAxis: axis).matchID
@@ -1173,15 +1198,15 @@ extension SplitTreeNode {
         case .leaf(let pane):
             return (pane.id == paneID, nil)
         case .split(let id, let dir, _, let left, let right):
-            let leftResult = left.ancestorSearch(containing: paneID, matchingAxis: axis)
-            if leftResult.containsTarget {
-                return (true, leftResult.matchID ?? (dir == axis ? id : nil))
+            var result = left.ancestorSearch(containing: paneID, matchingAxis: axis)
+            if !result.containsTarget {
+                result = right.ancestorSearch(containing: paneID, matchingAxis: axis)
             }
-            let rightResult = right.ancestorSearch(containing: paneID, matchingAxis: axis)
-            if rightResult.containsTarget {
-                return (true, rightResult.matchID ?? (dir == axis ? id : nil))
+            guard result.containsTarget else { return (false, nil) }
+            if result.matchID == nil, dir == axis, !left.isEntirelyHidden, !right.isEntirelyHidden {
+                return (true, id)
             }
-            return (false, nil)
+            return result
         }
     }
 
@@ -1340,30 +1365,32 @@ extension SplitTreeNode {
 
     /// Sets the ratio of every D-direction split in this subtree so all visible
     /// chain leaves get equal fractions. Perpendicular splits are treated as
-    /// single opaque units. Hidden leaves receive a ratio of 0 so they consume
-    /// no rendered space and the stored ratio is restored when un-hidden by the
-    /// next equalization pass on the next split.
+    /// single opaque units.
     ///
-    /// When all leaves in both arms are hidden (`total == 0`), the existing
-    /// ratio is preserved unchanged — an all-hidden subtree is an edge case
-    /// that cannot occur under the "≥1 visible pane" invariant, but the guard
-    /// keeps ratio finite if the invariant is momentarily violated.
+    /// When one side is entirely hidden, the layout gives the other side all
+    /// the space without reading the ratio (`SplitNodeView`). The ratio is
+    /// then the size the hidden side comes back with, because showing a Pane
+    /// doesn't equalize again. So it is worked out from every unit, hidden
+    /// ones included, and is never 0 or 1.
+    ///
+    /// When both sides are entirely hidden (a hidden part of a chain whose
+    /// other Panes are visible), the ratio is left as it is.
     fileprivate static func rebalancedChain(_ node: SplitTreeNode, direction: SplitDirection) -> SplitTreeNode {
         switch node {
         case .leaf:
             return node
         case .split(let id, let dir, let ratio, let left, let right):
             guard dir == direction else { return node }
-            let leftCount = countChainLeaves(left, direction: direction)
-            let rightCount = countChainLeaves(right, direction: direction)
-            let total = leftCount + rightCount
-            guard total > 0 else {
-                // All hidden — preserve the stored ratio unchanged.
-                return node
+            var leftCount = countChainLeaves(left, direction: direction, includingHidden: false)
+            var rightCount = countChainLeaves(right, direction: direction, includingHidden: false)
+            guard leftCount + rightCount > 0 else { return node }
+            if leftCount == 0 || rightCount == 0 {
+                leftCount = countChainLeaves(left, direction: direction, includingHidden: true)
+                rightCount = countChainLeaves(right, direction: direction, includingHidden: true)
             }
             // In place: the caller replaces `root` in the same call, and the
             // existing divider view observes this box.
-            let share = Double(leftCount) / Double(total)
+            let share = Double(leftCount) / Double(leftCount + rightCount)
             if ratio.value != share { ratio.value = share }
             return .split(
                 id: id,
@@ -1375,21 +1402,22 @@ extension SplitTreeNode {
         }
     }
 
-    /// Counts the number of visible "chain leaf units" in a same-direction chain.
-    /// Hidden leaves count as 0; visible leaves count as 1.
-    /// Perpendicular-direction subtrees count as 0 if entirely hidden, 1 otherwise.
-    /// This ensures equalization after a split distributes space only among
-    /// visible panes — a hidden pane does not receive a fractional share (#0256).
-    fileprivate static func countChainLeaves(_ node: SplitTreeNode, direction: SplitDirection) -> Int {
+    /// Counts the "chain leaf units" in a same-direction chain. A leaf counts
+    /// as 1, and so does a whole perpendicular-direction subtree.
+    ///
+    /// Without `includingHidden`, a hidden leaf and an entirely hidden
+    /// perpendicular subtree count as 0, so equalization after a split
+    /// distributes space only among visible Panes (#0256).
+    fileprivate static func countChainLeaves(_ node: SplitTreeNode, direction: SplitDirection, includingHidden: Bool) -> Int {
         switch node {
         case .leaf(let pane):
-            return pane.isHidden ? 0 : 1
+            return pane.isHidden && !includingHidden ? 0 : 1
         case .split(_, let dir, _, let left, let right):
             guard dir == direction else {
-                // Perpendicular subtree counts as one opaque unit if any pane is visible.
-                return node.isEntirelyHidden ? 0 : 1
+                return node.isEntirelyHidden && !includingHidden ? 0 : 1
             }
-            return countChainLeaves(left, direction: direction) + countChainLeaves(right, direction: direction)
+            return countChainLeaves(left, direction: direction, includingHidden: includingHidden)
+                + countChainLeaves(right, direction: direction, includingHidden: includingHidden)
         }
     }
 

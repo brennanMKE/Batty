@@ -245,4 +245,53 @@ struct SplitTreeResizeTests {
 
         #expect(isApprox(fraction(of: paneA.id, in: tree.root)!, 0.95))
     }
+
+    // MARK: - Hidden Panes (#1150)
+
+    /// A | (B | C), with C hidden: the inner split has no divider on screen.
+    @Test func resizeWithAHiddenNeighbourMovesTheVisibleDivider() throws {
+        let window = AppStateStore().windows[0]
+        let tree = try #require(window.selectedSession).tree
+        let paneA = tree.focusedPane
+        let paneB = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: paneA)
+        let paneC = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: paneB)
+        window.hidePane(id: paneC.id)
+        window.focusPane(id: paneB.id)
+        guard case .split(_, _, let outer, _, .split(_, _, let inner, _, _)) = tree.root else {
+            Issue.record("unexpected tree shape: \(tree.root)")
+            return
+        }
+        let outerBefore = outer.value
+        let innerBefore = inner.value
+
+        tree.resizeFocusedSplit(.left)
+
+        #expect(isApprox(outer.value, outerBefore - 0.05))
+        #expect(inner.value == innerBefore, "the hidden pane keeps the size it comes back with")
+    }
+
+    @Test func resizeWithEveryOtherPaneOnTheAxisHiddenDoesNothing() {
+        // A | (B / C), with A hidden and C focused. Only the vertical divider
+        // is on screen.
+        let tree = SplitTree()
+        let paneA = tree.focusedPane
+        tree.splitFocusedPane(direction: .horizontal)
+        let paneC = tree.splitFocusedPane(direction: .vertical)
+        #expect(tree.focusedPaneID == paneC.id)
+        guard case .split(_, .horizontal, let outer, _, .split(_, .vertical, let inner, _, _)) = tree.root else {
+            Issue.record("unexpected tree shape: \(tree.root)")
+            return
+        }
+        // Not the size a fresh split has.
+        outer.value = 0.3
+        paneA.isHidden = true
+        let innerBefore = inner.value
+
+        tree.resizeFocusedSplit(.left)
+        tree.resizeFocusedSplit(.left)
+        tree.resizeFocusedSplit(.right)
+
+        #expect(outer.value == 0.3)
+        #expect(inner.value == innerBefore)
+    }
 }

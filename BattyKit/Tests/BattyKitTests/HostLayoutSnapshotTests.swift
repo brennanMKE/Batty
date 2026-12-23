@@ -73,6 +73,48 @@ struct HostLayoutSnapshotTests {
         #expect(session.colorIndex == 0)
     }
 
+    // MARK: - Focus after a restore (#1145)
+
+    private func reopenedForFocus(_ window: WindowRuntime) throws -> WindowRuntime {
+        let snapshot = HostLayoutSnapshot.capture(windows: [window]) { _ in nil }
+        let decoded = try #require(HostLayoutSnapshot.decode(try snapshot.encoded()))
+        return try #require(rebuild(decoded).first)
+    }
+
+    /// The LM Studio Pane, which had the focus, is never saved.
+    @Test func aRestoredSessionNeverFocusesAHiddenPane() throws {
+        let window = AppStateStore().windows[0]
+        let tree = try #require(window.selectedSession).tree
+        let hidden = tree.focusedPane
+        let visible = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: hidden)
+        let unsaved = window.createPane(kind: .lmStudioDashboard, contentFactory: { _ in nil })
+        window.hidePane(id: hidden.id)
+        #expect(tree.focusedPaneID == unsaved?.id)
+
+        let back = try reopenedForFocus(window)
+        let restored = try #require(back.selectedSession)
+        #expect(restored.tree.allPanes.map(\.id) == [hidden.id, visible.id])
+        #expect(restored.tree.focusedPaneID == visible.id)
+        #expect(!restored.tree.focusedPane.isHidden)
+
+        // Command-W.
+        back.requestCloseFocusedTab()
+        #expect(restored.tree.allPanes.map(\.id) == [hidden.id], "Command-W ended the hidden terminal")
+    }
+
+    @Test func aRestoredSessionKeepsItsSavedFocusWhenThatPaneIsVisible() throws {
+        let window = AppStateStore().windows[0]
+        let tree = try #require(window.selectedSession).tree
+        let hidden = tree.focusedPane
+        let firstVisible = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: hidden)
+        let focused = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: firstVisible)
+        window.hidePane(id: hidden.id)
+        #expect(tree.focusedPaneID == focused.id)
+
+        let restored = try #require(try reopenedForFocus(window).selectedSession)
+        #expect(restored.tree.focusedPaneID == focused.id)
+    }
+
     // MARK: - Reminders (#0808)
 
     private func reminderWindow(_ reminder: SessionReminder?) -> [WindowRuntime] {

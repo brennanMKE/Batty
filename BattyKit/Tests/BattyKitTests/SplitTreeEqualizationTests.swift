@@ -227,4 +227,71 @@ struct SplitTreeEqualizationTests {
         #expect(isApprox(fraction(of: paneB.id, in: tree.root)!, 0.125))
         #expect(isApprox(fraction(of: paneC.id, in: tree.root)!, 0.125))
     }
+
+    // MARK: - A hidden Pane keeps a size to come back with (#1147)
+
+    @Test func aPaneShownAfterASplitHasSize() throws {
+        let window = AppStateStore().windows[0]
+        let session = try #require(window.selectedSession)
+        let tree = session.tree
+        let paneA = tree.focusedPane
+        let paneB = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: paneA)
+        window.hidePane(id: paneA.id)
+        #expect(tree.focusedPaneID == paneB.id)
+        let paneC = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: paneB)
+
+        window.activatePaneFromSidebar(sessionID: session.id, paneID: paneA.id)
+
+        #expect(tree.focusedPaneID == paneA.id)
+        #expect(!paneA.isHidden)
+        for pane in [paneA, paneB, paneC] {
+            #expect(isApprox(fraction(of: pane.id, in: tree.root)!, 1.0 / 3.0))
+        }
+    }
+
+    @Test func aHiddenNestedPaneKeepsAUsableShare() {
+        let tree = SplitTree()
+        let paneA = tree.focusedPane
+        let paneC = tree.splitFocusedPane(direction: .horizontal)
+        tree.focusedPaneID = paneA.id
+        let paneB = tree.splitFocusedPane(direction: .horizontal)
+        // [[A | B] | C]
+        guard case .split(_, _, _, .split(_, _, _, .leaf(let first), .leaf(let second)), .leaf(let third)) = tree.root,
+              [first.id, second.id, third.id] == [paneA.id, paneB.id, paneC.id] else {
+            Issue.record("unexpected tree shape: \(tree.root)")
+            return
+        }
+        paneA.isHidden = true
+        tree.focusedPaneID = paneC.id
+        let paneD = tree.splitFocusedPane(direction: .horizontal)
+
+        paneA.isHidden = false
+
+        // Three visible units shared the width; A comes back with half of B's.
+        #expect(isApprox(fraction(of: paneA.id, in: tree.root)!, 1.0 / 6.0))
+        #expect(isApprox(fraction(of: paneB.id, in: tree.root)!, 1.0 / 6.0))
+        #expect(isApprox(fraction(of: paneC.id, in: tree.root)!, 1.0 / 3.0))
+        #expect(isApprox(fraction(of: paneD.id, in: tree.root)!, 1.0 / 3.0))
+    }
+
+    @Test func aHiddenColumnKeepsAUsableShare() {
+        let tree = SplitTree()
+        let top = tree.focusedPane
+        let paneB = tree.splitFocusedPane(direction: .horizontal)
+        tree.focusedPaneID = top.id
+        let bottom = tree.splitFocusedPane(direction: .vertical)
+        // [(top / bottom) | B]
+        top.isHidden = true
+        bottom.isHidden = true
+        tree.focusedPaneID = paneB.id
+        let paneC = tree.splitFocusedPane(direction: .horizontal)
+
+        top.isHidden = false
+        bottom.isHidden = false
+
+        #expect(isApprox(fraction(of: top.id, in: tree.root)!, 1.0 / 6.0))
+        #expect(isApprox(fraction(of: bottom.id, in: tree.root)!, 1.0 / 6.0))
+        #expect(isApprox(fraction(of: paneB.id, in: tree.root)!, 1.0 / 3.0))
+        #expect(isApprox(fraction(of: paneC.id, in: tree.root)!, 1.0 / 3.0))
+    }
 }

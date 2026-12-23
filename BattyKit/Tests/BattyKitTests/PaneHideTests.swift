@@ -6,15 +6,17 @@ import Testing
 
 // MARK: - Helpers shared across tests
 
-// Walk the tree to compute the effective ratio-based fraction for a leaf pane.
+// Walk the tree to compute the rendered fraction for a leaf pane, following
+// the layout: a side that is entirely hidden gets nothing, the other everything.
 // Returns nil if paneID is not in the subtree.
 private func fraction(of paneID: UUID, in node: SplitTreeNode, available: Double = 1.0) -> Double? {
     switch node {
     case .leaf(let pane):
         return pane.id == paneID ? available : nil
     case .split(_, _, let ratio, let left, let right):
-        return fraction(of: paneID, in: left, available: available * ratio.value)
-            ?? fraction(of: paneID, in: right, available: available * (1.0 - ratio.value))
+        let leftShare = left.isEntirelyHidden ? 0.0 : right.isEntirelyHidden ? 1.0 : ratio.value
+        return fraction(of: paneID, in: left, available: available * leftShare)
+            ?? fraction(of: paneID, in: right, available: available * (1.0 - leftShare))
     }
 }
 
@@ -80,7 +82,7 @@ struct PaneHideTests {
         // Without fix: 3 total units → each 1/3.
         #expect(isApprox(fraction(of: paneA.id, in: tree.root)!, 0.5))
         #expect(isApprox(fraction(of: paneC.id, in: tree.root)!, 0.5))
-        // Hidden B gets ~0 ratio.
+        // Hidden B gets no space.
         #expect((fraction(of: paneB.id, in: tree.root) ?? 0.0) < 0.01)
     }
 
@@ -110,7 +112,7 @@ struct PaneHideTests {
         #expect(isApprox(fracA, 1.0 / 3.0, tolerance: 1e-9))
         #expect(isApprox(fracB, 1.0 / 3.0, tolerance: 1e-9))
         #expect(isApprox(fracD, 1.0 / 3.0, tolerance: 1e-9))
-        // Hidden C gets ~0 ratio.
+        // Hidden C gets no space.
         #expect((fraction(of: paneC.id, in: tree.root) ?? 0.0) < 0.01)
     }
 
@@ -169,6 +171,57 @@ struct PaneHideTests {
         // Focus should still be on A
         #expect(session.tree.focusedPaneID == paneA.id)
         #expect(paneB.isHidden == true)
+    }
+
+    @Test func hidingThePaneReturnsToThePreviousOne() throws {
+        let window = AppStateStore().windows[0]
+        let tree = try #require(window.selectedSession).tree
+        let paneA = tree.focusedPane
+        let paneB = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: paneA)
+        let paneC = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: paneB)
+
+        window.hidePane(id: paneC.id)
+
+        #expect(tree.focusedPaneID == paneB.id, "focus must go back to B, not to the first Pane")
+    }
+
+    @Test func hidingWithNoHistoryGoesToTheNeighbour() {
+        let first = PaneRuntime()
+        let neighbour = PaneRuntime()
+        let focused = PaneRuntime()
+        let tree = SplitTree(root: .split(
+            id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5),
+            left: .leaf(first),
+            right: .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5), left: .leaf(neighbour), right: .leaf(focused))
+        ))
+        let window = WindowRuntime(
+            sessions: [SessionRuntime(tree: tree)],
+            bellFeed: BellFeedStore(),
+            nameCache: SessionNameCache(fileURL: nil, debounce: .zero)
+        )
+        tree.focusedPaneID = focused.id
+        #expect(tree.focusHistory == [focused.id])
+
+        window.hidePane(id: focused.id)
+
+        #expect(focused.isHidden)
+        #expect(tree.focusedPaneID == neighbour.id)
+    }
+
+    @Test func hidingSkipsAHiddenPaneInTheHistory() throws {
+        let window = AppStateStore().windows[0]
+        let tree = try #require(window.selectedSession).tree
+        let paneA = tree.focusedPane
+        let paneB = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: paneA)
+        let paneC = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: paneB)
+        let paneD = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: paneC)
+        for pane in [paneC, paneD, paneB, paneA] { tree.focusedPaneID = pane.id }
+        window.hidePane(id: paneB.id)
+
+        window.hidePane(id: paneA.id)
+
+        #expect(tree.focusedPaneID == paneD.id,
+                "B was used last but is hidden, and C is only the neighbour, so focus goes to D")
     }
 
     // MARK: 4. jumpToBellEntry un-hides a hidden pane

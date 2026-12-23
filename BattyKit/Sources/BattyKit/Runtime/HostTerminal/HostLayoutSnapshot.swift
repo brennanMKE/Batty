@@ -1476,6 +1476,9 @@ enum HostLayoutRestorer {
         if let focused = session.focusedPaneID,
            let pane = runtime.tree.allPanes.first(where: { $0.id == focused }), !pane.isHidden {
             runtime.tree.focusedPaneID = focused
+        } else if let visible = root.firstVisibleLeafPaneID {
+            // `SplitTree.init` focuses the first Pane, hidden or not.
+            runtime.tree.focusedPaneID = visible
         }
         runtime.isPaneListExpanded = session.isPaneListExpanded
         if let stored = session.reminder {

@@ -1498,7 +1498,8 @@ public final class WindowRuntime {
 
     /// Hides the pane with `id`. No-op when the pane is already hidden or when
     /// it is the last visible pane in its session (the ≥1 visible invariant).
-    /// Moves focus to the nearest visible sibling when the focused pane is hidden.
+    /// When the focused pane is hidden, moves focus to the pane that closing it
+    /// would focus: the last used visible one, else its visible neighbor.
     public func hidePane(id: UUID) {
         for session in sessions {
             guard let pane = session.tree.allPanes.first(where: { $0.id == id }) else { continue }
@@ -1509,10 +1510,8 @@ public final class WindowRuntime {
             }
             let focusBefore = focusSnapshot(of: session)
             // Move focus before hiding so `focusedPaneID` never references a hidden pane.
-            if session.tree.focusedPaneID == id {
-                if let nextVisible = session.tree.visiblePanes.first(where: { $0.id != id }) {
-                    session.tree.focusedPaneID = nextVisible.id
-                }
+            if session.tree.focusedPaneID == id, let successor = session.tree.focusSuccessor(hiding: id) {
+                session.tree.focusedPaneID = successor
             }
             pane.isHidden = true
             // Expand the session's sidebar pane list so the just-hidden

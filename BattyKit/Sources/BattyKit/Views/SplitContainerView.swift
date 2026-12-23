@@ -67,9 +67,8 @@ private struct SplitNodeView: View {
 
         case let .split(id, direction, ratio, left, right):
             // If one arm is entirely hidden, give the visible arm 100% with
-            // no divider. The stored `ratio` is preserved so it's restored
-            // when the pane is un-hidden (the next split re-equalizes only
-            // visible panes, so the ratio reflects the visible share).
+            // no divider. The stored `ratio` isn't read: it holds the size
+            // the hidden arm gets when it is shown again.
             if left.isEntirelyHidden {
                 return AnyView(SplitNodeView(tree: tree, node: right, windowCorners: windowCorners))
             }
