@@ -51,4 +51,4 @@ First round: 1 to 4. Then 5 to 8, then 9 to 11, then again where most was found.
 | Round | Findings filed | Fixed | Released in |
 |---|---|---|---|
 | 1 | 29 issues. Area 1, freezes: #1108 to #1110 (high), #1111 (medium), #1112 and #1113 (low). Area 3, remote terminals: #1114 (critical), #1115, #1116 and #1119 (high), #1117, #1118 and #1121 (medium), #1120 (low). Area 4, saved data: #1098 and #1099 (high), #1100 to #1104 (medium), #1105 (low). From #1095: #1106, #1107 and #1123 (medium). From planning #1099: #1122 (medium). From planning #1109: #1124 (medium) and #1125 (low). From planning #1102: #1126 (medium). Area 2 still running. | | |
-| 2 | 9 issues so far. Area 7, CLI and MCP: #1127 to #1129 and #1138 to #1140 (high), #1141 to #1143 (medium). Area 5 still running. | | |
+| 2 | 19 issues. Area 7, CLI and MCP: #1127 to #1129 and #1138 to #1140 (high), #1141 to #1143 (medium). Area 5, Sessions, Tabs, Panes and Windows: #1144 and #1145 (high), #1146 to #1149, #1151 and #1152 (medium), #1150 and #1153 (low). | | |
