@@ -536,7 +536,7 @@ Per `#0068`, each session carries a `notificationsMuted` flag:
 | Where | What |
 |---|---|
 | `SessionRuntime.notificationsMuted: Bool` | Runtime state. `@Observable` via the surrounding class; defaults to `false`. |
-| `SessionRuntime.notificationsMuted: Bool` (persisted side) | Runtime state only. Mute state does not survive a relaunch — each session starts unmuted. |
+| `HostLayoutSnapshot.Session.notificationsMuted` (persisted side) | With Keep terminals running on (the default), the terminal layout snapshot saves the flag and the relaunch restores it with the Session. With it off, Sessions aren't restored, so new ones start unmuted. |
 | Sidebar right-click → "Mute Notifications" / "Unmute Notifications" | The user-facing toggle. Lives in `SessionSidebarView`. |
 
 The gate in `AppStateStore.routeRealTabBell` (#0558), shared with
@@ -587,7 +587,7 @@ Behavior contract:
   real bell/OSC-9 entry always passes `playSound: true`, so this is
   purely additive — existing behavior for BEL/OSC-9 is unchanged.
 
-Mute state does not survive a relaunch — each session starts unmuted on launch.
+Mute state survives a relaunch with its Session while Keep terminals running is on. A new Session starts unmuted.
 
 ---
 
@@ -790,9 +790,9 @@ selection after a removal.
 - *What's the keyboard shortcut for the bell feed?* — `Cmd-Shift-B` by
   default. Customizable at Settings → Shortcuts → "Toggle Bell Feed".
   See [`shortcuts.md`](shortcuts.md).
-- *Where is mute persisted?* — It isn't. Mute state lives in
-  `SessionRuntime.notificationsMuted` for the duration of the app session
-  only; it resets to `false` on relaunch.
+- *Where is mute persisted?* — In the terminal layout snapshot
+  (`HostLayoutSnapshot.Session.notificationsMuted`), while Keep terminals
+  running is on. With it off, no Session is restored and mute isn't kept.
 
 ---
 
