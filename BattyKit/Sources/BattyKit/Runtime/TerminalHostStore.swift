@@ -259,7 +259,7 @@ public final class TerminalHostStore {
         tabWindowMap[tab.id] = windowID
         tabRuntimes[tab.id] = WeakTabRuntime(tab)
         if let bridge = tab.hostBridge { registerHostBridge(bridge, forTabID: tab.id) }
-        if let bridge = tab.remoteBridge { registerHostBridge(bridge, forTabID: tab.id) }
+        if let bridge = tab.remoteBridge { registerHostBridge(bridge, remote: tab.remote, forTabID: tab.id) }
         tab.terminalNSView = view
         if dimmedTabIDs.contains(tab.id) { view.alphaValue = Self.remoteDimmedAlpha }
         logger.debug("created terminal view for tab \(tab.id, privacy: .public) in window \(windowID.value, privacy: .public); host has \(self.terminalViews.count, privacy: .public) view(s)")
@@ -342,9 +342,9 @@ public final class TerminalHostStore {
 
     /// Called when a Tab with a host bridge is made, so closing it reaches
     /// the helper even if it never gets a view.
-    func registerHostBridge(_ bridge: any TabTerminalBridge, forTabID id: UUID) {
+    func registerHostBridge(_ bridge: any TabTerminalBridge, remote: RemoteTabModel? = nil, forTabID id: UUID) {
         hostBridges = hostBridges.filter { $0.value.bridge != nil }
-        hostBridges[id] = WeakHostBridge(bridge: bridge)
+        hostBridges[id] = WeakHostBridge(bridge: bridge, remote: remote)
     }
 
     /// The `TabRuntime` whose terminal is tracked under `id`, or `nil` if
@@ -472,7 +472,10 @@ public final class TerminalHostStore {
         observerFits.removeValue(forKey: id)
         remoteSurfaceMetrics.removeValue(forKey: id)
         dimmedTabIDs.remove(id)
-        if let bridge = hostBridges.removeValue(forKey: id)?.bridge {
+        let registered = hostBridges.removeValue(forKey: id)
+        // Before the bridge closes, so a waiting program still gets its answer.
+        registered?.remote?.cancelLinkChecks()
+        if let bridge = registered?.bridge {
             if HostTerminalLifecycle.isTerminating {
                 bridge.detach()
             } else {
@@ -1020,6 +1023,7 @@ public final class TerminalHostStore {
 
     private struct WeakHostBridge {
         weak var bridge: (any TabTerminalBridge)?
+        weak var remote: RemoteTabModel?
     }
 
     private struct WeakTabRuntime {

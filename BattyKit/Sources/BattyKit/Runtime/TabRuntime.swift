@@ -331,7 +331,8 @@ public final class TabRuntime: Identifiable {
             case .create, .projectSlot: nil
             }
             let model = RemoteTabModel(server: remote.server, requestedWorkingDirectory: requestedFolder, terminalID: knownTerminal, clock: remote.clock,
-                                       knownDescription: remote.knownDescription, localNetworkHint: remote.localNetworkHint, linkOpener: remote.linkOpener)
+                                       knownDescription: remote.knownDescription, localNetworkHint: remote.localNetworkHint, linkOpener: remote.linkOpener,
+                                       localhostResolver: remote.localhostResolver)
             let (bridge, session) = RemoteTerminalBridge.makeLive(
                 tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock, controls: remote.controls, network: remote.network,
                 knownDescription: remote.knownDescription
@@ -351,7 +352,7 @@ public final class TabRuntime: Identifiable {
             self.remote = model
             self.remoteBridge = bridge
             self.hostBridge = nil
-            TerminalHostStore.shared.registerHostBridge(bridge, forTabID: id)
+            TerminalHostStore.shared.registerHostBridge(bridge, remote: model, forTabID: id)
             state.configuration.backend = .inMemory(session)
             bridge.start()
         } else {

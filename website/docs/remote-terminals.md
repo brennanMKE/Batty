@@ -102,6 +102,9 @@ With Remote Terminals on and a server paired, the Project Editor shows **Remote*
 
 - **⌘-click a web link** to open it on this Mac. Batty opens it, not the server.
 - **⌘-click a file link or a path** to copy the path. The file is on the server, so Batty never opens it on this Mac. A label at the bottom of the Pane says "Path on cameron copied".
+- **A `localhost` link means the server**, so Batty never opens this Mac's `localhost` for it. It looks for the same port at the server's own Tailscale address and opens the page there, with the same path. If the port isn't shared, nothing opens, and a label at the bottom of the Pane says so. To share it, run `batty server share --port 3000 --tailnet` in the remote terminal. Batty can take up to 3 seconds to look, and longer the first time a port is shared: click again. When the server is this Mac, the link opens as it is.
+- **Dev servers at a Tailscale address** can need a setting first. Vite refuses names it doesn't know: add `.ts.net` to `server.allowedHosts`. Next.js in development can refuse its own files until the server's Tailscale name is in `allowedDevOrigins`. If the label says that nothing usable answers, start the dev server with `--host 127.0.0.1`.
+- **A sign-in that returns to `localhost`** on the server opens, but can't finish on this Mac, and a label says so. Use the tool's paste-the-code option instead.
 
 ## Limits and permissions
 

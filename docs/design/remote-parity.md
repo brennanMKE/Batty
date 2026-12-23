@@ -275,8 +275,9 @@ MCP tool names are the verb paths with underscores and behave as their verbs. "R
 | Behavior | Today | Target | Issue |
 |---|---|---|---|
 | ⌘-click a web link | Opens in this Mac's browser | Right | |
+| ⌘-click a `localhost` link, or a program opens one | The same port at the server's tailnet address, if it answers there; otherwise nothing opens and a notice says how to share it. Never this Mac's localhost, unless the server is this Mac | Works without sharing: Belfry forwards the port (stage B, not approved) | #1087 |
 | A program opens a link (`$BROWSER`) | This Mac, per server setting (default Open Automatically) | Right. macOS `open <url>` on the host ignores `BROWSER` and still opens there; documented. | #1000 (closed) |
-| A sign-in that redirects to the host's `localhost` | Can't finish on this Mac | Not in this milestone (needs port forwarding); documented | |
+| A sign-in that redirects to the host's `localhost` | The page opens with a notice that it may not finish here | Not in this milestone (needs port forwarding); documented | #1087 |
 | ⌘-click a `file:` link or a path | **Opens the same path on this Mac**, which is the wrong file or none | Never open a local file from a remote Tab. Copy the path instead; later, reveal it in a remote view. | #1040 |
 | Clipboard write by a program (OSC 52) | This Mac's clipboard, with the same confirmation as a local Tab | Right | #0974 covers copying out of Codex |
 | Bell, OSC 9 and OSC 777 notifications | Reach the client's Tab and Bell Feed like a local Tab's | Right; `batty notify` uses this in 1.6.x | #1037, #1008 |

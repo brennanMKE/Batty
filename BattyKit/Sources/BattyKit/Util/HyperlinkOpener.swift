@@ -52,6 +52,8 @@ enum RemoteTabLink: Equatable {
     /// Parsed here, so the text never reaches `HyperlinkOpener.open`, which
     /// logs what it rejects.
     case open(URL)
+    /// The server's own localhost, which on this Mac is another computer's.
+    case localhost(LoopbackLink, URL)
     case copyPath(String)
     case refuse
 
@@ -74,7 +76,10 @@ enum RemoteTabLink: Equatable {
             return copy(url.path(percentEncoded: false))
         case let other where HyperlinkOpener.allowedSchemes.contains(other):
             guard let url = URL(string: text), url.scheme?.lowercased() == other else { return .refuse }
-            return .open(url)
+            guard other != "mailto" else { return .open(url) }
+            // Browsers repair `http:/localhost/` into a link with a host.
+            guard let host = url.host(percentEncoded: false), !host.isEmpty else { return .refuse }
+            return LoopbackLink(url).map { .localhost($0, url) } ?? .open(url)
         default:
             return .refuse
         }

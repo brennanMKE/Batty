@@ -25,14 +25,21 @@ public protocol ServerStatsFetching: AnyObject, Sendable {
 }
 
 /// One ephemeral `URLSession` with a 2 s timeout. A self-signed certificate
-/// is trusted only for a loopback host.
-public nonisolated final class URLSessionHTTPProbe: NSObject, HTTPProbing, ServerStatsFetching, URLSessionDelegate, @unchecked Sendable {
+/// is trusted only for a loopback host. Without `followsRedirects`, a redirect
+/// is the answer, so a probe never leaves the address it was given.
+public nonisolated final class URLSessionHTTPProbe: NSObject, HTTPProbing, ServerStatsFetching, URLSessionTaskDelegate, @unchecked Sendable {
     public static let timeout: TimeInterval = 2
+    private let followsRedirects: Bool
     private var session: URLSession!
 
-    public override init() {
+    public init(followsRedirects: Bool = true) {
+        self.followsRedirects = followsRedirects
         super.init()
         let configuration = URLSessionConfiguration.ephemeral
+        if !followsRedirects {
+            configuration.httpCookieStorage = nil
+            configuration.urlCredentialStorage = nil
+        }
         configuration.timeoutIntervalForRequest = Self.timeout
         configuration.timeoutIntervalForResource = Self.timeout
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -67,6 +74,16 @@ public nonisolated final class URLSessionHTTPProbe: NSObject, HTTPProbing, Serve
         } catch {
             return .failed(error.localizedDescription)
         }
+    }
+
+    public func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(followsRedirects ? request : nil)
     }
 
     public func urlSession(

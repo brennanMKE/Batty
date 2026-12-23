@@ -25,6 +25,8 @@ public final class RemoteServerDirectory {
     /// Pin → the hosts of the server's addresses, for `--server` matching by
     /// full hostname (`RemoteViewServerMatch`).
     @ObservationIgnored public private(set) var hostnames: [String: [String]] = [:]
+    /// Pin → the server's recorded addresses, the last working one included.
+    @ObservationIgnored private(set) var addresses: [String: [GatewayServerAddress]] = [:]
     /// Pin → the server's own capability list (`ServerInfo.capabilities`, not filtered by this
     /// Mac's permissions), for servers whose info the gateway has learned.
     @ObservationIgnored public private(set) var capabilities: [String: [String]] = [:]
@@ -162,6 +164,7 @@ public final class RemoteServerDirectory {
         let refs = list
             .map { RemoteServerRef(pin: $0.pin, name: names[$0.pin] ?? $0.name) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        addresses = Dictionary(list.map { ($0.pin, Self.addresses(of: $0)) }, uniquingKeysWith: { first, _ in first })
         hostnames = Dictionary(list.map { ($0.pin, Self.hosts(of: $0)) }, uniquingKeysWith: { first, _ in first })
         capabilities = Dictionary(list.compactMap { server in server.details?.capabilities.map { (server.pin, $0) } },
                                   uniquingKeysWith: { first, _ in first })
@@ -235,6 +238,7 @@ public final class RemoteServerDirectory {
         hasLoaded = false
         setLocalServerKeyHashes([])
         hostnames = [:]
+        addresses = [:]
         capabilities = [:]
         accounts = [:]
         if !servers.isEmpty { servers = [] }
@@ -292,10 +296,15 @@ public final class RemoteServerDirectory {
 
     private static func hosts(of server: GatewayPairedServer) -> [String] {
         var hosts: [String] = []
-        for address in server.addresses + [server.lastWorkingAddress].compactMap({ $0 }) where !hosts.contains(address.host) {
+        for address in addresses(of: server) where !hosts.contains(address.host) {
             hosts.append(address.host)
         }
         return hosts
+    }
+
+    private static func addresses(of server: GatewayPairedServer) -> [GatewayServerAddress] {
+        guard let last = server.lastWorkingAddress, !server.addresses.contains(last) else { return server.addresses }
+        return server.addresses + [last]
     }
 
     private func setDenied(_ denied: Set<String>) {
