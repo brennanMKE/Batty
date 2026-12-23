@@ -19,8 +19,11 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
         public var idleExitGrace: TimeInterval = 30
         /// Between SIGHUP and SIGTERM, and between SIGTERM and SIGKILL.
         public var escalationDelay: TimeInterval = 2
-        /// How long an unclaimed Terminal Session waits for an attach after
-        /// `restoreComplete` before it is closed.
+        /// How long an unclaimed Terminal Session whose program has ended
+        /// waits for an attach after `restoreComplete` before its record is
+        /// dropped. A running one is never ended for being unclaimed: that
+        /// can't be told from a client that lost track of it, and closing a
+        /// Tab sends `close`.
         public var unclaimedGrace: TimeInterval = 10
         public var snapshotChunk = 512 * 1024
         public var helperPID: Int32 = getpid()
@@ -421,9 +424,15 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
     }
 
     private func restoreComplete(claimed: Set<UUID>) {
+        var kept = 0
         for session in sessions.values where !claimed.contains(session.id) && session.attachedClient == nil && !session.closing {
-            armUnclaimed(session, after: configuration.unclaimedGrace)
+            if session.isExited {
+                armUnclaimed(session, after: configuration.unclaimedGrace)
+            } else {
+                kept += 1
+            }
         }
+        if kept > 0 { logger.notice("restore complete: \(kept, privacy: .public) unclaimed terminal(s) keep running") }
     }
 
     private func armUnclaimed(_ session: PTYSession, after delay: TimeInterval) {
@@ -431,8 +440,8 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
         let id = session.id
         session.unclaimedDeadline = dependencies.scheduler.now.addingTimeInterval(delay)
         session.unclaimedTimer = dependencies.scheduler.schedule(after: delay, on: queue) { [weak self] in
-            guard let self, let session = sessions[id], session.attachedClient == nil else { return }
-            logger.info("unclaimed session=\(id, privacy: .public) closed after grace")
+            guard let self, let session = sessions[id], session.attachedClient == nil, session.isExited else { return }
+            logger.info("unclaimed session=\(id, privacy: .public) dropped after grace")
             terminate(session)
         }
     }
@@ -507,7 +516,8 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
             if !session.isExited {
                 watchChild(session)
             }
-            if let deadline = saved.unclaimedDeadline, !session.closing, !session.isExited {
+            // An older helper also saved one for a running terminal.
+            if let deadline = saved.unclaimedDeadline, !session.closing, session.isExited {
                 armUnclaimed(session, after: max(0, deadline.timeIntervalSince(now)))
             }
         }

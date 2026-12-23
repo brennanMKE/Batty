@@ -13,23 +13,27 @@ nonisolated final class ViewPaneRestoreTests: XCTestCase {
         ("System Metrics", ["system-metrics-pane"]),
     ]
 
-    /// Other UI tests launch without the opt-in, so they never read this
-    /// file; it is removed anyway so each run starts and ends clean.
-    private static func removeLayoutFiles() {
-        guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
-        for folder in ["Batty Beta", "Batty"] {
-            try? FileManager.default.removeItem(at: support.appendingPathComponent(folder).appendingPathComponent("terminal-layout.json"))
-        }
+    /// Each test has its own layout file; `sweepSentinels` removes the folder.
+    private var scratch: URL!
+
+    private var layoutFile: URL { scratch.appending(path: "terminal-layout.json") }
+
+    @MainActor
+    private func launch() -> XCUIApplication {
+        BattyUITestHarness.launchBatty(
+            script: [],
+            extraEnvironment: [BattyUITestHarness.layoutFileEnvVar: layoutFile.path],
+            extraArguments: Self.keepTerminalsRunning
+        )
     }
 
     override func setUpWithError() throws {
         continueAfterFailure = false
         BattyUITestHarness.sweepSentinels()
-        Self.removeLayoutFiles()
+        scratch = try BattyCLI.makeScratchDirectory()
     }
 
     override func tearDownWithError() throws {
-        Self.removeLayoutFiles()
         BattyUITestHarness.sweepSentinels()
     }
 
@@ -59,7 +63,7 @@ nonisolated final class ViewPaneRestoreTests: XCTestCase {
 
     @MainActor
     func testViewPanesComeBackAfterQuitWithKeepTerminalsRunning() throws {
-        let app = BattyUITestHarness.launchBatty(extraArguments: Self.keepTerminalsRunning)
+        let app = launch()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10), "Batty did not open a window")
         for entry in Self.views {
             openFromPaneMenu(entry.title, in: app)
@@ -69,9 +73,61 @@ nonisolated final class ViewPaneRestoreTests: XCTestCase {
         app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 20), "Cmd-Q did not quit Batty")
 
-        let relaunched = BattyUITestHarness.launchBatty(extraArguments: Self.keepTerminalsRunning)
+        let relaunched = launch()
         defer { relaunched.terminate() }
         XCTAssertTrue(relaunched.windows.firstMatch.waitForExistence(timeout: 10), "Batty did not open a window after relaunch")
         assertEveryViewShows(in: relaunched, "after the relaunch")
+    }
+
+    /// Set-aside copies of a layout Batty couldn't read in full.
+    private func setAsideFiles() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: scratch.path).filter { $0.hasPrefix("terminal-layout.unreadable-") }
+    }
+
+    @MainActor
+    private func launchConnected() throws -> (XCUIApplication, CLITopology) {
+        let app = launch()
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10), "Batty did not open a window")
+        return (app, try BattyCLI.connect(to: app, from: type(of: self)).topology)
+    }
+
+    @MainActor
+    private func quit(_ app: XCUIApplication) {
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 20), "Cmd-Q did not quit Batty")
+    }
+
+    @MainActor
+    func testOneBadValueInTheLayoutKeepsEverySession() throws {
+        let (app, first) = try launchConnected()
+        let second = try BattyCLI.newSession(at: scratch).session.id
+        let ids = [try XCTUnwrap(first.sessions.first?.id), second]
+        for (id, name) in zip(ids, ["First Work", "Second Work"]) {
+            BattyCLI.runExpectingSuccess(["session", "rename", name, "--session", id.uuidString])
+        }
+        quit(app)
+
+        let saved = try String(contentsOf: layoutFile, encoding: .utf8)
+        let range = try XCTUnwrap(saved.range(of: "\"colorIndex\":"))
+        try saved.replacingCharacters(in: range, with: "\"colorIndex\":null,\"x\":").write(to: layoutFile, atomically: false, encoding: .utf8)
+
+        let (relaunched, restored) = try launchConnected()
+        defer { relaunched.terminate() }
+        // The helper may hold terminals of earlier tests, which come back in
+        // Sessions of their own.
+        let ours = restored.sessions.filter { ids.contains($0.id) }
+        XCTAssertEqual(ours.map(\.id), ids)
+        XCTAssertEqual(ours.map(\.name), ["First Work", "Second Work"])
+        XCTAssertTrue(BattyUITestHarness.waitFor({ (try? self.setAsideFiles().count) == 1 }, timeout: 15), "the damaged file was not kept")
+    }
+
+    @MainActor
+    func testADamagedLayoutFileOpensAWorkingWindowAndIsKept() throws {
+        try "x".write(to: layoutFile, atomically: false, encoding: .utf8)
+        let (app, topology) = try launchConnected()
+        defer { app.terminate() }
+        XCTAssertFalse(topology.sessions.isEmpty)
+        XCTAssertTrue(topology.sessions.contains { $0.panes.map(\.kind) == ["terminal"] }, "no terminal Pane to work in")
+        XCTAssertTrue(BattyUITestHarness.waitFor({ (try? self.setAsideFiles().count) == 1 }, timeout: 15), "the damaged file was not kept")
     }
 }

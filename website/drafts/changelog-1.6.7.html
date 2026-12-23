@@ -6,6 +6,14 @@
             <h2>1.6.7 — unreleased</h2>
             <h3>Fixes</h3>
             <ul>
+                <li><strong>Terminals opened after you closed the last Window are kept.</strong> If you closed the last
+                Window while the Project Editor had unsaved changes and then carried on in a new one, Batty no longer saved
+                your layout. At the next launch the old Window came back, and the new terminals were ended. Batty now saves
+                the new Window. (#1098)</li>
+                <li><strong>A damaged layout file no longer costs you your terminals.</strong> One bad value in Batty's saved
+                layout, or an error reading it, made Batty start empty and end every terminal that was still running. Batty
+                now restores everything it can read, shows every terminal that is still running, and keeps the file it
+                couldn't read. A terminal opened just before a crash comes back too. (#1099)</li>
                 <li><strong>Linked agent settings stay linked.</strong> If Cursor's <code>mcp.json</code> or OpenCode's
                 <code>opencode.json</code> is a link into a dotfiles folder, <code>batty agent install</code> and removing it
                 now change the file it points to and keep its access rights. Before, the link was replaced by a plain file.

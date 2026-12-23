@@ -160,7 +160,8 @@ public nonisolated enum HostMessage: Sendable, Equatable {
     case shutdown
     case error(HostErrorReply)
     /// The client's restore pass is over; `claimed` are the ids it attached
-    /// or is attaching. Unclaimed ones get a grace window, then close.
+    /// or is attaching. Unclaimed ones whose program has ended are dropped
+    /// after a grace window; running ones stay.
     case restoreComplete(claimed: [UUID])
 
     public var type: HostMessageType {

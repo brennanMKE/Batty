@@ -8,26 +8,49 @@ import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "HostRestore")
 
-/// Matches the restored layout against what the helper holds (#0696,
-/// decisions 3 and 4, U4). Pure.
+/// Matches the restored layout against what the helper holds (#0696, U4).
+/// Pure. A running program ends only because the user asked for it, so every
+/// running Terminal Session is claimed, and one that no Tab has gets a place.
 nonisolated enum HostRestorePlanner {
-    /// A helper Terminal Session the snapshot doesn't list, going back into
-    /// the restored Pane its `clientMetadata` names.
+    /// A helper Terminal Session the layout doesn't list, going back to the
+    /// Pane its `clientMetadata` names, or to its Session when that Pane is
+    /// gone.
     struct Placement: Sendable, Equatable {
-        var tabID: UUID
-        var paneID: UUID
+        enum Destination: Sendable, Equatable {
+            case pane(UUID)
+            case session(UUID)
+        }
+
+        var terminal: HostSessionInfo
+        var destination: Destination
+    }
+
+    /// Terminal Sessions whose Session is gone too, oldest first. `id` is nil
+    /// for those that don't say which Session they were in.
+    struct RecoveredSession: Sendable, Equatable {
+        var id: UUID?
+        var terminals: [HostSessionInfo]
     }
 
     struct Plan: Sendable, Equatable {
         /// One per restored Tab.
         var outcomes: [UUID: HostTerminalBridge.RestoreOutcome]
         var placements: [Placement]
-        /// Sent in `restoreComplete`; every other helper Terminal Session not
-        /// attached to a client is closed after the grace window.
+        var recovered: [RecoveredSession]
+        /// Sent in `restoreComplete`: everything running, here or attached to
+        /// another client, plus the exited ones a restored Tab shows.
         var claimed: [UUID]
     }
 
-    static func plan(restoredTabIDs: [UUID], restoredPaneIDs: Set<UUID>, sessions: [HostSessionInfo]) -> Plan {
+    /// `restoredPaneIDs` are terminal Panes only. `knownTabIDs` are Tabs that
+    /// exist or were just closed, besides the restored ones.
+    static func plan(
+        restoredTabIDs: [UUID],
+        restoredPaneIDs: Set<UUID>,
+        restoredSessionIDs: Set<UUID> = [],
+        knownTabIDs: Set<UUID> = [],
+        sessions: [HostSessionInfo]
+    ) -> Plan {
         let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var outcomes: [UUID: HostTerminalBridge.RestoreOutcome] = [:]
         var claimed: [UUID] = []
@@ -45,25 +68,34 @@ nonisolated enum HostRestorePlanner {
         }
         let restored = Set(restoredTabIDs)
         var placements: [Placement] = []
-        for info in sessions where !restored.contains(info.id) && !info.attached && info.state == .running {
-            guard let paneID = HostClientPlacement.decode(info.clientMetadata)?.paneID, restoredPaneIDs.contains(paneID) else { continue }
-            placements.append(Placement(tabID: info.id, paneID: paneID))
+        var recovered: [RecoveredSession] = []
+        for info in sessions.sorted(by: { $0.createdAt < $1.createdAt }) where !restored.contains(info.id) && info.state == .running {
             claimed.append(info.id)
+            guard !info.attached, !knownTabIDs.contains(info.id) else { continue }
+            let old = HostClientPlacement.decode(info.clientMetadata)
+            if let paneID = old?.paneID, restoredPaneIDs.contains(paneID) {
+                placements.append(Placement(terminal: info, destination: .pane(paneID)))
+            } else if let sessionID = old?.sessionID, restoredSessionIDs.contains(sessionID) {
+                placements.append(Placement(terminal: info, destination: .session(sessionID)))
+            } else if let index = recovered.firstIndex(where: { $0.id == old?.sessionID }) {
+                recovered[index].terminals.append(info)
+            } else {
+                recovered.append(RecoveredSession(id: old?.sessionID, terminals: [info]))
+            }
         }
-        return Plan(outcomes: outcomes, placements: placements, claimed: claimed)
+        return Plan(outcomes: outcomes, placements: placements, recovered: recovered, claimed: claimed)
     }
 }
 
 /// Runs the launch restore pass: asks the helper what it holds, tells each
-/// restored Tab whether to attach, show an exit or start fresh, places
-/// Terminal Sessions the snapshot missed, then sends `restoreComplete`.
+/// restored Tab whether to attach, show an exit or start fresh, shows the
+/// running Terminal Sessions the layout missed, then sends `restoreComplete`.
 /// Everything happens on the main actor after the helper's reply (event
 /// origin), never from a view update.
 @MainActor
 final class HostRestoreCoordinator {
     private var bridges: [UUID: HostTerminalBridge] = [:]
     private var tabOrder: [UUID] = []
-    private(set) var paneIDs: Set<UUID> = []
     private(set) var hasRun = false
 
     /// The factory for snapshot Tabs: each gets a `.restore` bridge that this
@@ -80,21 +112,19 @@ final class HostRestoreCoordinator {
         tabOrder.append(tab.id)
     }
 
-    func noteRestoredPanes(_ ids: [UUID]) {
-        paneIDs.formUnion(ids)
-    }
-
     var pendingTabIDs: [UUID] {
         tabOrder.filter { bridges[$0] != nil }
     }
 
-    func run(client: HostClient, store: AppStateStore) {
+    /// `layoutWasDamaged`: the launch read of the layout failed or lost
+    /// something, which the Bell Feed says once.
+    func run(client: HostClient, store: AppStateStore, layoutWasDamaged: Bool) {
         guard !hasRun else { return }
         hasRun = true
         client.listSessions { [weak self] list in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self?.apply(list, client: client, store: store)
+                    self?.apply(list, client: client, store: store, layoutWasDamaged: layoutWasDamaged)
                 }
             }
         }
@@ -104,7 +134,7 @@ final class HostRestoreCoordinator {
     /// starts fresh (falling back to an in-process PTY if the helper stays
     /// unreachable) and nothing is reported, so nothing in the helper is
     /// reaped.
-    func apply(_ list: [HostSessionInfo]?, client: HostClient, store: AppStateStore) {
+    func apply(_ list: [HostSessionInfo]?, client: HostClient, store: AppStateStore, layoutWasDamaged: Bool = false) {
         let pending = bridges
         bridges.removeAll()
         let order = tabOrder
@@ -112,23 +142,79 @@ final class HostRestoreCoordinator {
         guard let list else {
             logger.notice("restore: helper unavailable; \(order.count, privacy: .public) restored tabs start fresh")
             for id in order { pending[id]?.resolveRestore(.fresh) }
+            if layoutWasDamaged { store.recordLayoutProblem(recoveredCount: 0) }
             return
         }
-        let plan = HostRestorePlanner.plan(restoredTabIDs: order, restoredPaneIDs: paneIDs, sessions: list)
+        // From the live store, not the layout: a Pane this build didn't build
+        // can't take a terminal, and a Tab opened since isn't an orphan.
+        let live = store.windows.flatMap(\.sessions)
+        let panes = live.flatMap { $0.tree.allPanes }
+        let plan = HostRestorePlanner.plan(
+            restoredTabIDs: order,
+            restoredPaneIDs: Set(panes.filter { $0.kind == .terminal }.map(\.id)),
+            restoredSessionIDs: Set(live.map(\.id)),
+            knownTabIDs: Set(panes.flatMap(\.tabs).map(\.id)),
+            sessions: list
+        )
         for id in order {
             pending[id]?.resolveRestore(plan.outcomes[id] ?? .fresh)
         }
-        for placement in plan.placements {
-            guard let pane = store.windows.lazy.flatMap({ $0.sessions }).lazy.flatMap({ $0.tree.allPanes }).first(where: { $0.id == placement.paneID }) else { continue }
-            let tab = TabRuntime(id: placement.tabID, hostBridgeFactory: .restoring(client))
+        let shown = store.windows.first.map { show(plan, client: client, store: store, window: $0) } ?? 0
+        let attached = plan.outcomes.values.filter { $0 == .attach }.count
+        let exited = plan.outcomes.values.filter { if case .exited = $0 { true } else { false } }.count
+        logger.info("restore: tabs=\(order.count, privacy: .public) attach=\(attached, privacy: .public) exited=\(exited, privacy: .public) fresh=\(order.count - attached - exited, privacy: .public) recovered=\(shown, privacy: .public) helperSessions=\(list.count, privacy: .public)")
+        client.send(.restoreComplete(claimed: plan.claimed))
+        if layoutWasDamaged { store.recordLayoutProblem(recoveredCount: shown) }
+    }
+
+    /// Gives every placed and recovered terminal a Tab without changing any
+    /// selection. Returns how many. Every Tab made here must end up in a
+    /// Pane: one that is dropped closes its bridge, which ends the program.
+    private func show(_ plan: HostRestorePlanner.Plan, client: HostClient, store: AppStateStore, window: WindowRuntime) -> Int {
+        let sessions = store.windows.flatMap(\.sessions)
+        var recovered = plan.recovered
+        var count = 0
+        func makeTab(_ terminal: HostSessionInfo) -> TabRuntime {
+            let tab = TabRuntime(id: terminal.id, workingDirectory: terminal.cwd, hostBridgeFactory: .restoring(client))
             tab.startupCommandRecord = .unsure
+            count += 1
+            return tab
+        }
+        for placement in plan.placements {
+            let pane: PaneRuntime? = switch placement.destination {
+            case .pane(let id):
+                sessions.lazy.flatMap { $0.tree.allPanes }.first { $0.id == id }
+            case .session(let id):
+                sessions.first { $0.id == id }.flatMap { session in
+                    let terminals = session.tree.allPanes.filter { $0.kind == .terminal }
+                    return terminals.first { !$0.isHidden } ?? terminals.first
+                }
+            }
+            guard let pane else {
+                // Its Session has only view Panes.
+                recovered.append(HostRestorePlanner.RecoveredSession(id: nil, terminals: [placement.terminal]))
+                continue
+            }
+            let tab = makeTab(placement.terminal)
             pane.adoptRestoredTab(tab)
             tab.hostBridge?.resolveRestore(.attach)
         }
-        let attached = plan.outcomes.values.filter { $0 == .attach }.count
-        let exited = plan.outcomes.values.filter { if case .exited = $0 { true } else { false } }.count
-        logger.info("restore: tabs=\(order.count, privacy: .public) attach=\(attached, privacy: .public) exited=\(exited, privacy: .public) fresh=\(order.count - attached - exited, privacy: .public) placed=\(plan.placements.count, privacy: .public) helperSessions=\(list.count, privacy: .public)")
-        client.send(.restoreComplete(claimed: plan.claimed))
+        for session in recovered {
+            let tabs = session.terminals.map(makeTab)
+            // Programs inside still have the old ids in their environment.
+            let paneID = session.terminals.lazy.compactMap { HostClientPlacement.decode($0.clientMetadata)?.paneID }.first
+            let live = store.windows.flatMap(\.sessions)
+            let isPaneIDFree = !live.contains { $0.tree.allPanes.contains { $0.id == paneID } }
+            let isSessionIDFree = !live.contains { $0.id == session.id }
+            window.adoptRecoveredSession(
+                id: isSessionIDFree ? session.id ?? UUID() : UUID(),
+                paneID: isPaneIDFree ? paneID ?? UUID() : UUID(),
+                tabs: tabs,
+                folder: session.terminals.lazy.compactMap(\.cwd).first
+            )
+            for tab in tabs { tab.hostBridge?.resolveRestore(.attach) }
+        }
+        return count
     }
 }
 
@@ -139,9 +225,13 @@ final class HostRestoreCoordinator {
 @MainActor
 final class HostSessionPersistence {
     static let shared = HostSessionPersistence(
-        file: HostLayoutFile.standard(),
+        file: userFile,
         gate: { SettingsPreference.hostTerminalsEnabled(defaults: .standard) }
     )
+
+    private static var userFile: HostLayoutFile? {
+        UITestDriver.layoutFileOverride().map { HostLayoutFile(url: $0) } ?? .standard()
+    }
 
     static let interval: TimeInterval = 2
 
@@ -149,6 +239,10 @@ final class HostSessionPersistence {
     private let gate: @MainActor () -> Bool
     private var lastWritten: Data?
     private var timer: Timer?
+    /// The launch read failed or lost something, so what is in the file isn't
+    /// all in the restored layout.
+    private(set) var launchReadWasDamaged = false
+    private var oldFileIsSafe = false
     /// Set by the final write at quit or last-Window close, so the teardown
     /// that follows never overwrites the layout being restored.
     private(set) var isFrozen = false
@@ -160,9 +254,39 @@ final class HostSessionPersistence {
 
     /// The snapshot to rebuild at launch, or nil (gate off, none saved,
     /// unreadable, or empty).
-    static func launchSnapshot(file: HostLayoutFile? = .standard(), gateOn: Bool) -> HostLayoutSnapshot? {
+    static func launchSnapshot(file: HostLayoutFile? = userFile, gateOn: Bool) -> HostLayoutSnapshot? {
         guard gateOn, let snapshot = file?.read(), !snapshot.isEmpty else { return nil }
         return snapshot
+    }
+
+    /// ``launchSnapshot(file:gateOn:)`` for the app's own launch: also
+    /// remembers whether the read lost anything.
+    func loadForLaunch(gateOn: Bool) -> HostLayoutSnapshot? {
+        guard gateOn, let file else { return nil }
+        let loaded = file.load()
+        launchReadWasDamaged = !loaded.isClean
+        guard case .loaded(let snapshot, _) = loaded, !snapshot.isEmpty else { return nil }
+        return snapshot
+    }
+
+    /// Before the first change to the file: a layout that couldn't be read in
+    /// full is renamed, never overwritten or removed. Both the launch read and
+    /// the file now count, since a read error may have passed while the launch
+    /// still ran without that layout. False when the rename failed; the next
+    /// tick tries again.
+    private func makeOldFileSafe(_ file: HostLayoutFile) -> Bool {
+        if oldFileIsSafe { return true }
+        let now = file.load()
+        if now != .missing, launchReadWasDamaged || !now.isClean {
+            do {
+                try file.setAside()
+            } catch {
+                logger.error("layout snapshot can't be set aside, so nothing is saved: \(error.localizedDescription, privacy: .public)")
+                return false
+            }
+        }
+        oldFileIsSafe = true
+        return true
     }
 
     func startPersisting(store: AppStateStore) {
@@ -185,12 +309,19 @@ final class HostSessionPersistence {
         guard !isFrozen, gate(), let file else { return false }
         let snapshot = HostLayoutSnapshot.capture(windows: store.windows, frame: { store.nsWindow(for: $0)?.frame }, held: store.heldRemoteLayout)
         if snapshot.isEmpty {
-            guard lastWritten != Data() else { return false }
+            guard lastWritten != Data(), makeOldFileSafe(file) else { return false }
             file.remove()
             lastWritten = Data()
             return true
         }
-        guard let data = try? snapshot.encoded(), data != lastWritten else { return false }
+        let data: Data
+        do {
+            data = try snapshot.encoded()
+        } catch {
+            logger.error("layout snapshot can't be encoded: \(String(describing: error), privacy: .public)")
+            return false
+        }
+        guard data != lastWritten, makeOldFileSafe(file) else { return false }
         do {
             try file.write(data)
             lastWritten = data
@@ -209,6 +340,12 @@ final class HostSessionPersistence {
         if gate() { isFrozen = true }
         timer?.invalidate()
         timer = nil
+    }
+
+    /// Undoes `writeFinal` when the quit it was for didn't happen.
+    func resume(store: AppStateStore) {
+        isFrozen = false
+        startPersisting(store: store)
     }
 }
 
@@ -337,24 +474,15 @@ public enum HostRestart {
     /// layout once more, hand everything to the socket, then relaunch if
     /// asked.
     public static func prepareForQuit(store: AppStateStore = .shared) {
-        HostTerminalLifecycle.markTerminating()
+        HostQuitSequence.shared.quitIsCertain(store: store)
         guard SettingsPreference.hostTerminalsEnabled(defaults: .standard) else {
             if isRequested { logger.notice("restart: dropped; keeping terminals running is off") }
             isRequested = false
             return
         }
-        HostSessionPersistence.shared.writeFinal(store: store)
         if !HostClient.shared.flushPending() {
             logger.notice("quit: some frames to the helper were not sent")
         }
         launchRelauncherIfRequested()
-    }
-
-    /// The last content Window is closing, which quits Batty (U2): its
-    /// Terminal Sessions detach like Cmd-Q and the layout is written first.
-    public static func lastWindowWillClose(store: AppStateStore = .shared) {
-        guard SettingsPreference.hostTerminalsEnabled(defaults: .standard) else { return }
-        HostSessionPersistence.shared.writeFinal(store: store)
-        HostTerminalLifecycle.markTerminating()
     }
 }

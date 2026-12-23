@@ -432,76 +432,317 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
 
     /// Nil for unreadable data or another schema.
     static func decode(_ data: Data) -> HostLayoutSnapshot? {
-        guard let snapshot = try? JSONDecoder().decode(HostLayoutSnapshot.self, from: data) else { return nil }
-        guard snapshot.schema == currentSchema else {
-            logger.notice("ignoring layout snapshot schema=\(snapshot.schema, privacy: .public)")
-            return nil
-        }
+        guard case .loaded(let snapshot, _) = load(data) else { return nil }
         return snapshot
+    }
+
+    private struct SchemaProbe: Decodable {
+        var schema: Int?
+
+        init(from decoder: Decoder) throws {
+            schema = try? decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Int.self, forKey: .schema)
+        }
+    }
+
+    /// Reads what can be read of `data`. Another schema's Windows aren't
+    /// guessed at: a kind this build doesn't know could come back as a local
+    /// shell.
+    static func load(_ data: Data) -> HostLayoutFile.Loaded {
+        let losses = LayoutDecodingLosses()
+        let decoder = JSONDecoder()
+        decoder.userInfo[LayoutDecodingLosses.userInfoKey] = losses
+        do {
+            if let schema = try decoder.decode(SchemaProbe.self, from: data).schema, schema != currentSchema {
+                return .failed(.otherSchema(schema))
+            }
+            let snapshot = try decoder.decode(HostLayoutSnapshot.self, from: data)
+            if losses.count > 0 {
+                logger.error("layout snapshot: \(losses.count, privacy: .public) unreadable value(s) left out: \(losses.paths.prefix(20).joined(separator: ", "), privacy: .public)")
+                if snapshot.isEmpty { return .failed(.damaged) }
+            }
+            return .loaded(snapshot, losses: losses.count)
+        } catch {
+            return .failed(.damaged)
+        }
     }
 }
 
 nonisolated extension HostLayoutSnapshot {
-    /// A fuller copy that can't be read falls back to the next one, so it
-    /// never costs the terminals.
+    /// Every copy is read element by element. A copy that isn't an array
+    /// falls back to the next one, so it never costs the terminals, and a
+    /// Session the fullest copy lost is taken from the next that has it.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        schema = try container.decode(Int.self, forKey: .schema)
-        windows = try container.decode([Window].self, forKey: .windows)
-        windowsWithViews = try? container.decodeIfPresent([Window].self, forKey: .windowsWithViews)
-        if container.contains(.windowsWithRemote) {
-            windowsWithRemote = try? container.decodeIfPresent([Window].self, forKey: .windowsWithRemote)
-            if windowsWithRemote == nil {
-                logger.error("layout snapshot's remote copy is unreadable; restoring without remote Tabs")
+        schema = decoder.lossy(container, .schema) ?? Self.currentSchema
+        let losses = decoder.layoutLosses
+
+        // Fullest first; each copy's losses are a range of their own.
+        var copies: [(key: CodingKeys, windows: [Window]?, losses: Range<Int>)] = []
+        for key in [CodingKeys.windowsWithRemote, .windowsWithViews, .windows] {
+            let before = losses?.count ?? 0
+            // The two fuller copies are written only when they differ.
+            let isPresent = key == .windows || container.contains(key)
+            let windows: [Window]? = isPresent ? decoder.lossyArray(container, key) : nil
+            copies.append((key, windows, before..<(losses?.count ?? before)))
+        }
+        guard let fullest = copies.firstIndex(where: { $0.windows != nil }) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "no readable copy of the layout"))
+        }
+        if copies[fullest].losses.isEmpty {
+            // Nothing is read from the leaner copies.
+            for copy in copies[(fullest + 1)...].reversed() { losses?.forget(copy.losses) }
+        } else {
+            var filled = copies[fullest].windows ?? []
+            for copy in copies[(fullest + 1)...] { Self.fill(&filled, from: copy.windows ?? []) }
+            copies[fullest].windows = filled
+        }
+        if let unique = Self.withoutRepeats(copies[fullest].windows ?? []) {
+            decoder.recordLayoutLoss(copies[fullest].key)
+            copies[fullest].windows = unique
+        }
+        windowsWithRemote = copies[0].windows
+        windowsWithViews = copies[1].windows
+        windows = copies[2].windows ?? []
+    }
+
+    /// Adds each of `source`'s Sessions that `windows` has neither by id nor
+    /// by any Tab or Pane, after the Session it follows in `source`. Checking
+    /// Tabs keeps one terminal from getting two of them.
+    private static func fill(_ windows: inout [Window], from source: [Window]) {
+        for window in source {
+            for (offset, session) in window.sessions.enumerated() {
+                let present = windows.flatMap(\.sessions)
+                let panes = session.layout.panes
+                guard !present.contains(where: { $0.id == session.id }),
+                      Set(present.flatMap(\.layout.panes).map(\.id)).isDisjoint(with: panes.map(\.id)),
+                      Set(present.flatMap(\.layout.panes).flatMap(\.tabs).map(\.id)).isDisjoint(with: panes.flatMap(\.tabs).map(\.id))
+                else { continue }
+                // A Window whose own id was lost is found by its Sessions.
+                let siblings = Set(window.sessions.map(\.id))
+                let target = windows.firstIndex { $0.id == window.id }
+                    ?? windows.firstIndex { $0.sessions.contains { siblings.contains($0.id) } }
+                guard let target else {
+                    var added = window
+                    added.sessions = [session]
+                    windows.append(added)
+                    continue
+                }
+                let earlier = Set(window.sessions[..<offset].map(\.id))
+                let index = windows[target].sessions.lastIndex { earlier.contains($0.id) }.map { $0 + 1 } ?? 0
+                windows[target].sessions.insert(session, at: index)
             }
+        }
+    }
+
+    /// `windows` with every repeated Session, Pane and Tab left out (the first
+    /// one stays) and a repeated Window id replaced; nil when nothing repeats.
+    private static func withoutRepeats(_ windows: [Window]) -> [Window]? {
+        var seenWindows: Set<UUID> = [], seenSessions: Set<UUID> = [], seenPanes: Set<UUID> = [], seenTabs: Set<UUID> = []
+        var changed = false
+        func unique(_ node: Node) -> Node? {
+            switch node {
+            case .pane(var pane):
+                guard seenPanes.insert(pane.id).inserted else {
+                    changed = true
+                    return nil
+                }
+                let tabs = pane.tabs.filter { seenTabs.insert($0.id).inserted }
+                if tabs.count != pane.tabs.count {
+                    changed = true
+                    // An empty terminal Pane would open a shell nobody had.
+                    if tabs.isEmpty { return nil }
+                    pane.tabs = tabs
+                }
+                return .pane(pane)
+            case .split(let id, let direction, let ratio, let first, let second):
+                switch (unique(first), unique(second)) {
+                case let (first?, second?): return .split(id: id, direction: direction, ratio: ratio, first: first, second: second)
+                case let (first?, nil): return first
+                case let (nil, second?): return second
+                case (nil, nil): return nil
+                }
+            }
+        }
+        let result = windows.map { window in
+            var window = window
+            if !seenWindows.insert(window.id).inserted {
+                changed = true
+                window.id = UUID()
+            }
+            window.sessions = window.sessions.compactMap { session in
+                guard seenSessions.insert(session.id).inserted, let layout = unique(session.layout) else {
+                    changed = true
+                    return nil
+                }
+                var session = session
+                session.layout = layout
+                return session
+            }
+            return window
+        }
+        return changed ? result : nil
+    }
+}
+
+nonisolated extension HostLayoutSnapshot.Window {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = decoder.lossy(container, .id) ?? UUID()
+        frame = decoder.lossy(container, .frame)
+        sessions = decoder.lossyArray(container, .sessions) ?? []
+        selectedSessionID = decoder.lossy(container, .selectedSessionID)
+    }
+}
+
+nonisolated extension HostLayoutSnapshot.Session {
+    /// Only an unreadable id, or a layout with no readable Pane, drops the
+    /// Session.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        layout = try container.decode(HostLayoutSnapshot.Node.self, forKey: .layout)
+        let title: String? = decoder.lossy(container, .title)
+        let titleOverride: Bool? = decoder.lossy(container, .titleOverride)
+        self.title = title ?? "Session"
+        // Not pinned without the name it pinned, so naming can replace it.
+        self.titleOverride = title != nil && titleOverride == true
+        let colorIndex: Int? = decoder.lossy(container, .colorIndex)
+        let colorOverride: Bool? = decoder.lossy(container, .colorOverride)
+        self.colorIndex = colorIndex ?? 0
+        self.colorOverride = colorIndex != nil && colorOverride == true
+        notificationsMuted = decoder.lossy(container, .notificationsMuted) ?? false
+        isPaneListExpanded = decoder.lossy(container, .isPaneListExpanded) ?? false
+        focusedPaneID = decoder.lossy(container, .focusedPaneID)
+        projectID = decoder.lossy(container, .projectID)
+        projectSymbol = decoder.lossy(container, .projectSymbol)
+        projectSymbolName = decoder.lossy(container, .projectSymbolName)
+        projectImagePending = decoder.lossy(container, .projectImagePending)
+        themeOverride = decoder.lossy(container, .themeOverride)
+        background = decoder.lossy(container, .background)
+        reminder = decoder.lossy(container, .reminder)
+        appearancePicked = decoder.lossy(container, .appearancePicked)
+        pickedSymbolName = decoder.lossy(container, .pickedSymbolName)
+        remoteServerPin = decoder.lossy(container, .remoteServerPin)
+        remoteServerName = decoder.lossy(container, .remoteServerName)
+        remoteRoot = decoder.lossy(container, .remoteRoot)
+        landedServerPin = decoder.lossy(container, .landedServerPin)
+        landedServerName = decoder.lossy(container, .landedServerName)
+        landedRoot = decoder.lossy(container, .landedRoot)
+        chosenSymbolName = decoder.lossy(container, .chosenSymbolName)
+        // Otherwise Update Project would save the gap over the Project's image.
+        if background == nil, container.contains(.background), projectID != nil {
+            projectImagePending = true
         }
     }
 }
 
+nonisolated extension HostLayoutSnapshot.Node {
+    /// Reads what the synthesized encoder writes. An unreadable side of a
+    /// split collapses to the other.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if container.contains(.pane) {
+            self = .pane(try container.nestedContainer(keyedBy: PaneCodingKeys.self, forKey: .pane).decode(HostLayoutSnapshot.Pane.self, forKey: ._0))
+            return
+        }
+        let split = try container.nestedContainer(keyedBy: SplitCodingKeys.self, forKey: .split)
+        let first = Self.side(split, .first, decoder), second = Self.side(split, .second, decoder)
+        switch (first, second) {
+        case let (first?, second?):
+            self = .split(
+                id: decoder.lossy(split, .id) ?? UUID(),
+                direction: decoder.lossy(split, .direction) ?? .horizontal,
+                ratio: decoder.lossy(split, .ratio) ?? 0.5,
+                first: first,
+                second: second
+            )
+        case let (side?, nil), let (nil, side?):
+            self = side
+        case (nil, nil):
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "a split with no readable side"))
+        }
+    }
+
+    private static func side(_ split: KeyedDecodingContainer<SplitCodingKeys>, _ key: SplitCodingKeys, _ decoder: Decoder) -> Self? {
+        if !split.contains(key) { decoder.recordLayoutLoss(key) }
+        return decoder.lossy(split, key)
+    }
+}
+
 nonisolated extension HostLayoutSnapshot.Tab {
-    /// A `remote` key that can't be read still marks the Tab remote.
+    /// Only an unreadable id drops the Tab. A `remote` key that can't be read
+    /// still marks the Tab remote.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
-        titleOverride = try container.decodeIfPresent(String.self, forKey: .titleOverride)
-        workingDirectory = try container.decodeIfPresent(String.self, forKey: .workingDirectory)
-        background = try container.decodeIfPresent(TerminalBackgroundSettings.self, forKey: .background)
-        projectSeed = try container.decodeIfPresent(HostLayoutSnapshot.Seed.self, forKey: .projectSeed)
+        titleOverride = decoder.lossy(container, .titleOverride)
+        workingDirectory = decoder.lossy(container, .workingDirectory)
+        background = decoder.lossy(container, .background)
+        projectSeed = decoder.lossy(container, .projectSeed)
         if container.contains(.remote) {
-            remote = (try? container.decode(HostLayoutSnapshot.RemoteTab.self, forKey: .remote))
+            remote = decoder.lossy(container, .remote)
                 ?? HostLayoutSnapshot.RemoteTab(serverPin: nil, terminalID: nil, role: nil)
         } else {
             remote = nil
         }
         if container.contains(.startup) {
-            startup = (try? container.decode(HostLayoutSnapshot.Startup.self, forKey: .startup)) ?? HostLayoutSnapshot.Startup(unsure: true)
+            startup = decoder.lossy(container, .startup) ?? HostLayoutSnapshot.Startup(unsure: true)
         } else {
             startup = nil
         }
     }
+
+    /// Whether an unreadable Tab was, or could have been, remote. Only the
+    /// remote copy has remote Tabs, so elsewhere one with no `remote` key was
+    /// local.
+    static func mayBeRemote(_ decoder: Decoder) -> Bool {
+        if let container = try? decoder.container(keyedBy: CodingKeys.self) { return container.contains(.remote) }
+        return HostLayoutSnapshot.isInRemoteCopy(decoder)
+    }
+}
+
+nonisolated extension HostLayoutSnapshot {
+    fileprivate static func isInRemoteCopy(_ decoder: Decoder) -> Bool {
+        decoder.codingPath.first?.stringValue == CodingKeys.windowsWithRemote.stringValue
+    }
 }
 
 nonisolated extension HostLayoutSnapshot.Pane {
-    /// A `remoteView` key that can't be read still marks the Pane remote.
+    /// No `PaneContentKind` has this name, so the Pane isn't built.
+    static let unreadableKind = "unreadable"
+
+    /// A `remoteView` key that can't be read still marks the Pane remote, and
+    /// an unreadable `kind` is an unknown one: neither is ever built as a
+    /// local terminal.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
-        isHidden = try container.decode(Bool.self, forKey: .isHidden)
-        activeTabID = try container.decodeIfPresent(UUID.self, forKey: .activeTabID)
-        tabs = try container.decode([HostLayoutSnapshot.Tab].self, forKey: .tabs)
-        background = try container.decodeIfPresent(TerminalBackgroundSettings.self, forKey: .background)
-        projectSeed = try container.decodeIfPresent(HostLayoutSnapshot.Seed.self, forKey: .projectSeed)
-        kind = try container.decodeIfPresent(String.self, forKey: .kind)
-        gitStatusPath = try container.decodeIfPresent(String.self, forKey: .gitStatusPath)
-        processTarget = try container.decodeIfPresent(HostLayoutSnapshot.ProcessTarget.self, forKey: .processTarget)
-        metricsSort = try container.decodeIfPresent(HostLayoutSnapshot.MetricsSort.self, forKey: .metricsSort)
-        logsPredicate = try container.decodeIfPresent(String.self, forKey: .logsPredicate)
-        logsLevel = try container.decodeIfPresent(String.self, forKey: .logsLevel)
+        isHidden = decoder.lossy(container, .isHidden) ?? false
+        activeTabID = decoder.lossy(container, .activeTabID)
+        var lostRemoteTab = false
+        let tabs: [HostLayoutSnapshot.Tab]? = decoder.lossyArray(container, .tabs) { lost in
+            if HostLayoutSnapshot.Tab.mayBeRemote(lost) { lostRemoteTab = true }
+        }
+        self.tabs = tabs ?? []
+        background = decoder.lossy(container, .background)
+        projectSeed = decoder.lossy(container, .projectSeed)
+        kind = container.contains(.kind) ? decoder.lossy(container, .kind) ?? Self.unreadableKind : nil
+        gitStatusPath = decoder.lossy(container, .gitStatusPath)
+        processTarget = decoder.lossy(container, .processTarget)
+        metricsSort = decoder.lossy(container, .metricsSort)
+        logsPredicate = decoder.lossy(container, .logsPredicate)
+        logsLevel = decoder.lossy(container, .logsLevel)
         if container.contains(.remoteView) {
-            remoteView = (try? container.decode(HostLayoutSnapshot.RemoteView.self, forKey: .remoteView))
+            remoteView = decoder.lossy(container, .remoteView)
                 ?? HostLayoutSnapshot.RemoteView(serverPin: nil, kind: nil)
         } else {
             remoteView = nil
+        }
+        // A terminal Pane that lost every Tab opens a fresh shell, which is
+        // wrong where a remote Tab was.
+        if tabs == nil, HostLayoutSnapshot.isInRemoteCopy(decoder) { lostRemoteTab = true }
+        if kind == nil, remoteView == nil, self.tabs.isEmpty, lostRemoteTab {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "the Pane's remote Tabs are unreadable"))
         }
     }
 
@@ -1495,16 +1736,24 @@ struct HostLayoutImageCheck {
 nonisolated struct HostLayoutFile: Sendable {
     static let fileName = "terminal-layout.json"
 
-    let url: URL
+    /// The two steps a full or read-only disk makes fail, so a test can.
+    struct Operations: Sendable {
+        var write: @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+        var move: @Sendable (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }
+    }
 
-    init(url: URL) {
+    let url: URL
+    private let operations: Operations
+
+    init(url: URL, operations: Operations = Operations()) {
         UserDataFolders.checkNotRealUserData(url, "HostLayoutFile")
         self.url = url
+        self.operations = operations
     }
 
     @MainActor
     static func standard(bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> HostLayoutFile? {
-        standardURL(bundleIdentifier: bundleIdentifier).map(HostLayoutFile.init(url:))
+        standardURL(bundleIdentifier: bundleIdentifier).map { HostLayoutFile(url: $0) }
     }
 
     @MainActor
@@ -1518,21 +1767,98 @@ nonisolated struct HostLayoutFile: Sendable {
             .appendingPathComponent(fileName)
     }
 
-    func read() -> HostLayoutSnapshot? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        guard let snapshot = HostLayoutSnapshot.decode(data) else {
-            logger.error("layout snapshot at \(url.path, privacy: .public) is unreadable; not restoring it")
-            return nil
+    enum Problem: Error, Sendable, Equatable {
+        /// The file is there but its bytes can't be read.
+        case unreadable
+        case damaged
+        case otherSchema(Int)
+    }
+
+    enum Loaded: Sendable, Equatable {
+        case missing
+        /// `losses` is how many values had to be left out.
+        case loaded(HostLayoutSnapshot, losses: Int)
+        case failed(Problem)
+
+        /// Whether overwriting or removing the file loses nothing.
+        var isClean: Bool {
+            switch self {
+            case .missing: true
+            case .loaded(_, let losses): losses == 0
+            case .failed: false
+            }
         }
+    }
+
+    func load() -> Loaded {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return .missing
+        } catch {
+            logger.error("layout snapshot can't be read: \(error.localizedDescription, privacy: .public)")
+            return .failed(.unreadable)
+        }
+        let loaded = HostLayoutSnapshot.load(data)
+        if case .failed(let problem) = loaded {
+            logger.error("layout snapshot at \(url.path, privacy: .public) not used: \(String(describing: problem), privacy: .public)")
+        }
+        return loaded
+    }
+
+    func read() -> HostLayoutSnapshot? {
+        guard case .loaded(let snapshot, _) = load() else { return nil }
         return snapshot
     }
 
     func write(_ data: Data) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: url, options: .atomic)
+        try operations.write(data, url)
     }
 
     func remove() {
         try? FileManager.default.removeItem(at: url)
+    }
+
+    // MARK: Set aside
+
+    static let setAsidePrefix = "terminal-layout.unreadable-"
+    static let setAsideLimit = 3
+
+    /// Renames the file to `terminal-layout.unreadable-<date>.json` beside
+    /// itself, which needs neither read access nor free space, and keeps the
+    /// newest three. Batty never reads them back.
+    func setAside(now: Date = Date()) throws {
+        let folder = url.deletingLastPathComponent()
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = formatter.string(from: now)
+        var number = 1
+        var target: URL
+        repeat {
+            target = folder.appendingPathComponent(Self.setAsidePrefix + stamp + (number == 1 ? "" : "-\(number)") + ".json")
+            number += 1
+        } while FileManager.default.fileExists(atPath: target.path)
+        try operations.move(url, target)
+        logger.notice("layout snapshot set aside as \(target.lastPathComponent, privacy: .public)")
+        for old in setAsideFiles().dropLast(Self.setAsideLimit) {
+            try? FileManager.default.removeItem(at: old)
+        }
+    }
+
+    /// Oldest first.
+    func setAsideFiles() -> [URL] {
+        let folder = url.deletingLastPathComponent()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.compactMap { name -> (stamp: String, number: Int, url: URL)? in
+            guard name.hasPrefix(Self.setAsidePrefix), name.hasSuffix(".json") else { return nil }
+            let parts = name.dropFirst(Self.setAsidePrefix.count).dropLast(5).split(separator: "-")
+            guard parts.count == 2 || parts.count == 3, parts.allSatisfy({ Int($0) != nil }) else { return nil }
+            return ("\(parts[0])-\(parts[1])", parts.count == 3 ? Int(parts[2]) ?? 1 : 1, folder.appendingPathComponent(name))
+        }
+        .sorted { ($0.stamp, $0.number) < ($1.stamp, $1.number) }
+        .map(\.url)
     }
 }

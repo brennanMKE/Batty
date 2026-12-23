@@ -51,6 +51,20 @@ public enum UITestDriver {
         return URL(fileURLWithPath: path)
     }
 
+    /// Where a UI-test launch keeps the terminal layout, so a test can read,
+    /// damage and remove it (the runner is sandboxed and can't reach
+    /// Application Support). Same conditions as ``projectsFileOverride``.
+    public static let layoutFileEnvVar = "BATTY_UI_TEST_LAYOUT_FILE"
+
+    static func layoutFileOverride(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL? {
+        guard environment[scriptEnvVar] != nil,
+              let path = environment[layoutFileEnvVar],
+              path.hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+
     /// A folder that stands in for `https://batty.sstools.co/backgrounds/`, so
     /// Background Sets never reaches the website in a UI test. Honored only
     /// alongside the script variable and for an absolute path.

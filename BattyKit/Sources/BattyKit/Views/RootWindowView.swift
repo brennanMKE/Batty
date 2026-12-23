@@ -246,7 +246,7 @@ final class WindowDelegate: NSObject, NSWindowDelegate {
         // 0. Closing the last content window quits Batty, so with the PTY
         // host on its Terminal Sessions detach like Cmd-Q (#0696, U2).
         if let nsWindow = notification.object as? NSWindow, store.isLastRegisteredContentWindow(nsWindow) {
-            HostRestart.lastWindowWillClose(store: store)
+            store.hostQuit.lastWindowWillClose(store: store)
         }
         // 1. Bell rows, AI work, non-terminal Pane content (#0303/#0314) and
         // terminal views (the only sanctioned removeFromSuperview path).

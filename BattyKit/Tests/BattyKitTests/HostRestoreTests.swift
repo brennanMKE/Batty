@@ -8,8 +8,8 @@ import HostProtocol
 import Testing
 
 nonisolated struct HostRestorePlannerTests {
-    private func info(_ id: UUID, _ state: HostSessionInfo.State, paneID: UUID? = nil, attached: Bool = false) -> HostSessionInfo {
-        HostSessionInfo(id: id, pid: 100, cols: 80, rows: 24, createdAt: Date(timeIntervalSince1970: 0), state: state, clientMetadata: HostClientPlacement(paneID: paneID, sessionID: nil).encoded(), attached: attached)
+    private func info(_ id: UUID, _ state: HostSessionInfo.State, paneID: UUID? = nil, sessionID: UUID? = nil, attached: Bool = false, created: TimeInterval = 0) -> HostSessionInfo {
+        HostSessionInfo(id: id, pid: 100, cols: 80, rows: 24, createdAt: Date(timeIntervalSince1970: created), state: state, clientMetadata: HostClientPlacement(paneID: paneID, sessionID: sessionID).encoded(), attached: attached)
     }
 
     @Test func runningAttachesExitedIsShownAndMissingOrClosingStartFresh() {
@@ -26,26 +26,75 @@ nonisolated struct HostRestorePlannerTests {
 
     @Test func unlistedSessionGoesBackIntoItsRestoredPane() {
         let pane = UUID(), orphan = UUID()
-        let plan = HostRestorePlanner.plan(restoredTabIDs: [], restoredPaneIDs: [pane], sessions: [info(orphan, .running, paneID: pane)])
-        #expect(plan.placements == [HostRestorePlanner.Placement(tabID: orphan, paneID: pane)])
+        let terminal = info(orphan, .running, paneID: pane)
+        let plan = HostRestorePlanner.plan(restoredTabIDs: [], restoredPaneIDs: [pane], sessions: [terminal])
+        #expect(plan.placements == [HostRestorePlanner.Placement(terminal: terminal, destination: .pane(pane))])
+        #expect(plan.recovered.isEmpty)
         #expect(plan.claimed == [orphan])
     }
 
-    /// Left unclaimed, so the helper closes it after the grace window.
-    @Test func unlistedSessionWithoutARestoredPaneIsNotClaimed() {
-        let unknownPane = UUID(), noMetadata = UUID(), exited = UUID(), attached = UUID()
+    @Test func everyRunningTerminalIsClaimed() {
+        let listed = UUID(), unknownPane = UUID(), noMetadata = UUID(), attached = UUID()
         let plan = HostRestorePlanner.plan(
-            restoredTabIDs: [],
+            restoredTabIDs: [listed],
             restoredPaneIDs: [UUID()],
             sessions: [
-                info(UUID(), .running, paneID: unknownPane),
+                info(listed, .running),
+                info(unknownPane, .running, paneID: UUID()),
                 HostSessionInfo(id: noMetadata, pid: 1, cols: 80, rows: 24, createdAt: Date(), state: .running),
-                info(exited, .exited(status: 0), paneID: unknownPane),
-                info(attached, .running, paneID: unknownPane, attached: true),
+                info(attached, .running, paneID: UUID(), attached: true),
             ]
         )
+        #expect(Set(plan.claimed) == [listed, unknownPane, noMetadata, attached])
+        #expect(plan.claimed.count == 4)
         #expect(plan.placements.isEmpty)
+        #expect(plan.recovered.flatMap(\.terminals).map(\.id) == [unknownPane, noMetadata])
+    }
+
+    @Test func unlistedTerminalGoesToItsSessionWhenThePaneIsGone() {
+        let session = UUID(), terminal = info(UUID(), .running, paneID: UUID(), sessionID: session)
+        let plan = HostRestorePlanner.plan(restoredTabIDs: [], restoredPaneIDs: [UUID()], restoredSessionIDs: [session], sessions: [terminal])
+        #expect(plan.placements == [HostRestorePlanner.Placement(terminal: terminal, destination: .session(session))])
+        #expect(plan.recovered.isEmpty)
+    }
+
+    @Test func unknownTerminalsAreGroupedByTheirOldSession() {
+        let a = UUID(), b = UUID()
+        let first = info(UUID(), .running, paneID: UUID(), sessionID: a, created: 1)
+        let second = info(UUID(), .running, paneID: UUID(), sessionID: b, created: 2)
+        let third = info(UUID(), .running, paneID: UUID(), sessionID: a, created: 3)
+        let plan = HostRestorePlanner.plan(restoredTabIDs: [], restoredPaneIDs: [], sessions: [third, second, first])
+        #expect(plan.recovered == [
+            HostRestorePlanner.RecoveredSession(id: a, terminals: [first, third]),
+            HostRestorePlanner.RecoveredSession(id: b, terminals: [second]),
+        ])
+    }
+
+    @Test func terminalsWithoutMetadataShareOneSession() {
+        let bare = (0..<2).map { HostSessionInfo(id: UUID(), pid: 1, cols: 80, rows: 24, createdAt: Date(timeIntervalSince1970: TimeInterval($0)), state: .running) }
+        let plan = HostRestorePlanner.plan(restoredTabIDs: [], restoredPaneIDs: [], sessions: bare)
+        #expect(plan.recovered == [HostRestorePlanner.RecoveredSession(id: nil, terminals: bare)])
+    }
+
+    @Test func attachedElsewhereIsClaimedButNotShown() {
+        let pane = UUID(), other = info(UUID(), .running, paneID: pane, attached: true)
+        let plan = HostRestorePlanner.plan(restoredTabIDs: [], restoredPaneIDs: [pane], sessions: [other])
+        #expect(plan.claimed == [other.id])
+        #expect(plan.placements.isEmpty && plan.recovered.isEmpty)
+    }
+
+    @Test func unlistedExitedTerminalIsNotClaimed() {
+        let pane = UUID()
+        let plan = HostRestorePlanner.plan(restoredTabIDs: [], restoredPaneIDs: [pane], sessions: [info(UUID(), .exited(status: 0), paneID: pane), info(UUID(), .closing, paneID: pane)])
         #expect(plan.claimed.isEmpty)
+        #expect(plan.placements.isEmpty && plan.recovered.isEmpty)
+    }
+
+    @Test func aTabClosedBeforeTheReplyIsNotRecovered() {
+        let pane = UUID(), closedRestored = UUID(), known = UUID()
+        let plan = HostRestorePlanner.plan(restoredTabIDs: [closedRestored], restoredPaneIDs: [pane], knownTabIDs: [known], sessions: [info(closedRestored, .running, paneID: pane), info(known, .running, paneID: pane)])
+        #expect(plan.placements.isEmpty && plan.recovered.isEmpty)
+        #expect(Set(plan.claimed) == [closedRestored, known])
     }
 
     @Test func placementComesFromTheSpecsBattyIDs() {
@@ -53,6 +102,13 @@ nonisolated struct HostRestorePlannerTests {
         let spec = SpawnSpec(path: "/bin/zsh", argv: ["-zsh"], env: ["BATTY_PANE_ID": pane.uuidString, "BATTY_SESSION_ID": session.uuidString], cwd: "/", cols: 80, rows: 24)
         #expect(HostClientPlacement.decode(HostClientPlacement(spec: spec).encoded()) == HostClientPlacement(paneID: pane, sessionID: session))
     }
+}
+
+private final class CountingNotifier: BellNotifying {
+    private(set) var posts = 0
+    func post(for entry: BellFeedEntry, banner: BellBannerText, playSound: Bool) { posts += 1 }
+    func postFootprintWarning(title: String, body: String, identifier: String) { posts += 1 }
+    func postReminder(_ fired: FiredReminder, projectID: UUID?, sessionTitle: String) { posts += 1 }
 }
 
 @MainActor
@@ -112,7 +168,6 @@ struct HostRestoreCoordinatorTests {
         let store = AppStateStore()
         let pane = try #require(store.windows[0].sessions.first?.tree.allPanes.first)
         let active = pane.activeTabID
-        coordinator.noteRestoredPanes([pane.id])
         let orphan = UUID()
         coordinator.apply([
             HostSessionInfo(id: orphan, pid: 7, cols: 80, rows: 24, createdAt: Date(), state: .running, clientMetadata: HostClientPlacement(paneID: pane.id, sessionID: nil).encoded()),
@@ -120,6 +175,141 @@ struct HostRestoreCoordinatorTests {
         #expect(pane.tabs.last?.id == orphan)
         #expect(pane.activeTabID == active)
         #expect(pane.tabs.last?.hostBridge?.mode == .restore)
+    }
+
+    private func running(_ id: UUID, pane: UUID?, session: UUID?, cwd: String? = nil) -> HostSessionInfo {
+        HostSessionInfo(id: id, pid: 7, cwd: cwd, cols: 80, rows: 24, createdAt: Date(timeIntervalSince1970: 1), state: .running, clientMetadata: HostClientPlacement(paneID: pane, sessionID: session).encoded())
+    }
+
+    /// The last Window closed before the helper answered, and Batty stayed
+    /// open, so nothing marks it as quitting when the bridge goes away.
+    @Test func aTabDetachedBeforeTheReplyIsNotEnded() async throws {
+        let opener = SocketPairOpener()
+        // A clock that never advances: no heartbeat, which nothing here answers.
+        let client = HostClient(opener: opener, clock: TestClock(), helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current)
+        // Already waiting when the client says hello: answering from this
+        // actor, busy in a full run, could take longer than the hello timeout.
+        opener.helper.send(.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: "test", helperPID: 4242)))
+        client.start()
+        let coordinator = HostRestoreCoordinator()
+        let id = UUID()
+        weak var bridge: HostTerminalBridge?
+        do {
+            let tab = coordinator.makeTab(HostLayoutSnapshot.Tab(id: id), factory: .restoring(client))
+            bridge = tab.hostBridge
+            tab.hostBridge?.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+            tab.hostBridge?.detach()
+        }
+        #expect(bridge != nil, "the coordinator still holds it")
+        coordinator.apply([running(id, pane: nil, session: nil)], client: client, store: AppStateStore())
+        #expect(bridge == nil)
+
+        // Sent last, so everything before it has arrived.
+        client.send(.listSessions)
+        var seen: [HostMessage] = []
+        while let message = await opener.helper.next() {
+            if case .listSessions = message { break }
+            if case .hello = message { continue }
+            seen.append(message)
+        }
+        #expect(seen == [.restoreComplete(claimed: [id])])
+        // Released earlier, it would drop what still waits for the ack.
+        withExtendedLifetime(client) {}
+    }
+
+    @Test func recoveredSessionKeepsItsIDsAndDoesNotTakeTheSelection() throws {
+        let store = AppStateStore()
+        let window = store.windows[0]
+        let selected = try #require(window.selectedSessionID)
+        let sessionID = UUID(), paneID = UUID(), tabs = [UUID(), UUID()]
+        HostRestoreCoordinator().apply([
+            running(tabs[0], pane: paneID, session: sessionID, cwd: "/tmp"),
+            running(tabs[1], pane: UUID(), session: sessionID),
+        ], client: client, store: store)
+
+        #expect(window.sessions.count == 2)
+        #expect(window.selectedSessionID == selected)
+        let recovered = try #require(window.sessions.last)
+        #expect(recovered.id == sessionID)
+        let pane = try #require(recovered.tree.allPanes.first)
+        #expect(recovered.tree.allPanes.count == 1)
+        #expect(pane.id == paneID)
+        #expect(pane.tabs.map(\.id) == tabs)
+        #expect(pane.tabs.allSatisfy { $0.hostBridge?.mode == .restore && $0.sessionID == sessionID })
+        #expect(store.bellFeed.entries.isEmpty)
+    }
+
+    @Test func terminalWhosePaneIsGoneJoinsItsSessionsVisiblePane() throws {
+        let store = AppStateStore()
+        let session = try #require(store.windows[0].sessions.first)
+        let pane = try #require(session.tree.allPanes.first)
+        let orphan = UUID()
+        HostRestoreCoordinator().apply([running(orphan, pane: UUID(), session: session.id)], client: client, store: store)
+        #expect(store.windows[0].sessions.count == 1)
+        #expect(pane.tabs.last?.id == orphan)
+    }
+
+    /// A Pane of a kind this build doesn't build leaves its terminal without
+    /// a Tab; it is claimed, so it must be shown.
+    @Test func aSnapshotPaneThatWasNotBuiltDoesNotHideItsTerminal() throws {
+        let unknown = HostLayoutSnapshot.Pane(id: UUID(), isHidden: false, activeTabID: nil, tabs: [], kind: "from-a-newer-batty")
+        let known = HostLayoutSnapshot.Pane(id: UUID(), isHidden: false, activeTabID: nil, tabs: [HostLayoutSnapshot.Tab(id: UUID())])
+        func session(_ pane: HostLayoutSnapshot.Pane) -> HostLayoutSnapshot.Session {
+            HostLayoutSnapshot.Session(id: UUID(), title: "S", titleOverride: true, colorIndex: 1, colorOverride: false, notificationsMuted: false, isPaneListExpanded: false, focusedPaneID: nil, layout: .pane(pane))
+        }
+        let store = AppStateStore(layoutSnapshot: HostLayoutSnapshot(windows: [HostLayoutSnapshot.Window(id: UUID(), sessions: [session(known), session(unknown)])]))
+        #expect(store.windows[0].sessions.count == 1)
+        let orphan = UUID()
+        store.hostRestore.apply([running(orphan, pane: unknown.id, session: nil)], client: client, store: store)
+        #expect(store.windows[0].sessions.last?.tree.allPanes.flatMap(\.tabs).map(\.id) == [orphan])
+    }
+
+    @Test func noWindowLeftPlacesNothing() {
+        let store = AppStateStore()
+        store.terminateHandler = {}
+        store.removeWindow(id: store.windows[0].id)
+        HostRestoreCoordinator().apply([running(UUID(), pane: nil, session: nil)], client: client, store: store, layoutWasDamaged: true)
+        #expect(store.windows.isEmpty)
+        #expect(store.bellFeed.entries.map(\.message) == ["Batty couldn't read all of its saved layout."])
+    }
+
+    @Test func twoLaunchesInARowDoNotRepeatATerminal() throws {
+        let terminals = [running(UUID(), pane: UUID(), session: UUID()), running(UUID(), pane: UUID(), session: UUID())]
+        let first = AppStateStore()
+        HostRestoreCoordinator().apply(terminals, client: client, store: first)
+        let snapshot = HostLayoutSnapshot.capture(windows: first.windows) { _ in nil }
+
+        let second = AppStateStore(layoutSnapshot: snapshot)
+        second.hostRestore.apply(terminals, client: client, store: second)
+        let tabs = second.windows.flatMap(\.sessions).flatMap { $0.tree.allPanes }.flatMap(\.tabs).map(\.id)
+        #expect(second.windows[0].sessions.count == 3)
+        #expect(tabs.count == 3)
+        #expect(Set(tabs).isSuperset(of: terminals.map(\.id)))
+    }
+
+    @Test func layoutProblemAddsOneRowAndNoBanner() throws {
+        let notifier = CountingNotifier()
+        let store = AppStateStore(notifier: notifier)
+        let coordinator = HostRestoreCoordinator()
+        coordinator.apply([running(UUID(), pane: nil, session: nil), running(UUID(), pane: nil, session: UUID())], client: client, store: store, layoutWasDamaged: true)
+        let entry = try #require(store.bellFeed.entries.first)
+        #expect(store.bellFeed.entries.count == 1)
+        #expect(entry.source == .system)
+        #expect(entry.message == "Batty couldn't read all of its saved layout. 2 terminals kept running and are in the Sidebar.")
+        #expect(notifier.posts == 0)
+    }
+
+    @Test func layoutProblemIsReportedWithoutAHelper() {
+        let store = AppStateStore()
+        HostRestoreCoordinator().apply(nil, client: client, store: store, layoutWasDamaged: true)
+        #expect(store.bellFeed.entries.map(\.message) == ["Batty couldn't read all of its saved layout."])
+    }
+
+    @Test func noRowWhenTheLayoutWasRead() {
+        let store = AppStateStore()
+        HostRestoreCoordinator().apply([running(UUID(), pane: nil, session: nil)], client: client, store: store)
+        #expect(store.windows[0].sessions.count == 2)
+        #expect(store.bellFeed.entries.isEmpty)
     }
 }
 
@@ -164,17 +354,16 @@ struct AppStateStoreLayoutRestoreTests {
         let panes = try #require(store.windows.first?.sessions.first?.tree.allPanes)
         #expect(panes.map(\.id) == [terminalPaneID, viewPaneID])
         #expect(panes.map(\.kind) == [.terminal, .processStatus])
-        #expect(store.hostRestore.paneIDs == [terminalPaneID])
 
         let orphan = UUID()
         let metadata = HostClientPlacement(paneID: viewPaneID, sessionID: nil).encoded()
-        let plan = HostRestorePlanner.plan(
-            restoredTabIDs: [],
-            restoredPaneIDs: store.hostRestore.paneIDs,
-            sessions: [HostSessionInfo(id: orphan, pid: 7, cols: 80, rows: 24, createdAt: Date(), state: .running, clientMetadata: metadata)]
+        store.hostRestore.apply(
+            [HostSessionInfo(id: orphan, pid: 7, cols: 80, rows: 24, createdAt: Date(), state: .running, clientMetadata: metadata)],
+            client: HostClient(opener: FailingOpener(), protocolVersion: HostProtocolVersion.current),
+            store: store
         )
-        #expect(plan.placements.isEmpty)
-        #expect(plan.claimed.isEmpty)
+        #expect(panes[1].tabs.allSatisfy { $0.id != orphan })
+        #expect(store.windows[0].sessions.last?.tree.allPanes.first?.tabs.map(\.id) == [orphan])
         for pane in panes { pane.content?.tearDown() }
     }
 
@@ -393,6 +582,117 @@ struct HostSessionPersistenceTests {
         let reminder = try #require(store.setReminder(.after(minutes: 15), note: "keep", forSessionID: sessionID))
         persistence.writeFinal(store: store)
         #expect(file.read()?.windows.first?.sessions.first?.reminder?.id == reminder.id)
+    }
+
+    private static let damaged = Data("{\"schema\":1,\"windows\":[tr".utf8)
+
+    @Test func aDamagedFileIsSetAsideBeforeTheFirstWrite() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+        try file.write(Self.damaged)
+        let persistence = HostSessionPersistence(file: file, gate: { true })
+        #expect(persistence.loadForLaunch(gateOn: true) == nil)
+        #expect(persistence.launchReadWasDamaged)
+        let store = AppStateStore()
+        #expect(persistence.persist(store: store))
+        #expect(try file.setAsideFiles().map { try Data(contentsOf: $0) } == [Self.damaged])
+        #expect(file.load().isClean)
+
+        store.windows[0].addSession(title: "Later")
+        #expect(persistence.persist(store: store))
+        #expect(file.setAsideFiles().count == 1)
+    }
+
+    @Test func anEmptyLayoutSetsADamagedFileAsideInsteadOfRemovingIt() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+        try file.write(Self.damaged)
+        let store = AppStateStore()
+        store.terminateHandler = {}
+        store.removeWindow(id: store.windows[0].id)
+        #expect(HostSessionPersistence(file: file, gate: { true }).persist(store: store))
+        #expect(file.load() == .missing)
+        #expect(try file.setAsideFiles().map { try Data(contentsOf: $0) } == [Self.damaged])
+    }
+
+    /// The read error has passed by the first write, but this launch ran
+    /// without the layout.
+    @Test func aFailedLaunchReadIsSetAsideEvenIfItReadsNow() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: file.url, withIntermediateDirectories: true)
+        let persistence = HostSessionPersistence(file: file, gate: { true })
+        #expect(persistence.loadForLaunch(gateOn: true) == nil)
+        try FileManager.default.removeItem(at: file.url)
+        let old = AppStateStore()
+        old.windows[0].addSession(title: "Old work")
+        let good = try HostLayoutSnapshot.capture(windows: old.windows) { _ in nil }.encoded()
+        try file.write(good)
+
+        #expect(persistence.persist(store: AppStateStore()))
+        #expect(try file.setAsideFiles().map { try Data(contentsOf: $0) } == [good])
+    }
+
+    @Test func aCleanFileIsNotSetAside() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+        let old = AppStateStore()
+        old.windows[0].addSession(title: "Old work")
+        try file.write(try HostLayoutSnapshot.capture(windows: old.windows) { _ in nil }.encoded())
+        let persistence = HostSessionPersistence(file: file, gate: { true })
+        #expect(persistence.loadForLaunch(gateOn: true)?.windows.first?.sessions.count == 2)
+        #expect(!persistence.launchReadWasDamaged)
+        #expect(persistence.persist(store: AppStateStore()))
+        #expect(file.setAsideFiles().isEmpty)
+        #expect(file.read()?.windows.first?.sessions.count == 1)
+    }
+
+    /// Fails the injected step until told otherwise.
+    private nonisolated final class FailingDisk: @unchecked Sendable {
+        private let lock = NSLock()
+        private var failing = true
+        func recover() { lock.withLock { failing = false } }
+        func check() throws { if lock.withLock({ failing }) { throw CocoaError(.fileWriteOutOfSpace) } }
+    }
+
+    @Test func aFailedWriteKeepsTheOldFileAndRetries() throws {
+        let disk = FailingDisk()
+        let plain = tempFile()
+        defer { try? FileManager.default.removeItem(at: plain.url.deletingLastPathComponent()) }
+        let old = AppStateStore()
+        old.windows[0].addSession(title: "Old work")
+        let good = try HostLayoutSnapshot.capture(windows: old.windows) { _ in nil }.encoded()
+        try plain.write(good)
+        let file = HostLayoutFile(url: plain.url, operations: .init(write: { data, url in
+            try disk.check()
+            try data.write(to: url, options: .atomic)
+        }))
+        let persistence = HostSessionPersistence(file: file, gate: { true })
+        let store = AppStateStore()
+        #expect(!persistence.persist(store: store))
+        #expect(try Data(contentsOf: plain.url) == good)
+        disk.recover()
+        #expect(persistence.persist(store: store))
+        #expect(plain.read()?.windows.first?.sessions.count == 1)
+    }
+
+    @Test func aFailedSetAsideNeverOverwrites() throws {
+        let disk = FailingDisk()
+        let plain = tempFile()
+        defer { try? FileManager.default.removeItem(at: plain.url.deletingLastPathComponent()) }
+        try plain.write(Self.damaged)
+        let file = HostLayoutFile(url: plain.url, operations: .init(move: { from, to in
+            try disk.check()
+            try FileManager.default.moveItem(at: from, to: to)
+        }))
+        let persistence = HostSessionPersistence(file: file, gate: { true })
+        let store = AppStateStore()
+        #expect(!persistence.persist(store: store))
+        #expect(try Data(contentsOf: plain.url) == Self.damaged)
+        disk.recover()
+        #expect(persistence.persist(store: store))
+        #expect(plain.load().isClean)
+        #expect(plain.setAsideFiles().count == 1)
     }
 
     /// Every Session closed: nothing to restore next launch.

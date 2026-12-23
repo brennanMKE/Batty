@@ -203,6 +203,22 @@ nonisolated struct FootprintWarningMessageLocalizationTests {
     }
 
     @Test(arguments: ["en", "fr", "de", "ru"])
+    func layoutProblemRowPluralizesTheRecoveredTerminals(languageID: String) async throws {
+        let outputDirectory = TestTemporaryDirectory.directory("BattyKitTests-xcstrings")
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+        let bundle = try Self.compileCatalogBundle(languages: ["en", "fr", "de", "ru"], into: outputDirectory)
+        let messages = await MainActor.run {
+            [0, 1, 2].map { AppStateStore.layoutProblemMessage(recoveredCount: $0, bundle: bundle, locale: Locale(identifier: languageID)) }
+        }
+        let problem = "Batty couldn't read all of its saved layout."
+        #expect(messages == [
+            problem,
+            problem + " 1 terminal kept running and is in the Sidebar.",
+            problem + " 2 terminals kept running and are in the Sidebar.",
+        ])
+    }
+
+    @Test(arguments: ["en", "fr", "de", "ru"])
     func rendersCorrectPluralGrammarForMultipleSessionsAcrossLocales(languageID: String) async throws {
         let outputDirectory = TestTemporaryDirectory.directory("BattyKitTests-xcstrings")
         defer { try? FileManager.default.removeItem(at: outputDirectory) }

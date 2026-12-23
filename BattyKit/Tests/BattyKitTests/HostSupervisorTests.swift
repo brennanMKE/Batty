@@ -360,25 +360,42 @@ nonisolated struct HostSupervisorTests {
         #expect(await harness.exits.next() != nil)
     }
 
-    @Test func unclaimedSessionIsClosedAfterGrace() async throws {
+    @Test func unclaimedRunningTerminalIsNeverEnded() async throws {
         let harness = SupervisorHarness()
         let first = try #require(await harness.connectedClient())
-        let kept = try #require(await harness.create(on: first))
         let unclaimed = try #require(await harness.create(on: first))
         first.close()
         #expect(await harness.event { $0 == .clientClosed } != nil)
 
         let second = try #require(await harness.connectedClient())
-        second.send(.attach(sessionID: kept.id))
-        _ = await second.next(where: isAttached)
+        second.send(.restoreComplete(claimed: []))
+        _ = await sessions(second)
+        harness.scheduler.advance(by: 3600)
+        #expect(try #require(await sessions(second)).map(\.id) == [unclaimed.id])
+        #expect(harness.signals.sent.isEmpty)
+    }
+
+    @Test func unclaimedExitedTerminalIsDroppedAfterGrace() async throws {
+        let harness = SupervisorHarness()
+        let first = try #require(await harness.connectedClient())
+        let running = try #require(await harness.create(on: first))
+        let kept = try #require(await harness.create(on: first))
+        let ended = try #require(await harness.create(on: first))
+        first.close()
+        #expect(await harness.event { $0 == .clientClosed } != nil)
+        for pid in [kept.pid, ended.pid] { harness.watcher.exit(pid, status: 0) }
+        #expect(await harness.event { $0 == .reaped(kept.id, status: 0) } != nil)
+        #expect(await harness.event { $0 == .reaped(ended.id, status: 0) } != nil)
+
+        let second = try #require(await harness.connectedClient())
         second.send(.restoreComplete(claimed: [kept.id]))
         _ = await sessions(second)
         harness.scheduler.advance(by: 9)
-        _ = await sessions(second)
-        #expect(harness.signals.sent.isEmpty)
+        #expect(try #require(await sessions(second)).count == 3)
         harness.scheduler.advance(by: 1)
-        #expect(await harness.event { $0 == .signalled(pgid: unclaimed.pid, signal: SIGHUP) } != nil)
-        #expect(harness.signals.signals(to: kept.pid).isEmpty)
+        #expect(await harness.event { $0 == .dropped(ended.id) } != nil)
+        #expect(Set(try #require(await sessions(second)).map(\.id)) == [running.id, kept.id])
+        #expect(harness.signals.sent.isEmpty)
     }
 
     @Test func attachWithinGraceKeepsAnUnclaimedSession() async throws {

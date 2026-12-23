@@ -122,16 +122,28 @@ nonisolated struct HostSupervisorHandoffTests {
         #expect(b.supervisor.sessionInfos.isEmpty)
     }
 
-    @Test func resumeRearmsUnclaimedGrace() async {
+    /// An older helper armed the grace timer for running terminals too.
+    @Test func resumeDropsTheGraceTimerOfARunningTerminal() async {
         let (master, shellEnd) = Self.socketPair()
         defer { close(shellEnd) }
         let b = SupervisorHarness()
         let saved = Self.session(pid: 803, masterFD: master, unclaimed: b.scheduler.now.addingTimeInterval(5))
         b.supervisor.sync { b.supervisor.resume(from: Self.state([saved]), fdControl: RecordingFDControl()) }
+        b.scheduler.advance(by: 3600)
+        #expect(b.supervisor.sessionInfos.map(\.id) == [saved.id])
+        #expect(b.signals.sent.isEmpty)
+    }
+
+    @Test func resumeRearmsItForAnExitedOne() async {
+        let b = SupervisorHarness()
+        let saved = Self.session(pid: 804, masterFD: -1, exitStatus: 0, unclaimed: b.scheduler.now.addingTimeInterval(5))
+        b.supervisor.sync { b.supervisor.resume(from: Self.state([saved]), fdControl: RecordingFDControl()) }
         b.scheduler.advance(by: 4)
+        #expect(b.supervisor.sessionInfos.map(\.id) == [saved.id])
         b.scheduler.advance(by: 1)
-        _ = await b.event { $0 == .signalled(pgid: 803, signal: SIGHUP) }
-        #expect(b.signals.signals(to: 803) == [SIGHUP])
+        #expect(await b.event { $0 == .dropped(saved.id) } != nil)
+        #expect(b.supervisor.sessionInfos.isEmpty)
+        #expect(b.signals.sent.isEmpty)
     }
 
     @Test func badStateTerminatesEveryInheritedShell() async {

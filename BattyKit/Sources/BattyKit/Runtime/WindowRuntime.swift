@@ -479,6 +479,24 @@ public final class WindowRuntime {
         return session
     }
 
+    /// Adds a Session for terminals that kept running without one, at the end
+    /// and without selecting it. The caller passes unused ids and at least
+    /// one Tab. Named, colored and given a symbol from
+    /// `folder` as a new Session is.
+    func adoptRecoveredSession(id: UUID, paneID: UUID, tabs: [TabRuntime], folder: String?) {
+        let folder = LocalFolder(onThisMac: folder)
+        let session = SessionRuntime(
+            id: id,
+            title: folder.flatMap { nameCache.lookup(path: $0.path) } ?? String(localized: "Session \(sessions.count + 1)"),
+            tree: SplitTree(root: .leaf(PaneRuntime(id: paneID, tabs: tabs))),
+            colorIndex: folder.flatMap { nameCache.rememberedColorIndex(forPath: $0.path) } ?? nextColorIndex()
+        )
+        if let folder {
+            session.sessionSymbolName = nameCache.rememberedSymbolName(forPath: folder.path)
+        }
+        sessions.append(session)
+    }
+
     /// Adds and selects a Session built from a Project: titled with the
     /// Project name (`titleOverride` pinned, so cwd auto-naming leaves it
     /// alone) and colored with the Project color via `setSessionColor`. Does

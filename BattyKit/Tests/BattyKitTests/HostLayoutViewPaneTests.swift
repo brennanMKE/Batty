@@ -375,7 +375,11 @@ struct HostLayoutViewPaneTests {
     @Test func unreadableFullCopyFallsBackToTheTerminals() throws {
         let snapshot = HostLayoutSnapshot.capture(windows: [window([SessionRuntime(title: "Mixed", tree: split(PaneRuntime(tabs: [tab()]), metricsPane()))])]) { _ in nil }
         let json = String(decoding: try snapshot.encoded(), as: UTF8.self)
-        let broken = json.replacingOccurrences(of: "\"windowsWithViews\":[", with: "\"windowsWithViews\":[1,")
+        // A stray element costs only itself; a copy that isn't an array is lost.
+        let stray = json.replacingOccurrences(of: "\"windowsWithViews\":[", with: "\"windowsWithViews\":[1,")
+        #expect(stray != json)
+        #expect(HostLayoutSnapshot.decode(Data(stray.utf8)) == snapshot)
+        let broken = json.replacingOccurrences(of: "\"windowsWithViews\":[", with: "\"windowsWithViews\":1,\"x\":[")
         #expect(broken != json)
         let decoded = try #require(HostLayoutSnapshot.decode(Data(broken.utf8)))
         #expect(decoded.windowsWithViews == nil)

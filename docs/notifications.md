@@ -222,7 +222,9 @@ quit path (Cmd-Q, File › Restart, Sparkle's Install and Relaunch, closing the
 last Window) ends in `HostSessionPersistence.writeFinal`. Caveat: a crash
 within about 2 s of an in-app fire can leave the fired Reminder in the file,
 so the next launch records it again as a late, unread duplicate (never a
-banner).
+banner). When the last Window's close doesn't end in a quit (the Project
+Editor holds it), saving stays frozen until the next Window registers
+(`HostQuitSequence`).
 
 - **Identifier:** `co.sstools.Batty.reminder.<reminderID>`
   (`ScheduledReminderNotification.identifier(for:)`). The in-app post uses

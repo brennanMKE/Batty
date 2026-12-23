@@ -25,6 +25,7 @@ nonisolated final class FakeTransport: TerminalTransport, @unchecked Sendable {
     /// Runs inside `start`, before it returns.
     var duringStart: (@Sendable () -> Void)?
     var duringAttach: (@Sendable () -> Void)?
+    var duringForget: (@Sendable () -> Void)?
 
     init(keepsRunningAfterQuit: Bool = false, keepsAllInput: Bool = true) {
         self.keepsRunningAfterQuit = keepsRunningAfterQuit
@@ -74,6 +75,7 @@ nonisolated final class FakeTransport: TerminalTransport, @unchecked Sendable {
 
     func forget() {
         lock.withLock { recorded.append(.forget) }
+        duringForget?()
     }
 }
 
@@ -247,11 +249,55 @@ nonisolated struct HostTerminalBridgeTests {
     }
 
     @Test func detachLeavesTheSessionRunning() {
-        let (bridge, transport, _) = makeBridge()
+        let transport = FakeTransport(keepsRunningAfterQuit: true)
+        let bridge = HostTerminalBridge(tabID: tabID, inputs: inputs(), transport: transport)
         bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
         bridge.detach()
         #expect(transport.calls.last == .detach)
         #expect(!transport.calls.contains(.close))
+    }
+
+    @Test func nothingIsSentAfterADetach() {
+        let transport = FakeTransport(keepsRunningAfterQuit: true)
+        do {
+            let (bridge, _) = HostTerminalBridge.makeLive(tabID: tabID, inputs: inputs(), transport: transport, mode: .restore)
+            bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+            bridge.detach()
+            bridge.resolveRestore(.attach)
+            bridge.handleResize(cols: 90, rows: 24, xpixel: 0, ypixel: 0)
+            bridge.handleWrite(Data("x".utf8))
+            bridge.close()
+        }
+        #expect(transport.calls == [.detach])
+    }
+
+    /// Nothing else could end or show it again, so it doesn't wait for the
+    /// bridge to go away.
+    @Test func aDetachedInProcessTerminalEndsWithItsBridge() {
+        let transport = FakeTransport(keepsRunningAfterQuit: false)
+        let bridge = HostTerminalBridge(tabID: tabID, inputs: inputs(), transport: transport)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.detach()
+        #expect(transport.calls.last == .close)
+        #expect(!transport.calls.contains(.detach))
+    }
+
+    /// The Tab closes while a new shell is on its way to the helper.
+    @Test func aStartThatRacesACloseIsClosedAgain() throws {
+        let transport = FakeTransport(keepsRunningAfterQuit: true)
+        let sink = FakeSurfaceSink()
+        do {
+            let bridge = HostTerminalBridge(tabID: tabID, inputs: inputs(), transport: transport, mode: .restore)
+            bridge.setSink(sink)
+            transport.duringForget = { [weak bridge] in bridge?.close() }
+            bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+            bridge.resolveRestore(.exited(status: 0))
+            transport.emit(.exited(status: 0, runtimeMilliseconds: 1))
+        }
+        let start = try #require(transport.calls.lastIndex { if case .start = $0 { true } else { false } })
+        let firstClose = try #require(transport.calls.firstIndex(of: .close))
+        #expect(firstClose < start)
+        #expect(transport.calls.last == .close)
     }
 
     @Test func exitedEventFinishesSession() {

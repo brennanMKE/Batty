@@ -17,7 +17,7 @@ public final class AppStateStore {
     public static let shared = AppStateStore(
         nameCache: SessionNameCache(fileURL: try? SessionNameCache.canonicalFileURL()),
         projectsFileURL: UITestDriver.projectsFileOverride() ?? (try? ProjectStore.canonicalFileURL()),
-        layoutSnapshot: HostSessionPersistence.launchSnapshot(
+        layoutSnapshot: HostSessionPersistence.shared.loadForLaunch(
             gateOn: SettingsPreference.hostTerminalsEnabled(defaults: .standard)
         )
     )
@@ -452,6 +452,7 @@ public final class AppStateStore {
     @ObservationIgnored public var openWindowWithIDAction: ((WindowID) -> Void)?
     /// The #0696 launch restore pass. Idle unless the PTY host gate is on.
     @ObservationIgnored let hostRestore: HostRestoreCoordinator
+    @ObservationIgnored var hostQuit: HostQuitSequence = .shared
     /// Window frames from the layout snapshot, applied once each window
     /// registers.
     @ObservationIgnored private var pendingRestoredFrames: [WindowID: CGRect]
@@ -1327,10 +1328,16 @@ public final class AppStateStore {
     /// responder change here: `TerminalSurfaceFocuser.focusWhenReady` runs
     /// its first attempt on a later turn and retries until the placeholder
     /// has mounted and revealed the terminal.
+    ///
+    /// **After a quit that didn't happen (#1098).** A new Window switches
+    /// layout saving and terminal closing back on (`HostQuitSequence`). That
+    /// writes no observed state and touches no AppKit view, so it may run
+    /// here. A closed Window's id is skipped: its view can be evaluated again.
     public func registerNSWindow(_ nsWindow: NSWindow, for windowID: WindowID) {
         let wasNew = nsWindowMap[ObjectIdentifier(nsWindow)] == nil
         nsWindowMap[ObjectIdentifier(nsWindow)] = windowID
         if wasNew {
+            if !closedWindowIDs.contains(windowID) { hostQuit.contentWindowRegistered(store: self) }
             if let frame = pendingRestoredFrames.removeValue(forKey: windowID) {
                 applyRestoredFrame(frame, to: nsWindow, windowID: windowID)
             }
@@ -1787,7 +1794,6 @@ public final class AppStateStore {
             }
         }
         let restoredWindows: [WindowRuntime] = layoutSnapshot.map { snapshot in
-            restore.noteRestoredPanes(snapshot.terminalPaneIDs)
             let factory = HostBridgeFactory.restoring(.shared)
             let check = HostLayoutImageCheck(library: projectBackgrounds, processFolder: TerminalBackgroundImageImporter.defaultDirectory())
             // With the remote gate closed nothing remote is built or called.
@@ -2997,6 +3003,29 @@ public final class AppStateStore {
             body: message,
             identifier: entry.id.uuidString
         )
+    }
+
+    /// One Bell Feed row, with no banner or sound, when the terminal layout
+    /// couldn't be read in full (#1099). `recoveredCount` terminals were
+    /// running without a Tab and have one now.
+    func recordLayoutProblem(recoveredCount: Int) {
+        bellFeed.record(BellFeedEntry(
+            timestamp: Date(),
+            windowID: BellFeedEntry.systemID,
+            sessionID: BellFeedEntry.systemID,
+            paneID: BellFeedEntry.systemID,
+            tabID: BellFeedEntry.systemID,
+            surfaceID: BellFeedEntry.systemID,
+            message: Self.layoutProblemMessage(recoveredCount: recoveredCount),
+            seen: false,
+            source: .system
+        ))
+    }
+
+    static func layoutProblemMessage(recoveredCount: Int, bundle: Bundle = .main, locale: Locale = .autoupdatingCurrent) -> String {
+        let problem = String(localized: "Batty couldn't read all of its saved layout.", bundle: bundle, locale: locale)
+        guard recoveredCount > 0 else { return problem }
+        return problem + " " + String(localized: "\(recoveredCount) terminals kept running and are in the Sidebar.", bundle: bundle, locale: locale)
     }
 
     /// The plural rule lives in `Localizable.xcstrings` (a manually-added

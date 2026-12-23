@@ -31,7 +31,12 @@ public nonisolated enum HostTerminalLifecycle {
     }
 
     public static func markTerminating() {
-        lock.withLock { terminating = true }
+        setTerminating(true)
+    }
+
+    /// Cleared only by `HostQuitSequence`, when a quit didn't happen.
+    static func setTerminating(_ value: Bool) {
+        lock.withLock { terminating = value }
     }
 
     /// At launch: when Keep terminals running is on,
@@ -46,7 +51,7 @@ public nonisolated enum HostTerminalLifecycle {
             HostClientStatusModel.shared.observe()
             HostClient.shared.start()
             HostSessionPersistence.shared.startPersisting(store: store)
-            store.hostRestore.run(client: .shared, store: store)
+            store.hostRestore.run(client: .shared, store: store, layoutWasDamaged: HostSessionPersistence.shared.launchReadWasDamaged)
         }
     }
 
@@ -132,6 +137,8 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     private var sink: (any HostSurfaceSink)?
     private var started = false
     private var closed = false
+    /// Set only by ``detach()``, together with `closed`.
+    private var detached = false
     /// Input held until `acceptsInput`, in order.
     private var pendingInput = Data()
     /// Separate from `started`: set once the transport has started and the
@@ -162,7 +169,10 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     }
 
     deinit {
-        if !HostTerminalLifecycle.isTerminating {
+        // Once detached, a terminal in the helper is no longer this bridge's
+        // to end. After `close()` it closes again: a start that was already
+        // past its `closed` check can have reached the transport since.
+        if !HostTerminalLifecycle.isTerminating, !(detached && transport.keepsRunningAfterQuit) {
             transport.close()
         }
     }
@@ -336,9 +346,22 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     }
 
     /// Leaves the Terminal Session running in the helper: the app is
-    /// quitting, or its last Window is closing.
+    /// quitting, or its last Window is closing. Final, like ``close()``: the
+    /// restore pass may answer later, and Batty may stay open after all. A
+    /// terminal in this process ends instead: no Tab could show it again.
     func detach() {
-        lock.withLock { transport }.detach()
+        let (wasClosed, transport) = lock.withLock {
+            let wasClosed = closed
+            closed = true
+            if !wasClosed { detached = true }
+            return (wasClosed, self.transport)
+        }
+        guard !wasClosed else { return }
+        if transport.keepsRunningAfterQuit {
+            transport.detach()
+        } else {
+            transport.close()
+        }
     }
 
     func handle(_ event: TransportEvent) {

@@ -134,6 +134,50 @@ nonisolated final class ProjectsEditorQuitTests: ProjectsUITestCase {
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 20), "closing the new window did not quit the app")
     }
 
+    /// With Keep terminals running on, a Window opened while the editor holds
+    /// the quit is what comes back at the next launch, not the closed one.
+    @MainActor
+    func testWindowOpenedDuringAHeldQuitComesBackAfterARelaunch() throws {
+        let environment = [BattyUITestHarness.layoutFileEnvVar: scratch.appending(path: "terminal-layout.json").path]
+        let keepRunning = [BattyUITestHarness.keepTerminalsRunningKeyArgument, "YES"]
+        let (app, _) = try launchApp(projects: [try existingProject()], extraArguments: keepRunning, extraEnvironment: environment)
+        defer { app.terminate() }
+
+        let first = try XCTUnwrap(BattyCLI.waitForTopology(timeout: 20) { $0.sessions.count == 1 }?.sessions.first?.id)
+        let contentIdentifier = app.windows.firstMatch.identifier
+        editExistingName(in: app)
+        let content = app.windows.matching(NSPredicate(format: "identifier == %@", contentIdentifier)).firstMatch
+        let windowMenu = openMenu("Window", in: app)
+        let contentItem = menuItem("Session 1", in: windowMenu)
+        XCTAssertTrue(contentItem.waitForExistence(timeout: 5), "the Window menu does not list the content window: \(menuTitles(windowMenu))")
+        contentItem.click()
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(waitFor({ !content.exists }, timeout: 10), "the content window did not close")
+
+        let fileMenu = openMenu("File", in: app)
+        menuItem("New Window", in: fileMenu).click()
+        let opened = try XCTUnwrap(BattyCLI.waitForTopology(timeout: 20) { $0.sessions.count == 1 }?.sessions.first?.id)
+        XCTAssertNotEqual(opened, first)
+        BattyCLI.runExpectingSuccess(["session", "rename", "Held Quit Work", "--session", opened.uuidString])
+
+        click("project-editor.name", in: app)
+        app.typeKey("w", modifierFlags: .command)
+        let sheet = editorSheet(in: app)
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "Cmd-W with unsaved edits did not ask")
+        sheet.buttons["Discard Changes"].click()
+        XCTAssertTrue(waitFor({ !self.editorWindow(in: app).exists }, timeout: 10), "Discard did not close the editor")
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 20), "Cmd-Q did not quit the app")
+
+        let (relaunched, topology) = try launchApp(extraArguments: keepRunning, extraEnvironment: environment)
+        defer { relaunched.terminate() }
+        let restored = try XCTUnwrap(topology)
+        // The closed Window's terminal kept running, so it may follow in a
+        // Session of its own; the layout is the new Window's.
+        XCTAssertEqual(restored.sessions.first?.id, opened, "the wrong Window came back")
+        XCTAssertEqual(restored.sessions.first?.name, "Held Quit Work")
+    }
+
     @MainActor
     func testCmdWWithASheetOverTheEditorLeavesTheSheetAndTheEditorAlone() throws {
         let (app, _) = try launchApp(projects: [try existingProject()])

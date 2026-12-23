@@ -162,9 +162,11 @@ authenticated by SSH). It:
 
 ## Changes BattyHost needs (verified against `BattyHostCore`)
 
-- **Ownership.** `restoreComplete(claimed:)` ends every unattached, unclaimed session after
-  10 s, and the restore pass may adopt sessions it finds. A Remote Terminal Session whose
-  client is asleep is exactly that, so launching Batty on the Remote Mac would kill it. Each
+- **Ownership.** `restoreComplete(claimed:)` ended every unattached, unclaimed session after
+  10 s when this was written. Since #1099 it ends no running one: the timer only drops the
+  records of ended programs, and Batty claims every running session and shows the ones that
+  have no Tab. A Remote Terminal Session whose client is asleep is exactly that, so launching
+  Batty on the Remote Mac would show it there as a local Session (before #1099, end it). Each
   session gets an owner (`local` or `remote`), stored by BattyHost so it survives a relay exit
   and a BattyHost hand-off; local restore ignores remote-owned sessions.
 - **Lifetime.** BattyHost exits 30 s after it has no sessions and no clients; remote-owned
@@ -276,7 +278,7 @@ the Remote Mac, "Keep terminals running when Batty quits".
 2026-12-02, Fable review of the first draft (a Batty TLS listener with its own pairing). Main
 findings: the pairing code could be forced by a man in the middle; key storage, firewall and
 listener hardening were underspecified; SSH as the transport avoids all of it. BattyHost's
-restore kills unclaimed sessions, it trusts its client fully, attaches one client at a time,
+restore killed unclaimed sessions (until #1099), it trusts its client fully, attaches one client at a time,
 back-pressures the PTY, and blocks hand-off while a client is connected; these became required
 changes. The user then chose SSH and dropped Tailscale integration, which removed the listener,
 pairing, key storage, TLS, firewall and tailnet sections.

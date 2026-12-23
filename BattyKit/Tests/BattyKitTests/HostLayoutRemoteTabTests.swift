@@ -243,7 +243,11 @@ struct HostLayoutRemoteTabTests {
         pane.addRemoteTab(attachSpec())
         let snapshot = HostLayoutSnapshot.capture(windows: [window([SessionRuntime(tree: SplitTree(root: .leaf(pane)))])]) { _ in nil }
         let json = try #require(String(data: try snapshot.encoded(), encoding: .utf8))
-        let broken = json.replacingOccurrences(of: "\"windowsWithRemote\":[", with: "\"windowsWithRemote\":[1,")
+        // A stray element costs only itself; a copy that isn't an array is lost.
+        let stray = json.replacingOccurrences(of: "\"windowsWithRemote\":[", with: "\"windowsWithRemote\":[1,")
+        #expect(stray != json)
+        #expect(HostLayoutSnapshot.decode(Data(stray.utf8)) == snapshot)
+        let broken = json.replacingOccurrences(of: "\"windowsWithRemote\":[", with: "\"windowsWithRemote\":1,\"x\":[")
         #expect(broken != json)
         let decoded = try #require(HostLayoutSnapshot.decode(Data(broken.utf8)))
         #expect(decoded.windowsWithRemote == nil)

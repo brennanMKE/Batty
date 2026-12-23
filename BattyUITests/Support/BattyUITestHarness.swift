@@ -20,6 +20,10 @@ nonisolated enum BattyUITestHarness {
 
     static let keepTerminalsRunningKeyArgument = "-co.sstools.Batty.keepTerminalsRunningWhenBattyQuits"
 
+    /// Points the app at the test's own terminal layout file. Honored only
+    /// with `BATTY_UI_TEST_SCRIPT`, so launch with a script, even an empty one.
+    static let layoutFileEnvVar = "BATTY_UI_TEST_LAYOUT_FILE"
+
     /// Keep terminals running is on by default (#0954); the suite runs on the
     /// `.exec` path and never registers BattyHost unless a test asks for it.
     /// Added only when the caller doesn't set the key, so it appears once.

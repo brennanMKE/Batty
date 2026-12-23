@@ -313,6 +313,23 @@ struct ProjectEditorQuitTests {
         #expect(f.store.terminationIsScheduled == false, "the live window state vetoed the quit before anything was scheduled")
     }
 
+    @Test func cancelledQuitWithWindowsOpenLeavesSavingOn() throws {
+        let f = try QuitFixture()
+        let file = HostLayoutFile(url: f.base.appendingPathComponent(HostLayoutFile.fileName))
+        let persistence = HostSessionPersistence(file: file, gate: { true })
+        var marks: [Bool] = []
+        f.store.hostQuit = HostQuitSequence(persistence: persistence, gate: { true }, setTerminating: { marks.append($0) })
+        f.dirty()
+        #expect(f.quit() == .terminateLater)
+        f.model.resolveUnsaved(.cancel)
+        #expect(f.replies == [false])
+
+        f.store.windows[0].addSession(title: "After the cancelled quit")
+        #expect(persistence.persist(store: f.store))
+        #expect(file.read()?.windows.first?.sessions.last?.title == "After the cancelled quit")
+        #expect(marks.isEmpty)
+    }
+
     /// Runs `body` and waits for `terminateHandler` to fire, bounded by a
     /// `MainQueueProgressGuard` as a failure guard only.
     private func terminationSignal(of store: AppStateStore, _ body: () -> Void) async -> Bool {

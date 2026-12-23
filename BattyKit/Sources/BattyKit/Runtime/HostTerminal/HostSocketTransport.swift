@@ -128,7 +128,7 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
 /// Where a Terminal Session's Tab lived, as `clientMetadata` in the helper.
 /// The restore pass uses it for a Terminal Session the layout snapshot
 /// doesn't list (one created just before a crash): it goes back into its
-/// Pane if that Pane was restored.
+/// Pane, or its Session, or a new Session with the same id.
 nonisolated struct HostClientPlacement: Codable, Sendable, Equatable {
     var paneID: UUID?
     var sessionID: UUID?

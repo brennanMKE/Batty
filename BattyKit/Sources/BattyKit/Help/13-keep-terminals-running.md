@@ -17,7 +17,13 @@ Your terminals keep running when:
 
 Pending Reminders come back with their Sessions. A Reminder that came due while Batty was closed shows as a missed Reminder. If a program ended while Batty was closed, its output stays and the Tab shows "[Process exited (code N) while Batty was closed. New shell started.]"
 
-Batty saves your layout every couple of seconds, so after a crash the last few seconds of layout changes may be missing.
+Batty saves your layout every couple of seconds, so after a crash the last few seconds of layout changes may be missing. A terminal opened in those seconds isn't lost: the next time Batty opens, it is back in its Pane or Session, or in a Session of its own at the end of the Sidebar.
+
+If you close the last Window while the Project Editor has unsaved changes and then carry on in a new Window, Batty saves the new Window's layout from then on. The closed Window doesn't come back, but a terminal of it that is still running is in the Sidebar the next time Batty opens.
+
+## If the saved layout can't be read
+
+If Batty can't read all of its saved layout, it brings back what it can. A terminal that is still running but lost its place is shown in the Sidebar as well, and a row in the Bell Feed tells you. Batty keeps the file it couldn't read beside the new one, as `terminal-layout.unreadable-<date>.json` in `~/Library/Application Support/Batty` (the three newest are kept).
 
 ## What still ends a terminal
 
