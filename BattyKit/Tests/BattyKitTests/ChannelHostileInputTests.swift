@@ -166,11 +166,26 @@ nonisolated struct ChannelHostileInputTests {
         }
     }
 
+    @Test func projectEditRefusesAPathAURLAndAStartupCommand() throws {
+        for name in ["path", "background-file", "background-id", "startup-command", "layout-json", "layout", "background-digest", "no-remote", "session", "opens-on"] {
+            var args = ChannelFixture.fullArgs(.projectEdit)
+            args[name] = .string("https://example.com/a.png")
+            #expect(ChannelFixture.refusal(try ChannelFixture.body(.projectEdit, args: args)) == ChannelFixture.invalid(name))
+        }
+    }
+
     @Test(arguments: ChannelVerb.allCases)
     func everyRefusedNameIsRefusedByEveryVerbThatDoesNotListIt(_ verb: ChannelVerb) throws {
         let names = ChannelVerb.refusedNames.subtracting(verb.fields.map(\.name))
-        // `background.apply` takes a Session or a Tab; every other verb at most one target.
-        #expect(names.count >= ChannelVerb.refusedNames.count - (verb == .backgroundApply ? 2 : 1))
+        // `background.apply` takes a Session or a Tab, and the Project verbs a server and a folder
+        // there; every other verb at most one target.
+        let listed = switch verb {
+        case .projectEdit: 5
+        case .projectCreate: 4
+        case .backgroundApply: 2
+        default: 1
+        }
+        #expect(names.count >= ChannelVerb.refusedNames.count - listed)
         for name in names {
             var args = ChannelFixture.fullArgs(verb)
             args[name] = .string("x")

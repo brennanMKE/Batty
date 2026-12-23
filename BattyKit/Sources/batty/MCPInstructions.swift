@@ -44,11 +44,13 @@ nonisolated enum MCPInstructions {
              line: "Close what you open: `pane_close` with `pane`, `session_close` with `session`."),
     ]
 
-    /// The hints for a remote terminal, where every tool in `hints` but
-    /// `notify` is refused or acts on the server's Batty.
+    /// The hints for a remote terminal. One shows only where its tools are listed, so those for
+    /// verbs that need a channel wait for one.
     static let remoteTerminalHints: [Hint] = [
         Hint(tools: ["notify"], arguments: ["title", "tab"], value: nil,
              line: "Attention: `notify` with `title`; it rings on the Mac showing this terminal. Don't pass `tab`."),
+        Hint(tools: ["project_create", "background_list"], arguments: ["from-session", "name", "color", "symbol"], value: nil,
+             line: "Save this Session as a Project: `project_create` with `from-session`, `name`, `color`, `symbol` and a `background_list` picture; the user saves it in the Project Editor."),
     ]
 
     static func applicableHints(catalog: MCPToolCatalog, remoteTerminal: Bool = false) -> [Hint] {

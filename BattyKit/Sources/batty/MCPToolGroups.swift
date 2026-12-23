@@ -95,9 +95,10 @@ nonisolated struct MCPToolListing: Sendable {
     let catalog: MCPToolCatalog
     let loaded: Set<MCPToolGroup>
     var remoteTerminal = false
+    var channelIsBuilt = RemoteVerbTable.channelIsBuilt
 
     func loading(_ groups: some Sequence<MCPToolGroup>) -> MCPToolListing {
-        MCPToolListing(catalog: catalog, loaded: loaded.union(groups), remoteTerminal: remoteTerminal)
+        MCPToolListing(catalog: catalog, loaded: loaded.union(groups), remoteTerminal: remoteTerminal, channelIsBuilt: channelIsBuilt)
     }
 
     /// The groups with a tool to list.
@@ -114,7 +115,7 @@ nonisolated struct MCPToolListing: Sendable {
 
     private func isAvailable(_ name: String) -> Bool {
         guard let tool = catalog.tool(named: name) else { return false }
-        return !remoteTerminal || RemoteVerbTable.works(tool.verb.name)
+        return !remoteTerminal || RemoteVerbTable.works(tool.verb.name, channelIsBuilt: channelIsBuilt)
     }
 
     func isListed(_ name: String) -> Bool {

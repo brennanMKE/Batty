@@ -18,11 +18,24 @@ nonisolated struct ChannelAnswerTests {
     private static let notify = NotifyReply(
         result: .dropped, bellID: UUID(), dropReason: .muted, sessionID: UUID(), paneID: UUID(), tabID: UUID()
     )
-    private static let project = ChannelProject(
-        name: "FamilyHelpDesk", created: true, color: "teal", symbol: "server", shared: true,
-        background: .init(set: "Abstract", image: "Blue Waves", opacity: 60), storedOn: "this-mac",
-        warnings: ["no picture"]
-    )
+    private static var project: ChannelProject {
+        var project = ChannelProject(created: true, changed: true)
+        project.name = "FamilyHelpDesk"
+        project.color = "teal"
+        project.symbol = "server"
+        project.shared = true
+        project.background = .init(set: "Abstract", image: "Blue Waves", opacity: 60)
+        project.colorHex = "#123456"
+        project.symbolName = "envelope.fill"
+        project.themeDark = "Nord"
+        project.themeLight = "Nord Light"
+        project.terminalOpacity = 80
+        project.remote = "cameron"
+        project.remoteRoot = "~/Developer/Desk"
+        project.opensOn = "remote"
+        project.warnings = ["no picture"]
+        return project
+    }
 
     private static var sessionEdit: ChannelSessionEdit {
         var edit = ChannelSessionEdit(sessionID: ChannelFixture.session, changed: true)
@@ -82,7 +95,9 @@ nonisolated struct ChannelAnswerTests {
         case .id: #expect(try roundTrip(Self.identity))
         case .list, .sessionInfo: #expect(try roundTrip(Self.session))
         case .notify: #expect(try roundTrip(Self.notify))
-        case .projectCreate: #expect(try roundTrip(Self.project))
+        case .projectCreate, .projectEdit:
+            #expect(try roundTrip(Self.project))
+            #expect(try roundTrip(ChannelProject(created: false, changed: false)))
         case .sessionRename, .sessionSet: #expect(try roundTrip(Self.sessionEdit))
         case .backgroundApply: #expect(try roundTrip(Self.backgroundEdit))
         case .backgroundList:
@@ -237,7 +252,9 @@ nonisolated struct ChannelAnswerTests {
             ),
             (
                 #"{"v":1,"id":"\#(id)","verb":"project.create","args":{"from-session":true,"name":"FamilyHelpDesk","color":"teal","symbol":"server","shared":true,"background-set":"Abstract","background-image":"Blue Waves","opacity":60},"cli":"1.7.0"}"#,
-                ChannelFixture.fullAction(.projectCreate)
+                .projectCreate(ChannelProjectFields(
+                    name: "FamilyHelpDesk", color: .named("teal"), symbol: .curated("server"), shared: true,
+                    picture: .named(ChannelBackground(set: "Abstract", image: "Blue Waves")), opacity: 60))
             ),
         ]
         for (text, action) in requests {
@@ -268,7 +285,7 @@ nonisolated struct ChannelAnswerTests {
         #expect(notify.result(as: NotifyReply.self)?.result == .recorded)
         #expect(notify.result(as: NotifyReply.self)?.tabID == ChannelFixture.tab)
 
-        let project = try answer(#""status":"ok","message":"Saved as Project FamilyHelpDesk.","result":{"name":"FamilyHelpDesk","created":true,"color":"teal","symbol":"server","shared":true,"storedOn":"this-mac","background":{"set":"Abstract","image":"Blue Waves","opacity":60}}"#)
+        let project = try answer(#""status":"ok","message":"Saved as Project FamilyHelpDesk.","result":{"name":"FamilyHelpDesk","created":true,"changed":true,"color":"teal","symbol":"server","shared":true,"storedOn":"this-mac","background":{"set":"Abstract","image":"Blue Waves","opacity":60}}"#)
         #expect(project.message == "Saved as Project FamilyHelpDesk.")
         #expect(project.result(as: ChannelProject.self)?.background
             == ChannelProject.Background(set: "Abstract", image: "Blue Waves", opacity: 60))

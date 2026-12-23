@@ -32,7 +32,20 @@ nonisolated enum ChannelFixture {
             return [full, with(["reset": .bool(true)], without: "title")]
         case .backgroundApply:
             return [full, ["none": .bool(true), "session": .string(session.uuidString)]]
-        case .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute:
+        case .projectCreate, .projectEdit:
+            let other: [String: ChannelJSON] = [
+                "color-hex": .string("#A1b2C3"), "symbol-name": .string("envelope.fill"), "theme-dark": .string("Nord"),
+                "theme-light": .string("Nord Light"), "no-background": .bool(true),
+            ]
+            var sets = [
+                full,
+                full.filter { !["color", "symbol", "theme", "background-set", "background-image", "opacity", "terminal-opacity"].contains($0.key) }
+                    .merging(other) { $1 },
+                with(["no-theme": .bool(true)], without: "theme"),
+            ]
+            if verb == .projectEdit { sets.append(with(["no-shared": .bool(true)], without: "shared")) }
+            return sets
+        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute:
             return [full]
         case .sessionRemind:
             return [
@@ -42,6 +55,11 @@ nonisolated enum ChannelFixture {
             ]
         }
     }
+
+    private static let fullProject = ChannelProjectFields(
+        name: "FamilyHelpDesk", color: .named("teal"), symbol: .curated("server"), theme: .both("Nord"), shared: true,
+        picture: .named(ChannelBackground(set: "Abstract", image: "Blue Waves")), opacity: 60, terminalOpacity: 80,
+        server: "cameron", serverFolder: "~/Developer/Desk", opensOnServer: true, session: session)
 
     /// The first of `argSets`: as many fields of the verb as go together.
     static func fullArgs(_ verb: ChannelVerb) -> [String: ChannelJSON] {
@@ -59,8 +77,12 @@ nonisolated enum ChannelFixture {
             [
                 "from-session": .bool(true), "name": .string("FamilyHelpDesk"), "color": .string("teal"),
                 "symbol": .string("server"), "shared": .bool(true), "background-set": .string("Abstract"),
-                "background-image": .string("Blue Waves"), "opacity": .int(60),
+                "background-image": .string("Blue Waves"), "opacity": .int(60), "terminal-opacity": .int(80),
+                "theme": .string("Nord"), "remote": .string("cameron"), "remote-root": .string("~/Developer/Desk"),
+                "opens-on": .string("remote"), "session": .string(session.uuidString),
             ]
+        case .projectEdit:
+            fullArgs(.projectCreate).merging(["target": .string("Help Desk")]) { $1 }
         case .sessionRename:
             ["name": .string("Help Desk"), "session": .string(session.uuidString)]
         case .sessionSet:
@@ -89,10 +111,9 @@ nonisolated enum ChannelFixture {
         case .sessionInfo: .sessionInfo(ChannelTarget(session: session))
         case .notify: .notify(ChannelNotify(title: "Build finished", body: "0 errors", sound: true, tab: tab))
         case .projectCreate:
-            .projectCreate(ChannelProjectDraft(
-                name: "FamilyHelpDesk", color: "teal", symbol: "server", shared: true,
-                background: ChannelBackground(set: "Abstract", image: "Blue Waves"), opacity: 60
-            ))
+            .projectCreate(fullProject)
+        case .projectEdit:
+            .projectEdit(ChannelProjectEdit(target: "Help Desk", fromSession: true, project: fullProject))
         case .sessionRename: .sessionRename(ChannelSessionRename(name: "Help Desk", session: session))
         case .sessionSet:
             .sessionSet(ChannelSessionSet(color: .named("teal"), symbol: .curated("server"), theme: .both("Nord"), session: session))
@@ -220,6 +241,56 @@ nonisolated struct ChannelRequestTests {
         #expect(action(.backgroundApply, #"{"terminal-opacity":0}"#)
             == .backgroundApply(ChannelBackgroundApply(picture: nil, opacity: nil, terminalOpacity: 0, session: nil, tab: nil)))
         #expect(refused(.backgroundList, #"{"set":""}"#) == "set")
+    }
+
+    @Test func projectEditNeedsATargetAndSomethingToChange() {
+        #expect(refused(.projectEdit, #"{"name":"a"}"#) == "target")
+        #expect(refused(.projectEdit, #"{"target":" ","name":"a"}"#) == "target")
+        #expect(refused(.projectEdit, #"{"target":"a"}"#) == "name")
+        #expect(refused(.projectEdit, #"{"target":"a","shared":false,"from-session":false}"#) == "name")
+        #expect(action(.projectEdit, #"{"target":" Help\nDesk ","from-session":true}"#)
+            == .projectEdit(ChannelProjectEdit(target: "Help Desk", fromSession: true, project: ChannelProjectFields())))
+        #expect(action(.projectEdit, #"{"target":"a","opacity":0}"#)
+            == .projectEdit(ChannelProjectEdit(target: "a", fromSession: false, project: ChannelProjectFields(opacity: 0))))
+        #expect(refused(.projectEdit, #"{"target":"a","background-set":"b"}"#) == "background-image")
+        for name in ["name", "background-set", "background-image"] {
+            #expect(refused(.projectEdit, #"{"target":"a","color":"teal","\#(name)":" "}"#) == name)
+        }
+    }
+
+    @Test func aProjectTakesTheLocalVerbsNamesAndExclusions() throws {
+        func project(_ args: String) -> ChannelProjectFields? {
+            guard case .projectEdit(let edit)? = action(.projectEdit, args) else { return nil }
+            return edit.project
+        }
+        let symbol = try #require(project(#"{"target":"a","symbol-name":" envelope.fill "}"#))
+        #expect(symbol == ChannelProjectFields(symbol: .systemName("envelope.fill")))
+        for hex in ["#A1b2C3", "a1B2c3"] {
+            #expect(project(#"{"target":"a","color-hex":"\#(hex)"}"#) == ChannelProjectFields(color: .custom(hex)))
+        }
+        #expect(project(#"{"target":"a","theme-light":"Nord Light"}"#) == ChannelProjectFields(theme: .slots(dark: nil, light: "Nord Light")))
+        #expect(project(#"{"target":"a","no-theme":true,"no-shared":true,"no-background":true}"#)
+            == ChannelProjectFields(theme: .following, shared: false, picture: .removed))
+        for (args, field) in [
+            (##""color":"teal","color-hex":"#A1B2C3""##, "color-hex"), (#""symbol":"server","symbol-name":"bolt""#, "symbol-name"),
+            (#""theme":"Nord","theme-dark":"Nord""#, "theme-dark"), (#""theme":"Nord","no-theme":true"#, "no-theme"),
+            (#""shared":true,"no-shared":true"#, "no-shared"),
+            (#""background-set":"a","background-image":"b","no-background":true"#, "no-background"),
+            (#""no-background":true,"opacity":20"#, "opacity"), (#""no-background":true,"terminal-opacity":20"#, "terminal-opacity"),
+            (##""color-hex":"#12345""##, "color-hex"), (#""color-hex":"12345g""#, "color-hex"), (#""color-hex":"\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16""#, "color-hex"),
+            (#""symbol-name":"\#(String(repeating: "x", count: ChannelLimits.symbolName + 1))""#, "symbol-name"),
+            (#""symbol-name":" ""#, "symbol-name"), (#""terminal-opacity":101"#, "terminal-opacity"),
+            (#""remote-root":"Developer/App""#, "remote-root"), (#""remote-root":"~other/App""#, "remote-root"),
+            (#""remote-root":"/\#(String(repeating: "x", count: ChannelLimits.serverFolder))""#, "remote-root"),
+            (#""opens-on":"this-mac""#, "opens-on"), (#""session":"\#(UUID().uuidString)""#, "session"),
+        ] as [(String, String)] {
+            #expect(refused(.projectEdit, "{\"target\":\"a\",\(args)}") == field, "\(args)")
+        }
+        for name in ["remote-root", "opens-on"] {
+            #expect(refused(.projectCreate, #"{"from-session":true,"\#(name)":"\#(name == "opens-on" ? "remote" : "~/App")"}"#) == name)
+        }
+        #expect(refused(.projectCreate, #"{"from-session":true,"opacity":20}"#) == "opacity")
+        #expect(refused(.projectCreate, #"{"from-session":true,"opacity":20,"no-background":true}"#) == "opacity")
     }
 
     @Test func remindTakesExactlyOneTime() {

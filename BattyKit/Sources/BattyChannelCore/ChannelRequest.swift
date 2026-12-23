@@ -128,17 +128,20 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             ))
         case .projectCreate:
             guard values["from-session"]?.flag == true else { throw .invalid("from-session", id: id) }
-            let background = try background(values, id: id)
-            let opacity = values["opacity"]?.integer
-            guard opacity == nil || background != nil else { throw .invalid("opacity", id: id) }
-            return .projectCreate(ChannelProjectDraft(
-                name: values["name"]?.text,
-                color: values["color"]?.text,
-                symbol: values["symbol"]?.text,
-                shared: values["shared"]?.flag ?? false,
-                background: background,
-                opacity: opacity
-            ))
+            let project = try projectFields(verb, values, id: id)
+            guard project.opacity == nil || project.picture != nil else { throw .invalid("opacity", id: id) }
+            // As the local verb: without a server there is nothing for them to say.
+            for name in ["remote-root", "opens-on"] where values[name] != nil && project.server == nil {
+                throw .invalid(name, id: id)
+            }
+            return .projectCreate(project)
+        case .projectEdit:
+            guard let target = values["target"]?.text else { throw .invalid("target", id: id) }
+            let project = try projectFields(verb, values, id: id)
+            let fromSession = isSet(values["from-session"])
+            guard fromSession || project.session == nil else { throw .invalid("session", id: id) }
+            guard fromSession || project != ChannelProjectFields() else { throw .invalid("name", id: id) }
+            return .projectEdit(ChannelProjectEdit(target: target, fromSession: fromSession, project: project))
         case .sessionRename:
             try check(verb, values, alternatives: [["name"], ["reset"]], id: id)
             return .sessionRename(ChannelSessionRename(name: values["name"]?.text, session: values["session"]?.id))
@@ -161,11 +164,7 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             if let name = values["symbol"]?.text { symbol = .curated(name) }
             if let name = values["symbol-name"]?.text { symbol = .systemName(name) }
             if isSet(values["reset-symbol"]) { symbol = .dot }
-            var theme: ChannelSessionSet.Theme?
-            let (dark, light) = (values["dark-theme"]?.text, values["light-theme"]?.text)
-            if dark != nil || light != nil { theme = .slots(dark: dark, light: light) }
-            if let name = values["theme"]?.text { theme = .both(name) }
-            if isSet(values["no-theme"]) { theme = .following }
+            let theme = theme(values, dark: "dark-theme", light: "light-theme")
             return .sessionSet(ChannelSessionSet(color: color, symbol: symbol, theme: theme, session: values["session"]?.id))
         case .tabRename:
             try check(verb, values, alternatives: [["title"], ["reset"]], id: id)
@@ -201,6 +200,54 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
         case .sessionMute, .sessionUnmute:
             return .sessionMute(ChannelSessionMute(muted: verb == .sessionMute, session: values["session"]?.id))
         }
+    }
+
+    private static func projectFields(
+        _ verb: ChannelVerb, _ values: [String: ChannelValue], id: UUID
+    ) throws(ChannelRefusal) -> ChannelProjectFields {
+        for alternatives in [
+            [["color"], ["color-hex"]], [["symbol"], ["symbol-name"]], [["theme"], ["theme-dark", "theme-light"], ["no-theme"]],
+            [["background-set", "background-image"], ["no-background"]], [["no-background"], ["opacity", "terminal-opacity"]],
+            [["shared"], ["no-shared"]],
+        ] {
+            try check(verb, values, alternatives: alternatives, orNone: true, id: id)
+        }
+        var project = ChannelProjectFields(name: values["name"]?.text)
+        if let name = values["color"]?.text { project.color = .named(name) }
+        if let hex = values["color-hex"]?.text {
+            guard isHexColor(hex) else { throw .invalid("color-hex", id: id) }
+            project.color = .custom(hex)
+        }
+        if let name = values["symbol"]?.text { project.symbol = .curated(name) }
+        if let name = values["symbol-name"]?.text { project.symbol = .systemName(name) }
+        project.theme = theme(values, dark: "theme-dark", light: "theme-light")
+        if isSet(values["shared"]) { project.shared = true }
+        if isSet(values["no-shared"]) { project.shared = false }
+        if let named = try background(values, id: id) { project.picture = .named(named) }
+        if isSet(values["no-background"]) { project.picture = .removed }
+        project.opacity = values["opacity"]?.integer
+        project.terminalOpacity = values["terminal-opacity"]?.integer
+        project.server = values["remote"]?.text
+        if let folder = values["remote-root"]?.text {
+            guard folder == "~" || folder.hasPrefix("~/") || folder.hasPrefix("/") else { throw .invalid("remote-root", id: id) }
+            project.serverFolder = folder
+        }
+        project.opensOnServer = values["opens-on"] != nil
+        project.session = values["session"]?.id
+        return project
+    }
+
+    private static func theme(_ values: [String: ChannelValue], dark: String, light: String) -> ChannelSessionSet.Theme? {
+        if isSet(values["no-theme"]) { return .following }
+        if let name = values["theme"]?.text { return .both(name) }
+        let (dark, light) = (values[dark]?.text, values[light]?.text)
+        return dark == nil && light == nil ? nil : .slots(dark: dark, light: light)
+    }
+
+    /// `#RRGGBB`, or the digits alone as the local verb takes them. ASCII only.
+    private static func isHexColor(_ text: String) -> Bool {
+        let digits = text.hasPrefix("#") ? text.dropFirst() : text[...]
+        return digits.utf8.count == 6 && digits.allSatisfy { $0.isASCII && $0.isHexDigit }
     }
 
     /// Read by the CLI's own parsers. The fields have been checked against each other.
@@ -283,7 +330,8 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
     case list(ChannelTarget)
     case sessionInfo(ChannelTarget)
     case notify(ChannelNotify)
-    case projectCreate(ChannelProjectDraft)
+    case projectCreate(ChannelProjectFields)
+    case projectEdit(ChannelProjectEdit)
     case sessionRename(ChannelSessionRename)
     case sessionSet(ChannelSessionSet)
     case tabRename(ChannelTabRename)
@@ -303,6 +351,7 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
         case .sessionInfo: .sessionInfo
         case .notify: .notify
         case .projectCreate: .projectCreate
+        case .projectEdit: .projectEdit
         case .sessionRename: .sessionRename
         case .sessionSet: .sessionSet
         case .tabRename: .tabRename
@@ -333,13 +382,37 @@ public nonisolated struct ChannelBackground: Sendable, Equatable {
     public let image: String
 }
 
-public nonisolated struct ChannelProjectDraft: Sendable, Equatable {
-    public let name: String?
-    public let color: String?
-    public let symbol: String?
-    public let shared: Bool
-    public let background: ChannelBackground?
-    public let opacity: Int?
+/// What a request may choose about a Project. Nil, or `opensOnServer` false, leaves it alone.
+public nonisolated struct ChannelProjectFields: Sendable, Equatable {
+    /// `custom` is six hex digits, with or without a `#`.
+    public enum Color: Sendable, Equatable { case named(String), custom(String) }
+    public enum Symbol: Sendable, Equatable { case curated(String), systemName(String) }
+    public enum Picture: Sendable, Equatable { case named(ChannelBackground), removed }
+
+    public var name: String?
+    public var color: Color?
+    public var symbol: Symbol?
+    public var theme: ChannelSessionSet.Theme?
+    public var shared: Bool?
+    public var picture: Picture?
+    public var opacity: Int?
+    public var terminalOpacity: Int?
+    /// As given. Only the app can check that it names the asking server.
+    public var server: String?
+    /// A folder on that server.
+    public var serverFolder: String?
+    public var opensOnServer = false
+    /// The Session to take the layout from, which can only be the requesting terminal's.
+    public var session: UUID?
+}
+
+public nonisolated struct ChannelProjectEdit: Sendable, Equatable {
+    /// The Project's name or id, as given. Only the app can check that it is the Session's own.
+    public let target: String
+    /// Replaces the layout with the Session's.
+    public let fromSession: Bool
+    /// Not empty unless `fromSession`.
+    public let project: ChannelProjectFields
 }
 
 public nonisolated struct ChannelSessionRename: Sendable, Equatable {
@@ -420,10 +493,14 @@ public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
         func foreign(session given: UUID?) -> String? { given == nil || given == session ? nil : "session" }
         func foreign(tab given: UUID?) -> String? { given.map(tabs.contains) ?? true ? nil : "tab" }
         switch action {
-        case .hello, .id, .projectCreate, .backgroundList, .reminderCancel:
+        case .hello, .id, .backgroundList, .reminderCancel:
             return nil
         case .list(let target), .sessionInfo(let target), .reminderList(let target):
             return foreign(session: target.session)
+        case .projectCreate(let project):
+            return foreign(session: project.session)
+        case .projectEdit(let edit):
+            return foreign(session: edit.project.session)
         case .sessionRename(let rename):
             return foreign(session: rename.session)
         case .sessionRemind(let remind):

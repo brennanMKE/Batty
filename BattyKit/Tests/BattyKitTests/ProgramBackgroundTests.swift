@@ -33,27 +33,8 @@ struct ProgramBackgroundTests {
         store.windows[0].selectedSessionID = other.id
     }
 
-    private static func image(_ title: String, _ id: String, described: Bool) -> [String: Any] {
-        var image = ["title": title, "full": "\(id).png", "thumbnail": "\(id)-thumb.png"]
-        if described { image["description"] = "About \(title)" }
-        return image
-    }
-
-    /// The built-in catalog, loaded, with **Blue Waves** and **Harbor** downloaded and **Red Waves** not.
     private func loadCatalog(downloading titles: [String] = ["Blue Waves", "Harbor"], described: Bool = false) async throws {
-        let sets: [[String: Any]] = [
-            ["name": "Abstract", "images": [Self.image("Blue Waves", "blue", described: described), Self.image("Red Waves", "red", described: described)]],
-            ["name": "Sea", "images": [Self.image("Harbor", "harbor", described: described)]],
-        ]
-        world.catalogFetcher.set(.ok(CatalogJSON.data(["sets": sets])), for: BackgroundCatalog.builtInURL)
-        for (index, id) in ["blue", "red", "harbor"].enumerated() {
-            let url = URL(string: "https://batty.sstools.co/backgrounds/\(id).png")!
-            world.catalogFetcher.set(.ok(try BackgroundTestImage.encoded(width: 64 + index)), for: url)
-        }
-        await hosted.browseAppeared()
-        for image in try #require(hosted.catalogs.first?.catalog).allImages where titles.contains(image.title) {
-            try #require(await hosted.select(image).value != nil)
-        }
+        try await world.loadBuiltInPictures(into: hosted, downloading: titles, described: described)
     }
 
     private static func picture(_ set: String, _ title: String, _ more: [String: ChannelJSON] = [:]) -> [String: ChannelJSON] {

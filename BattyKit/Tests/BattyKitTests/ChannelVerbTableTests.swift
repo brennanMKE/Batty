@@ -36,7 +36,7 @@ struct ChannelVerbTableTests {
     }
 
     @Test func onlyVerbsThatChangeOrShowSomethingAsk() {
-        #expect(ChannelVerb.allCases.filter { $0.kind != .tell } == [.projectCreate, .sessionRename, .sessionSet, .tabRename, .backgroundApply,
+        #expect(ChannelVerb.allCases.filter { $0.kind != .tell } == [.projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply,
                                                                           .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute])
     }
 }

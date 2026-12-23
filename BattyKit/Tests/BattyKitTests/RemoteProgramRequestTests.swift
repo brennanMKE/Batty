@@ -473,10 +473,10 @@ struct RemoteProgramRequestTests {
         let store = makeStore([session([PaneRuntime(tabs: [tab])])])
         let hello = try #require(try ask(.hello, store, tab).result(as: ChannelHello.self))
         #expect(hello.verbs.map(\.verb) == [
-            "hello", "id", "list", "session.info", "notify", "session.rename", "session.set", "tab.rename", "background.apply", "background.list",
+            "hello", "id", "list", "session.info", "notify", "project.create", "project.edit", "session.rename", "session.set", "tab.rename", "background.apply", "background.list",
             "session.remind", "reminder.list", "reminder.cancel", "session.mute", "session.unmute",
         ])
-        #expect(hello.verbs.filter(\.asks).map(\.verb) == ["session.rename", "session.set", "tab.rename", "background.apply", "session.remind", "reminder.cancel",
+        #expect(hello.verbs.filter(\.asks).map(\.verb) == ["project.create", "project.edit", "session.rename", "session.set", "tab.rename", "background.apply", "session.remind", "reminder.cancel",
                                                                  "session.mute", "session.unmute"])
         for verb in ChannelVerb.allCases {
             var args = ChannelFixture.fullArgs(verb)

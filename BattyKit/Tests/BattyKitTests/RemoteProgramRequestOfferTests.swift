@@ -9,8 +9,8 @@ import GatewayProtocol
 import SwiftUI
 import Testing
 
-/// Requests that ask, from the store to the Tab. `project.create`, which has no handler, stands
-/// in, with a `prepare` that renames the requesting Tab's Session.
+/// Requests that ask, from the store to the Tab. `project.create` stands in for them all, with a
+/// `prepare` that renames the requesting Tab's Session.
 @MainActor
 struct RemoteProgramRequestOfferTests {
     @MainActor
@@ -145,13 +145,10 @@ struct RemoteProgramRequestOfferTests {
         #expect(mine.tree.focusedPaneID == focused)
     }
 
-    @Test func aVerbWithoutAHandlerIsStillUnsupported() throws {
+    @Test func aVerbThatCannotBePreparedIsUnsupported() throws {
         let tab = remoteTab()
         let store = makeStore([session([tab], title: "Client work")])
-        let sent = sent
-        store.receiveProgramRequest(.success(try request()), from: tab.id, policy: .ask, requester: nil, mac: "Test MacBook") {
-            if let answer = try? ChannelAnswer.decode($0) { sent.answers.append(answer) }
-        }
+        receive(try request(), store, tab, prepare: { _, _ in .unsupported })
         #expect(sent.statuses == [.unsupported])
         #expect(try offers(tab).offer == nil)
         #expect(tab.remote?.notice == nil)

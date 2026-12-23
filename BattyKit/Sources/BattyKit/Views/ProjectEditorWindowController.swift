@@ -32,14 +32,14 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
     /// Project" supplies one). With neither, a first open shows the Projects
     /// list with nothing selected, and an open window keeps what it shows.
     /// When the open editor holds unsaved changes the editor asks what to do
-    /// before switching.
+    /// before switching. `review` hears once how `newDraft` ended.
     @discardableResult
-    func prepare(store: AppStateStore, selecting projectID: UUID? = nil, newDraft: ProjectDraft? = nil) -> Bool {
+    func prepare(store: AppStateStore, selecting projectID: UUID? = nil, newDraft: ProjectDraft? = nil, review: ProjectReview? = nil) -> Bool {
         let projectStore = store.projectStore
         projectStore.retryLoadIfNeeded()
         if let model, window != nil {
             if let newDraft {
-                model.requestNavigation(.newDraft(newDraft))
+                model.requestNavigation(.newDraft(newDraft, review: review))
             } else if let projectID {
                 model.requestNavigation(.select(projectID))
                 if let project = projectStore.project(id: projectID) { store.reconcileSharedImage(of: project) }
@@ -82,7 +82,7 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
         model.projectLoaded = { [weak store] project in store?.projectEditorShowed(project) }
         model.openOnServer = { [weak store] id in store?.openProjectOnServer(id: id) }
         model.onServerOffered = { [weak store] in store?.remoteMenuState().offersProjectOnServer ?? false }
-        if let newDraft { model.requestNavigation(.newDraft(newDraft)) }
+        if let newDraft { model.requestNavigation(.newDraft(newDraft, review: review)) }
         if let project = model.selectedID.flatMap({ projectStore.project(id: $0) }) {
             store.reconcileSharedImage(of: project)
         }
@@ -132,8 +132,8 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
     /// `startNewProject` begins an empty unsaved Project, as the editor's own
     /// "New Project" button does, after any selection or draft.
     @discardableResult
-    func show(store: AppStateStore, selecting projectID: UUID? = nil, newDraft: ProjectDraft? = nil, startNewProject: Bool = false) -> Bool {
-        guard prepare(store: store, selecting: projectID, newDraft: newDraft), let window else { return false }
+    func show(store: AppStateStore, selecting projectID: UUID? = nil, newDraft: ProjectDraft? = nil, review: ProjectReview? = nil, startNewProject: Bool = false) -> Bool {
+        guard prepare(store: store, selecting: projectID, newDraft: newDraft, review: review), let window else { return false }
         if startNewProject { model?.requestNewProject() }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
@@ -157,8 +157,10 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
         window = nil
         model?.stopAskingFolders()
         model?.abandonQuit()
+        let closed = model
         model = nil
         store?.projectEditorDidClose()
+        closed?.abandonReviews()
     }
 
     /// The selected Session, read for the editor's draft.

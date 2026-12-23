@@ -1,0 +1,93 @@
+// RemoteChannelProjects.swift
+
+import BattyChannelCore
+import BattyCLICore
+import BattyXPCCore
+import Foundation
+
+/// `project create --from-session` and `project edit`, sent to the Batty showing a remote
+/// terminal. It opens the Project Editor there, and the user saves.
+nonisolated enum RemoteChannelProject {
+    static let needsFromSession = "`project create` from a remote terminal needs --from-session, which saves the Session the user is looking at. For a Project of the server's own Batty, use --on host."
+
+    private static let asCommands = "a program on a server can't set commands or folders for the user's Mac; the user can in the Project Editor"
+    private static let asFolder = "a program on a server can't choose a folder on the user's Mac; the user can in the Project Editor"
+    private static let asPlace = "a program on a server can't move the Project's terminals to the user's Mac; the user can in the Project Editor"
+    private static let asPicture = "use --background-set and --background-image, which name Batty's own pictures"
+
+    /// The fields both verbs take. Throws for an option that can't be sent, so that a program never
+    /// believes that it took effect.
+    static func arguments(
+        _ options: ProjectWriteOptions, noRemote: Bool = false, noShared: Bool = false, noPath: Bool = false
+    ) throws -> [String: ChannelJSON] {
+        let notSent = [
+            ("path", options.path != nil, asFolder), ("no-path", noPath, asFolder),
+            ("preset", options.preset != nil, "--from-session saves the layout on screen, and the user can choose a preset in the Project Editor"),
+            ("layout", options.layout != nil, asCommands), ("layout-json", options.layoutJson != nil, asCommands),
+            ("startup-command", !options.startupCommand.isEmpty, asCommands),
+            ("background-id", options.backgroundId != nil, asPicture), ("background-digest", options.backgroundDigest != nil, asPicture),
+            ("background-file", options.backgroundFile != nil, asPicture),
+            ("no-remote", noRemote, asPlace), ("opens-on this-mac", options.opensOn == ProjectOpensOnOption.thisMac.rawValue, asPlace),
+        ]
+        if let refused = notSent.first(where: \.1) {
+            throw ChannelCommandError(message: "--\(refused.0) isn't available from a remote terminal: \(refused.2)")
+        }
+        return [
+            "from-session": RemoteChannelEdit.flag(options.fromSession), "session": try RemoteChannelEdit.id(options.session, option: "session"),
+            "name": RemoteChannelEdit.text(options.name),
+            "color": RemoteChannelEdit.text(options.color), "color-hex": RemoteChannelEdit.text(options.colorHex),
+            "symbol": RemoteChannelEdit.text(options.symbol), "symbol-name": RemoteChannelEdit.text(options.symbolName),
+            "theme": RemoteChannelEdit.text(options.theme), "theme-dark": RemoteChannelEdit.text(options.themeDark),
+            "theme-light": RemoteChannelEdit.text(options.themeLight), "no-theme": RemoteChannelEdit.flag(options.noTheme),
+            "shared": RemoteChannelEdit.flag(options.shared), "no-shared": RemoteChannelEdit.flag(noShared),
+            "background-set": RemoteChannelEdit.text(options.backgroundSet), "background-image": RemoteChannelEdit.text(options.backgroundImage),
+            "no-background": RemoteChannelEdit.flag(options.noBackground),
+            "opacity": options.opacity.map { .int($0) }, "terminal-opacity": options.terminalOpacity.map { .int($0) },
+            "remote": RemoteChannelEdit.text(options.remote), "remote-root": RemoteChannelEdit.text(options.remoteRoot),
+            "opens-on": RemoteChannelEdit.text(options.opensOn),
+        ].compactMapValues { $0 }
+    }
+
+    static func text(_ answer: ChannelAnswer) -> [String]? {
+        guard let project = answer.result(as: ChannelProject.self) else { return nil }
+        guard project.changed else { return [] }
+        guard let name = project.name else {
+            return [project.created ? "Saved this Session as a Project" : "Updated this Session's Project"]
+        }
+        return ["\(project.created ? "Created" : "Updated") \(project.shared == true ? "Shared " : "")Project \"\(name)\""]
+    }
+
+    static func notes(_ answer: ChannelAnswer, json: Bool) -> [String] {
+        guard let project = answer.result(as: ChannelProject.self) else { return [] }
+        let warnings = project.warnings ?? []
+        let unchanged = json || project.changed ? [] : [warnings.isEmpty ? RemoteChannelEdit.unchangedNote : "nothing changed"]
+        return warnings.map { "warning: \($0)" } + unchanged
+    }
+}
+
+extension ProjectCreateCommand: ChannelCommand {
+    nonisolated var wantsJSON: Bool { options.json }
+
+    nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
+        guard options.fromSession else { throw ChannelCommandError(message: RemoteChannelProject.needsFromSession) }
+        return (.projectCreate, try RemoteChannelProject.arguments(options))
+    }
+
+    nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? { RemoteChannelProject.text(answer) }
+
+    nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { RemoteChannelProject.notes(answer, json: options.json) }
+}
+
+extension ProjectEditCommand: ChannelCommand {
+    nonisolated var wantsJSON: Bool { options.json }
+
+    nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
+        var args = try RemoteChannelProject.arguments(options, noRemote: noRemote, noShared: noShared, noPath: noPath)
+        args["target"] = .string(target)
+        return (.projectEdit, args)
+    }
+
+    nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? { RemoteChannelProject.text(answer) }
+
+    nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { RemoteChannelProject.notes(answer, json: options.json) }
+}

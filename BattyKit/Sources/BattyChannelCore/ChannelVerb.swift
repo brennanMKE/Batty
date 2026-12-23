@@ -12,6 +12,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     case sessionInfo = "session.info"
     case notify
     case projectCreate = "project.create"
+    case projectEdit = "project.edit"
     case sessionRename = "session.rename"
     case sessionSet = "session.set"
     case tabRename = "tab.rename"
@@ -35,7 +36,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     public var kind: Kind {
         switch self {
         case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList: .tell
-        case .projectCreate, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
+        case .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
              .sessionMute, .sessionUnmute: .change
         }
     }
@@ -60,16 +61,12 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
                 ChannelField("tab", .id),
             ]
         case .projectCreate:
+            [ChannelField("from-session", .flag, required: true)] + Self.projectFields(refusesBlank: false)
+        case .projectEdit:
             [
-                ChannelField("from-session", .flag, required: true),
-                ChannelField("name", .text(ChannelLimits.projectName)),
-                ChannelField("color", .oneOf(ProjectVocabulary.colorNames)),
-                ChannelField("symbol", .oneOf(ProjectVocabulary.symbolNames)),
-                ChannelField("shared", .flag),
-                ChannelField("background-set", .text(ChannelLimits.backgroundName)),
-                ChannelField("background-image", .text(ChannelLimits.backgroundName)),
-                ChannelField("opacity", .integer(0...100)),
-            ]
+                ChannelField("target", .text(ChannelLimits.projectName), required: true),
+                ChannelField("from-session", .flag),
+            ] + Self.projectFields(refusesBlank: true) + [ChannelField("no-shared", .flag)]
         case .sessionRename:
             [
                 ChannelField("name", .text(ChannelLimits.sessionName), refusesBlank: true),
@@ -122,10 +119,37 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
         }
     }
 
+    /// Named as the options of `batty project create`. None names anything on the Mac that answers:
+    /// `remote` can only be the asking server, and `remote-root` is a folder there.
+    /// `refusesBlank`: for the fields where creating takes a blank one as absent.
+    private static func projectFields(refusesBlank: Bool) -> [ChannelField] {
+        [
+            ChannelField("name", .text(ChannelLimits.projectName), refusesBlank: refusesBlank),
+            ChannelField("color", .oneOf(ProjectVocabulary.colorNames)),
+            ChannelField("color-hex", .text(ChannelLimits.colorHex), refusesBlank: true),
+            ChannelField("symbol", .oneOf(ProjectVocabulary.symbolNames)),
+            ChannelField("symbol-name", .text(ChannelLimits.symbolName), refusesBlank: true),
+            ChannelField("theme", .text(ChannelLimits.themeName), refusesBlank: true),
+            ChannelField("theme-dark", .text(ChannelLimits.themeName), refusesBlank: true),
+            ChannelField("theme-light", .text(ChannelLimits.themeName), refusesBlank: true),
+            ChannelField("no-theme", .flag),
+            ChannelField("shared", .flag),
+            ChannelField("background-set", .text(ChannelLimits.backgroundName), refusesBlank: refusesBlank),
+            ChannelField("background-image", .text(ChannelLimits.backgroundName), refusesBlank: refusesBlank),
+            ChannelField("no-background", .flag),
+            ChannelField("opacity", .integer(0...100)),
+            ChannelField("terminal-opacity", .integer(0...100)),
+            ChannelField("remote", .text(ChannelLimits.serverName), refusesBlank: true),
+            ChannelField("remote-root", .text(ChannelLimits.serverFolder), refusesBlank: true),
+            ChannelField("opens-on", .oneOf(["remote"])),
+            ChannelField("session", .id),
+        ]
+    }
+
     /// Arguments that name a file, a URL, a command or a target. One the verb doesn't list is
     /// refused instead of dropped, so a program never believes that it took effect.
     public static let refusedNames: Set<String> = [
-        "path", "dir", "url", "cwd", "command", "startup-command", "layout", "layout-json", "preset",
+        "path", "no-path", "dir", "url", "cwd", "command", "startup-command", "layout", "layout-json", "preset",
         "background-file", "background-id", "background-digest",
         "remote", "remote-root", "no-remote", "opens-on",
         "server", "predicate", "pid", "target", "window", "session", "pane", "tab",

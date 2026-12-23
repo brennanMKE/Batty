@@ -13,8 +13,12 @@ import Foundation
 extension AppStateStore {
     func prepareProgramChange(_ action: ChannelAction, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
         switch action {
-        case .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .backgroundList, .reminderList:
+        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList:
             .unsupported
+        case .projectCreate(let project):
+            prepareProjectCreate(project, at: location)
+        case .projectEdit(let edit):
+            prepareProjectEdit(edit, at: location)
         case .sessionRename(let rename):
             prepare(SessionChange(name: rename.name.map { .set($0) } ?? .cleared), at: location)
         case .sessionSet(let set):
@@ -182,7 +186,7 @@ extension AppStateStore {
 
     /// One row when both appearances change in the same way. An unset slot shows the Theme from
     /// Settings that it follows.
-    private func themeRows(from current: ThemePair?, to planned: ThemePair?) -> [RemoteRequestQuestion.Row] {
+    func themeRows(from current: ThemePair?, to planned: ThemePair?) -> [RemoteRequestQuestion.Row] {
         func row(_ label: String, isDark: Bool) -> RemoteRequestQuestion.Row? {
             let own = current?.name(isDark: isDark)
             guard own != planned?.name(isDark: isDark) else { return nil }

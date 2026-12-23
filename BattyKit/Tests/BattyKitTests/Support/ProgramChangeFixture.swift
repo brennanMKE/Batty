@@ -70,7 +70,12 @@ final class ProgramChangeFixture {
 
     func send(_ verb: ChannelVerb, _ args: [String: ChannelJSON], from tab: TabRuntime, to store: AppStateStore,
               requester: String? = "claude") throws {
-        let request = try ChannelRequest.validate(try ChannelRequest(verb: verb.rawValue, args: args).encoded())
+        try receive(ChannelRequest(verb: verb.rawValue, args: args).encoded(), from: tab, to: store, requester: requester)
+    }
+
+    /// The bytes of a request, as they arrive on `tab`'s stream.
+    func receive(_ body: Data, from tab: TabRuntime, to store: AppStateStore, requester: String? = "claude") throws {
+        let request = try ChannelRequest.validate(body)
         store.receiveProgramRequest(.success(request), from: tab.id, policy: .ask, requester: requester, mac: "Test MacBook") { [weak self] data in
             guard let answer = try? ChannelAnswer.decode(data) else {
                 Issue.record("unreadable answer")

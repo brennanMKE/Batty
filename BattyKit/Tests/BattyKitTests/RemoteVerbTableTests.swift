@@ -11,10 +11,10 @@ nonisolated struct RemoteVerbTableTests {
 
     static let builtClient: Set<String> = ["notify"]
     static let channelClient: Set<String> = ["id", "list", "session info", "session rename", "session set", "tab rename", "background list", "background apply",
+                                             "project create", "project edit",
                                              "session remind", "reminder list", "reminder cancel", "session mute", "session unmute"]
     static let unbuiltClient: Set<String> = [
         "tab new", "pane split",
-        "project create", "project edit",
     ]
     static let host: Set<String> = [
         "status", "ping", "server start", "server share", "server serve", "server list", "server stop",

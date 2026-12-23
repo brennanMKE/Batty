@@ -102,7 +102,13 @@ final class ProjectBackgroundFixture {
             directory: downloadedFolder, fetcher: catalogFetcher,
             temporaryRoot: base.appendingPathComponent("downloads", isDirectory: true))
         store.tabImageAllowedHosts = ["batty.sstools.co"]
-        store.backgroundImages = store.makeBackgroundImagesModel(
+        store.backgroundImages = newBackgroundImages(for: store)
+        return store
+    }
+
+    /// As after a relaunch: what was downloaded is on disk, and nothing is loaded.
+    func newBackgroundImages(for store: AppStateStore) -> BackgroundImagesModel {
+        store.makeBackgroundImagesModel(
             library: imageLibrary,
             notificationCenter: notificationCenter,
             hosting: HostedBackgroundsDependencies(
@@ -112,7 +118,6 @@ final class ProjectBackgroundFixture {
                 clock: clock
             )
         )
-        return store
     }
 
     /// A real importer copy. A different `width` gives a different digest folder.
@@ -121,6 +126,29 @@ final class ProjectBackgroundFixture {
         try BackgroundTestImage.encoded(width: width).write(to: source)
         let importer = TerminalBackgroundImageImporter(directory: folder ?? projectFolder, cleanup: .unreferenced)
         return try await importer.importImage(from: source)
+    }
+
+    /// The built-in catalog, loaded, with only `titles` of **Blue Waves**, **Red Waves**, **Harbor** and **Orbit at Sunrise** downloaded.
+    func loadBuiltInPictures(into hosted: HostedBackgroundsModel, downloading titles: [String], described: Bool = false) async throws {
+        func image(_ title: String, _ id: String) -> [String: Any] {
+            var image = ["title": title, "full": "\(id).png", "thumbnail": "\(id)-thumb.png"]
+            if described { image["description"] = "About \(title)" }
+            return image
+        }
+        let sets: [[String: Any]] = [
+            ["name": "Abstract", "images": [image("Blue Waves", "blue"), image("Red Waves", "red")]],
+            ["name": "Sea", "images": [image("Harbor", "harbor")]],
+            ["name": "Deep Space", "images": [image("Orbit at Sunrise", "orbit")]],
+        ]
+        catalogFetcher.set(.ok(CatalogJSON.data(["sets": sets])), for: BackgroundCatalog.builtInURL)
+        for (index, id) in ["blue", "red", "harbor", "orbit"].enumerated() {
+            let url = URL(string: "https://batty.sstools.co/backgrounds/\(id).png")!
+            catalogFetcher.set(.ok(try BackgroundTestImage.encoded(width: 64 + index)), for: url)
+        }
+        await hosted.browseAppeared()
+        for image in try #require(hosted.catalogs.first?.catalog).allImages where titles.contains(image.title) {
+            try #require(await hosted.select(image).value != nil)
+        }
     }
 
     /// A readable `projects.json` naming no image, so `reclaim` doesn't skip.

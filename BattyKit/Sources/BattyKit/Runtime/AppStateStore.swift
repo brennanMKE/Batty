@@ -203,6 +203,10 @@ public final class AppStateStore {
     /// `var` so tests can point its sources at their own folders, because the
     /// type isn't public and so can't be a parameter of the public `init`.
     @ObservationIgnored var projectBackgrounds: ProjectBackgroundLibrary
+    /// Shows a draft that a program in a remote terminal asked for. A `var` so that tests need no window.
+    @ObservationIgnored var showProgramDraft: @MainActor (AppStateStore, ProjectDraft, ProjectReview) -> Void = { store, draft, review in
+        if !ProjectEditorWindowController.shared.show(store: store, newDraft: draft, review: review) { review.end(.closed) }
+    }
     /// The Background Images picker's model. Building it touches
     /// no files. A `var` for the same reason as `projectBackgrounds`.
     @ObservationIgnored lazy var backgroundImages: BackgroundImagesModel = makeBackgroundImagesModel()

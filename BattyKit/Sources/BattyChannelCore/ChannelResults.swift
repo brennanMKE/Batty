@@ -32,7 +32,8 @@ public nonisolated struct ChannelIdentity: Codable, Sendable, Equatable {
     }
 }
 
-/// `project.create`: the Project as saved. Names no path on this Mac.
+/// `project.create` and `project.edit`: what was saved, for what the request named. A value that
+/// the user changed to one the request couldn't name is left out. Names no path on this Mac.
 public nonisolated struct ChannelProject: Codable, Sendable, Equatable {
     public struct Background: Codable, Sendable, Equatable {
         public let set: String
@@ -46,33 +47,34 @@ public nonisolated struct ChannelProject: Codable, Sendable, Equatable {
         }
     }
 
-    public let name: String
     public let created: Bool
-    public let color: String?
-    public let symbol: String?
-    public let shared: Bool
-    public let background: Background?
-    public let storedOn: String?
-    public let warnings: [String]?
+    /// False when the Project was already as asked.
+    public let changed: Bool
+    /// `this-mac`: the Mac that answers.
+    public let storedOn: String
+    /// Also there when the user typed another name for a new Project.
+    public var name: String?
+    /// A palette color, else `colorHex`. The same goes for `symbol` and `symbolName`.
+    public var color: String?
+    public var colorHex: String?
+    public var symbol: String?
+    public var symbolName: String?
+    public var themeDark: String?
+    public var themeLight: String?
+    public var shared: Bool?
+    public var background: Background?
+    public var terminalOpacity: Int?
+    /// The asking server, its folder there, and whether the Project opens there.
+    public var remote: String?
+    public var remoteRoot: String?
+    public var opensOn: String?
+    /// Only about what the request asked for.
+    public var warnings: [String]?
 
-    public init(
-        name: String,
-        created: Bool,
-        color: String?,
-        symbol: String?,
-        shared: Bool,
-        background: Background?,
-        storedOn: String?,
-        warnings: [String]? = nil
-    ) {
-        self.name = name
+    public init(created: Bool, changed: Bool, storedOn: String = "this-mac") {
         self.created = created
-        self.color = color
-        self.symbol = symbol
-        self.shared = shared
-        self.background = background
+        self.changed = changed
         self.storedOn = storedOn
-        self.warnings = warnings
     }
 }
 

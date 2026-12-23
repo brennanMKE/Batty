@@ -73,18 +73,18 @@ public nonisolated enum RemoteVerbTable {
         "pane split": .client(.notBuilt(newTerminal("it would open in {app} on {host}, where the user isn't looking"))),
         "background list": change(backgrounds("Ask the user to select this terminal in Batty on their Mac and choose Pane > Background Images…, which lists them.")),
         "background apply": change(backgrounds("Ask the user to set it there: right-click this terminal's Session in the Sidebar (View > Toggle Sidebar if it is hidden) and choose Set Session Background…, right-click its Tab and choose Background…, or select it and choose Pane > Background Images… for its Pane.")),
-        "project create": .client(.notBuilt(RemoteRefusal(
+        "project create": change(RemoteRefusal(
             "the Project would belong to {app} on {host}, not to the Batty the user is looking at",
             instead: saveSessionAsProject,
             fromSession: .init(
                 because: "it would save a Session of {app} on {host}, not the one the user is looking at",
-                instead: saveSessionAsProject)))),
-        "project edit": .client(.notBuilt(RemoteRefusal(
+                instead: saveSessionAsProject)), without: saveSession(server: "this server")),
+        "project edit": change(RemoteRefusal(
             "it would change a Project of {app} on {host}, not one in the Batty the user is looking at",
             instead: "Ask the user to choose File > Open Project > Projects… in Batty on their Mac, select the Project, make the change and click Save.",
             fromSession: .init(
                 because: "it would replace the layout of a Project on {host} with a Session of {app} there, not the one the user is looking at",
-                instead: "Ask the user to select this terminal's Session in Batty on their Mac, then choose Projects > Update \"Project name\"… and click Save. If that item isn't there, they can choose File > Open Project > Projects…, select the Project, click Copy from current Session and click Save.")))),
+                instead: "Ask the user to select this terminal's Session in Batty on their Mac, then choose Projects > Update \"Project name\"… and click Save. If that item isn't there, they can choose File > Open Project > Projects…, select the Project, click Copy from current Session and click Save."))),
 
         "status": .host,
         "ping": .host,
@@ -138,7 +138,10 @@ public nonisolated enum RemoteVerbTable {
     private static let sessionsOnHost = RemoteRefusal(
         "it would show {app}'s Sessions on {host}, not the ones the user is looking at in Batty on another Mac",
         instead: "`belfry context` says what you can do in this terminal.")
-    private static let saveSessionAsProject = "Ask the user to select this terminal's Session in Batty on their Mac, choose Projects > Save Session as Project… (Save Session as New Project… if it came from a saved Project), check that Server and Open on are {host} and the folder beside Server is this Session's folder there, choose a Folder if the editor asks for one, and click Save."
+    private static let saveSessionAsProject = saveSession(server: "{host}")
+    private static func saveSession(server: String) -> String {
+        "Ask the user to select this terminal's Session in Batty on their Mac, choose Projects > Save Session as Project… (Save Session as New Project… if it came from a saved Project), check that Server and Open on are \(server) and the folder beside Server is this Session's folder there, choose a Folder if the editor asks for one, and click Save."
+    }
     private static let askForNewTerminal = "Ask the user to select this terminal in Batty on their Mac and choose File > New Remote Terminal (then this server, if it lists several)."
     private static let useNotify = "To get the user's attention, use `{cli} notify --title <text>`."
     private static let actsOnHost = RemoteRefusal(
@@ -154,9 +157,9 @@ public nonisolated enum RemoteVerbTable {
     private static let noRule = RemoteRefusal("it has no rule for remote terminals", instead: nil)
 
     /// Sent once there is a channel. The user can always do it by hand, so the refusal's own way out
-    /// is also what to do without one.
-    private static func change(_ refusal: RemoteRefusal) -> RemoteVerbRule {
-        .client(.channel(refusal, without: refusal.text.instead ?? ""))
+    /// is also what to do without one. `without` is printed as it is, so one with a placeholder needs its own.
+    private static func change(_ refusal: RemoteRefusal, without: String? = nil) -> RemoteVerbRule {
+        .client(.channel(refusal, without: without ?? refusal.text.instead ?? ""))
     }
 
     private static func sessionChange(_ items: String) -> RemoteRefusal {

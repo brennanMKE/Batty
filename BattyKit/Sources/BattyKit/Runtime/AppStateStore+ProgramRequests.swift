@@ -26,7 +26,7 @@ typealias ProgramChangePreparer = @MainActor (ChannelAction, WindowRuntime.BellL
 extension AppStateStore {
     /// The verbs answered here; `hello` lists exactly these.
     nonisolated static let programRequestVerbs: [ChannelVerb] = [
-        .hello, .id, .list, .sessionInfo, .notify, .sessionRename, .sessionSet, .tabRename,
+        .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename,
         .backgroundApply, .backgroundList, .sessionRemind, .reminderList, .reminderCancel,
         .sessionMute, .sessionUnmute,
     ]
@@ -247,7 +247,7 @@ extension AppStateStore {
                 tabID: notify.tab ?? location.tab.id, title: notify.title, body: notify.body, playSound: notify.sound)
             else { return answer(.failed) }
             result = try? ChannelJSON(encoding: reply)
-        case .projectCreate, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
+        case .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
              .sessionMute:
             return answer(.unsupported)
         }

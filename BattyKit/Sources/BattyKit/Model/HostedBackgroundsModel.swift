@@ -220,6 +220,35 @@ final class HostedBackgroundsModel {
         return matches.count == 1 ? .found(matches[0]) : .unknownImage
     }
 
+    struct BuiltInImage: Equatable {
+        let set: String
+        let image: HostedBackgroundImage
+    }
+
+    /// One picture of the loaded built-in catalog by set and title, both case-insensitive,
+    /// downloaded or not. Nil when none or more than one has those names. Loads nothing.
+    func builtInImage(set: String, title: String) -> BuiltInImage? {
+        let set = BackgroundCatalogParser.plainText(set), title = BackgroundCatalogParser.plainText(title)
+        let sets = catalogs.first(where: \.isBuiltIn)?.catalog?.sets.filter { $0.name.lowercased() == set.lowercased() } ?? []
+        let matches = sets.flatMap { set in
+            set.images.filter { $0.title.lowercased() == title.lowercased() }.map { BuiltInImage(set: set.name, image: $0) }
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    /// `builtInImage` with its full copy on this Mac, downloaded if it isn't here yet. For a
+    /// program's request, after the user's click. Like `project create`, it checks a catalog that
+    /// lacks the picture when a check is due, and never fetches the built-in catalog before the
+    /// user's first Browse. `path` is nil when the download failed.
+    func fetchBuiltInImage(set: String, title: String) async -> (found: BuiltInImage, path: String?)? {
+        if builtInImage(set: set, title: title) == nil {
+            await loadCachedStates()
+            if builtInImage(set: set, title: title) == nil { await refreshDue([BackgroundCatalog.builtInURL]) }
+        }
+        guard let found = builtInImage(set: set, title: title) else { return nil }
+        return (found, await select(found.image).value)
+    }
+
     /// A loaded image by its full-size URL. Only a URL from a loaded
     /// catalog is accepted, so the CLI never downloads an arbitrary URL.
     func hostedImage(id: String) -> CLIOutcome<HostedBackgroundImage> {

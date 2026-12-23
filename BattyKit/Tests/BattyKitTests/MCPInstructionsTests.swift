@@ -387,6 +387,21 @@ extension MCPInstructionsTests {
         #expect(!text.contains("bell_list"))
     }
 
+    @Test func remoteTerminalHintsProjectCreateOnceTheChannelIsBuilt() throws {
+        var listing = Self.remote(catalog(), all: true)
+        listing.channelIsBuilt = true
+        let hints = MCPInstructions.applicableHints(listing: listing, remoteTerminal: true)
+        #expect(hints.map(\.tools) == [["notify"], ["project_create", "background_list"]])
+        let text = MCPInstructions.text(environment: Self.belfry, listing: listing, cliName: "batty-beta", own: .beta)
+        #expect(text.contains("- Save this Session as a Project: `project_create` with `from-session`"))
+        #expect(text.count <= 1_200, "\(text.count) characters")
+
+        var core = Self.remote(catalog(), all: false)
+        core.channelIsBuilt = true
+        #expect(MCPInstructions.applicableHints(listing: core, remoteTerminal: true).map(\.tools) == [["notify"]])
+        #expect(MCPInstructions.groupHints(for: .projects, listing: core, remoteTerminal: true).map(\.tools) == [["project_create", "background_list"]])
+    }
+
     @Test func remoteTerminalInstructionsPointAtBelfryContext() {
         let text = MCPInstructions.text(environment: Self.belfry, listing: Self.remote(catalog(), all: true), cliName: "batty-beta", own: .beta)
         #expect(text.contains("belfry context"))

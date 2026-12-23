@@ -215,7 +215,7 @@ extension AppStateStore {
         if let line = Self.leftOutLine(leftOutViews) { warnings.append(line) }
         if let startupCommandWarning { warnings.append(startupCommandWarning) }
         if request.symbolName != nil, let name = saved.customSymbolName, !ProjectSymbol.exists(name) {
-            warnings.append("symbol-name: \"\(name)\" is not an SF Symbol on this Mac, so the Project shows a folder; use the exact name from Apple's SF Symbols app")
+            warnings.append(Self.unknownSymbolWarning(name))
         }
         let remote = projectRemotePayload(saved)
         // A request with remote fields always gets `opensOn`, so the CLI can tell
@@ -235,7 +235,7 @@ extension AppStateStore {
     /// Where a Project created from `session` opens with `request`'s options,
     /// so its layout is measured from there. An unusable option is ignored
     /// here; the write reports it.
-    private static func newProjectPlace(for session: SessionRuntime, request: ProjectWriteRequest, server: RemoteServerRef?) -> SaveSessionAsProject.NewProjectPlace {
+    static func newProjectPlace(for session: SessionRuntime, request: ProjectWriteRequest, server: RemoteServerRef?) -> SaveSessionAsProject.NewProjectPlace {
         let root = request.rootPath.flatMap { $0.hasPrefix("/") ? Project.standardizedRoot($0) : nil }
         let start = Project(name: "", rootPath: root ?? SessionProjectCapture.derivedRoot(of: session.tree) ?? "")
         return SaveSessionAsProject.NewProjectPlace(
@@ -255,7 +255,7 @@ extension AppStateStore {
     /// Mac. Its Tabs and views there survive a change of server or of Open on;
     /// the remote options only move the folder. `placed` is the Project as the
     /// edit leaves it.
-    private static func sessionRemote(of session: SessionRuntime, stored: Project, placed: Project, request: ProjectWriteRequest) -> ProjectRemote? {
+    static func sessionRemote(of session: SessionRuntime, stored: Project, placed: Project, request: ProjectWriteRequest) -> ProjectRemote? {
         guard session.projectID == stored.id, var opened = session.oneOffRemote(for: stored) ?? (stored.opensRemotely ? stored.remote : nil) else { return nil }
         if request.remoteRoot != nil || request.remoteServer != nil || (request.hasRemoteFields && placed.opensRemotely),
            let folder = placed.remote?.rootPath {
@@ -274,7 +274,7 @@ extension AppStateStore {
     /// `project` with the root and remote `request` gives it, which is where
     /// the captured layout will open. An invalid option is ignored here; the
     /// write reports it.
-    private static func placed(_ project: Project, by request: ProjectWriteRequest, server: RemoteServerRef?) -> Project {
+    static func placed(_ project: Project, by request: ProjectWriteRequest, server: RemoteServerRef?) -> Project {
         var placed = project
         if request.clearRoot == true { placed.rootPath = "" }
         if let root = request.rootPath, root.hasPrefix("/") { placed.rootPath = Project.standardizedRoot(root) }
