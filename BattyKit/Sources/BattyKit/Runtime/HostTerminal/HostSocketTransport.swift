@@ -10,6 +10,7 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// the app leaves it running; `close` ends it.
 nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Sendable {
     let keepsRunningAfterQuit = true
+    var keepsAllInput: Bool { client.helperKeepsAllInput }
 
     private let client: HostClient
     private let lock = NSLock()
@@ -113,6 +114,8 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
             events(.snapshot(bytes))
         case .exited(let exited):
             events(.exited(status: exited.status, runtimeMilliseconds: exited.runtimeMilliseconds))
+        case .error(let error) where error.code == .inputRefused:
+            events(.inputRefused)
         case .error(let error):
             logger.error("helper error for a terminal: \(error.message, privacy: .public)")
             events(.failed(error.message))

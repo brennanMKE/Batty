@@ -82,9 +82,10 @@ public enum PasteDispatcher {
             forwardStandardPaste()
             return
         }
-        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+        guard let text = pasteboard.string(forType: .string), !text.isEmpty else {
             return
         }
+        guard PasteAdmission.admits(text, to: tab) else { return }
         let strictness = SettingsPreference.resolvedPasteStrictness(defaults: store.preferences)
         if strictness.shouldConfirm(text) {
             let pending = PendingPaste(text: text)
@@ -102,7 +103,7 @@ public enum PasteDispatcher {
     /// confirmation sheet. Not resolved through `store.focusedTerminalTab`,
     /// which is nil while that sheet is still attached.
     public static func confirm(_ paste: PendingPaste, in window: WindowRuntime?, store: AppStateStore) {
-        guard let tab = AppStateStore.focusedTerminalTab(in: window) else { return }
+        guard let tab = AppStateStore.focusedTerminalTab(in: window), PasteAdmission.admits(paste.text, to: tab) else { return }
         deliver(tab, paste.text, store: store)
     }
 
@@ -112,6 +113,9 @@ public enum PasteDispatcher {
         if tab.isRemote { store.noteRemoteInput(tabID: tab.id) }
         sendText(tab, text)
     }
+
+    /// Injectable, so a test never reads or writes the user's clipboard.
+    static var pasteboard = NSPasteboard.general
 
     /// Injectable seam, not `private`: a test cannot observe PTY bytes, so it
     /// swaps in a recorder to prove where a paste was sent.

@@ -201,6 +201,19 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(await open.handle.sent.next() == .resize(smaller))
     }
 
+    @Test func aLargeWriteIsSplitInOrder() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        #expect(await open.handle.sent.next() == .resize(Self.grid))
+        let paste = PasteFixture.bracketed(PasteFixture.text(bytes: 700 * 1024))
+        harness.bridge.handleWrite(paste)
+        let sent = open.handle.sent.buffered.compactMap { if case .input(let data) = $0 { data } else { nil } }
+        #expect(sent.count == 3)
+        #expect(sent.allSatisfy { $0.count <= RemoteTerminalBridge.inputChunk })
+        #expect(sent.reduce(Data(), +) == paste)
+    }
+
     @Test func observerSendsNothing() async throws {
         let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
         let open = try await harness.start()

@@ -21,8 +21,14 @@ nonisolated final class FakeTransport: TerminalTransport, @unchecked Sendable {
     private var recorded: [Call] = []
     private var events: (@Sendable (TransportEvent) -> Void)?
 
-    init(keepsRunningAfterQuit: Bool = false) {
+    let keepsAllInput: Bool
+    /// Runs inside `start`, before it returns.
+    var duringStart: (@Sendable () -> Void)?
+    var duringAttach: (@Sendable () -> Void)?
+
+    init(keepsRunningAfterQuit: Bool = false, keepsAllInput: Bool = true) {
         self.keepsRunningAfterQuit = keepsRunningAfterQuit
+        self.keepsAllInput = keepsAllInput
     }
 
     var calls: [Call] {
@@ -39,6 +45,7 @@ nonisolated final class FakeTransport: TerminalTransport, @unchecked Sendable {
             self.events = events
             recorded.append(.start(sessionID, spec))
         }
+        duringStart?()
     }
 
     func attach(sessionID: UUID, events: @escaping @Sendable (TransportEvent) -> Void) {
@@ -46,6 +53,7 @@ nonisolated final class FakeTransport: TerminalTransport, @unchecked Sendable {
             self.events = events
             recorded.append(.attach(sessionID))
         }
+        duringAttach?()
     }
 
     func sendInput(_ data: Data) {
@@ -84,8 +92,11 @@ nonisolated final class FakeSurfaceSink: HostSurfaceSink, @unchecked Sendable {
         lock.withLock { recorded }
     }
 
+    var onReceive: (@Sendable () -> Void)?
+
     func receive(_ data: Data) {
         lock.withLock { recorded.append(.receive(data)) }
+        onReceive?()
     }
 
     func receiveReplay(_ data: Data) {
@@ -149,18 +160,25 @@ nonisolated struct HostTerminalBridgeTests {
         #expect(transport.calls.last == .input(Data("d".utf8)))
     }
 
-    @Test func inputBufferIsBounded() {
+    private func inputs(of transport: FakeTransport) -> Data {
+        transport.calls.reduce(into: Data()) { if case .input(let data) = $1 { $0.append(data) } }
+    }
+
+    @Test func aLargePasteBeforeStartArrivesWhole() {
         let (bridge, transport, _) = makeBridge()
-        bridge.handleWrite(Data(repeating: 0x61, count: HostTerminalBridge.pendingInputLimit - 1))
-        bridge.handleWrite(Data("xyz".utf8))
-        bridge.handleWrite(Data("more".utf8))
+        let paste = PasteFixture.bracketed(PasteFixture.text(bytes: 3 * 1024 * 1024))
+        PasteFixture.chunks(paste, size: 1_000_000).forEach(bridge.handleWrite)
         bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
-        guard case .input(let flushed) = transport.calls.last else {
-            Issue.record("no input flushed")
-            return
-        }
-        #expect(flushed.count == HostTerminalBridge.pendingInputLimit)
-        #expect(flushed.last == 0x78)
+        #expect(inputs(of: transport) == paste)
+    }
+
+    @Test func aWriteDuringStartStaysBehindHeldInput() {
+        let (bridge, transport, _) = makeBridge()
+        transport.duringStart = { [weak bridge] in bridge?.handleWrite(Data("second".utf8)) }
+        bridge.handleWrite(Data("first,".utf8))
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.handleWrite(Data(",third".utf8))
+        #expect(inputs(of: transport) == Data("first,second,third".utf8))
     }
 
     @Test func reattachBridgeAttachesInsteadOfStarting() {
@@ -319,6 +337,62 @@ nonisolated struct HostTerminalBridgeTests {
         #expect(sink.calls.last == .finish(0, 5))
     }
 
+    @Test func inputDuringAnExitedReplayGoesToTheNewShell() {
+        let (bridge, transport, _) = makeBridge(mode: .restore)
+        bridge.handleWrite(Data("a".utf8))
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.resolveRestore(.exited(status: 2))
+        bridge.handleWrite(Data("b".utf8))
+        transport.emit(.snapshot(Data("last words".utf8)))
+        transport.emit(.attached)
+        bridge.handleWrite(Data("c".utf8))
+        #expect(inputs(of: transport).isEmpty)
+        transport.emit(.exited(status: 2, runtimeMilliseconds: 10))
+        #expect(transport.calls.last == .input(Data("abc".utf8)))
+        bridge.handleWrite(Data("d".utf8))
+        #expect(transport.calls.last == .input(Data("d".utf8)))
+    }
+
+    /// The exit arrives while `attach` still runs, and the bridge is held
+    /// between showing it and starting the new shell while `attach` returns.
+    @Test func anExitDuringTheAttachKeepsHeldInputForTheNewShell() {
+        let (bridge, transport, sink) = makeBridge(mode: .restore)
+        let shown = DispatchSemaphore(value: 0)
+        let attachReturned = DispatchSemaphore(value: 0)
+        let restarted = DispatchSemaphore(value: 0)
+        let bound = DispatchTimeInterval.seconds(Int(TestBounds.hangGuard))
+        sink.onReceive = {
+            shown.signal()
+            _ = attachReturned.wait(timeout: .now() + bound)
+        }
+        transport.duringAttach = { [weak transport] in
+            guard let transport else { return }
+            DispatchQueue(label: "anExitDuringTheAttach").async {
+                transport.emit(.exited(status: 2, runtimeMilliseconds: 10))
+                restarted.signal()
+            }
+            _ = shown.wait(timeout: .now() + bound)
+        }
+        bridge.handleWrite(Data("held".utf8))
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.resolveRestore(.exited(status: 2))
+        #expect(inputs(of: transport).isEmpty, "the old shell is gone")
+        attachReturned.signal()
+        #expect(restarted.wait(timeout: .now() + bound) == .success)
+        #expect(transport.calls.suffix(3) == [.forget, .start(tabID, HostSpawnSpecBuilder.build(inputs(), cols: 80, rows: 24)), .input(Data("held".utf8))])
+    }
+
+    @Test func aRefusedPasteDoesNotEndTheTab() {
+        let (bridge, transport, sink) = makeBridge()
+        let recorder = RefusalRecorder(tabID: tabID)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        transport.emit(.inputRefused)
+        #expect(recorder.refusals.map(\.reason) == [.notReading])
+        #expect(sink.calls.isEmpty)
+        bridge.handleWrite(Data("x".utf8))
+        #expect(transport.calls.last == .input(Data("x".utf8)))
+    }
+
     // MARK: - Helper unreachable
 
     private func makeFallbackBridge(mode: HostTerminalBridge.Mode = .start) -> (HostTerminalBridge, FakeTransport, FakeTransport, FakeSurfaceSink) {
@@ -393,5 +467,17 @@ nonisolated struct HostTerminalBridgeTests {
         helper.emit(.unavailable("gone"))
         #expect(local.calls.isEmpty)
         #expect(sink.calls.last == .finish(127, 0))
+    }
+
+    @Test func inputSentToAnUnreachableHelperGoesToTheFallback() {
+        let (bridge, helper, local, _) = makeFallbackBridge()
+        bridge.handleWrite(Data("held,".utf8))
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.handleWrite(Data("sent".utf8))
+        #expect(inputs(of: helper) == Data("held,sent".utf8))
+        helper.emit(.unavailable("no helper"))
+        #expect(inputs(of: local) == Data("held,sent".utf8))
+        bridge.handleWrite(Data("!".utf8))
+        #expect(inputs(of: local) == Data("held,sent!".utf8))
     }
 }

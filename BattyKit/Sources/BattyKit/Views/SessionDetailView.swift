@@ -99,6 +99,7 @@ public struct SessionDetailView: View {
                 onCancel: { pendingPaste = nil }
             )
         }
+        .modifier(PasteRefusalAlert(windowRuntime: windowRuntime))
         .sheet(isPresented: $commandPaletteShown, onDismiss: runAfterCommandPalette) {
             CommandPaletteView(
                 isPresented: $commandPaletteShown,

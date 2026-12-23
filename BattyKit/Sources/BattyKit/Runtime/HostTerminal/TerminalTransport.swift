@@ -14,6 +14,8 @@ nonisolated enum TransportEvent: Sendable, Equatable {
     case failed(String)
     /// The helper couldn't be reached, so nothing was started or attached.
     case unavailable(String)
+    /// A paste was refused as a whole; the Terminal Session goes on.
+    case inputRefused
 }
 
 /// Where a host-managed Tab's bytes go: a PTY in this process (Phase 0) or a
@@ -31,4 +33,10 @@ nonisolated protocol TerminalTransport: AnyObject, Sendable {
     func forget()
     /// True when the Terminal Session outlives Batty's process (BattyHost holds it).
     var keepsRunningAfterQuit: Bool { get }
+    /// False when input past some amount may be cut on its way.
+    var keepsAllInput: Bool { get }
+}
+
+nonisolated extension TerminalTransport {
+    var keepsAllInput: Bool { true }
 }

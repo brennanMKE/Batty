@@ -116,6 +116,38 @@ nonisolated struct HostHandoffProcessTests {
         #expect(waitpid(pid, nil, WNOHANG) == -1 && errno == ECHILD)
     }
 
+    @Test func aWaitingPasteSurvivesTheHandoff() async throws {
+        let paste = PasteFixture.bracketed(PasteFixture.text(bytes: 3 * 1024 * 1024))
+        let reader = try PasteReader()
+        let (state, id, pid) = try await exportedWithWaiting(paste, reader: reader)
+        #expect(state.sessions[0].pendingInput.count > 2 * 1024 * 1024)
+        #expect(state.sessions[0].writtenPaste?.isInside == true)
+        let b = PasteRig()
+        b.supervisor.sync { b.supervisor.resume(from: state, fdControl: LiveHostFDControl()) }
+        let client = try await b.client()
+        client.send(.attach(sessionID: id))
+        reader.go()
+        #expect(await client.output(of: id, containing: "done") != nil)
+        #expect(reader.received == paste)
+        #expect(await b.reaped(id, pid) == 0)
+        client.close()
+    }
+
+    /// The exporting supervisor is gone when this returns, as after exec.
+    private func exportedWithWaiting(_ paste: Data, reader: PasteReader) async throws -> (state: HostHandoffState, id: UUID, pid: pid_t) {
+        let a = PasteRig(watcher: FakeChildWatcher())
+        let client = try await a.client()
+        let (id, pid) = try await a.start(reader.reading(paste.count), on: client)
+        client.sendInput(paste, to: id)
+        #expect(await client.settle().isEmpty)
+        client.close()
+        _ = await a.events.next(where: { $0 == .clientClosed })
+        var state = try a.supervisor.sync { try a.supervisor.exportHandoff() }
+        state.sessions[0].masterFD = dup(state.sessions[0].masterFD)
+        let data = try HostHandoffEnvelope.encode(state, helperPID: 1)
+        return (try HostHandoffEnvelope.decode(data, expectedHelperPID: 1), id, pid)
+    }
+
     @Test func salvageReapsARealShell() async throws {
         let (state, _, pid) = try await exported("echo ready; exec cat")
         let b = Rig(watcher: ProcessChildWatcher())

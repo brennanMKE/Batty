@@ -1,6 +1,7 @@
 // HostHandoffState.swift
 
 import Foundation
+import HostProtocol
 
 /// The state format a helper hands to the image it execs (#0716).
 public nonisolated enum HostHandoffVersion {
@@ -37,11 +38,14 @@ public nonisolated struct HostHandoffState: Codable, Equatable, Sendable {
         public var exitStatus: Int32?
         public var closing: Bool
         public var pendingInput: Data
+        /// Whether the program has been sent the start of a paste. Missing
+        /// from an older helper, which ignores it too.
+        public var writtenPaste: BracketedPasteScanner?
         public var unclaimedDeadline: Date?
         public var ring: Ring
         public var modes: OutputModeTracker
 
-        public init(id: UUID, pid: Int32, masterFD: Int32, cols: UInt16, rows: UInt16, createdAt: Date, startedUptimeNanoseconds: UInt64, clientMetadata: Data?, exitStatus: Int32?, closing: Bool, pendingInput: Data, unclaimedDeadline: Date?, ring: Ring, modes: OutputModeTracker) {
+        public init(id: UUID, pid: Int32, masterFD: Int32, cols: UInt16, rows: UInt16, createdAt: Date, startedUptimeNanoseconds: UInt64, clientMetadata: Data?, exitStatus: Int32?, closing: Bool, pendingInput: Data, writtenPaste: BracketedPasteScanner? = nil, unclaimedDeadline: Date?, ring: Ring, modes: OutputModeTracker) {
             self.id = id
             self.pid = pid
             self.masterFD = masterFD
@@ -53,6 +57,7 @@ public nonisolated struct HostHandoffState: Codable, Equatable, Sendable {
             self.exitStatus = exitStatus
             self.closing = closing
             self.pendingInput = pendingInput
+            self.writtenPaste = writtenPaste
             self.unclaimedDeadline = unclaimedDeadline
             self.ring = ring
             self.modes = modes

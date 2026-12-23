@@ -11,7 +11,6 @@ nonisolated private let logger = Logger(subsystem: HostLogging.subsystem, catego
 /// client it streams to. Confined to the supervisor's queue.
 nonisolated final class PTYSession: @unchecked Sendable {
     static let readChunk = HostFrame.maxDataChunk
-    static let pendingInputLimit = 1024 * 1024
 
     let id: UUID
     let pid: pid_t
@@ -23,7 +22,7 @@ nonisolated final class PTYSession: @unchecked Sendable {
     private var readSuspended = false
     private var writeSource: DispatchSourceWrite?
     private var writeSourceSuspended = true
-    private var pendingInput = Data()
+    private var input = PTYInputQueue()
     private(set) var ring: ByteRing
     private(set) var modes = OutputModeTracker()
     var cols: UInt16
@@ -69,25 +68,25 @@ nonisolated final class PTYSession: @unchecked Sendable {
         self.clientMetadata = state.clientMetadata
         self.exitStatus = state.exitStatus
         self.closing = state.closing
-        self.pendingInput = state.pendingInput
+        self.input = PTYInputQueue(waiting: state.pendingInput, written: state.writtenPaste)
         self.unclaimedDeadline = state.unclaimedDeadline
         self.queue = queue
     }
 
     func handoffState() -> HostHandoffState.Session {
-        HostHandoffState.Session(id: id, pid: pid, masterFD: masterFD, cols: cols, rows: rows, createdAt: createdAt, startedUptimeNanoseconds: startedUptime, clientMetadata: clientMetadata, exitStatus: exitStatus, closing: closing, pendingInput: pendingInput, unclaimedDeadline: unclaimedDeadline, ring: HostHandoffState.Ring(capacity: ring.capacity, contents: ring.contents(), totalWritten: ring.totalWritten), modes: modes)
+        HostHandoffState.Session(id: id, pid: pid, masterFD: masterFD, cols: cols, rows: rows, createdAt: createdAt, startedUptimeNanoseconds: startedUptime, clientMetadata: clientMetadata, exitStatus: exitStatus, closing: closing, pendingInput: input.waiting, writtenPaste: input.written, unclaimedDeadline: unclaimedDeadline, ring: HostHandoffState.Ring(capacity: ring.capacity, contents: ring.contents(), totalWritten: ring.totalWritten), modes: modes)
     }
 
     /// Forgets the master without closing it, for a session whose
     /// descriptor turned out invalid after a handoff.
     func abandonMaster() {
         masterFD = -1
-        pendingInput.removeAll()
+        input.removeAll()
     }
 
     /// Writes input that was still pending when the state was handed over.
     func flushRestoredInput() {
-        if !pendingInput.isEmpty { flushInput() }
+        if !input.isEmpty { flushInput() }
     }
 
     deinit {
@@ -141,14 +140,33 @@ nonisolated final class PTYSession: @unchecked Sendable {
         readSource.resume()
     }
 
-    func write(_ data: Data) {
-        guard masterFD >= 0, !isExited, !closing else { return }
-        let room = Self.pendingInputLimit - pendingInput.count
-        if data.count > room {
-            logger.notice("input dropped session=\(self.id, privacy: .public) bytes=\(data.count - max(room, 0), privacy: .public)")
+    /// Returns true when it refused a paste, or a large write, for lack of
+    /// room; once for each, and never a part of one.
+    func write(_ data: Data) -> Bool {
+        guard masterFD >= 0, !isExited, !closing else { return false }
+        if input.cancels(data) {
+            logger.notice("Ctrl-C drops waiting input session=\(self.id, privacy: .public) bytes=\(self.input.count, privacy: .public)")
+            finishWrite(input.interrupt(with: data, master: masterFD))
+            return false
         }
-        if room > 0 { pendingInput.append(data.prefix(room)) }
-        flushInput()
+        let refused = input.accept(data)
+        if refused {
+            logger.notice("input refused session=\(self.id, privacy: .public) waiting=\(self.input.count, privacy: .public)")
+        }
+        flushUnlessWaiting()
+        return refused
+    }
+
+    /// The client is gone or another one takes over: a paste it began must
+    /// not stay open.
+    func closeOpenPaste() {
+        guard masterFD >= 0, !isExited, !closing else { return }
+        input.closeOpenPaste()
+        flushUnlessWaiting()
+    }
+
+    private func flushUnlessWaiting() {
+        if writeSourceSuspended { flushInput() }
     }
 
     /// Reads whatever the master has right now, up to EOF. Used before
@@ -166,7 +184,7 @@ nonisolated final class PTYSession: @unchecked Sendable {
     func closeMaster() {
         guard masterFD >= 0 else { return }
         masterFD = -1
-        pendingInput.removeAll()
+        input.removeAll()
         if let writeSource {
             if writeSourceSuspended {
                 writeSourceSuspended = false
@@ -221,23 +239,20 @@ nonisolated final class PTYSession: @unchecked Sendable {
 
     private func flushInput() {
         guard masterFD >= 0 else { return }
-        while !pendingInput.isEmpty {
-            let written = pendingInput.withUnsafeBytes { Darwin.write(masterFD, $0.baseAddress, $0.count) }
-            if written > 0 {
-                pendingInput.removeFirst(written)
-                continue
+        finishWrite(input.write(to: masterFD))
+    }
+
+    private func finishWrite(_ outcome: PTYInputQueue.WriteOutcome) {
+        if case .waiting = outcome {
+            if writeSourceSuspended {
+                writeSourceSuspended = false
+                writeSource?.resume()
             }
-            if written < 0, errno == EINTR { continue }
-            if written < 0, errno == EAGAIN {
-                if writeSourceSuspended {
-                    writeSourceSuspended = false
-                    writeSource?.resume()
-                }
-                return
-            }
-            logger.notice("input write failed session=\(self.id, privacy: .public) errno=\(errno, privacy: .public)")
-            pendingInput.removeAll()
-            break
+            return
+        }
+        if case .failed(let code) = outcome {
+            logger.notice("input write failed session=\(self.id, privacy: .public) errno=\(code, privacy: .public) bytes=\(self.input.count, privacy: .public)")
+            input.removeAll()
         }
         if !writeSourceSuspended {
             writeSourceSuspended = true

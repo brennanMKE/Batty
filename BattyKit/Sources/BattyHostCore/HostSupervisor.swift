@@ -130,7 +130,7 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
             }
             client.helloReceived = true
             client.clientKind = hello.clientKind
-            client.send(.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: HostProtocolVersion.helperVersion, helperPID: configuration.helperPID)))
+            client.send(.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: HostProtocolVersion.helperVersion, helperPID: configuration.helperPID, keepsAllInput: true)))
             return
         }
         guard client.helloReceived else {
@@ -156,7 +156,9 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
             guard let session = session(id, for: client) else { return }
             if session.attachedClient === client { detachClient(from: session) }
         case .input(let id, let bytes):
-            sessions[id]?.write(bytes)
+            if sessions[id]?.write(bytes) == true {
+                client.send(.error(HostErrorReply(code: .inputRefused, message: "The program isn't reading its input.", sessionID: id)))
+            }
         case .resize(let resize):
             guard let session = session(resize.sessionID, for: client) else { return }
             session.cols = resize.cols
@@ -232,6 +234,9 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
     private func attach(_ session: PTYSession, to client: HostClientConnection) {
         if let previous = session.attachedClient, previous !== client {
             detachClient(from: session)
+        } else if session.attachedClient == nil {
+            // Input carried over from an older helper may end inside a paste.
+            session.closeOpenPaste()
         }
         session.unclaimedTimer?.cancel()
         session.unclaimedTimer = nil
@@ -261,6 +266,7 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
             blocked[client.id]?.remove(session.id)
         }
         session.attachedClient = nil
+        session.closeOpenPaste()
         if session.isReadingSuspended {
             session.resumeReading()
             observer?(.readingResumed(session.id))

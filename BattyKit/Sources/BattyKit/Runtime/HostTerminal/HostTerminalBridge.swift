@@ -117,7 +117,6 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         case attach
     }
 
-    static let pendingInputLimit = 64 * 1024
     /// After this many bytes go to the surface, the transport's queue waits
     /// for the parser, so a fast producer stalls instead of piling up.
     static let backpressureChunk = 256 * 1024
@@ -133,7 +132,14 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     private var sink: (any HostSurfaceSink)?
     private var started = false
     private var closed = false
+    /// Input held until `acceptsInput`, in order.
     private var pendingInput = Data()
+    /// Separate from `started`: set once the transport has started and the
+    /// held input is on its way, so no later write can overtake it.
+    private var acceptsInput = false
+    /// Input sent to a helper that hasn't answered yet, for the fallback's
+    /// shell; nil once it has, or when there is no fallback.
+    private var unconfirmedInput: Data?
     private var bytesSinceWait = 0
     private var viewport: Viewport?
     private var restoreOutcome: RestoreOutcome?
@@ -152,6 +158,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         self.transport = transport
         self.currentMode = mode
         self.fallback = fallback
+        self.unconfirmedInput = fallback == nil ? nil : Data()
     }
 
     deinit {
@@ -195,6 +202,10 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         lock.withLock { transport }.keepsRunningAfterQuit
     }
 
+    var keepsAllInput: Bool {
+        lock.withLock { transport }.keepsAllInput
+    }
+
     var isStarted: Bool {
         lock.withLock { started }
     }
@@ -208,25 +219,34 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     private var fallbackUsed = false
 
     func handleWrite(_ data: Data) {
-        lock.lock()
-        if closed {
-            lock.unlock()
-            return
-        }
-        guard started else {
-            let room = Self.pendingInputLimit - pendingInput.count
-            if room > 0 {
-                pendingInput.append(data.prefix(room))
+        lock.withLock {
+            guard !closed else { return }
+            if acceptsInput {
+                sendLocked(data)
+            } else {
+                pendingInput.append(data)
             }
-            if data.count > room {
-                logger.notice("input before start dropped tab=\(self.tabID, privacy: .public) bytes=\(data.count - max(room, 0), privacy: .public)")
-            }
-            lock.unlock()
-            return
         }
-        let transport = transport
-        lock.unlock()
+    }
+
+    /// Under the lock, so writes keep their order and none goes to a
+    /// transport that was just given up. `sendInput` only enqueues.
+    private func sendLocked(_ data: Data) {
+        guard !data.isEmpty else { return }
+        unconfirmedInput?.append(data)
         transport.sendInput(data)
+    }
+
+    /// The transport of `current` has started: sends what was held, then
+    /// lets writes through. Not while a shell that had exited is replayed;
+    /// the new shell gets that input.
+    private func openInput(generation current: Int) {
+        lock.withLock {
+            guard current == generation, !closed, !restartAfterExit else { return }
+            sendLocked(pendingInput)
+            pendingInput = Data()
+            acceptsInput = true
+        }
     }
 
     func handleResize(_ viewport: InMemoryTerminalViewport) {
@@ -292,11 +312,6 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             }
         }
         let spec = HostSpawnSpecBuilder.build(inputs, cols: viewport.cols, rows: viewport.rows)
-        var held = Data()
-        if !restartAfterExit {
-            held = pendingInput
-            pendingInput = Data()
-        }
         let transport = transport
         lock.unlock()
 
@@ -308,9 +323,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             transport.attach(sessionID: tabID, events: events)
             transport.resize(cols: viewport.cols, rows: viewport.rows, xpixel: viewport.xpixel, ypixel: viewport.ypixel)
         }
-        if !held.isEmpty {
-            transport.sendInput(held)
-        }
+        openInput(generation: current)
     }
 
     func close() {
@@ -337,14 +350,19 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         guard let sink else { return }
         switch event {
         case .snapshot(let data):
-            lock.withLock { pendingSnapshot.append(data) }
+            lock.withLock {
+                unconfirmedInput = nil
+                pendingSnapshot.append(data)
+            }
         case .attached:
+            lock.withLock { unconfirmedInput = nil }
             flushSnapshot(sink: sink)
         case .output(let data):
             flushSnapshot(sink: sink)
             sink.receive(data)
             let shouldWait = lock.withLock {
                 receivedOutput = true
+                unconfirmedInput = nil
                 bytesSinceWait += data.count
                 guard bytesSinceWait >= Self.backpressureChunk else { return false }
                 bytesSinceWait = 0
@@ -355,10 +373,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             }
         case .exited(let status, let runtimeMilliseconds):
             flushSnapshot(sink: sink)
-            let restart = lock.withLock {
-                defer { restartAfterExit = false }
-                return restartAfterExit
-            }
+            let restart = lock.withLock { restartAfterExit }
             if restart {
                 restartAfterShownExit(status: status, sink: sink)
             } else {
@@ -370,6 +385,8 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             if !fallBack(sink: sink, reason: message) {
                 fail(message, sink: sink)
             }
+        case .inputRefused:
+            PasteRefusal(tabID: tabID, reason: .notReading).post()
         case .failed(let message):
             lock.withLock { pendingSnapshot = Data() }
             fail(message, sink: sink)
@@ -415,21 +432,20 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             lock.unlock()
             return
         }
+        // Together: the first attach's `openInput` must never see one
+        // without the other and send held input to the dead shell.
+        restartAfterExit = false
         generation += 1
         pendingSnapshot = Data()
         let current = generation
         let spec = HostSpawnSpecBuilder.build(inputs, cols: viewport.cols, rows: viewport.rows)
-        let held = pendingInput
-        pendingInput = Data()
         let transport = transport
         lock.unlock()
         transport.forget()
         transport.start(sessionID: tabID, spec: spec, xpixel: viewport.xpixel, ypixel: viewport.ypixel) { [weak self] event in
             self?.handle(event, generation: current)
         }
-        if !held.isEmpty {
-            transport.sendInput(held)
-        }
+        openInput(generation: current)
     }
 
     /// Moves to the in-process PTY when the helper couldn't be reached and
@@ -450,6 +466,9 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         restartAfterExit = false
         pendingSnapshot = Data()
         started = false
+        acceptsInput = false
+        pendingInput = (unconfirmedInput ?? Data()) + pendingInput
+        unconfirmedInput = nil
         generation += 1
         lock.unlock()
         previous.detach()

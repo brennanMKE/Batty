@@ -32,6 +32,12 @@
             </ul>
             <h3>Fixes</h3>
             <ul>
+                <li><strong>Large pastes arrive whole.</strong> With Keep terminals running on, a paste of more than about
+                1&nbsp;MB could lose its end when the program read slowly. The program then took every key as pasted text, so
+                Esc and <code>:wq</code> did nothing in <code>nvim</code>. A paste now arrives complete and in order, and a
+                program never stays stuck in one, even if Batty quits in the middle. <strong>Ctrl-C</strong> stops a paste
+                that is still going in. The largest paste is 16&nbsp;MB; for a larger one Batty says so and sends nothing.
+                (#1095)</li>
                 <li><strong>The top of the Project Editor fits its window again.</strong> With a server paired, it had large
                 gaps, labels without text and fields too short to read, and it could be wider than the window. It now has
                 one row each for the name, the <strong>Folder</strong> and the <strong>Server</strong>, and everything fits

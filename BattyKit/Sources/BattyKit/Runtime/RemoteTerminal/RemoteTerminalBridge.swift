@@ -108,6 +108,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// surface never reaches the grid (a background Tab, or a surface that
     /// never publishes); the Tab letterboxes on its next show.
     static let heldReplayFallback: Duration = .seconds(2)
+    /// A write goes out in frames of at most this: a frame past the wire's
+    /// limit closes the gateway connection for every remote Tab.
+    static let inputChunk = 256 * 1024
     static let backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30)]
     static let reset = Data("\u{1B}c".utf8)
     /// The pinned libghostty-spm fork keeps at most this many bytes of live
@@ -118,6 +121,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
 
     let tabID: UUID
     let server: RemoteServerRef
+    private let writeLock = NSLock()
     private let request: RemoteTerminalRequest
     /// The Project slot this Tab was opened for, if any.
     var projectSlot: ProjectSlotRequest? {
@@ -863,11 +867,19 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     func handleWrite(_ data: Data) {
+        // Keeps another thread's write out of a split one.
+        writeLock.lock()
+        defer { writeLock.unlock() }
         let handle = lock.withLock { () -> (any RemoteStreamHandle)? in
             guard !closed, replayDone, role == .controller, case .live = connection else { return nil }
             return streamHandle
         }
-        handle?.send(.input(data))
+        guard let handle else { return }
+        var rest = data[...]
+        repeat {
+            handle.send(.input(Data(rest.prefix(Self.inputChunk))))
+            rest = rest.dropFirst(Self.inputChunk)
+        } while !rest.isEmpty
     }
 
     func handleResize(_ viewport: InMemoryTerminalViewport) {
