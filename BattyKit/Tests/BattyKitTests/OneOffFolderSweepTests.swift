@@ -118,7 +118,7 @@ struct OneOffFolderSweepTests {
             try w.store.projectStore.upsert(after)
             w.store.applyRemoteProjectChanges([ProjectRemoteChange(previous: before, merged: after)], isDark: true)
         case .editor:
-            let model = editor(w, ProjectDraft(project: before))
+            let model = editor(w, ProjectDraft(stored: before))
             if let remote {
                 model.setRemoteServer(pin: remote.serverKeyHash)
                 model.setRemoteRoot(remote.rootPath)

@@ -53,7 +53,7 @@ struct ProjectRemoteCLIAppTests {
         #expect(saved.remote == ProjectRemote(serverKeyHash: RemoteCLIFixture.gordon.pin, serverName: "gordon", rootPath: "~/Developer/Batty"))
         #expect(saved.opensRemotely)
         #expect(saved.rootPath == "" && made.rootPath == "")
-        let draft = ProjectDraft(project: saved)
+        let draft = ProjectDraft(stored: saved)
         #expect(draft.remote == saved.remote && draft.opensOn == .remote)
         #expect(draft.makeProject().remote == saved.remote)
     }

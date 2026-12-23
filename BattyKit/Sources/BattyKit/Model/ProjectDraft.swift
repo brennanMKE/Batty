@@ -59,8 +59,14 @@ struct ProjectDraft: Equatable {
     /// The root is a placeholder because the captured Session had no known
     /// folder; the editor reports it as an error until the user sets one.
     var rootNeedsChoosing = false
+    /// The stored Project this draft was made from, normalized; nil for one
+    /// that isn't stored. It stays with a draft that waits behind the
+    /// unsaved-changes question. Not part of the Project.
+    private(set) var base: Project?
 
-    init(project: Project) {
+    /// `project` must be the Project as stored, unchanged. Only what is changed
+    /// on the draft after this wins over a later stored value.
+    init(stored project: Project) {
         id = project.id
         name = project.name
         rootPath = project.rootPath
@@ -81,7 +87,11 @@ struct ProjectDraft: Equatable {
         paneListExpanded = project.paneListExpanded
         remote = project.remote
         opensOn = project.opensOn
+        base = makeProject()
     }
+
+    /// `project` as `makeProject()` would store it.
+    static func normalized(_ project: Project) -> Project { ProjectDraft(stored: project).makeProject() }
 
     init(
         id: UUID = UUID(),
@@ -205,6 +215,103 @@ struct ProjectDraft: Equatable {
             remote: normalizedRemote,
             opensOn: opensOn
         )
+    }
+
+    /// Takes from `stored` every group this draft left as it was in `base`, and
+    /// makes `stored` the new base. Returns the groups both sides changed
+    /// differently, which keep the draft's value. Text the user is typing
+    /// stays as typed unless its stored value changed.
+    mutating func rebase(onto stored: Project) -> Set<ProjectRebaseGroup> {
+        guard let base else { return [] }
+        let target = Self.normalized(stored)
+        let own = makeProject()
+        let (new, conflicts) = own.rebased(from: base, onto: target)
+        self.base = target
+
+        if new.name != own.name { name = new.name }
+        if new.rootPath != own.rootPath {
+            rootPath = new.rootPath
+            rootNeedsChoosing = false
+        }
+        color = new.color
+        customColorHex = new.customColorHex
+        symbol = new.symbol
+        customSymbolName = new.customSymbolName
+        if new.theme != own.theme { theme = new.theme }
+        if new.remote != own.remote {
+            remote = new.remote
+            captureNotes[.remoteServer] = nil
+        }
+        if new.opensOn != own.opensOn { opensOn = new.opensOn }
+        if new.background != own.background {
+            background = new.background
+            captureNotes[.background] = nil
+        }
+        sharedImage = new.sharedImage
+        isShared = new.isShared
+        runStartupCommandsOnOpen = new.runStartupCommandsOnOpen
+        notificationsMuted = new.notificationsMuted
+        paneListExpanded = new.paneListExpanded
+        approvedCommandsHash = new.approvedCommandsHash
+        lastOpenedAt = new.lastOpenedAt
+        modifiedAt = new.modifiedAt
+        takeLayout(new.layout, over: own.layout)
+        return conflicts
+    }
+
+    /// `own` is this draft's layout, normalized.
+    private mutating func takeLayout(_ new: ProjectLayout, over own: ProjectLayout) {
+        guard new != own else { return }
+        guard new.hasCertainlySameTabs(as: own) else {
+            // These Tabs may no longer be the captured Session's.
+            layout = new
+            sessionSource = nil
+            captureNotes = [:]
+            captureOrigins = CaptureOrigins()
+            leftOutViews = []
+            return
+        }
+        var settled: [ProjectEditorField] = []
+        let (ownPanes, newPanes) = (own.panes, new.panes)
+        layout.splitFractions = new.splitFractions
+        layout.focusedSlot = new.focusedSlot
+        layout.preset = new.preset
+        layout.root = layout.root.mappingPanes { slot, pane in
+            let (was, now) = (ownPanes[slot], newPanes[slot])
+            guard was != now else { return pane }
+            guard pane.tabs.count == now.tabs.count else { return now }
+            var edited = pane
+            edited.isHidden = now.isHidden
+            edited.activeTab = now.activeTab
+            edited.unrecognized = now.unrecognized
+            if was.repositoryPath != now.repositoryPath {
+                edited.repositoryPath = now.repositoryPath
+                settled.append(.repository(slot: slot))
+            }
+            if was.logPredicate != now.logPredicate { edited.logPredicate = now.logPredicate }
+            if was.logLevel != now.logLevel { edited.logLevel = now.logLevel }
+            if was.background != now.background || was.image != now.image {
+                edited.background = now.background
+                edited.image = now.image
+                settled.append(.paneBackground(slot: slot))
+            }
+            for index in now.tabs.indices {
+                let (oldTab, newTab) = (was.tabs[index], now.tabs[index])
+                if oldTab.title != newTab.title { edited.tabs[index].title = newTab.title }
+                if oldTab.workingDirectory != newTab.workingDirectory {
+                    edited.tabs[index].workingDirectory = newTab.workingDirectory
+                    settled.append(.tabDirectory(slot: slot, tab: index))
+                }
+                if oldTab.startupCommand != newTab.startupCommand { edited.tabs[index].startupCommand = newTab.startupCommand }
+                if oldTab.background != newTab.background || oldTab.image != newTab.image {
+                    edited.tabs[index].background = newTab.background
+                    edited.tabs[index].image = newTab.image
+                    settled.append(.tabBackground(slot: slot, tab: index))
+                }
+            }
+            return edited
+        }
+        for field in settled { captureNotes[field] = nil }
     }
 
     /// The server's pin empty means no remote; the folder is trimmed and

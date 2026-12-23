@@ -62,11 +62,11 @@ struct ProjectThemeModelTests {
 
     @Test func draftRoundTripKeepsTheTheme() {
         let pair = ThemePair(dark: "Nord", light: "Unknown X")
-        #expect(ProjectDraft(project: project(theme: pair)).makeProject().theme == pair)
+        #expect(ProjectDraft(stored: project(theme: pair)).makeProject().theme == pair)
     }
 
     @Test func changingOnlyTheThemeMakesTheDraftDirty() {
-        let original = ProjectDraft(project: project())
+        let original = ProjectDraft(stored: project())
         var changed = original
         changed.theme = .both("Nord")
         #expect(changed != original)

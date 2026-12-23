@@ -269,7 +269,7 @@ struct CopyRemoteSessionTests {
         #expect(model.draft?.opensOn == .thisMac)
         #expect(model.validate().warnings[.remoteServer] == nil)
         model.revert()
-        #expect(model.draft == ProjectDraft(project: stored))
+        #expect(model.draft == ProjectDraft(stored: stored))
         #expect(f.store.projectStore.project(id: stored.id) == stored)
 
         try select(f, tabs: [remoteTab(nil)])

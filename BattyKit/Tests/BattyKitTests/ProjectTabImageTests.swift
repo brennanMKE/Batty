@@ -85,7 +85,7 @@ struct ProjectTabImageTests {
         #expect(decoded.image == nil)
         #expect(ProjectTab(image: .custom(digest: Self.digestA, name: "A")).image == nil)
         let layout = ProjectLayout(root: .pane(.terminal(tabs: [ProjectTab(background: projectBackgroundValue(path: nil), image: .custom(digest: Self.digestA, name: "A"))])))
-        var draft = ProjectDraft(project: Project(name: "A", rootPath: "/tmp", layout: layout))
+        var draft = ProjectDraft(stored: Project(name: "A", rootPath: "/tmp", layout: layout))
         draft.layout.root = .pane(.terminal(tabs: [{ var tab = ProjectTab(); tab.image = .custom(digest: Self.digestA, name: "A"); return tab }()]))
         #expect(draft.makeProject().layout.panes[0].tabs[0].image == nil)
     }

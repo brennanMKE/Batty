@@ -485,7 +485,7 @@ struct SessionProjectCapture: Equatable {
     /// of the Session's state. This capture must have been made against
     /// `project.storedRootPath`.
     func updateDraft(of project: Project) -> ProjectDraft {
-        var draft = ProjectDraft(project: project)
+        var draft = ProjectDraft(stored: project)
         draft.layout = layout
         draft.captureNotes = notes
         draft.leftOutViews = leftOutViews

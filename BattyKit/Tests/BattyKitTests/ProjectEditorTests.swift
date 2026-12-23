@@ -1874,13 +1874,12 @@ struct ProjectEditorRemoteChangeTests {
         let model = fixture.model(store: store, selecting: project.id)
         receive(store, backend, project) { self.remoteLayoutChange(&$0) }
         model.setTabCommand(1, "zsh -l")
-        let draftLayout = try #require(model.draft?.makeProject().layout)
 
         let saved = try #require(model.save())
 
-        #expect(saved.layout == draftLayout)
-        #expect(saved.layout.panes.first?.tabs.first?.startupCommand == "./build.sh")
+        #expect(saved.layout.panes.first?.tabs.first?.startupCommand == "make")
         #expect(saved.layout.panes.first?.tabs.last?.startupCommand == "zsh -l")
+        #expect(saved.layout.panes.first?.tabs.last?.background?.imageOpacity == 0.6)
     }
 
     @Test func aTabImageArrivingAfterLoadDoesNotCountAsALayoutEdit() throws {
@@ -2184,7 +2183,7 @@ struct ProjectEditorRemoteTests {
         stored.opensOn = .remote
         var edited = baseline
         edited.name = "Renamed"
-        ProjectEditorViewModel.keepSyncedFields(of: stored, notEditedFrom: baseline, in: &edited)
+        edited = edited.rebased(from: baseline, onto: stored).project
         #expect(edited.remote == stored.remote)
         #expect(edited.opensOn == .remote)
         #expect(edited.name == "Renamed")
@@ -2196,7 +2195,7 @@ struct ProjectEditorRemoteTests {
         stored.remote = ProjectRemote(serverKeyHash: Self.pin, serverName: "gordon", rootPath: "~/Site")
         var edited = baseline
         edited.remote = ProjectRemote(serverKeyHash: "ffee", serverName: "other", rootPath: "~/Mine")
-        ProjectEditorViewModel.keepSyncedFields(of: stored, notEditedFrom: baseline, in: &edited)
+        edited = edited.rebased(from: baseline, onto: stored).project
         #expect(edited.remote?.serverKeyHash == "ffee")
     }
 }

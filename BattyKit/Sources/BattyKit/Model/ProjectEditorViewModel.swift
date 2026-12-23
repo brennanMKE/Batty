@@ -151,7 +151,12 @@ final class ProjectEditorViewModel {
     @ObservationIgnored private let recentRemoteFolders: @MainActor (String) -> [String]
 
     private(set) var draft: ProjectDraft?
+    /// The draft as it was loaded, for the dirty check. `draft.base` is what
+    /// it was made from; for an Update those differ.
     private var baseline: Project?
+    /// What the draft and the stored Project both changed, differently, since
+    /// the draft loaded. The draft's value is kept.
+    private(set) var conflicts: Set<ProjectRebaseGroup> = []
     private(set) var selectedSlot = 0
     private(set) var saveError: String?
     private(set) var pendingNavigation: ProjectEditorNavigation?
@@ -176,10 +181,6 @@ final class ProjectEditorViewModel {
     /// store, so closing or switching away from it asks first even before it
     /// is edited.
     private var isHandedInDraft = false
-    /// The stored Project as it was when a handed-in draft loaded. That
-    /// draft's `baseline` is the draft itself, so `save()` rebases against
-    /// this instead, and fields the draft captured differently still win.
-    @ObservationIgnored private var handInStored: Project?
     @ObservationIgnored private var nameIsAutoSuggested = false
 
     /// `captureSession` stands in for `copySession`, with nothing to fill in.
@@ -574,13 +575,18 @@ final class ProjectEditorViewModel {
 
     /// For Update Project: the stored commands the Session's capture didn't
     /// have and the draft still doesn't. One the user clears here was in the
-    /// capture, so it isn't reported.
+    /// capture, so it isn't reported. Neither is one a Save takes over from
+    /// the stored Project.
     private func missingCommandsWarning(_ project: Project) -> String? {
         guard isHandedInDraft, let baseline, let stored = store.project(id: project.id) else { return nil }
-        // Save takes a synced layout over one that wasn't edited.
-        if project.layout == handInStored?.layout { return nil }
-        var stillMissing = stored.startupCommands(missingFrom: project.layout).map(\.command)
-        let missing = stored.startupCommands(missingFrom: baseline.layout).map(\.command).filter { command in
+        var (layout, loadedLayout) = (project.layout, baseline.layout)
+        if let base = draft?.base {
+            let target = ProjectDraft.normalized(stored)
+            layout = project.rebased(from: base, onto: target).project.layout
+            loadedLayout = baseline.rebased(from: base, onto: target).project.layout
+        }
+        var stillMissing = stored.startupCommands(missingFrom: layout).map(\.command)
+        let missing = stored.startupCommands(missingFrom: loadedLayout).map(\.command).filter { command in
             guard let index = stillMissing.firstIndex(of: command) else { return false }
             stillMissing.remove(at: index)
             return true
@@ -597,7 +603,7 @@ final class ProjectEditorViewModel {
     // MARK: - Selection and navigation
 
     private func load(_ project: Project) {
-        let loaded = ProjectDraft(project: project)
+        let loaded = ProjectDraft(stored: project)
         draft = loaded
         baseline = loaded.makeProject()
         backgroundImageState = imageState(of: loaded.background)
@@ -606,7 +612,7 @@ final class ProjectEditorViewModel {
         stash = [:]
         tabIdentities = [:]
         isHandedInDraft = false
-        handInStored = nil
+        conflicts = []
         nameIsAutoSuggested = false
         saveError = nil
         if !project.tabImages.isEmpty { projectLoaded(project) }
@@ -615,15 +621,34 @@ final class ProjectEditorViewModel {
     private func load(newDraft: ProjectDraft, handedIn: Bool = false, autoSuggestedName: Bool = false) {
         draft = newDraft
         baseline = newDraft.makeProject()
-        backgroundImageState = imageState(of: newDraft.background)
-        refreshTabImageStates(fresh: true)
+        conflicts = []
         selectedSlot = 0
         stash = [:]
         tabIdentities = [:]
         isHandedInDraft = handedIn
-        handInStored = handedIn ? store.project(id: newDraft.id) : nil
         nameIsAutoSuggested = autoSuggestedName
         saveError = nil
+        rebaseOnStored()
+        backgroundImageState = imageState(of: draft?.background)
+        refreshTabImageStates(fresh: true)
+    }
+
+    /// Brings the draft up to date with the stored Project, which may have
+    /// changed since the draft was made: by a Save in the unsaved-changes
+    /// question, or on another Mac. What the draft changed wins. The baseline
+    /// follows, so taking over a stored value is no edit. Called when a draft
+    /// loads and from the save action, never from a view update.
+    private func rebaseOnStored() {
+        guard let current = draft, let base = current.base, let project = store.project(id: current.id) else { return }
+        let stored = ProjectDraft.normalized(project)
+        guard stored != base else { return }
+        var rebased = current
+        conflicts.formUnion(rebased.rebase(onto: stored))
+        baseline = baseline?.rebased(from: base, onto: stored).project
+        draft = rebased
+        if !rebased.makeProject().layout.hasCertainlySameTabs(as: current.makeProject().layout) { layoutReplaced() }
+        if rebased.background?.imagePath != current.background?.imagePath { backgroundImageState = imageState(of: rebased.background) }
+        refreshTabImageStates()
     }
 
     /// Runs `navigation` now, or after the user answers the unsaved-changes
@@ -1065,56 +1090,15 @@ final class ProjectEditorViewModel {
 
     // MARK: - Save, open, revert, delete
 
-    /// A synced change may have replaced the stored Project after the draft
-    /// was loaded. Each definition group the draft left at its loaded value
-    /// takes the stored value, so a Save doesn't revert another Mac's change.
-    /// Every synced field is rebased: name, color, symbol, theme, remote and
-    /// where it opens, background, root, layout, the startup toggle, muting
-    /// and the Pane list. The layout is one group, compared with this Mac's
-    /// image paths, which the stored layout already carries.
-    static func keepSyncedFields(of stored: Project, notEditedFrom baseline: Project, in project: inout Project) {
-        if project.name == baseline.name, stored.name != baseline.name { project.name = stored.name }
-        if project.color == baseline.color, project.customColorHex == baseline.customColorHex,
-           stored.color != baseline.color || stored.customColorHex != baseline.customColorHex {
-            project.color = stored.color
-            project.customColorHex = stored.customColorHex
-        }
-        if project.symbol == baseline.symbol, project.customSymbolName == baseline.customSymbolName,
-           stored.symbol != baseline.symbol || stored.customSymbolName != baseline.customSymbolName {
-            project.symbol = stored.symbol
-            project.customSymbolName = stored.customSymbolName
-        }
-        if project.theme == baseline.theme, stored.theme != baseline.theme { project.theme = stored.theme }
-        if project.remote == baseline.remote, project.opensOn == baseline.opensOn,
-           stored.remote != baseline.remote || stored.opensOn != baseline.opensOn {
-            project.remote = stored.remote
-            project.opensOn = stored.opensOn
-        }
-        if project.background == baseline.background, project.sharedImage == baseline.sharedImage,
-           stored.background != baseline.background || stored.sharedImage != baseline.sharedImage {
-            project.background = stored.background
-            project.sharedImage = stored.sharedImage
-        }
-        if project.rootPath == baseline.rootPath, stored.rootPath != baseline.rootPath { project.rootPath = stored.rootPath }
-        if project.layout == baseline.layout, stored.layout != baseline.layout { project.layout = stored.layout }
-        if project.runStartupCommandsOnOpen == baseline.runStartupCommandsOnOpen,
-           stored.runStartupCommandsOnOpen != baseline.runStartupCommandsOnOpen {
-            project.runStartupCommandsOnOpen = stored.runStartupCommandsOnOpen
-        }
-        if project.notificationsMuted == baseline.notificationsMuted, stored.notificationsMuted != baseline.notificationsMuted {
-            project.notificationsMuted = stored.notificationsMuted
-        }
-        if project.paneListExpanded == baseline.paneListExpanded, stored.paneListExpanded != baseline.paneListExpanded {
-            project.paneListExpanded = stored.paneListExpanded
-        }
-    }
-
-    /// Writes exactly the edited Project to the store. Nil, with
+    /// Writes the edited Project to the store, with what was stored since the
+    /// draft loaded in every group the draft left alone. Nil, with
     /// `saveError` or the field messages showing why, when it did not.
     @discardableResult
     func save() -> Project? {
+        // First, since the stored name may be the one that clashes now.
+        rebaseOnStored()
         guard let draft else { return nil }
-        var source = draft.sessionSource
+        let source = draft.sessionSource
         guard validationIssues.isEmpty else {
             saveError = String(localized: "Fix the highlighted fields before saving.", comment: "Project Editor")
             return nil
@@ -1123,20 +1107,8 @@ final class ProjectEditorViewModel {
             saveError = nil
             return unchanged
         }
-        var project = draft.makeProject()
+        let project = draft.makeProject()
         let previous = store.project(id: draft.id)
-        if let current = previous {
-            project.approvedCommandsHash = current.approvedCommandsHash
-            project.lastOpenedAt = current.lastOpenedAt
-            if draft.isShared == baseline?.isShared { project.isShared = current.isShared }
-            if let rebaseBase = isHandedInDraft ? handInStored : baseline {
-                let captured = project.layout
-                Self.keepSyncedFields(of: current, notEditedFrom: rebaseBase, in: &project)
-                // The saved layout is another Mac's, not this Session's; its
-                // Tabs were brought up to date when it arrived.
-                if project.layout != captured { source = nil }
-            }
-        }
         do {
             try store.upsert(project)
         } catch let error as ProjectStoreError {
@@ -1216,14 +1188,12 @@ final class ProjectEditorViewModel {
         } else {
             draft = nil
             baseline = nil
-            handInStored = nil
         }
     }
 
     private func discardNewDraft() {
         draft = nil
         baseline = nil
-        handInStored = nil
     }
 
     func moveProjects(from source: IndexSet, to destination: Int) {

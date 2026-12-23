@@ -183,6 +183,15 @@ person's own Macs.
    gets a numeric suffix on this Mac (`Name 2`, `Name 3`, …).
 6. Idempotent: applying the same remote set twice equals applying it once.
 
+These rules are for the store. A draft open in the Project Editor is brought up
+to date by group when it loads and when it is saved: `Project.rebased(from:onto:)`
+compares it and the stored Project with the one the draft was made from, and
+only what the draft changed wins. `isShared` is one of the groups;
+`approvedCommandsHash`, `lastOpenedAt` and `modifiedAt` are always the stored
+ones. An image path that arrives is no edit. The layout is one group unless
+every Tab is certainly the same one on both sides, and a Tab's folder and
+startup command always go together.
+
 Unsharing and deleting are different events on purpose: withdrawing removes
 the shared entry and other Macs keep their copy as local, while deleting
 leaves a tombstone other Macs apply. A tombstone is meant to be pruned after

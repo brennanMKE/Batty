@@ -1073,6 +1073,18 @@ with no content window.
 - A change to a Shared Project synced from another Mac applies to open
   Sessions the same way. An open draft is not changed; its Save keeps the
   synced value of any field the draft didn't edit (#0806).
+- A draft knows the stored Project it was made from (`ProjectDraft.base`). When
+  it loads, also after the unsaved-changes question, and when it is saved,
+  every group it left alone takes the stored value (`Project.rebased`). So
+  changes saved in that question stay when an Update follows, and the editor
+  shows them (#1166). Fields inside the layout are combined only when every Tab
+  is certainly the same one on both sides (`hasCertainlySameTabs`): not with two
+  untitled Tabs in one folder, a Tab added, removed or moved, one whose title
+  and folder both changed, or a command that moved to another Tab. Otherwise
+  one layout is taken whole. A Tab's folder and startup command are one group,
+  so a command never runs in a folder it wasn't saved with. A group changed
+  differently on both sides, which can be the whole layout, keeps the draft's
+  value and is listed in `ProjectEditorViewModel.conflicts`.
 
 - Edits are a draft, and the editor is explicit-save (#0654). Nothing is
   written to `ProjectStore` until Save: the Save button, Return, or ⌘S.

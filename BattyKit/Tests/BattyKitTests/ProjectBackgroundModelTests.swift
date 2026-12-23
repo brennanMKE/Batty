@@ -155,7 +155,7 @@ struct ProjectBackgroundModelTests {
     }
 
     @Test func draftFromProjectKeepsBackground() {
-        #expect(ProjectDraft(project: project(background: full)).background == full)
+        #expect(ProjectDraft(stored: project(background: full)).background == full)
     }
 
     @Test func draftInitKeepsBackground() {
@@ -163,7 +163,7 @@ struct ProjectBackgroundModelTests {
     }
 
     @Test func makeProjectKeepsBackground() {
-        #expect(ProjectDraft(project: project(background: full)).makeProject().background == full)
+        #expect(ProjectDraft(stored: project(background: full)).makeProject().background == full)
     }
 
     @Test func changingBackgroundDoesNotChangeTheCommandsHash() {
@@ -213,7 +213,7 @@ struct ProjectBackgroundModelTests {
     }
 
     @Test func makeProjectKeepsTabBackgrounds() {
-        let made = ProjectDraft(project: tabbed([ProjectTab(background: full), ProjectTab()])).makeProject()
+        let made = ProjectDraft(stored: tabbed([ProjectTab(background: full), ProjectTab()])).makeProject()
         #expect(made.layout.panes[0].tabs.map(\.background) == [full, nil])
     }
 

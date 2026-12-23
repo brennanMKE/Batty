@@ -156,18 +156,13 @@ extension AppStateStore {
         guard previous.hasSameBackgroundSlots(as: saved) else { return markStartupCommandsUnsure(of: session) }
         let old = previous.panes.flatMap(\.tabs)
         let new = saved.panes.flatMap(\.tabs)
+        let (oldCommands, newCommands) = (old.map(\.commandText), new.map(\.commandText))
         let starts = previous.panes.reduce(into: [0]) { $0.append($0[$0.count - 1] + $1.tabs.count) }
 
         func editedInPlace(_ index: Int) -> Bool {
             let (from, to) = (old[index], new[index])
             guard from.isSamePlace(as: to) || !(new.contains { $0.isSamePlace(as: from) } || old.contains { $0.isSamePlace(as: to) }) else { return false }
-            guard from.commandText != to.commandText else { return true }
-            // The new command left another Tab, or the old one arrived on another.
-            return !old.indices.contains { other in
-                guard old[other].commandText != new[other].commandText, other != index else { return false }
-                return (to.commandText != nil && old[other].commandText == to.commandText)
-                    || (from.commandText != nil && new[other].commandText == from.commandText)
-            }
+            return !StartupCommandText.moved(at: index, from: oldCommands, to: newCommands)
         }
         for tab in session.tree.allPanes.flatMap(\.tabs) where tab.startupCommandRecord != .unsure {
             guard let seed = tab.projectBackgroundSeed, let place = seed.tab else { continue }
@@ -223,13 +218,30 @@ enum StartupCommandText {
         guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         return trimmed
     }
+
+    /// Whether the text at `index` came from another Tab that no longer has
+    /// it, or the one that was there went to another. Nil never moves.
+    static func moved(at index: Int, from old: [String?], to new: [String?]) -> Bool {
+        guard old[index] != new[index] else { return false }
+        return old.indices.contains { other in
+            guard other != index, old[other] != new[other] else { return false }
+            return (new[index] != nil && old[other] == new[index]) || (old[index] != nil && new[other] == old[index])
+        }
+    }
+
+    static func anyMoved(from old: [String?], to new: [String?]) -> Bool {
+        old.indices.contains { moved(at: $0, from: old, to: new) }
+    }
 }
 
 extension ProjectTab {
+    var titleText: String? { StartupCommandText.normalized(title) }
+    /// Equal for two Tabs exactly when `isSamePlace` is true.
+    var placeKey: String { "\(titleText ?? "")\u{0}\(workingDirectory)" }
     var commandText: String? { StartupCommandText.normalized(startupCommand) }
 
     func isSamePlace(as other: ProjectTab) -> Bool {
-        StartupCommandText.normalized(title) == StartupCommandText.normalized(other.title) && workingDirectory == other.workingDirectory
+        titleText == other.titleText && workingDirectory == other.workingDirectory
     }
 }
 

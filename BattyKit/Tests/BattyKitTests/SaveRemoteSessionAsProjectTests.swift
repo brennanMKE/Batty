@@ -876,10 +876,10 @@ struct SaveRemoteSessionAsProjectTests {
     @Test func theEditorDoesNotWarnAboutAServerRepository() throws {
         let f = try plain()
         defer { f.tearDown() }
-        var project = f.project
-        project.rootPath = f.base.path
-        #expect(project.opensRemotely && project.layout.panes[1].repositoryPath == "repo")
-        let model = editor(f, ProjectDraft(project: project))
+        var draft = ProjectDraft(stored: f.project)
+        draft.rootPath = f.base.path
+        #expect(f.project.opensRemotely && f.project.layout.panes[1].repositoryPath == "repo")
+        let model = editor(f, draft)
         #expect(model.validate().warnings.isEmpty)
         model.setOpensOn(.thisMac)
         #expect(model.validate().warnings[.repository(slot: 1)]?.hasPrefix("This folder does not exist yet") == true)
@@ -1186,7 +1186,7 @@ struct SaveRemoteSessionAsProjectTests {
         defer { f.tearDown() }
         let session = try oneOffSession(f)
         let project = try storeDirectly(f, session, override: Self.gordonApp, remote: Self.gordonApp, opensOn: .thisMac)
-        let model = editor(f, ProjectDraft(project: project))
+        let model = editor(f, ProjectDraft(stored: project))
         model.setRemoteRoot("/srv")
         model.setOpensOn(.remote)
         #expect(model.save() != nil)
@@ -1248,7 +1248,7 @@ struct SaveRemoteSessionAsProjectTests {
         let onGordon = try f.store.openProject(id: project.id, mode: .openNew, onServer: Self.gordonApp).session
         let onRimu = try f.store.openProject(id: project.id, mode: .openNew, onServer: Self.rimuApp).session
         let another = try f.store.openProject(id: other.id, mode: .openNew, onServer: Self.gordonApp).session
-        let model = editor(f, ProjectDraft(project: try #require(f.store.projectStore.project(id: project.id))))
+        let model = editor(f, ProjectDraft(stored: try #require(f.store.projectStore.project(id: project.id))))
         model.setRemoteRoot("/srv")
         model.setOpensOn(.remote)
         #expect(model.save() != nil)

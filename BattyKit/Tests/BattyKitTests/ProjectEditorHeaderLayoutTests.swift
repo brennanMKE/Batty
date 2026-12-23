@@ -132,7 +132,7 @@ struct ProjectEditorHeaderLayoutTests {
             remoteServers: { paired },
             remoteGateOpen: { true },
             recentRemoteFolders: { _ in ["~/Developer/Other"] })
-        model.requestNavigation(.newDraft(ProjectDraft(project: project)))
+        model.requestNavigation(.newDraft(ProjectDraft(stored: project)))
         return model
     }
 

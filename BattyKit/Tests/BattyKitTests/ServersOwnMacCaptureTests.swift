@@ -106,7 +106,7 @@ struct ServersOwnMacCaptureTests {
         defer { f.tearDown() }
         let project = try store(f)
         let session = try open(f)
-        let copy = SaveSessionAsProject.copy(of: session, into: ProjectDraft(project: project), store: f.store)
+        let copy = SaveSessionAsProject.copy(of: session, into: ProjectDraft(stored: project), store: f.store)
         #expect(copy.capture.layout.panes.flatMap(\.tabs).map(\.workingDirectory) == folders)
         #expect(copy.capture.layout.panes[1].repositoryPath == "repo")
         #expect(copy.capture.notes.isEmpty)

@@ -215,7 +215,7 @@ final class TabBackgroundOverrideTests {
             .pane(.terminal(tabs: [ProjectTab(background: Self.tabValue)])),
         ]))
         let project = Project(name: "T", rootPath: root.path, layout: layout)
-        #expect(ProjectDraft(project: project).makeProject().layout.panes[0].tabs.isEmpty)
+        #expect(ProjectDraft(stored: project).makeProject().layout.panes[0].tabs.isEmpty)
         let tree = try ProjectTreeBuilder.build(project: project, contentFactory: { _ in nil }, isSessionSelected: true)
         let git = try #require(tree.allPanes.first { $0.kind == .gitStatus })
         #expect(git.tabs.allSatisfy { $0.backgroundOverride == nil })

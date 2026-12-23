@@ -297,6 +297,45 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
     }
 
     @MainActor
+    func testSavingInTheQuestionBeforeAnUpdateKeepsTheSymbol() throws {
+        let board = ProjectFixture.project(name: "Board", root: try makeDirectory("board-root"), layout: ProjectFixture.terminal(), preset: "singlePane", symbol: "terminal")
+        let (app, _) = try launchApp(projects: [board])
+        defer { app.terminate() }
+
+        openThroughPicker("Board", in: app)
+        openEditorFromFileMenu(in: app)
+        selectProjectInEditor(named: "Board", in: app)
+        dismissBanners(in: app)
+        let symbol = element("project-editor.symbol", in: app)
+        XCTAssertTrue(symbol.waitForExistence(timeout: 5))
+        symbol.click()
+        XCTAssertTrue(element("project-editor.symbol.chip", in: app).waitForExistence(timeout: 5), "the Symbol picker did not open")
+        app.typeText("flame.circle.fill\n")
+        XCTAssertTrue(waitFor({ (symbol.value as? String) == "flame.circle.fill" }, timeout: 5), "the Symbol button reads \(String(describing: symbol.value))")
+
+        let windowMenu = openMenu("Window", in: app)
+        let contentItem = menuItem("Board", in: windowMenu)
+        XCTAssertTrue(contentItem.waitForExistence(timeout: 5), "the Window menu does not list the content window: \(menuTitles(windowMenu))")
+        contentItem.click()
+        BattyUITestHarness.sessionRow(named: "Board", in: app).rightClick()
+        let update = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Update \u{201C}Board")).firstMatch
+        XCTAssertTrue(update.waitForExistence(timeout: 5), "the Sidebar menu has no Update item")
+        update.click()
+
+        let sheet = editorWindow(in: app).sheets.firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "Update with unsaved edits did not ask")
+        sheet.buttons["Save"].click()
+        XCTAssertTrue(waitFor({ (ProjectFixture.read(self.storeFile)?.first?["symbolName"] as? String) == "flame.circle.fill" }, timeout: 10), "Save in the question did not store the symbol")
+        XCTAssertTrue(waitFor({ (symbol.value as? String) == "flame.circle.fill" }, timeout: 5), "the update shows \(String(describing: symbol.value))")
+
+        let save = element("project-editor.save", in: app)
+        XCTAssertTrue(waitFor({ save.isEnabled }, timeout: 10), "the update can't be saved")
+        save.click()
+        XCTAssertTrue(waitFor({ !save.isEnabled }, timeout: 10), "the update was not saved")
+        XCTAssertEqual(ProjectFixture.read(storeFile)?.first?["symbolName"] as? String, "flame.circle.fill", "the update put the old symbol back")
+    }
+
+    @MainActor
     func testSidebarSaveAsProjectRoundTripsTheSessionShape() throws {
         let (app, _) = try launchApp(script: [
             ["intent": "createSession", "name": "Built"],
