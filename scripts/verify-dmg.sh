@@ -9,6 +9,9 @@
 
 set -uo pipefail
 
+SCRIPT_DIR="${0:A:h}"
+source "$SCRIPT_DIR/notary-auth.sh"
+
 if [[ $# -ne 1 ]]; then
     print -u2 "usage: $0 <path/to/file.dmg>"
     exit 2
@@ -123,7 +126,7 @@ else
         print "    Authority: $APP_AUTHORITY"
 
         step "Provisioning profile + iCloud entitlement (inner app)"
-        PROFILE_OUT=$("${0:A:h}/verify-profile.sh" "$APP" 2>&1)
+        PROFILE_OUT=$("$SCRIPT_DIR/verify-profile.sh" "$APP" 2>&1)
         PROFILE_RC=$?
         print "$PROFILE_OUT" | sed 's/^/    /'
         if (( PROFILE_RC == 0 )); then
@@ -209,11 +212,14 @@ else
 fi
 
 # 9. Notarization history --------------------------------------------------
-NOTARY_PROFILE="${BATTY_NOTARY_PROFILE:-sstools-notary}"
 step "Recent notarization submissions (informational)"
-xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" 2>/dev/null \
-    | awk '/^    --|createdDate|name|status/' | sed 's/^/    /' | head -20 || \
-    print "    (skipped — keychain profile '$NOTARY_PROFILE' not configured on this machine)"
+if ! notary_config_ok 2>/dev/null; then
+    print "    (skipped: BATTY_NOTARY_PROFILE is no longer used; unset it, or set NOTARY_PROFILE)"
+elif HISTORY_OUT=$(xcrun notarytool history "${NOTARY_AUTH[@]}" 2>/dev/null); then
+    print -r -- "$HISTORY_OUT" | awk '/^    --|createdDate|name|status/' | sed 's/^/    /' | head -20
+else
+    print -r -- "    (skipped: notarytool can't log in with $NOTARY_ROUTE)"
+fi
 
 # Summary ------------------------------------------------------------------
 print

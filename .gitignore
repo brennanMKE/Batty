@@ -14,6 +14,9 @@ Demo.mp4
 tools/memsamples/
 scripts/.release-integrity-state
 
+# App Store Connect keys: never in the repo
+*.p8
+
 # Website demo clips (#0505): built by tools/demo/make-demos.sh, staged by hand, never committed
 website/demo/*.mp4
 website/demo/*.jpg

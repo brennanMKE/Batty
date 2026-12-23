@@ -13,16 +13,11 @@
 # always safe.
 #
 # Usage:
-#   scripts/import-release-credentials.sh <bundle-dir> [--run-setup-keys]
+#   scripts/import-release-credentials.sh <bundle-dir>
 #
 # <bundle-dir> is the directory produced by export-release-credentials.sh
 # (or one assembled by hand with the same three filenames: AuthKey_*.p8,
 # DeveloperID.p12, batty-sparkle.key).
-#
-# --run-setup-keys additionally runs scripts/setup-keys.sh after installing
-# the .p8, which calls `notarytool store-credentials` -- a network call to
-# Apple. Default is to print the command and let you run it yourself; this
-# script never invokes it on its own initiative.
 #
 # Ends by running scripts/preflight.sh --credentials-only and printing the
 # resulting state of this machine.
@@ -38,11 +33,9 @@ pass() { print -- "  [✓] $1"; }
 warn() { print -- "  [!] $1"; }
 fail() { print -- "  [✗] $1"; }
 
-RUN_SETUP_KEYS=0
 BUNDLE_ARG=""
 for arg in "$@"; do
     case "$arg" in
-        --run-setup-keys) RUN_SETUP_KEYS=1 ;;
         -h|--help)
             sed -n '2,/^set -uo/p' "$0" | sed '/^set -uo/d' | sed 's/^# *//'
             exit 0
@@ -62,7 +55,7 @@ for arg in "$@"; do
 done
 
 if [[ -z "$BUNDLE_ARG" ]]; then
-    print -u2 "usage: scripts/import-release-credentials.sh <bundle-dir> [--run-setup-keys]"
+    print -u2 "usage: scripts/import-release-credentials.sh <bundle-dir>"
     exit 2
 fi
 
@@ -126,18 +119,6 @@ section_asc() {
     fi
     pass "ASC API key installed at $asc_key"
     IMPORTED_COUNT=$((IMPORTED_COUNT + 1))
-
-    if (( RUN_SETUP_KEYS )); then
-        print "    Running scripts/setup-keys.sh to create the notarytool profile..."
-        if "$SETUP_KEYS"; then
-            pass "notarytool profile created via scripts/setup-keys.sh"
-        else
-            fail "scripts/setup-keys.sh failed — see its output above"
-        fi
-    else
-        print "    Run this to create the notarytool profile (calls Apple; not run automatically):"
-        print "      scripts/setup-keys.sh"
-    fi
 }
 section_asc
 print ""

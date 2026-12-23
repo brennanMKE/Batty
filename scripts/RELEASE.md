@@ -24,10 +24,12 @@ refuses to start on a machine that fails it — see "Gate" in that doc.
   ID Application certificate this Mac signs with; `scripts/preflight.sh`
   checks that, the install state and the expiry. See `docs/code-signing.md`,
   "Provisioning profiles".
-- **Notary keychain profile.** Run `scripts/setup-keys.sh` and follow the
-  prompts. This stores the App Store Connect API key under the
-  `sstools-notary` profile that `notarytool` looks for (shared with
-  Switchyard; see "Notary profile name" in `RELEASE-CREDENTIALS.md`).
+- **Notary key file.** The App Store Connect API key at
+  `~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8`. `notarytool` reads it directly
+  (`scripts/notary-auth.sh`), so notarizing works while the Mac's screen is
+  locked. Never copy it into the repo or a build folder. A Keychain profile is
+  used only when `NOTARY_PROFILE` is set; see "Using a Keychain profile on
+  purpose" in `RELEASE-CREDENTIALS.md`.
 - **Sparkle EdDSA key**: `generate_keys` stores the private key in your
   keychain; the public key goes into `Info.plist` as `SUPublicEDKey`.
   See `scripts/SPARKLE.md`.
@@ -51,7 +53,7 @@ private key) in one pair of commands, non-destructively.
    ```
 
    Walks every release-readiness gate (build, tests, version drift,
-   Sparkle plist, signing cert, notarytool profile, website env vars,
+   Sparkle plist, signing cert, notary login, website env vars,
    fork pin, working tree). Fix every `[✗]` before continuing;
    warnings (`[!]`) are advisory but worth scanning. `--skip-build`
    for a faster ad-hoc check, `--strict` to promote warnings to
@@ -120,7 +122,9 @@ private key) in one pair of commands, non-destructively.
 
    This archives → exports → signs → notarizes → staples → DMG-packages →
    verifies. Output lands at `dist/Batty-<sha>.dmg`. Notarization round-trip
-   typically takes 2–10 minutes; the script blocks via `notarytool ... --wait`.
+   typically takes 2–10 minutes; the script waits for up to 30 minutes
+   (`notarytool submit --wait --timeout 30m`). If it stops there, don't run it
+   again: see "Notarization didn't finish" under Troubleshooting.
 
    `release.sh` deletes only its own `build/Batty.xcarchive`, `build/Export/`,
    `build/exportOptions.plist` and `build/app-entitlements.plist`. VM results in
@@ -284,8 +288,58 @@ private key) in one pair of commands, non-destructively.
 - **`spctl --assess` fails on the freshly-signed `.app` but the DMG is
   fine.** Stapling-before-DMG vs after issue. The script staples the DMG;
   re-test via `verify-dmg.sh` rather than the raw `.app`.
-- **Notarization rejected.** `xcrun notarytool log <submission-id>
-  --keychain-profile sstools-notary` prints the actual issues. Most common
+- **Notarization didn't finish.** `release.sh` or `./build.sh package --sign
+  --notarize` stopped with "notarization isn't confirmed". That is not
+  necessarily a rejection: the upload may still be processing. **Don't submit
+  again and don't run the script again**, because a new run replaces the DMG
+  that was uploaded. Ask Apple about the submission ID from the output (without
+  the ID, `xcrun notarytool history` with the same three options lists it):
+
+  ```bash
+  AUTH=(--key ~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8 --key-id DWLP54ACTJ \
+      --issuer 69a6de6e-9f19-47e3-e053-5b8c7c11a4d1)
+  xcrun notarytool info <submission-id> "${AUTH[@]}"
+  ```
+
+  Once it's finished, the reasons are in the log:
+
+  ```bash
+  xcrun notarytool log <submission-id> "${AUTH[@]}"
+  ```
+
+  - `In Progress`: wait and check again.
+  - `Invalid`: a rejection, see the next entry.
+  - Not in the history: the upload didn't arrive, so submitting again is right.
+  - `Accepted`: finish by hand with the same DMG, from the folder it was built
+    in. Run the commands one at a time and stop at the first that fails. `<sha>`
+    is the commit it was built from. For `release.sh`, it is also in the name
+    of `dist/Batty-<sha>-<build>-dSYM.zip`:
+
+    ```bash
+    xcrun stapler staple dist/Batty.dmg
+    xcrun stapler validate dist/Batty.dmg
+    spctl -a -t open --context context:primary-signature -vv dist/Batty.dmg
+    mv dist/Batty.dmg dist/Batty-<sha>.dmg
+    fileicon set dist/Batty-<sha>.dmg build/Export/Batty.app/Contents/Resources/AppIcon.icns
+    scripts/verify-dmg.sh dist/Batty-<sha>.dmg
+    scripts/appcast-item.sh dist/Batty-<sha>.dmg
+    rm -rf build/Batty.xcarchive build/Export build/exportOptions.plist build/app-entitlements.plist
+    ```
+
+    The last line is the script's own cleanup: a Release `Batty.app` left in
+    `build/` can be opened instead of the installed one (#0026).
+
+    For a Beta:
+
+    ```bash
+    xcrun stapler staple "dist/Batty Beta.dmg"
+    xcrun stapler validate "dist/Batty Beta.dmg"
+    scripts/verify-dmg.sh "dist/Batty Beta.dmg"
+    mv "dist/Batty Beta.dmg" dist/Batty-Beta-<sha>.dmg
+    rm -rf beta-build/notarize
+    ```
+- **Notarization rejected.** `xcrun notarytool log <submission-id>` with
+  `--key`, `--key-id` and `--issuer` (as above) prints the actual issues. Most common
   causes: hardened runtime missing on a binary, embedded `.dylib`s without
   a signature, or a mismatched bundle ID.
 - **DMG fails Gatekeeper on the test Mac.** Make sure the test Mac actually

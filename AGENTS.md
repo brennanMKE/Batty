@@ -246,7 +246,8 @@ Release scripts live in `scripts/`:
 
 - `scripts/release.sh` — full pipeline: archive → sign → notarize → DMG → staple → verify. Output: `dist/Batty-<sha>.dmg`.
 - `scripts/verify-dmg.sh <path/to/file.dmg>` — verifies signing, notarization, stapling, and Gatekeeper acceptance under quarantine.
-- `scripts/setup-keys.sh` — one-time setup of the `sstools-notary` keychain profile (shared with Switchyard; `BATTY_NOTARY_PROFILE` overrides).
+- `scripts/notary-auth.sh` — the notary login, sourced by the release scripts: the App Store Connect key file `~/.appstoreconnect/AuthKey_DWLP54ACTJ.p8`, which works without the Keychain. Never copy, print or commit it. `NOTARY_PROFILE=<name>` chooses a Keychain profile instead, which can't be read while the screen is locked.
+- `scripts/setup-keys.sh <name>` — optional; creates such a Keychain profile. Releases don't need it.
 
 **Do not run `scripts/release.sh` autonomously.** Notarization submits the binary to Apple, which counts as modifying a shared system. Get explicit go-ahead each time.
 

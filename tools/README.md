@@ -27,6 +27,8 @@ Ed25519 key in a file, never the Keychain; `selftest`),
 and `appcast-item-selftest.py` for `scripts/appcast-item.sh`'s test options.
 `release-cleanup-selftest.py` checks that `scripts/release.sh` removes only its own
 paths under `build/` (`scripts/release-cleanup.sh`, #0721).
+`notary-auth-selftest.py` checks the shared notary login (`scripts/notary-auth.sh`, #1078)
+with a fake `xcrun`, so it never contacts Apple.
 
 ## run-ui-tests-vm.sh
 
