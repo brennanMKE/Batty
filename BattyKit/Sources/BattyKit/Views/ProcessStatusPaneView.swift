@@ -193,8 +193,7 @@ struct ProcessStatusPaneView: View {
     }
 
     private func copyToPasteboard(_ string: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(string, forType: .string)
+        SystemClipboard.general.write(string)
     }
 
     @ViewBuilder

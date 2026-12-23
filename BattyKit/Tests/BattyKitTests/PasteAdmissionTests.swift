@@ -1,6 +1,5 @@
 // PasteAdmissionTests.swift
 
-import AppKit
 @testable import BattyKit
 import Foundation
 import Testing
@@ -39,26 +38,18 @@ struct PasteAdmissionTests {
         #expect(posted.map(\.message) == ["It is 961 KB. Batty can paste up to 960 KB at once. Nothing was pasted."])
     }
 
-    @Test func aRefusedPasteSendsNothing() throws {
+    @Test func aRefusedPasteSendsNothing() async throws {
         let testDefaults = TestDefaults()
         defer { testDefaults.tearDown() }
         let store = AppStateStore(preferences: testDefaults.defaults)
         let tab = try #require(store.focusedTerminalTab)
-        let pasteboard = NSPasteboard.withUniqueName()
-        defer { pasteboard.releaseGlobally() }
-        pasteboard.clearContents()
-        pasteboard.setString(tooLarge, forType: .string)
-        let savedPasteboard = PasteDispatcher.pasteboard
-        let savedSend = PasteDispatcher.sendText
-        defer {
-            PasteDispatcher.pasteboard = savedPasteboard
-            PasteDispatcher.sendText = savedSend
-        }
-        PasteDispatcher.pasteboard = pasteboard
+        store.pasteRequests = PasteRequests(clipboard: FakeClipboard(text: tooLarge), clock: TestClock())
         var sent = 0
-        PasteDispatcher.sendText = { _, _ in sent += 1 }
-        let posted = refusals(for: tab.id) { PasteDispatcher.handlePasteRequest(store: store) }
-        #expect(posted.count == 1)
+        store.pasteRequests.sendText = { _, _ in sent += 1 }
+        let recorder = RefusalRecorder(tabID: tab.id)
+        await awaitTaskBounded(PasteDispatcher.handlePasteRequest(store: store))
+        #expect(recorder.refusals.count == 1)
+        #expect(tab.clipboardNotice == nil, "the alert says it")
         #expect(sent == 0)
     }
 
@@ -70,8 +61,8 @@ struct PasteAdmissionTests {
         var sent: [String] = []
         PasteDispatcher.sendText = { _, text in sent.append(text) }
         let posted = refusals(for: tab.id) {
-            PasteDispatcher.confirm(PendingPaste(text: tooLarge), in: store.windows[0], store: store)
-            PasteDispatcher.confirm(PendingPaste(text: "a\nb"), in: store.windows[0], store: store)
+            PasteDispatcher.confirm(PendingPaste(text: tooLarge, tabID: tab.id), store: store)
+            PasteDispatcher.confirm(PendingPaste(text: "a\nb", tabID: tab.id), store: store)
         }
         #expect(posted.count == 1)
         #expect(sent == ["a\nb"])

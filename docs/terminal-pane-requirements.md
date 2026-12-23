@@ -31,6 +31,7 @@ the reason these requirements are non-trivial to satisfy simultaneously.
 |---|---|
 | **All keystrokes are forwarded to the focused terminal** | Ghostty handles every key event — including modifier-only keys, dead keys, IME composition, and control sequences — through `keyDown` on the NSView. Intercepting or swallowing key events breaks running programs. |
 | **Cmd-C / Cmd-V go through the Edit menu's `CopyDispatcher` / `PasteDispatcher`** | They act on the focused Pane's terminal (Copy through libghostty's `copy_to_clipboard` action), whatever the first responder is. Nothing may claim ⌘C/⌘V before the main menu: no libghostty keybind, keyDown monitor or SwiftUI gesture recognizer. |
+| **A paste never waits for the clipboard on the main thread, and keys keep their place behind it** | The clipboard can hold a promise that another app or Mac keeps late, or never. `SystemClipboard` is the only code that reads its text, on its own queue. Meanwhile `PasteRequests` holds the keys typed in that terminal and replays them after the text; ⌘ chords, the mouse and other Tabs aren't held. Escape cancels only once the "Waiting for the clipboard…" notice is up; before that it is held like any other key. If the paste fails, is cancelled or asks for confirmation, the held keys are thrown away and a Pane notice says so (#1096). |
 | **IME (CJK input methods) work correctly** | Ghostty implements `NSTextInputClient` on the terminal NSView. The view must remain the first responder for text input; SwiftUI focus must not redirect the first responder away during composition. |
 
 ---
@@ -58,7 +59,7 @@ Batty adds its own overlays on top of the terminal:
 | Focus border (accent stroke) | Must use `.allowsHitTesting(false)` — already correct. |
 | Bell flash border | Must use `.allowsHitTesting(false)` — already correct. |
 | File-drop highlight (`isDragHovering` stroke) | Must use `.allowsHitTesting(false)` — already correct. |
-| Pane notice (`PaneNoticeView`: a copied path, #1040; a program is asking, #1044) | Must use `.allowsHitTesting(false)`, a plain fill (no material), and never take focus or change layout — already correct. |
+| Pane notice (`PaneNoticeView`: a copied path, #1040; a program is asking, #1044; waiting for the clipboard, #1096) | Must use `.allowsHitTesting(false)`, a plain fill (no material), and never take focus or change layout — already correct. |
 | **Pane-swap drop target (#0127)** | Must not claim drags of types other than its own UUID string; must not absorb pointer events; see #0143 for the unsolved problem. |
 
 **Rule:** Every overlay added to the pane body must carry `.allowsHitTesting(false)` unless it has an explicit, tested reason to receive input. A view that receives input must be proven not to intercept any of the events in sections 1–3 above.

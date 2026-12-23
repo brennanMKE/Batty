@@ -102,7 +102,7 @@ public enum CopyDispatcher {
 
     /// Test seam: lets a test model a pasteboard write without touching the
     /// real pasteboard.
-    static var changeCount: () -> Int = { NSPasteboard.general.changeCount }
+    static var changeCount: () -> Int = { SystemClipboard.general.changeCount }
 
     /// Test seam: counts beeps.
     static var beep: () -> Void = { NSSound.beep() }

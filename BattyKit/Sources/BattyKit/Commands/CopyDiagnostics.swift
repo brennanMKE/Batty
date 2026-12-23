@@ -268,8 +268,8 @@ public enum CopyDiagnostics {
             keyWindowIsContent: AppStateStore.shared.keyWindowIsContentWindow(),
             firstResponderType: responder.map { String(describing: type(of: $0)) } ?? "nil",
             firstResponderIsTerminal: terminal != nil,
-            changeCountBefore: NSPasteboard.general.changeCount,
-            changeCountAfter: NSPasteboard.general.changeCount
+            changeCountBefore: CopyDispatcher.changeCount(),
+            changeCountAfter: CopyDispatcher.changeCount()
         )
         if let terminal {
             let tabID = TerminalHostStore.shared.tabID(for: terminal)
@@ -301,7 +301,7 @@ public enum CopyDiagnostics {
     private static func finalize() {
         guard var attempt = pending else { return }
         pending = nil
-        attempt.changeCountAfter = NSPasteboard.general.changeCount
+        attempt.changeCountAfter = CopyDispatcher.changeCount()
         let line = logLine(attempt, outcome: classify(attempt))
         logger.notice("\(line, privacy: .public)")
     }

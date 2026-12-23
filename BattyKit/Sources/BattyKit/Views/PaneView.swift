@@ -113,7 +113,7 @@ public struct PaneView: View {
                 .allowsHitTesting(false)
         }
         .overlay(alignment: .bottomTrailing) {
-            if let notice = pane.activeTab?.remote?.paneNotice {
+            if let notice = pane.activeTab?.clipboardNotice ?? pane.activeTab?.remote?.paneNotice {
                 PaneNoticeView(notice: notice, paneID: pane.id)
                     .padding(10)
                     .allowsHitTesting(false)

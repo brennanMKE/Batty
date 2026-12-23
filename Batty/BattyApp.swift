@@ -95,7 +95,8 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
             }
             RemoteInputCue.noteKeyDown(event)
             SessionWorkCue.noteKeyDown(event)
-            return PlainShellKeyRewrite.rewrite(event)
+            let key = PlainShellKeyRewrite.rewrite(event)
+            return PasteDispatcher.holdKey(key) ? nil : key
         }
         CloseAllAlternateGuard.install(store: AppStateStore.shared)
         TerminalClickFocusMonitor.start()

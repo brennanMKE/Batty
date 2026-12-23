@@ -118,7 +118,7 @@ A few combos aren't customizable because they're positional or follow system con
 
 - `Cmd-1` … `Cmd-9` — select session 1–9 in the sidebar by default; swap with `Cmd-Option-1` … `Cmd-Option-9` via **Settings → General → Keyboard → "Cmd-1…9 switches"**.
 - `Cmd-Option-1` … `Cmd-Option-9` — select tab 1–9 in the focused pane by default; swapped by the same preference.
-- `Cmd-C` / `Cmd-V` — copy and paste, same as everywhere else on macOS.
+- `Cmd-C` / `Cmd-V` — copy and paste, same as everywhere else on macOS. When the text was copied on another Mac, it can take a while to arrive: the pane then shows "Waiting for the clipboard…". Keys you type there follow the text, and everything else in Batty keeps working. While that shows, `Esc` cancels, and after 15 seconds Batty gives up. If the paste is cancelled or fails, those keys are ignored.
 
 ## Why shortcuts work everywhere
 

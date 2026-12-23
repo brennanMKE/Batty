@@ -32,6 +32,11 @@
             </ul>
             <h3>Fixes</h3>
             <ul>
+                <li><strong>Pasting no longer freezes Batty.</strong> If the text was copied on another Mac, for example
+                through Screen Sharing, and hadn't arrived yet, ⌘V froze every window until it did. Batty now keeps working
+                and shows "Waiting for the clipboard…" in the Pane. Keys you type there follow the text, Esc cancels, and
+                after 15 seconds Batty gives up and says so. A paste always goes to the Tab you started it in, also after
+                "Paste 2 lines?". (#1096)</li>
                 <li><strong>Large pastes arrive whole.</strong> With Keep terminals running on, a paste of more than about
                 1&nbsp;MB could lose its end when the program read slowly. The program then took every key as pasted text, so
                 Esc and <code>:wq</code> did nothing in <code>nvim</code>. A paste now arrives complete and in order, and a

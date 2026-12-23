@@ -347,8 +347,8 @@ in the sheet still pastes. Only the target Window is checked: a sheet on one
 Window does not block a menu action aimed at another key Window. Enablement
 is unchanged, for the same reason as above. The paste confirmation sheet and
 the Command Palette run while their own sheet is attached, so they name
-their Window explicitly (`PasteDispatcher.confirm(_:in:)`,
-`ExitDispatcher.sendExit(in:)`) and are unaffected.
+their target explicitly (the Tab in `PasteDispatcher.confirm(_:store:)`, the
+Window in `ExitDispatcher.sendExit(in:)`) and are unaffected.
 
 File > Open Project > a Project name has no chord, so it is not blocked: it
 brings the content window forward and opens there (#0485), including the
