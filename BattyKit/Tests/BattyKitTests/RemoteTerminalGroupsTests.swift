@@ -85,9 +85,12 @@ struct RemoteTerminalGroupsTests {
     }
 
     @Test func accentOnAttentionOrAgentNonZeroExit() {
-        #expect(!RemoteTerminalGroups.usesAccent(needsYou: 0, agentFailed: false))
-        #expect(RemoteTerminalGroups.usesAccent(needsYou: 1, agentFailed: false))
-        #expect(RemoteTerminalGroups.usesAccent(needsYou: 0, agentFailed: true))
+        #expect(RemoteTerminalGroups.tint(needsYou: 0, agentFailed: false, hasDropped: false) == .plain)
+        #expect(RemoteTerminalGroups.tint(needsYou: 0, agentFailed: false, hasDropped: true) == .warning)
+        for hasDropped in [false, true] {
+            #expect(RemoteTerminalGroups.tint(needsYou: 1, agentFailed: false, hasDropped: hasDropped) == .accent)
+            #expect(RemoteTerminalGroups.tint(needsYou: 0, agentFailed: true, hasDropped: hasDropped) == .accent)
+        }
     }
 }
 
@@ -165,7 +168,7 @@ struct RemoteTerminalDisconnectedGroupTests {
         let summary = registry.summary()
         #expect(summary.disconnected == 2)
         #expect(summary.active == 2)
-        #expect(!summary.usesAccent)
+        #expect(summary.tint == .plain, "one answer isn't enough for a color")
     }
 }
 
@@ -183,7 +186,7 @@ struct RemoteTerminalsToolbarItemVisibilityTests {
         -> RemoteTerminalRegistry.Summary? {
         RemoteTerminalsToolbarItem.visibleSummary(flags: flags, optIn: optIn, servers: servers, alwaysShow: alwaysShow, isShown: isShown) {
             reads.count += 1
-            return RemoteTerminalRegistry.Summary(active: active, needsYou: 0, usesAccent: false)
+            return RemoteTerminalRegistry.Summary(active: active, needsYou: 0, tint: .plain)
         }
     }
 

@@ -2,6 +2,19 @@
 
 import SwiftUI
 
+struct RemoteTerminalsToolbarLabel: View {
+    let tint: RemoteTerminalsTint
+
+    var body: some View {
+        let label = Label("Remote Terminals", systemImage: "network").symbolRenderingMode(.hierarchical)
+        switch tint {
+        case .plain: label
+        case .accent: label.foregroundStyle(Color.accentColor)
+        case .warning: label.foregroundStyle(Color.orange)
+        }
+    }
+}
+
 /// The only toolbar reader of the Remote Terminals registry, so a refresh
 /// re-renders this item rather than `SessionDetailView.body`. Reads the
 /// registry only with the remote gate open; renders nothing otherwise.
@@ -22,9 +35,7 @@ struct RemoteTerminalsToolbarItem: View {
             Button {
                 isShown.toggle()
             } label: {
-                Label("Remote Terminals", systemImage: "network")
-                    .symbolRenderingMode(.hierarchical)
-                    .modifier(AccentWhen(enabled: summary.usesAccent))
+                RemoteTerminalsToolbarLabel(tint: summary.tint)
             }
             .help(ToolbarHelpText.remoteTerminals(ShortcutsStore.shared))
             .accessibilityIdentifier("toolbar.remote-terminals")

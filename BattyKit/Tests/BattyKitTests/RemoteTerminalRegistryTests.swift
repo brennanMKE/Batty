@@ -19,6 +19,7 @@ final class RemoteRegistryFixture {
     let clock = TestClock()
     let wake = NotificationCenter()
     var gate = true
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
     var servers: [RemoteServerRef]
     var openTabs: [OpenRemoteTab] = []
     var access: [String] = []
@@ -41,7 +42,8 @@ final class RemoteRegistryFixture {
             openTabs: { [unowned self] in openTabs },
             noteAccess: { [unowned self] pin, _ in access.append(pin) },
             capabilities: { [unowned self] pin in capabilities[pin] },
-            now: { Date(timeIntervalSince1970: 1_800_000_000) },
+            now: { [unowned self] in now },
+            uptime: { [clock] in clock.now.timeIntervalSince1970 },
             wakeCenter: wake,
             clientName: "batty"
         )
@@ -59,8 +61,9 @@ final class RemoteRegistryFixture {
         calls.calls.filter { $0.kind == "terminals" && (pin == nil || $0.target?.pin == pin) }.count
     }
 
-    static func terminal(_ id: String, mine: Bool = true, client: String? = "batty", state: TerminalState = .running, labels: [String: String] = [:]) -> TerminalInfo {
-        TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, state: state,
+    static func terminal(_ id: String, mine: Bool = true, client: String? = "batty", state: TerminalState = .running, labels: [String: String] = [:],
+                         controller: String? = nil) -> TerminalInfo {
+        TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, state: state,
                      creator: mine ? .device(name: "Batty", keyHash: me) : .device(name: "Joe", keyHash: "dd44"), client: client, labels: labels)
     }
 
@@ -399,7 +402,7 @@ struct RemoteTerminalRegistryTests {
         let f = F(servers: [F.gordon, F.joe])
         defer { f.tearDown() }
         f.device()
-        f.terminals([F.terminal("t1")])
+        f.terminals([F.terminal("t1", controller: "Joe's Mac")])
         let registry = f.registry()
         registry.start()
         await awaitTaskBounded(registry.launchTask)
@@ -435,7 +438,7 @@ struct RemoteTerminalRegistryTests {
         registry.start()
         await awaitTaskBounded(registry.launchTask)
         #expect(f.clock.pendingCount == 0)
-        f.terminals([F.terminal("o", mine: false), F.terminal("new")])
+        f.terminals([F.terminal("o", mine: false), F.terminal("new", controller: "Joe's Mac")])
         registry.noteCreated(pin: "aa11", terminalID: "new")
         await awaitTaskBounded(registry.eventTask)
         await f.clock.waitForSleepers(1)
@@ -485,7 +488,7 @@ struct RemoteTerminalRegistryTests {
         let f = F()
         defer { f.tearDown() }
         f.device()
-        f.terminals([F.terminal("t1")])
+        f.terminals([F.terminal("t1", controller: "Joe's Mac")])
         let registry = f.registry()
         registry.start()
         await awaitTaskBounded(registry.launchTask)
@@ -783,5 +786,278 @@ struct RemoteTerminalRegistryTests {
         #expect(picked.map(\.terminal.id) == ["j1", "t2"])
         #expect(picked.map(\.server.pin) == ["bb22", "aa11"])
         #expect(registry.listed().contains { $0.terminal.id == "t1" && $0.lostAt != nil }, "the lost record is listed, just not disconnected")
+    }
+}
+
+/// The toolbar icon's color for terminals that run without a Tab here.
+@MainActor
+struct RemoteTerminalDropWarningTests {
+    private typealias F = RemoteRegistryFixture
+
+    private static func tab(_ id: String, isController: Bool = true) -> OpenRemoteTab {
+        OpenRemoteTab(pin: "aa11", terminalID: id, tabID: UUID(), isController: isController)
+    }
+
+    private func refreshed(_ f: F, _ list: [TerminalInfo]) async -> RemoteTerminalRegistry {
+        f.device()
+        f.terminals(list)
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        return registry
+    }
+
+    /// Lets the 30-second wait end and its answer land. The 60-second poll
+    /// is the other sleeper.
+    private func passThirtySeconds(_ f: F, _ registry: RemoteTerminalRegistry) async throws {
+        let wait = try #require(registry.dropTasks["aa11"])
+        #expect(await f.clock.waitForSleepers(2))
+        await f.clock.advance(by: .seconds(30))
+        #expect(await awaitTaskBounded(wait))
+    }
+
+    private func dropped(_ f: F, _ terminal: TerminalInfo = F.terminal("t1")) async throws -> RemoteTerminalRegistry {
+        let registry = await refreshed(f, [terminal])
+        try await passThirtySeconds(f, registry)
+        return registry
+    }
+
+    @Test func aDroppedTerminalTurnsTheIconOrange() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [F.terminal("t1")])
+        #expect(registry.summary().tint == .plain)
+        #expect(registry.summary().disconnected == 1)
+        let before = f.terminalCalls()
+        try await passThirtySeconds(f, registry)
+        #expect(f.terminalCalls() == before + 1, "asked again without waiting for the poll")
+        #expect(registry.summary().tint == .warning)
+        #expect(registry.dropTasks.isEmpty)
+        registry.stop()
+    }
+
+    @Test func launchShowsNoWarningBeforeTheServerAnswers() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let first = try await dropped(f)
+        #expect(first.summary().tint == .warning)
+        first.stop()
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        let next = f.registry()
+        next.start()
+        #expect(next.summary().active == 1)
+        #expect(next.summary().tint == .plain)
+        await awaitTaskBounded(next.launchTask)
+        #expect(next.summary().tint == .plain)
+        #expect(next.dropTasks.isEmpty)
+        next.stop()
+    }
+
+    @Test func aTabRestoredWithinThirtySecondsShowsNoWarning() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [F.terminal("t1")])
+        f.openTabs = [Self.tab("t1")]
+        try await passThirtySeconds(f, registry)
+        #expect(registry.summary().tint == .plain)
+        #expect(registry.dropped.isEmpty)
+        registry.stop()
+    }
+
+    @Test func aReconnectingTabShowsNoWarning() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.openTabs = [Self.tab("t1", isController: false)]
+        let registry = await refreshed(f, [F.terminal("t1")])
+        #expect(registry.dropTasks.isEmpty)
+        await f.clock.advance(by: .seconds(30))
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary().tint == .plain)
+        registry.stop()
+    }
+
+    @Test func anUnreachableServerShowsNoWarning() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = try await dropped(f)
+        #expect(registry.summary().tint == .warning)
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary().tint == .plain)
+        #expect(registry.summary().disconnected == 1, "still spoken")
+        f.terminals([F.terminal("t1")])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary().tint == .plain, "the 30 seconds start over")
+        try await passThirtySeconds(f, registry)
+        #expect(registry.summary().tint == .warning)
+        registry.stop()
+    }
+
+    @Test func wakingStartsTheTimeOver() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [F.terminal("t1")])
+        #expect(await f.clock.waitForSleepers(2))
+        await f.clock.advance(by: .seconds(29))
+        registry.noteWake()
+        await awaitTaskBounded(registry.eventTask)
+        await f.clock.advance(by: .seconds(1))
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary().tint == .plain)
+        #expect(registry.dropTasks["aa11"] != nil)
+        registry.stop()
+    }
+
+    @Test func aTabClosedByTheUserCounts() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        f.openTabs = [Self.tab("t1")]
+        let registry = await refreshed(f, [F.terminal("t1")])
+        f.openTabs = []
+        registry.noteChanged(pin: "aa11")
+        await awaitTaskBounded(registry.eventTask)
+        #expect(registry.summary().tint == .plain)
+        try await passThirtySeconds(f, registry)
+        #expect(registry.summary().tint == .warning)
+        registry.stop()
+    }
+
+    @Test func reconnectingClearsTheWarningAtOnce() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = try await dropped(f)
+        #expect(registry.summary().tint == .warning)
+        let before = f.terminalCalls()
+        f.openTabs = [Self.tab("t1")]
+        #expect(registry.summary().tint == .plain)
+        #expect(f.terminalCalls() == before)
+        registry.noteShown(pin: "aa11", terminalID: "t1")
+        f.openTabs = []
+        registry.noteChanged(pin: "aa11")
+        await awaitTaskBounded(registry.eventTask)
+        #expect(registry.summary().tint == .plain, "closing it again starts a new 30 seconds")
+        registry.stop()
+    }
+
+    @Test func endingItClearsTheWarning() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = try await dropped(f)
+        #expect(registry.summary().tint == .warning)
+        f.terminals([])
+        registry.noteChanged(pin: "aa11")
+        await awaitTaskBounded(registry.eventTask)
+        #expect(registry.summary().tint == .plain)
+        #expect(registry.dropped.isEmpty)
+        registry.stop()
+    }
+
+    private func neverCounts(_ terminal: TerminalInfo) async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [terminal])
+        #expect(registry.dropTasks.isEmpty)
+        await f.clock.advance(by: .seconds(30))
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.listed().count == 1)
+        #expect(registry.summary().tint == .plain)
+        #expect(registry.dropped.isEmpty)
+        registry.stop()
+    }
+
+    @Test func anAgentsTerminalDoesNotCount() async {
+        var agent = F.terminal("t1")
+        agent.purpose = .agent
+        await neverCounts(agent)
+    }
+
+    @Test func anotherDevicesTerminalDoesNotCount() async {
+        await neverCounts(F.terminal("t1", mine: false))
+    }
+
+    @Test func aTerminalAnotherMacControlsDoesNotCount() async {
+        await neverCounts(F.terminal("t1", controller: "Joe's Mac"))
+    }
+
+    @Test func needsYouKeepsTheAccent() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        var asking = F.terminal("t1")
+        asking.attention = TerminalAttention(level: .question)
+        let registry = try await dropped(f, asking)
+        #expect(registry.dropped == ["aa11": ["t1"]])
+        #expect(registry.summary().tint == .accent)
+        registry.stop()
+    }
+
+    @Test func theWarningComesBackAfterNeedsYou() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        var asking = F.terminal("t1")
+        asking.attention = TerminalAttention(level: .question)
+        let registry = try await dropped(f, asking)
+        #expect(registry.summary().tint == .accent)
+        f.terminals([F.terminal("t1")])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary().tint == .warning)
+        registry.stop()
+    }
+
+    @Test func aDroppedTerminalKeepsTheIconVisible() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = try await dropped(f)
+        let summary = registry.summary()
+        #expect(summary.tint == .warning)
+        #expect(RemoteTerminalsToolbarVisibility.isVisible(gateOpen: true, activeCount: summary.active, alwaysShow: false, forcedOpen: false))
+        registry.stop()
+    }
+
+    @Test func aCreateThatFailedRefreshesItsServer() async throws {
+        let (f, calls) = await RemoteRelaunch.fixture(listing: [])
+        defer { f.tearDown() }
+        let registry = f.store.remoteTerminalRegistry
+        #expect(registry.pollablePins().isEmpty)
+        let tab = try #require(f.tab(f.store.createRemoteTerminal(in: f.window)))
+        calls.answer("terminals", pin: "aa11", with: .success(.terminals([RemoteRelaunch.own("t1")])))
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: nil, connection: .stopped(.createFailed(.noAddress(pin: "aa11")))))
+        await awaitTaskBounded(registry.eventTask)
+        #expect(registry.own["aa11"]?.map(\.id) == ["t1"])
+        f.store.closeTab(id: tab.id)
+        #expect(registry.pollablePins() == ["aa11"], "remembered, so it is polled")
+        #expect(registry.dropTasks["aa11"] != nil)
+        registry.stop()
+    }
+
+    @Test func anUnpairedServerIsNotAskedAgain() async throws {
+        let f = F(servers: [F.gordon, F.joe])
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [F.terminal("t1")])
+        let before = f.terminalCalls()
+        f.servers = [F.joe]
+        try await passThirtySeconds(f, registry)
+        #expect(f.terminalCalls() == before)
+        #expect(registry.dropTasks.isEmpty)
+        f.servers = [F.gordon, F.joe]
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary().tint == .plain, "paired again, the 30 seconds start over")
+        registry.stop()
+    }
+
+    @Test func closingTheGateStopsTheWait() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = try await dropped(f, F.terminal("t1"))
+        #expect(registry.dropped == ["aa11": ["t1"]])
+        f.terminals([F.terminal("t1"), F.terminal("t2")])
+        await registry.refresh(pins: ["aa11"])
+        let wait = try #require(registry.dropTasks["aa11"])
+        #expect(await f.clock.waitForSleepers(2))
+        f.gate = false
+        registry.stop()
+        #expect(await awaitTaskBounded(wait))
+        #expect(registry.dropTasks.isEmpty)
+        #expect(registry.dropped.isEmpty)
+        #expect(f.clock.pendingCount == 0)
+        #expect(registry.summary().tint == .plain)
     }
 }

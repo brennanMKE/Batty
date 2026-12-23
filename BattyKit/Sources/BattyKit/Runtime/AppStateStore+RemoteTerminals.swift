@@ -266,8 +266,14 @@ extension AppStateStore {
         guard let remote = tab.remote else { return }
         let pin = spec.server.pin
         let isCreate = if case .create = spec.request { true } else { false }
-        _ = remote.whenTerminalIDKnown { [weak self] terminalID in
-            guard let self, let terminalID else { return }
+        _ = remote.whenTerminalIDKnown { [weak self, weak remote] terminalID in
+            guard let self else { return }
+            guard let terminalID else {
+                // The server may have started it all the same, and nothing
+                // else would ask a server with no Tab or terminal of ours.
+                if case .stopped(.createFailed) = remote?.connection { self.remoteTerminalRegistry.noteChanged(pin: pin) }
+                return
+            }
             if isCreate {
                 self.remoteTerminalRegistry.noteCreated(pin: pin, terminalID: terminalID)
             } else {

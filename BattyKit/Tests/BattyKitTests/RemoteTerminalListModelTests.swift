@@ -4,6 +4,7 @@
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
+import Observation
 import Testing
 
 /// Answers by call kind and server pin.
@@ -53,7 +54,7 @@ struct RemoteTerminalListModelTests {
         var projects: [UUID: String] = [:]
     }
 
-    private func model(_ f: RemoteRegistryFixture, recorder: Recorder = Recorder()) -> RemoteTerminalListModel {
+    private func model(_ f: RemoteRegistryFixture, recorder: Recorder = Recorder(), now: @escaping () -> Date = { Self.now }) -> RemoteTerminalListModel {
         RemoteTerminalListModel(registry: f.registry(), hooks: .init(
             open: { server, terminal, role in recorder.opened.append((server, .attach(terminalID: terminal.id, role: role))); return true },
             openInSplit: { server, request in recorder.split.append((server, request)); return true },
@@ -70,7 +71,7 @@ struct RemoteTerminalListModelTests {
             forgetTab: { _ in .success(()) },
             forgetListed: { _, id in recorder.forgotListed.append(id); return .success(()) },
             projectName: { recorder.projects[$0] }
-        ), now: { Self.now })
+        ), now: now)
     }
 
     static func terminal(_ id: String, creator: TerminalCreator? = .device(name: "Batty", keyHash: me), client: String? = "batty", state: TerminalState = .running,
@@ -360,8 +361,8 @@ struct RemoteTerminalListModelTests {
             Self.terminal("quiet"),
         ])
         let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.terminalID, $0) })
-        #expect(byID["labelled"]?.status == "Disconnected · last output \(five) · started \(ten) · Website")
-        #expect(byID["tagged"]?.status == "Disconnected · last output \(five) · started \(ten) · website")
+        #expect(byID["labelled"]?.status == "Disconnected · started \(ten) · last output \(five) · Website")
+        #expect(byID["tagged"]?.status == "Disconnected · started \(ten) · last output \(five) · website")
         #expect(byID["quiet"]?.status == "Disconnected · started \(ten)")
         #expect(five.contains("5"), "full units, e.g. '5 minutes ago'")
     }
@@ -396,6 +397,72 @@ struct RemoteTerminalListModelTests {
         let two = RemoteTerminalListStrings.relative(Self.now.addingTimeInterval(-7200), to: Self.now)
         let ten = RemoteTerminalListStrings.relative(Self.now.addingTimeInterval(-600), to: Self.now)
         #expect(RemoteTerminalListModel.disconnectedStatus(terminal, projectName: nil, now: Self.now) == "Disconnected \(two) · started \(ten)")
+    }
+
+    private static func disconnectedStatus(_ controlled: TimeInterval?, created: TimeInterval = -600, lastOutput: TimeInterval? = nil) -> String {
+        var terminal = terminal("t", created: created, lastOutput: lastOutput)
+        terminal.lastControlledAt = controlled.map { now.addingTimeInterval($0) }
+        return RemoteTerminalListModel.disconnectedStatus(terminal, projectName: nil, now: now)
+    }
+
+    @Test func disconnectedUnderAMinuteReadsJustNow() {
+        #expect(Self.disconnectedStatus(0).hasPrefix("Disconnected just now · "))
+        #expect(Self.disconnectedStatus(-59).hasPrefix("Disconnected just now · "))
+        #expect(Self.disconnectedStatus(-60).hasPrefix("Disconnected 1 minute ago · "))
+    }
+
+    @Test func aServerClockAheadNeverReadsInTheFuture() {
+        #expect(Self.disconnectedStatus(10, created: 5, lastOutput: 10) == "Disconnected just now · last output just now · started just now")
+        #expect(Self.disconnectedStatus(7200).hasPrefix("Disconnected just now · "))
+    }
+
+    @Test func aTerminalNobodyControlledShowsWhenItStarted() {
+        #expect(Self.disconnectedStatus(nil, created: -180) == "Disconnected · started 3 minutes ago")
+        #expect(Self.disconnectedStatus(nil, created: -7200, lastOutput: -300) == "Disconnected · started 2 hours ago · last output 5 minutes ago")
+    }
+
+    @Test func aDisconnectedTerminalThatNeedsYouShowsItsTime() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        var asking = Self.terminal("t1")
+        asking.attention = TerminalAttention(level: .question)
+        asking.lastControlledAt = Self.now.addingTimeInterval(-7200)
+        let row = try #require(await loaded(f, model(f), [asking]).first)
+        #expect(row.group == .needsYou)
+        #expect(row.status.hasPrefix("Disconnected 2 hours ago · "))
+    }
+
+    @Test func theDisconnectedTimeMovesWithEachRefresh() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let model = model(f, now: { f.now })
+        var terminal = Self.terminal("t1")
+        terminal.lastControlledAt = Self.now.addingTimeInterval(-60)
+        let row = try #require(await loaded(f, model, [terminal]).first)
+        #expect(row.status.hasPrefix("Disconnected 1 minute ago · "))
+
+        nonisolated final class Flag: @unchecked Sendable { var fired = false }
+        let flag = Flag()
+        withObservationTracking { _ = model.sections(showAll: false) } onChange: { flag.fired = true }
+        f.now = Self.now.addingTimeInterval(60)
+        await model.registry.refresh(pins: ["aa11"])
+        #expect(flag.fired, "the same terminals, answered later, still redraw the open list")
+        let later = model.sections(showAll: false).first?.groups.first?.rows.first
+        #expect(later?.status.hasPrefix("Disconnected 2 minutes ago · ") == true)
+        model.registry.stop()
+    }
+
+    @Test func theTooltipHoldsTheWholeStatusLine() {
+        var terminal = Self.terminal("t1", creator: .local(client: "batty"), lastOutput: -300)
+        terminal.lastControlledAt = Self.now.addingTimeInterval(-7200)
+        func lines(isStale: Bool) -> [String] {
+            RemoteTerminalListModel.row(terminal, server: Self.gordon, access: access(["controlOwn"]), open: [], group: .disconnected,
+                                        isStale: isStale, disconnected: true, projectName: "Website", now: Self.now)
+                .tooltip.components(separatedBy: "\n")
+        }
+        #expect(lines(isStale: false).first
+            == "Disconnected 2 hours ago · last output 5 minutes ago · started 10 minutes ago · Website · Started on gordon (batty)")
+        #expect(lines(isStale: true).first == "ID: t1")
     }
 
     @Test func disconnectedTooltipCarriesIDTagsClientSize() {

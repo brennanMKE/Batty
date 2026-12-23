@@ -53,6 +53,7 @@ final class RemoteTerminalListModel {
         var accessibilityLabel = ""
         var accessibilityValue = ""
         var id: String { terminalID }
+        var statusLine: String { RemoteTerminalListModel.statusLine(status, creator) }
 
         var primaryAccessibilityLabel: String? {
             guard let primary = actions.first else { return nil }
@@ -225,23 +226,34 @@ final class RemoteTerminalListModel {
             isLost: isLost,
             isDisconnected: disconnected,
             serverName: server.name,
-            tooltip: tooltipLines(terminal, name: name, now: now).joined(separator: "\n"),
+            tooltip: tooltipLines(terminal, name: name, statusLine: disconnected && !isStale ? statusLine(status, creator) : nil, now: now).joined(separator: "\n"),
             accessibilityLabel: spoken.joined(separator: ", "),
             accessibilityValue: identityLines(terminal).joined(separator: ", ")
         )
     }
 
-    /// Lead with Disconnected (and since when its last controller left,
-    /// when the server says), then last output (when known), start, and
-    /// the Project it belongs to.
+    /// The row's last line.
+    nonisolated static func statusLine(_ status: String, _ creator: String?) -> String {
+        [status, creator].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Lead with Disconnected and since when: the time its last controller
+    /// left, when the server says, else when it started. The row cuts the
+    /// line at its end, so what follows (the last output, when known, the
+    /// start and the Project it belongs to) may be visible only in the tooltip.
     static func disconnectedStatus(_ terminal: TerminalInfo, projectName: String?, now: Date) -> String {
-        [
-            terminal.lastControlledAt.map { RemoteTerminalListStrings.disconnectedSince(RemoteTerminalListStrings.relative($0, to: now)) }
-                ?? RemoteTerminalListStrings.disconnected,
-            terminal.lastOutputAt.map { RemoteTerminalListStrings.lastOutput(RemoteTerminalListStrings.relative($0, to: now)) },
-            RemoteTerminalListStrings.started(RemoteTerminalListStrings.relative(terminal.createdAt, to: now)),
-            projectName,
-        ].compactMap { $0 }.joined(separator: " · ")
+        let started = RemoteTerminalListStrings.started(RemoteTerminalListStrings.relative(terminal.createdAt, to: now))
+        let lastOutput = terminal.lastOutputAt.map { RemoteTerminalListStrings.lastOutput(RemoteTerminalListStrings.relative($0, to: now)) }
+        let parts: [String?]
+        if let left = terminal.lastControlledAt {
+            let lead = now.timeIntervalSince(left) < 60
+                ? RemoteTerminalListStrings.disconnectedJustNow
+                : RemoteTerminalListStrings.disconnectedSince(RemoteTerminalListStrings.relative(left, to: now))
+            parts = [lead, lastOutput, started, projectName]
+        } else {
+            parts = [RemoteTerminalListStrings.disconnected, started, lastOutput, projectName]
+        }
+        return parts.compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Id, tags and client: what tells two terminals apart beyond the name.
@@ -252,8 +264,10 @@ final class RemoteTerminalListModel {
         return lines
     }
 
-    static func tooltipLines(_ terminal: TerminalInfo, name: String, now: Date) -> [String] {
-        var lines: [String] = []
+    /// `statusLine`: a disconnected row's line in full, which the row cuts at
+    /// its end.
+    static func tooltipLines(_ terminal: TerminalInfo, name: String, statusLine: String? = nil, now: Date) -> [String] {
+        var lines = statusLine.map { [$0] } ?? []
         if name != terminal.title, !terminal.title.isEmpty { lines.append(RemoteTerminalListStrings.tooltipTitle(terminal.title)) }
         lines += identityLines(terminal)
         if terminal.columns > 0, terminal.rows > 0 {

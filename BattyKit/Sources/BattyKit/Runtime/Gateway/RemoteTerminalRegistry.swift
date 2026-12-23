@@ -71,6 +71,13 @@ final class RemoteTerminalRegistry {
     /// next End that succeeds there, the popover's next action, or a
     /// refresh of that server begun after the failure clears it.
     private(set) var endErrors: [String: String] = [:]
+    /// Pin → the terminals sure to run there without a Tab here, for the
+    /// toolbar item's color (`RemoteTerminalDrops`).
+    private(set) var dropped: [String: Set<String>] = [:]
+    @ObservationIgnored private var drops = RemoteTerminalDrops()
+    /// Pin → the wait before asking that server again whether its terminals
+    /// are still without a Tab, for tests to await.
+    @ObservationIgnored private(set) var dropTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var endErrorSequence = 0
     @ObservationIgnored private var endErrorSetAt: [String: Int] = [:]
 
@@ -84,6 +91,8 @@ final class RemoteTerminalRegistry {
     /// Pin → the server's capabilities, as last learned.
     @ObservationIgnored private let capabilities: @MainActor (String) -> [String]?
     @ObservationIgnored private let now: () -> Date
+    /// Seconds that don't pass while the Mac sleeps or when its date changes.
+    @ObservationIgnored private let uptime: () -> TimeInterval
     @ObservationIgnored private let wakeCenter: NotificationCenter?
 
     /// The 60-second poll; tests await its ticks through the clock.
@@ -113,6 +122,7 @@ final class RemoteTerminalRegistry {
         noteAccess: @escaping @MainActor (String, RemoteServerAccess) -> Void = { _, _ in },
         capabilities: @escaping @MainActor (String) -> [String]? = { _ in nil },
         now: @escaping () -> Date = Date.init,
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         wakeCenter: NotificationCenter? = NSWorkspace.shared.notificationCenter,
         clientName: String = BelfryTerminalTags.currentClientName
     ) {
@@ -126,6 +136,7 @@ final class RemoteTerminalRegistry {
         self.noteAccess = noteAccess
         self.capabilities = capabilities
         self.now = now
+        self.uptime = uptime
         self.wakeCenter = wakeCenter
     }
 
@@ -181,6 +192,7 @@ final class RemoteTerminalRegistry {
         eventTask = nil
         if let wakeToken { wakeCenter?.removeObserver(wakeToken) }
         wakeToken = nil
+        clearDrops()
         if !snapshots.isEmpty { snapshots = [:] }
         endErrorSetAt = [:]
         if !endErrors.isEmpty { endErrors = [:] }
@@ -188,6 +200,7 @@ final class RemoteTerminalRegistry {
 
     func noteWake() {
         guard gateOpen() else { return }
+        clearDrops()
         let pins = servers().map(\.pin)
         eventTask = Task { [weak self] in await self?.refresh(pins: pins) }
     }
@@ -270,6 +283,8 @@ final class RemoteTerminalRegistry {
 
     /// Show Output, or a Tab opened on the terminal.
     func noteShown(pin: String, terminalID: String) {
+        drops.remove(pin: pin, terminalID: terminalID)
+        publishDrops()
         guard var list = own[pin], let index = list.firstIndex(where: { $0.id == terminalID }), list[index].endedUnseen else { return }
         list[index].endedUnseen = false
         setOwn(pin, list)
@@ -382,8 +397,57 @@ final class RemoteTerminalRegistry {
             apply(result, serverName: names[result.pin] ?? "", open: open)
             if let setAt = endErrorSetAt[result.pin], setAt <= startedAt { clearEndError(pin: result.pin) }
         }
+        noteDrops(answered: results.map(\.pin))
         startPollIfNeeded()
         onRefreshed?(pins)
+    }
+
+    // MARK: - Dropped terminals
+
+    private func noteDrops(answered pins: [String]) {
+        let time = uptime()
+        let listed = listed()
+        drops.keepOnly(pins: Set(servers().map(\.pin)))
+        for pin in pins {
+            let isConnected = snapshots[pin]?.status == .connected
+            let ids = listed.filter { $0.server.pin == pin && $0.isDisconnected }.map(\.terminal.id)
+            drops.note(pin: pin, disconnected: isConnected ? Set(ids) : nil, at: time)
+            askAgainAboutDrops(pin: pin, at: time)
+        }
+        publishDrops()
+    }
+
+    /// Asks `pin` again once its waiting terminals can count, rather than at
+    /// the next poll. A wait that turns out too early starts another.
+    private func askAgainAboutDrops(pin: String, at time: TimeInterval) {
+        guard let delay = drops.askAgain(pin: pin, at: time) else {
+            dropTasks.removeValue(forKey: pin)?.cancel()
+            return
+        }
+        guard dropTasks[pin] == nil else { return }
+        dropTasks[pin] = Task { [weak self, clock] in
+            await clock.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.dropTasks[pin] = nil
+            guard self.serverRef(pin: pin) != nil else {
+                self.drops.keepOnly(pins: Set(self.servers().map(\.pin)))
+                self.publishDrops()
+                return
+            }
+            await self.refresh(pins: [pin])
+        }
+    }
+
+    private func clearDrops() {
+        for task in dropTasks.values { task.cancel() }
+        dropTasks = [:]
+        drops = RemoteTerminalDrops()
+        publishDrops()
+    }
+
+    private func publishDrops() {
+        let sure = drops.sure
+        if dropped != sure { dropped = sure }
     }
 
     private func apply(_ result: Loaded, serverName: String, open: [OpenRemoteTab]) {
@@ -590,15 +654,16 @@ final class RemoteTerminalRegistry {
     struct Summary: Equatable {
         var active: Int
         var needsYou: Int
-        var usesAccent: Bool
-        /// Own terminals waiting to be reconnected; spoken only, never an accent.
+        var tint: RemoteTerminalsTint
+        /// Own terminals waiting to be reconnected, spoken. `tint` counts only
+        /// the ones in `dropped`.
         var disconnected = 0
     }
 
     /// What the toolbar item shows. An open remote Tab counts even before
     /// its server answers.
     func summary() -> Summary {
-        guard gateOpen() else { return Summary(active: 0, needsYou: 0, usesAccent: false) }
+        guard gateOpen() else { return Summary(active: 0, needsYou: 0, tint: .plain) }
         let listed = listed().filter { $0.group.isActive }
         var keys = Set(listed.map { "\($0.server.pin)/\($0.terminal.id)" })
         let paired = Set(servers().map(\.pin))
@@ -608,8 +673,9 @@ final class RemoteTerminalRegistry {
             if case .exited(let code) = entry.terminal.state, code != 0, RemoteTerminalGroups.isAgent(entry.terminal) { return true }
             return false
         }
+        let hasDropped = listed.contains { $0.isDisconnected && !$0.isStale && dropped[$0.server.pin]?.contains($0.terminal.id) == true }
         return Summary(active: keys.count, needsYou: needsYou,
-                       usesAccent: RemoteTerminalGroups.usesAccent(needsYou: needsYou, agentFailed: agentFailed),
+                       tint: RemoteTerminalGroups.tint(needsYou: needsYou, agentFailed: agentFailed, hasDropped: hasDropped),
                        disconnected: listed.filter(\.isDisconnected).count)
     }
 }

@@ -16,7 +16,7 @@ struct RemoteTerminalRow: View {
                 if let detail = row.detail {
                     Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
-                Text([row.status, row.creator].compactMap { $0 }.joined(separator: " · "))
+                Text(row.statusLine)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
@@ -24,6 +24,7 @@ struct RemoteTerminalRow: View {
                 Button(row.title(for: primary)) { run(primary) }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .fixedSize()
                     .accessibilityLabel(row.primaryAccessibilityLabel ?? row.title(for: primary))
                     .accessibilityIdentifier("remote-terminals.row.primary")
             }

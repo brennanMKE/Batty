@@ -56,6 +56,15 @@ nonisolated enum RemoteTerminalPopoverGroup: Int, Sendable, Equatable, Comparabl
     }
 }
 
+/// The Remote Terminals toolbar icon's color.
+nonisolated enum RemoteTerminalsTint: Sendable, Equatable {
+    case plain
+    /// A terminal needs the user, or an agent's terminal failed.
+    case accent
+    /// A terminal of this Mac runs on a server without a Tab.
+    case warning
+}
+
 nonisolated enum RemoteTerminalGroups {
     /// `promotesAttention` lets a group-4 terminal that needs a person count
     /// as started here; no setting turns it on yet.
@@ -92,8 +101,11 @@ nonisolated enum RemoteTerminalGroups {
         RemoteTerminalListStrings.toolbarAccessibilityValue(active: active, needsYou: needsYou, disconnected: disconnected)
     }
 
-    static func usesAccent(needsYou: Int, agentFailed: Bool) -> Bool {
-        needsYou > 0 || agentFailed
+    /// The accent wins: a program waits for the user now, while a dropped
+    /// terminal goes on working.
+    static func tint(needsYou: Int, agentFailed: Bool, hasDropped: Bool) -> RemoteTerminalsTint {
+        if needsYou > 0 || agentFailed { return .accent }
+        return hasDropped ? .warning : .plain
     }
 }
 

@@ -34,7 +34,7 @@ struct RemoteTerminalsProdGateTests {
             flags: state.flags, optIn: state.optIn, servers: state.servers, alwaysShow: true, isShown: true
         ) {
             summaryCalls += 1
-            return RemoteTerminalRegistry.Summary(active: 0, needsYou: 0, usesAccent: false)
+            return RemoteTerminalRegistry.Summary(active: 0, needsYou: 0, tint: .plain)
         }
         return Surfaces(
             menuVisible: RemoteTerminalsMenu.isVisible(flags: state.flags, optIn: state.optIn, servers: state.servers),

@@ -53,6 +53,10 @@ nonisolated enum RemoteTerminalListStrings {
         String(localized: "Disconnected \(relative)", comment: "Remote Terminals list: status lead of a disconnected terminal, with when its last controller left, e.g. 'Disconnected 2 hours ago'")
     }
 
+    static var disconnectedJustNow: String {
+        String(localized: "Disconnected just now", comment: "Remote Terminals list: status lead of a terminal disconnected less than a minute ago")
+    }
+
     static func lastOutput(_ relative: String) -> String {
         String(localized: "last output \(relative)", comment: "Remote Terminals list: when the terminal last printed, e.g. 'last output 5 minutes ago'")
     }
@@ -101,8 +105,12 @@ nonisolated enum RemoteTerminalListStrings {
         return parts.joined(separator: ", ")
     }
 
-    /// Full units ("5 minutes ago"), for both visible and spoken text.
+    /// Full units ("5 minutes ago"), for both visible and spoken text. Never
+    /// in the future: the date can come from a server whose clock is ahead.
     static func relative(_ date: Date, to now: Date) -> String {
+        guard now.timeIntervalSince(date) >= 1 else {
+            return String(localized: "just now", comment: "Remote Terminals list: a time less than a second ago, e.g. 'last output just now'")
+        }
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
         return formatter.localizedString(for: date, relativeTo: now)
