@@ -18,9 +18,16 @@ For ui, --expected names a file of the selected `Class/test` names
 reported; with them, exit 142 (SIGALRM in the guest) and 124 (the host's
 bound) are reported as a cut-off.
 
-The outcome comes only from the tool's exit status and, for unit/ui, the
-.xcresult test counts. Log patterns only label the failure and build the
-digest: test logs carry runtime "error:" lines on passing runs, and neither
+For unit, --stalled names the note tools/unit-watch.py writes when the test
+process stood still (#1220). If it ended the run, the outcome is always ERROR:
+the tests that failed while macOS had suspended the process say nothing about
+the code.
+
+The outcome comes from the tool's exit status and, for unit/ui, the .xcresult
+test counts. For unit, an issue that Swift Testing prints in the log fails the
+run too, unless it is a known issue: one recorded after its test ended is in
+neither the exit status nor the bundle (#1221). Other log patterns only label
+the failure and build the digest: test logs carry runtime "error:" lines on passing runs, and neither
 xcodebuild nor swiftc exits 0 after a compile error, so error lines are not
 counted at all when the exit status is 0. For unit and ui, a bare "error:"
 line with no file:line:col counts as a compile error only when the build
@@ -36,11 +43,12 @@ the final line never depend on that summary.
     tools/check-report.py --stage {build,unit,ui-typecheck,ui} --log PATH --rc N
                           [--xcresult PATH] [--duration SECS] [--missing NAME ...]
                           [--expected PATH] [--guest-limit SECS] [--host-limit SECS]
-                          [--step NAME]
+                          [--step NAME] [--stalled PATH]
 """
 
 import argparse
 import datetime
+import gzip
 import json
 import os
 import re
@@ -63,6 +71,23 @@ OTHER_ERROR = re.compile(
     r"(?:\[\d+\])?: )?(?:fatal )?error: ")
 LOCATED_WARNING = re.compile(r"^([^\s:][^:]*):\d+:\d+: warning: .+$")
 ST_ISSUE = re.compile(r"^✘ Test (.+?) recorded an issue at (\S+?):(\d+):\d+: (.+)$")
+# The test process and Swift Testing write to the same output, so an issue line
+# can lose its beginning or start in the middle of a log message (#1221).
+# After a "✘" the phrase may break off, as in "recorded an is2026-12-23 …". It
+# must reach the "i": "recorded a" also begins "recorded a known issue".
+ISSUE_PHRASE = re.compile(r"(?:^| )recorded an i(?:ssue)?")
+ISSUE_LOCATION = re.compile(r" at ([^\s:]+\.swift):(\d+):\d+:")
+ISSUE_ARGUMENTS = re.compile(r" with \d+ arguments?\b")
+ISSUE_NAME_START = re.compile(r"^(?:\S* ?Test |est |st |t )")
+DATED_LINE = re.compile(r"^\d{4}-\d\d-\d\d ")
+RUN_END = re.compile(
+    r"run with \d+ tests?\b.*?\b(passed|failed) after [\d.]+ seconds?"
+    r"(?: with (\d+) issues?(?: \(including (\d+) known issues?\))?)?")
+LATE_ISSUE_CAP = 20
+ST_STARTED = re.compile(r"◇ Test (?!run started|case passing )(.+) started\.$")
+ST_FINISHED = re.compile(
+    r"Test (?!run with )(\S.*?) (?:(?:with \d+ test cases? )?(?:passed|failed) after [\d.]+ seconds|skipped\b)")
+UNFINISHED_NAME_CAP = 10
 ST_RUN = re.compile(r"^[✔✘] Test run with (\d+) tests?.*?(passed|failed)")
 # The middle group absorbs any clause before the failure count ("N tests
 # skipped and ", or anything else xcodebuild adds there) so the count is kept.
@@ -228,6 +253,155 @@ class Selection:
         return out
 
 
+class Issue:
+    """One issue Swift Testing recorded; file and line are None when the log lost them."""
+
+    def __init__(self, name, complete, file, line, text):
+        self.name, self.complete, self.file, self.line, self.text = name, complete, file, line, text
+        self.detail = ""
+
+    def summary(self):
+        """One line that keeps name and place in its first LINE_CAP characters."""
+        out = self.text if self.complete else f"{self.name}: {self.text}"
+        place = f"{self.file}:{self.line}"
+        if self.file and place not in out[:LINE_CAP]:
+            out = f"{place}: {out}"
+        return f"{out} {self.detail}".rstrip()
+
+
+def recorded_issues(log_lines):
+    """Every issue in a Swift Testing log that isn't a known issue."""
+    out, previous_line = [], ""
+    for line in log_lines:
+        # The comment of Issue.record, or the first value of an expectation.
+        if line.startswith("↳") and out and previous_line.endswith(out[-1].text):
+            out[-1].detail = line.strip()
+        previous_line = line.strip()
+        if "recorded an i" not in line or line.lstrip().startswith("↳"):
+            continue
+        dated = DATED_LINE.match(line)
+        phrases = list(ISSUE_PHRASE.finditer(line))
+        previous = 0
+        for i, m in enumerate(phrases):
+            mark = line.rfind("✘", previous, m.start())
+            end = len(line)
+            if i + 1 < len(phrases):
+                next_mark = line.find("✘", m.end(), phrases[i + 1].start())
+                end = next_mark if next_mark >= 0 else phrases[i + 1].start()
+            after = line[m.end():end]
+            location = ISSUE_LOCATION.search(after)
+            start = mark if mark >= 0 else previous
+            previous = m.end()
+            if "recorded a known issue" in line[start:m.start()]:
+                continue
+            if mark < 0 and (dated or not m.group().endswith("issue")
+                             or not (location or ISSUE_ARGUMENTS.match(after))):
+                continue
+            if mark >= 0:
+                name = line[mark + 1:m.start()].strip()
+                complete = name.startswith("Test ")
+                name = name[len("Test "):] if complete else name
+            else:
+                name, complete = ISSUE_NAME_START.sub("", line[start:m.start()].lstrip()), False
+            out.append(Issue(name or "unknown test", complete,
+                             location.group(1) if location else None,
+                             location.group(2) if location else None,
+                             line[start:end].strip()))
+    return out
+
+
+def run_issue_count(log_lines):
+    """(a run line says failed, issues that aren't known, the line that shows either) over all run lines."""
+    failed, count, shown = False, 0, None
+    for line in log_lines:
+        m = RUN_END.search(line)
+        if not m or (DATED_LINE.match(line) and not re.search("[✔✘━]", line[:m.start()])):
+            continue
+        unknown = int(m.group(2) or 0) - int(m.group(3) or 0)
+        failed = failed or m.group(1) == "failed"
+        count += unknown
+        if m.group(1) == "failed" or unknown:
+            shown = line.strip()
+    return failed, count, shown
+
+
+def late_issues(issues, failures):
+    """The issues that no failure of the result bundle accounts for, without duplicates."""
+    names = {name for name, _ in failures}
+    locations = {loc for _, text in failures for loc in re.findall(r"([^\s/:]+\.swift):(\d+)", text)}
+    late, seen = [], set()
+    for issue in issues:
+        if issue.name in names or (issue.file, issue.line) in locations:
+            continue
+        # A remainder such as "()" would match any test.
+        if (not issue.complete and re.search(r"\w", issue.name)
+                and any(name.endswith(issue.name) for name in names)):
+            continue
+        key = (issue.name, issue.file, issue.line)
+        if key not in seen:
+            seen.add(key)
+            late.append(issue)
+    return late
+
+
+def read_stalled(path):
+    """The fields of unit-watch.py's note, or {} when there is none."""
+    try:
+        lines = Path(path).read_text(errors="replace").splitlines() if path else []
+    except OSError:
+        lines = []
+    return dict(line.split("=", 1) for line in lines if "=" in line)
+
+
+def unfinished_unit_tests(log_lines):
+    """Names of the tests the last test process started and didn't finish, in the order they started."""
+    running = {}
+    for line in log_lines:
+        if "Test run started." in line:
+            running = {}
+            continue
+        m = ST_STARTED.search(line)
+        if m:
+            running[m.group(1)] = running.get(m.group(1), 0) + 1
+            continue
+        m = ST_FINISHED.search(line)
+        if m and running.get(m.group(1)):
+            running[m.group(1)] -= 1
+    return [name for name, n in running.items() for _ in range(n)]
+
+
+def stalled_lines(stalled, log_path, rel):
+    """What to print about a run that unit-watch.py ended; keeps the log and lists the unfinished tests."""
+    if stalled.get("verdict") == "contacts":
+        why = "was waiting for the preferences of Contacts"
+    else:
+        why = "was suspended"
+    place = f"main thread in {stalled['test']}" if stalled.get("test") else f"in {stalled.get('frame', '?')}"
+    out = [f"==> the test process used no CPU time for {stalled.get('seconds', '?')} s and {why} ({place})",
+           "==> possible causes: a macOS permission dialog that is still open (only the user answers it), "
+           "or a test that hangs"]
+    unfinished = unfinished_unit_tests(log_path.read_text(errors="replace").splitlines()
+                                       if log_path.exists() else [])
+    if unfinished:
+        path = Path(str(log_path) + ".unfinished.txt")
+        try:
+            path.write_text("\n".join(unfinished) + "\n")
+        except OSError:
+            pass
+        out.append(f"==> {plural(len(unfinished), 'test')} had started and not finished (list: {rel(path)})")
+        out += [f"    {name}"[:LINE_CAP] for name in unfinished[:UNFINISHED_NAME_CAP]]
+    if stalled.get("sample"):
+        kept = Path(stalled["sample"]).parent
+        try:
+            kept.mkdir(parents=True, exist_ok=True)
+            with open(log_path, "rb") as log, gzip.open(kept / f"{log_path.name}.gz", "wb") as packed:
+                shutil.copyfileobj(log, packed)
+        except OSError:
+            pass
+        out.append(f"==> sample and log kept in {rel(kept)}/")
+    return out
+
+
 TIMEOUT_TEXT = "exceeded execution time allowance"
 
 
@@ -304,12 +478,15 @@ def parse(log_lines, stage, xcresult, root, rc):
             break
 
     tests = {"total": None, "failed": 0, "skipped": 0, "failures": [], "from_xcresult": False,
-             "timed_out": []}
-    st_issues = []
-    for line in log_lines:
-        m = ST_ISSUE.match(line)
-        if m:
-            st_issues.append((m.group(1), line))
+             "timed_out": [], "late": [], "run_line": None}
+    if stage == "unit":
+        issues = recorded_issues(log_lines)
+        st_issues = [(issue.name, issue.text) for issue in issues]
+        run_failed, run_issues, run_line = run_issue_count(log_lines)
+        if run_failed or run_issues:
+            tests["run_line"] = run_line
+    else:
+        st_issues = [(m.group(1), m.group(0)) for m in map(ST_ISSUE.match, log_lines) if m]
 
     if stage in ("unit", "ui"):
         summary = read_xcresult(xcresult)
@@ -325,6 +502,8 @@ def parse(log_lines, stage, xcresult, root, rc):
                     (f.get("testName", ident),
                      f"{f.get('targetName', '?')}/{ident}: {' '.join((f.get('failureText') or '').split())}")
                 )
+            if stage == "unit":
+                tests["late"] = late_issues(issues, tests["failures"])
         else:
             for line in log_lines:
                 m = ST_RUN.match(line)
@@ -450,10 +629,20 @@ def _classify(stage, rc, compile_errors, tests, build_failed=False):
         return "FAILED", f"{'xcodebuild' if stage == 'build' else 'swiftc'} exit {rc}", 1
     total = tests["total"] or 0
     failed = tests["failed"]
+    counts = f"{plural(failed, 'test')}, {plural(n_err, 'compile error')}"
+    if stage == "unit":
+        # Swift Testing and xcodebuild can disagree about an issue recorded
+        # after its test ended; the side that reports a failure wins.
+        if tests["late"]:
+            return "FAILED", f"{counts}, {plural(len(tests['late']), 'issue')} outside a failed test", 1
+        if failed:
+            return "FAILED", counts, 1
+        if tests["run_line"]:
+            return "FAILED", f"{counts}, Swift Testing reports a failed run", 1
     # Without an .xcresult the counts come from the log, which cannot
     # overrule a zero exit status.
-    if failed and (rc != 0 or tests["from_xcresult"]):
-        return "FAILED", f"{plural(failed, 'test')}, {plural(n_err, 'compile error')}", 1
+    elif failed and (rc != 0 or tests["from_xcresult"]):
+        return "FAILED", counts, 1
     if rc == 0:
         if total == 0:
             return "ERROR", "no tests ran", 2
@@ -472,6 +661,17 @@ def _classify(stage, rc, compile_errors, tests, build_failed=False):
     return "ERROR", f"exit {rc}, no test summary", 2
 
 
+def late_lines(tests):
+    late = tests["late"]
+    if not late:
+        return []
+    lines = ["Issues outside a failed test, perhaps recorded after their test ended:"]
+    lines += [issue.summary() for issue in late[:LATE_ISSUE_CAP]]
+    if len(late) > LATE_ISSUE_CAP:
+        lines.append(f"… {len(late) - LATE_ISSUE_CAP} more issues outside a failed test")
+    return lines
+
+
 def build_digest(compile_errors, failed_commands, tests, st_issues, warnings, log_lines):
     # The failed-command list only adds evidence when no error line was found
     # (linker, signing, script phases); otherwise it repeats the compile errors.
@@ -482,6 +682,9 @@ def build_digest(compile_errors, failed_commands, tests, st_issues, warnings, lo
         for st_name, st_line in st_issues:
             if st_line != line and (st_name == name or st_name == base or base in st_name):
                 lines.append("    " + st_line)
+    lines += late_lines(tests)
+    if tests["run_line"] and not tests["late"] and not tests["failures"]:
+        lines.append(tests["run_line"])
     lines += warnings
     return dedupe(lines)
 
@@ -569,7 +772,8 @@ def prune(log_path, stage):
     runs = sorted(directory.glob(f"{stage}-*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
     for old in runs[KEEP_RUNS:]:
         old.unlink(missing_ok=True)
-        Path(str(old) + ".failures.txt").unlink(missing_ok=True)
+        for suffix in (".failures.txt", ".stalled.txt", ".unfinished.txt"):
+            Path(str(old) + suffix).unlink(missing_ok=True)
     bundles = sorted(directory.glob(f"{stage}-*.xcresult"), key=lambda p: p.stat().st_mtime, reverse=True)
     for old in bundles[KEEP_RUNS:]:
         shutil.rmtree(old, ignore_errors=True)
@@ -588,7 +792,10 @@ def main():
     ap.add_argument("--guest-limit", type=int, help="the step's time limit in the guest, in seconds (ui)")
     ap.add_argument("--host-limit", type=int, help="the step's time limit on the host, in seconds (ui)")
     ap.add_argument("--step", default="test step", help="what the limits apply to, e.g. 'build step' (ui)")
+    ap.add_argument("--stalled", help="the note tools/unit-watch.py may have written (unit)")
     args = ap.parse_args()
+    stalled = read_stalled(args.stalled) if args.stage == "unit" else {}
+    run_ended = stalled.get("ended") == "yes"
     expected = set()
     if args.expected:
         expected = set(Path(args.expected).read_text().split())
@@ -612,6 +819,9 @@ def main():
     xcresult = args.xcresult
     if xcresult and Path(xcresult).name in missing:
         xcresult = None
+    if run_ended:
+        # xcodebuild was stopped before it finished the bundle.
+        xcresult = None
     compile_errors, failed_commands, tests, st_issues, warnings, build_failed = parse(
         log_lines, args.stage, xcresult, root, args.rc)
     selection, cut = None, None
@@ -633,6 +843,11 @@ def main():
     else:
         outcome, detail, code = classify(args.stage, args.rc, compile_errors, tests, build_failed, missing)
 
+    if run_ended:
+        outcome, code = "ERROR", 2
+        detail = (f"the test process stood still for {stalled.get('seconds', '?')} s; "
+                  "look for an open permission dialog")
+
     def rel(p):
         try:
             return os.path.relpath(Path(p).resolve(), root) if root else str(p)
@@ -649,7 +864,7 @@ def main():
                              "see the runner's pull messages above.")
         elif detail == "no tests ran":
             digest.insert(0, "No tests ran: the test filter matched nothing, or the test bundle never executed.")
-        elif not digest and (cut or (selection and args.rc == 0)):
+        elif not digest and (cut or run_ended or (selection and args.rc == 0)):
             digest = ["No failed test or compile error in the log."]
         elif not digest:
             digest = fallback_digest(log_lines)
@@ -665,6 +880,8 @@ def main():
         if summary is not None:
             out.append(f"==> failure summary (haiku; raw digest: {rel(failures_path)})")
             out += summary.splitlines()[:SUMMARY_PRINT_CAP]
+            # The bundle doesn't have these, so their place must not depend on the summary.
+            out += dedupe(late_lines(tests))
         else:
             if outcome == "FAILED":
                 out.append(f"==> haiku summary unavailable ({reason}); raw digest:")
@@ -678,6 +895,11 @@ def main():
         kept = keep_timeout_evidence(xcresult, log_path, failures_path)
         for ident in tests["timed_out"]:
             out.append(f"==> test timeout: {ident} (spindump kept in {rel(kept)}/)")
+    if run_ended:
+        out += stalled_lines(stalled, log_path, rel)
+    elif stalled and outcome != "PASSED":
+        out.append(f"==> the test process was idle for {stalled.get('seconds', '?')} s or more: a test that hangs, "
+                   f"or an open macOS permission dialog (sample: {rel(stalled.get('sample', '?'))})")
     unfinished_path = Path(str(log_path) + ".unfinished.txt")
     if selection and selection.unfinished:
         shown = selection.lines()

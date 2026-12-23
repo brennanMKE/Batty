@@ -104,6 +104,8 @@ open Batty.xcworkspace
 `build/checks/<stage>-<timestamp>.log`; the terminal gets a short tail ending in one ALL-CAPS
 line, `CHECK <STAGE>: PASSED|FAILED|ERROR [(detail)]`, and the exit code is 0 (passed), 1 (build
 or test failure) or 2 (could not run: no tests ran, no test summary, missing tool, interrupted).
+An issue that a unit test records after it has ended (for example from a task it didn't await) also
+makes the run `FAILED`, even when `xcodebuild` says that it succeeded (#1221).
 On failure a digest of the error lines is printed, summarized by Haiku by default
 (`BATTY_CHECK_SUMMARY=0` prints the raw digest instead). `--verbose` or `BATTY_CHECK_VERBOSE=1`
 also streams the full log, for humans. Agents act on the exit code, the `CHECK` line and the
@@ -113,6 +115,13 @@ Each unit test has a 10-minute execution allowance (`BATTY_UNIT_TEST_ALLOWANCE`,
 it). A test that exceeds it is sampled and its process killed, the rest of the run continues, the run
 ends `CHECK UNIT: FAILED` with a `==> test timeout:` line, and the spindump is kept under
 `build/checks/kept/timeout-<run>/`.
+
+`CHECK UNIT: ERROR (the test process stood still for N s; look for an open permission dialog)` means that
+macOS had suspended the test process, usually because a permission dialog of some program is still
+unanswered (#1220). `tools/unit-watch.py` ended the run, and its result says nothing about the code. Report it
+to the user, who answers the dialog. An agent never answers it, never sends `SIGCONT` and never restarts
+system services. If no dialog is open, look at the test that the output names, and at the sample in
+`build/checks/kept/stalled-<run>/`.
 
 Any other action passes through to `xcodebuild` under the Beta scheme, so
 `./build.sh archive`, `./build.sh analyze`, and friends still work.

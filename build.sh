@@ -36,7 +36,8 @@
 #   the terminal. tools/check-report.py prints a short tail ending in one
 #   ALL-CAPS line, `CHECK <STAGE>: PASSED|FAILED|ERROR [(detail)]`, and the
 #   script exits 0 (passed), 1 (build or test failure) or 2 (could not run:
-#   no tests ran, no test summary, missing tool, interrupted). On FAILED a
+#   no tests ran, no test summary, missing tool, interrupted, or
+#   tools/unit-watch.py found the test process suspended, #1220). On FAILED a
 #   digest goes to <log>.failures.txt and is summarized by Haiku.
 #
 #   --verbose / BATTY_CHECK_VERBOSE=1   also stream the full log (for humans)
@@ -90,7 +91,15 @@ ACTION="${1:-build}"
 # signal; turning these into plain exits also makes the Active.xcconfig
 # restore below run on Ctrl-C (same pattern as tools/run-ui-tests-vm.sh).
 CHECK_STAGE=""
+WATCHER=""
+stop_watcher() {
+    [[ -n "$WATCHER" ]] || return 0
+    kill "$WATCHER" 2>/dev/null || true
+    wait "$WATCHER" 2>/dev/null || true
+    WATCHER=""
+}
 on_signal() {
+    stop_watcher
     [[ -n "$CHECK_STAGE" ]] && print "CHECK ${(U)CHECK_STAGE}: ERROR (interrupted)"
     exit "$1"
 }
@@ -113,14 +122,27 @@ run_check() {
     local log="$REPO/build/checks/$stage-$(date +%Y%m%d-%H%M%S)-$$.log"
     local start=$EPOCHREALTIME rc=0
     CHECK_STAGE="$stage"
+    local stalled="$log.stalled.txt"
+    if [[ "$stage" == unit ]]; then
+        # Ends the run when macOS has suspended its test process (#1220).
+        python3 "$REPO/tools/unit-watch.py" --parent $$ --log "$log" </dev/null >/dev/null 2>&1 &
+        WATCHER=$!
+    fi
     if (( VERBOSE )); then
         "$@" 2>&1 | tee "$log" || rc=$?
     else
         "$@" >"$log" 2>&1 || rc=$?
     fi
+    if [[ -n "$WATCHER" ]] && grep -q '^ended=yes$' "$stalled" 2>/dev/null; then
+        # It ended the run and is making sure that no process of it is left.
+        wait "$WATCHER" 2>/dev/null || true
+        WATCHER=""
+    fi
+    stop_watcher
     local duration=$(( EPOCHREALTIME - start ))
     local -a extra=()
     [[ -n "$xcresult" ]] && extra=(--xcresult "$xcresult")
+    [[ -f "$stalled" ]] && extra+=(--stalled "$stalled")
     local check_rc=0
     python3 "$REPO/tools/check-report.py" --stage "$stage" --log "$log" \
         --rc "$rc" --duration "$duration" "${extra[@]}" || check_rc=$?

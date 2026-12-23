@@ -590,3 +590,9 @@ tools/collect-beta-diagnostics.sh [--last 2h] [--out ~/Gibson/Batty/diagnostics]
 Collects Batty Beta and Belfry Beta diagnostics (versions and signatures, the Beta-subsystem unified log, Beta crash reports, Beta LaunchAgent state, `status --json`, the gateway `--self-check`, paired-server metadata) into one redacted `batty-beta-diagnostics-<yyyymmdd-hhmmss>.tar.gz` with a `MANIFEST.txt`. Beta only: it refuses a non-Beta `--app` or `--belfry-app` and reads no Prod bundle id, subsystem, LaunchAgent label or folder. It only reads.
 
 The redaction, paired-server extraction, crash-report filter and log predicate live in `collect-beta-diagnostics.py` (run with `python3 -I`), which must sit beside the script. Selftest: `python3 -I tools/collect-beta-diagnostics-selftest.py` (stubs `log`, `launchctl`, `codesign`, `batty-beta` and `belfry-beta`; never queries the host). User-facing README: `docs/beta-diagnostics.md`.
+
+## unit-watch.py (#1220)
+
+`build.sh` runs it beside `xcodebuild test` in the `unit` stage. When the CPU time of this run's own test process hasn't grown for 90 s, it takes a `sample`. If that shows a suspended process, which an open macOS permission dialog can cause, it ends the run, and `check-report.py` reports `CHECK UNIT: ERROR` with exit code 2. If the process is only idle, the run goes on and the 10-minute allowance applies. The sample is kept in `build/checks/kept/stalled-<run>/`.
+
+`python3 tools/unit-watch-selftest.py` covers the logic and samples two small programs that it starts itself (about 5 s). `python3 tools/check-report-selftest.py` covers the report.

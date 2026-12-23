@@ -39,7 +39,7 @@ CASES = [
     ("unit rc 0, no xcresult, log claims a failure", "unit", 0,
      ["✘ Test foo() recorded an issue at A.swift:1:2: Expectation failed",
       "✔ Test run with 3 tests passed after 0.1 seconds."], None,
-     0, "CHECK UNIT: PASSED (3 tests)"),
+     1, "CHECK UNIT: FAILED (1 test, 0 compile errors)"),
     ("unit rc 65, one failing test", "unit", 65, ["** TEST FAILED **"],
      {"totalTestCount": 5, "failedTests": 1, "skippedTests": 0,
       "testFailures": [{"testName": "t()", "targetName": "K", "failureText": "1 == 2"}]},
@@ -94,6 +94,159 @@ CASES = [
 SUMMARY_106 = "\t Executed 106 tests, with 1 test skipped and 1 failure (0 unexpected) in 1859.831 (1859.883) seconds"
 SUMMARY_117 = "\t Executed 117 tests, with 8 tests skipped and 0 failures (0 unexpected) in 796.353 (796.410) seconds"
 SUMMARY_52 = "\t Executed 52 tests, with 2 failures (0 unexpected) in 796.682 (796.707) seconds"
+PASS_90 = {"totalTestCount": 90, "failedTests": 0, "skippedTests": 0}
+FAIL_90 = {"totalTestCount": 90, "failedTests": 1, "skippedTests": 0,
+           "testFailures": [{"testName": "opens()", "testIdentifierString": "OpenTests/opens()",
+                             "targetName": "K", "failureText": "Expectation failed: a == b"}]}
+SUCCEEDED = "** TEST SUCCEEDED **"
+OPENS_ISSUE = "✘ Test opens() recorded an issue at OpenTests.swift:12:5: Expectation failed: a == b"
+LATE_ISSUE = "✘ Test keepsTheFolder() recorded an issue at OpenTests.swift:261:41: Caught error: .missing"
+RUN_PASSED = "✔ Test run with 90 tests in 1 suite passed after 2.066 seconds."
+RUN_FAILED = "✘ Test run with 90 tests in 1 suite failed after 2.066 seconds with 1 issue."
+KNOWN_ISSUE = "✘ Test guard() recorded a known issue at GuardTests.swift:9:5: Expectation failed: a == b"
+ONE_LATE = "CHECK UNIT: FAILED (0 tests, 0 compile errors, 1 issue outside a failed test)"
+RUN_LINE_ONLY = "CHECK UNIT: FAILED (0 tests, 0 compile errors, Swift Testing reports a failed run)"
+PASSED_90 = "CHECK UNIT: PASSED (90 tests)"
+HAIKU = "- a summary without a place"
+DATE = "2026-12-23 08:21:25.596436-0800 xctest[1:2] [Default] "
+
+# Issues that the exit status and the bundle don't know about (#1221).
+# (name, stage, rc, log lines, extra argv, expected code, expected last line, must contain, must not contain,
+#  xcresult summary)
+UNIT_ISSUE_CASES = [
+    ("unit rc 0, passed bundle, one late issue (#1221)", "unit", 0,
+     ["✔ Test keepsTheFolder() passed after 1.741 seconds.", LATE_ISSUE, RUN_FAILED, SUCCEEDED], [],
+     1, ONE_LATE, [LATE_ISSUE], [], PASS_90),
+    ("unit rc 0, late issue with its beginning cut off", "unit", 0,
+     ["est keepsTheFolder() recorded an issue at OpenTests.swift:261:41: Caught error: .missing", SUCCEEDED], [],
+     1, ONE_LATE, ["\nkeepsTheFolder(): est keeps", "OpenTests.swift:261:41"], [], PASS_90),
+    ("unit rc 0, late issue that begins with the phrase", "unit", 0,
+     ["recorded an issue at OpenTests.swift:261:41: Caught error: .missing", SUCCEEDED], [],
+     1, ONE_LATE, ["unknown test", "OpenTests.swift:261:41"], [], PASS_90),
+    ("unit rc 0, late issue with arguments", "unit", 0,
+     ["✘ Test exits(code:) recorded an issue with 1 argument code → 45 at ExitTests.swift:7:9: Expectation failed",
+      SUCCEEDED], [], 1, ONE_LATE, ["Test exits(code:)", "ExitTests.swift:7:9"], [], PASS_90),
+    ("unit rc 0, late issue inside a dated log line", "unit", 0,
+     [DATE + "bundle identifier [Name" + LATE_ISSUE, SUCCEEDED], [],
+     1, ONE_LATE, ["\n" + LATE_ISSUE], [], PASS_90),
+    ("unit rc 0, two issues in one line", "unit", 0,
+     ['✘ Test path(text:) recorded an issue with 1 argument text → "/tmp/x' + LATE_ISSUE, SUCCEEDED], [],
+     1, "CHECK UNIT: FAILED (0 tests, 0 compile errors, 2 issues outside a failed test)",
+     ["Test path(text:)", "\n" + LATE_ISSUE], [], PASS_90),
+    ("unit rc 0, the same late issue twice", "unit", 0, [LATE_ISSUE, LATE_ISSUE, SUCCEEDED], [],
+     1, ONE_LATE, [LATE_ISSUE], [], PASS_90),
+    ("unit rc 0, 25 late issues", "unit", 0,
+     [f"✘ Test t{i}() recorded an issue at A.swift:{i}:1: Issue recorded" for i in range(25)], [],
+     1, "CHECK UNIT: FAILED (0 tests, 0 compile errors, 25 issues outside a failed test)",
+     ["Test t19()", "… 5 more issues"], ["Test t20()"], PASS_90),
+    # As printed by a real run; the issue came from a thread of its own, and Swift Testing still names the test.
+    ("unit rc 0, late issue from a thread, with its comment", "unit", 0,
+     ["✘ Test returnsBeforeItsThreadRecords() recorded an issue at LateTests.swift:34:25: Issue recorded",
+      "↳ from the thread", "↳ a second line", SUCCEEDED], [],
+     1, ONE_LATE, ["Test returnsBeforeItsThreadRecords() recorded an issue at LateTests.swift:34:25: "
+                   "Issue recorded ↳ from the thread\n"], [], PASS_90),
+    ("unit rc 0, late issue below a Haiku summary that leaves it out", "unit", 0, [LATE_ISSUE, SUCCEEDED], [],
+     1, ONE_LATE, [HAIKU, "\n" + LATE_ISSUE], [], PASS_90),
+    ("unit rc 0, late issue whose place comes after 300 characters", "unit", 0,
+     [f"✘ Test long(text:) recorded an issue with 1 argument text → {'x' * 400} at LongTests.swift:7:9: Failed"], [],
+     1, ONE_LATE, ["LongTests.swift:7: ✘ Test long(text:)"], [], PASS_90),
+    ("unit rc 0, late issue without a place", "unit", 0,
+     ["✘ Test keepsTheFolder() recorded an issue: Caught error: .missing", SUCCEEDED], [],
+     1, ONE_LATE, ["Test keepsTheFolder() recorded an issue: Caught error"], [], PASS_90),
+    ("unit rc 0, late issue broken off within the phrase", "unit", 0,
+     ["✘ Test keepsTheFolder() recorded an is" + DATE + "reading", "sue at OpenTests.swift:261:41: Caught error",
+      SUCCEEDED], [], 1, ONE_LATE, ["Test keepsTheFolder()"], [], PASS_90),
+    ("unit rc 0, late issue broken off after the phrase", "unit", 0,
+     ["✘ Test keepsTheFolder() recorded an issue" + DATE + "reading", " at OpenTests.swift:261:41: Caught error",
+      SUCCEEDED], [], 1, ONE_LATE, ["Test keepsTheFolder()"], [], PASS_90),
+    ("unit rc 0, known issues, broken off, without a place, and quoting the phrase", "unit", 0,
+     ["✘ Test guard() recorded a known is" + DATE + "reading", "✘ Test guard() recorded a kno" + DATE + "reading",
+      "✘ Test guard() recorded a known issue: Expectation failed",
+      KNOWN_ISSUE + ": he recorded an issue at A.swift:1:2: quoted",
+      KNOWN_ISSUE[2:] + ": he recorded an issue at A.swift:1:2: quoted", RUN_PASSED, SUCCEEDED], [],
+     0, PASSED_90, [], ["digest"], PASS_90),
+    ("unit rc 0, only the run line says failed", "unit", 0, [RUN_FAILED, SUCCEEDED], [],
+     1, RUN_LINE_ONLY, [RUN_FAILED], [], PASS_90),
+    ("unit rc 0, only the run line says failed, its first character cut off", "unit", 0,
+     [RUN_FAILED[1:], SUCCEEDED], [], 1, RUN_LINE_ONLY, [RUN_FAILED[1:].strip()], [], PASS_90),
+    ("unit rc 0, only the run line says failed, inside a dated log line", "unit", 0,
+     [DATE + RUN_FAILED, SUCCEEDED], [], 1, RUN_LINE_ONLY, [RUN_FAILED], [], PASS_90),
+    ("unit rc 0, the run line has more issues than known ones", "unit", 0,
+     ["✔ Test run with 90 tests in 1 suite passed after 2.0 seconds with 3 issues (including 2 known issues)."],
+     [], 1, RUN_LINE_ONLY, ["with 3 issues"], [], PASS_90),
+    ("unit rc 0, run line says passed after a restart, issue before it", "unit", 0,
+     [LATE_ISSUE, "Restarting after unexpected exit, crash, or test timeout", RUN_PASSED, SUCCEEDED], [],
+     1, ONE_LATE, [LATE_ISSUE], [], PASS_90),
+    ("unit rc 0, two known issues", "unit", 0,
+     [KNOWN_ISSUE, KNOWN_ISSUE,
+      "━ Test run with 90 tests in 1 suite passed after 2.066 seconds with 2 known issues.", SUCCEEDED], [],
+     0, PASSED_90, [], ["digest"], PASS_90),
+    ("unit rc 0, dated log message that only quotes the phrase", "unit", 0,
+     [DATE + "keepsTheFolder() recorded an issue at OpenTests.swift:261:41: quoted", RUN_PASSED, SUCCEEDED], [],
+     0, PASSED_90, [], ["digest"], PASS_90),
+    ("unit rc 0, dated log message that quotes a run line", "unit", 0,
+     [DATE + RUN_FAILED[2:], RUN_PASSED, SUCCEEDED], [], 0, PASSED_90, [], ["digest"], PASS_90),
+    ("unit rc 0, expectation detail that quotes the phrase", "unit", 0,
+     ["↳ text → " + LATE_ISSUE, RUN_PASSED, SUCCEEDED], [], 0, PASSED_90, [], ["digest"], PASS_90),
+    ("unit rc 0, words without a place", "unit", 0,
+     ["the helper recorded an issue and went on", RUN_PASSED, SUCCEEDED], [],
+     0, PASSED_90, [], ["digest"], PASS_90),
+    ("unit rc 65, failed test whose issue is in the log", "unit", 65,
+     [OPENS_ISSUE, RUN_FAILED, "** TEST FAILED **"], [],
+     1, "CHECK UNIT: FAILED (1 test, 0 compile errors)", ["K/OpenTests/opens()", "    " + OPENS_ISSUE],
+     ["outside a failed test"], FAIL_90),
+    ("unit rc 65, failed test whose issue lost its beginning", "unit", 65,
+     ["ens() recorded an issue at OpenTests.swift:12:5: Expectation failed", "** TEST FAILED **"], [],
+     1, "CHECK UNIT: FAILED (1 test, 0 compile errors)", ["K/OpenTests/opens()"],
+     ["outside a failed test"], FAIL_90),
+    ("unit rc 65, failed test and a late issue of another test", "unit", 65,
+     [OPENS_ISSUE, LATE_ISSUE, "** TEST FAILED **"], [],
+     1, "CHECK UNIT: FAILED (1 test, 0 compile errors, 1 issue outside a failed test)",
+     ["K/OpenTests/opens()", LATE_ISSUE], [], FAIL_90),
+    ("unit rc 130, a late issue before the interruption", "unit", 130, [LATE_ISSUE], [],
+     1, "CHECK UNIT: FAILED (1 test, 0 compile errors)", [LATE_ISSUE], [], None),
+]
+
+# The note tools/unit-watch.py leaves beside the log (#1220).
+ENDED = ["verdict=suspended", "seconds=92", "frame=make() (in X)", "test=OpenTests.opens()", "ended=yes"]
+CONTACTS_ENDED = ["verdict=contacts", "seconds=91", "frame=+[CNContactStore initialize]", "test=", "ended=yes"]
+IDLE = ["verdict=idle", "seconds=90", "frame=", "test=", "sample=/tmp/kept/stalled-x/sample.txt", "ended=no"]
+STALLED = "CHECK UNIT: ERROR (the test process stood still for 92 s; look for an open permission dialog)"
+IDLE_LINE = "==> the test process was idle for 90 s or more"
+TIMED_OUT_90 = {"totalTestCount": 90, "failedTests": 1, "skippedTests": 0,
+                "testFailures": [{"testName": "opens()", "testIdentifierString": "OpenTests/opens()",
+                                  "targetName": "K",
+                                  "failureText": "Test exceeded execution time allowance of 10 minutes"}]}
+
+# (name, rc, log lines, note lines or None, xcresult summary, expected code, expected last line,
+#  must contain, must not contain, lines of the .unfinished.txt file)
+STALLED_CASES = [
+    ("unit stalled, results hold failed tests", 143, [OPENS_ISSUE], ENDED, FAIL_90, 2, STALLED,
+     [OPENS_ISSUE, "used no CPU time for 92 s and was suspended (main thread in OpenTests.opens())",
+      "permission dialog that is still open"], ["K/OpenTests/opens()"], []),
+    ("unit stalled, xcodebuild ended with 0", 0, [RUN_PASSED, SUCCEEDED], ENDED, PASS_90, 2, STALLED,
+     ["No failed test or compile error in the log."], [], []),
+    ("unit stalled, late issue in the log", 143, [LATE_ISSUE], ENDED, None, 2, STALLED, [LATE_ISSUE], [], []),
+    ("unit stalled in the preferences of Contacts", 143, [], CONTACTS_ENDED, None, 2,
+     STALLED.replace("92", "91"), ["preferences of Contacts (in +[CNContactStore initialize])"], [], []),
+    ("unit stalled, started tests are listed", 143,
+     ["◇ Test run started.", "◇ Test old() started.", "◇ Test run started.",
+      "◇ Test a() started.", "Barrier◇ Test b(x:) started.", "◇ Test case passing 1 argument x → 1 to b(x:) started.",
+      "◇ Test c() started.", "◇ Test c() started.", "◇ Test d() started.", "◇ Test e(x:) started.",
+      "✔ Test a() passed after 0.1 seconds.", "✘ Test c() failed after 0.1 seconds with 1 issue.",
+      "➜ Test d() skipped.", "✔ Test e(x:) with 2 test cases passed after 0.1 seconds."],
+     ENDED, None, 2, STALLED, ["==> 2 tests had started and not finished (list: ", "    b(x:)", "    c()"],
+     ["    a()"], ["b(x:)", "c()"]),
+    ("unit stalled, at most 10 names are printed", 143, [f"◇ Test t{i}() started." for i in range(12)],
+     ENDED, None, 2, STALLED, ["==> 12 tests had", "    t9()"], ["    t10()"], [f"t{i}()" for i in range(12)]),
+    ("unit idle note, run passed", 0, [RUN_PASSED, SUCCEEDED], IDLE, PASS_90, 0, PASSED_90,
+     [], ["idle"], []),
+    ("unit idle note, a test exceeded its execution time allowance", 65, ["** TEST FAILED **"], IDLE, TIMED_OUT_90,
+     1, "CHECK UNIT: FAILED (1 test, 0 compile errors)",
+     ["==> test timeout: OpenTests/opens()", IDLE_LINE, "stalled-x/sample.txt"], [], []),
+    ("unit, the note file isn't there", 0, [RUN_PASSED, SUCCEEDED], None, PASS_90, 0, PASSED_90, [], ["idle"], []),
+]
+
 SUITE_FAILED = "Test Suite 'Selected tests' failed at 2026-11-22 18:20:01.680."
 
 # (line, expected parse_executed result)
@@ -312,7 +465,9 @@ def main():
         failures += not ok
         print(f"{'ok  ' if ok else 'FAIL'} parse_executed {line.strip()[:60]!r}" +
               ("" if ok else f": got {got}, want {want}"))
-    for name, stage, rc, lines, extra, want_code, want_last, must, must_not, *stub in UI_CASES:
+    real_haiku = cr.haiku_summary
+    for name, stage, rc, lines, extra, want_code, want_last, must, must_not, *stub in UI_CASES + UNIT_ISSUE_CASES:
+        cr.haiku_summary = (lambda *_: (HAIKU, None)) if HAIKU in must else real_haiku
         with tempfile.TemporaryDirectory() as workdir:
             code, out = run(stage, rc, lines, stub[0] if stub else None, workdir, extra)
         last = out[-1] if out else ""
@@ -351,6 +506,27 @@ def main():
               ("" if ok else f": got exit {code}, {last!r}; want exit {want_code}, {want_last!r}\n{text}"))
     cr.read_xcresult_finished = real_finished
     real_export = cr.export_attachments
+    cr.export_attachments = lambda xcresult, dest: None
+    for name, rc, lines, note, summary, want_code, want_last, must, must_not, want_unfinished in STALLED_CASES:
+        with tempfile.TemporaryDirectory() as workdir:
+            path = Path(workdir) / "unit-case.log.stalled.txt"
+            kept = Path(workdir) / "kept" / "stalled-unit-case"
+            if note and "ended=yes" in note:
+                note = note + [f"sample={kept / 'sample.txt'}"]
+            if note:
+                path.write_text("\n".join(note) + "\n")
+            code, out = run("unit", rc, lines, summary, workdir, ["--stalled", str(path)])
+            unfinished = [l for p in Path(workdir).glob("*.unfinished.txt") for l in p.read_text().split()]
+            log_kept = (kept / "unit-case.log.gz").exists()
+        last = out[-1] if out else ""
+        text = "\n".join(out)
+        ok = (code == want_code and last == want_last and unfinished == want_unfinished
+              and log_kept == (want_code == 2)
+              and all(m in text for m in must) and not any(m in text for m in must_not))
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {name}" +
+              ("" if ok else f": got exit {code}, {last!r}; want exit {want_code}, {want_last!r}\n{text}"))
+    cr.export_attachments = real_export
     for name, summary, want_timeout in TIMEOUT_CASES:
         calls = []
         cr.export_attachments = lambda xcresult, dest: calls.append(Path(dest))
@@ -372,7 +548,8 @@ def main():
     ok = got == []
     failures += not ok
     print(f"{'ok  ' if ok else 'FAIL'} timed_out_tests with no testFailures key" + ("" if ok else f": got {got}"))
-    total = len(CASES) + len(EXECUTED_CASES) + len(UI_CASES) + len(SELECTION_CASES) + len(TIMEOUT_CASES) + 2
+    total = len(CASES) + len(EXECUTED_CASES) + len(UI_CASES) + len(UNIT_ISSUE_CASES) + len(SELECTION_CASES) + len(TIMEOUT_CASES) \
+        + len(STALLED_CASES) + 2
     print(f"{total - failures}/{total} passed")
     return 1 if failures else 0
 
