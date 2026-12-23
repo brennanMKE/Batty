@@ -92,6 +92,11 @@ public final class SessionNameCache {
     public static let entryCap: Int = 100
     public static let defaultDebounce: Duration = .milliseconds(250)
 
+    /// What the last read of the file gave. An absent file, no `fileURL` and a
+    /// file this cache wrote all count as loaded: a write over them loses
+    /// nothing.
+    private enum LoadState { case loaded, damaged, readFailed }
+
     private var entriesByPath: [String: SessionNameCacheEntry]
     private let fileURL: URL?
     private let fileManager: FileManager
@@ -99,7 +104,10 @@ public final class SessionNameCache {
     private let clock: () -> Date
     let homeDirectory: String
     private let temporaryDirectory: String
+    @ObservationIgnored private let readFile: @MainActor (URL) throws -> Data
     @ObservationIgnored private var pendingSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var hasUnsavedChanges = false
+    @ObservationIgnored private var loadState: LoadState
 
     /// Without a `fileURL` nothing is loaded or saved. The app passes
     /// `canonicalFileURL()`.
@@ -109,7 +117,8 @@ public final class SessionNameCache {
         debounce: Duration = SessionNameCache.defaultDebounce,
         clock: @escaping () -> Date = Date.init,
         homeDirectory: String = NSHomeDirectory(),
-        temporaryDirectory: String = NSTemporaryDirectory()
+        temporaryDirectory: String = NSTemporaryDirectory(),
+        readFile: @escaping @MainActor (URL) throws -> Data = { try Data(contentsOf: $0) }
     ) {
         self.fileManager = fileManager
         self.homeDirectory = homeDirectory
@@ -118,7 +127,10 @@ public final class SessionNameCache {
         self.clock = clock
         UserDataFolders.checkNotRealUserData(fileURL, "SessionNameCache")
         self.fileURL = fileURL
-        self.entriesByPath = Self.loadFromDisk(fileURL: fileURL, fileManager: fileManager, home: homeDirectory, temporaryDirectory: temporaryDirectory)
+        self.readFile = readFile
+        let loaded = Self.loadFromDisk(fileURL: fileURL, readFile: readFile, home: homeDirectory, temporaryDirectory: temporaryDirectory)
+        self.entriesByPath = loaded.entries
+        self.loadState = loaded.state
     }
 
     /// This app's own Application Support directory name, derived from
@@ -270,6 +282,7 @@ public final class SessionNameCache {
         entriesByPath.values.sorted { $0.lastUsedAt > $1.lastUsedAt }
     }
 
+    /// Writes any unsaved change now. With none it leaves the file alone.
     public func save() {
         pendingSaveTask?.cancel()
         pendingSaveTask = nil
@@ -277,6 +290,7 @@ public final class SessionNameCache {
     }
 
     private func scheduleSave() {
+        hasUnsavedChanges = true
         pendingSaveTask?.cancel()
         let debounce = self.debounce
         pendingSaveTask = Task { @MainActor [weak self] in
@@ -287,16 +301,64 @@ public final class SessionNameCache {
     }
 
     private func writeNow() {
-        guard let fileURL else { return }
+        guard hasUnsavedChanges, let fileURL else { return }
+        if loadState == .readFailed { readAgain() }
         let file = SessionNameCacheFile(entries: snapshot())
         do {
             try ensureContainerExists(for: fileURL)
             let data = try SessionNameCacheFile.prettyEncoder.encode(file)
+            if loadState != .loaded {
+                try setAsideUnloadedFile(at: fileURL)
+                loadState = .loaded
+            }
             try writeAtomically(data: data, to: fileURL)
+            hasUnsavedChanges = false
             logger.debug("session name cache saved (\(file.entries.count) entries, \(data.count) bytes)")
         } catch {
             logger.error("session name cache save failed: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// The file may be readable by now. Its entries then go under the ones
+    /// recorded since launch, field by field.
+    private func readAgain() {
+        let loaded = Self.loadFromDisk(fileURL: fileURL, readFile: readFile, home: homeDirectory, temporaryDirectory: temporaryDirectory)
+        loadState = loaded.state
+        guard loaded.state == .loaded, !loaded.entries.isEmpty else { return }
+        entriesByPath.merge(loaded.entries) { recorded, stored in
+            var entry = recorded
+            entry.name = recorded.name ?? stored.name
+            entry.colorIndex = recorded.colorIndex ?? stored.colorIndex
+            entry.symbolName = recorded.symbolName ?? stored.symbolName
+            entry.lastUsedAt = max(recorded.lastUsedAt, stored.lastUsedAt)
+            return entry
+        }
+        enforceCap()
+    }
+
+    /// Renames a file that didn't load, so the write that follows can't lose
+    /// its entries. A rename also works for a file that can't be read. Throws
+    /// when the original is still in place.
+    private func setAsideUnloadedFile(at url: URL) throws {
+        let backup = unusedBackupURL(for: url)
+        do {
+            try fileManager.moveItem(at: url, to: backup)
+            logger.notice("session name cache could not be loaded; the original is kept as \(backup.lastPathComponent, privacy: .public)")
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            logger.info("session name cache that could not be loaded is gone; nothing to keep")
+        }
+    }
+
+    /// Never the name of an earlier backup, which may hold more names.
+    private func unusedBackupURL(for url: URL) -> URL {
+        let first = url.appendingPathExtension("bak")
+        var candidate = first
+        var number = 2
+        while fileManager.fileExists(atPath: candidate.path) {
+            candidate = URL(fileURLWithPath: "\(first.path)-\(number)")
+            number += 1
+        }
+        return candidate
     }
 
     private func enforceCap() {
@@ -310,13 +372,23 @@ public final class SessionNameCache {
 
     private static func loadFromDisk(
         fileURL: URL?,
-        fileManager: FileManager,
+        readFile: @MainActor (URL) throws -> Data,
         home: String,
         temporaryDirectory: String
-    ) -> [String: SessionNameCacheEntry] {
-        guard let fileURL, fileManager.fileExists(atPath: fileURL.path) else { return [:] }
+    ) -> (entries: [String: SessionNameCacheEntry], state: LoadState) {
+        guard let fileURL else { return ([:], .loaded) }
+        let data: Data
         do {
-            let data = try Data(contentsOf: fileURL)
+            data = try readFile(fileURL)
+        } catch {
+            let nsError = error as NSError
+            if nsError.domain == NSCocoaErrorDomain, nsError.code == NSFileReadNoSuchFileError {
+                return ([:], .loaded)
+            }
+            logger.error("session name cache read failed (\(error.localizedDescription, privacy: .public)); starting empty and leaving the file alone")
+            return ([:], .readFailed)
+        }
+        do {
             let decoded = try SessionNameCacheFile.decoder.decode(SessionNameCacheFile.self, from: data)
             var byPath: [String: SessionNameCacheEntry] = [:]
             var dropped = 0
@@ -335,10 +407,10 @@ public final class SessionNameCache {
                 logger.info("session name cache dropped \(dropped) entries for non-project directories")
             }
             logger.debug("session name cache loaded (\(byPath.count) entries)")
-            return byPath
+            return (byPath, .loaded)
         } catch {
-            logger.error("session name cache load failed (\(error.localizedDescription, privacy: .public)); recovering empty")
-            return [:]
+            logger.error("session name cache decode failed (\(error.localizedDescription, privacy: .public)); starting empty and leaving the file alone")
+            return ([:], .damaged)
         }
     }
 

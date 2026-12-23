@@ -127,7 +127,7 @@ struct SessionNameCacheTests {
         #expect(cache.lookup(path: "/work/new") == "new")
     }
 
-    @Test func corruptFileRecoversToEmptySilently() {
+    @Test func corruptFileRecoversToEmptySilently() throws {
         let url = makeTempURL()
         defer { cleanup(url) }
         let dir = url.deletingLastPathComponent()
@@ -142,6 +142,7 @@ struct SessionNameCacheTests {
         cache.record(path: "/work/p", name: "n")
         cache.save()
         #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(try Data(contentsOf: url.appendingPathExtension("bak")) == Data("not valid json {{{".utf8))
 
         let reloaded = SessionNameCache(fileURL: url, debounce: .zero)
         #expect(reloaded.lookup(path: "/work/p") == "n")
@@ -610,5 +611,258 @@ struct SessionNameCacheSymbolTests {
         store.nameCache.save()
         #expect(store.nameCache.url == nil)
         #expect(AppStateStore(preferences: testDefaults.defaults).nameCache.entryCount == 0)
+    }
+}
+
+/// When the cache writes, and what it keeps of a file it couldn't load
+/// (#1065). The delay is an hour, so only `save()` writes.
+@MainActor
+struct SessionNameCacheSaveTests {
+    private let widget = "/Users/test/Developer/Widget"
+    private let gadget = "/Users/test/Developer/Gadget"
+    private let damaged = Data("{".utf8)
+
+    private func makeTempURL() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("batty-name-cache-\(UUID().uuidString)")
+            .appendingPathComponent("session-name-cache.json")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        return url
+    }
+
+    private func cleanup(_ url: URL) {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    private func makeCache(
+        _ url: URL,
+        fileManager: FileManager = .default,
+        readFile: @escaping @MainActor (URL) throws -> Data = { try Data(contentsOf: $0) }
+    ) -> SessionNameCache {
+        SessionNameCache(fileURL: url, fileManager: fileManager, debounce: .seconds(3600), homeDirectory: "/Users/test", readFile: readFile)
+    }
+
+    private func bytes(_ entries: [SessionNameCacheEntry]) throws -> Data {
+        try SessionNameCacheFile.prettyEncoder.encode(SessionNameCacheFile(entries: entries))
+    }
+
+    private func entry(_ path: String, _ name: String) -> SessionNameCacheEntry {
+        SessionNameCacheEntry(path: path, name: name, lastUsedAt: Date(timeIntervalSince1970: 1_000))
+    }
+
+    private func files(beside url: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path).sorted()
+    }
+
+    private func setMode(_ mode: Int, _ url: URL) throws {
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+    }
+
+    private func backup(_ url: URL) -> URL { url.appendingPathExtension("bak") }
+
+    @Test func saveWithNoChangeLeavesTheFileUntouched() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        // Differs from what the cache would write, as the home entry is dropped at load.
+        let original = try bytes([entry(widget, "Widget"), entry("/Users/test", "Home")])
+        try original.write(to: url)
+        let old = Date(timeIntervalSince1970: 1_000_000)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+        let cache = makeCache(url)
+        try #require(cache.entryCount == 1)
+        cache.save()
+        #expect(try Data(contentsOf: url) == original)
+        #expect(try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date == old)
+    }
+
+    @Test func saveAfterAChangeWritesOnce() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        let fm = RecordingFileManager()
+        let cache = makeCache(url, fileManager: fm)
+        cache.record(path: widget, name: "Widget")
+        cache.save()
+        cache.save()
+        #expect(fm.calls == ["move"])
+        #expect(makeCache(url).lookup(path: widget) == "Widget")
+    }
+
+    @Test func aLookupCountsAsAChange() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        try bytes([entry(widget, "Widget")]).write(to: url)
+        let fm = RecordingFileManager()
+        let cache = makeCache(url, fileManager: fm)
+        #expect(cache.lookup(path: widget) == "Widget")
+        cache.save()
+        #expect(fm.calls == ["replace"])
+        let stored = try #require(makeCache(url).snapshot().first)
+        #expect(stored.lastUsedAt > Date(timeIntervalSince1970: 1_000))
+    }
+
+    @Test func noFileAndNoChangeCreatesNoFile() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        makeCache(url).save()
+        #expect(try files(beside: url).isEmpty)
+    }
+
+    @Test func damagedFileIsUntouchedWhenNothingChanged() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        try damaged.write(to: url)
+        makeCache(url).save()
+        #expect(try Data(contentsOf: url) == damaged)
+        #expect(try files(beside: url) == ["session-name-cache.json"])
+    }
+
+    @Test func damagedFileIsKeptAsABackupBeforeTheFirstSave() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        try damaged.write(to: url)
+        let cache = makeCache(url)
+        cache.record(path: widget, name: "Widget")
+        cache.save()
+        cache.record(path: gadget, name: "Gadget")
+        cache.save()
+        #expect(try Data(contentsOf: backup(url)) == damaged)
+        #expect(try files(beside: url) == ["session-name-cache.json", "session-name-cache.json.bak"])
+        let reloaded = makeCache(url)
+        #expect(reloaded.lookup(path: widget) == "Widget")
+        #expect(reloaded.lookup(path: gadget) == "Gadget")
+    }
+
+    @Test func aDamagedFileThatIsGoneDoesNotBlockSaving() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        try damaged.write(to: url)
+        let cache = makeCache(url)
+        try FileManager.default.removeItem(at: url)
+        cache.record(path: widget, name: "Widget")
+        cache.save()
+        #expect(try files(beside: url) == ["session-name-cache.json"])
+        #expect(makeCache(url).lookup(path: widget) == "Widget")
+    }
+
+    @Test func unreadableFileIsUntouchedWhenNothingChanged() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        let original = try bytes([entry(widget, "Widget")])
+        try original.write(to: url)
+        try setMode(0o000, url)
+        let cache = makeCache(url)
+        try #require(cache.entryCount == 0)
+        cache.save()
+        #expect(try files(beside: url) == ["session-name-cache.json"])
+        try setMode(0o600, url)
+        #expect(try Data(contentsOf: url) == original)
+    }
+
+    @Test func unreadableFileIsKeptAsABackupBeforeTheFirstSave() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        let original = try bytes([entry(widget, "Widget")])
+        try original.write(to: url)
+        try setMode(0o000, url)
+        let cache = makeCache(url)
+        try #require(cache.entryCount == 0)
+        cache.record(path: gadget, name: "Gadget")
+        cache.save()
+        try setMode(0o600, backup(url))
+        #expect(try Data(contentsOf: backup(url)) == original)
+        #expect(makeCache(url).snapshot().map(\.path) == [gadget])
+    }
+
+    @Test func aFileThatCanBeReadAgainIsMergedNotBackedUp() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        let other = "/Users/test/Developer/Other"
+        var stored = entry(widget, "Widget")
+        stored.symbolName = "leaf.fill"
+        try bytes([stored, entry(gadget, "Old Gadget")]).write(to: url)
+        let gate = ProjectFileReadGate()
+        gate.failure = ProjectFileReadGate.cocoaReadError(posix: .EMFILE)
+        let cache = makeCache(url, readFile: gate.read)
+        try #require(cache.entryCount == 0)
+        gate.failure = nil
+
+        cache.recordColor(path: widget, colorIndex: 7)
+        cache.record(path: gadget, name: "Gadget")
+        cache.recordColor(path: other, colorIndex: 3)
+        cache.save()
+
+        #expect(try files(beside: url) == ["session-name-cache.json"])
+        let byPath = Dictionary(uniqueKeysWithValues: makeCache(url).snapshot().map { ($0.path, $0) })
+        #expect(byPath.count == 3)
+        #expect(byPath[widget]?.name == "Widget")
+        #expect(byPath[widget]?.symbolName == "leaf.fill")
+        #expect(byPath[widget]?.colorIndex == 7)
+        #expect(try #require(byPath[widget]).lastUsedAt > stored.lastUsedAt)
+        #expect(byPath[gadget]?.name == "Gadget")
+        #expect(byPath[other]?.colorIndex == 3)
+    }
+
+    @Test func aReadErrorIsNotTakenForAMissingFile() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        let original = try bytes([entry(widget, "Widget")])
+        try original.write(to: url)
+        let gate = ProjectFileReadGate()
+        gate.failure = ProjectFileReadGate.cocoaReadError(posix: .EACCES)
+        let cache = makeCache(url, readFile: gate.read)
+        cache.record(path: gadget, name: "Gadget")
+        cache.save()
+        #expect(gate.reads == 2)
+        #expect(try Data(contentsOf: backup(url)) == original)
+    }
+
+    @Test func anEarlierBackupIsNeverReplaced() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        let earlier = Data("earlier".utf8)
+        try earlier.write(to: backup(url))
+        try damaged.write(to: url)
+        let cache = makeCache(url)
+        cache.record(path: widget, name: "Widget")
+        cache.save()
+        #expect(try Data(contentsOf: backup(url)) == earlier)
+        #expect(try files(beside: url) == ["session-name-cache.json", "session-name-cache.json.bak", "session-name-cache.json.bak-2"])
+        #expect(try Data(contentsOf: url.appendingPathExtension("bak-2")) == damaged)
+    }
+
+    @Test func aFailedBackupWritesNothingAndKeepsTheChange() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        try damaged.write(to: url)
+        let fm = RecordingFileManager()
+        fm.failMove = true
+        let cache = makeCache(url, fileManager: fm)
+        cache.record(path: widget, name: "Widget")
+        cache.save()
+        #expect(fm.calls == ["move"])
+        #expect(try Data(contentsOf: url) == damaged)
+        #expect(try files(beside: url) == ["session-name-cache.json"])
+        #expect(cache.snapshot().map(\.name) == ["Widget"])
+
+        fm.failMove = false
+        cache.save()
+        #expect(try Data(contentsOf: backup(url)) == damaged)
+        #expect(makeCache(url).lookup(path: widget) == "Widget")
+    }
+
+    @Test func aFailedWriteIsRetriedByTheNextSave() throws {
+        let url = try makeTempURL()
+        defer { cleanup(url) }
+        let original = try bytes([entry(widget, "Widget")])
+        try original.write(to: url)
+        let fm = RecordingFileManager()
+        fm.failReplace = true
+        let cache = makeCache(url, fileManager: fm)
+        cache.record(path: gadget, name: "Gadget")
+        cache.save()
+        #expect(try Data(contentsOf: url) == original)
+        fm.failReplace = false
+        cache.save()
+        #expect(makeCache(url).lookup(path: gadget) == "Gadget")
     }
 }

@@ -24,6 +24,10 @@ You navigate four nested things, from outside in:
 - **AI agents and servers** — optional; see [AI Agents and Servers](12-ai-agents.md).
 - **Keep terminals running** — on by default; your terminals can keep running when Batty quits, crashes or updates. See [Keep Terminals Running](13-keep-terminals-running.md).
 
+## Updates
+
+Batty checks for a new version about once a day. **Settings → General → Updates** turns that off, or lets Batty download and install updates by itself. **Batty → Check for Updates…** checks at any time.
+
 ## Try this
 
 1. Type `pwd` and press Return.

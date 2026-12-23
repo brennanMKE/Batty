@@ -34,6 +34,9 @@ public final class UpdaterController {
 
     private var running: Running
     private var checkObserver: (any NSObjectProtocol)?
+    /// Settings › General › Updates. Nil when this build has no feed or runs
+    /// the headless updater.
+    private(set) var settings: UpdateSettingsModel?
 
     public var isConfigured: Bool {
         guard let url = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String else {
@@ -51,15 +54,18 @@ public final class UpdaterController {
             autoLogger.error("\(SparkleAutoConfirm.logPrefix, privacy: .public)ignored: SUFeedURL is empty")
         }
 
-        switch SparkleAutoConfirm.backend(mode: mode, hasFeedURL: hasFeedURL) {
+        let backend = SparkleAutoConfirm.backend(mode: mode, hasFeedURL: hasFeedURL)
+        switch backend {
         case .standard:
             let delegate = UpdaterDelegate(refusesBackgroundChecks: false)
             self.delegate = delegate
-            self.running = .standard(SPUStandardUpdaterController(
+            let controller = SPUStandardUpdaterController(
                 startingUpdater: hasFeedURL,
                 updaterDelegate: delegate,
                 userDriverDelegate: nil
-            ))
+            )
+            self.running = .standard(controller)
+            self.settings = .offered(hasFeedURL: hasFeedURL, backend: backend, source: SparkleUpdateSettings(updater: controller.updater))
         case .headless(let mode):
             let driver = SparkleAutoConfirmUserDriver(mode: mode)
             let delegate = UpdaterDelegate(refusesBackgroundChecks: true)

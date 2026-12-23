@@ -1,9 +1,35 @@
 <!-- Held draft (website/.deploy-hold). At the 1.6.6 release, paste the
      article below at the top of changelog.html's list, set the date in its
      <h2>, and delete this file ("Per-release workflow" step 3 in
-     website/README.md). -->
+     website/README.md).
+
+     Also at the 1.6.6 release, not before, change website/privacy.html
+     (#1030). Until then its text about the checks is true.
+     1. Replace the paragraph "Settings has no switch for these checks…", the
+        defaults command below it and the "Check for Updates…" paragraph with:
+        <p>
+            To turn these checks off, open <strong>Settings → General →
+            Updates</strong> and turn off <strong>Check for updates
+            automatically</strong>. <strong>Check for Updates…</strong> in the
+            Batty menu still works.
+        </p>
+     2. In the paragraph above it, replace: or on its own if you ticked
+        "Automatically download and install updates in the future"
+        with: or on its own if you turned that on in Settings or in the update
+        window
+     3. Change "Batty 1.6.5" to "Batty 1.6.6" and the "Last updated" date,
+        after checking that 1.6.6 adds no other connection. #1087 contacts a
+        paired server's ports when a localhost link is used: make sure the
+        page covers it.
+     4. Regenerate sitemap.xml (step 8). -->
         <article id="v1-6-6">
             <h2>1.6.6 — unreleased</h2>
+            <h3>New</h3>
+            <ul>
+                <li><strong>A switch for update checks.</strong> Settings → General → Updates turns off the daily check for
+                a new version, or lets Batty download and install updates by itself. Nothing changes unless you use it, and
+                Check for Updates… always works. (#1030)</li>
+            </ul>
             <h3>Fixes</h3>
             <ul>
                 <li><strong>localhost links in remote terminals.</strong> A <code>localhost</code> link in a remote
@@ -12,5 +38,11 @@
                 when a program opens the link. If it isn't shared, nothing opens and Batty says how to share it:
                 <code>batty server share --port 3000 --tailnet</code> on that Mac. A sign-in page that returns to
                 <code>localhost</code> still opens, with a note that it may not finish. (#1087)</li>
+                <li><strong>A Session's symbol comes back.</strong> With Keep terminals running on, a symbol you chose with
+                Set Symbol… or <code>batty session set</code> was lost when Batty reopened, unless the folder remembered it.
+                It now comes back like the Session's name and color. (#1067)</li>
+                <li><strong>Remembered names, colors and symbols are never overwritten by accident.</strong> If Batty
+                couldn't read the file that remembers them for each folder, quitting replaced it with an empty one. Batty now
+                leaves the file alone, and keeps a copy beside it before it saves anything new. (#1065)</li>
             </ul>
         </article>

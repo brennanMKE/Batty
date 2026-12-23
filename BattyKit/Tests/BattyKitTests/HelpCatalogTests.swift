@@ -56,6 +56,11 @@ struct HelpCatalogTests {
         }
     }
 
+    @Test func helpNamesTheUpdatesSettings() throws {
+        let file = Self.helpFolder().appending(path: "01-overview.md", directoryHint: .notDirectory)
+        #expect(try String(contentsOf: file, encoding: .utf8).contains("**Settings → General → Updates**"))
+    }
+
     @Test func keepTerminalsRunningPageNamesNoTestingAidAndOnlyNamesBetaOnPurpose() throws {
         let file = Self.helpFolder().appending(path: "13-keep-terminals-running.md", directoryHint: .notDirectory)
         let text = try String(contentsOf: file, encoding: .utf8)

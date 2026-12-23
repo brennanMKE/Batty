@@ -146,6 +146,19 @@ struct HostLayoutRemoteTabTests {
         #expect(full.sessions[1].layout.panes.allSatisfy { $0.isAllRemote })
     }
 
+    @Test func chosenSymbolRoundTripsOnARemoteOnlySession() throws {
+        let session = SessionRuntime(tree: SplitTree(root: .leaf(remoteOnlyPane([attachSpec("t2")]))))
+        let source = window([session])
+        #expect(source.setSessionSymbol(id: session.id, to: "leaf.fill"))
+        let snapshot = try roundTrip([source])
+        #expect(snapshot.windows.isEmpty)
+        let rebuilt = rebuild(snapshot, remote: remoteRestore(open: true, log: RemoteFactoryLog()))
+        let restored = try #require(rebuilt.first?.sessions.first)
+        #expect(restored.tree.allPanes.flatMap(\.tabs).allSatisfy { $0.isRemote })
+        #expect(restored.sessionSymbolName == "leaf.fill")
+        #expect(restored.symbolOverride)
+    }
+
     @Test func layoutWithNothingRemoteWritesNoRemoteCopy() throws {
         let snapshot = try roundTrip([window([SessionRuntime(tree: SplitTree(root: .leaf(PaneRuntime(tabs: [localTab()]))))])])
         #expect(snapshot.windowsWithRemote == nil)
