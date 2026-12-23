@@ -107,46 +107,19 @@ nonisolated struct StaticFileServerTests {
         await shutDown(holder)
     }
 
-    /// Starts `server` on a port below the kernel's ephemeral range
-    /// (49152-65535), which a `port 0` bind or outgoing connection elsewhere
-    /// in the run is never handed. The walk starts from an offset of the
-    /// process id so parallel runs start apart, and skips a port only when
-    /// something already holds it.
-    private func startedOnAFixedPort(_ fixture: StaticServerFixture) async throws -> (StaticFileServer, UInt16) {
-        let base = 40_000 + UInt16(getpid() % 4_000)
-        for offset in 0..<48 {
-            let port = base + (UInt16(offset) * 97) % 4_000
-            let server = try makeServer(fixture)
-            let result = await boundedValue { () -> Result<UInt16, StaticServerError> in
-                do throws(StaticServerError) { return .success(try await server.start(port: port)) } catch { return .failure(error) }
-            }
-            switch try #require(result) {
-            case .success(let bound):
-                return (server, bound)
-            case .failure(.portInUse(_)):
-                server.stop()
-                continue
-            case .failure(let error):
-                server.stop()
-                throw error
-            }
-        }
-        throw StaticServerError.bindFailed("no free port among 48 below the ephemeral range")
-    }
-
-    /// Binds a port outside the ephemeral range, so no other test in a
-    /// parallel run can be handed it between the stop and the rebind: a
-    /// `.portInUse` here means the stopped listener still held it.
+    /// The rebind gets one try on a port nobody else is handed: a
+    /// `.portInUse` there means the stopped listener still held it.
     @Test func stopFreesThePortForANewServer() async throws {
         let fixture = try StaticServerFixture()
         defer { fixture.remove() }
-        let (first, port) = try await startedOnAFixedPort(fixture)
+        let first = try makeServer(fixture)
         defer { first.stop() }
+        let reservation = try await ReservedLoopbackPort.reserve { try await started(first, port: $0) }
+        defer { reservation.release() }
         await shutDown(first)
         let second = try makeServer(fixture)
         defer { second.stop() }
-        let again = try await started(second, port: port)
-        #expect(again == port)
+        #expect(try await started(second, port: reservation.port) == reservation.port)
         await shutDown(second)
     }
 

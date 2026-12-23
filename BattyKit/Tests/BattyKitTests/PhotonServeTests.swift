@@ -67,21 +67,22 @@ struct PhotonInstallTests {
 }
 
 struct LoopbackPortPickerTests {
+    /// Another program can take the picked port before this binds it, so
+    /// `EADDRINUSE` gets another pick. A picker that keeps its socket open
+    /// fails every try.
     @Test nonisolated func pickReturnsANonZeroPortThatCanBeBound() throws {
-        let port = try #require(LoopbackPortPicker.pick())
-        #expect(port > 0)
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        #expect(fd >= 0)
-        defer { close(fd) }
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = port.bigEndian
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let bound = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        var taken: [UInt16] = []
+        for _ in 0..<5 {
+            let port = try #require(LoopbackPortPicker.pick())
+            #expect(port > 0)
+            let descriptor = try #require(LoopbackBind.socket(type: SOCK_STREAM))
+            defer { close(descriptor) }
+            let error = LoopbackBind.bind(descriptor, port: port)
+            if error == 0 { return }
+            try #require(error == EADDRINUSE, "bind to \(port) failed: errno \(error)")
+            taken.append(port)
         }
-        #expect(bound == 0)
+        Issue.record("every picked port was in use: \(taken)")
     }
 }
 

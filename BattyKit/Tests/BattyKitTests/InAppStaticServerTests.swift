@@ -326,18 +326,6 @@ struct InAppStaticServerRealSocketTests {
         await boundedValue { await RawHTTPTestClient.send(RawHTTPTestClient.get("/", port: port), port: port) } ?? nil
     }
 
-    private func freePort(_ fixture: StaticServerFixture) async throws -> UInt16 {
-        let probe = StaticFileServer(resolver: try #require(StaticFilePathResolver(root: fixture.root)), injectsReloadScript: false)
-        defer { probe.stop() }
-        let result = await boundedValue { () -> Result<UInt16, StaticServerError> in
-            do throws(StaticServerError) { return .success(try await probe.start(port: nil)) } catch { return .failure(error) }
-        }
-        let port = try #require(result).get()
-        probe.stop()
-        #expect(await awaitBounded { await probe.waitUntilStopped() })
-        return port
-    }
-
     private func backend(_ fixture: StaticServerFixture) throws -> InAppStaticServerBackend {
         InAppStaticServerBackend(
             resolver: try #require(StaticFilePathResolver(root: fixture.root)), injectsReloadScript: false,
@@ -351,13 +339,20 @@ struct InAppStaticServerRealSocketTests {
         return try #require(result).get()
     }
 
+    /// The Restart that follows gets one try, so a listener the backend
+    /// hasn't released yet fails the test.
+    private func serveOnAReservedPort(_ backend: InAppStaticServerBackend) async throws -> ReservedLoopbackPort {
+        try await ReservedLoopbackPort.reserve { @MainActor port in try await self.serve(backend, port: port) }
+    }
+
     @Test func stopThenResumeRebindsTheSameFixedPortAndServes() async throws {
         let fixture = try StaticServerFixture()
         defer { fixture.remove() }
-        let port = try await freePort(fixture)
         let backend = try backend(fixture)
         defer { backend.stopServing() }
-        #expect(try await serve(backend, port: port) == port)
+        let reservation = try await serveOnAReservedPort(backend)
+        defer { reservation.release() }
+        let port = reservation.port
         #expect(await get(port)?.status == 200)
         backend.stopServing()
         let resumed = await boundedValue { @MainActor () -> StaticServerError? in
@@ -374,9 +369,11 @@ struct InAppStaticServerRealSocketTests {
     @Test func entryRestartOfARunningServerServesAgain() async throws {
         let fixture = try StaticServerFixture()
         defer { fixture.remove() }
-        let port = try await freePort(fixture)
         let backend = try backend(fixture)
-        #expect(try await serve(backend, port: port) == port)
+        defer { backend.stopServing() }
+        let reservation = try await serveOnAReservedPort(backend)
+        defer { reservation.release() }
+        let port = reservation.port
         let clock = TestClock()
         let content = ServerEntry(
             port: port, url: URL(string: "http://127.0.0.1:\(port)/"), backend: backend, clock: clock,
