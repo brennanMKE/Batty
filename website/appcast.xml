@@ -27,6 +27,27 @@
         Newest item must come first — Sparkle ranks by sparkle:version.
     -->
     <item>
+      <title>1.6.6</title>
+      <pubDate>Wed, 23 Dec 2026 00:00:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://batty.sstools.co/changelog.html#v1-6-6</sparkle:releaseNotesLink>
+      <description><![CDATA[
+        <h2>Menus that stay open, and pastes that arrive</h2>
+        <p><strong>File &#8594; Open Project on Remote</strong> no longer closes while agents work in your remote terminals, so you can choose a Project.</p>
+        <p>Pasting text that was copied on another Mac no longer freezes Batty, and large pastes arrive whole.</p>
+        <p>A <code>localhost</code> link in a remote terminal opens the page on the other Mac if its port is shared there. If it isn't, Batty says how to share it.</p>
+        <p>With a server paired, the Project Editor fits its window again. A Project that opens on a server no longer needs a folder on this Mac.</p>
+        <p>You can turn off update checks in Settings &#8594; General &#8594; Updates.</p>
+      ]]></description>
+      <enclosure
+        url="https://batty.sstools.co/downloads/Batty-1.6.6.dmg"
+        sparkle:version="202612231632"
+        sparkle:shortVersionString="1.6.6"
+        sparkle:edSignature="036qbtfmgYUS81k0g3RSAAT2OpAufoJRdJv1ZbwA/jM138OTIjPdlOjQ9i+djOBhMGX7AnWrJkAMGQ/oVa0+Cw=="
+        length="53465837"
+        type="application/octet-stream" />
+    </item>
+    <item>
       <title>1.6.5</title>
       <pubDate>Wed, 23 Dec 2026 00:00:00 +0000</pubDate>
       <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>

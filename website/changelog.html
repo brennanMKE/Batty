@@ -15,6 +15,61 @@
         <h1>Changelog</h1>
     </header>
     <main class="changelog">
+        <article id="v1-6-6">
+            <h2>1.6.6 — 2026-12-23</h2>
+            <p class="meta">Opening a Project on a server from the File menu, large pastes, and localhost links from other Macs.</p>
+            <h3>New</h3>
+            <ul>
+                <li><strong>A switch for update checks.</strong> Settings → General → Updates turns off the daily check for
+                a new version, or lets Batty download and install updates by itself. Nothing changes unless you use it, and
+                Check for Updates… always works. (#1030)</li>
+            </ul>
+            <h3>Fixes</h3>
+            <ul>
+                <li><strong>Menus stay open.</strong> While a program in a remote terminal changed its title, as agents
+                do when they work, File → Open Project on Remote closed again and again, so you couldn't choose a Project. An open menu now stays as it is until you close it. (#0976)</li>
+                <li><strong>Pasting no longer freezes Batty.</strong> If the text was copied on another Mac, for example
+                through Screen Sharing, and hadn't arrived yet, ⌘V froze every window until it did. Batty now keeps working
+                and shows "Waiting for the clipboard…" in the Pane. Keys you type there follow the text, Esc cancels, and
+                after 15 seconds Batty gives up and says so. A paste always goes to the Tab you started it in, also after
+                "Paste 2 lines?". (#1096)</li>
+                <li><strong>Large pastes arrive whole.</strong> With Keep terminals running on, a paste of more than about
+                1&nbsp;MB could lose its end when the program read slowly. The program then took every key as pasted text, so
+                Esc and <code>:wq</code> did nothing in <code>nvim</code>. A paste now arrives complete and in order, and a
+                program never stays stuck in one, even if Batty quits in the middle. <strong>Ctrl-C</strong> stops a paste
+                that is still going in. The largest paste is 16&nbsp;MB; for a larger one Batty says so and sends nothing.
+                (#1095)</li>
+                <li><strong>The top of the Project Editor fits its window again.</strong> With a server paired, it had large
+                gaps, labels without text and fields too short to read, and it could be wider than the window. It now has
+                one row each for the name, the <strong>Folder</strong> and the <strong>Server</strong>, and everything fits
+                at the smallest window size. <strong>Server</strong> was called <strong>Remote</strong>; when you choose
+                one, its folder and <strong>Open on</strong> are in the same row. (#1092)</li>
+                <li><strong>localhost links in remote terminals.</strong> A <code>localhost</code> link in a remote
+                terminal opened your Mac's own <code>localhost</code>: nothing, or a different project's server. Batty now
+                opens the page at the other Mac's Tailscale address if the port is shared there, both when you ⌘-click and
+                when a program opens the link. If it isn't shared, nothing opens and Batty says how to share it:
+                <code>batty server share --port 3000 --tailnet</code> on that Mac. A sign-in page that returns to
+                <code>localhost</code> still opens, with a note that it may not finish. (#1087)</li>
+                <li><strong>A Session's symbol comes back.</strong> With Keep terminals running on, a symbol you chose with
+                Set Symbol… or <code>batty session set</code> was lost when Batty reopened, unless the folder remembered it.
+                It now comes back like the Session's name and color. (#1067)</li>
+                <li><strong>Remembered names, colors and symbols are never overwritten by accident.</strong> If Batty
+                couldn't read the file that remembers them for each folder, quitting replaced it with an empty one. Batty now
+                leaves the file alone, and keeps a copy beside it before it saves anything new. (#1065)</li>
+                <li><strong>A Project can be saved when its folder isn't on this Mac.</strong> Changing the name or color
+                of a Project whose drive isn't connected was refused. Batty now shows a warning and saves. The folder is
+                checked when the Project opens. (#1090)</li>
+                <li><strong>A Project that opens on a server doesn't need a folder on this Mac.</strong> Leave its
+                <strong>Folder</strong> empty, or use <code>batty project edit &lt;name&gt; --no-path</code>. If you set it to open on
+                this Mac, Batty asks for a folder then. Batty 1.6.0 to 1.6.5 on another Mac keeps such a Project and opens
+                it on the server. (#1090)</li>
+                <li><strong>Update Project keeps the folders on the server's own Mac.</strong> If a Project opens on a
+                server and you opened it on that Mac itself, Update Project and <code>batty project edit
+                --from-session</code> set every Tab and Git Status folder back to the Project's folder. They now keep
+                them. (#1165)</li>
+            </ul>
+        </article>
+
         <article id="v1-6-5">
             <h2>1.6.5 — 2026-12-22</h2>
             <p class="meta">Remote terminals: batty commands, saved Projects and links now work on the right Mac.</p>

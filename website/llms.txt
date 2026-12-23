@@ -12,7 +12,7 @@ Agents running in a Batty Pane can drive Batty through the `batty` command or th
 ## Downloads
 
 - [batty-cli skill](https://batty.sstools.co/docs/skill/batty-cli-skill-latest.zip): Agent Skill zip for Claude and other skill-aware agents
-- [Batty 1.6.5 for macOS](https://batty.sstools.co/downloads/Batty-1.6.5.dmg)
+- [Batty 1.6.6 for macOS](https://batty.sstools.co/downloads/Batty-1.6.6.dmg)
 
 ## Optional
 
