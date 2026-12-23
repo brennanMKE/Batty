@@ -491,9 +491,33 @@ nonisolated struct HostClientRetryTests {
             Issue.record("no attempt on the ready event")
             return
         }
+        // Once connected, the heartbeat sleeps on this clock.
+        #expect(clock.pendingCount == 0)
         helper.send(Self.ack)
         #expect(await status.next { if case .connected = $0 { true } else { false } } != nil)
-        #expect(clock.pendingCount == 0)
+        #expect(opener.openCount == 2)
+        helper.close()
+    }
+
+    @Test func connectingOnTheReadyEventLeavesNoRetryTimer() async {
+        let clock = TestClock()
+        let opener = SequenceOpener(failures: 1)
+        let ready = ManualHostReadySignal()
+        let client = client(opener, clock: clock, ready: ready)
+        let status = statuses(client)
+        client.start()
+        #expect(await clock.waitForSleepers(1))
+        ready.fire()
+        guard let helper = await opener.helpers.next(), case .hello? = await helper.next() else {
+            Issue.record("no attempt on the ready event")
+            return
+        }
+        helper.send(Self.ack)
+        #expect(await status.next { if case .connected = $0 { true } else { false } } != nil)
+        // The longest retry delay; the first heartbeat is due only at 5 s.
+        #expect(await clock.advance(by: .seconds(2)) == 0)
+        client.queue.sync {}
+        #expect({ if case .connected = client.currentStatus { true } else { false } }())
         #expect(opener.openCount == 2)
         helper.close()
     }
