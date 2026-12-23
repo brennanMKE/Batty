@@ -280,7 +280,7 @@ MCP tool names are the verb paths with underscores and behave as their verbs. "R
 | Clipboard write by a program (OSC 52) | This Mac's clipboard, with the same confirmation as a local Tab | Right | #0974 covers copying out of Codex |
 | Bell, OSC 9 and OSC 777 notifications | Reach the client's Tab and Bell Feed like a local Tab's | Right; `batty notify` uses this in 1.6.x | #1037, #1008 |
 | Title, working folder (OSC 7) | Applied to the Tab; the folder is the host's path, never looked up or remembered on this Mac (#1060) | Right. Used to fill in the server's folder when saving a Project. | #1038 |
-| Drop a file from this Mac on a remote Tab | Pastes this Mac's path, which doesn't exist on the host | Say so instead of pasting a wrong path; copying the file there is a later decision | #1055 |
+| Drop a file from this Mac on a remote Tab | Pastes this Mac's path, which doesn't exist on the host | Insert the path as the server knows it. The user's own sync brings the file; copying it through Belfry was declined | #1055 |
 | Dev server started in the terminal | Runs on the host; this Mac has no list and often no route | Host; the client can open a tailnet or LAN URL. Listing on the client is later. | #0992 |
 | Save Session as Project from the menu | Right Session, but no server filled in, so the Project opens local shells | Fills in Remote, Remote folder and Open on | #1038 |
 
@@ -309,7 +309,7 @@ MCP tool names are the verb paths with underscores and behave as their verbs. "R
 ### 1.7.0 and later
 
 - **1.7.0:** the channel with the Tell verbs, `notify`, `project create --from-session`, the look and names, status views, Reminders, and showing a terminal. Remote terminals are on by default in 1.7.0 (#1001), so every Project verb must be right by then.
-- **Later (1.8.0):** `server` verbs listing on the client (#0992), file drops (#1055), requests from a Linux host without `batty` (`belfry request`, with #1025), closing what a terminal opened.
+- **Later (1.8.0):** `server` verbs listing on the client (#0992), requests from a Linux host without `batty` (`belfry request`, with #1025), closing what a terminal opened.
 
 ## 6. Risks, tests, and what to cut
 

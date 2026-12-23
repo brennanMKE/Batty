@@ -202,7 +202,7 @@ says why.
 | P3 Belfry binding (1.6.x) | #1051, then #1052, #1053, #1054 | **Belfry 0187, released** | #1053 can start after #1047 |
 | P4 Two-Mac tests | #0989, #0990, #0991, #0993, #0994, #0997, and the checklist in #1054 | Belfry 0187 for the channel rows | The user runs them with Beta builds |
 | P5 Edge cases (1.6.x) | #1087, #1090, #1088, #1089, #1085 (a decision), then #1084 | no | #1087 and #1090 can go any time; #1084 after #1046 and #1050 |
-| P6 Files to the server (1.6.x) | #1055 with #1086 | **An upload, not approved or filed** | The first step needs no Belfry change |
+| P6 Dropped and pasted files (1.6.x) | #1055 with #1086 | no | Inserts the server's path for the file; the user declined copying files through Belfry (2026-12-22) |
 | Running Projects (1.6.x) | #1033: #1023, then #1034 | **Belfry 0182, 0184, 0185, 0186; 0016 for #1034** | The order is in #1033 |
 | Later | The client side of #0992 | not filed | |
 
