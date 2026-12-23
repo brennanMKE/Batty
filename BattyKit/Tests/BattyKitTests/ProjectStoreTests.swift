@@ -442,27 +442,6 @@ struct ProjectStoreTests {
     }
 }
 
-private final class RecordingFileManager: FileManager {
-    nonisolated(unsafe) var calls: [String] = []
-    nonisolated(unsafe) var sources: [URL] = []
-    nonisolated(unsafe) var failReplace = false
-
-    nonisolated override init() { super.init() }
-
-    nonisolated override func replaceItem(at originalItemURL: URL, withItemAt newItemURL: URL, backupItemName: String?, options: FileManager.ItemReplacementOptions = [], resultingItemURL resultingURL: AutoreleasingUnsafeMutablePointer<NSURL?>?) throws {
-        calls.append("replace")
-        sources.append(newItemURL)
-        if failReplace { throw CocoaError(.fileWriteUnknown) }
-        try super.replaceItem(at: originalItemURL, withItemAt: newItemURL, backupItemName: backupItemName, options: options, resultingItemURL: resultingURL)
-    }
-
-    nonisolated override func moveItem(at srcURL: URL, to dstURL: URL) throws {
-        calls.append("move")
-        sources.append(srcURL)
-        try super.moveItem(at: srcURL, to: dstURL)
-    }
-}
-
 @MainActor
 struct ProjectStoreSharedImageTests {
     private static let stamp = Date(timeIntervalSince1970: 1_750_000_000)

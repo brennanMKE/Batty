@@ -100,8 +100,11 @@ currently provides.
 A name cache at `~/Library/Application Support/Batty/session-name-cache.json`
 records the most recent user-chosen Session title per working directory. When a
 new Session opens in a directory that matches a cached entry, the cached name is
-applied automatically. Writes are atomic and debounced; the cache is capped at
-100 entries with LRU eviction. Default `Session N` names are not written to the
+applied automatically. Writes are atomic and debounced, and a quit writes only
+unsaved changes; the cache is capped at 100 entries with LRU eviction. A file
+Batty can't read is left alone until something new is remembered, then kept as
+`session-name-cache.json.bak` (`.bak-2`, … if that exists) before the first
+save. Default `Session N` names are not written to the
 cache.
 
 **Invariants:**
@@ -544,6 +547,13 @@ Shift-only combos to avoid shadowing terminal input. Reserved system combos
 (`Cmd-Q`, `Cmd-H`, `Cmd-M`, `Cmd-Tab`, `Cmd-,`) trigger a warning row but are
 still saved.
 
+General ends with an **Updates** section (`[1030]`): "Check for updates
+automatically" and "Download and install updates automatically", which is
+disabled while the first is off. Sparkle's own keys, `SUEnableAutomaticChecks`
+and `SUAutomaticallyUpdate`, are the only store; Batty writes them only when the
+user moves a switch, and the switches follow a change made in Sparkle's window
+or with `defaults`. Without a feed URL, as in Batty Beta, the section is absent.
+
 See `shortcuts.md` for the full routing architecture, persistence format,
 recorder behavior, reserved combos, and the rationale for the NSEvent monitor
 approach.
@@ -586,6 +596,8 @@ approach.
 - `settings.content.<name>` — each content pane view.
 - `settings.toggle.<key>` — each `Toggle`; `accessibilityValue` is `"on"` or
   `"off"`.
+- `settings.updates.checkAutomatically`, `settings.updates.installAutomatically`
+  — the two switches in General's Updates section.
 - `settings.shortcut-row.<action>` — each row in the Shortcuts pane.
 - `settings.shortcut-recorder.<action>` — the recorder field in each row.
 

@@ -154,6 +154,24 @@ nonisolated final class SettingsTests: XCTestCase {
         XCTAssertEqual("\(toggle.value ?? "")", "0", "Move sessions you work in into the top 5 must be off by default")
     }
 
+    /// Batty Beta has no update feed, so it has no update settings to show.
+    @MainActor
+    func testGeneralSettingsHidesUpdatesWithoutAFeed() throws {
+        let app = BattyUITestHarness.launchBatty()
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        app.typeKey(",", modifierFlags: [.command])
+        let general = app.toolbars.buttons["General"]
+        XCTAssertTrue(general.waitForExistence(timeout: 10))
+        general.click()
+
+        XCTAssertTrue(app.descendants(matching: .any)["settings-always-show-servers"].waitForExistence(timeout: 10),
+                      "General must have loaded down to Servers, the section above Updates")
+        XCTAssertFalse(app.descendants(matching: .any)["settings.updates.checkAutomatically"].exists,
+                       "Updates must be hidden in a build with no feed URL")
+    }
+
     @MainActor
     func testAdvancedSettingsHidesRemoteTerminalsWhenFlagForcedOff() throws {
         let app = BattyUITestHarness.launchBatty(

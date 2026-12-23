@@ -121,6 +121,16 @@ struct HostLayoutHeldRemoteTests {
         #expect(none[0].selectedSessionID == remoteSession.id)
     }
 
+    @Test func heldSessionKeepsItsChosenSymbol() {
+        let windowID = UUID()
+        let localSession = Self.session(.pane(Self.pane([Self.local()])))
+        var remoteSession = Self.session(.pane(Self.pane([Self.remote()])))
+        remoteSession.chosenSymbolName = "leaf.fill"
+        let held = [Self.window(windowID, [localSession, remoteSession])]
+        let merged = Snapshot.mergingHeld([Self.window(windowID, [localSession])], held: Self.tabsHeld(held))
+        #expect(merged[0].sessions.map(\.chosenSymbolName) == [nil, "leaf.fill"])
+    }
+
     @Test func heldRemoteTabOfAPaneTheUserClosedIsDropped() {
         let sessionID = UUID()
         let mixed = Self.pane([Self.local(), Self.remote()])

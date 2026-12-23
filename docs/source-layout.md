@@ -16,7 +16,7 @@ no `Package.swift` change.
 | `Commands/` | Menu commands, keyboard shortcuts, focus plumbing, command-level state | `BattyCommands`, `BattyShortcuts`, `FocusedValues`, `PaneFocus`, `TerminalSurfaceFocuser` |
 | `Theme/` | Theme model and preference | `Theme`, `ThemePreference` |
 | `Settings/` | Settings-window preference types | `SettingsPreferences` |
-| `Updater/` | Sparkle updater wiring | `UpdaterController` |
+| `Updater/` | Sparkle updater wiring and its settings | `UpdaterController`, `UpdateSettingsModel` |
 | `Util/` | Cross-cutting helpers with no better home | `Logging`, `ShellQuote`, `TabTitleFormatter`, `TUIAppRegistry`, `TerminalHostInstaller` |
 
 ## Root entries

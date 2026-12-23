@@ -102,8 +102,9 @@ public final class SessionRuntime: Identifiable {
     /// wins over `projectSymbol` when drawing.
     public internal(set) var projectSymbolName: String?
     /// A plain Session's own SF Symbol, drawn in place of the dot (#0724).
-    /// In-memory, like `titleOverride`/`colorOverride`; the folder's choice is
-    /// remembered by `SessionNameCache`. Ignored while `projectID != nil`.
+    /// A chosen one, like `titleOverride`/`colorOverride`, is kept across a
+    /// quit only by the terminal layout; the folder's choice is remembered by
+    /// `SessionNameCache`. Ignored while `projectID != nil`.
     public internal(set) var sessionSymbolName: String?
     /// `true` once the user chose `sessionSymbolName`; `cd` never rewrites a
     /// pinned symbol. Ignored while `projectID != nil`.

@@ -95,6 +95,10 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var remoteServerPin: String?
         var remoteServerName: String?
         var remoteRoot: String?
+        /// The symbol the user chose, unlike `pickedSymbolName`. Written only
+        /// when there is one, so older files decode and others encode as
+        /// before.
+        var chosenSymbolName: String?
     }
 
     /// A Session's pending Reminder. Every field decodes on its own, so a
@@ -572,7 +576,8 @@ extension HostLayoutSnapshot {
             pickedSymbolName: session.pickedSymbolName,
             remoteServerPin: session.remoteOverride?.serverKeyHash,
             remoteServerName: session.remoteOverride?.serverName,
-            remoteRoot: session.remoteOverride?.rootPath
+            remoteRoot: session.remoteOverride?.rootPath,
+            chosenSymbolName: session.projectID == nil && session.symbolOverride ? session.sessionSymbolName : nil
         )
     }
 
@@ -1222,6 +1227,12 @@ enum HostLayoutRestorer {
         if session.projectID == nil, let picked = session.pickedSymbolName {
             runtime.pickedSymbolName = picked
             runtime.sessionSymbolName = picked
+        }
+        // After the automatic pick, so the user's own symbol is what shows. A
+        // name this Mac doesn't have stays: another macOS version may have it.
+        if session.projectID == nil, let chosen = session.chosenSymbolName, !chosen.isEmpty {
+            runtime.sessionSymbolName = chosen
+            runtime.symbolOverride = true
         }
         if let projectID = session.projectID {
             runtime.linkProject(id: projectID, symbol: session.projectSymbol.flatMap(ProjectSymbol.init(rawValue:)), symbolName: session.projectSymbolName)

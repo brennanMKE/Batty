@@ -158,6 +158,10 @@ private struct GeneralSettingsView: View {
                     PhotonSettingsRow(model: photonModel)
                 }
             }
+
+            if let updates = UpdaterController.shared.settings {
+                UpdatesSettingsSection(model: updates)
+            }
         }
         .formStyle(.grouped)
         .padding(20)

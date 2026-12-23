@@ -116,8 +116,8 @@ struct HostLayoutSnapshotTests {
         #expect(back.year == 2026 && back.month == 10 && back.day == 15 && back.hour == 9 && back.minute == 30)
     }
 
-    private func literalSnapshot(reminderJSON: String?) -> Data {
-        let reminder = reminderJSON.map { ",\"reminder\":\($0)" } ?? ""
+    private func literalSnapshot(reminderJSON: String?, extraJSON: String = "") -> Data {
+        let reminder = (reminderJSON.map { ",\"reminder\":\($0)" } ?? "") + extraJSON
         return Data("""
         {"schema":1,"windows":[{"id":"8E1B2A6C-0A0B-4C1D-9E2F-3A4B5C6D7E8F","sessions":[{"id":"1E1B2A6C-0A0B-4C1D-9E2F-3A4B5C6D7E8F","title":"Old","titleOverride":true,"colorIndex":2,"colorOverride":false,"notificationsMuted":false,"isPaneListExpanded":false,"layout":{"pane":{"_0":{"id":"2E1B2A6C-0A0B-4C1D-9E2F-3A4B5C6D7E8F","isHidden":false,"tabs":[{"id":"3E1B2A6C-0A0B-4C1D-9E2F-3A4B5C6D7E8F"}]}}}\(reminder)}]}]}
         """.utf8)
@@ -263,5 +263,136 @@ extension HostLayoutSnapshotTests {
         let decoded = try #require(HostLayoutSnapshot.decode(literalSnapshot(reminderJSON: nil)))
         let session = try #require(rebuild(decoded).first?.sessions.first)
         #expect(session.remoteOverride == nil)
+    }
+}
+
+// MARK: - Chosen symbol (#1067)
+
+extension HostLayoutSnapshotTests {
+    private var chosen: String { "leaf.fill" }
+    private var picked: String { ProjectSymbol.package.systemName }
+
+    private func choose(_ windows: [WindowRuntime]) throws -> SessionRuntime {
+        let session = windows[0].sessions[0]
+        #expect(windows[0].setSessionSymbol(id: session.id, to: chosen))
+        try #require(session.sessionSymbolName == chosen && session.symbolOverride)
+        return session
+    }
+
+    private func decoded(_ windows: [WindowRuntime]) throws -> HostLayoutSnapshot {
+        let snapshot = HostLayoutSnapshot.capture(windows: windows) { _ in nil }
+        let decoded = try #require(HostLayoutSnapshot.decode(try snapshot.encoded()))
+        #expect(decoded == snapshot)
+        return decoded
+    }
+
+    private func reopened(_ windows: [WindowRuntime]) throws -> SessionRuntime {
+        try #require(rebuild(try decoded(windows)).first?.sessions.first)
+    }
+
+    @Test func chosenSymbolRoundTripsPinned() throws {
+        let windows = reminderWindow(nil)
+        _ = try choose(windows)
+        let restored = try reopened(windows)
+        #expect(restored.sessionSymbolName == chosen)
+        #expect(restored.symbolOverride)
+        #expect(restored.pickedSymbolName == nil)
+    }
+
+    @Test func chosenSymbolRoundTripsInASplitSession() throws {
+        let windows = makeWindows()
+        _ = try choose(windows)
+        let restored = try reopened(windows)
+        #expect(restored.tree.allPanes.count == 3)
+        #expect(restored.sessionSymbolName == chosen)
+        #expect(restored.symbolOverride)
+    }
+
+    @Test func chosenSymbolWinsOverAnOlderAutomaticPick() throws {
+        let windows = reminderWindow(nil)
+        windows[0].sessions[0].pickedSymbolName = picked
+        windows[0].sessions[0].sessionSymbolName = picked
+        _ = try choose(windows)
+        let restored = try reopened(windows)
+        #expect(restored.sessionSymbolName == chosen)
+        #expect(restored.symbolOverride)
+        #expect(restored.pickedSymbolName == picked)
+    }
+
+    @Test func folderReportAfterRestoreKeepsTheChosenSymbol() throws {
+        let windows = reminderWindow(nil)
+        _ = try choose(windows)
+        let snapshot = try decoded(windows)
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        let folder = "/Users/test/Developer/Widget"
+        let cache = SessionNameCache(fileURL: nil, debounce: .zero, homeDirectory: "/Users/test")
+        cache.recordSymbol(path: folder, symbolName: picked)
+        let sessions = rebuild(snapshot).flatMap(\.sessions)
+        // A Session without the chosen symbol takes the folder's, so the
+        // report below does reach the symbol code.
+        let control = SessionRuntime(title: "Control", tree: SplitTree(root: .leaf(PaneRuntime(tabs: [tab()]))))
+        let store = AppStateStore(sessions: sessions + [control], nameCache: cache, preferences: testDefaults.defaults)
+        let restored = try #require(sessions.first)
+        for session in [restored, control] {
+            let anchor = session.tree.root.firstLeafPane.tabs[0]
+            anchor.terminal.configuration.workingDirectory = folder
+            store.handleWorkingDirectoryChange(forTabID: anchor.id)
+        }
+        #expect(control.sessionSymbolName == picked)
+        #expect(restored.sessionSymbolName == chosen)
+        #expect(restored.symbolOverride)
+    }
+
+    @Test func resetSymbolSavesNothing() throws {
+        let windows = reminderWindow(nil)
+        windows[0].sessions[0].pickedSymbolName = picked
+        let session = try choose(windows)
+        #expect(windows[0].resetSessionSymbol(id: session.id))
+        let text = String(decoding: try HostLayoutSnapshot.capture(windows: windows) { _ in nil }.encoded(), as: UTF8.self)
+        #expect(!text.contains("chosenSymbolName"))
+        #expect(!text.contains("pickedSymbolName"))
+        let restored = try reopened(windows)
+        #expect(restored.sessionSymbolName == nil && !restored.symbolOverride)
+    }
+
+    @Test func sessionWithoutAChosenSymbolEncodesNoKey() throws {
+        let windows = reminderWindow(nil)
+        windows[0].sessions[0].pickedSymbolName = picked
+        windows[0].sessions[0].sessionSymbolName = picked
+        let text = String(decoding: try HostLayoutSnapshot.capture(windows: windows) { _ in nil }.encoded(), as: UTF8.self)
+        #expect(text.contains("pickedSymbolName"))
+        #expect(!text.contains("chosenSymbolName"))
+    }
+
+    @Test func fileWithoutTheChosenSymbolKeyDecodes() throws {
+        let decoded = try #require(HostLayoutSnapshot.decode(literalSnapshot(reminderJSON: nil)))
+        let session = try #require(rebuild(decoded).first?.sessions.first)
+        #expect(session.title == "Old")
+        #expect(session.sessionSymbolName == nil && !session.symbolOverride)
+    }
+
+    @Test func unknownChosenSymbolKeepsTheSessionAndShowsTheDot() throws {
+        let decoded = try #require(HostLayoutSnapshot.decode(literalSnapshot(reminderJSON: nil, extraJSON: #","chosenSymbolName":"no.such.symbol.xyz""#)))
+        let session = try #require(rebuild(decoded).first?.sessions.first)
+        #expect(session.title == "Old")
+        #expect(session.sessionSymbolName == "no.such.symbol.xyz" && session.symbolOverride)
+        #expect(SessionRowIcon.systemName(projectSymbol: nil, sessionSymbolName: session.sessionSymbolName) == SessionRowIcon.plainSystemName)
+    }
+
+    @Test func projectSessionIgnoresAChosenSymbol() throws {
+        let windows = reminderWindow(nil)
+        let session = try choose(windows)
+        session.linkProject(id: UUID(), symbol: nil, symbolName: nil)
+        session.sessionSymbolName = chosen
+        session.symbolOverride = true
+        var snapshot = try decoded(windows)
+        #expect(snapshot.windows[0].sessions[0].projectID != nil)
+        #expect(snapshot.windows[0].sessions[0].chosenSymbolName == nil)
+
+        snapshot.windows[0].sessions[0].chosenSymbolName = chosen
+        let restored = try #require(rebuild(snapshot).first?.sessions.first)
+        #expect(restored.projectID != nil)
+        #expect(restored.sessionSymbolName == nil && !restored.symbolOverride)
     }
 }
