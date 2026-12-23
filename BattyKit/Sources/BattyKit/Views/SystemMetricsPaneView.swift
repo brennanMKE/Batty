@@ -28,6 +28,21 @@ public struct SystemMetricsPaneView: View {
     }
 
     public var body: some View {
+        GeometryReader { proxy in
+            scrollingContent(showsPID: Self.showsPID(paneWidth: proxy.size.width))
+        }
+    }
+
+    /// One choice for the titles and all rows, by the Pane's width. It leaves
+    /// room for a legacy scroller, whose width the Pane's size doesn't show.
+    static func showsPID(paneWidth: CGFloat) -> Bool {
+        let scroller = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        return paneWidth - scroller - 2 * horizontalPadding >= Row.minimumWidthWithPID
+    }
+
+    private static let horizontalPadding: CGFloat = 14
+
+    private func scrollingContent(showsPID: Bool) -> some View {
         ScrollView {
             // Review round 1 (#0314): `.empty`'s zero-valued memory/load
             // figures and `.nominal` thermal state used to render as a
@@ -53,9 +68,9 @@ public struct SystemMetricsPaneView: View {
                     coreBarsSection
                     memorySection
                     loadAverageSection
-                    processSection
+                    processSection(showsPID: showsPID)
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, Self.horizontalPadding)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .opacity(isDimmed ? 0.45 : 1)
@@ -400,22 +415,23 @@ public struct SystemMetricsPaneView: View {
             Text(SystemMetricsFormatting.loadAverage(value))
                 .font(.system(size: 13, weight: .semibold))
                 .monospacedDigit()
+                .lineLimit(1)
         }
     }
 
     // MARK: - Process list
 
     @ViewBuilder
-    private var processSection: some View {
+    private func processSection(showsPID: Bool) -> some View {
         if let server = content.server {
-            remoteProcessSection(server.name)
+            remoteProcessSection(server.name, showsPID: showsPID)
         } else {
-            localProcessSection
+            localProcessSection(showsPID: showsPID)
         }
     }
 
     @ViewBuilder
-    private func remoteProcessSection(_ server: String) -> some View {
+    private func remoteProcessSection(_ server: String, showsPID: Bool) -> some View {
         switch content.remoteProcessList {
         case .listed:
             VStack(alignment: .leading, spacing: 6) {
@@ -430,8 +446,8 @@ public struct SystemMetricsPaneView: View {
                 }
                 processNote(RemoteProcessListText.scope(server: server),
                             identifier: "system-metrics-remote-process-scope")
-                processListHeader
-                processList(remote: true)
+                SystemMetricsProcessListHeader(sort: content.processSort, showsPID: showsPID, setSort: content.setProcessSort)
+                processList(remote: true, showsPID: showsPID)
             }
         case .notPermitted:
             remoteProcessNote(RemoteProcessListText.observer(server: server),
@@ -467,7 +483,7 @@ public struct SystemMetricsPaneView: View {
         }
     }
 
-    private var localProcessSection: some View {
+    private func localProcessSection(showsPID: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("PROCESSES")
@@ -478,51 +494,20 @@ public struct SystemMetricsPaneView: View {
                     .font(.system(size: 9.5))
                     .foregroundStyle(.tertiary)
             }
-            processListHeader
-            processList(remote: false)
+            SystemMetricsProcessListHeader(sort: content.processSort, showsPID: showsPID, setSort: content.setProcessSort)
+            processList(remote: false, showsPID: showsPID)
         }
-    }
-
-    private var processListHeader: some View {
-        HStack(spacing: Row.columnSpacing) {
-            sortHeaderButton(.name).frame(maxWidth: .infinity, alignment: .leading)
-            sortHeaderButton(.pid).frame(width: Row.pidColumnWidth, alignment: .trailing)
-            sortHeaderButton(.cpu).frame(width: Row.cpuColumnWidth, alignment: .trailing)
-            sortHeaderButton(.memory).frame(width: Row.memoryColumnWidth, alignment: .trailing)
-        }
-        .font(.system(size: 9.5, weight: .semibold))
-        .foregroundStyle(.tertiary)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .background(Color.primary.opacity(0.04))
     }
 
     private typealias Row = SystemMetricsProcessRowView
 
-    private func sortHeaderButton(_ field: ProcessRowSort.Field) -> some View {
-        let sort = content.processSort
-        return Button {
-            content.setProcessSort(content.processSort.toggled(for: field))
-        } label: {
-            HStack(spacing: 2) {
-                Text(field.rawValue.uppercased())
-                    .lineLimit(1)
-                if sort.field == field {
-                    Image(systemName: sort.ascending ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 7, weight: .bold))
-                }
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
     /// Rows scroll with the Pane's one `ScrollView`. A `List` nested here
     /// (its own `NSScrollView` and `NSTableView`) made hundreds of window
     /// update-constraints requests on every 1 s tick (#0606).
-    private func processList(remote: Bool) -> some View {
+    private func processList(remote: Bool, showsPID: Bool) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(content.sortedProcesses) { row in
-                Row(row: row, colors: colors, isRemote: remote).equatable()
+                Row(row: row, colors: colors, isRemote: remote, showsPID: showsPID).equatable()
             }
         }
         .background(colors.tableBackground ?? Color.clear)

@@ -31,5 +31,9 @@
                 <strong>A script that relied on an empty value has to leave the option out.</strong> A <code>~</code> or
                 <code>~name</code> that the shell didn't expand now works for <code>server serve</code> and
                 <code>pane split --path</code>. (#1142)</li>
+                <li><strong>One line per process in System Metrics.</strong> For a process that used 100% CPU or more, the
+                "%" was on a second line and its row was taller than the others. Every row now has the same height. From
+                1000% on, CPU has no decimals, and from 1000&nbsp;MB on, the list shows memory in GB. In a
+                very narrow Pane, the PID column makes room for the names. (#1195)</li>
             </ul>
         </article>

@@ -18,6 +18,24 @@ struct SystemMetricsFormattingTests {
         #expect(SystemMetricsFormatting.percent(19.66) == "19.7%")
     }
 
+    @Test func aListPercentHasNoDecimalsFromAThousandOn() {
+        #expect(SystemMetricsFormatting.listPercent(0) == "0.0%")
+        #expect(SystemMetricsFormatting.listPercent(269.4) == "269.4%")
+        #expect(SystemMetricsFormatting.listPercent(999.94) == "999.9%")
+        #expect(SystemMetricsFormatting.listPercent(999.96) == "1000%")
+        #expect(SystemMetricsFormatting.listPercent(12_800) == "12800%")
+    }
+
+    @Test func aListSizeSwitchesToGigabytesAtAThousandMegabytes() {
+        func megabytes(_ value: Double) -> UInt64 { UInt64(value * 1_048_576) }
+        #expect(SystemMetricsFormatting.listBytes(megabytes(792)) == "792.0 MB")
+        #expect(SystemMetricsFormatting.listBytes(megabytes(999.94)) == "999.9 MB")
+        #expect(SystemMetricsFormatting.listBytes(megabytes(999.96)) == "0.98 GB")
+        #expect(SystemMetricsFormatting.listBytes(megabytes(1023.9)) == "1.00 GB")
+        #expect(SystemMetricsFormatting.listBytes(megabytes(131_072)) == "128.00 GB")
+        #expect(SystemMetricsFormatting.bytes(megabytes(1023.9)) == "1023.9 MB")
+    }
+
     @Test func celsiusFormatsWithDegreeSign() {
         #expect(SystemMetricsFormatting.celsius(40.0) == "40.0\u{00B0}C")
     }

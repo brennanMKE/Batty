@@ -42,5 +42,6 @@ struct SystemMetricsProcessRowViewTests {
             #expect(base != SystemMetricsProcessRowView(row: changed, colors: Self.themed))
         }
         #expect(base != SystemMetricsProcessRowView(row: Self.row, colors: SystemMetricsColors(palette: nil)))
+        #expect(base != SystemMetricsProcessRowView(row: Self.row, colors: Self.themed, showsPID: false))
     }
 }

@@ -22,6 +22,19 @@ public enum SystemMetricsFormatting {
         String(format: "%.\(decimals)f%%", value)
     }
 
+    /// A process's CPU, which has a fixed width in the list: from 1000% on,
+    /// by the rounded value, it has no decimals.
+    public static func listPercent(_ value: Double) -> String {
+        percent(value, decimals: value < 999.95 ? 1 : 0)
+    }
+
+    /// A process's memory, which has a fixed width in the list: "MB" stays
+    /// below 1000.0, so a value has at most four digits there.
+    public static func listBytes(_ bytes: UInt64) -> String {
+        let megabytes = Double(bytes) / 1_048_576
+        return megabytes < 999.95 ? Self.bytes(bytes) : String(format: "%.2f GB", megabytes / 1024)
+    }
+
     public static func celsius(_ value: Double) -> String {
         String(format: "%.1f\u{00B0}C", value)
     }
