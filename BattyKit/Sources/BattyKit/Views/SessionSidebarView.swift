@@ -747,7 +747,9 @@ private struct SessionRowMenu: View {
         }
         ReminderMenuItems(
             store: store,
-            session: session,
+            hasSession: true,
+            hasReminder: session.reminder != nil,
+            shortcut: ShortcutsStore.shared.keyboardShortcut(for: .remindMe),
             firstItemIdentifier: "menu.sidebar.remind.\(session.title)",
             target: { (windowRuntime, session) })
         let saveMenu = SaveSessionAsProject.menuModel(store: store, session: session)

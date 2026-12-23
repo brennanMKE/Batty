@@ -194,11 +194,21 @@ struct RemoteServerDirectoryTests {
         #expect(directory.createDenied.isEmpty)
     }
 
-    @Test func createRefusalDeniesCreateUntilReload() async {
+    @Test func reloadKeepsCreateDeniedUntilTheNextAccessAnswer() async {
         let directory = directory()
         await directory.reload()
         directory.noteCreateRefused(pin: "aa11")
+        await directory.reload()
         #expect(directory.createDenied == ["aa11"])
+        directory.noteAccess(pin: "aa11", access: access(["controlOwn"]))
+        #expect(directory.createDenied.isEmpty)
+    }
+
+    @Test func reloadDropsDeniedServersNoLongerPaired() async {
+        let directory = directory()
+        await directory.reload()
+        directory.noteCreateRefused(pin: "aa11")
+        calls.answer("servers", with: .success(.servers([Self.joe])))
         await directory.reload()
         #expect(directory.createDenied.isEmpty)
     }

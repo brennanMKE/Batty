@@ -62,6 +62,18 @@ nonisolated struct UITestGatewayTests {
         #expect((opener as? UITestGatewayChannelOpener)?.scenario == .disconnected)
     }
 
+    @Test func optionsAreOffWithoutTheirVariables() {
+        #expect(UITestGatewayOptions(environment: Self.uiTestEnvironment) == UITestGatewayOptions())
+        #expect(!UITestGatewayOptions().secondServer)
+        #expect(UITestGatewayOptions().titleCountFile == nil)
+    }
+
+    @Test func channelOpenerIgnoresTheOptionsWithoutAScenario() {
+        let environment = [UITestGateway.testModeEnvVar: "1", UITestGatewayOptions.secondServerEnvVar: "1",
+                           UITestGatewayOptions.titleCountFileEnvVar: "/tmp/unused"]
+        #expect(GatewayClient.channelOpener(environment: environment, bundleIdentifier: "co.sstools.Batty.beta") is XPCGatewayChannelOpener)
+    }
+
     // MARK: - Calls
 
     @Test @MainActor func helloConnectsWithAReadyKey() async throws {
@@ -143,6 +155,40 @@ nonisolated struct UITestGatewayTests {
         let client = try await connectedClient(.empty)
         #expect(try await terminals(client, .empty).isEmpty)
         client.stop()
+    }
+
+    @Test func secondServerIsListedAndHasNoTerminals() async throws {
+        let options = UITestGatewayOptions(environment: [UITestGatewayOptions.secondServerEnvVar: "1"])
+        let client = GatewayClient(opener: UITestGatewayChannelOpener(scenario: .disconnected, options: options), clock: TestClock())
+        _ = await client.awaitConnected()
+        guard case .servers(let servers) = try await client.call(.servers) else {
+            throw UITestGatewayTestError.unexpectedReply
+        }
+        #expect(servers.map(\.name) == [UITestGatewayFixture.serverName, UITestGatewayFixture.secondServerName])
+        let second = GatewayServerTarget(pin: UITestGatewayFixture.secondServerPin)
+        #expect(try await client.call(.terminals(second, labels: [:])) == .terminals([]))
+        client.stop()
+    }
+
+    @Test func animatedTitlesAreCountedInTheFile() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "uitest-gateway-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "titles")
+        let options = UITestGatewayOptions(environment: [UITestGatewayOptions.titleCountFileEnvVar: file.path])
+        let client = GatewayClient(opener: UITestGatewayChannelOpener(scenario: .disconnected, options: options), clock: TestClock())
+        _ = await client.awaitConnected()
+        let events = AsyncMailbox<GatewayStreamEvent>()
+        _ = client.openStream(target: target(.disconnected), terminalID: "uitest-disconnected", role: .controller, ifUncontrolled: true) { events.put($0) }
+        for title in ["remote-title-1", "remote-title-2"] {
+            _ = try #require(await events.next { $0 == .frame(.output(Data("\u{1B}]2;\(title)\u{07}".utf8))) })
+            _ = try #require(await events.next { event in
+                if case .frame(.metadata(let metadata)) = event { metadata.title == title } else { false }
+            })
+        }
+        client.stop()
+        let sent = try #require(Int(String(contentsOf: file, encoding: .utf8)))
+        #expect(sent >= 2)
     }
 
     @Test func setDefaultIsAnsweredDone() async throws {

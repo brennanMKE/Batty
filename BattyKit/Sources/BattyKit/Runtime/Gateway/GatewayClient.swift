@@ -151,7 +151,7 @@ nonisolated final class GatewayClient: @unchecked Sendable {
                               bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> any GatewayChannelOpening {
         if let scenario = UITestGateway.scenario(in: environment) {
             logger.notice("UI-test stand-in gateway: \(scenario.rawValue, privacy: .public)")
-            return UITestGatewayChannelOpener(scenario: scenario)
+            return UITestGatewayChannelOpener(scenario: scenario, options: UITestGatewayOptions(environment: environment))
         }
         let variant = ServiceNames.Variant(bundleIdentifier: bundleIdentifier) ?? .prod
         return XPCGatewayChannelOpener(machServiceName: ServiceNames.gatewayMachService(for: variant))

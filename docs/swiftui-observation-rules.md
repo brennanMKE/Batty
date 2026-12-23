@@ -125,6 +125,32 @@ legacy or third-party code.
   writes model. Each hop looks locally reasonable. Before adding a write to
   such a path, draw the full cycle and name what dead-ends it.
 
+## The menu bar reads one snapshot (#0976)
+
+`BattyCommands.body` is one body for every menu. When a value it reads
+changes, SwiftUI updates the whole menu bar, and that can close an open
+submenu. One title from a remote terminal was enough to close File › Open
+Project on Remote (`RemoteTitleMenuTests`).
+
+- `BattyCommands` and its helpers read only `MenuBarModel.snapshot`: no store,
+  no `@AppStorage`, no `@Environment`. `BattyCommandsObservationTests` catches
+  a store read made while `body` is evaluated. It can't see one SwiftUI makes
+  later, inside a `ForEach` row or a child View, so check those by reading.
+- A new item's title, visibility or enabled state is a field of
+  `MenuBarSnapshot`, set in `MenuBarSnapshot.make`, the only place that reads
+  the store. Something that isn't observed also needs a trigger in
+  `MenuBarModel.start()`.
+- The snapshot never changes while a menu is open (`MenuTracking`). What
+  changed meanwhile is read once, a main-queue turn after the menu closes.
+- Actions act on the current state. An item that names a Session, Tab, Project
+  or server carries its id and does nothing if it is gone.
+- An item that ends or closes what is focused takes the id it was shown for
+  (`focusedTabID`, `selectedSessionID`): focus can move while a menu is open.
+  Chosen in an open menu, it does nothing to another Tab or Session. A shortcut
+  pressed with no menu open always acts on the current one.
+- A small View that owns an environment action (`NewWindowButton`,
+  `RemoteRemedyButton`) is fine; it must not read anything else.
+
 ## AppKit interop hazards in Batty
 
 On macOS, `NSHostingView` processes SwiftUI updates inside `-[NSView layout]`.

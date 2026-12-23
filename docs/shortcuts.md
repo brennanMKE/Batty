@@ -208,7 +208,9 @@ default), which no other default or reserved shortcut uses.
 `endRemoteTerminal` (⌥⌘W) is not consumed while the gate is closed, so
 AppKit's File › Close All keeps the chord then; while the gate is open
 `CloseAllAlternateGuard` hides that alternate, so the menu never has two
-items on ⌥⌘W, and the key monitor consumes the chord on every Tab. The gated actions are the last cases, so a user binding of another
+items on ⌥⌘W, and the key monitor consumes the chord on every Tab. The guard
+runs at launch, before the menu bar's first menu opens, after its last one
+closes and before each ⌥⌘W, never when a submenu opens (#0976). The gated actions are the last cases, so a user binding of another
 action to the same chord wins.
 
 Related issues per action: `closeTab` → `#0062`; `newSession` → `#0063`;

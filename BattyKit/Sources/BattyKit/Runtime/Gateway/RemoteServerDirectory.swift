@@ -20,7 +20,10 @@ public final class RemoteServerDirectory {
 
     /// Sorted by short name; `name` is the short name.
     public private(set) var servers: [RemoteServerRef] = []
-    /// Pins of servers known to refuse creating terminals, until the next reload.
+    /// Pins of servers known to refuse creating terminals, until one answers
+    /// that this Mac may create (`noteAccess`) or is unpaired. A reload alone
+    /// keeps them: clearing them would turn menu items into submenus and back
+    /// until the servers refuse again.
     public private(set) var createDenied: Set<String> = []
     /// Pin → the hosts of the server's addresses, for `--server` matching by
     /// full hostname (`RemoteViewServerMatch`).
@@ -120,7 +123,6 @@ public final class RemoteServerDirectory {
         do {
             guard case .servers(let list) = try await calls.call(.servers), gateOn() else { return }
             replace(with: list)
-            setDenied([])
         } catch {
             logger.error("servers call failed: \(String(describing: error), privacy: .public)")
             if case .keyUnavailable = error { return }

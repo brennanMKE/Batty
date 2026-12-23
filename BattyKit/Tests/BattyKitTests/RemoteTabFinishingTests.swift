@@ -657,6 +657,42 @@ struct CloseAllAlternateGuardTests {
         #expect(!close.isHidden)
         #expect(!other.isHidden)
     }
+
+    /// SwiftUI can put Close All back at any time. Opening a submenu must not
+    /// change the menu under the user; the next opening of the menu bar does.
+    @Test func openingASubmenuChangesNothingInTheMainMenu() {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let (menu, _, closeAll, _) = fileMenu()
+        let center = NotificationCenter()
+        let tracking = MenuTracking(center: center, mainMenu: { menu }, whenIdle: { _ in })
+        tracking.start()
+        CloseAllAlternateGuard.install(store: f.store, tracking: tracking, mainMenu: { menu }, schedule: { _ in })
+        #expect(closeAll.isHidden, "applied at install")
+        closeAll.isHidden = false
+        center.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        #expect(closeAll.isHidden, "applied before the first menu shows")
+        closeAll.isHidden = false
+        center.post(name: NSMenu.didBeginTrackingNotification, object: menu.items[0].submenu)
+        #expect(!closeAll.isHidden)
+    }
+
+    @Test func appliesAfterTrackingEnds() {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        let (menu, _, closeAll, _) = fileMenu()
+        let center = NotificationCenter()
+        let turns = ManualTurns()
+        let tracking = MenuTracking(center: center, mainMenu: { menu }, whenIdle: { _ in })
+        tracking.start()
+        CloseAllAlternateGuard.install(store: f.store, tracking: tracking, mainMenu: { menu }, schedule: { turns.schedule($0) })
+        center.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        closeAll.isHidden = false
+        center.post(name: NSMenu.didEndTrackingNotification, object: menu)
+        #expect(!closeAll.isHidden, "not inside the notification")
+        turns.runOne()
+        #expect(closeAll.isHidden)
+    }
 }
 
 /// End Remote Terminal on a listed terminal with no Tab here (#0851).

@@ -251,7 +251,7 @@ extension AppStateStore {
     }
 
     /// A refusal for lack of create permission drops the server from every
-    /// create entry until the next reload. Set before the bridge's first
+    /// create entry until it answers that this Mac may. Set before the bridge's first
     /// main-queue hop can deliver a state.
     func wireCreateRefusal(_ tab: TabRuntime) {
         tab.remote?.onCreateRefused = { [weak self] server in
