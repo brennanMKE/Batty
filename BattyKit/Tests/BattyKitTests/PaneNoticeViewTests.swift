@@ -5,7 +5,7 @@ import Foundation
 import SwiftUI
 import Testing
 
-/// Draws the notice off screen, where `PaneView` puts it.
+/// Lays the notice out off screen, where `PaneView` puts it.
 @MainActor
 struct PaneNoticeViewTests {
     private static let paneID = UUID()
@@ -15,15 +15,6 @@ struct PaneNoticeViewTests {
         return RemoteTabStatusText.localhostNotOpened(try #require(LoopbackLink(url)), server: server)
     }
 
-    private func pixels(_ notice: PaneNotice, width: CGFloat, height: CGFloat = 240) throws -> Data {
-        let pane = Color.white
-            .frame(width: width, height: height)
-            .overlay(alignment: .bottomTrailing) { PaneNoticeView(notice: notice, paneID: Self.paneID).padding(10) }
-            .clipped()
-        let image = try #require(ImageRenderer(content: pane).cgImage)
-        return try #require(image.dataProvider?.data) as Data
-    }
-
     private func size(_ notice: PaneNotice, width: CGFloat) throws -> CGSize {
         let renderer = ImageRenderer(content: PaneNoticeView(notice: notice, paneID: Self.paneID))
         renderer.proposedSize = ProposedViewSize(width: width, height: nil)
@@ -31,24 +22,33 @@ struct PaneNoticeViewTests {
         return CGSize(width: image.width, height: image.height)
     }
 
-    /// A character that is cut off or outside the Pane can change without changing the drawing.
+    /// Measures the text layout, not pixels: the renderer changes how it rounds edges after a few
+    /// drawings, so two drawings of the same notice aren't always equal.
     @Test(arguments: [
         ("gordon", 3000, 240.0), ("Brennan\u{2019}s MacBook Pro", 65535, 240),
         ("A Mac with a very long computer name that nobody would want to type out in full, ever", 65535, 240),
         ("Brennan\u{2019}s MacBook Pro", 65535, 70),
     ])
-    func wholeSharingCommandIsDrawnInANarrowPane(server: String, port: Int, height: Double) throws {
+    func wholeSharingCommandIsDrawnInANarrowPane(server: String, port: Int, height: Double) async throws {
         let notice = try sharing(server: server, port: port)
         let command = try #require(notice.command)
         #expect(command == "batty server share --port \(port) --tailnet")
-        let drawn = try pixels(notice, width: 200, height: height)
-        #expect(try pixels(notice, width: 200, height: height) == drawn)
-        for index in command.indices where command[index] != " " {
-            var changed = command
-            changed.replaceSubrange(index...index, with: command[index] == "x" ? "o" : "x")
-            let other = PaneNotice(message: notice.message, command: changed)
-            #expect(try pixels(other, width: 200, height: height) != drawn, "\(changed)")
-        }
+        let pane = CGSize(width: 200, height: height)
+        let snapshot = HeaderSnapshot(
+            PaneNoticeView(notice: notice, paneID: Self.paneID)
+                .padding(10)
+                .frame(width: pane.width, height: pane.height, alignment: .bottomTrailing),
+            size: pane)
+        defer { snapshot.probe.tearDown() }
+        #expect(await snapshot.probe.settleConverged().converged)
+        try #require(snapshot.texts.count == 2, "\(snapshot.texts)")
+        let (messageText, commandText) = (snapshot.texts[0], snapshot.texts[1])
+        #expect(!commandText.isTruncated, "\(commandText)")
+        #expect(commandText.characters >= command.count, "\(commandText)")
+        // 10 pt around the notice plus its own 8 and 4 pt, less half a point.
+        let visible = CGRect(origin: .zero, size: pane).insetBy(dx: 17.5, dy: 13.5)
+        #expect(visible.contains(commandText.frame), "\(commandText)")
+        #expect(commandText.frame.minY >= messageText.frame.maxY, "\(messageText), \(commandText)")
     }
 
     @Test func theTextSaysTheMessageAndTheCommand() throws {
