@@ -36,7 +36,7 @@ nonisolated struct CommandPaneLaunchExitReportProcessTests {
     }
 
     private func osc(_ token: UUID, _ status: Int) -> String {
-        "\u{1B}]777;notify;batty-exit-\(token.uuidString);\(status)\u{07}"
+        "\u{1B}]2;batty-exit-\(token.uuidString);\(status)\u{07}"
     }
 
     @Test func reportsANonZeroStatusInTheOSCAndTheVisibleLine() async throws {

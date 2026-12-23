@@ -160,6 +160,7 @@ public final class WindowRuntime {
         guard isWindowVisible != visible else { return }
         isWindowVisible = visible
         if visible { resumeWorkDwell() } else { suspendWorkDwell() }
+        if visible { becameVisibleHandler?(self) }
         guard let selected = selectedSession else { return }
         for pane in selected.tree.allPanes where !pane.isHidden {
             pane.content?.setVisible(visible)
@@ -241,10 +242,14 @@ public final class WindowRuntime {
     /// Applies the selected Session's Theme after a selection change. Set by
     /// `AppStateStore`; nil for a bare `WindowRuntime` in a unit test.
     @ObservationIgnored var selectionThemeHandler: ((WindowRuntime) -> Void)?
-    /// Marks the newly focused Tab seen after a close or hide moved focus.
-    /// Set by `AppStateStore` so only the default target window marks;
-    /// nil for a bare `WindowRuntime`, which then marks itself.
+    /// Marks the newly focused Tab seen after a selection change, or a close
+    /// or hide, moved focus. Set by `AppStateStore` so only a window the user
+    /// is looking at, with Batty active, marks; nil for a bare `WindowRuntime`, which then marks
+    /// itself.
     @ObservationIgnored var passiveFocusHandler: ((WindowRuntime) -> Void)?
+    /// Called when the window can be seen again. Set by `AppStateStore`; nil
+    /// for a bare `WindowRuntime`.
+    @ObservationIgnored var becameVisibleHandler: ((WindowRuntime) -> Void)?
     /// Whether a view split may read a server (the remote views gate). Set by
     /// `AppStateStore`; closed for a bare `WindowRuntime` in a unit test.
     @ObservationIgnored var remoteViewsGate: @MainActor () -> Bool = { false }
@@ -1494,7 +1499,7 @@ public final class WindowRuntime {
         }
         guard selectedSession != nil else { return }
         focusSelectedTerminal()
-        markActiveTabSeen()
+        markFrontTabSeenIfLooking()
         selectionThemeHandler?(self)
     }
 
@@ -1509,6 +1514,10 @@ public final class WindowRuntime {
     /// Not a visit (#0556): its rows stay in the Bell Feed.
     private func notePassiveFocusMove(in session: SessionRuntime, since before: [UUID]) {
         guard session.id == selectedSessionID, focusSnapshot(of: session) != before else { return }
+        markFrontTabSeenIfLooking()
+    }
+
+    private func markFrontTabSeenIfLooking() {
         if let passiveFocusHandler {
             passiveFocusHandler(self)
         } else {
@@ -1689,11 +1698,19 @@ public final class WindowRuntime {
 
     /// The passive mark: marks the focused Tab's rows seen and never removes
     /// them. Runs from `applySelectionEffects` (every `selectedSessionID`
-    /// write), from `notePassiveFocusMove` (close- and hide-driven focus
-    /// moves, when no `passiveFocusHandler` is installed) and from
-    /// `visitFocusedTab()`. Real visits go through `visitFocusedTab()` (#0556).
+    /// write) and `notePassiveFocusMove` (close- and hide-driven focus
+    /// moves), both only when the user is looking at the window
+    /// (`passiveFocusHandler`), and from `visitFocusedTab()`. Real visits go
+    /// through `visitFocusedTab()` (#0556).
     public func markActiveTabSeen() {
         markSelectedSessionFiredReminderSeen()
+        markFrontTabBellsSeen()
+    }
+
+    /// The bell half of `markActiveTabSeen()`, for the user coming back to
+    /// the window (`AppStateStore.noteUserLooked(at:)`), which must leave a
+    /// due Reminder unread. Writes nothing when nothing is unread.
+    func markFrontTabBellsSeen() {
         // `focusedTerminalPane`, not `focusedPaneAnyKind` (#0332 B3): this
         // reads `.activeTabID` (and, below, `.tabs`) to clear bell entries
         // for the now-focused tab. A non-terminal pane's placeholder Tab
@@ -1719,7 +1736,7 @@ public final class WindowRuntime {
     }
 
     /// Selecting a Session is how the user acknowledges its due Reminder.
-    /// Runs before `markActiveTabSeen`'s Pane guard, because a Reminder
+    /// Runs before `markFrontTabBellsSeen`'s Pane guard, because a Reminder
     /// belongs to the Session, not to whichever Pane is focused.
     private func markSelectedSessionFiredReminderSeen() {
         guard let sessionID = selectedSessionID else { return }

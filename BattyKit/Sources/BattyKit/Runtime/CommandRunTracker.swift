@@ -27,7 +27,7 @@ public enum CommandRunPhase: Equatable, Sendable {
 /// later `pane wait` or `pane state` can read how it ended.
 ///
 /// Two sources. A `-c` Tab's command runs under the exit-reporting wrapper:
-/// it starts when the surface attaches and ends with the wrapper's OSC 777,
+/// it starts when the surface attaches and ends with the wrapper's report,
 /// so its duration includes the shell's rc start-up. A `--wait` command is
 /// typed into a shell: it starts when it is typed and ends with the first
 /// OSC 133 D after that, carrying libghostty's duration.
@@ -102,10 +102,9 @@ public final class CommandRunTracker {
         phase = .exited(exitCode: exitCode, durationNanos: durationNanos, endedAt: clock.now)
     }
 
-    /// True when `title` is this Tab's own wrapper report and it is the
-    /// first one; the caller then treats it as consumed.
-    func exitReported(title: String, body: String) -> Bool {
-        guard case let .wrapped(token) = mode, title == CommandExitNotice.reportTitle(token: token) else { return false }
+    /// True when `token` is this Tab's own and this is its first report.
+    func exitReported(token: UUID, status: Int) -> Bool {
+        guard case let .wrapped(own) = mode, token == own else { return false }
         let now = clock.now
         let duration: UInt64?
         switch phase {
@@ -116,7 +115,7 @@ public final class CommandRunTracker {
         default:
             duration = nil
         }
-        phase = .exited(exitCode: Int(body.trimmingCharacters(in: .whitespacesAndNewlines)), durationNanos: duration, endedAt: now)
+        phase = .exited(exitCode: status, durationNanos: duration, endedAt: now)
         return true
     }
 

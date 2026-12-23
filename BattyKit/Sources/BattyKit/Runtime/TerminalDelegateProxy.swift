@@ -61,6 +61,9 @@ final class TerminalDelegateProxy: NSObject,
     /// `state`'s Combine values, which compared only on incidental
     /// re-renders (#0561, #0563).
     var onTitleChange: ((String) -> Void)?
+    /// A title that is an exit report (``CommandExitNotice``), in place of
+    /// `onTitleChange` and `state`'s title: nothing may show it.
+    var onExitReport: ((_ token: UUID, _ status: Int, _ at: Date) -> Void)?
     var onCommandFinished: ((_ exitCode: Int?, _ durationNanos: UInt64) -> Void)?
     /// The surface attached: the PTY and a `-c` Tab's command have spawned.
     var onSurfaceAttached: (() -> Void)?
@@ -296,6 +299,10 @@ final class TerminalDelegateProxy: NSObject,
     }
 
     func terminalDidChangeTitle(_ title: String) {
+        if let report = CommandExitNotice.parseReport(title) {
+            onExitReport?(report.token, report.status, Date())
+            return
+        }
         state.terminalDidChangeTitle(title)
         onTitleChange?(title)
     }

@@ -7,7 +7,6 @@ import Testing
 @MainActor
 struct CommandRunTrackerTests {
     private let token = UUID()
-    private var title: String { CommandExitNotice.reportTitle(token: token) }
 
     @Test func aTrackerStartsUntracked() {
         let tracker = CommandRunTracker(clock: TestClock())
@@ -17,7 +16,7 @@ struct CommandRunTrackerTests {
         tracker.willType()
         tracker.commandFinished(exitCode: 0, durationNanos: 1)
         #expect(tracker.phase == .none)
-        #expect(tracker.exitReported(title: title, body: "0") == false)
+        #expect(tracker.exitReported(token: token, status: 0) == false)
     }
 
     @Test func aWrappedCommandIsPendingUntilTheSurfaceAttaches() {
@@ -44,7 +43,7 @@ struct CommandRunTrackerTests {
         tracker.beginWrapped(command: "make", token: token)
         tracker.surfaceAttached()
         await clock.advance(by: .seconds(5))
-        #expect(tracker.exitReported(title: title, body: "3\n"))
+        #expect(tracker.exitReported(token: token, status: 3))
         #expect(tracker.phase == .exited(exitCode: 3, durationNanos: 5_000_000_000, endedAt: clock.now))
     }
 
@@ -52,7 +51,7 @@ struct CommandRunTrackerTests {
         let clock = TestClock()
         let tracker = CommandRunTracker(clock: clock)
         tracker.beginWrapped(command: "make", token: token)
-        #expect(tracker.exitReported(title: title, body: "0"))
+        #expect(tracker.exitReported(token: token, status: 0))
         #expect(tracker.phase == .exited(exitCode: 0, durationNanos: nil, endedAt: clock.now))
     }
 
@@ -60,8 +59,7 @@ struct CommandRunTrackerTests {
         let tracker = CommandRunTracker(clock: TestClock())
         tracker.beginWrapped(command: "make", token: token)
         tracker.surfaceAttached()
-        #expect(tracker.exitReported(title: CommandExitNotice.reportTitle(token: UUID()), body: "0") == false)
-        #expect(tracker.exitReported(title: "hello", body: "0") == false)
+        #expect(tracker.exitReported(token: UUID(), status: 0) == false)
         if case .running = tracker.phase {} else { Issue.record("expected running, got \(tracker.phase)") }
     }
 
@@ -69,17 +67,9 @@ struct CommandRunTrackerTests {
         let clock = TestClock()
         let tracker = CommandRunTracker(clock: clock)
         tracker.beginWrapped(command: "make", token: token)
-        #expect(tracker.exitReported(title: title, body: "2"))
-        #expect(tracker.exitReported(title: title, body: "9") == false)
+        #expect(tracker.exitReported(token: token, status: 2))
+        #expect(tracker.exitReported(token: token, status: 9) == false)
         #expect(tracker.phase == .exited(exitCode: 2, durationNanos: nil, endedAt: clock.now))
-    }
-
-    @Test func aNonNumericBodyRecordsAnUnknownStatus() {
-        let clock = TestClock()
-        let tracker = CommandRunTracker(clock: clock)
-        tracker.beginWrapped(command: "make", token: token)
-        #expect(tracker.exitReported(title: title, body: "oops"))
-        #expect(tracker.phase == .exited(exitCode: nil, durationNanos: nil, endedAt: clock.now))
     }
 
     @Test func typedCommandIgnoresCommandFinishedBeforeTyping() {
@@ -128,8 +118,8 @@ struct CommandRunTrackerTests {
         tracker.beginWrapped(command: "make", token: token)
         tracker.surfaceAttached()
         tracker.surfaceAttached()
-        _ = tracker.exitReported(title: title, body: "0")
-        _ = tracker.exitReported(title: title, body: "0")
+        _ = tracker.exitReported(token: token, status: 0)
+        _ = tracker.exitReported(token: token, status: 0)
         #expect(seen == [.pending, .running(startedAt: clock.now), .exited(exitCode: 0, durationNanos: 0, endedAt: clock.now)])
     }
 

@@ -7,7 +7,7 @@ Long-running commands rarely finish in the tab you're staring at. Batty turns ba
 Two things ring Batty's bell:
 
 - **Plain `\a` BEL** — any program that writes the ASCII bell byte. Most shells ring at the prompt; many TUIs ring on completion. **Test it:** type `printf '\a'` at a prompt, switch tabs, and watch the chip light up.
-- **Desktop notifications via OSC 9** — a richer escape with a title and body. When the running program supports it, you get a real macOS notification with its own message.
+- **Desktop notifications via OSC 9** — a richer escape with a title and body. When the running program supports it, you get a real macOS notification with its own message. A terminal passes on at most one a second, so the second of two sent at once is lost.
 
 ## Where bells appear
 
@@ -22,7 +22,7 @@ Banners and feed rows drop status glyphs (such as Claude Code's ✳) from tab na
 
 A bell from a muted session appears in none of these places (see below).
 
-A bell in the tab you're looking at while Batty is in front shows nothing: no dot, no badge, no banner and no row in the feed — you saw it. If Batty is in the background, you get the banner and a row.
+A bell in the tab you're looking at while Batty is in front shows nothing: no dot, no badge, no banner and no row in the feed — you saw it. If Batty is in the background, you get the banner and a row. A tab in a window that is minimized, covered or behind another Batty window (Settings included) counts as one you're not looking at; its bells are marked read when you come back to that window.
 
 ## Clearing notifications
 

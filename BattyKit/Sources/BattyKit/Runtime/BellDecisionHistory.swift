@@ -92,6 +92,11 @@ struct BellDecisionRecord: Sendable, Equatable {
     /// Bounded the same way as `sessionTitle`; see that field's comment.
     let message: String?
     let battyActive: Bool
+    /// `WindowRuntime.isWindowVisible` and `AppStateStore.isWindowInUse` for
+    /// the bell's Window: with a front Tab, the two that decide whether the
+    /// bell was seen.
+    let windowVisible: Bool
+    let windowInUse: Bool
     let entrySeenAtCreation: Bool
     let notifierPresent: Bool
     let sessionMuted: Bool
@@ -237,7 +242,7 @@ enum BellDecisionFormat {
         tabLabel=\(quotedField(record.tabLabel)) tabLabelDigest=\(stableDigest(record.tabLabel)) \
         hasMessage=\(record.hasMessage) message=\(displayedMessage.map { quotedField($0) } ?? "nil") \
         messageDigest=\(displayedMessage.map(stableDigest) ?? "nil") \
-        battyActive=\(record.battyActive) seenAtCreation=\(record.entrySeenAtCreation) \
+        battyActive=\(record.battyActive) windowVisible=\(record.windowVisible) windowInUse=\(record.windowInUse) seenAtCreation=\(record.entrySeenAtCreation) \
         notifierPresent=\(record.notifierPresent) sessionMuted=\(record.sessionMuted) \
         systemNotificationsEnabled=\(record.systemNotificationsEnabled) \
         foregroundPid=\(record.foregroundPid.map(String.init) ?? "nil") tty=\(record.ttyName ?? "nil") \

@@ -112,5 +112,12 @@
                 number now appears only where that Mac really has two Projects with the name, never reaches the others,
                 and goes away with the clash. A Project that was already renamed on all Macs has to be renamed once.
                 (#1101)</li>
+                <li><strong>A bell from a window you aren't looking at waits for you.</strong> With Settings or another
+                window in front, or the window minimized or covered, a request such as "Claude needs your permission"
+                was dropped or already marked read. It now shows a notification and an unread row and badge, which
+                clear when you come back to that window. (#1157)</li>
+                <li><strong>A command that ends with its own notification reports its exit.</strong>
+                <code>pane wait</code> ran to its time limit, <code>pane state</code> said "running" for ever, and
+                <code>--notify</code> added no "exited 3". (#1158)</li>
             </ul>
         </article>

@@ -18,7 +18,8 @@ public nonisolated enum CommandPaneLaunch {
     }
 
     /// What the exit-reporting wrapper adds around a `-c` command: an
-    /// OSC 777 titled with `token` carrying the exit status and, when
+    /// OSC 2 title with `token` and the exit status, which Batty takes out
+    /// before it reaches the Tab's title, and, when
     /// `printsExitLine`, a visible `<label> exited N` line on the held screen.
     public struct ExitReport: Equatable, Sendable {
         public let token: UUID
@@ -35,7 +36,9 @@ public nonisolated enum CommandPaneLaunch {
     /// ``commandLine(for:shell:)`` run under a POSIX `/bin/sh` parent that
     /// reports the command's status in-band. The surface's own child is
     /// `/usr/bin/login`, which exits 0 whatever the command did, so the pty
-    /// is the only place the status can come from. `trap : INT QUIT` sets a
+    /// is the only place the status can come from. A title, because libghostty
+    /// passes on at most one notification a second and would drop the report
+    /// of a command that ends with its own. `trap : INT QUIT` sets a
     /// handler rather than ignoring the signals: handlers reset on `exec`,
     /// so Ctrl-C still reaches the command and the parent survives to
     /// report 130. The label travels as `$0` so it is never spliced into
@@ -49,7 +52,7 @@ public nonisolated enum CommandPaneLaunch {
         if exitReport.printsExitLine {
             script += "printf '\\r\\n%s exited %d\\r\\n' \"$0\" \"$s\"; "
         }
-        script += "printf '\\033]777;notify;\(CommandExitNotice.reportTitle(token: exitReport.token));%d\\007' \"$s\"; exit \"$s\""
+        script += "printf '\\033]2;\(CommandExitNotice.reportText(token: exitReport.token, status: "%d"))\\007' \"$s\"; exit \"$s\""
         return "/bin/sh -c \(shellQuoted(script)) \(shellQuoted(exitReport.label)) \(inner)"
     }
 

@@ -98,7 +98,7 @@ public final class TabRuntime: Identifiable {
     var outputTextSource: any TerminalTextSource
 
     enum PendingExitNotice: Equatable {
-        /// The wrapper's OSC 777 carries the status.
+        /// The wrapper's report carries the status.
         case wrapper(token: UUID, label: String)
         /// `--wait --notify`: the first OSC 133 D after the command is typed.
         case typed(label: String, typed: Bool)
@@ -431,6 +431,9 @@ public final class TabRuntime: Identifiable {
         }
         terminalDelegate.onTitleChange = { [weak self] title in
             self?.receiveTitleChange(title)
+        }
+        terminalDelegate.onExitReport = { [weak self] token, status, at in
+            self?.receiveExitReport(token: token, status: status, at: at)
         }
         terminalDelegate.onSurfaceAttached = { [weak self] in
             self?.commandRun.surfaceAttached()
@@ -933,15 +936,23 @@ public final class TabRuntime: Identifiable {
     }
 
     func receiveDesktopNotification(title: String, body: String, at: Date) {
-        if commandRun.exitReported(title: title, body: body) {
-            if case let .wrapper(_, label) = pendingExitNotice {
-                pendingExitNotice = nil
-                let exitCode = Int(body.trimmingCharacters(in: .whitespacesAndNewlines))
-                deliverNotification(message: CommandExitNotice.message(label: label, exitCode: exitCode), at: at)
-            }
+        // The OSC 777 form of the report, from a command an older Batty
+        // started that is still running in BattyHost.
+        if let report = CommandExitNotice.parseReport("\(title);\(body)") {
+            receiveExitReport(token: report.token, status: report.status, at: at)
             return
         }
         deliverNotification(message: Self.formatNotification(title: title, body: body), at: at)
+    }
+
+    /// The exit-reporting wrapper's report. One that isn't this Tab's, or a
+    /// second one, is dropped: a replay after a relaunch brings back reports
+    /// whose Tab no longer tracks the command.
+    func receiveExitReport(token: UUID, status: Int, at: Date) {
+        guard commandRun.exitReported(token: token, status: status) else { return }
+        guard case let .wrapper(_, label) = pendingExitNotice else { return }
+        pendingExitNotice = nil
+        deliverNotification(message: CommandExitNotice.message(label: label, exitCode: status), at: at)
     }
 
     private func deliverNotification(message: String?, at: Date) {

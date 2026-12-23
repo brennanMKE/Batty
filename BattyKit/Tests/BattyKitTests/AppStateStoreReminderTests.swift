@@ -822,6 +822,9 @@ final class AppStateStoreReminderTests {
     }
 
     @Test func fallbackSelectionMarksTheFiredReminderRead() async throws {
+        // Only while the user is looking: Batty active, its Window in use.
+        store.isBattyActiveProvider = { true }
+        store.keyWindowProvider = { nil }
         let fixture = sessionWithNonDefaultFocus(title: "later")
         let other = store.addSession(title: "other")!
         store.selectedSessionID = store.sessions[0].id

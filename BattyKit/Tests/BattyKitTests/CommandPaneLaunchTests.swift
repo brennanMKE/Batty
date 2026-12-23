@@ -41,7 +41,8 @@ nonisolated struct CommandPaneLaunchTests {
         let token = UUID()
         let line = CommandPaneLaunch.commandLine(for: "make test", shell: "/bin/zsh", exitReport: .init(token: token, label: "make"))
         #expect(line.hasPrefix("/bin/sh -c '"))
-        #expect(line.contains("batty-exit-\(token.uuidString)"))
+        #expect(line.contains("\\033]2;batty-exit-\(token.uuidString);%d\\007"))
+        #expect(!line.contains("]777;"))
         #expect(line.contains("exited %d"))
         #expect(line.hasSuffix(" 'make' /bin/zsh -l -i -c 'make test'"))
     }
@@ -61,5 +62,10 @@ nonisolated struct CommandPaneLaunchTests {
         let line = CommandPaneLaunch.commandLine(for: "make", shell: "/bin/zsh", exitReport: .init(token: token, label: "make", printsExitLine: false))
         #expect(!line.contains("exited %d"))
         #expect(line.contains("batty-exit-\(token.uuidString)"))
+    }
+
+    /// libghostty keeps up to 255 bytes of a title.
+    @Test func theReportFitsInATitle() {
+        #expect(CommandExitNotice.reportText(token: UUID(), status: "255").utf8.count < 256)
     }
 }

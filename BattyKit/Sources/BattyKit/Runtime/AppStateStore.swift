@@ -1479,11 +1479,47 @@ public final class AppStateStore {
     /// only caller is `handleWindowDidBecomeKey(_:)`, an AppKit
     /// notification, never a view update. Records the key order (#0439).
     /// The chrome does not depend on key state (`themeChrome(for:)`).
-    /// Also the writer of `keyContentWindowID` when a window becomes key.
+    /// Also the writer of `keyContentWindowID` when a window becomes key, and
+    /// the user coming back to that window (`noteUserLooked(at:)`).
     func contentWindowBecameKey(_ id: WindowID) {
         noteContentWindowBecameKey(id)
-        guard windows.contains(where: { $0.id == id }) else { return }
+        guard let window = windows.first(where: { $0.id == id }) else { return }
         if id != keyContentWindowID { keyContentWindowID = id }
+        noteUserLooked(at: window)
+    }
+
+    /// Whether `window` is the one the user is using. While Batty is active
+    /// that is the key window, or the Window a key sheet or popover hangs
+    /// from, so Settings, Help or the Project Editor in front means no Window
+    /// is. With no key window, or with another app active, it is the last
+    /// used Window (`defaultTargetWindow()`).
+    func isWindowInUse(_ window: WindowRuntime, battyActive: Bool) -> Bool {
+        if battyActive, let top = Self.topLevelWindow(from: keyWindowProvider()) {
+            return nsWindowMap[ObjectIdentifier(top)] == window.id
+        }
+        return defaultTargetWindow() === window
+    }
+
+    /// The rule for "the user is looking at `window`" (#1157,
+    /// `docs/notifications.md` section 4): it is in use and can be seen. A
+    /// bell from its front Tab then counts as seen. `battyActive` is passed
+    /// in so one bell reads it once.
+    func userIsLooking(at window: WindowRuntime, battyActive: Bool) -> Bool {
+        window.isWindowVisible && isWindowInUse(window, battyActive: battyActive)
+    }
+
+    /// Marks the front Tab's bells read when the user has come back to
+    /// `window`: it became key, became visible, or Batty became active. The
+    /// rows stay, and so does a due Reminder's unread mark. Event origin
+    /// only: every caller is an AppKit notification or delegate callback.
+    ///
+    /// Stricter than `userIsLooking`: Batty must be active and the key window
+    /// must be, or hang from, this one. Uncovering a corner of the last used
+    /// Window with another app in front is not coming back.
+    func noteUserLooked(at window: WindowRuntime) {
+        guard isBattyActiveProvider(), keyWindowProvider() != nil,
+              userIsLooking(at: window, battyActive: true) else { return }
+        window.markFrontTabBellsSeen()
     }
 
     /// Single policy resolver for every no-target Window fallback (#0439):
@@ -2870,21 +2906,16 @@ public final class AppStateStore {
     /// The tab's own counters were already advanced by
     /// `TabRuntime.receiveRingBell(at:)`. The `windowID` on each entry is
     /// the owning window's ID. A bell counts as "seen at creation" only when
-    /// the tab is the active focused tab AND, when multiple content windows
-    /// are registered, the owning window is the key window. In
-    /// single-window mode (no registered key window, as in unit tests),
-    /// `isFocused` alone determines seen-ness. A seen bell while Batty is
+    /// the tab is the active focused tab AND the user is looking at its
+    /// window (`userIsLooking(at:battyActive:)`). A seen bell while Batty is
     /// active, or any bell from a muted Session, adds no entry
     /// (`routeRealTabBell`).
     func recordBell(forTabID tabID: UUID, count: Int, at: Date, surfaceID: UUID = UUID()) {
         guard count > 0 else { return }
-        let keyWindowID = keyWindowRuntime()?.id
-        let multiWindow = keyWindowID != nil
         for window in windows {
             guard let location = window.locate(tabID: tabID) else { continue }
-            let isOwnerKey = !multiWindow || window.id == keyWindowID
-            let effectivelySeen = location.isFocused && isOwnerKey
             for _ in 0..<count {
+                let battyActive = isBattyActiveProvider()
                 let entry = BellFeedEntry(
                     timestamp: at,
                     windowID: window.id.value,
@@ -2893,10 +2924,10 @@ public final class AppStateStore {
                     tabID: location.tab.id,
                     surfaceID: surfaceID,
                     message: nil,
-                    seen: effectivelySeen,
+                    seen: location.isFocused && userIsLooking(at: window, battyActive: battyActive),
                     source: .bell
                 )
-                routeRealTabBell(entry, in: window, at: location, trigger: .bel)
+                routeRealTabBell(entry, in: window, at: location, trigger: .bel, battyActive: battyActive)
             }
             return
         }
@@ -2908,12 +2939,9 @@ public final class AppStateStore {
     /// A seen notification while Batty is active, or any notification from a
     /// muted Session, adds no entry (`routeRealTabBell`).
     func recordDesktopNotification(forTabID tabID: UUID, message: String?, at: Date, surfaceID: UUID = UUID()) {
-        let keyWindowID = keyWindowRuntime()?.id
-        let multiWindow = keyWindowID != nil
         for window in windows {
             guard let location = window.locate(tabID: tabID) else { continue }
-            let isOwnerKey = !multiWindow || window.id == keyWindowID
-            let effectivelySeen = location.isFocused && isOwnerKey
+            let battyActive = isBattyActiveProvider()
             let entry = BellFeedEntry(
                 timestamp: at,
                 windowID: window.id.value,
@@ -2922,10 +2950,10 @@ public final class AppStateStore {
                 tabID: location.tab.id,
                 surfaceID: surfaceID,
                 message: message,
-                seen: effectivelySeen,
+                seen: location.isFocused && userIsLooking(at: window, battyActive: battyActive),
                 source: .osc
             )
-            routeRealTabBell(entry, in: window, at: location, trigger: .oscNotification)
+            routeRealTabBell(entry, in: window, at: location, trigger: .oscNotification, battyActive: battyActive)
             return
         }
     }
@@ -2968,12 +2996,9 @@ public final class AppStateStore {
     /// existing two are left alone.
     @discardableResult
     public func recordCLINotification(tabID: UUID, title: String, body: String?, playSound: Bool) -> NotifyOutcome {
-        let keyWindowID = keyWindowRuntime()?.id
-        let multiWindow = keyWindowID != nil
         for window in windows {
             guard let location = window.locate(tabID: tabID) else { continue }
-            let isOwnerKey = !multiWindow || window.id == keyWindowID
-            let effectivelySeen = location.isFocused && isOwnerKey
+            let battyActive = isBattyActiveProvider()
             let entry = BellFeedEntry(
                 timestamp: Date(),
                 windowID: window.id.value,
@@ -2982,10 +3007,10 @@ public final class AppStateStore {
                 tabID: location.tab.id,
                 surfaceID: location.tab.id,
                 message: Self.formatNotifyMessage(title: title, body: body),
-                seen: effectivelySeen,
+                seen: location.isFocused && userIsLooking(at: window, battyActive: battyActive),
                 source: .cli
             )
-            let route = routeRealTabBell(entry, in: window, at: location, trigger: .cliNotification, playSound: playSound)
+            let route = routeRealTabBell(entry, in: window, at: location, trigger: .cliNotification, battyActive: battyActive, playSound: playSound)
             let ids = (sessionID: location.session.id, paneID: location.pane.id, tabID: location.tab.id)
             switch route {
             case .recorded(let row):
@@ -3695,11 +3720,15 @@ public final class AppStateStore {
         window.selectionThemeHandler = { [weak self] window in
             self?.applySelectionTheme(for: window)
         }
-        // A close or hide that moves focus in a non-key window doesn't mark
-        // that window's bells seen: only the default target window's are.
+        // Focus that moves without a visit marks nothing in a window the
+        // user isn't looking at, nor while another app is active: an agent
+        // may have closed the selected Session.
         window.passiveFocusHandler = { [weak self] window in
-            guard self?.defaultTargetWindow() === window else { return }
+            guard let self, self.isBattyActiveProvider(), self.userIsLooking(at: window, battyActive: true) else { return }
             window.markActiveTabSeen()
+        }
+        window.becameVisibleHandler = { [weak self] window in
+            self?.noteUserLooked(at: window)
         }
         window.remoteViewsGate = { [weak self] in self?.remoteViewsGateOpen ?? false }
         installSessionPromotionHooks(on: window)
@@ -4031,9 +4060,9 @@ public final class AppStateStore {
         in window: WindowRuntime,
         at location: WindowRuntime.BellLocation,
         trigger: BellTriggerKind,
+        battyActive: Bool,
         playSound: Bool = true
     ) -> BellRoute {
-        let battyActive = isBattyActiveProvider()
         // An entry is dropped when its Session is muted or when the notifier
         // would decline the banner. Neither posts a banner, so no
         // notification tap can name a dropped entry
@@ -4214,6 +4243,7 @@ public final class AppStateStore {
         let systemNotificationsEnabled = SettingsPreference.resolvedSystemNotifications(defaults: preferences)
         let notifierPresent = notifier != nil
         let sessionMuted = location.session.notificationsMuted
+        let window = windows.first { $0.id.value == entry.windowID }
         // hasMessage reads the untruncated entry.message so an
         // all-whitespace-past-maxLength message can't flip empty; a real
         // message truncated to maxLength (>= 1) is never empty either way.
@@ -4231,6 +4261,8 @@ public final class AppStateStore {
             hasMessage: hasMessage,
             message: entry.message.map { BellDecisionFormat.truncateForRetention($0) },
             battyActive: battyActive,
+            windowVisible: window?.isWindowVisible ?? false,
+            windowInUse: window.map { isWindowInUse($0, battyActive: battyActive) } ?? false,
             entrySeenAtCreation: entry.seen,
             notifierPresent: notifierPresent,
             sessionMuted: sessionMuted,

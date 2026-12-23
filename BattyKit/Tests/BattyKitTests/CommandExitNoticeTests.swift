@@ -37,8 +37,26 @@ nonisolated struct CommandExitNoticeTests {
         #expect(CommandExitNotice.message(label: "make", exitCode: nil) == "make finished")
     }
 
-    @Test func reportTitleCarriesTheToken() {
+    @Test func reportTextCarriesTheTokenAndStatus() throws {
         let token = UUID()
-        #expect(CommandExitNotice.reportTitle(token: token) == "batty-exit-\(token.uuidString)")
+        let text = CommandExitNotice.reportText(token: token, status: "3")
+        #expect(text == "batty-exit-\(token.uuidString);3")
+        let report = try #require(CommandExitNotice.parseReport(text))
+        #expect(report.token == token)
+        #expect(report.status == 3)
+    }
+
+    @Test(arguments: [
+        "", "batty-exit-", "batty-exit-;3", "batty-exit-not-a-uuid;3",
+        "batty-exit-5D3C0F0A-7E0F-4F0B-9E0B-0A1B2C3D4E5F",
+        "batty-exit-5D3C0F0A-7E0F-4F0B-9E0B-0A1B2C3D4E5F;",
+        "batty-exit-5D3C0F0A-7E0F-4F0B-9E0B-0A1B2C3D4E5F;x",
+        "batty-exit-5D3C0F0A-7E0F-4F0B-9E0B-0A1B2C3D4E5F;-1",
+        "batty-exit-5D3C0F0A-7E0F-4F0B-9E0B-0A1B2C3D4E5F;3 done",
+        "batty-exit-5D3C0F0A-7E0F-4F0B-9E0B-0A1B2C3D4E5F;3;4",
+        "a batty-exit-5D3C0F0A-7E0F-4F0B-9E0B-0A1B2C3D4E5F;3",
+    ])
+    func parseReportAcceptsOnlyTheExactForm(title: String) {
+        #expect(CommandExitNotice.parseReport(title) == nil)
     }
 }

@@ -46,7 +46,9 @@ struct WindowRuntimeSelectionEffectsTests {
             defaults.set(global.name, forKey: ThemePreference.darkDefaultsKey)
             defaults.set(global.name, forKey: ThemePreference.lightDefaultsKey)
             store = files.appStore()
-            store.isBattyActiveProvider = { false }
+            // A passive move marks only while Batty is active.
+            store.isBattyActiveProvider = { true }
+            store.keyWindowProvider = { nil }
             window = store.windows[0]
             recordFocus(on: window)
         }

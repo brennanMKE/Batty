@@ -1,6 +1,8 @@
 // TabRuntimeCommandRunTests.swift
 
+import AppKit
 import Foundation
+import GhosttyTerminal
 import Testing
 @testable import BattyKit
 
@@ -26,13 +28,11 @@ struct TabRuntimeCommandRunTests {
 
     /// The token the rendered wrapper carries.
     private func token(_ tab: TabRuntime) throws -> UUID {
-        let line = try #require(commandLine(tab))
-        let range = try #require(line.range(of: "batty-exit-"))
-        return try #require(UUID(uuidString: String(line[range.upperBound...].prefix(36))))
+        try tab.renderedExitToken()
     }
 
     private func report(_ tab: TabRuntime, _ status: String) throws {
-        tab.terminalDelegate.terminalDidRequestDesktopNotification(title: CommandExitNotice.reportTitle(token: try token(tab)), body: status)
+        try tab.reportWrappedExit(status)
     }
 
     @Test func aShellTabIsUntracked() {
@@ -87,12 +87,167 @@ struct TabRuntimeCommandRunTests {
         #expect(tab.lastBellMessage == "make exited 2")
     }
 
-    @Test func aForeignTokenOnACommandTabIsAnOrdinaryNotification() {
+    @Test(arguments: [false, true])
+    func aForeignReportIsNeverShown(oldForm: Bool) {
         let tab = TabRuntime(command: "make")
         let events = collect(tab)
-        tab.terminalDelegate.terminalDidRequestDesktopNotification(title: CommandExitNotice.reportTitle(token: UUID()), body: "0")
-        #expect(events().count == 1)
+        tab.terminalDelegate.terminalDidChangeTitle("building")
+        if oldForm {
+            tab.sendOldExitReport(token: UUID(), status: "0")
+        } else {
+            tab.sendExitReport(token: UUID(), status: "0")
+        }
+        #expect(events().isEmpty)
+        #expect(tab.terminalTitle == "building")
         #expect(tab.commandRun.phase == .pending)
+    }
+
+    @Test(arguments: [false, true])
+    func aShellTabDropsAReport(oldForm: Bool) {
+        let tab = TabRuntime()
+        let events = collect(tab)
+        tab.terminalDelegate.terminalDidChangeTitle("~/work")
+        if oldForm {
+            tab.sendOldExitReport(token: UUID(), status: "2")
+        } else {
+            tab.sendExitReport(token: UUID(), status: "2")
+        }
+        #expect(events().isEmpty)
+        #expect(tab.bellCount == 0)
+        #expect(tab.terminalTitle == "~/work")
+    }
+
+    @Test func anExitReportNeverBecomesTheTitle() throws {
+        let tab = TabRuntime(command: "make")
+        tab.terminalDelegate.terminalDidChangeTitle("vim")
+        let running = tab.runningCommandDisplayName
+        try report(tab, "0")
+        #expect(tab.terminalTitle == "vim")
+        #expect(tab.runningCommandDisplayName == running)
+        #expect(!tab.commandRun.phase.isRunning)
+    }
+
+    // MARK: - Through the real libghostty (#1158)
+
+    private final class Hosted {
+        let window: NSWindow
+        let view: AppTerminalView
+        let controller: TerminalController
+        let session: InMemoryTerminalSession
+
+        init(window: NSWindow, view: AppTerminalView, controller: TerminalController, session: InMemoryTerminalSession) {
+            self.window = window
+            self.view = view
+            self.controller = controller
+            self.session = session
+        }
+    }
+
+    private func host(_ tab: TabRuntime) async throws -> Hosted {
+        let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.contentView = NSView(frame: window.contentLayoutRect)
+        let view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        let controller = TerminalController()
+        view.delegate = tab.terminalDelegate
+        view.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
+        view.controller = controller
+        window.contentView?.addSubview(view)
+        await awaitTerminalStatePublish(maxTurns: 200) { tab.terminal.surfaceSize != nil }
+        try #require(tab.terminal.surfaceSize != nil, "no surface in the unit host")
+        return Hosted(window: window, view: view, controller: controller, session: session)
+    }
+
+    private func tearDown(_ hosted: Hosted) {
+        hosted.view.controller = nil
+        hosted.view.removeFromSuperview()
+        hosted.window.contentView = nil
+    }
+
+    private func osc2(_ title: String) -> String { "\u{1B}]2;\(title)\u{07}" }
+
+    /// Every title the Tab was given, in order.
+    private func collectTitles(_ tab: TabRuntime) -> () -> [String] {
+        final class Box { var titles: [String] = [] }
+        let box = Box()
+        let production = tab.terminalDelegate.onTitleChange
+        tab.terminalDelegate.onTitleChange = { title in
+            box.titles.append(title)
+            production?(title)
+        }
+        return { box.titles }
+    }
+
+    /// libghostty drops a notification that follows another within a second,
+    /// which used to lose the report of a command that ends with its own.
+    @Test(arguments: [
+        "",
+        "\u{1B}]9;Deploy finished\u{07}",
+        "\u{1B}]9;Deploy finished\u{07}\u{1B}]9;Deploy finished\u{07}",
+    ])
+    func commandExitIsSeenAfterItsOwnNotification(before: String) async throws {
+        let tab = TabRuntime(command: "deploy.sh", notifyOnExit: true)
+        let events = collect(tab)
+        let titles = collectTitles(tab)
+        let hosted = try await host(tab)
+        defer { tearDown(hosted) }
+
+        let report = osc2(CommandExitNotice.reportText(token: try token(tab), status: "3"))
+        hosted.session.receive(Data((before + osc2("deploying") + report + osc2("end")).utf8))
+        #expect(hosted.session.waitForPendingOutput())
+        hosted.controller.tick()
+        await awaitTerminalStatePublish { tab.terminal.title == "end" }
+
+        #expect(tab.terminal.title == "end")
+        #expect(Array(titles().suffix(2)) == ["deploying", "end"])
+        #expect(events().count == (before.isEmpty ? 1 : 2))
+        #expect(tab.lastBellMessage == "deploy.sh exited 3")
+        guard case .exited(exitCode: 3?, durationNanos: _, endedAt: _) = tab.commandRun.phase else {
+            Issue.record("phase is \(tab.commandRun.phase)")
+            return
+        }
+    }
+
+    @Test func theLastRealTitleStaysAfterTheReport() async throws {
+        let tab = TabRuntime(command: "deploy.sh")
+        let hosted = try await host(tab)
+        defer { tearDown(hosted) }
+
+        let report = osc2(CommandExitNotice.reportText(token: try token(tab), status: "0"))
+        hosted.session.receive(Data((osc2("deploying") + report).utf8))
+        #expect(hosted.session.waitForPendingOutput())
+        hosted.controller.tick()
+        await awaitTerminalStatePublish {
+            if case .exited = tab.commandRun.phase { return tab.terminal.title == "deploying" }
+            return false
+        }
+
+        #expect(tab.terminal.title == "deploying")
+        #expect(tab.terminalTitle == "deploying")
+        guard case .exited(exitCode: 0?, durationNanos: _, endedAt: _) = tab.commandRun.phase else {
+            Issue.record("phase is \(tab.commandRun.phase)")
+            return
+        }
+    }
+
+    /// After a relaunch the Tab is new and BattyHost replays the ring, which
+    /// may hold the report of a command an earlier Tab started.
+    @Test func aReportInAReplayedRingIsNeverShown() async throws {
+        let tab = TabRuntime()
+        let events = collect(tab)
+        let titles = collectTitles(tab)
+        let hosted = try await host(tab)
+        defer { tearDown(hosted) }
+
+        let report = osc2(CommandExitNotice.reportText(token: UUID(), status: "3"))
+        hosted.session.receiveReplay(Data((osc2("deploying") + report).utf8))
+        hosted.session.receive(Data(osc2("end").utf8))
+        #expect(hosted.session.waitForPendingOutput())
+        hosted.controller.tick()
+        await awaitTerminalStatePublish { tab.terminal.title == "end" }
+
+        #expect(Array(titles().suffix(2)) == ["deploying", "end"])
+        #expect(events().isEmpty)
     }
 
     @Test func armTrackedCommandRecordsTheFirstFinishAfterTyping() async {

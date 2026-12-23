@@ -33,10 +33,12 @@ extension AppStateStore {
 
     /// From the app delegate's active/resign-active callbacks: time while
     /// Batty is in the background doesn't count, and the dwell restarts from
-    /// zero when Batty is active again.
+    /// zero when Batty is active again. Becoming active also marks the bells
+    /// read that the user has now come back to.
     public func applicationActiveDidChange(_ active: Bool) {
         for window in windows {
             if active { window.resumeWorkDwell() } else { window.suspendWorkDwell() }
+            if active { noteUserLooked(at: window) }
         }
     }
 }

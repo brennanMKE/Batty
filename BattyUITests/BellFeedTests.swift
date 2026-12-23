@@ -124,7 +124,7 @@ nonisolated final class BellFeedTests: XCTestCase {
 
     /// `--notify` rings exactly one Feed entry naming the exit status, on
     /// the command's Pane (#0709 AC 1). Also proves libghostty parses the
-    /// wrapper's OSC 777 through `login` and the pty.
+    /// wrapper's report through `login` and the pty.
     @MainActor
     func testNotifyCommandExitAddsOneFeedEntryWithTheStatus() throws {
         let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
@@ -159,6 +159,46 @@ nonisolated final class BellFeedTests: XCTestCase {
         let entryID = try XCTUnwrap(BattyScreen.bellEntryIDs(in: app).first)
         BattyScreen.element("bell-feed-message.\(entryID)", in: app).click()
         _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(session)?.focusedPaneID == notifyPane }, "the Feed click did not focus the command's Pane")
+    }
+
+    // MARK: - A Window the user can't see (#1157)
+
+    /// How many unread rows `bell list` reports, nil when it failed.
+    private func unreadCount() -> Int? {
+        let result = BattyCLI.run(["bell", "list", "--unread", "--json"])
+        guard result.status == 0 else { return nil }
+        return (CLITopology.jsonObject(in: result.output)?["entries"] as? [Any])?.count
+    }
+
+    /// A notification from the front Tab of the only Window while it is
+    /// minimized waits unread, and is read once the Window is back.
+    @MainActor
+    func testBellWhileTheWindowIsMinimizedIsUnreadAndReadAfterReturning() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer { app.terminate() }
+        let session = try XCTUnwrap(initial.selectedSession)
+        let tab = try XCTUnwrap(session.pane(session.focusedPaneID)?.activeTabID)
+        let window = app.windows.firstMatch
+        XCTAssertTrue(waitFor({ window.exists && window.isHittable }, timeout: 10), "the window should start on screen")
+        let title = window.title
+        window.buttons[XCUIIdentifierMinimizeWindow].click()
+        XCTAssertTrue(waitFor({ !window.isHittable }, timeout: 10), "the window did not miniaturize")
+
+        // A notification sent before AppKit reports the window as hidden is
+        // dropped as seen, so send until one is kept.
+        XCTAssertTrue(waitFor({
+            BattyCLI.run(["notify", "--title", "need you", "--tab", tab.uuidString]).status == 0 && self.unreadCount() == 1
+        }, timeout: 15), "a bell from a minimized window must wait unread")
+
+        // The Window menu's own item, since a CLI focus verb is a visit and
+        // would remove the row.
+        let menu = app.menuBars.menuBarItems["Window"]
+        menu.click()
+        menu.menuItems[title].firstMatch.click()
+        XCTAssertTrue(waitFor({ window.exists && window.isHittable }, timeout: 10), "the window did not come back")
+        XCTAssertTrue(waitFor({ self.unreadCount() == 0 }, timeout: 10), "coming back must mark the bell read")
+        XCTAssertEqual(CLITopology.jsonObject(in: BattyCLI.run(["bell", "list", "--json"]).output)
+            .flatMap { ($0["entries"] as? [Any])?.count }, 1, "the row stays in the Bell Feed")
     }
 
     // MARK: - Bell cleared on navigation — would catch [[0069]]

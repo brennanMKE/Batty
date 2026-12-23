@@ -102,10 +102,7 @@ struct AppXPCServicePaneWaitTests {
     }
 
     private func report(_ tab: TabRuntime, _ status: Int) throws {
-        let line = try #require(tab.terminal.renderedConfig.split(separator: "\n").map(String.init).first { $0.hasPrefix("command = ") })
-        let range = try #require(line.range(of: "batty-exit-"))
-        let token = try #require(UUID(uuidString: String(line[range.upperBound...].prefix(36))))
-        tab.terminalDelegate.terminalDidRequestDesktopNotification(title: CommandExitNotice.reportTitle(token: token), body: "\(status)")
+        try tab.reportWrappedExit("\(status)")
     }
 
     private func wait(_ service: AppXPCService, pane: UUID? = nil, tab: UUID? = nil, timeout: Double? = nil, connectionID: ObjectIdentifier? = nil) throws -> Task<XPCResponse, Never> {

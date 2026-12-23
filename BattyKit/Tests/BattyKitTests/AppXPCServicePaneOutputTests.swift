@@ -154,7 +154,7 @@ struct AppXPCServicePaneOutputTests {
         let (paneID, tab) = try await agentPane(store, service, command: "make")
         fake(tab, "error\n\(HeldScreenFooter.text)\n")
         let token = try #require(tab.commandExitReport).token
-        #expect(tab.commandRun.exitReported(title: CommandExitNotice.reportTitle(token: token), body: "3"))
+        #expect(tab.commandRun.exitReported(token: token, status: 3))
         let reply = try decode(PaneOutputReply.self, try await output(service, pane: paneID))
         #expect(reply.state == .exited)
         #expect(reply.exitCode == 3)

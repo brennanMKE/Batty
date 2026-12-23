@@ -24,7 +24,7 @@ Status: **proposal, 2026-12-10.** Nothing here is built or filed. It changes the
 | How views open | `BattyKit/Sources/batty/PaneCommand.swift:74-75, 111, 170-176, 222-223`; `BattyKit/Sources/BattyKit/Commands/BattyCommands.swift:482-520` (Pane › Open View); `Views/CommandPaletteView.swift:483-497`; `Commands/BattyShortcuts.swift:190-204` |
 | How native views refresh | `Runtime/SystemMetricsPaneContent.swift:23` (1 s), `Runtime/ProcessStatusPaneContent.swift:250` (1 s), `Runtime/GitStatusSource.swift:111` (FSEvents, 400 ms debounce), `Runtime/PaneContentLifecycle.swift:130` (`setVisible` pauses) |
 | Remote sources | `Runtime/Remote{GitStatus,ProcessStatus,SystemMetrics,Logs}Source.swift` |
-| Command Panes | `Runtime/CommandPaneLaunch.swift:15-56` (login-shell wrapper, OSC 777 exit report) |
+| Command Panes | `Runtime/CommandPaneLaunch.swift:15-56` (login-shell wrapper, exit report as an OSC 2 title) |
 | Close confirmation | `Runtime/WindowRuntime.swift:596` (`busy` filter) |
 | Environment and observer cursor | `Runtime/TabRuntime.swift:702-710` (`BATTY_*`), `:724-725` (hollow cursor) |
 | Links | `Util/HyperlinkOpener.swift:10` (allowed schemes), `Runtime/BattyURLHandler.swift:11` (`batty://session?path=`) |

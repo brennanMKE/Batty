@@ -65,44 +65,55 @@ struct TabRuntimeCommandExitNoticeTests {
         let tab = TabRuntime(command: "scripts/deploy.sh --prod", notifyOnExit: true)
         let events = collect(tab)
         let token = try token(tab)
-        tab.terminalDelegate.terminalDidRequestDesktopNotification(title: CommandExitNotice.reportTitle(token: token), body: "3")
+        tab.sendExitReport(token: token, status: "3")
         #expect(messages(events()) == ["deploy.sh exited 3"])
         #expect(events().count == 1)
         #expect(tab.lastBellMessage == "deploy.sh exited 3")
         #expect(tab.bellCount == 1)
     }
 
-    @Test func aSecondExitReportIsAnOrdinaryNotification() throws {
+    @Test(arguments: [false, true])
+    func aSecondReportIsNeverShown(oldForm: Bool) throws {
         let tab = TabRuntime(command: "make", notifyOnExit: true)
         let events = collect(tab)
-        let title = CommandExitNotice.reportTitle(token: try token(tab))
-        tab.terminalDelegate.terminalDidRequestDesktopNotification(title: title, body: "0")
-        tab.terminalDelegate.terminalDidRequestDesktopNotification(title: title, body: "0")
-        let received = messages(events())
-        #expect(received.count == 2)
-        #expect(received.first == "make exited 0")
-        #expect(received.filter { $0?.contains("exited") == true }.count == 1)
+        let token = try token(tab)
+        tab.sendExitReport(token: token, status: "0")
+        if oldForm {
+            tab.sendOldExitReport(token: token, status: "1")
+        } else {
+            tab.sendExitReport(token: token, status: "1")
+        }
+        #expect(messages(events()) == ["make exited 0"])
+        #expect(tab.terminalTitle.isEmpty)
     }
 
-    @Test func aForeignTokenIsAnOrdinaryNotification() throws {
+    @Test(arguments: [false, true])
+    func aForeignReportLeavesTheNoticeArmed(oldForm: Bool) {
         let tab = TabRuntime(command: "make", notifyOnExit: true)
         let events = collect(tab)
-        tab.terminalDelegate.terminalDidRequestDesktopNotification(title: CommandExitNotice.reportTitle(token: UUID()), body: "0")
-        #expect(messages(events()).first??.contains("exited") == false)
+        if oldForm {
+            tab.sendOldExitReport(token: UUID(), status: "0")
+        } else {
+            tab.sendExitReport(token: UUID(), status: "0")
+        }
+        #expect(events().isEmpty)
         #expect(tab.pendingExitNotice != nil)
     }
 
-    @Test func exitReportOnAShellTabIsAnOrdinaryNotification() {
-        let tab = TabRuntime()
+    @Test func theOldNotificationFormStillEndsTheRun() throws {
+        let tab = TabRuntime(command: "make", notifyOnExit: true)
         let events = collect(tab)
-        tab.terminalDelegate.terminalDidRequestDesktopNotification(title: CommandExitNotice.reportTitle(token: UUID()), body: "2")
-        #expect(messages(events()).count == 1)
-        #expect(messages(events()).first??.contains("exited") == false)
+        tab.sendOldExitReport(token: try token(tab), status: "2")
+        #expect(messages(events()) == ["make exited 2"])
+        guard case .exited(exitCode: 2?, durationNanos: _, endedAt: _) = tab.commandRun.phase else {
+            Issue.record("phase is \(tab.commandRun.phase)")
+            return
+        }
     }
 
     @Test func exitReportBeforeWiringIsDeliveredWhenWired() throws {
         let tab = TabRuntime(command: "make", notifyOnExit: true)
-        tab.terminalDelegate.terminalDidRequestDesktopNotification(title: CommandExitNotice.reportTitle(token: try token(tab)), body: "7")
+        tab.sendExitReport(token: try token(tab), status: "7")
         let events = collect(tab)
         #expect(messages(events()) == ["make exited 7"])
     }

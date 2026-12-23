@@ -189,6 +189,31 @@ nonisolated final class MultiWindowCLITests: XCTestCase {
                       "navigating to the Session should clear its unseen badge: \(String(describing: unseenBadge()))")
     }
 
+    // MARK: - Bell from a Window behind Settings
+
+    /// With Settings in front, a notification from the front Tab of the
+    /// other Window was dropped without a trace (#1157).
+    @MainActor
+    func testBellFromTheOtherWindowWhileSettingsIsOpenIsUnread() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer { app.terminate() }
+        let first = try XCTUnwrap(initial.selectedSession)
+        let tab = try XCTUnwrap(first.pane(first.focusedPaneID)?.activeTabID)
+
+        let identifiers = try openSecondWindow(in: app)
+        app.typeKey(",", modifierFlags: [.command])
+        let settings = app.windows.matching(
+            NSPredicate(format: "NOT (identifier IN %@)", [identifiers.original, identifiers.added])
+        ).firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "Settings did not open")
+
+        BattyCLI.runExpectingSuccess(["notify", "--title", "need you", "--tab", tab.uuidString])
+        let result = BattyCLI.run(["bell", "list", "--unread", "--json"])
+        let entries = try XCTUnwrap(CLITopology.jsonObject(in: result.output)?["entries"] as? [[String: Any]], result.summary)
+        XCTAssertEqual(entries.count, 1, "the bell must be listed as unread: \(result.summary)")
+        XCTAssertEqual((entries.first?["tabID"] as? String).flatMap(UUID.init(uuidString:)), tab)
+    }
+
     // MARK: - Window close
 
     @MainActor

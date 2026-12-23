@@ -14,7 +14,17 @@ extension TabRuntime {
 
     /// Sends the wrapper's own exit report, as the shell would.
     func reportWrappedExit(_ status: String) throws {
-        terminalDelegate.terminalDidRequestDesktopNotification(title: CommandExitNotice.reportTitle(token: try renderedExitToken()), body: status)
+        sendExitReport(token: try renderedExitToken(), status: status)
+    }
+
+    /// Sends an exit report with any token, as the title libghostty reports.
+    func sendExitReport(token: UUID, status: String) {
+        terminalDelegate.terminalDidChangeTitle(CommandExitNotice.reportText(token: token, status: status))
+    }
+
+    /// The report as an older Batty's wrapper sends it, as OSC 777.
+    func sendOldExitReport(token: UUID, status: String) {
+        terminalDelegate.terminalDidRequestDesktopNotification(title: "batty-exit-\(token.uuidString)", body: status)
     }
 
     /// Marks a `-c` Tab's command running, as mounting its surface does.

@@ -64,7 +64,7 @@ struct TabRuntimeHostBackendTests {
         let inputs = try #require(captured)
         let expected = CommandPaneLaunch.commandLine(for: "make test", shell: SettingsPreference.resolvedShell(), exitReport: tab.commandExitReport)
         #expect(inputs.commandOverride == expected)
-        #expect(expected.contains("]777;notify;"))
+        #expect(expected.contains("]2;batty-exit-"))
     }
 
     /// Closing a Tab ends its Terminal Session (#0696 rule 2); the single

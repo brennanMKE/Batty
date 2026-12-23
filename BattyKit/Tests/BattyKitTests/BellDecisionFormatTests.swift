@@ -101,6 +101,8 @@ struct BellDecisionFormatTests {
         sessionTitle: String = "My Session",
         tabLabel: String = "ssh prod-box",
         message: String? = "Build failed: 3 errors",
+        windowVisible: Bool = true,
+        windowInUse: Bool = false,
         outcome: BellDecisionRecord.Outcome = .submitted
     ) -> BellDecisionRecord {
         BellDecisionRecord(
@@ -120,6 +122,8 @@ struct BellDecisionFormatTests {
             hasMessage: message?.isEmpty == false,
             message: message,
             battyActive: true,
+            windowVisible: windowVisible,
+            windowInUse: windowInUse,
             entrySeenAtCreation: false,
             notifierPresent: true,
             sessionMuted: false,
@@ -151,6 +155,13 @@ struct BellDecisionFormatTests {
         #expect(line.contains("foregroundPid=4242"))
         #expect(line.contains("tty=/dev/ttys004"))
         #expect(line.contains("outcome=submitted"))
+    }
+
+    @Test func theRecordSaysWhetherTheWindowWasVisibleAndInUse() {
+        let behind = BellDecisionFormat.format(Self.makeRecord(trigger: .bel, windowVisible: true, windowInUse: false))
+        #expect(behind.contains("windowVisible=true windowInUse=false"))
+        let minimized = BellDecisionFormat.format(Self.makeRecord(trigger: .bel, windowVisible: false, windowInUse: true))
+        #expect(minimized.contains("windowVisible=false windowInUse=true"))
     }
 
     @Test func formatLabelsEachSuppressionReasonDistinctly() {

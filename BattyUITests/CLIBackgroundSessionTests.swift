@@ -375,4 +375,28 @@ nonisolated final class CLIBackgroundSessionTests: XCTestCase {
         XCTAssertTrue(waited.output.contains(#""waitResult" : "exited""#), waited.summary)
         XCTAssertEqual(BattyCLI.topology()?.selectedSessionID, first.id, "the waited split must not select the background Session")
     }
+
+    /// libghostty passes on one notification a second, which used to lose the
+    /// exit report of a command that ends with a notification (#1158).
+    @MainActor
+    func testCommandThatNotifiesBeforeItExitsReportsItsStatus() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer { app.terminate() }
+
+        let first = try XCTUnwrap(initial.selectedSession)
+        let script = try BattyCLI.makeScript(in: scratch, named: "notify-then-exit.sh", body: #"printf '\033]9;Deploy finished\007'; exit 3"#)
+        let split = BattyCLI.runExpectingSuccess(["pane", "split", "--pane", first.focusedPaneID.uuidString, "-c", script])
+        let pane = try XCTUnwrap(split.ids.last)
+
+        let waited = BattyCLI.run(["pane", "wait", "--pane", pane.uuidString, "--timeout", "20", "--json"])
+        // 9 is `batty`'s own status for a command that failed; the lost
+        // report ended in 10 (still running at --timeout).
+        XCTAssertEqual(waited.status, 9, waited.summary)
+        XCTAssertTrue(waited.output.contains("command exited 3"), waited.summary)
+        XCTAssertTrue(waited.output.contains(#""exitCode" : 3"#), waited.summary)
+        let state = BattyCLI.run(["pane", "state", "--pane", pane.uuidString, "--json"])
+        XCTAssertTrue(state.output.contains(#""state" : "exited""#), state.summary)
+        XCTAssertTrue(state.output.contains(#""exitCode" : 3"#), state.summary)
+        XCTAssertFalse(state.output.contains("batty-exit"), state.summary)
+    }
 }

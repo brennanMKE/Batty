@@ -54,7 +54,7 @@ struct TabRuntimeOutputTests {
     @Test func anExitedWrappedTabDropsTheFooter() throws {
         let (tab, _) = tab(command: "make", text: "error: boom\n\n\(HeldScreenFooter.text)\n")
         let token = try #require(tab.commandExitReport).token
-        #expect(tab.commandRun.exitReported(title: CommandExitNotice.reportTitle(token: token), body: "2"))
+        #expect(tab.commandRun.exitReported(token: token, status: 2))
         #expect(try read(tab).lines == ["error: boom"])
     }
 

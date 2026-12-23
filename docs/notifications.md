@@ -91,7 +91,9 @@ Two distinct event kinds enter the pipeline:
   titled notification can emit OSC 9 (iTerm2 convention) or OSC 777
   (rxvt-unicode convention). libghostty's
   `TerminalSurfaceDesktopNotificationDelegate` reports the title and
-  body to `TerminalDelegateProxy`.
+  body to `TerminalDelegateProxy`. libghostty passes on at most one a second
+  for a terminal, and the same text not again within 5 seconds, so the second
+  of two notifications a program sends at once is lost.
 
 `TerminalDelegateProxy` hands both event kinds synchronously to
 `TabRuntime` (`onRingBell` / `onDesktopNotification`), passing the ring
@@ -109,15 +111,20 @@ turn later, but intake never reads them.
 own child is `/usr/bin/login`, which exits 0 whatever the command did, so
 the status is reported in-band: `TabRuntime` renders the command under a
 `/bin/sh` parent (`CommandPaneLaunch.commandLine(for:shell:exitReport:)`)
-that prints `<label> exited N` on the held screen and then emits an OSC 777
-whose title is `batty-exit-<token>`, a UUID the Tab made. Every `-c` Tab
+that prints `<label> exited N` on the held screen and then sends an OSC 2
+title, `batty-exit-<token>;<status>`, with a UUID the Tab made. It is a title
+because libghostty passes on at most one notification a second for a
+terminal, so a report sent as one was lost when the command had just sent its
+own (#1158). `TerminalDelegateProxy.terminalDidChangeTitle` takes the report
+out before the Tab's title, so nothing shows it. Every `-c` Tab
 runs under that parent and sends the report (#0710), so `pane wait` and
 `pane state` can read the exit from `TabRuntime.commandRun`; only
 `--notify` adds the visible line and turns the report into a Feed entry.
-`TabRuntime.receiveDesktopNotification` consumes only the Tab's own first
-report (a `--notify` Tab's becomes the exit message, `CommandExitNotice`;
-any other Tab's is dropped silently); any other OSC 777, including a
-second report, is an ordinary notification.
+`TabRuntime.receiveExitReport` acts only on the Tab's own first report (a
+`--notify` Tab's becomes the exit message, `CommandExitNotice`). Any other
+report, such as a second one or one in output replayed after a relaunch, is
+dropped without a trace. The older OSC 777 form is still understood, for a
+command started before the update.
 With `--wait`, the command is typed into a shell instead, and the first
 OSC 133 D after typing gives the status. The notice lives on the Tab, so it
 still rings after a `--wait` timeout or a CLI disconnect. It is an ordinary
@@ -179,7 +186,9 @@ above:
   when its Session (`WindowRuntime.removeSession`) or Window
   (`AppStateStore.removeWindow`) closes. Closing a Tab or Pane keeps it.
 - **Becomes read** on a fallback selection (anything that only runs
-  `markActiveTabSeen`, via `markSelectedSessionFiredReminderSeen`), on Mark
+  `markActiveTabSeen`, via `markSelectedSessionFiredReminderSeen`) in a
+  Window the user is looking at while Batty is active (section 4; otherwise
+  it stays unread until a real visit), on Mark
   All Read (`markAllRemindersRead()`), and on a Remind Again that is ignored
   because the Session has a newer pending Reminder (#0633).
   `clearReadReminders()` removes read ones. The Reminders popover (section
@@ -305,7 +314,7 @@ AppStateStore.recordBell(forTabID:count:at:)   AppStateStore.recordDesktopNotifi
           +--> otherwise recorded into BellFeedStore         |
           |   (BellFeedStore caps at 200, newest first)      |
           |                                                  |
-          +--> propagateUnseen(at:) (skipped if isFocused) <-+
+          +--> propagateUnseenForced(at:) (skipped if seen) <+
           |   bumps tab/pane/session unseenBellCount         |
           |                                                  |
           +--> postNotification(for:at:) <-------------------+
@@ -336,14 +345,14 @@ A few important properties of this flow:
 - **Every OSC 9 / OSC 777 records.** Each callback carries its own title,
   body and instant, so nothing is dropped between re-renders. The body of
   the macOS notification is the formatted message.
-- **Entries record `seen: location.isFocused` at creation.** A bell
-  delivered to the tab the user is already viewing, while Batty is the
-  active app, adds no feed row at all (#0555): `routeRealTabBell` drops
+- **Entries record at creation whether the user was looking** (section 4).
+  A bell delivered to the tab the user is already viewing, while Batty is
+  the active app, adds no feed row at all (#0555): `routeRealTabBell` drops
   it exactly when `BellNotifier.evaluateShouldPost` would decline the
   banner. The #0297 decision history (`suppressed:frontmostAndSeen`) and
-  the #0523 capture log still record it. With Batty in the background
-  the same bell lands as already-seen and the banner posts. Off-focus
-  bells land as unseen.
+  the #0523 capture log still record it. With Batty in the background and
+  that Window the last used one and visible, the same bell lands as
+  already-seen and the banner posts. Every other bell lands as unseen.
 - **`BellFeedStore` is capped at 200 entries.** Oldest entries are
   evicted when the cap is exceeded; see section 5 on auto-clear for
   how this interacts with `markActiveTabSeen()`.
@@ -367,8 +376,9 @@ and the private `AppStateStore.locate(tabID:)` /
 
 ## 4. The "is the user looking at this tab right now" gate
 
-`AppStateStore.locate(tabID:)` walks every session/pane to find the
-owning `TabRuntime` and computes a small `BellLocation` value:
+**Seen means front Tab, in the Window the user is using, and that Window
+can be seen** (#1157). `WindowRuntime.locate(tabID:)` walks every
+session/pane to find the owning `TabRuntime` and computes a small `BellLocation` value:
 
 ```swift
 let isFocused = session.id == selectedSessionID
@@ -382,17 +392,39 @@ All three conditions must hold for `isFocused == true`:
 - The pane must be the focused pane in that session's split tree.
 - The tab must be the active tab in that pane.
 
-The branching at the recording site:
+That Tab is the Window's **front Tab**. A bell from any other Tab is
+unread, also when its Pane is visible in a split. For the front Tab,
+`AppStateStore.userIsLooking(at:battyActive:)` asks about its Window W:
 
-| `isFocused` | `BellFeedEntry.seen` at insert | `propagateUnseen` | Unseen counters change? |
+| Situation | Seen? | Row | Banner |
 |---|---|---|---|
-| `true`, Batty active | no entry (dropped, #0555) | skipped | no |
-| `true`, Batty in background | `true` | skipped early-return | no |
-| any, Session muted | no entry (dropped, #0558) | skipped | no |
-| `false` | `false` | runs | `tab.unseenBellCount`, `pane.unseenBellCount`, `session.unseenBellCount` each `+= 1` |
+| Batty active, W key and visible | yes | none (dropped, #0555) | none |
+| Batty active, a sheet or popover of W key (Bell Feed, Reminder bar, a question) | yes | none | none |
+| Batty active, another Window key | no | unread | yes |
+| Batty active, Settings, Help or the Project Editor key | no | unread | yes |
+| Batty active, no key window, W the last used Window and visible | yes | none | none |
+| W fully covered, minimized, hidden (⌘H) or on another Space | no | unread | yes |
+| Another app active, W the last used Window and visible | yes, but still announced | read | yes |
+| Another app active, W not the last used Window | no | unread | yes |
+| Session muted | n/a | none (dropped, #0558) | none |
 
-`postNotification` does **not** depend on `isFocused` directly — it
-runs for every entry that is kept. A dropped entry (focused while Batty
+"Can be seen" is `WindowRuntime.isWindowVisible`, AppKit's occlusion
+state, so a Window with only a corner showing counts as visible. The
+"last used Window" is `AppStateStore.defaultTargetWindow()`. The decision
+export (Settings) shows both facts as `windowVisible=` and `windowInUse=`.
+
+An unread entry adds 1 to `tab.unseenBellCount`, `pane.unseenBellCount`
+and `session.unseenBellCount`.
+
+**Coming back.** When a Window becomes key, becomes visible, or Batty becomes
+active, `AppStateStore.noteUserLooked(at:)` marks its front Tab's bells read,
+but only while Batty is active and the key window is, or hangs from, that
+Window. Uncovering a corner of it with another app in front marks nothing.
+The rows stay. A due Reminder stays
+unread, since it is meant to wait until the user acts on it (section 2).
+
+`postNotification` does **not** depend on the rule directly — it
+runs for every entry that is kept. A dropped entry (seen while Batty
 is active, or any bell from a muted Session) never reaches it; its
 decision record is written by `recordDroppedBell` instead. It keeps a
 defensive guard on `session.notificationsMuted` and, inside
@@ -444,8 +476,14 @@ Mark-seen call sites:
 
 | Trigger | Wired in |
 |---|---|
-| Any selection change (`selectedSessionID` write) | `WindowRuntime.selectedSessionID`'s `didSet` → `applySelectionEffects` |
-| Focus moved by a close or hide (`closeTab`, `closeOtherTabs`, `closePane`, `hidePane`) in the selected Session | `WindowRuntime.notePassiveFocusMove`, through `passiveFocusHandler`, which marks only in the default target window |
+| Any selection change (`selectedSessionID` write) | `WindowRuntime.selectedSessionID`'s `didSet` → `applySelectionEffects`, through `passiveFocusHandler` |
+| Focus moved by a close or hide (`closeTab`, `closeOtherTabs`, `closePane`, `hidePane`) in the selected Session | `WindowRuntime.notePassiveFocusMove`, through `passiveFocusHandler` |
+| The user came back to the Window: it became key, became visible, or Batty became active (bells only, not a due Reminder) | `contentWindowBecameKey`, `becameVisibleHandler`, `applicationActiveDidChange` → `AppStateStore.noteUserLooked(at:)` → `markFrontTabBellsSeen()` |
+
+`passiveFocusHandler` marks only in a Window the user is looking at
+(section 4), and only while Batty is active. So an agent that closes the
+selected Session of a minimized Window, or with another app in front, leaves
+its neighbour's waiting bell unread; it is read when the user comes back.
 
 A split or a new Tab marks nothing: the new Tab has no bells.
 
@@ -718,7 +756,7 @@ selection after a removal.
 | [`../BattyKit/Sources/batty/NotifyCommand.swift`](../BattyKit/Sources/batty/NotifyCommand.swift) | `batty notify` — CLI argument surface, `--tab` resolution via `BattyTargetResolver`, and the XPC round trip. |
 | [`../BattyKit/Sources/BattyKit/BellFeedView.swift`](../BattyKit/Sources/BattyKit/BellFeedView.swift) | The popover and `BellFeedRow`. Path-label formatting lives here. |
 | [`../BattyKit/Sources/BattyKit/TabRuntime.swift`](../BattyKit/Sources/BattyKit/TabRuntime.swift) | `receiveRingBell(at:)` / `receiveDesktopNotification(title:body:at:)` (installed on its `TerminalDelegateProxy`), `setBellIntake(_:)` with its pre-wiring buffer, `bellCount` / `unseenBellCount` / `lastBellAt` / `lastBellMessage`. |
-| [`../BattyKit/Sources/BattyKit/Runtime/CommandExitNotice.swift`](../BattyKit/Sources/BattyKit/Runtime/CommandExitNotice.swift), [`CommandPaneLaunch.swift`](../BattyKit/Sources/BattyKit/Runtime/CommandPaneLaunch.swift) | `--notify` (#0709): the exit-report label, message and OSC 777 title, and the `/bin/sh` wrapper that reports the command's status. `TabRuntime.pendingExitNotice` matches the report or, with `--wait`, the first OSC 133 D after typing. |
+| [`../BattyKit/Sources/BattyKit/Runtime/CommandExitNotice.swift`](../BattyKit/Sources/BattyKit/Runtime/CommandExitNotice.swift), [`CommandPaneLaunch.swift`](../BattyKit/Sources/BattyKit/Runtime/CommandPaneLaunch.swift) | `--notify` (#0709): the exit-report label, message and OSC 2 title, and the `/bin/sh` wrapper that reports the command's status. `TabRuntime.pendingExitNotice` matches the report or, with `--wait`, the first OSC 133 D after typing. |
 | [`../BattyKit/Sources/BattyKit/PaneView.swift`](../BattyKit/Sources/BattyKit/PaneView.swift) | `.task(id: tab.id)` calls `wireBellReporting(for:)`. |
 | [`../BattyKit/Sources/BattyKit/SessionDetailView.swift`](../BattyKit/Sources/BattyKit/SessionDetailView.swift) | Receives the `.battyToggleBellFeed` notification to present the popover. Mark-seen moved to `WindowRuntime` (#0602). |
 | [`../BattyKit/Sources/BattyKit/BattyTabChip.swift`](../BattyKit/Sources/BattyKit/BattyTabChip.swift) | The unseen-bell dot on tab chips. `hasUnseen` + `showsUnseenDot = hasUnseen && !isActive`. |
@@ -785,10 +823,11 @@ selection after a removal.
   (#0558).
 - *Why didn't a notification from the Tab I'm looking at show in the
   feed?* — By design (#0555). A bell, OSC 9/777 or `batty notify` from
-  the focused Tab while Batty is the active app adds no row, because you
-  saw it. The decision export still lists it as
+  the front Tab of the Window you are using adds no row while Batty is the
+  active app, because you saw it. The decision export still lists it as
   `suppressed:frontmostAndSeen`. With Batty in the background it posts a
-  banner and adds a seen row.
+  banner, and the row is read if that Window was the last used one and
+  visible, else unread (section 4).
 - *What's the keyboard shortcut for the bell feed?* — `Cmd-Shift-B` by
   default. Customizable at Settings → Shortcuts → "Toggle Bell Feed".
   See [`shortcuts.md`](shortcuts.md).

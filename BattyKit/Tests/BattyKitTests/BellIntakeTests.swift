@@ -157,7 +157,8 @@ final class BellIntakeTests {
     private func reportExit(_ tab: TabRuntime, status: String, store: AppStateStore) throws {
         var token: UUID?
         if case let .wrapper(armed, _) = tab.pendingExitNotice { token = armed }
-        store.requestDesktopNotification(in: tab, title: CommandExitNotice.reportTitle(token: try #require(token)), body: status)
+        store.wireBellReporting(for: tab)
+        tab.sendExitReport(token: try #require(token), status: status)
     }
 
     @Test func commandExitFromAnUnfocusedTabAddsOneEntryNamingTheStatus() throws {
