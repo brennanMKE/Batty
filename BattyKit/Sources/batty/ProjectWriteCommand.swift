@@ -24,7 +24,7 @@ struct ProjectWriteOptions: ParsableArguments {
     @Option(name: .long, help: "The Project's name. Names are unique, ignoring case.")
     var name: String?
 
-    @Option(name: .long, help: "The Project's root folder: an existing directory. A relative path is resolved against the current folder.")
+    @Option(name: .long, help: "The Project's root folder on this Mac. It doesn't have to exist yet. A relative path is resolved against the current folder. A Project with a remote needs none.")
     var path: String?
 
     @Option(name: .long, help: "A palette color.")
@@ -118,6 +118,8 @@ struct ProjectWriteOptions: ParsableArguments {
     nonisolated static let opensOnDescription = "Where the Project's terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote."
     nonisolated static let noRemoteDescription = "Remove the Project's remote; it opens on this Mac."
 
+    nonisolated static let noPathDescription = "Remove the Project's root folder on this Mac; the Project needs a remote."
+
     nonisolated static let sharedDescription = "Sync the Project through iCloud to the user's other Macs, as the Project Editor's Shared checkbox does. Use only when the user asks."
     nonisolated static let noSharedDescription = "Stop sharing the Project; it stays on this Mac, and other Macs keep their copy as a local Project."
 
@@ -147,10 +149,9 @@ struct ProjectWriteOptions: ParsableArguments {
         return trimmed == "~" || trimmed.hasPrefix("~/") || trimmed.hasPrefix("/")
     }
 
-    /// Whether `create` may leave out `--path`: the Project opens on its server.
-    nonisolated var opensOnlyRemotely: Bool {
-        remote != nil && remoteRoot != nil && opensOn == ProjectOpensOnOption.remote.rawValue
-    }
+    /// Whether `create` may leave out `--path`: the Project has a folder on a
+    /// server, wherever it opens.
+    nonisolated var hasFolderOnAServer: Bool { remote != nil && remoteRoot != nil }
 
     /// The usage rules for the remote options. With the flag off they are
     /// skipped, so the run's "isn't available" refusal wins.
@@ -238,7 +239,7 @@ struct ProjectWriteOptions: ParsableArguments {
         return data
     }
 
-    nonisolated func request(target: String?, cwd: String, environment: [String: String], standardInput: FileHandle, noRemote: Bool = false, noShared: Bool = false) throws(ProjectWriteCLIError) -> ProjectWriteRequest {
+    nonisolated func request(target: String?, cwd: String, environment: [String: String], standardInput: FileHandle, noRemote: Bool = false, noShared: Bool = false, noPath: Bool = false) throws(ProjectWriteCLIError) -> ProjectWriteRequest {
         var layoutSource: ProjectWriteRequest.LayoutSource?
         if let preset { layoutSource = .preset(preset) }
         let documentData: Data? = if let layout {
@@ -264,7 +265,7 @@ struct ProjectWriteOptions: ParsableArguments {
         if let backgroundFile { background = .file(Self.resolvedPath(backgroundFile, cwd: cwd)) }
         if noBackground { background = ProjectWriteRequest.BackgroundChoice.none }
         return ProjectWriteRequest(
-            target: target, name: name, rootPath: path.map { Self.resolvedPath($0, cwd: cwd) },
+            target: target, name: name, rootPath: path.map { Self.resolvedPath($0, cwd: cwd) }, clearRoot: noPath ? true : nil,
             color: color, colorHex: colorHex, symbol: symbol, symbolName: symbolName,
             themeDark: theme ?? themeDark, themeLight: theme ?? themeLight, clearTheme: noTheme,
             layout: layoutSource, background: background,
@@ -276,7 +277,7 @@ struct ProjectWriteOptions: ParsableArguments {
     }
 
     nonisolated func run(
-        verb: String, target: String?, noRemote: Bool = false, noShared: Bool = false,
+        verb: String, target: String?, noRemote: Bool = false, noShared: Bool = false, noPath: Bool = false,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         connect: () throws -> NSXPCListenerEndpoint = { try resolveProjectAppEndpoint() }
     ) throws {
@@ -288,7 +289,7 @@ struct ProjectWriteOptions: ParsableArguments {
         do {
             request = try self.request(
                 target: target, cwd: FileManager.default.currentDirectoryPath,
-                environment: environment, standardInput: .standardInput, noRemote: noRemote, noShared: noShared)
+                environment: environment, standardInput: .standardInput, noRemote: noRemote, noShared: noShared, noPath: noPath)
         } catch {
             fputs("batty: \(error.message)\n", stderr)
             throw ExitCode(XPCExitCode.requestFailed)
@@ -298,6 +299,10 @@ struct ProjectWriteOptions: ParsableArguments {
         case .success(let reply):
             for warning in reply.warnings { fputs("batty: warning: \(warning)\n", stderr) }
             if let message = Self.ignoredRemoteError(request: request, reply: reply) {
+                fputs("batty: \(message)\n", stderr)
+                throw ExitCode.failure
+            }
+            if let message = Self.ignoredNoPathError(request: request, reply: reply) {
                 fputs("batty: \(message)\n", stderr)
                 throw ExitCode.failure
             }
@@ -338,6 +343,12 @@ struct ProjectWriteOptions: ParsableArguments {
         return "this Batty ignored \(option); update Batty"
     }
 
+    /// An app older than `clearRoot` saves without it and keeps the folder.
+    nonisolated static func ignoredNoPathError(request: ProjectWriteRequest, reply: ProjectWriteReply) -> String? {
+        guard request.clearRoot == true, !reply.rootPath.isEmpty else { return nil }
+        return "this Batty ignored --no-path; update Batty"
+    }
+
     /// An app older than `shared` saves without it and never answers with it.
     nonisolated static func ignoredSharedError(request: ProjectWriteRequest, reply: ProjectWriteReply) -> String? {
         guard let shared = request.shared, reply.shared == nil else { return nil }
@@ -361,7 +372,7 @@ struct ProjectWriteOptions: ParsableArguments {
         }
         return [
             "name": option("name", edit ? "Rename the Project. Names are unique, ignoring case." : "The Project's name (required unless from-session). Names are unique, ignoring case."),
-            "path": option("path", "The Project's root folder: an absolute path to an existing directory (a relative one is resolved against the CLI's current folder). Required on create unless from-session."),
+            "path": option("path", "The Project's root folder on this Mac: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to exist yet. Required on create unless from-session, or a remote with a remote-root."),
             "color": option("color", "A palette color.", enumValues: ProjectVocabulary.colorNames),
             "color-hex": option("color-hex", "A custom color as #RRGGBB. Derive it from the folder's accent color (an asset catalog AccentColor, a CSS/Tailwind brand color, a logo); leave it out if none is clear."),
             "symbol": option("symbol", "A curated Project symbol.", enumValues: ProjectVocabulary.symbolNames),
@@ -399,6 +410,7 @@ struct ProjectWriteOptions: ParsableArguments {
         ]
         if edit {
             properties["no-remote"] = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--no-remote"], type: "boolean", description: noRemoteDescription, required: false, defaultValue: "false")
+            properties["no-path"] = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--no-path"], type: "boolean", description: noPathDescription, required: false, defaultValue: "false")
         }
         return properties
     }
@@ -411,7 +423,7 @@ struct ProjectWriteOptions: ParsableArguments {
         }
         return ["remote", "remote-root", "opens-on"].map {
             .mutuallyExclusive(["no-remote", $0], description: "--no-remote can't be used with --remote, --remote-root or --opens-on")
-        }
+        } + [.mutuallyExclusive(["path", "no-path"], description: "--path and --no-path can't be used together")]
     }
 
     /// The schema with the remote options merged in when `flags` lists them.
@@ -452,7 +464,8 @@ struct ProjectCreateCommand: ParsableCommand {
         commandName: "create",
         abstract: "Save a new Project: its root, look, layout and background.",
         discussion: """
-        Needs --name and --path unless --from-session. Defaults: color blue, \
+        Needs --name and --path unless --from-session; with --remote and \
+        --remote-root the Project needs no --path. Defaults: color blue, \
         symbol folder, the Settings Theme, one terminal Pane, no background. \
         A name already in use (ignoring case) exits 4 and nothing is saved; \
         change it with `batty project edit`. \
@@ -471,8 +484,8 @@ struct ProjectCreateCommand: ParsableCommand {
     nonisolated func validate() throws {
         try options.validateCommon()
         try options.validateRemote(flags: .current, creating: true)
-        if !options.fromSession, options.name == nil || (options.path == nil && !options.opensOnlyRemotely) {
-            throw ValidationError("--name and --path are required unless --from-session")
+        if !options.fromSession, options.name == nil || (options.path == nil && !options.hasFolderOnAServer) {
+            throw ValidationError("--name and --path are required unless --from-session; --remote with --remote-root also replaces --path")
         }
     }
 
@@ -507,6 +520,9 @@ struct ProjectEditCommand: ParsableCommand {
     @Flag(name: .long, help: ArgumentHelp(ProjectWriteOptions.noRemoteDescription, visibility: ProjectWriteOptions.remoteOptionVisibility))
     var noRemote = false
 
+    @Flag(name: .long, help: ArgumentHelp(ProjectWriteOptions.noPathDescription, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var noPath = false
+
     @Flag(name: .long, help: ArgumentHelp(ProjectWriteOptions.noSharedDescription))
     var noShared = false
 
@@ -517,11 +533,12 @@ struct ProjectEditCommand: ParsableCommand {
         try options.validateCommon()
         try options.validateRemote(flags: .current, creating: false, noRemote: noRemote)
         if options.shared, noShared { throw ValidationError("--shared and --no-shared can't be used together") }
-        if !options.changesSomething, !noRemote, !noShared { throw ValidationError("give at least one field to change") }
+        if options.path != nil, noPath { throw ValidationError("--path and --no-path can't be used together") }
+        if !options.changesSomething, !noRemote, !noShared, !noPath { throw ValidationError("give at least one field to change") }
     }
 
     nonisolated func run() throws {
-        try options.run(verb: XPCVerb.projectEdit, target: target, noRemote: noRemote, noShared: noShared)
+        try options.run(verb: XPCVerb.projectEdit, target: target, noRemote: noRemote, noShared: noShared, noPath: noPath)
     }
 }
 

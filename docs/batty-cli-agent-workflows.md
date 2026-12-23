@@ -495,7 +495,8 @@ When every terminal in that Session is on one paired server, the new Project
 takes that server, the Session's folder there and `--opens-on remote`, also
 when `--path` is given. Tab folders are then relative to `--remote-root`, or
 without it to the folder the Tabs share there; `--path` is only the folder on
-this Mac. An explicit `--remote`, `--remote-root` or
+this Mac, and without it the Project names one only when the matching folder
+exists here. An explicit `--remote`, `--remote-root` or
 `--opens-on` wins; to keep the new Project on this Mac, pass
 `--remote <server> --opens-on this-mac`.
 
@@ -561,7 +562,9 @@ the server's own Batty, add `--on host` (`new`, `project list`, `project open`,
   Session's Tabs and views will open on another computer than the one they are
   on. To move a
   Project to a new folder and keep its layout, pass `--path` without
-  `--from-session`.
+  `--from-session`. The folder doesn't have to exist yet; a missing one is a
+  warning. `--no-path` removes the folder on this Mac from a Project with a
+  remote.
 - **Startup commands still need the user's approval** at the first
   `project open`. Neither verb can approve them.
 - `background apply` puts an image on a live Session (the default), `--pane`

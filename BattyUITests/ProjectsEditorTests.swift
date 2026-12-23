@@ -212,6 +212,27 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         XCTAssertTrue(editorWindow(in: app).exists, "Command-S closed the editor")
     }
 
+    /// Saving never needs the root folder to be on this Mac.
+    @MainActor
+    func testAProjectWhoseFolderIsMissingCanBeRenamed() throws {
+        let gone = try makeDirectory("unplugged-root")
+        let project = ProjectFixture.project(name: "Unplugged", root: gone, layout: ProjectFixture.terminal(), preset: "singlePane")
+        try FileManager.default.removeItem(at: gone)
+        let (app, _) = try launchApp(projects: [project])
+        defer { app.terminate() }
+
+        openEditorFromFileMenu(in: app)
+        click("project-editor.list.row.Unplugged", in: app)
+        replaceText(in: "project-editor.name", with: "Unplugged Renamed", app: app)
+        click("project-editor.save", in: app)
+
+        XCTAssertTrue(
+            waitFor({ ProjectFixture.names(in: self.storeFile) == ["Unplugged Renamed"] }, timeout: 10),
+            "Save did not save a Project whose folder is missing: \(element("project-editor.save-error", in: app).debugDescription)"
+        )
+        XCTAssertEqual(ProjectFixture.read(storeFile)?.first?["rootPath"] as? String, project["rootPath"] as? String)
+    }
+
     @MainActor
     func testRevertLeavesTheStoredProjectUnchanged() throws {
         let (app, _) = try launchApp(projects: [try existingProject()])

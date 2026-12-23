@@ -62,6 +62,26 @@ struct ProjectPickerModelTests {
         #expect(m.cards[1].isOpen)
     }
 
+    private func onAServer(_ name: String, opensOn: ProjectOpensOn = .remote) -> Project {
+        Project(name: name, rootPath: "", remote: ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "~/Developer/notes"), opensOn: opensOn)
+    }
+
+    @Test func withoutAFolderTheRemoteFolderIsShownAndFound() {
+        var m = model([project("Alpha"), onAServer("Beta")])
+        #expect(m.cards.map(\.displayPath) == ["~/Developer/work", "gordon:~/Developer/notes"])
+        for query in ["per/notes", "gordon:"] {
+            m.setQuery(query)
+            #expect(m.cards.map(\.name) == ["Beta"], "\(query)")
+        }
+        m.setQuery("no-local")
+        #expect(m.cards.isEmpty)
+    }
+
+    @Test func withoutAFolderNothingSaysFolderNotFound() {
+        let m = model([onAServer("Beta"), onAServer("Gamma", opensOn: .thisMac), project("Alpha", root: "/nope/\(UUID().uuidString)")])
+        #expect(m.cards.filter(\.rootIsMissing).map(\.name) == ["Alpha"])
+    }
+
     @Test func cardsAreRankedByRecencyWithOpenProjectsLastAndStillMarkedOpen() {
         let a = project("Alpha", lastOpenedAt: 100), b = project("Beta"), c = project("Gamma", lastOpenedAt: 300)
         let d = project("Delta", lastOpenedAt: 200)
@@ -654,7 +674,7 @@ struct ProjectOpenPresenterTests {
         let missing = UUID()
         var shown: [Error] = []
 
-        ProjectOpenPresenter.open(id: missing, mode: .focusExistingOrOpen, in: store) { shown.append($0) }
+        ProjectOpenPresenter.open(id: missing, mode: .focusExistingOrOpen, in: store, showError: { shown.append($0) })
 
         #expect(shown.count == 1)
         #expect((shown.first as? ProjectOpenError) == .unknownProject(missing))

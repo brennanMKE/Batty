@@ -185,8 +185,11 @@ struct SessionProjectCapture: Equatable {
                 origins.views[slot] = origin
                 if let path = gitDirectory(pane) {
                     let server = pane.source.server
-                    let relative = if let server {
+                    let relative: String? = if let server {
                         relativeServerPath(of: path, on: server.pin)
+                    } else if rootIsFallback {
+                        // Nothing is measured from the placeholder.
+                        nil
                     } else {
                         relativePath(of: Project.standardizedRoot(path), in: root)
                     }
@@ -417,12 +420,18 @@ struct SessionProjectCapture: Equatable {
     @MainActor
     static func suggestedName(session: SessionRuntime, remoteFolder: String, serverHome: String?) -> String {
         if let title = givenTitle(of: session) { return title }
+        return nameForRemoteFolder(remoteFolder, serverHome: serverHome) ?? ProjectEditorViewModel.untitledName
+    }
+
+    /// The last part of a folder on a server, or nil for the home folder and
+    /// other non-project folders there.
+    static func nameForRemoteFolder(_ remoteFolder: String, serverHome: String?) -> String? {
         // Without the home, `contains` can't tell that `~` is it.
         guard remoteFolder != "~", !NonProjectDirectory.contains(remoteFolder, home: serverHome ?? "~", temporaryDirectory: "/tmp"),
               let last = remoteFolder.split(separator: "/").last
-        else { return ProjectEditorViewModel.untitledName }
+        else { return nil }
         let name = RemoteAgentLabels.strippingControls(String(last)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? ProjectEditorViewModel.untitledName : name
+        return name.isEmpty ? nil : name
     }
 
     /// The title the user gave `session`, or nil for the default "Session N".
@@ -463,7 +472,7 @@ struct SessionProjectCapture: Equatable {
     /// Name, root, symbol, color, the run toggle, the approval, sharing and
     /// the shared image carry over; `SaveSessionAsProject` fills in the rest
     /// of the Session's state. This capture must have been made against
-    /// `project.rootPath`.
+    /// `project.storedRootPath`.
     func updateDraft(of project: Project) -> ProjectDraft {
         var draft = ProjectDraft(project: project)
         draft.layout = layout

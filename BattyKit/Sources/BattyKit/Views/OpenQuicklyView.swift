@@ -90,7 +90,7 @@ enum OpenQuicklyFilter {
                 id: project.id,
                 name: project.name,
                 rootPath: project.rootPath,
-                displayPath: ProjectPickerModel.abbreviate(path: project.rootPath, homeDirectory: homeDirectory),
+                displayPath: project.displayFolder(homeDirectory: homeDirectory),
                 color: project.color,
                 symbol: project.symbol,
                 customColorHex: project.customColorHex,

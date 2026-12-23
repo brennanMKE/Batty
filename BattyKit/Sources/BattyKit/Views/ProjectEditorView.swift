@@ -95,7 +95,8 @@ enum ProjectEditorPanels {
         window: NSWindow? = ProjectEditorWindowController.shared.window,
         present: Presenter = sheetPresenter
     ) {
-        let current = model.draft.map { URL(fileURLWithPath: ProjectDraft.normalizedRoot($0.rootPath)) }
+        // An empty path would mean the current directory.
+        let current = model.draft.map { ProjectDraft.normalizedRoot($0.rootPath) }.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
         chooseDirectory(
             startingAt: current,
             message: String(localized: "Choose the Project's root folder", comment: "Project Editor: open panel message"),
@@ -716,7 +717,7 @@ struct ProjectHeaderFields: View {
 
     private var folderRow: some View {
         HStack(spacing: 8) {
-            TextField("Folder", text: Binding(get: { model.draft?.rootPath ?? "" }, set: { model.setRootPath($0) }), prompt: Text("/path/to/folder"))
+            TextField("Folder", text: Binding(get: { model.draft?.rootPath ?? "" }, set: { model.setRootPath($0) }), prompt: model.draft?.remote == nil ? Text("/path/to/folder") : Text("Optional", comment: "Project Editor: placeholder of the Folder field when the Project has a server"))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .font(.system(.body, design: .monospaced))
@@ -807,7 +808,7 @@ private struct ProjectServerRow: View {
         if !recent.isEmpty {
             Menu {
                 ForEach(recent, id: \.self) { folder in
-                    Button(folder) { model.setRemoteRoot(folder) }
+                    Button(folder) { model.chooseRecentRemoteFolder(folder) }
                 }
             } label: {
                 Image(systemName: "clock")
@@ -1162,6 +1163,7 @@ private struct PaneInspector: View {
                             error: validation.errors[.repository(slot: model.selectedSlot)],
                             warning: validation.warnings[.repository(slot: model.selectedSlot)],
                             identifier: "project-editor.repository",
+                            canChoose: model.hasLocalFolder,
                             choose: { chooseFolder(tab: nil) }
                         )
                     case .logs:
@@ -1262,6 +1264,8 @@ private struct RelativeFolderField: View {
     let error: String?
     let warning: String?
     let identifier: String
+    /// The panel can only show a folder on this Mac.
+    let canChoose: Bool
     let choose: () -> Void
 
     var body: some View {
@@ -1286,6 +1290,7 @@ private struct RelativeFolderField: View {
                 Button(action: choose) {
                     Image(systemName: "folder")
                 }
+                .disabled(!canChoose)
                 .help(String(localized: "Choose a folder inside the root", comment: "Project Editor: folder chooser tooltip"))
                 .accessibilityLabel(Text("Choose folder"))
                 .accessibilityIdentifier("\(identifier).choose")
@@ -1403,6 +1408,7 @@ private struct TabCard: View {
                 error: validation.errors[.tabDirectory(slot: slot, tab: index)],
                 warning: validation.warnings[.tabDirectory(slot: slot, tab: index)],
                 identifier: "project-editor.tab.\(number).directory",
+                canChoose: model.hasLocalFolder,
                 choose: { chooseFolder() }
             )
             VStack(alignment: .leading, spacing: 4) {

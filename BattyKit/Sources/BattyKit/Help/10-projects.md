@@ -11,6 +11,8 @@ A **Project** is a saved recipe for a session: a name, a root folder, a session 
 
 In the editor, set the name, the **Folder**, the **Color** and **Symbol**, then click panes in the layout to choose what each one shows and to add **Tabs**. **Copy from current Session** fills the layout from the session you have selected. Click **Save**, then **Open** to open it.
 
+The **Folder** is checked when the Project opens, not when you save it. If the folder isn't on this Mac, for example because its drive isn't connected, the editor shows a warning and still saves your changes. A Project that opens on another computer doesn't need a folder here at all.
+
 ## Opening a Project
 
 - **File ▸ Open Project ▸ *name*** opens that Project; the submenu lists your Projects by name. **Projects…** and **New Project…** sit below your Projects in the submenu. To pick a Project from the keyboard, use **Open Project…** in the Command Palette or the Sidebar's Open Project button.
@@ -60,7 +62,7 @@ If the Project names a theme this version of Batty doesn't have, the editor mark
 
 ## Shared
 
-The **Shared** checkbox syncs a Project through iCloud to your other Macs signed into the same Apple ID. Its name, folder, color, symbol, layout, startup commands, theme and background settings sync; which Projects you opened last, which startup commands you approved and the background's image stay on each Mac, so choose the image on each Mac. The folder path must exist on each Mac, or the Project is listed with a "Folder not found" note until it does. If iCloud cannot take the Project (for example it is over iCloud's size limit), Batty says why and leaves the Project unshared. A change made on another Mac also updates Sessions already open from that Project.
+The **Shared** checkbox syncs a Project through iCloud to your other Macs signed into the same Apple ID. Its name, folder, color, symbol, layout, startup commands, theme and background settings sync; which Projects you opened last, which startup commands you approved and the background's image stay on each Mac, so choose the image on each Mac. For a Project that opens on your Mac, the folder path must exist on each Mac, or the Project is listed with a "Folder not found" note until it does. If iCloud cannot take the Project (for example it is over iCloud's size limit), Batty says why and leaves the Project unshared. A change made on another Mac also updates Sessions already open from that Project.
 
 An agent or script can turn on **Shared** with `batty project create --shared` or `batty project edit <name> --shared`, and `--no-shared` turns it off.
 

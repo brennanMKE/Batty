@@ -80,6 +80,8 @@ extension AppStateStore {
                         onThisMac: server != nil && opened.session.remoteHome == nil ? true : nil)))
                 case .failure(ProjectOpenError.cancelled):
                     completion(.failed("the startup-commands prompt for \"\(project.name)\" was dismissed in Batty; nothing was opened"))
+                case .failure(ProjectOpenError.noLocalFolder(let name)):
+                    completion(.failed("\"\(name)\" has no folder on this Mac; set one with: batty project edit \"\(name)\" --path <folder>"))
                 case .failure(let error):
                     completion(.failed(error.localizedDescription))
                 }

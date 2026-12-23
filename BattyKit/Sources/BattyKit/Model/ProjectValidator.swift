@@ -32,8 +32,17 @@ enum ProjectValidator {
         let opensRemotely = remoteGateOpen && project.opensRemotely
         let gitStatusReadsServer = opensRemotely && viewsReadServers
         let rootIsUsable: Bool
-        if rootNeedsChoosing {
+        // With a server too while the placeholder is still there, so no path can save it.
+        if rootNeedsChoosing, project.remote == nil || !project.rootPath.isEmpty {
             result.errors[.root] = String(localized: "Batty could not tell which folder this Session works in. Choose the Project's root folder.", comment: "Project Editor validation: a captured Session with no known folder")
+            rootIsUsable = false
+        } else if project.rootPath.isEmpty, project.remote != nil {
+            // Without the gate too, so turning Remote Terminals off never blocks a rename.
+            if !project.opensRemotely {
+                result.warnings[.root] = String(localized: "There is no folder on this Mac. Batty asks for one when the Project opens here.", comment: "Project Editor warning: a Project with a server, set to open on this Mac, names no folder here")
+            } else if opensRemotely, !gitStatusReadsServer, project.layout.panes.contains(where: { $0.kind == .gitStatus }) {
+                result.warnings[.root] = String(localized: "Git Status Panes need a folder on this Mac.", comment: "Project Editor warning: a Project that opens on a server names no folder on this Mac, and its Git Status Panes read this Mac")
+            }
             rootIsUsable = false
         } else if project.rootPath.isEmpty {
             result.errors[.root] = String(localized: "Choose the Project's root folder.", comment: "Project Editor validation")
@@ -48,7 +57,7 @@ enum ProjectValidator {
                     ? String(localized: "This folder isn't on this Mac. Tabs open on \(remote.serverName); Git Status Panes need the folder here.", comment: "Project Editor warning: a Project that opens on a server has no local folder; the argument is the server's name")
                     : String(localized: "This folder isn't on this Mac. Tabs open on \(remote.serverName).", comment: "Project Editor warning: a Project that opens on a server has no local folder, and no view needs it; the argument is the server's name")
             } else {
-                result.errors[.root] = String(localized: "This folder does not exist.", comment: "Project Editor validation")
+                result.warnings[.root] = String(localized: "This folder isn't on this Mac. The Project can't open here until it is.", comment: "Project Editor warning: the root folder is missing; saving is still allowed")
             }
             rootIsUsable = false
         } else {
@@ -162,8 +171,11 @@ enum ProjectValidator {
         missingFolderWarning: String,
         into result: inout ProjectEditorValidation
     ) {
-        guard project.rootPath.hasPrefix("/") else { return }
-        guard let url = project.resolve(relative) else {
+        // The escape check is lexical, so it works without a folder too.
+        var rooted = project
+        rooted.rootPath = project.storedRootPath
+        guard rooted.rootPath.hasPrefix("/") else { return }
+        guard let url = rooted.resolve(relative) else {
             result.errors[field] = String(localized: "This path leaves the Project's root folder.", comment: "Project Editor validation")
             return
         }

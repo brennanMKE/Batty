@@ -355,6 +355,13 @@ struct SessionProjectCaptureRootTests {
         #expect(draft.rootNeedsChoosing)
     }
 
+    @Test func nothingIsMeasuredFromThePlaceholderRoot() {
+        let captured = capture(split(.horizontal, .leaf(pane(tabs: [tab(nil)])), .leaf(pane(.gitStatus))), git: { _ in home + "/dev/app" })
+        #expect(captured.rootIsFallback)
+        #expect(captured.layout.panes[1].repositoryPath == nil)
+        #expect(captured.notes[.repository(slot: 1)] == CaptureTextTests.viewHere)
+    }
+
     @Test func aSessionWithOnlyNonTerminalPanesUsesHome() {
         let captured = capture(.leaf(pane(.systemMetrics)))
         #expect(captured.rootIsFallback)

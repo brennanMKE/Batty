@@ -52,7 +52,7 @@ struct ProjectRemoteCLIAppTests {
         let saved = try #require(store.projectStore.project(named: "RemoteTest"))
         #expect(saved.remote == ProjectRemote(serverKeyHash: RemoteCLIFixture.gordon.pin, serverName: "gordon", rootPath: "~/Developer/Batty"))
         #expect(saved.opensRemotely)
-        #expect(saved.rootPath == Project.standardizedRoot((NSHomeDirectory() as NSString).appendingPathComponent("Developer/Batty")))
+        #expect(saved.rootPath == "" && made.rootPath == "")
         let draft = ProjectDraft(project: saved)
         #expect(draft.remote == saved.remote && draft.opensOn == .remote)
         #expect(draft.makeProject().remote == saved.remote)
@@ -152,14 +152,73 @@ struct ProjectRemoteCLIAppTests {
         #expect(same.appliesOnNextOpen.isEmpty)
     }
 
-    @Test func missingLocalRootIsAWarningWhenItOpensRemotely() async throws {
+    @Test func createOnAServerLeavesTheFolderEmpty() async throws {
         let f = try ProjectBackgroundFixture()
         let store = makeStore(f)
         let missing = f.base.appendingPathComponent("not-here").path
         let request = ProjectWriteRequest(name: "R", remoteServer: "gordon", remoteRoot: missing, opensOn: "remote")
         let made = try #require(reply(await store.createProjectForXPC(request)))
-        #expect(made.rootPath == missing)
-        #expect(made.warnings.contains { $0.hasPrefix("path: ") })
+        #expect(made.rootPath == "" && made.warnings.isEmpty)
+        #expect(store.projectStore.project(named: "R")?.hasLocalFolder == false)
+        let named = ProjectWriteRequest(name: "Named", rootPath: missing, remoteServer: "gordon", remoteRoot: missing, opensOn: "remote")
+        let kept = try #require(reply(await store.createProjectForXPC(named)))
+        #expect(kept.rootPath == missing)
+        #expect(kept.warnings == ["path: This folder isn't on this Mac. Tabs open on gordon."])
+    }
+
+    @Test func createWithARemoteNeedsNoPathForThisMac() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = makeStore(f)
+        let made = try #require(reply(await store.createProjectForXPC(ProjectWriteRequest(name: "R", remoteServer: "gordon", remoteRoot: "~/b", opensOn: "this-mac"))))
+        #expect(made.rootPath == "" && made.opensOn == "this-mac")
+        #expect(made.warnings == ["path: There is no folder on this Mac. Batty asks for one when the Project opens here."])
+    }
+
+    @Test func noPathClearsTheFolderAndNeedsARemote() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = makeStore(f, optIn: false)
+        try store.projectStore.upsert(remoteProject(f))
+        try store.projectStore.upsert(f.project(name: "Local", background: nil))
+        let cleared = try #require(reply(await store.editProjectForXPC(ProjectWriteRequest(target: "Remote", clearRoot: true))))
+        #expect(cleared.rootPath == "")
+        let saved = try #require(store.projectStore.project(named: "Remote"))
+        #expect(saved.rootPath == "" && saved.remote == remoteProject(f).remote && saved.opensOn == .remote)
+        let before = try Data(contentsOf: f.projectsFile)
+        #expect(failure(await store.editProjectForXPC(ProjectWriteRequest(target: "Local", clearRoot: true))) == "path: Choose the Project's root folder.")
+        #expect(try Data(contentsOf: f.projectsFile) == before)
+        _ = try #require(reply(await store.editProjectForXPC(ProjectWriteRequest(target: "Remote", rootPath: f.root.path))))
+        #expect(store.projectStore.project(named: "Remote")?.rootPath == f.root.path)
+    }
+
+    @Test func listJSONNeverHoldsTheStoredForm() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = makeStore(f)
+        var project = remoteProject(f)
+        project.rootPath = ""
+        try store.projectStore.upsert(project)
+        let list = store.projectListReplyForXPC()
+        #expect(list.projects.map(\.rootPath) == [""])
+        let edited = try #require(reply(await store.editProjectForXPC(ProjectWriteRequest(target: "Remote", color: "red"))))
+        let clash = try #require(failure(await store.createProjectForXPC(ProjectWriteRequest(name: "Remote", rootPath: f.root.path))))
+        #expect(clash.contains("root gordon:/srv/remote,"))
+        let encoder = JSONEncoder()
+        for text in [String(decoding: try encoder.encode(list), as: UTF8.self), String(decoding: try encoder.encode(edited), as: UTF8.self), clash] {
+            #expect(!text.contains("no-local-folder"))
+        }
+    }
+
+    /// No panel is asked for: only `ProjectOpenPresenter` shows one.
+    @Test func openWithoutAFolderNamesThePathOption() throws {
+        let f = try ProjectBackgroundFixture()
+        let store = makeStore(f)
+        var project = remoteProject(f, opensOn: .thisMac)
+        project.rootPath = ""
+        try store.projectStore.upsert(project)
+        let sessions = store.windows.flatMap(\.sessions).count
+        var outcomes: [AppStateStore.ProjectOpenXPCOutcome] = []
+        store.openProjectForXPC(name: "remote", openNew: false) { outcomes.append($0) }
+        #expect(outcomes == [.failed("\"Remote\" has no folder on this Mac; set one with: batty project edit \"Remote\" --path <folder>")])
+        #expect(store.windows.flatMap(\.sessions).count == sessions)
     }
 
     @Test func listAndWriteRepliesCarryRemoteOnlyWithTheFlag() async throws {

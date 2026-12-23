@@ -327,7 +327,7 @@ struct ProjectXPCTests {
         let response = try await open(makeService(store), "Gone")
 
         #expect(response.ok == false)
-        #expect(try #require(response.error).contains("no longer exists"))
+        #expect(try #require(response.error).contains("doesn't exist on this Mac"))
         #expect(store.windows.flatMap(\.sessions).count == sessionsBefore)
     }
 

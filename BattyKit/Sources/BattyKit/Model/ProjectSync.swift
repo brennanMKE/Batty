@@ -70,7 +70,8 @@ public struct ProjectSyncBackground: Codable, Sendable, Hashable {
 public struct ProjectSyncRecord: Codable, Sendable, Hashable, Identifiable {
     public var id: UUID
     public var name: String
-    /// Home-relative (`~/…`) when the root is under the home directory.
+    /// Home-relative (`~/…`) when the root is under the home directory;
+    /// `Project.noLocalFolderPath` for a Project with no folder.
     public var rootPath: String
     public var color: SessionColor
     public var symbol: ProjectSymbol
@@ -176,7 +177,7 @@ extension Project {
         }
         return ProjectSyncRecord(
             id: id, name: name,
-            rootPath: PortablePath.encode(absolute: rootPath, home: home),
+            rootPath: PortablePath.encode(absolute: storedRootPath, home: home),
             color: color, symbol: symbol, layout: layout.mappingTabBackgrounds { $0.withImagePath(nil) },
             runStartupCommandsOnOpen: runStartupCommandsOnOpen,
             modifiedAt: modifiedAt,
@@ -192,11 +193,12 @@ extension Project {
     /// A shared Project with no device state. A root that does not decode to
     /// an absolute path (a `~user/...` form) is anchored at `/`, so the
     /// Project is kept and shows as missing-folder instead of being dropped.
+    /// An empty root is no folder, never the disk.
     public init(syncRecord record: ProjectSyncRecord, home: String, honorsSharedImages: Bool = false) {
         let decoded = PortablePath.decode(portable: record.rootPath, home: home)
         self.init(
             id: record.id, name: record.name,
-            rootPath: decoded.hasPrefix("/") ? decoded : "/" + decoded,
+            rootPath: decoded.isEmpty || decoded.hasPrefix("/") ? decoded : "/" + decoded,
             color: record.color, symbol: record.symbol, layout: record.layout.mappingTabBackgrounds { $0.withImagePath(nil) },
             runStartupCommandsOnOpen: record.runStartupCommandsOnOpen,
             approvedCommandsHash: nil, lastOpenedAt: nil,

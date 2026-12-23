@@ -68,6 +68,13 @@ struct ProjectServerChoiceTests {
         #expect(ProjectServerChoice.remote(for: project, on: a, home: home).rootPath == "/opt/work/P")
     }
 
+    @Test func anotherServerUsesTheRemoteFolderWithoutALocalOne() {
+        let project = Project(name: "P", rootPath: "", remote: ProjectRemote(serverKeyHash: "bb", serverName: "bravo", rootPath: "~/src/P"), opensOn: .remote)
+        #expect(ProjectServerChoice.remote(for: project, on: a, home: home)
+            == ProjectRemote(serverKeyHash: "aa", serverName: "alpha", rootPath: "~/src/P"))
+        #expect(ProjectServerChoice.remote(for: Project(name: "P", rootPath: ""), on: a, home: home).rootPath == "~")
+    }
+
     @Test func remoteForTheHomeFolderIsTilde() {
         let project = Project(name: "P", rootPath: "/Users/me")
         #expect(ProjectServerChoice.remote(for: project, on: a, home: home).rootPath == "~")

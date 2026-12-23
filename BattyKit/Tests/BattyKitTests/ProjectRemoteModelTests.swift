@@ -336,12 +336,16 @@ struct ProjectRemoteValidatorTests {
         #expect(result.isValid)
     }
 
-    @Test func missingRootStaysAnErrorWithTheGateClosed() {
-        #expect(validate(project(), gateOpen: false).errors[.root] != nil)
+    @Test func missingRootWarnsThatItCantOpenHereWithTheGateClosed() {
+        let result = validate(project(), gateOpen: false)
+        #expect(result.isValid)
+        #expect(result.warnings[.root] == "This folder isn't on this Mac. The Project can't open here until it is.")
     }
 
-    @Test func missingRootStaysAnErrorWhenTheProjectOpensOnThisMac() {
-        #expect(validate(project(opensOn: .thisMac), gateOpen: true).errors[.root] != nil)
+    @Test func missingRootWarnsThatItCantOpenHereWhenTheProjectOpensOnThisMac() {
+        let result = validate(project(opensOn: .thisMac), gateOpen: true)
+        #expect(result.isValid)
+        #expect(result.warnings[.root] == "This folder isn't on this Mac. The Project can't open here until it is.")
     }
 
     @Test func emptyRemoteFolderIsAnError() {

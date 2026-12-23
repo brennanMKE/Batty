@@ -49,5 +49,12 @@
                 <li><strong>Remembered names, colors and symbols are never overwritten by accident.</strong> If Batty
                 couldn't read the file that remembers them for each folder, quitting replaced it with an empty one. Batty now
                 leaves the file alone, and keeps a copy beside it before it saves anything new. (#1065)</li>
+                <li><strong>A Project can be saved when its folder isn't on this Mac.</strong> Changing the name or color
+                of a Project whose drive isn't connected was refused. Batty now shows a warning and saves. The folder is
+                checked when the Project opens. (#1090)</li>
+                <li><strong>A Project that opens on a server doesn't need a folder on this Mac.</strong> Leave its
+                <strong>Folder</strong> empty, or use <code>batty project edit &lt;name&gt; --no-path</code>. If you set it to open on
+                this Mac, Batty asks for a folder then. Batty 1.6.0 to 1.6.5 on another Mac keeps such a Project and opens
+                it on the server. (#1090)</li>
             </ul>
         </article>

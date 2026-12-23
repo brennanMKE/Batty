@@ -23,8 +23,8 @@ struct ProjectWriteBuilderRemoteTests {
         return project
     }
 
-    private func apply(_ request: ProjectWriteRequest, server: RemoteServerRef? = nil, to project: Project, creating: Bool = false) throws -> Project {
-        try ProjectWriteBuilder.applyRemote(request, server: server, to: project, creating: creating, home: home)
+    private func apply(_ request: ProjectWriteRequest, server: RemoteServerRef? = nil, to project: Project) throws -> Project {
+        try ProjectWriteBuilder.applyRemote(request, server: server, to: project, home: home)
     }
 
     @Test func firstRemoteDefaultsTheFolderFromTheLocalRootTildeRelative() throws {
@@ -56,10 +56,9 @@ struct ProjectWriteBuilderRemoteTests {
         #expect(made.opensOn == .thisMac)
     }
 
-    @Test(arguments: [true, false])
-    func opensOnRemoteWithoutARemoteFails(creating: Bool) {
+    @Test func opensOnRemoteWithoutARemoteFails() {
         #expect(throws: ProjectWriteError("opens-on: remote needs --remote; the Project has no remote")) {
-            try apply(ProjectWriteRequest(opensOn: "remote"), to: local(), creating: creating)
+            try apply(ProjectWriteRequest(opensOn: "remote"), to: local())
         }
     }
 
@@ -82,18 +81,18 @@ struct ProjectWriteBuilderRemoteTests {
         #expect(made.opensOn == .thisMac)
     }
 
-    @Test(arguments: [("~/b", "/Users/u/b"), ("~", "/Users/u"), ("/srv/b", "/srv/b")])
-    func createWithoutPathTakesTheRemoteFolderReadHere(folder: String, expected: String) throws {
+    @Test(arguments: ["~/b", "~", "/srv/b"])
+    func aRemoteFolderNeverFillsInTheRoot(folder: String) throws {
         let request = ProjectWriteRequest(remoteServer: "gordon", remoteRoot: folder, opensOn: "remote")
-        let made = try apply(request, server: gordon, to: local(root: ""), creating: true)
-        #expect(made.rootPath == expected)
+        let made = try apply(request, server: gordon, to: local(root: ""))
+        #expect(made.rootPath == "")
         #expect(made.remote?.rootPath == folder)
         #expect(made.opensRemotely)
     }
 
     @Test func createWithPathKeepsIt() throws {
         let request = ProjectWriteRequest(remoteServer: "gordon", remoteRoot: "/srv/b", opensOn: "remote")
-        let made = try apply(request, server: gordon, to: local(), creating: true)
+        let made = try apply(request, server: gordon, to: local())
         #expect(made.rootPath == "/Users/u/src/b")
     }
 
