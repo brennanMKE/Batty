@@ -82,6 +82,8 @@ nonisolated enum RemoteChannelClient {
     static let tellLimit = Duration.seconds(10)
     /// Longer than the 100 s after which Batty itself answers `waiting`.
     static let askLimit = Duration.seconds(110)
+    /// Beside the limit: the 10 s Belfry gives a client to receive the request, and 5 s for Belfry.
+    static let receiveTime = Duration.seconds(15)
 
     /// `otherRoute` runs instead of the report when the failure `allowsTerminalRoute`. It returns
     /// false when the verb has no other route.
@@ -113,7 +115,7 @@ nonisolated enum RemoteChannelClient {
         }
 
         let answer: ChannelAnswer
-        switch wait.whileWaiting(for: verb, { send(body, id: request.id, verb: verb, limit: limit(for: verb), context: context, transport: transport, without: without) }) {
+        switch wait.whileWaiting(for: verb, { send(body, id: request.id, verb: verb, limit: limit(for: verb), total: limit(for: verb) + receiveTime, context: context, transport: transport, without: without) }) {
         case .success(let received):
             answer = received
         case .failure(let failure):
@@ -145,20 +147,20 @@ nonisolated enum RemoteChannelClient {
     }
 
     /// Asks which verbs the Batty showing the terminal takes.
-    static func hello(context: BelfryTerminalContext, transport: any RemoteChannelTransport, limit: Duration) -> Result<ChannelAnswer, Failure> {
+    static func hello(context: BelfryTerminalContext, transport: any RemoteChannelTransport, limit: Duration, total: Duration) -> Result<ChannelAnswer, Failure> {
         let request = ChannelRequest(verb: ChannelVerb.hello.rawValue, cli: resolveAppVersion())
         guard let body = try? request.encoded() else { return .failure(unreadable(.hello)) }
-        return send(body, id: request.id, verb: .hello, limit: limit, context: context, transport: transport, without: nil)
+        return send(body, id: request.id, verb: .hello, limit: limit, total: total, context: context, transport: transport, without: nil)
     }
 
     /// Lists every outcome, so that a new one needs a decision here.
     private static func allowsTerminalRoute(after outcome: RemoteChannelOutcome) -> Bool {
         switch outcome {
         // For `noAnswer`, Belfry never told that Batty to proceed, and Batty acts only then.
-        case .hostLacksChannel, .clientLacksChannel, .noClient, .unreachable, .notPermitted, .noAnswer: true
-        case .pending, .answer: false
-        // Nothing was done, but another route would defeat the limit.
-        case .limited: false
+        case .hostLacksChannel, .clientLacksChannel, .noClient, .unreachable, .notPermitted, .refused, .noAnswer: true
+        case .pending, .unknown, .answer: false
+        // Nothing was done, but another route would defeat the limit or the refusal.
+        case .limited, .declined: false
         }
     }
 
@@ -167,11 +169,11 @@ nonisolated enum RemoteChannelClient {
     }
 
     private static func send(
-        _ body: Data, id: UUID, verb: ChannelVerb, limit: Duration,
+        _ body: Data, id: UUID, verb: ChannelVerb, limit: Duration, total: Duration,
         context: BelfryTerminalContext, transport: any RemoteChannelTransport, without: String?
     ) -> Result<ChannelAnswer, Failure> {
         let result: Result<ChannelAnswer, Failure>
-        switch transport.send(body, for: context, limit: limit) {
+        switch transport.send(body, for: context, limit: limit, total: total) {
         case .answer(let data): result = read(data, id: id, verb: verb)
         case let outcome:
             var failure = failure(for: outcome, verb: verb, host: context.hostLabel, without: without)
@@ -205,6 +207,8 @@ nonisolated enum RemoteChannelClient {
     private static func failure(for outcome: RemoteChannelOutcome, verb: ChannelVerb, host: String, without: String?) -> Failure {
         let instead = without.map { " \($0)" } ?? ""
         let changes = verb.kind != .tell
+        let maybe = verb == .notify ? " The notification may have been shown."
+            : changes ? " It may have been done: check there before trying again." : ""
         switch outcome {
         case .answer:
             return unreadable(verb)
@@ -215,13 +219,21 @@ nonisolated enum RemoteChannelClient {
         case .noAnswer:
             return Failure(
                 status: "noAnswer", exitCode: XPCExitCode.sessionTerminated,
-                message: "The Batty showing this terminal didn't answer." + (changes ? " It never got the request, so nothing was done." : ""))
+                message: "The Batty showing this terminal didn't answer." + (changes ? " It didn't take the request in time, so nothing was done." : ""))
         case .pending:
-            let maybe = verb == .notify ? " The notification may have been shown."
-                : changes ? " It may have been done: check there before trying again." : ""
             return Failure(
                 status: "pending", exitCode: XPCExitCode.sessionTerminated,
                 message: "The Batty showing this terminal got the request but didn't answer." + maybe)
+        case .unknown:
+            return Failure(
+                status: "unknown", exitCode: XPCExitCode.sessionTerminated,
+                message: "No answer came back, so it isn't known whether the Batty showing this terminal got the request." + maybe)
+        case .declined:
+            return Failure(status: "declined", exitCode: XPCExitCode.requestFailed, message: "Declined on the Mac showing this terminal.")
+        case .refused(let reason):
+            return Failure(
+                status: "refused", exitCode: ExitCode.failure.rawValue,
+                message: "Belfry on \(host) refused the request: \(text(for: reason)).")
         case .limited(anotherIsPending: true, let seconds):
             return Failure(
                 status: "limited", exitCode: XPCExitCode.remoteLimitReached,
@@ -233,7 +245,7 @@ nonisolated enum RemoteChannelClient {
         case .hostLacksChannel:
             return Failure(
                 status: "hostLacksChannel", exitCode: ExitCode.failure.rawValue,
-                message: "Belfry on \(host) can't pass requests to Batty (it lacks \(ChannelLimits.token)). Update it.\(instead)")
+                message: "Belfry on \(host) can't pass requests to Batty (it lacks client.requests). Update it.\(instead)")
         case .clientLacksChannel(let app):
             return Failure(
                 status: "clientLacksChannel", exitCode: ExitCode.failure.rawValue,
@@ -245,6 +257,16 @@ nonisolated enum RemoteChannelClient {
         }
     }
 
+    private static func text(for reason: RemoteChannelOutcome.RefusedReason) -> String {
+        switch reason {
+        case .terminalEnded: "this terminal has ended"
+        case .unknownTerminal: "it doesn't know this terminal"
+        case .wrongSecret: "it doesn't accept this terminal's secret"
+        case .invalidRequest: "it can't read the request"
+        case .tooLarge: "the request is too large"
+        }
+    }
+
     private static func clientLacksChannel(app: String?) -> String {
         let name = app.map { String(ChannelText.clean($0).unicodeScalars.prefix(ChannelLimits.clientName)) } ?? ""
         let parts = name.split(separator: "/", maxSplits: 1)
@@ -252,7 +274,7 @@ nonisolated enum RemoteChannelClient {
             return "\(name) is showing this terminal and can't take requests for Batty. Open the terminal in Batty."
         }
         let version = parts.count == 2 ? " \(parts[1])" : ""
-        return "Batty\(version) on the Mac showing this terminal can't take requests (it lacks \(ChannelLimits.token)). Update it."
+        return "Batty\(version) on the Mac showing this terminal can't take requests (it lacks \(ChannelLimits.token)). Update it. If it is up to date, close this Tab there and open the terminal again."
     }
 
     // MARK: - JSON

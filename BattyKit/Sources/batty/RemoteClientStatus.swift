@@ -9,6 +9,8 @@ import Foundation
 /// showing it takes requests.
 nonisolated struct RemoteClientStatus {
     static let limit = Duration.seconds(3)
+    /// Shorter than Belfry waits for a sleeping Mac. Giving up withdraws the question.
+    static let total = Duration.seconds(4)
 
     let payload: StatusClientPayload
     let line: String
@@ -17,7 +19,7 @@ nonisolated struct RemoteClientStatus {
     static func ask(environment: [String: String], channel: (any RemoteChannelTransport)?) -> RemoteClientStatus? {
         guard let channel, case let .remoteTerminal(context) = AgentContextNote.resolve(environment: environment) else { return nil }
         let prefix = "\(AgentContextNote.remoteCommandWarningPrefix)\(context.hostLabel): "
-        switch RemoteChannelClient.hello(context: context, transport: channel, limit: limit) {
+        switch RemoteChannelClient.hello(context: context, transport: channel, limit: limit, total: total) {
         case .success(let answer):
             let verbs = answer.result(as: ChannelHello.self)?.verbs.map { $0.verb.replacingOccurrences(of: ".", with: " ") }
             return RemoteClientStatus(

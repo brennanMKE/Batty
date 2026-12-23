@@ -128,7 +128,8 @@ struct RemoteChannelEditTests {
             for outcome in [RemoteChannelOutcome.hostLacksChannel, .clientLacksChannel(app: "Batty/1.6.5")] {
                 let run = try ChannelDispatch(arguments, channel: ScriptedChannelTransport(outcome))
                 #expect(run.exitCode == 1)
-                #expect(run.reports.first?.contains(" Update it. Ask the user to ") == true, "\(run.reports)")
+                #expect(run.reports.first?.contains(" Update it. ") == true)
+                #expect(run.reports.first?.contains(". Ask the user to ") == true, "\(run.reports)")
             }
         }
     }

@@ -1,6 +1,6 @@
 # Remote parity: a remote terminal behaves as if it ran on the Mac you are looking at
 
-Status: **plan, 2026-12-22.** Milestone "Remote parity" (issues #1036 to #1057, #1060, #1061, #1068, #1069, #1071 to #1073, #1075 and #1076, with #1035 as its umbrella). The Belfry side is Belfry issue 0187, which waits for the user's confirmation in the Belfry session. Nothing here is built. Code was read at Batty `4f2e9ce3b8` and Belfry `d4c1d59`; nothing was run.
+Status: **plan, 2026-12-22.** Milestone "Remote parity" (issues #1036 to #1057, #1060, #1061, #1068, #1069, #1071 to #1073, #1075 and #1076, with #1035 as its umbrella). The Belfry side is Belfry issue 0187, on Belfry's `main` since 2026-12-22 (`7235438`), not released. #1041 to #1046, #1048, #1050 and #1060 are built and off until #1051. Code was read at Batty `4f2e9ce3b8` and Belfry `d4c1d59`; nothing was run.
 
 ## What the user asked for (2026-12-22)
 
@@ -132,7 +132,7 @@ Answer:
 - **Never, whatever the setting:** run a command on the client; read or send its files, terminal contents, clipboard or Bell Feed; accept a file path or image URL from the request; type into a terminal; change Settings or pairing; close or focus anything; see or change another Session, or Tabs that aren't on this server; accept startup commands for a Project.
 - **Answers reveal little.** `id`, `list` and `session info` cover this Session only. Tabs of this Mac or of another server appear as a count, without titles, folders or ids. A Session's name, color and symbol are given only when the user or a Project chose them. Batty takes automatic ones from folders on this Mac. A folder a remote Tab reports never gives one (#1060), but a local first Tab's folder does, so any other name is always given as "Session", including "Session 1", and any other color or symbol is left out. `off` carries no Mac name. `off` and a dismissal both read as "declined" to the program. Messages name no path on the client.
 - **Limits.** Batty enforces its own size and rate limits as well as Belfry's, strips control and bidi characters from every string it will display, shows text from a request only as the value of a labeled row and never inside one of Batty's own sentences, and never logs request contents (the verb, the Tab and the status only). `notify`: 5 in any 10 s per requesting Tab, whatever Tab it names; past that the answer is `failed` with the seconds to wait, because `declined` would mean that the user said no (#1046). The CLI cuts a longer title or body to its limit (200 and 1,000 characters) and says so.
-- **A switch per server.** Settings › Remote Terminals, on the server's row beside **Links from programs**: **Requests from programs**, with **Ask First** (default) and **Never**. Choosing Never answers a waiting request `off` and withdraws it. The row shows only for a server that lists `batty/1`, and only in a Batty that accepts `batty/1` itself (#1051), so the switch never shows where it would do nothing.
+- **A switch per server.** Settings › Remote Terminals, on the server's row beside **Links from programs**: **Requests from programs**, with **Ask First** (default) and **Never**. Choosing Never answers a waiting request `off` and withdraws it. The row shows only for a server whose capabilities list `client.requests` (Belfry never lists `batty/1` itself), and only in a Batty that accepts `batty/1` (#1051), so the switch never shows where it would do nothing.
 
 ### Confirmation
 
@@ -163,7 +163,7 @@ Every failure is one line on stderr, a non-zero exit, and the same fields in `--
 |---|---|
 | No client controls the terminal, or it only watches | "No Batty controls this terminal." |
 | The client's Batty doesn't list `batty/1` | "Batty on the Mac showing this terminal can't take requests (it lacks batty/1). Update it, or ask the user to …" with the menu item for that verb |
-| The host's Belfry doesn't have the route | "Belfry on cameron can't pass requests to Batty (it lacks batty/1). Update it." |
+| The host's Belfry doesn't have the route | "Belfry on cameron can't pass requests to Batty (it lacks client.requests). Update it." |
 | The setting is Never, or the user said no | "Declined in Batty on the Mac showing this terminal." |
 | The user hasn't decided after 100 s (`waiting`) | "Waiting for the user in Batty on MacBook. It isn't done yet." |
 | Another offer from this terminal is open (`busy`) | "Another request from this terminal is waiting for the user. This one wasn't shown." |
@@ -171,7 +171,7 @@ Every failure is one line on stderr, a non-zero exit, and the same fields in `--
 | The client doesn't know the verb | Fails for that verb only, naming it |
 | Belfry's limit (429 with the reason `pending` or `rate`, and Retry-After) | "Another request from this terminal is waiting. Try again when it is answered." or "Too many requests from this terminal; try again in N s." |
 | Belfry doesn't take the caller as part of the terminal (`not_in_terminal`) | "Belfry on cameron doesn't take this command as part of this terminal, so it can't pass the request on. Run it from inside the terminal, not from a process that outlived its parent." |
-| The connection drops before the answer | As `pending`: "It may have been done: check there before trying again." Each request carries an id, and the client keeps recent ids so a repeat with the same id isn't done twice. |
+| The connection drops before the answer | After `received`, as `pending`; before it, as `noAnswer`. If `batty` itself loses Belfry after sending, it says that it isn't known whether the request arrived. For `pending`: "It may have been done: check there before trying again." Each request carries an id, and the client keeps recent ids so a repeat with the same id isn't done twice. |
 | `batty` on the host is older than the channel | Behaves as 1.6.x: refuses or warns (#1036) |
 | The host has no Batty, or runs Linux | `belfry request batty/1` can send the same JSON; `batty` isn't needed (1.8.0 documents it) |
 
@@ -194,7 +194,8 @@ Every failure is one line on stderr, a non-zero exit, and the same fields in `--
 
 - **Only the controller gets requests.** A Mac that is watching never does, and its Batty doesn't list `batty/1` on an observer attach (as for `open/1`).
 - **Two Macs.** The request goes to whichever controls the terminal now. Take Control on the other Mac moves later requests there.
-- **Control moves or the stream drops while an offer is open.** Batty withdraws the offer and Belfry answers the program `noAnswer`. If the user already clicked Review…, the Project Editor stays and Save still works, because it is now the user's own action; the program just isn't told.
+- **The stream drops while an offer is open.** Batty withdraws the offer. It had said `received`, so Belfry answers the program `pending` with the reason `detached`, never `noAnswer`: the program can't know whether it was done. Only a drop before `received` is `noAnswer`.
+- **Control moves while an offer is open.** The stream stays open as an observer's, and Belfry goes on waiting. So Batty withdraws the offer and answers `failed`: another device took control, and nothing was done. If the user already clicked Review…, the Project Editor stays and Save still works, because it is now the user's own action; the program is told `waiting`.
 - **Reconnect.** A new attach lists `batty/1` again. Belfry never replays a request, so nothing is asked twice. Batty forgets pending offers when a Tab's connection leaves live.
 - **The host Mac's own Batty** controlling a Belfry terminal on the same Mac (#1034) is simply the controller. The rule gives the right answer with no special case.
 
@@ -300,7 +301,7 @@ MCP tool names are the verb paths with underscores and behave as their verbs. "R
 
 ### Buildable now on `main` for 1.7.0, tested with a fake channel
 
-#1041 (request and answer types), #1042 (Tell verbs), #1043 (the per-server setting), #1044 (the offer), #1045 (the CLI router and `--on host`), then the verbs: #1046, #1047, #1048, #1049, #1050, #0986. None of these needs Belfry 0187 to be written or unit-tested: the app handler takes a request and a Tab, and the CLI talks to a transport protocol with a fake behind it. With no server listing `batty/1`, all of it is invisible and inert, so no feature flag is needed beyond the existing remote gate.
+#1041 (request and answer types), #1042 (Tell verbs), #1043 (the per-server setting), #1044 (the offer), #1045 (the CLI router and `--on host`), then the verbs: #1046, #1047, #1048, #1049, #1050, #0986. None of these needs Belfry 0187 to be written or unit-tested: the app handler takes a request and a Tab, and the CLI talks to a transport protocol with a fake behind it. With no server listing `client.requests`, all of it is invisible and inert, so no feature flag is needed beyond the existing remote gate.
 
 ### Needs a Belfry release with 0187
 

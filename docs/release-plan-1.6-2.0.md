@@ -199,14 +199,14 @@ says why.
 | P0 Stop the wrong Mac (1.6.x) | #1036, #1037, #1038, #1040, #1068, then #1039, #1057 and #1061; then #1073, #1072 with #1076, #1056 and #1071 | no | #1036, #1037, #1038, #1040 and #1068 can run in parallel; #1039 lands after #1036 and #1037 (same files), the last five in that order, after #1058 (reasons in #1073), all for 1.6.5, #1057 after #1039, #1061 after #1037. Cherry-pick to `release/1.6`. |
 | P1 Channel, against fakes (1.6.x) | #1041, then #1042 and #1043, then #1044; #1045 after #1039 and #1041; #1060 any time before #1051; #1047 after #1071; #1069 after #1044 | no | Invisible and inert until a server lists `batty/1`, except the fixes #1060 and #1069 |
 | P2 Verbs (1.6.x) | #1046, #1047, #1048, #1049, #1050, #0986 | no | Each after #1044 and #1045; parallel with care in the handler file |
-| P3 Belfry binding (1.6.x) | #1051, then #1052, #1053, #1054 | **Belfry 0187, released** | #1053 can start after #1047 |
+| P3 Belfry binding (1.6.x) | #1051 in three parts, then #1052, #1053, #1054 | Belfry 0187: on its `main`; **released before a Batty release** | #1053 can start after #1047 |
 | P4 Two-Mac tests | #0989, #0990, #0991, #0993, #0994, #0997, and the checklist in #1054 | Belfry 0187 for the channel rows | The user runs them with Beta builds |
 | P5 Edge cases (1.6.x) | #1087, #1090, #1088, #1089, #1085 (a decision), then #1084 | no | #1087 and #1090 can go any time; #1084 after #1046 and #1050 |
 | P6 Dropped and pasted files (1.6.x) | #1055 with #1086 | no | Inserts the server's path for the file; the user declined copying files through Belfry (2026-12-22) |
 | Running Projects (1.6.x) | #1033: #1023, then #1034 | **Belfry 0182, 0184, 0185, 0186; 0016 for #1034** | The order is in #1033 |
 | Later | The client side of #0992 | not filed | |
 
-Belfry (its repo): 0187 is the channel, waiting for the user's confirmation there; the changes
+Belfry (its repo): 0187 is the channel, on Belfry's `main` since 2026-12-22 and not released; the changes
 Batty asks to its outline are in the design, section 7. 0182's change events serve #1021's live
 updates. If 0187 slips, 1.6.x ships P0, P5 and
 whatever of P1 and P2 is ready, inert, and the channel follows in a later 1.6.x.

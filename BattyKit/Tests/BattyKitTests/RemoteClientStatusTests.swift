@@ -55,6 +55,7 @@ struct RemoteClientStatusTests {
             #expect(try ping(channel: transport).reports == [line])
             #expect(transport.actions == [.hello, .hello])
             #expect(transport.sent.map(\.limit) == [.seconds(3), .seconds(3)])
+            #expect(transport.sent.map(\.total) == [.seconds(4), .seconds(4)])
         }
     }
 

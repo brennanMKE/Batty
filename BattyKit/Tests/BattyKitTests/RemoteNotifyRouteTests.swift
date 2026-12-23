@@ -55,6 +55,9 @@ struct RemoteNotifyRouteTests {
         (.limited(anotherIsPending: true, retryAfterSeconds: nil), false, "limited", 11),
         (.limited(anotherIsPending: false, retryAfterSeconds: 12), false, "limited", 11),
         (.pending, false, "pending", 5),
+        (.unknown, false, "unknown", 5),
+        (.declined, false, "declined", 4),
+        (.refused(.terminalEnded), true, "refused", 0),
         (.answer(Data("nonsense".utf8)), false, "unreadable", 4),
     ]
 
@@ -104,6 +107,31 @@ struct RemoteNotifyRouteTests {
             #expect(transport.sent.count == 1)
             #expect(fixture.writes.isEmpty && fixture.reads == 0)
         }
+    }
+
+    @Test func anUnknownOutcomeNeverRingsTwice() throws {
+        let fixture = RemoteNotifyFixture()
+        let transport = ScriptedChannelTransport(.unknown)
+        let run = try notify(channel: transport, fixture: fixture)
+        #expect(run.reports == ["batty: No answer came back, so it isn't known whether the Batty showing this terminal got the request. The notification may have been shown."])
+        #expect(run.output.isEmpty)
+        #expect(run.exitCode == 5)
+        #expect(transport.sent.count == 1)
+        #expect(fixture.writes.isEmpty && fixture.reads == 0)
+    }
+
+    @Test(arguments: [
+        (.terminalEnded, "this terminal has ended"), (.unknownTerminal, "it doesn't know this terminal"),
+        (.wrongSecret, "it doesn't accept this terminal's secret"), (.invalidRequest, "it can't read the request"),
+        (.tooLarge, "the request is too large"),
+    ] as [(RemoteChannelOutcome.RefusedReason, String)])
+    func aRefusalGoesThroughTheTerminal(reason: RemoteChannelOutcome.RefusedReason, words: String) throws {
+        let fixture = RemoteNotifyFixture()
+        let run = try notify(channel: ScriptedChannelTransport(.refused(reason)), fixture: fixture)
+        #expect(run.output == ["batty: sent from cameron through this terminal's output; no Batty confirmed it"])
+        #expect(run.reports == ["\(Self.prefix)Belfry on cameron refused the request: \(words)."])
+        #expect(run.exitCode == 0)
+        #expect(fixture.writes.count == 1)
     }
 
     @Test func neverDoesNotFallBack() throws {
@@ -177,9 +205,9 @@ struct RemoteNotifyRouteTests {
     @Test func theFallbackSaysWhy() throws {
         let sentences: [(ScriptedChannelTransport, String, String)] = [
             (ScriptedChannelTransport(.hostLacksChannel), "hostLacksChannel",
-             "Belfry on cameron can't pass requests to Batty (it lacks batty/1). Update it."),
+             "Belfry on cameron can't pass requests to Batty (it lacks client.requests). Update it."),
             (ScriptedChannelTransport(.clientLacksChannel(app: "Batty/1.6.5")), "clientLacksChannel",
-             "Batty 1.6.5 on the Mac showing this terminal can't take requests (it lacks batty/1). Update it."),
+             "Batty 1.6.5 on the Mac showing this terminal can't take requests (it lacks batty/1). Update it. If it is up to date, close this Tab there and open the terminal again."),
             (ScriptedChannelTransport(.noClient), "noClient", "No Batty controls this terminal."),
             (ScriptedChannelTransport(.unreachable), "unreachable", "Belfry on cameron isn't answering."),
             (ScriptedChannelTransport(.noAnswer), "noAnswer", "The Batty showing this terminal didn't answer."),
@@ -385,7 +413,7 @@ struct RemoteNotifyRouteTests {
 
         init(_ handle: @escaping @MainActor @Sendable (Data) -> Data?) { self.handle = handle }
 
-        func send(_ body: Data, for context: BelfryTerminalContext, limit: Duration) -> RemoteChannelOutcome {
+        func send(_ body: Data, for context: BelfryTerminalContext, limit: Duration, total: Duration) -> RemoteChannelOutcome {
             MainActor.assumeIsolated { handle(body) }.map { .answer($0) } ?? .noClient
         }
     }

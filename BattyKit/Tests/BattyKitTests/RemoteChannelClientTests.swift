@@ -15,6 +15,7 @@ nonisolated final class ScriptedChannelTransport: RemoteChannelTransport {
         let body: Data
         let context: BelfryTerminalContext
         let limit: Duration
+        let total: Duration
     }
 
     private let requests = OSAllocatedUnfairLock<[Sent]>(initialState: [])
@@ -43,8 +44,8 @@ nonisolated final class ScriptedChannelTransport: RemoteChannelTransport {
 
     var actions: [ChannelAction] { sent.compactMap { try? ChannelRequest.validate($0.body).action } }
 
-    func send(_ body: Data, for context: BelfryTerminalContext, limit: Duration) -> RemoteChannelOutcome {
-        requests.withLock { $0.append(Sent(body: body, context: context, limit: limit)) }
+    func send(_ body: Data, for context: BelfryTerminalContext, limit: Duration, total: Duration) -> RemoteChannelOutcome {
+        requests.withLock { $0.append(Sent(body: body, context: context, limit: limit, total: total)) }
         return respond(body)
     }
 }
@@ -130,9 +131,14 @@ struct RemoteChannelClientTests {
         Row(outcome: .noClient, exitCode: 3, status: "noClient", tell: "No Batty controls this terminal."),
         Row(outcome: .unreachable, exitCode: 3, status: "unreachable", tell: "Belfry on cameron isn't answering."),
         Row(outcome: .noAnswer, exitCode: 5, status: "noAnswer", tell: "The Batty showing this terminal didn't answer.",
-            asks: "The Batty showing this terminal didn't answer. It never got the request, so nothing was done."),
+            asks: "The Batty showing this terminal didn't answer. It didn't take the request in time, so nothing was done."),
         Row(outcome: .pending, exitCode: 5, status: "pending", tell: "The Batty showing this terminal got the request but didn't answer.",
             asks: "The Batty showing this terminal got the request but didn't answer. It may have been done: check there before trying again."),
+        Row(outcome: .unknown, exitCode: 5, status: "unknown", tell: "No answer came back, so it isn't known whether the Batty showing this terminal got the request.",
+            asks: "No answer came back, so it isn't known whether the Batty showing this terminal got the request. It may have been done: check there before trying again."),
+        Row(outcome: .declined, exitCode: 4, status: "declined", tell: "Declined on the Mac showing this terminal."),
+        Row(outcome: .refused(.terminalEnded), exitCode: 1, status: "refused",
+            tell: "Belfry on cameron refused the request: this terminal has ended."),
         Row(outcome: .limited(anotherIsPending: true, retryAfterSeconds: nil), exitCode: 11, status: "limited",
             tell: "Another request from this terminal is waiting. Try again when it is answered."),
         Row(outcome: .limited(anotherIsPending: false, retryAfterSeconds: 12), exitCode: 11, status: "limited",
@@ -140,11 +146,11 @@ struct RemoteChannelClientTests {
         Row(outcome: .limited(anotherIsPending: false, retryAfterSeconds: nil), exitCode: 11, status: "limited",
             tell: "Too many requests from this terminal; try again later."),
         Row(outcome: .hostLacksChannel, exitCode: 1, status: "hostLacksChannel",
-            tell: "Belfry on cameron can't pass requests to Batty (it lacks batty/1). Update it. \(without)",
-            asks: "Belfry on cameron can't pass requests to Batty (it lacks batty/1). Update it. Ask the user."),
+            tell: "Belfry on cameron can't pass requests to Batty (it lacks client.requests). Update it. \(without)",
+            asks: "Belfry on cameron can't pass requests to Batty (it lacks client.requests). Update it. Ask the user."),
         Row(outcome: .clientLacksChannel(app: "Batty/1.6.5"), exitCode: 1, status: "clientLacksChannel",
-            tell: "Batty 1.6.5 on the Mac showing this terminal can't take requests (it lacks batty/1). Update it. \(without)",
-            asks: "Batty 1.6.5 on the Mac showing this terminal can't take requests (it lacks batty/1). Update it. Ask the user."),
+            tell: "Batty 1.6.5 on the Mac showing this terminal can't take requests (it lacks batty/1). Update it. If it is up to date, close this Tab there and open the terminal again. \(without)",
+            asks: "Batty 1.6.5 on the Mac showing this terminal can't take requests (it lacks batty/1). Update it. If it is up to date, close this Tab there and open the terminal again. Ask the user."),
         Row(outcome: .notPermitted, exitCode: 1, status: "notPermitted",
             tell: "Belfry on cameron doesn't take this command as part of this terminal, so it can't pass the request on. Run it from inside the terminal, not from a process that outlived its parent."),
         Row(outcome: .answer(Data("nonsense".utf8)), exitCode: 4, status: "unreadable",
@@ -161,6 +167,15 @@ struct RemoteChannelClientTests {
             #expect(asking.reports == ["batty: \(row.asks ?? row.tell)"])
             #expect(asking.exitCode == row.exitCode, "\(row.outcome)")
             #expect(asking.output.isEmpty)
+        }
+    }
+
+    /// "Done" and "not done" are said only for the outcomes that prove it.
+    @Test func onlyWhatIsKnownIsSaid() throws {
+        for row in Self.rows {
+            let said = try ask(ScriptedChannelTransport(row.outcome)).reports.joined()
+            #expect(said.contains("nothing was done") == (row.outcome == .noAnswer), "\(row.outcome)")
+            #expect(said.contains("may have been done") == [.pending, .unknown].contains(row.outcome), "\(row.outcome)")
         }
     }
 
@@ -274,9 +289,11 @@ struct RemoteChannelClientTests {
         let tell = ScriptedChannelTransport(.noClient)
         _ = try ChannelDispatch(["list"], channel: tell)
         #expect(tell.sent.map(\.limit) == [.seconds(10)])
+        #expect(tell.sent.map(\.total) == [.seconds(25)])
         let asking = ScriptedChannelTransport(.noClient)
         _ = try ask(asking)
         #expect(asking.sent.map(\.limit) == [.seconds(110)])
+        #expect(asking.sent.map(\.total) == [.seconds(125)])
     }
 
     /// A timer fired by hand, and the lines it wrote.
@@ -334,8 +351,8 @@ struct RemoteChannelClientTests {
     }
 
     @Test(arguments: [
-        (nil, "Batty on the Mac showing this terminal can't take requests (it lacks batty/1). Update it. \(without)"),
-        ("Batty/1.6.5", "Batty 1.6.5 on the Mac showing this terminal can't take requests (it lacks batty/1). Update it. \(without)"),
+        (nil, "Batty on the Mac showing this terminal can't take requests (it lacks batty/1). Update it. If it is up to date, close this Tab there and open the terminal again. \(without)"),
+        ("Batty/1.6.5", "Batty 1.6.5 on the Mac showing this terminal can't take requests (it lacks batty/1). Update it. If it is up to date, close this Tab there and open the terminal again. \(without)"),
         ("Belfry/0.4.0", "Belfry/0.4.0 is showing this terminal and can't take requests for Batty. Open the terminal in Batty. \(without)"),
         ("\u{1B}[31mEvil/1\n" + String(repeating: "x", count: 100),
          "[31mEvil/1 \(String(repeating: "x", count: 21)) is showing this terminal and can't take requests for Batty. Open the terminal in Batty. \(without)"),
