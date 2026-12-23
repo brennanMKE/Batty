@@ -298,7 +298,7 @@ extension AgentContextNoteTests {
         let note = AgentContextNote.remoteTerminalLines(context: NoteBelfryFixture.context, cliName: "batty", own: .prod).joined(separator: "\n")
         #expect(note.contains("`batty` can't reach the user's Batty from here, so most of its commands are refused; `batty capabilities` says which. `batty server` uses Batty on cameron, if it runs there: only when the user asks for that."))
         #expect(!note.contains("Except `new`"))
-        #expect(note.contains("To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Remote and Open on set to cameron."))
+        #expect(note.contains("To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Server and Open on set to cameron."))
     }
 
     @Test func remoteNoteSaysNotifyReachesTheUser() {

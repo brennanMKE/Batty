@@ -6,9 +6,9 @@ import Foundation
 struct SessionCopy {
     var capture: SessionProjectCapture
     /// The draft's Remote with what the Session fills in, or nil to leave the
-    /// Remote rows alone.
+    /// Server row alone.
     var remote: ProjectRemote?
-    /// The line under Remote.
+    /// The line under the Server row.
     var remoteNote: String?
 }
 
@@ -160,7 +160,7 @@ enum SaveSessionAsProject {
                 filledIn = remote
                 if store.projectStore.project(id: draft.id) != nil { note = filledInNote(remote) }
             } else if remote.serverKeyHash != chosen?.serverKeyHash {
-                note = String(localized: "This Session's terminals are on \(remote.serverName), not on the server chosen here, so Remote is unchanged.", comment: "Project Editor: Copy from current Session when the Session is on another server than the Project's; the argument is the Session's server")
+                note = String(localized: "This Session's terminals are on \(remote.serverName), not on the server chosen here, so Server is unchanged.", comment: "Project Editor: Copy from current Session when the Session is on another server than the Project's; the argument is the Session's server")
             } else if chosen?.rootPath.isEmpty == true, !remote.rootPath.isEmpty {
                 measured?.rootPath = remote.rootPath
                 filledIn = measured
@@ -175,8 +175,8 @@ enum SaveSessionAsProject {
 
     private static func filledInNote(_ remote: ProjectRemote) -> String {
         remote.rootPath.isEmpty
-            ? String(localized: "Remote and Open on were filled in from this Session, whose terminals are on \(remote.serverName).", comment: "Project Editor: Copy from current Session filled in a saved Project's server, but the folder there isn't known; the argument is the server's name")
-            : String(localized: "Remote, Remote folder and Open on were filled in from this Session, whose terminals are on \(remote.serverName).", comment: "Project Editor: Copy from current Session filled in a saved Project's server; the argument is its name")
+            ? String(localized: "Server and Open on were filled in from this Session, whose terminals are on \(remote.serverName).", comment: "Project Editor: Copy from current Session filled in a saved Project's server, but the folder there isn't known; the argument is the server's name")
+            : String(localized: "Server, the folder there and Open on were filled in from this Session, whose terminals are on \(remote.serverName).", comment: "Project Editor: Copy from current Session filled in a saved Project's server; the argument is its name")
     }
 
     private static func capture(

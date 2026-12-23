@@ -67,7 +67,7 @@ nonisolated struct RemoteVerbTableTests {
 
     @Test(arguments: [(ServiceNames.Variant.prod, "batty", "Batty"), (.beta, "batty-beta", "Batty Beta")])
     func projectTextsAreUnchanged(own: ServiceNames.Variant, cli: String, app: String) {
-        let save = "Ask the user to select this terminal's Session in Batty on their Mac, choose Projects > Save Session as Project… (Save Session as New Project… if it came from a saved Project), check that Remote and Open on are cameron and Remote folder is this Session's folder there, choose a Root folder if the editor asks for one, and click Save."
+        let save = "Ask the user to select this terminal's Session in Batty on their Mac, choose Projects > Save Session as Project… (Save Session as New Project… if it came from a saved Project), check that Server and Open on are cameron and the folder beside Server is this Session's folder there, choose a Folder if the editor asks for one, and click Save."
         let expected = [
             "batty: `\(cli) project create --from-session` is refused in a remote terminal on cameron: it would save a Session of \(app) on cameron, not the one the user is looking at. \(save)",
             "batty: `\(cli) project create` is refused in a remote terminal on cameron: the Project would belong to \(app) on cameron, not to the Batty the user is looking at. \(save)",

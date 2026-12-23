@@ -23,11 +23,11 @@ struct CaptureTextTests {
     static let viewServer = "This view was showing a repository on a server. It is set to the Project's folder, and reads this Mac when the Project opens on this Mac. Choose a folder inside the Project's folder to change it."
 
     static func tabTo(_ server: String) -> String {
-        "This Tab was on this Mac, outside the Project's folder, so it will open in the Remote folder on \(server). To change it, enter a folder inside the Remote folder."
+        "This Tab was on this Mac, outside the Project's folder, so it will open in the Project's folder on \(server). To change it, enter a folder inside that folder."
     }
 
     static func viewTo(_ server: String) -> String {
-        "This view was showing a repository on this Mac, outside the Project's folder, so it will read the Remote folder on \(server). To change it, enter a folder inside the Remote folder."
+        "This view was showing a repository on this Mac, outside the Project's folder, so it will read the Project's folder on \(server). To change it, enter a folder inside that folder."
     }
 
     @Test func everyResetSentence() {

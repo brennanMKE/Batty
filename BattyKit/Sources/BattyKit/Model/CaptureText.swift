@@ -94,7 +94,7 @@ enum CaptureText {
                 comment: "Project Editor: a captured Tab whose folder is outside the Project root")
         case (.thisMac, .server?):
             String(
-                localized: "This Tab was on this Mac, outside the Project's folder, so it will open in the Remote folder on \(destination?.displayName ?? ""). To change it, enter a folder inside the Remote folder.",
+                localized: "This Tab was on this Mac, outside the Project's folder, so it will open in the Project's folder on \(destination?.displayName ?? ""). To change it, enter a folder inside that folder.",
                 comment: "Project Editor: a captured Tab of this Mac whose folder is outside the root, in a Project that opens on a server; the argument is the server's name")
         case (.thisMac, nil):
             String(
@@ -120,7 +120,7 @@ enum CaptureText {
                 comment: "Project Editor: a captured Git Status folder outside the Project root")
         case (.thisMac, .server?):
             String(
-                localized: "This view was showing a repository on this Mac, outside the Project's folder, so it will read the Remote folder on \(destination?.displayName ?? ""). To change it, enter a folder inside the Remote folder.",
+                localized: "This view was showing a repository on this Mac, outside the Project's folder, so it will read the Project's folder on \(destination?.displayName ?? ""). To change it, enter a folder inside that folder.",
                 comment: "Project Editor: a captured Git Status folder of this Mac outside the root, in a Project that opens on a server; the argument is the server's name")
         case (.thisMac, nil):
             String(

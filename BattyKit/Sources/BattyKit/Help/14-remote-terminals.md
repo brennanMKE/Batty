@@ -101,11 +101,11 @@ If **Keep terminals running when Batty quits** is on in **Settings › Advanced 
 
 ## Remote Projects
 
-With Remote Terminals on and a server paired, the Project Editor shows **Remote**, **Remote folder** and **Open on** under the root folder. Choose the server and the Project's folder there (`~` is the server's home), then **Open on: *server***.
+With Remote Terminals on and a server paired, the Project Editor shows a **Server** row under **Folder**. Choose the server, and the row also shows the Project's folder there (`~` is the server's home) and **Open on**. Enter the folder on the server, then choose **Open on: *server***.
 
-**Projects ▸ Save Session as Project…** fills in all three when every terminal in the Session is on one Paired Server: the server, the folder the Tabs share there, and **Open on** set to the server. You can change them before you save. If the Session has terminals on more than one computer, no server is filled in, and a line under **Remote** says so. The Tabs that were on a server are then set to the Project's folder, with a note on each. When you save a Session, a line under **Open on** says how many of its Tabs and views will open on another computer than the one they are on.
+**Projects ▸ Save Session as Project…** fills in all three when every terminal in the Session is on one Paired Server: the server, the folder the Tabs share there, and **Open on** set to the server. You can change them before you save. If the Session has terminals on more than one computer, no server is filled in, and a line under **Server** says so. The Tabs that were on a server are then set to the Project's folder, with a note on each. When you save a Session, a line under **Open on** says how many of its Tabs and views will open on another computer than the one they are on.
 
-**Copy from current Session** in the Project Editor does the same: if every terminal in the Session is on one Paired Server and the Project has no **Remote**, it also fills in **Remote**, **Remote folder** and **Open on**.
+**Copy from current Session** in the Project Editor does the same: if every terminal in the Session is on one Paired Server and the Project has no **Server**, it also fills in **Server**, the folder on the server and **Open on**.
 
 - The Project's Tabs then open on that server, in the remote folder. Opening it again finds the same terminals if they are still running, and doesn't type their startup commands again.
 - A terminal someone else controls, or another Mac made, is observed. When another Mac made it, the Tab's context menu says which one and offers **Start My Own**: a new terminal on the server in the same folder, controlled from this Mac, with the Tab's startup command if this Mac would run it on open. The other Mac's terminal keeps running, and opening the Project again on this Mac reconnects to your own. If the server can't create it, the Tab keeps observing and the menu shows why.
@@ -186,7 +186,7 @@ In a remote terminal, `batty` (if installed on the server) can't reach the Batty
 | `batty new`, `batty tab new`, `batty pane split` | Refused | **File > New Remote Terminal** on your Mac |
 | `batty background list` | Refused | **Pane > Background Images…** on your Mac |
 | `batty background apply` | Refused | Set the background on your Mac |
-| `batty project create` | Refused | **Projects > Save Session as Project…** on your Mac (**Save Session as New Project…** if it came from a saved Project), with **Remote** and **Open on** set to the server |
+| `batty project create` | Refused | **Projects > Save Session as Project…** on your Mac (**Save Session as New Project…** if it came from a saved Project), with **Server** and **Open on** set to the server |
 | `batty project edit` | Refused | **File > Open Project > Projects…** on your Mac |
 | `batty project list`, `batty project open` | Refused | **File > Open Project** on your Mac |
 | `batty session focus`, `batty session close`, `batty tab focus`, `batty tab close`, `batty pane focus`, `batty pane hide`, `batty pane show`, `batty pane close` | Refused | `batty notify`, to get your attention |

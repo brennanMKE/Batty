@@ -39,7 +39,7 @@ struct ProjectDraft: Equatable {
     /// Carried through; captured by Update Project, not edited here.
     var notificationsMuted = false
     var paneListExpanded = false
-    /// Edited by the Remote rows; nil opens on this Mac only.
+    /// Edited by the Server row; nil opens on this Mac only.
     var remote: ProjectRemote?
     var opensOn: ProjectOpensOn = .thisMac
     /// Messages about parts of a captured Session that could not be kept as

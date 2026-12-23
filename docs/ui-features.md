@@ -1044,8 +1044,9 @@ never registered with `AppStateStore.registerNSWindow`, so content-window
 shortcuts are off while it is key (`BattyShortcuts` declines the chord, and
 the menu items that act on a Session, Pane or Tab resolve no target, see
 below), and the Open button's target is `defaultTargetWindow()`. Layout, left to right: the Projects list, the settings
-column (Name, Root folder, Session color, Layout strip, Pane preview), and the
-Pane inspector, with a footer.
+column (Name, Color, Symbol and Shared in one row, Folder, Server when a server
+is paired, Theme, Background, Startup commands, Layout strip, Pane preview), and
+the Pane inspector, with a footer.
 
 Entry points include File ▸ Open Project ▸ **Projects…** (#0656) and the Sidebar's
 **Edit Project…** on a Project-backed Session row
@@ -1125,7 +1126,7 @@ with no content window.
   running; closing the editor (which asks first) then quits. A clean editor does not keep the
   app running. Close Tab (Cmd-W) stays enabled with no content window so it can close the
   editor; with a sheet over the editor it does nothing.
-- The Root folder, Tab folder and Git Status repository choosers (#0497) are `NSOpenPanel` sheets on the editor
+- The Folder, Tab folder and Git Status repository choosers (#0497) are `NSOpenPanel` sheets on the editor
   (`beginSheetModal(for:)` through `ProjectEditorPanels`), not `runModal()`. With one up, the
   editor has an attached sheet, so Cmd-W does nothing and Cmd-Q is cancelled at once, by the
   same two rules as any other sheet. The chosen folder is applied from the panel's completion
@@ -1388,11 +1389,11 @@ Status Pane's folder relative to the root, and the Session's color. The root is
 the first leaf Pane's first Tab's folder, else the first Terminal Tab that has
 one, else `$HOME` (then the editor reports the root as an error until one is
 chosen). A remote Tab's folder is never compared with that root or looked up on
-this Mac: it is measured from the Project's Remote folder when the Project opens
+this Mac: it is measured from the Project's folder on its server when it opens
 there, or from the folder the Session's terminals share or opened in on a
 server. With neither, in a Project that opens on this Mac, the Tab is the root,
-with a note; only Copy from current Session also measures from the Remote folder
-of a Project that opens on this Mac. The suggested name of a Session whose
+with a note; only Copy from current Session also measures from the server
+folder of a Project that opens on this Mac. The suggested name of a Session whose
 terminals are all on one server is the last part of the folder there, or the
 untitled name for the server's home and top-level folders; no file on this Mac
 is read for it. The preset marker is set when the topology equals a `PaneLayout`
@@ -1415,7 +1416,7 @@ the root is stored as the root and flagged with a warning on its field.
   selected Session relative to the draft's root, keeps the draft's name, root,
   color and run toggle, and asks first when Tabs, commands or views would be
   replaced. If every terminal in it is on one Paired Server and the Project has
-  no Remote, it also fills in Remote, Remote folder and Open on.
+  no Server, it also fills in Server, the folder on the server and Open on.
 - A Session opened from a stored Project (`projectID` set, Project still
   exists) shows "Edit Project..." first, then two items instead: `Update "<name>"...` (layout and Tabs
   replaced, commands kept where the slot and Tab line up) and "Save as New
