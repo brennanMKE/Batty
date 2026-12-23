@@ -192,11 +192,12 @@ let package = Package(
             dependencies: ["BattyCLICore"],
             swiftSettings: swiftSettings
         ),
-        // Registers an XCTest observer that runs libghostty's global init at test-bundle start.
+        // Registers an XCTest observer that runs libghostty's global init at test-bundle start,
+        // and gives the test process a private pasteboard in place of the user's clipboard.
         // Only BattyKitTests depends on it.
         .target(
             name: "BattyTestBootstrap",
-            linkerSettings: [.linkedFramework("XCTest")]
+            linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("XCTest")]
         ),
         .testTarget(
             name: "BattyKitTests",
