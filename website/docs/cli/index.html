@@ -18,7 +18,7 @@
     </header>
 
     <main class="prose cli-reference">
-        <p class="meta">Generated from <code>batty capabilities --json</code>, Batty 1.7.0. Machine-readable copy: <a href="capabilities.json">capabilities.json</a>.</p>
+        <p class="meta">Generated from <code>batty capabilities --json</code>, Batty 1.6.6. Machine-readable copy: <a href="capabilities.json">capabilities.json</a>.</p>
         <p>Run <code>batty capabilities --json</code> (<code>batty-beta</code> in Batty Beta) for the exact surface of the build you have installed.</p>
         <h2 id="noun-top-level">Top-level commands</h2>
         <h3 id="verb-new"><code>batty new</code></h3>
@@ -29,7 +29,6 @@
             <tbody>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of the two-line session id / pane id text.</td></tr>
                 <tr><td><code>--no-wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Dispatch the batty:// URL and exit immediately without confirming the new session — the original fire-and-forget behavior.</td></tr>
-                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
                 <tr><td><code>&lt;path&gt;</code></td><td>positional</td><td>string</td><td>no</td><td>.</td><td></td><td></td><td>Directory for the new session. Defaults to the current directory.</td></tr>
             </tbody>
         </table>
@@ -417,7 +416,6 @@
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of a plain-text table. Root paths stay absolute; one is empty for a Project with no folder on this Mac.</td></tr>
-                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
             </tbody>
         </table>
         <h3 id="verb-project-open"><code>batty project open</code></h3>
@@ -430,7 +428,6 @@
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (sessionID, paneID, created, name) instead of a sentence.</td></tr>
                 <tr><td><code>&lt;name&gt;</code></td><td>positional</td><td>string</td><td>yes</td><td></td><td></td><td></td><td>Name of the saved Project (case-insensitive).</td></tr>
                 <tr><td><code>--new</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Open another Session even if one from this Project is already open.</td></tr>
-                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
                 <tr><td><code>--server</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Open on this paired server (short name) this time only; the Project isn&#x27;t changed.</td></tr>
             </tbody>
         </table>
@@ -455,7 +452,6 @@
                 <tr><td><code>--name</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The Project&#x27;s name (required unless from-session). Names are unique, ignoring case.</td></tr>
                 <tr><td><code>--no-background</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Remove the Project&#x27;s background.</td></tr>
                 <tr><td><code>--no-theme</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Follow the Settings Theme (clears the Project&#x27;s Theme).</td></tr>
-                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
                 <tr><td><code>--opacity</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td>0–100</td><td>The Project image&#x27;s opacity in percent. A first image gets 30; use less for a dark image under a light Theme; needs an image.</td></tr>
                 <tr><td><code>--opens-on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>this-mac, remote</td><td></td><td>Where the Project&#x27;s terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote.</td></tr>
                 <tr><td><code>--path</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The Project&#x27;s root folder on this Mac: an absolute path (a relative one is resolved against the CLI&#x27;s current folder). It doesn&#x27;t have to exist yet. Required on create unless from-session, or a remote with a remote-root.</td></tr>
@@ -508,7 +504,6 @@
                 <tr><td><code>--no-remote</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Remove the Project&#x27;s remote; it opens on this Mac.</td></tr>
                 <tr><td><code>--no-shared</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Stop sharing the Project; it stays on this Mac, and other Macs keep their copy as a local Project.</td></tr>
                 <tr><td><code>--no-theme</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Follow the Settings Theme (clears the Project&#x27;s Theme).</td></tr>
-                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
                 <tr><td><code>--opacity</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td>0–100</td><td>The Project image&#x27;s opacity in percent. A first image gets 30; use less for a dark image under a light Theme; needs an image.</td></tr>
                 <tr><td><code>--opens-on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>this-mac, remote</td><td></td><td>Where the Project&#x27;s terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote.</td></tr>
                 <tr><td><code>--path</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The Project&#x27;s root folder on this Mac: an absolute path (a relative one is resolved against the CLI&#x27;s current folder). It doesn&#x27;t have to exist yet. Required on create unless from-session, or a remote with a remote-root.</td></tr>
