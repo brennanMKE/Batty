@@ -30,6 +30,9 @@ public final class TabRuntime: Identifiable {
 
     public internal(set) var runningCommandDisplayName: String?
 
+    /// What became of a paste whose text was slow to come. `PasteRequests` writes it.
+    var clipboardNotice: PaneNotice?
+
     /// Non-nil while an approved Project startup command is armed but its
     /// shell never reported readiness. Mirrors ``TerminalDelegateProxy``'s
     /// state so views can observe it.

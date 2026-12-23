@@ -9,11 +9,40 @@
 
 static NSPasteboard *privatePasteboard = nil;
 
+// AppKit's own housekeeping must not fail a test, so a use counts only when some frame of its
+// stack is neither the system's nor Xcode's. The first frames are this file's. The first use
+// of NSApplication in the process asks too, whichever test that happens in.
+static BOOL BattyIsUsedOutsideTheSystem(void) {
+    BOOL isOutside = NO;
+    NSArray<NSNumber *> *addresses = [NSThread callStackReturnAddresses];
+    for (NSUInteger index = 2; index < addresses.count; index++) {
+        Dl_info info;
+        if (dladdr((const void *)addresses[index].unsignedLongValue, &info) == 0 || info.dli_fname == NULL) {
+            continue;
+        }
+        if (info.dli_sname != NULL && strcmp(info.dli_sname, "+[NSApplication initialize]") == 0) {
+            return NO;
+        }
+        const char *image = info.dli_fname;
+        if (strncmp(image, "/System/", 8) != 0 && strncmp(image, "/usr/lib/", 9) != 0
+            && strstr(image, "/Contents/Developer/") == NULL) {
+            isOutside = YES;
+        }
+    }
+    return isOutside;
+}
+
 static NSPasteboard *BattyPrivateGeneralPasteboard(id self, SEL _cmd) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        privatePasteboard = [NSPasteboard pasteboardWithUniqueName];
+        // Not pasteboardWithUniqueName: another test process could get the same name.
+        NSString *name = [@"batty-test-" stringByAppendingString:NSUUID.UUID.UUIDString];
+        privatePasteboard = [NSPasteboard pasteboardWithName:name];
     });
+    void (*used)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "batty_general_pasteboard_used");
+    if (used != NULL && BattyIsUsedOutsideTheSystem()) {
+        used();
+    }
     return privatePasteboard;
 }
 

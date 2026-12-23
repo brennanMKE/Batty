@@ -84,16 +84,17 @@ public struct SessionDetailView: View {
             else { return }
             backgroundPickPaneID = paneID
         }
+        // Names its Tab, so the Window that holds it asks, key or not.
         .onReceive(NotificationCenter.default.publisher(for: .battyRequestPaste)) { note in
-            guard isKeyWindow else { return }
-            guard let pending = note.userInfo?["paste"] as? PendingPaste else { return }
+            guard let pending = note.userInfo?["paste"] as? PendingPaste,
+                  windowRuntime.locate(tabID: pending.tabID) != nil else { return }
             pendingPaste = pending
         }
         .sheet(item: $pendingPaste) { pending in
             PasteConfirmationSheet(
                 paste: pending,
                 onConfirm: { _ in
-                    PasteDispatcher.confirm(pending, in: windowRuntime, store: store)
+                    PasteDispatcher.confirm(pending, store: store)
                     pendingPaste = nil
                 },
                 onCancel: { pendingPaste = nil }

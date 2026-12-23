@@ -205,34 +205,33 @@ struct AuxiliaryWindowGateTests {
         #expect(gated.events.isEmpty)
     }
 
-    @Test func pasteGoesToTheStandardActionAndNeverToTheTerminalWhileAnAuxiliaryWindowIsKey() {
+    @Test func pasteGoesToTheStandardActionAndNeverToTheTerminalWhileAnAuxiliaryWindowIsKey() async throws {
         let testDefaults = TestDefaults()
         defer { testDefaults.tearDown() }
         testDefaults.defaults.set(PasteStrictness.alwaysOnMultiline.rawValue, forKey: SettingsPreference.pasteStrictnessKey)
         let store = AppStateStore(preferences: testDefaults.defaults)
 
-        let savedPasteboard = NSPasteboard.general.string(forType: .string)
-        let savedForwardStandardPaste = PasteDispatcher.forwardStandardPaste
-        defer {
-            NSPasteboard.general.clearContents()
-            if let savedPasteboard { NSPasteboard.general.setString(savedPasteboard, forType: .string) }
-            PasteDispatcher.forwardStandardPaste = savedForwardStandardPaste
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("line one\nline two\n", forType: .string)
+        store.pasteRequests = PasteRequests(clipboard: FakeClipboard(text: "line one\nline two\n"), clock: TestClock())
+        let tabID = try #require(store.focusedTerminalTab).id
 
         let posted = PostCounter()
-        let observer = NotificationCenter.default.addObserver(forName: .battyRequestPaste, object: nil, queue: nil) { _ in posted.increment() }
+        let observer = NotificationCenter.default.addObserver(forName: .battyRequestPaste, object: nil, queue: nil) { note in
+            if (note.userInfo?["paste"] as? PendingPaste)?.tabID == tabID { posted.increment() }
+        }
         defer { NotificationCenter.default.removeObserver(observer) }
         var forwarded = 0
-        PasteDispatcher.forwardStandardPaste = { forwarded += 1 }
 
-        PasteDispatcher.handlePasteRequest(store: store)
-        #expect(posted.count == 1 && forwarded == 0, "baseline: a content window key requests the paste confirmation")
+        await awaitTaskBounded(PasteDispatcher.handlePasteRequest(store: store))
+        #expect(posted.count == 1, "baseline: a content window key requests the paste confirmation")
 
         posted.reset()
         store.keyWindowProvider = { self.titledWindow() }
-        PasteDispatcher.handlePasteRequest(store: store)
+        // Swapped only around a synchronous call: other suites use the same seam.
+        let savedForwardStandardPaste = PasteDispatcher.forwardStandardPaste
+        PasteDispatcher.forwardStandardPaste = { forwarded += 1 }
+        let task = PasteDispatcher.handlePasteRequest(store: store)
+        PasteDispatcher.forwardStandardPaste = savedForwardStandardPaste
+        #expect(task == nil)
         #expect(posted.count == 0, "the paste must not be requested for the terminal behind Settings")
         #expect(forwarded == 1, "the standard paste action must run so a focused Settings text field still pastes")
     }
@@ -324,40 +323,39 @@ struct AuxiliaryWindowGateTests {
         #expect(gated.events.isEmpty)
     }
 
-    @Test func pasteGoesToTheStandardActionWhileTheTargetWindowHasAnAttachedSheet() {
+    @Test func pasteGoesToTheStandardActionWhileTheTargetWindowHasAnAttachedSheet() async throws {
         let testDefaults = TestDefaults()
         defer { testDefaults.tearDown() }
         testDefaults.defaults.set(PasteStrictness.alwaysOnMultiline.rawValue, forKey: SettingsPreference.pasteStrictnessKey)
         let store = AppStateStore(preferences: testDefaults.defaults)
         let window = sheetedContentWindow(in: store)
 
-        let savedPasteboard = NSPasteboard.general.string(forType: .string)
-        let savedForwardStandardPaste = PasteDispatcher.forwardStandardPaste
-        defer {
-            NSPasteboard.general.clearContents()
-            if let savedPasteboard { NSPasteboard.general.setString(savedPasteboard, forType: .string) }
-            PasteDispatcher.forwardStandardPaste = savedForwardStandardPaste
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("line one\nline two\n", forType: .string)
+        store.pasteRequests = PasteRequests(clipboard: FakeClipboard(text: "line one\nline two\n"), clock: TestClock())
+        let tabID = try #require(store.focusedTerminalTab).id
 
         let posted = PostCounter()
-        let observer = NotificationCenter.default.addObserver(forName: .battyRequestPaste, object: nil, queue: nil) { _ in posted.increment() }
+        let observer = NotificationCenter.default.addObserver(forName: .battyRequestPaste, object: nil, queue: nil) { note in
+            if (note.userInfo?["paste"] as? PendingPaste)?.tabID == tabID { posted.increment() }
+        }
         defer { NotificationCenter.default.removeObserver(observer) }
         var forwarded = 0
-        PasteDispatcher.forwardStandardPaste = { forwarded += 1 }
 
-        PasteDispatcher.handlePasteRequest(store: store)
-        #expect(posted.count == 1 && forwarded == 0, "baseline: with no sheet attached the paste confirmation is requested")
+        await awaitTaskBounded(PasteDispatcher.handlePasteRequest(store: store))
+        #expect(posted.count == 1, "baseline: with no sheet attached the paste confirmation is requested")
 
         posted.reset()
         window.stub = sheetPanel()
-        PasteDispatcher.handlePasteRequest(store: store)
+        // Swapped only around a synchronous call: other suites use the same seam.
+        let savedForwardStandardPaste = PasteDispatcher.forwardStandardPaste
+        PasteDispatcher.forwardStandardPaste = { forwarded += 1 }
+        let task = PasteDispatcher.handlePasteRequest(store: store)
+        PasteDispatcher.forwardStandardPaste = savedForwardStandardPaste
+        #expect(task == nil)
         #expect(posted.count == 0, "the paste must not be requested for the terminal behind the sheet")
         #expect(forwarded == 1, "the standard paste action must run so a text field in the sheet still pastes")
     }
 
-    @Test func pasteConfirmStillSendsWhileTheConfirmationSheetIsAttached() {
+    @Test func pasteConfirmStillSendsWhileTheConfirmationSheetIsAttached() throws {
         let store = AppStateStore()
         let window = sheetedContentWindow(in: store)
         window.stub = sheetPanel()
@@ -369,7 +367,7 @@ struct AuxiliaryWindowGateTests {
         var sent: [(UUID, String)] = []
         PasteDispatcher.sendText = { tab, text in sent.append((tab.id, text)) }
 
-        PasteDispatcher.confirm(PendingPaste(text: "a\nb\n"), in: store.windows[0], store: store)
+        PasteDispatcher.confirm(PendingPaste(text: "a\nb\n", tabID: try #require(expected).id), store: store)
         #expect(sent.count == 1)
         #expect(sent.first?.0 == expected?.id)
         #expect(sent.first?.1 == "a\nb\n")

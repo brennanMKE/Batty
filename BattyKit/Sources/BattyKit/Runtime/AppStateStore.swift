@@ -305,9 +305,11 @@ public final class AppStateStore {
 
     /// The Servers list's Copy actions. Tests replace it.
     @ObservationIgnored var copyToPasteboard: @MainActor (String) -> Void = { text in
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        SystemClipboard.general.write(text)
     }
+
+    /// Pastes waiting for the clipboard's text. Tests replace it.
+    @ObservationIgnored lazy var pasteRequests = PasteRequests()
 
     /// Builds the in-app static server backend for `batty server serve`
     /// (#0649). Tests replace it with one whose server never binds.
@@ -3141,6 +3143,11 @@ public final class AppStateStore {
         return nil
     }
 
+    /// The Window that holds a Tab, wherever it was moved.
+    func window(holdingTab tabID: UUID) -> WindowRuntime? {
+        windows.first { $0.locate(tabID: tabID) != nil }
+    }
+
     /// Whether a sheet or sheet-style dialog is attached to `windowID`'s window.
     public func windowHasAttachedSheet(_ windowID: WindowID) -> Bool {
         nsWindow(for: windowID)?.attachedSheet != nil
@@ -3435,6 +3442,7 @@ public final class AppStateStore {
         window.tabsClosingHandler = { [weak self] ids in
             self?.cancelAIWork(forClosingTabIDs: ids)
             self?.noteClosingRemoteTabs(ids)
+            self?.pasteRequests.forget(tabIDs: ids)
             for id in ids { self?.remoteEndsInFlight[id] = nil }
         }
         window.remoteEndHandler = { [weak self] request in

@@ -61,9 +61,7 @@ struct SystemMetricsProcessRowView: View, Equatable {
     @ViewBuilder
     private var contextMenu: some View {
         Button("Copy PID") {
-            let pasteboard = NSPasteboard.general
-            pasteboard.clearContents()
-            pasteboard.setString("\(row.pid)", forType: .string)
+            SystemClipboard.general.write("\(row.pid)")
         }
         if !isRemote {
             Button("Reveal Executable in Finder") {

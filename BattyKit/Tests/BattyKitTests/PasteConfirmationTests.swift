@@ -17,17 +17,14 @@ nonisolated private final class PostCounter: Sendable {
 /// issue's fix — an unguarded array subscript that traps when `windows` is
 /// empty, the state the app deliberately lives in for one run-loop turn
 /// after the last content window closes (see `AppStateStore
-/// .terminateIfLastContentWindowGone()`'s doc comment). `confirm(_:in:)`
-/// now resolves through `AppStateStore.focusedTerminalTab(in:)` on the
-/// Window that presented the confirmation sheet — this exercises it through
-/// the public `PasteDispatcher.confirm(_:in:)` entry point, the closest
-/// testable seam to the real code path — a re-typed copy of the expression
+/// .terminateIfLastContentWindowGone()`'s doc comment). `confirm(_:store:)`
+/// now finds the Tab the paste was started in — this exercises it through
+/// the public entry point, the closest testable seam to the real code path — a re-typed copy of the expression
 /// would not catch a regression in the shipped line the way calling
 /// through does.
 ///
-/// `PasteConfirmationNonTerminalPaneTests` below mutates real process-global
-/// state (`NSPasteboard.general`) to reproduce #0332's silent-no-op bug end
-/// to end and restores it in a `defer`. The paste-strictness setting it
+/// `PasteConfirmationNonTerminalPaneTests` below reproduces #0332's
+/// silent-no-op bug end to end with a `FakeClipboard`. The paste-strictness setting it
 /// needs goes through the test's own store's `preferences` — a private
 /// `UserDefaults` suite, not `.standard` (#0426) — so it needs no save/
 /// restore of its own.
@@ -46,12 +43,13 @@ struct PasteConfirmationTests {
         PasteDispatcher.sendText = { _, text in sent.append(text) }
 
         let onlyWindow = store.windows[0]
+        let tabID = store.sessions[0].tree.allPanes[0].tabs[0].id
         store.removeWindow(id: onlyWindow.id)
         #expect(store.windows.isEmpty, "test setup: windows must be empty")
 
-        let pending = PendingPaste(text: "echo hi")
+        let pending = PendingPaste(text: "echo hi", tabID: tabID)
         // Must return cleanly rather than trapping on an empty windows array.
-        PasteDispatcher.confirm(pending, in: nil, store: store)
+        PasteDispatcher.confirm(pending, store: store)
 
         #expect(store.windows.isEmpty, "confirm must not create a phantom window")
         #expect(sent.isEmpty, "nothing is sent when there is no target Window")
@@ -85,20 +83,11 @@ struct PasteConfirmationNonTerminalPaneTests {
         #expect(nonTerminalPane?.content == nil)
         #expect(session.focusedPaneAnyKind.kind == .gitStatus, "test setup: the split must move focus to the non-terminal pane")
 
-        let savedPasteboard = NSPasteboard.general.string(forType: .string)
         let savedForwardStandardPaste = PasteDispatcher.forwardStandardPaste
-        defer {
-            if let savedPasteboard {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(savedPasteboard, forType: .string)
-            } else {
-                NSPasteboard.general.clearContents()
-            }
-            PasteDispatcher.forwardStandardPaste = savedForwardStandardPaste
-        }
+        defer { PasteDispatcher.forwardStandardPaste = savedForwardStandardPaste }
+        let clipboard = FakeClipboard(text: "line one\nline two\n")
+        store.pasteRequests = PasteRequests(clipboard: clipboard, clock: TestClock())
         testDefaults.defaults.set(PasteStrictness.alwaysOnMultiline.rawValue, forKey: SettingsPreference.pasteStrictnessKey)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("line one\nline two\n", forType: .string)
 
         let posted = PostCounter()
         let observer = NotificationCenter.default.addObserver(
@@ -113,8 +102,9 @@ struct PasteConfirmationNonTerminalPaneTests {
         var forwardedStandardPaste = false
         PasteDispatcher.forwardStandardPaste = { forwardedStandardPaste = true }
 
-        PasteDispatcher.handlePasteRequest(store: store)
+        #expect(PasteDispatcher.handlePasteRequest(store: store) == nil)
 
+        #expect(clipboard.reads == 0)
         #expect(posted.count == 0, "a non-terminal focused pane must never surface a paste confirmation for a paste that cannot land")
         #expect(forwardedStandardPaste, "must fall back to the standard responder-chain paste, not silently drop it")
     }

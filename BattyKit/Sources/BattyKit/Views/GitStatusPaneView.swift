@@ -697,8 +697,7 @@ public struct GitStatusPaneView: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button("Copy Path") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(worktree.path, forType: .string)
+                SystemClipboard.general.write(worktree.path)
             }
             if content.server == nil {
                 Button("Reveal in Finder") {
@@ -860,8 +859,7 @@ public struct GitStatusPaneView: View {
             }
         }
         Button("Copy Path") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(content.copyablePath(for: entry), forType: .string)
+            SystemClipboard.general.write(content.copyablePath(for: entry))
         }
         if content.server == nil {
             Button("Open in Default Editor") {

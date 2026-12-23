@@ -40,9 +40,7 @@ enum HyperlinkOpener {
     }
 
     static func copyToPasteboard(_ urlString: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(urlString, forType: .string)
+        SystemClipboard.general.write(urlString)
     }
 }
 

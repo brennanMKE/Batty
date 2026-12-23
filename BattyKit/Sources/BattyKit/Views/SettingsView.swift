@@ -788,8 +788,7 @@ private struct AgentIntegrationRows: View {
             }
             Spacer()
             Button("Copy Prompt") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(AgentGlobalInstructionsPrompt.text, forType: .string)
+                SystemClipboard.general.write(AgentGlobalInstructionsPrompt.text)
             }
             .accessibilityIdentifier("settings.agents.copyGlobalPrompt")
         }
@@ -933,9 +932,7 @@ private struct BellDecisionExportRow: View {
     }
 
     private func copyToPasteboard(_ records: [BellDecisionRecord]) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(BellDecisionFormat.exportText(records), forType: .string)
+        SystemClipboard.general.write(BellDecisionFormat.exportText(records))
     }
 
     /// Unlike `copyToPasteboard`, a write failure here is silent to the

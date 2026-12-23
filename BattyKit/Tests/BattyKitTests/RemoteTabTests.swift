@@ -362,31 +362,23 @@ struct RemoteTabTests {
         var sent: [(UUID, String)] = []
         PasteDispatcher.sendText = { tab, text in sent.append((tab.id, text)) }
 
-        PasteDispatcher.confirm(PendingPaste(text: "a\nb"), in: store.windows[0], store: store)
+        PasteDispatcher.confirm(PendingPaste(text: "a\nb", tabID: tab.id), store: store)
         #expect(model.glyphPulse == 1)
         #expect(sent.map(\.0) == [tab.id])
     }
 
-    @Test func directPasteIntoAnObserverPulsesItsChip() throws {
+    @Test func directPasteIntoAnObserverPulsesItsChip() async throws {
         defer { testDefaults.tearDown() }
         let store = makeStore()
         testDefaults.defaults.set(PasteStrictness.never.rawValue, forKey: SettingsPreference.pasteStrictnessKey)
         let tab = try openObserved(store)
         let model = try #require(tab.remote)
         model.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.observer)))
-        let savedPasteboard = NSPasteboard.general.string(forType: .string)
-        let saved = PasteDispatcher.sendText
-        defer {
-            PasteDispatcher.sendText = saved
-            NSPasteboard.general.clearContents()
-            if let savedPasteboard { NSPasteboard.general.setString(savedPasteboard, forType: .string) }
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("ls", forType: .string)
+        store.pasteRequests = PasteRequests(clipboard: FakeClipboard(text: "ls"), clock: TestClock())
         var sent: [(UUID, String)] = []
-        PasteDispatcher.sendText = { tab, text in sent.append((tab.id, text)) }
+        store.pasteRequests.sendText = { tab, text in sent.append((tab.id, text)) }
 
-        PasteDispatcher.handlePasteRequest(store: store)
+        await awaitTaskBounded(PasteDispatcher.handlePasteRequest(store: store))
         #expect(sent.map(\.0) == [tab.id])
         #expect(model.glyphPulse == 1)
     }
@@ -405,7 +397,7 @@ struct RemoteTabTests {
         var sent: [(UUID, String)] = []
         PasteDispatcher.sendText = { tab, text in sent.append((tab.id, text)) }
 
-        PasteDispatcher.confirm(PendingPaste(text: "a\nb"), in: store.windows[0], store: store)
+        PasteDispatcher.confirm(PendingPaste(text: "a\nb", tabID: local.id), store: store)
         #expect(sent.map(\.0) == [local.id])
         #expect(sent.map(\.1) == ["a\nb"])
         #expect(model.glyphPulse == 0)

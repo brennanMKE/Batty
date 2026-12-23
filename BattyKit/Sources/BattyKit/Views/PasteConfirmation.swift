@@ -9,10 +9,13 @@ extension Notification.Name {
 
 public struct PendingPaste: Identifiable {
     public let id = UUID()
+    /// The Tab the paste was started in, and the only one it may go to.
+    public let tabID: UUID
     public let text: String
     public let lineCount: Int
 
-    public init(text: String) {
+    public init(text: String, tabID: UUID) {
+        self.tabID = tabID
         self.text = text
         self.lineCount = text.split(separator: "\n", omittingEmptySubsequences: false).count
     }
@@ -68,7 +71,10 @@ public struct PasteConfirmationSheet: View {
 
 @MainActor
 public enum PasteDispatcher {
-    public static func handlePasteRequest(store: AppStateStore?) {
+    /// Returns before the clipboard's text is read: another app or Mac may
+    /// take long to deliver it. The task ends once the text was dealt with.
+    @discardableResult
+    public static func handlePasteRequest(store: AppStateStore?) -> Task<Void, Never>? {
         // Resolving through `store.focusedTerminalTab` directly (#0332 N3)
         // rather than a local passthrough — the passthrough existed only
         // to be re-inlined and re-drift from `ExitDispatcher`'s copy the
@@ -76,34 +82,49 @@ public enum PasteDispatcher {
         // sites makes that drift unwritable rather than merely undetected.
         guard let store, let tab = store.focusedTerminalTab else {
             forwardStandardPaste()
-            return
+            return nil
         }
         if isEditingTextField {
             forwardStandardPaste()
-            return
+            return nil
         }
-        guard let text = pasteboard.string(forType: .string), !text.isEmpty else {
-            return
-        }
-        guard PasteAdmission.admits(text, to: tab) else { return }
+        guard store.pasteRequests.clipboard.hasText else { return nil }
+        return store.pasteRequests.start(tab: tab, store: store)
+    }
+
+    /// The text of a paste into `tab` is there.
+    static func textArrived(_ text: String, for tab: TabRuntime, store: AppStateStore) -> PasteRequests.Outcome {
+        guard !text.isEmpty else { return .pasted }
+        guard PasteAdmission.admits(text, to: tab) else { return .refused(notice: nil) }
         let strictness = SettingsPreference.resolvedPasteStrictness(defaults: store.preferences)
         if strictness.shouldConfirm(text) {
-            let pending = PendingPaste(text: text)
+            // The sheet couldn't open now, and would ask out of nowhere later.
+            if let window = store.window(holdingTab: tab.id), store.windowHasAttachedSheet(window.id) {
+                return .refused(notice: PasteRequests.dialogOpen)
+            }
+            let pending = PendingPaste(text: text, tabID: tab.id)
             NotificationCenter.default.post(
                 name: .battyRequestPaste,
                 object: nil,
                 userInfo: ["paste": pending]
             )
-        } else {
-            deliver(tab, text, store: store)
+            return .asked
         }
+        deliver(tab, text, store: store)
+        return .pasted
     }
 
-    /// Sends a confirmed paste to `window`, the Window that presented the
-    /// confirmation sheet. Not resolved through `store.focusedTerminalTab`,
-    /// which is nil while that sheet is still attached.
-    public static func confirm(_ paste: PendingPaste, in window: WindowRuntime?, store: AppStateStore) {
-        guard let tab = AppStateStore.focusedTerminalTab(in: window), PasteAdmission.admits(paste.text, to: tab) else { return }
+    /// For the app's keyDown monitor, after shortcuts had their turn: whether
+    /// the key waits behind a paste and must go no further.
+    public static func holdKey(_ event: NSEvent) -> Bool {
+        AppStateStore.shared.pasteRequests.hold(event)
+    }
+
+    /// Sends a confirmed paste to the Tab it was started in, whatever has
+    /// focus now. A Tab that closed meanwhile gets nothing.
+    public static func confirm(_ paste: PendingPaste, store: AppStateStore) {
+        guard let tab = store.window(holdingTab: paste.tabID)?.locate(tabID: paste.tabID)?.tab,
+              PasteAdmission.admits(paste.text, to: tab) else { return }
         deliver(tab, paste.text, store: store)
     }
 
@@ -111,11 +132,8 @@ public enum PasteDispatcher {
     /// noted first for the Tab's read-only cue.
     private static func deliver(_ tab: TabRuntime, _ text: String, store: AppStateStore) {
         if tab.isRemote { store.noteRemoteInput(tabID: tab.id) }
-        sendText(tab, text)
+        (store.pasteRequests.sendText ?? sendText)(tab, text)
     }
-
-    /// Injectable, so a test never reads or writes the user's clipboard.
-    static var pasteboard = NSPasteboard.general
 
     /// Injectable seam, not `private`: a test cannot observe PTY bytes, so it
     /// swaps in a recorder to prove where a paste was sent.
