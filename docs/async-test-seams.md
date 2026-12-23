@@ -15,6 +15,7 @@ inventing their own. This doc is where they live and how to use them.
 ```swift
 public protocol SchedulingClock: AnyObject, Sendable {
     nonisolated var now: Date { get }
+    nonisolated var uptime: Duration { get }   // doesn't count time asleep
     nonisolated func sleep(for duration: Duration) async
 }
 
@@ -96,6 +97,10 @@ calls `sleep(for:)` (or becomes cancelled in the narrow window between the
 handler installing and registration taking the lock) still resumes
 immediately instead of parking forever — both paths take the same lock, so
 exactly one of them ever resumes a given sleeper.
+
+`sleepMac(for:)` is `advance(by:)` for a Mac that slept: `now` moves and due
+sleepers fire, `uptime` stands still. Judge whether another process took too
+long by `uptime`, never by `now` (#1175).
 
 See the type's own doc comment for the full detail, and `TestClockTests.swift`
 for direct coverage: a lower-priority sleeper, real async work between

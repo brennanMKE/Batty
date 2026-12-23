@@ -62,6 +62,8 @@ nonisolated final class TestClock: SchedulingClock, @unchecked Sendable {
     /// representation can silently drift a deadline comparison off by a
     /// tick. Integer nanosecond comparison has no such drift.
     private var elapsedNanoseconds: Int64 = 0
+    /// The part of `elapsedNanoseconds` the Mac spent asleep.
+    private var asleepNanoseconds: Int64 = 0
     private var sleepers: [Sleeper] = []
     private var registrationWaiters: [UUID: RegistrationWaiter] = [:]
 
@@ -73,6 +75,12 @@ nonisolated final class TestClock: SchedulingClock, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return epoch.addingTimeInterval(Double(elapsedNanoseconds) / 1_000_000_000)
+    }
+
+    var uptime: Duration {
+        lock.lock()
+        defer { lock.unlock() }
+        return .nanoseconds(elapsedNanoseconds - asleepNanoseconds)
     }
 
     /// How many callers are currently suspended in `sleep(for:)` — the
@@ -159,9 +167,22 @@ nonisolated final class TestClock: SchedulingClock, @unchecked Sendable {
         return due.count
     }
 
-    private func popAllDueSleepers(advancingBy duration: Duration) -> [Sleeper] {
+    /// Like `advance(by:)`, but the Mac slept through it: `now` moves and
+    /// due sleepers fire, as `Task.sleep`'s do right after waking, while
+    /// `uptime` stands still.
+    @discardableResult
+    func sleepMac(for duration: Duration) async -> Int {
+        let due = popAllDueSleepers(advancingBy: duration, asleep: true)
+        for sleeper in due {
+            sleeper.continuation.resume()
+        }
+        return due.count
+    }
+
+    private func popAllDueSleepers(advancingBy duration: Duration, asleep: Bool = false) -> [Sleeper] {
         lock.lock()
         defer { lock.unlock() }
+        if asleep { asleepNanoseconds += duration.exactNanoseconds }
         let target = elapsedNanoseconds + duration.exactNanoseconds
         var due: [Sleeper] = []
         var remaining: [Sleeper] = []

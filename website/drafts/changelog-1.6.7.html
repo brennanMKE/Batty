@@ -6,6 +6,10 @@
             <h2>1.6.7 — unreleased</h2>
             <h3>Fixes</h3>
             <ul>
+                <li><strong>Terminals go on after the Mac sleeps.</strong> With Keep terminals running on, terminals could
+                say "Lost the terminal helper." after the Mac had slept for more than 15 seconds, and the next key closed
+                the Tab. The programs in them were fine. Batty no longer counts time asleep, or time it was busy itself,
+                as the helper not answering. (#1175)</li>
                 <li><strong>Terminals opened after you closed the last Window are kept.</strong> If you closed the last
                 Window while the Project Editor had unsaved changes and then carried on in a new one, Batty no longer saved
                 your layout. At the next launch the old Window came back, and the new terminals were ended. Batty now saves

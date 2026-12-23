@@ -400,7 +400,8 @@ nonisolated final class HostClient: @unchecked Sendable {
     private var statusObservers: [@Sendable (Status) -> Void] = []
     private let retry: HostConnectRetryPolicy
     private let nudge: @Sendable () -> Void
-    private var firstAttemptAt: Date?
+    /// Uptime, so a Mac that sleeps while connecting doesn't use up the bound.
+    private var firstAttemptAt: Duration?
     private var attempts = 0
     private var retryTask: Task<Void, Never>?
     private let ready: any HostReadySignaling
@@ -470,7 +471,7 @@ nonisolated final class HostClient: @unchecked Sendable {
     }
 
     private func beginCycle() {
-        firstAttemptAt = clock.now
+        firstAttemptAt = clock.uptime
         attempts = 0
         readySeen = false
         attemptLog = HostConnectAttemptLog()
@@ -560,7 +561,8 @@ nonisolated final class HostClient: @unchecked Sendable {
             return
         }
         nudge()
-        let elapsed = clock.now.timeIntervalSince(firstAttemptAt ?? clock.now)
+        let uptime = clock.uptime
+        let elapsed: TimeInterval = (uptime - (firstAttemptAt ?? uptime)) / .seconds(1)
         let retryNow = readySeen
         readySeen = false
         let delay = retryNow ? 0 : retry.delay(afterAttempt: attempts)
@@ -746,7 +748,7 @@ nonisolated final class HostClient: @unchecked Sendable {
             fail(.unavailable("The terminal helper sent a bad frame: \(error)"))
             return
         }
-        heartbeat?.received(at: clock.now)
+        heartbeat?.received()
         for frame in frames {
             guard fd >= 0 else { return }
             guard let message = try? HostMessage(frame: frame) else {
@@ -884,7 +886,7 @@ nonisolated final class HostClient: @unchecked Sendable {
     // MARK: - Heartbeat
 
     private func startHeartbeat() {
-        heartbeat = HeartbeatMonitor(interval: heartbeatInterval, missLimit: 3, now: clock.now)
+        heartbeat = HeartbeatMonitor(interval: .seconds(heartbeatInterval), missLimit: 3)
         let interval = heartbeatInterval
         let clock = clock
         let current = generation
@@ -899,16 +901,27 @@ nonisolated final class HostClient: @unchecked Sendable {
 
     private func heartbeatTick(generation current: Int) {
         guard current == generation, var monitor = heartbeat else { return }
-        let now = clock.now
+        let now = clock.uptime
         if monitor.isDead(at: now) {
+            // This check can run before the read of an answer that already
+            // arrived, when this process itself stood still. The read source
+            // takes what waits, and a closed socket, next.
+            guard !socketHasInput() else { return }
+            let silence: TimeInterval = monitor.silence(at: now) / .seconds(1)
+            logger.error("terminal helper: no answer for \(silence, format: .fixed(precision: 1), privacy: .public)s")
             fail(.unavailable("The terminal helper stopped answering."))
             return
         }
         if monitor.due(at: now) {
-            write(.heartbeat)
             monitor.sent(at: now)
             heartbeat = monitor
+            write(.heartbeat)
         }
+    }
+
+    private func socketHasInput() -> Bool {
+        var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        return poll(&descriptor, 1, 0) > 0
     }
 }
 

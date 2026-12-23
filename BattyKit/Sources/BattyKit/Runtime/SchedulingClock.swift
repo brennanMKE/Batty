@@ -34,6 +34,11 @@ public protocol SchedulingClock: AnyObject, Sendable {
     /// window), not only for `sleep(for:)`'s own deadline math.
     nonisolated var now: Date { get }
 
+    /// Time since some fixed moment, not counting time the Mac slept. Use
+    /// it to decide that another process took too long; `now` counts sleep.
+    /// No default built on `now`: that would hide this very difference.
+    nonisolated var uptime: Duration { get }
+
     /// Suspends the caller until `duration` of this clock's own time has
     /// passed. `SystemClock.sleep(for:)` really does `Task.sleep`.
     /// `TestClock.sleep(for:)` suspends until a test's `advance(by:)`
@@ -71,6 +76,8 @@ public nonisolated final class SystemClock: SchedulingClock, Sendable {
     public init() {}
 
     public var now: Date { Date() }
+
+    public var uptime: Duration { .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))) }
 
     public func sleep(for duration: Duration) async {
         try? await Task.sleep(for: duration)

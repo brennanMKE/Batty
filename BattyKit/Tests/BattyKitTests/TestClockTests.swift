@@ -367,6 +367,23 @@ nonisolated struct TestClockTests {
 
         #expect(clock.pendingCount == 0, "every iteration's sleeper must have resumed one way or another, never left parked")
     }
+
+    @Test func sleepingMovesNowAndNotUptime() async {
+        let clock = TestClock()
+        await clock.advance(by: .seconds(5))
+        #expect(clock.uptime == .seconds(5))
+        let task = Task { await clock.sleep(for: .seconds(5)) }
+        guard await requireSleepers(1, on: clock, cancelling: [task]) else { return }
+
+        #expect(await clock.sleepMac(for: .seconds(3600)) == 1)
+        await task.value
+        #expect(clock.now == Date(timeIntervalSince1970: 3605))
+        #expect(clock.uptime == .seconds(5))
+
+        await clock.advance(by: .seconds(1))
+        #expect(clock.now == Date(timeIntervalSince1970: 3606))
+        #expect(clock.uptime == .seconds(6))
+    }
 }
 
 /// A plain counter safe to increment from an unstructured task and read

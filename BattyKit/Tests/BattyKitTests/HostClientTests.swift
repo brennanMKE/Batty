@@ -277,12 +277,144 @@ nonisolated struct HostClientTests {
         let clock = TestClock()
         let (client, helper, status) = try await connected(clock: clock)
         defer { withExtendedLifetime(client) {} }
+        // Sent at 5, 10 and 15 s and never answered. A check reads the clock
+        // when it runs, so each one has to run before the clock moves on.
         for _ in 0..<3 {
-            #expect(await clock.waitForSleepers(1))
-            await clock.advance(by: .seconds(5))
+            await tick(clock)
+            #expect(await helper.next() == .heartbeat)
         }
+        client.queue.sync {}
+        #expect(client.currentStatus == Self.connectedStatus)
+        // Not `tick`: this check ends the loop, so nothing sleeps again.
+        await clock.advance(by: .seconds(5))
         let dead = await status.next { if case .unavailable = $0 { true } else { false } }
         #expect(dead == .unavailable("The terminal helper stopped answering."))
+        helper.close()
+    }
+
+    private static let connectedStatus = HostClient.Status.connected(helperPID: 4242, helperVersion: "test", protocolVersion: HostProtocolVersion.current)
+
+    /// One heartbeat interval. The loop sleeps again only after it queued its
+    /// check on the client's queue, so the check is queued once this returns.
+    private func tick(_ clock: TestClock) async {
+        #expect(await clock.waitForSleepers(1))
+        await clock.advance(by: .seconds(5))
+        #expect(await clock.waitForSleepers(1))
+    }
+
+    @Test func aMacThatSleptKeepsItsHelper() async throws {
+        let clock = TestClock()
+        let (client, helper, _) = try await connected(clock: clock)
+        #expect(await clock.waitForSleepers(1))
+        await clock.sleepMac(for: .seconds(3600))
+        #expect(await clock.waitForSleepers(1))
+        #expect(await helper.next() == .heartbeat)
+        client.queue.sync {}
+        #expect(client.currentStatus == Self.connectedStatus)
+        helper.close()
+    }
+
+    @Test func aHeartbeatSentJustBeforeSleepIsNotAMiss() async throws {
+        let clock = TestClock()
+        let (client, helper, _) = try await connected(clock: clock)
+        await tick(clock)
+        #expect(await helper.next() == .heartbeat)
+        await clock.sleepMac(for: .seconds(3600))
+        #expect(await clock.waitForSleepers(1))
+        client.queue.sync {}
+        #expect(client.currentStatus == Self.connectedStatus)
+
+        helper.send(.heartbeat)
+        for _ in 0..<3 {
+            await tick(clock)
+            client.queue.sync {}
+        }
+        #expect(client.currentStatus == Self.connectedStatus)
+        helper.close()
+    }
+
+    @Test func anHourWithoutATickKeepsTheHelper() async throws {
+        let clock = TestClock()
+        let (client, helper, _) = try await connected(clock: clock)
+        #expect(await clock.waitForSleepers(1))
+        await clock.advance(by: .seconds(3600))
+        #expect(await helper.next() == .heartbeat)
+        client.queue.sync {}
+        #expect(client.currentStatus == Self.connectedStatus)
+        helper.close()
+    }
+
+    /// Batty and the helper both stood still with one heartbeat on its way:
+    /// nothing waits in the socket yet.
+    @Test func oneUnansweredHeartbeatIsNotAHungHelper() async throws {
+        let clock = TestClock()
+        let (client, helper, _) = try await connected(clock: clock)
+        await tick(clock)
+        #expect(await helper.next() == .heartbeat)
+        await clock.advance(by: .seconds(3600))
+        #expect(await helper.next() == .heartbeat)
+        client.queue.sync {}
+        #expect(client.currentStatus == Self.connectedStatus)
+        helper.close()
+    }
+
+    /// Batty stood still with enough heartbeats outstanding to give the
+    /// helper up: the checks run before the read of the answer.
+    @Test func anAnswerWaitingInTheSocketCounts() async throws {
+        let clock = TestClock()
+        let (client, helper, _) = try await connected(clock: clock)
+        let transport = HostSocketTransport(client: client)
+        let events = AsyncMailbox<TransportEvent>()
+        let id = UUID()
+        transport.attach(sessionID: id) { events.put($0) }
+        guard case .attach? = await helper.next() else {
+            Issue.record("expected attach")
+            return
+        }
+        for _ in 0..<3 {
+            await tick(clock)
+            #expect(await helper.next() == .heartbeat)
+        }
+
+        client.queue.suspend()
+        for _ in 0..<4 { await tick(clock) }
+        helper.send(.output(sessionID: id, Data("answer".utf8)))
+        client.queue.resume()
+
+        #expect(await events.next() == .output(Data("answer".utf8)))
+        #expect(client.currentStatus == Self.connectedStatus)
+        await tick(clock)
+        #expect(await helper.next() == .heartbeat)
+        helper.close()
+    }
+
+    /// A Tab's parse holds the client's queue for 20 s while the helper's
+    /// answer waits in the socket.
+    @Test func aParseThatHeldTheQueueDoesNotLoseTheHelper() async throws {
+        let clock = TestClock()
+        let (client, helper, _) = try await connected(clock: clock)
+        let sink = BlockingSink()
+        let transport = HostSocketTransport(client: client)
+        let bridge = HostTerminalBridge(tabID: UUID(), inputs: Self.inputs, transport: transport, mode: .reattach)
+        bridge.setSink(sink)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        guard case .attach(let id)? = await helper.next() else {
+            Issue.record("expected attach")
+            return
+        }
+        helper.send(.snapshot(sessionID: id, Data("replay".utf8)))
+        helper.send(.attached(HostSessionInfo(id: id, pid: 7, cols: 80, rows: 24, createdAt: Date(timeIntervalSince1970: 0), state: .running)))
+        #expect(await sink.entered.next() != nil)
+        for _ in 0..<4 { await tick(clock) }
+        helper.send(.heartbeat)
+        sink.release()
+        let status = await awaitBoundedValue {
+            await withCheckedContinuation { continuation in
+                client.queue.async { continuation.resume(returning: client.currentStatus) }
+            }
+        }
+        #expect(status == Self.connectedStatus)
+        withExtendedLifetime(bridge) {}
         helper.close()
     }
 
@@ -604,6 +736,28 @@ nonisolated struct HostClientRetryTests {
         helper.send(.sessions([info]))
         #expect(await lists.next() == .some([info]))
         #expect(opener.openCount == 3)
+        helper.close()
+    }
+
+    @Test func aConnectCycleDoesNotCountSleep() async {
+        let clock = TestClock()
+        let opener = SequenceOpener(failures: 2)
+        let client = client(opener, clock: clock)
+        client.start()
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.sleepMac(for: .seconds(3600)) == 1)
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: .milliseconds(500)) == 1)
+        guard let helper = await opener.helpers.next() else {
+            Issue.record("no third attempt")
+            return
+        }
+        guard case .hello? = await helper.next() else {
+            Issue.record("no hello")
+            return
+        }
+        #expect(opener.openCount == 3)
+        withExtendedLifetime(client) {}
         helper.close()
     }
 

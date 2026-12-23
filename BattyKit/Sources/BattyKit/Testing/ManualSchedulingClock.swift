@@ -34,6 +34,12 @@ public nonisolated final class ManualSchedulingClock: SchedulingClock, @unchecke
         return start.addingTimeInterval(elapsed)
     }
 
+    public var uptime: Duration {
+        lock.lock()
+        defer { lock.unlock() }
+        return .seconds(elapsed)
+    }
+
     public func sleep(for duration: Duration) async {
         let id = UUID()
         let seconds = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18

@@ -232,6 +232,7 @@ struct RemoteProgramNotifyTests {
     /// A clock whose time the test sets, also back.
     private nonisolated final class SettableClock: SchedulingClock, @unchecked Sendable {
         var now: Date
+        var uptime: Duration { .zero }
         init(_ now: Date) { self.now = now }
         func sleep(for duration: Duration) async {}
     }

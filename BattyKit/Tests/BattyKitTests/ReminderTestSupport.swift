@@ -80,6 +80,8 @@ nonisolated final class WakeableClock: SchedulingClock, @unchecked Sendable {
         return timers.now.addingTimeInterval(jumped)
     }
 
+    var uptime: Duration { timers.uptime }
+
     func sleep(for duration: Duration) async {
         await timers.sleep(for: duration)
     }

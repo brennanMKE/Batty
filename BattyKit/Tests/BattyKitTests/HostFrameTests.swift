@@ -108,26 +108,49 @@ nonisolated struct HostFrameTests {
 }
 
 nonisolated struct HeartbeatMonitorTests {
-    let start = Date(timeIntervalSince1970: 1000)
+    private let start = Duration.seconds(1000)
 
     @Test func dueEveryInterval() {
-        var monitor = HeartbeatMonitor(interval: 5, missLimit: 3, now: start)
+        var monitor = HeartbeatMonitor(interval: .seconds(5), missLimit: 3)
         #expect(monitor.due(at: start))
         monitor.sent(at: start)
-        #expect(!monitor.due(at: start.addingTimeInterval(4.9)))
-        #expect(monitor.due(at: start.addingTimeInterval(5)))
+        #expect(!monitor.due(at: start + .milliseconds(4900)))
+        #expect(monitor.due(at: start + .seconds(5)))
+    }
+
+    @Test func nothingSentIsNeverDead() {
+        let monitor = HeartbeatMonitor(interval: .seconds(5), missLimit: 3)
+        #expect(!monitor.isDead(at: start + .seconds(86_400)))
+        #expect(monitor.silence(at: start + .seconds(86_400)) == .zero)
     }
 
     @Test func deadAfterThreeMissedBeats() {
-        let monitor = HeartbeatMonitor(interval: 5, missLimit: 3, now: start)
-        #expect(!monitor.isDead(at: start.addingTimeInterval(14.9)))
-        #expect(monitor.isDead(at: start.addingTimeInterval(15)))
+        var monitor = HeartbeatMonitor(interval: .seconds(5), missLimit: 3)
+        for beat in 0..<3 { monitor.sent(at: start + .seconds(5 * beat)) }
+        #expect(!monitor.isDead(at: start + .milliseconds(14_900)))
+        #expect(monitor.isDead(at: start + .seconds(15)))
     }
 
-    @Test func receiptResetsMissCount() {
-        var monitor = HeartbeatMonitor(interval: 5, missLimit: 3, now: start)
-        monitor.received(at: start.addingTimeInterval(10))
-        #expect(!monitor.isDead(at: start.addingTimeInterval(20)))
-        #expect(monitor.isDead(at: start.addingTimeInterval(25)))
+    @Test func timeAloneIsNotAMiss() {
+        var monitor = HeartbeatMonitor(interval: .seconds(5), missLimit: 3)
+        for beat in 0..<2 { monitor.sent(at: start + .seconds(5 * beat)) }
+        #expect(!monitor.isDead(at: start + .seconds(3600)))
+    }
+
+    @Test func laterBeatsDoNotRestartTheSilence() {
+        var monitor = HeartbeatMonitor(interval: .seconds(5), missLimit: 3)
+        for beat in 0..<3 { monitor.sent(at: start + .seconds(5 * beat)) }
+        #expect(monitor.silence(at: start + .seconds(15)) == .seconds(15))
+    }
+
+    @Test func anyAnswerClearsTheMiss() {
+        var monitor = HeartbeatMonitor(interval: .seconds(5), missLimit: 3)
+        for beat in 0..<3 { monitor.sent(at: start + .seconds(5 * beat)) }
+        monitor.received()
+        #expect(!monitor.isDead(at: start + .seconds(15)))
+        #expect(monitor.silence(at: start + .seconds(15)) == .zero)
+        for beat in 3..<6 { monitor.sent(at: start + .seconds(5 * beat)) }
+        #expect(!monitor.isDead(at: start + .milliseconds(29_900)))
+        #expect(monitor.isDead(at: start + .seconds(30)))
     }
 }
