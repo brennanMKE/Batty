@@ -184,6 +184,12 @@ as a Project) shows there at once. Plan: `docs/design/remote-parity.md`. Umbrell
 carry `| **Milestone** | Belfry remote terminals / Remote parity |`, so both lists find them
 (`grep -l 'Remote parity |' issues/*.md`).
 
+**Target: 1.6.x for all of it** (user, 2026-12-22): "Why are you pushing fixes to 1.7.0 and later? I want all these problems fixed with 1.6.x releases so the 1.7.0 release is stellar." This replaces the earlier split into 1.6.x,
+1.7.0 and 1.8.0. The other open bugs that were at 1.7.0 or 1.8.0 move too: #0973, #0976, #0980,
+#0985, #0999, #1008, #1014, #1030, #1065, #1067, #1077, #1080, #1081, #1083. So do #1023, #1033
+and #1034 (what opening, closing and continuing a remote Project mean) and #1090 (a Project needs
+no folder on this Mac). Features that don't fix a problem stay where they are.
+
 The rule: what you see belongs to the Mac you are looking at; what runs belongs to the computer it
 runs on. In a remote terminal `batty` talks to the Batty showing that terminal, or it fails and
 says why.
@@ -191,16 +197,19 @@ says why.
 | Step | Issues, in order | Needs Belfry | Notes |
 |---|---|---|---|
 | P0 Stop the wrong Mac (1.6.x) | #1036, #1037, #1038, #1040, #1068, then #1039, #1057 and #1061; then #1073, #1072 with #1076, #1056 and #1071 | no | #1036, #1037, #1038, #1040 and #1068 can run in parallel; #1039 lands after #1036 and #1037 (same files), the last five in that order, after #1058 (reasons in #1073), all for 1.6.5, #1057 after #1039, #1061 after #1037. Cherry-pick to `release/1.6`. |
-| P1 Channel, against fakes (1.7.0) | #1041, then #1042 and #1043, then #1044; #1045 after #1039 and #1041; #1060 any time before #1051; #1047 after #1071; #1069 after #1044 | no | Invisible and inert until a server lists `batty/1`, except the fixes #1060 and #1069 |
-| P2 Verbs (1.7.0) | #1046, #1047, #1048, #1049, #1050, #0986 | no | Each after #1044 and #1045; parallel with care in the handler file |
-| P3 Belfry binding (1.7.0) | #1051, then #1052, #1053, #1054 | **Belfry 0187, released** | #1053 can start after #1047 |
+| P1 Channel, against fakes (1.6.x) | #1041, then #1042 and #1043, then #1044; #1045 after #1039 and #1041; #1060 any time before #1051; #1047 after #1071; #1069 after #1044 | no | Invisible and inert until a server lists `batty/1`, except the fixes #1060 and #1069 |
+| P2 Verbs (1.6.x) | #1046, #1047, #1048, #1049, #1050, #0986 | no | Each after #1044 and #1045; parallel with care in the handler file |
+| P3 Belfry binding (1.6.x) | #1051, then #1052, #1053, #1054 | **Belfry 0187, released** | #1053 can start after #1047 |
 | P4 Two-Mac tests | #0989, #0990, #0991, #0993, #0994, #0997, and the checklist in #1054 | Belfry 0187 for the channel rows | The user runs them with Beta builds |
-| Edge cases (1.7.0) | #1084, #1087 | no | #1087 can go any time; #1084 after #1046 and #1050 |
-| Later (1.8.0) | #1055 with #1086, #1085, #1088, #1089, the client side of #0992 | not filed | |
+| P5 Edge cases (1.6.x) | #1087, #1090, #1088, #1089, #1085 (a decision), then #1084 | no | #1087 and #1090 can go any time; #1084 after #1046 and #1050 |
+| P6 Files to the server (1.6.x) | #1055 with #1086 | **An upload, not approved or filed** | The first step needs no Belfry change |
+| Running Projects (1.6.x) | #1033: #1023, then #1034 | **Belfry 0182, 0184, 0185, 0186; 0016 for #1034** | The order is in #1033 |
+| Later | The client side of #0992 | not filed | |
 
 Belfry (its repo): 0187 is the channel, waiting for the user's confirmation there; the changes
 Batty asks to its outline are in the design, section 7. 0182's change events serve #1021's live
-updates. If 0187 slips, 1.7.0 ships P0 and whatever of P1 and P2 is ready, inert.
+updates. If 0187 slips, 1.6.x ships P0, P5 and
+whatever of P1 and P2 is ready, inert, and the channel follows in a later 1.6.x.
 
 ## Milestone: Bring your own server (2026-12-21)
 
