@@ -113,14 +113,21 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
     /// `unseen` says that a Tab had it made in `folder` and closed before the
     /// answer: true once, for the first Tab that finds it. The Project may
     /// name another folder for the slot by now, where its command belongs.
-    func decidingFound<T>(pin: String, terminalID: String, labels: [String: String], folder: String?, tabID: UUID, for holder: any RemoteControlHolder, _ decide: (_ heldHere: Bool, _ othersMade: Bool, _ unseen: Bool) -> T) -> T {
+    /// `mayBeUnrun` says that it may have been made for another Tab that never
+    /// got it, so that Tab's command wasn't typed: also true once, since a
+    /// terminal a Tab here has had is an ordinary one from then on.
+    func decidingFound<T>(pin: String, terminalID: String, labels: [String: String], folder: String?, tabID: UUID, for holder: any RemoteControlHolder, _ decide: (_ heldHere: Bool, _ othersMade: Bool, _ unseen: Bool, _ mayBeUnrun: Bool) -> T) -> T {
         lock.withLock {
             let key = TerminalKey(pin: pin, terminalID: terminalID)
             let mark = unseen.removeValue(forKey: key)
             let wasUnseen = mark != nil && mark?.folder == folder
-            let othersMade = !wasUnseen && (mark != nil || known.contains(key)
-                || openCreates.contains { $0.tabID != tabID && $0.pin == pin && $0.labels == labels })
-            let decision = decide(heldHereLocked(pin: pin, terminalID: terminalID, for: holder), othersMade, wasUnseen)
+            let isKnown = known.contains(key)
+            let othersAsked = openCreates.contains { $0.tabID != tabID && $0.pin == pin && $0.labels == labels }
+            let othersMade = !wasUnseen && (mark != nil || isKnown || othersAsked)
+            // An unanswered create stays open after its Tab closed, so it says
+            // nothing of a terminal that is known.
+            let mayBeUnrun = mark != nil || (othersAsked && !isKnown)
+            let decision = decide(heldHereLocked(pin: pin, terminalID: terminalID, for: holder), othersMade, wasUnseen, mayBeUnrun)
             known.insert(key)
             if !othersMade { openCreates.removeAll { $0.tabID == tabID } }
             afterDecide?()

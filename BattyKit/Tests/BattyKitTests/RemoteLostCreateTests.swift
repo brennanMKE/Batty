@@ -245,7 +245,9 @@ nonisolated struct RemoteLostCreateTests {
         server.serve([used])
         let tab = harness.tab(.projectSlot(Fixtures.slot))
         defer { tab.bridge.close() }
-        #expect(await tab.obtained()?.slotResolution == .reconnected)
+        let found = try #require(await tab.obtained())
+        #expect(found.slotResolution == .reconnected)
+        #expect(found.isNewTerminalUncertain, "its Tab says that the command was not typed")
     }
 
     /// The Project was edited before it was opened again: its command isn't
@@ -257,7 +259,9 @@ nonisolated struct RemoteLostCreateTests {
         edited.workingDirectory = "~/Developer/Other"
         let tab = harness.tab(.projectSlot(edited))
         defer { tab.bridge.close() }
-        #expect(await tab.obtained()?.slotResolution == .reconnected)
+        let found = try #require(await tab.obtained())
+        #expect(found.slotResolution == .reconnected)
+        #expect(found.isNewTerminalUncertain, "its Tab says that the command was not typed")
     }
 
     /// It was opened from the Remote Terminals list meanwhile.
@@ -267,18 +271,41 @@ nonisolated struct RemoteLostCreateTests {
         harness.tab(.attach(terminalID: "new1", role: .observer)).bridge.close()
         let tab = harness.tab(.projectSlot(Fixtures.slot))
         defer { tab.bridge.close() }
-        #expect(await tab.obtained()?.slotResolution == .reconnected)
+        let found = try #require(await tab.obtained())
+        #expect(found.slotResolution == .reconnected)
+        #expect(!found.isNewTerminalUncertain)
     }
 
     @Test func aThirdTabGetsNoCommand() async throws {
         let server = ScriptedCreateServer([.hold])
         let harness = try await lateTerminal(server)
         let second = harness.tab(.projectSlot(Fixtures.slot))
-        #expect(await second.obtained()?.slotResolution == .created)
+        let made = try #require(await second.obtained())
+        #expect(made.slotResolution == .created)
+        #expect(!made.isNewTerminalUncertain)
         second.bridge.close()
         let third = harness.tab(.projectSlot(Fixtures.slot))
         defer { third.bridge.close() }
-        #expect(await third.obtained()?.slotResolution == .reconnected)
+        let found = try #require(await third.obtained())
+        #expect(found.slotResolution == .reconnected)
+        #expect(!found.isNewTerminalUncertain)
+        #expect(server.createCount == 1)
+    }
+
+    /// The first Tab closed, and its create never got an answer: only the
+    /// next Tab can't tell whether the terminal is new.
+    @Test func aTerminalOfAClosedTabsUnansweredCreateIsUncertainOnce() async throws {
+        let server = ScriptedCreateServer([.hold])
+        let (harness, _) = harness(server)
+        try await closeDuringCreate(harness.tab(.projectSlot(Fixtures.slot)), server, answer: .refuse(Self.noAnswer))
+        server.serve([Fixtures.slotInfo("lost")])
+        for uncertain in [true, false] {
+            let tab = harness.tab(.projectSlot(Fixtures.slot))
+            let found = try #require(await tab.obtained())
+            #expect(found.slotResolution == .reconnected)
+            #expect(found.isNewTerminalUncertain == uncertain)
+            tab.bridge.close()
+        }
         #expect(server.createCount == 1)
     }
 }

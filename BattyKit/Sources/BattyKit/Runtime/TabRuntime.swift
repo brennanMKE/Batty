@@ -52,7 +52,8 @@ public final class TabRuntime: Identifiable {
     public internal(set) var startupCommandWaiting: StartupCommandWaiting?
 
     /// Set when this Tab's approved Project startup command was given up
-    /// because the Tab isn't in the command's folder. Unlike
+    /// because the Tab isn't in the command's folder, or because its remote
+    /// terminal may not be a new one. Unlike
     /// ``startupCommandWaiting`` it outlives the shell's first folder report:
     /// only Dismiss clears it.
     public private(set) var startupCommandNotRun: StartupCommandNotRun?
@@ -436,7 +437,7 @@ public final class TabRuntime: Identifiable {
         terminalDelegate.onStartupFolderRefused = { [weak self] command, folder, problem in
             let unopened = UnopenedProjectFolder(root: folder.root, relative: folder.relative, problem: problem)
             self?.unopenedProjectFolder = unopened
-            self?.startupCommandDidNotRun(command, folder: unopened)
+            self?.startupCommandDidNotRun(command, reason: .folder(unopened))
         }
         terminalDelegate.onRingBell = { [weak self] at in
             self?.receiveRingBell(at: at)
@@ -595,12 +596,18 @@ public final class TabRuntime: Identifiable {
     }
 
     /// Marks this Tab as one whose startup command was not typed. Called
-    /// from the open and from libghostty's folder report (event origin).
-    func startupCommandDidNotRun(_ command: String, folder: UnopenedProjectFolder) {
+    /// from the open, from libghostty's folder report and from a remote Tab's
+    /// bridge (event origin).
+    func startupCommandDidNotRun(_ command: String, reason: StartupCommandNotRun.Reason) {
         let text = StartupCommandDelivery.lines(from: command).joined(separator: "\n")
         guard !text.isEmpty else { return }
-        logger.notice("startup command not run: tab=\(self.id.uuidString, privacy: .public) problem=\(String(describing: folder.problem), privacy: .public) folder=\(folder.relative, privacy: .private)")
-        startupCommandNotRun = StartupCommandNotRun(command: text, folder: folder)
+        switch reason {
+        case .folder(let folder):
+            logger.notice("startup command not run: tab=\(self.id.uuidString, privacy: .public) problem=\(String(describing: folder.problem), privacy: .public) folder=\(folder.relative, privacy: .private)")
+        case .uncertainTerminal:
+            logger.notice("startup command not run: tab=\(self.id.uuidString, privacy: .public) the terminal may not be new")
+        }
+        startupCommandNotRun = StartupCommandNotRun(command: text, reason: reason)
     }
 
     /// Dismiss on the mark. Event-origin only (a button).

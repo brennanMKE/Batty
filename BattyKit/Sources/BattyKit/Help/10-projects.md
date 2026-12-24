@@ -36,6 +36,8 @@ If a tab's shell never reports its directory, Batty can't tell it is ready and s
 
 A command runs by itself only when the shell starts in its tab's own folder. If that folder is missing or isn't a folder, the tab opens in the Project's root folder instead and its command doesn't run. It doesn't run either when the shell can't enter the folder, or when your shell configuration, such as `.zshrc`, changes to another folder as it starts. The orange triangle then says why and offers **Copy Startup Command** and **Dismiss**. Your approval stays: once the folder is back, close the session and open the Project again.
 
+On a server, a command runs only in a terminal that the Project has just started there. A terminal that was already running keeps its program, and nothing is typed. If the connection fails while a terminal starts, Batty sometimes can't tell whether the one it finds is new. It then types nothing, and the orange triangle says so. Check the terminal, then run the command yourself; **Copy Startup Command** copies it.
+
 ## Background
 
 A Project can carry a terminal background. The **Background** row in the editor shows **Follows Settings** or what the Project sets, and **Edit…** opens a sheet with **Follow Settings**, **Custom for This Project** and the controls described in [Backgrounds and See-Through](11-backgrounds.md). A custom background with no image hides any image set in Settings.

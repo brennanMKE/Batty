@@ -45,10 +45,17 @@ struct BattyTabChipAccessibilityTests {
     }
 
     @Test func aCommandWithoutItsFolderSaysSo() {
-        let notRun = StartupCommandNotRun(command: "make", folder: UnopenedProjectFolder(root: "/work/app", relative: "web", problem: .missing))
+        let notRun = StartupCommandNotRun(command: "make", reason: .folder(UnopenedProjectFolder(root: "/work/app", relative: "web", problem: .missing)))
         let label = BattyTabChip.accessibilityLabel(
             title: "zsh", remoteHelp: nil, isStartupWaiting: false, startupNotRunHelp: notRun.help, showsReadOnlyHint: false)
         #expect(label == "zsh, Startup command not run \u{2014} this Tab\u{2019}s folder, web, doesn\u{2019}t exist")
+    }
+
+    @Test func aCommandForATerminalThatMayNotBeNewSaysSo() {
+        let notRun = StartupCommandNotRun(command: "make", reason: .uncertainTerminal)
+        let label = BattyTabChip.accessibilityLabel(
+            title: "zsh", remoteHelp: "zsh, on gordon, controller", isStartupWaiting: false, startupNotRunHelp: notRun.help, showsReadOnlyHint: false)
+        #expect(label == "zsh, on gordon, controller, Startup command not run \u{2014} Batty couldn\u{2019}t tell whether this terminal is new. Check it, then run the command yourself.")
     }
 
     @Test func labelIncludesTheReadOnlyHintWhileShown() {

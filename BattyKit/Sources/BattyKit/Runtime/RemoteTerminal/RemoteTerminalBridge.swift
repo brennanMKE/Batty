@@ -50,6 +50,9 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
     var status: TerminalStatusReport?
     /// Set once for a Project slot, before its first attach.
     var slotResolution: SlotResolution? = nil
+    /// Set together with `.reconnected` when the terminal may be a new one
+    /// whose startup command nobody typed.
+    var isNewTerminalUncertain = false
     /// Set while observing a Project slot's terminal that another device or
     /// the server started.
     var observedSlot: ObservedSlot? = nil
@@ -283,6 +286,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// only the restore's probe or a 4002 lowered it; a later launch asks again.
     private var keepsSavedController = false
     private var slotResolution: SlotResolution?
+    private var isNewTerminalUncertain = false
     private var observedSlot: ObservedSlot?
     private var startOwnError: GatewayCallError?
     private var takeControlError: RemoteStopReason?
@@ -396,6 +400,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// `metadata` frame or an update's answer); nil while unknown,
     /// `.some(nil)` when it has none.
     private var serverDescription: String??
+    /// Whether the current stream itself told the folder, or the description
+    /// was told while it was open. Belfry sends them only when they change, so
+    /// what came before the stream may be out of date.
+    private var heardFolder = false
+    private var heardDescription = false
     /// A rename committed before the terminal had an id: sent with the
     /// create, or as an update once an existing terminal is found.
     private var pendingDescription: String??
@@ -510,7 +519,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Every snapshot is made under the lock, so its sequence is lock order.
     private func snapshotLocked() -> RemoteTerminalSnapshot {
         sequence += 1
-        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: attachRefusal, createWait: createWait, demotion: demotion, missedOutput: missedOutput, lostInput: lostInput, sequence: sequence, role: role, home: home)
+        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, isNewTerminalUncertain: isNewTerminalUncertain, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: attachRefusal, createWait: createWait, demotion: demotion, missedOutput: missedOutput, lostInput: lostInput, sequence: sequence, role: role, home: home)
     }
 
     /// Under the lock: the user allowed this Tab for its terminal.
@@ -761,7 +770,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 // The opening frames carry no metadata, and Belfry reports a
                 // folder only once it changes, so the reply's folder is the
                 // only word of where a new terminal starts.
-                seedFromInfoLocked(terminal, overwrite: true)
+                seedFromInfoLocked(terminal)
                 home = RemoteHome.derive(requested: workingDirectory, resolved: terminal.workingDirectory) ?? home
                 sendPendingDescriptionLocked()
                 return snapshotLocked()
@@ -832,13 +841,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     /// Under the lock: stores the folder and description a create reply or
-    /// terminal list reported. Without `overwrite`, values already heard
-    /// (live `metadata` frames) win. Returns whether it changed anything.
+    /// terminal list reported, except one that something newer told. Returns
+    /// whether it changed anything.
     @discardableResult
-    private func seedFromInfoLocked(_ info: TerminalInfo?, overwrite: Bool) -> Bool {
+    private func seedFromInfoLocked(_ info: TerminalInfo?, folder: Bool = true, description: Bool = true) -> Bool {
         guard let info else { return false }
-        var changed = seedWorkingDirectoryLocked(info.workingDirectory, overwrite: overwrite)
-        if overwrite || serverDescription == nil {
+        var changed = folder && seedWorkingDirectoryLocked(info.workingDirectory)
+        if description {
             serverDescription = .some(info.description)
             if mergeDescriptionLocked(info.description.map { .set($0) } ?? .cleared, quietWhenAbsent: true) { changed = true }
         }
@@ -865,12 +874,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     /// Under the lock: stores a folder a create reply or terminal list
-    /// reported. Without `overwrite`, a folder already known (a live
-    /// `metadata` frame) wins. Returns whether it changed anything.
-    @discardableResult
-    private func seedWorkingDirectoryLocked(_ folder: String?, overwrite: Bool) -> Bool {
+    /// reported. One without a folder means that the server doesn't know.
+    /// Returns whether it changed anything.
+    private func seedWorkingDirectoryLocked(_ folder: String?) -> Bool {
         guard let folder, !folder.isEmpty else { return false }
-        if !overwrite, let known = metadata?.workingDirectory, !known.isEmpty { return false }
         guard metadata?.workingDirectory != folder else { return false }
         var merged = metadata ?? TerminalMetadata()
         merged.workingDirectory = folder
@@ -1001,7 +1008,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let found = mine ?? running.first
         if let (id, role, resolution) = outcome {
             let untouched = found.map { Self.isUntouched($0, myKeyHash: myKeyHash, myClient: clientName) } ?? false
-            let commit = { (heldHere: Bool, othersMade: Bool, unseen: Bool) -> (RemoteTerminalSnapshot, Bool)? in
+            let commit = { (heldHere: Bool, othersMade: Bool, unseen: Bool, mayBeUnrun: Bool) -> (RemoteTerminalSnapshot, Bool)? in
                 self.lock.withLock { () -> (RemoteTerminalSnapshot, Bool)? in
                     guard !self.closed else { return nil }
                     self.terminalID = id
@@ -1015,10 +1022,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                     let started = (self.createUnanswered || unseen) && resolution == .reconnected && !othersMade && untouched
                     self.foundUnseen = unseen
                     self.slotResolution = heldHere ? .observing : started ? .created : resolution
+                    self.isNewTerminalUncertain = self.slotResolution == .reconnected && (self.createUnanswered || mayBeUnrun)
                     self.observedSlot = observed
                     self.control = controlInfo
                     self.terminalObtainedLocked()
-                    self.seedFromInfoLocked(found, overwrite: true)
+                    self.seedFromInfoLocked(found)
                     self.sendPendingDescriptionLocked()
                     return (self.snapshotLocked(), heldHere)
                 }
@@ -1026,11 +1034,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             // The check and the commit are one step, so of two slots resolving
             // the same terminal at once, the second sees the first's claim.
             let committed = if let controls {
-                controls.decidingFound(pin: server.pin, terminalID: id, labels: slot.labels, folder: slot.workingDirectory, tabID: tabID, for: self) { heldHere, othersMade, unseen in
-                    commit(mayBeHeldHere && heldHere, othersMade, unseen)
+                controls.decidingFound(pin: server.pin, terminalID: id, labels: slot.labels, folder: slot.workingDirectory, tabID: tabID, for: self) { heldHere, othersMade, unseen, mayBeUnrun in
+                    commit(mayBeHeldHere && heldHere, othersMade, unseen, mayBeUnrun)
                 }
             } else {
-                commit(false, true, false)
+                commit(false, true, false, false)
             }
             guard let (snapshot, heldHere) = committed else { return .over }
             if heldHere {
@@ -1185,7 +1193,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             self.control = controlInfo
             // No stream is open yet and a new attach gets no metadata
             // replay, so the list's folder and description are the newest there are.
-            seedFromInfoLocked(info, overwrite: true)
+            seedFromInfoLocked(info)
         }
         switch info.state {
         case .exited(let code):
@@ -1527,6 +1535,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             streamDroppedBytes = nil
             streamOffset = nil
             streamRefusal = nil
+            heardFolder = false
+            heardDescription = false
             if role == .controller {
                 // Controlling the terminal: nothing is observed any more.
                 observedSlot = nil
@@ -2051,10 +2061,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             update(generation: generation) { bridge in
                 var merged = bridge.metadata ?? TerminalMetadata()
                 if let title = change.title { merged.title = title }
-                if let directory = change.workingDirectory { merged.workingDirectory = directory }
+                if let directory = change.workingDirectory {
+                    merged.workingDirectory = directory
+                    bridge.heardFolder = !directory.isEmpty
+                }
                 if let labels = change.labels { merged.labels = labels }
                 bridge.metadata = merged
                 if let descriptionChange = change.descriptionChange {
+                    bridge.heardDescription = true
                     switch descriptionChange {
                     case .set(let text): bridge.serverDescription = .some(text)
                     case .cleared: bridge.serverDescription = .some(nil)
@@ -2607,6 +2621,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             agreedTerminalID = nil
             grid = nil
             metadata = nil
+            heardFolder = false
+            heardDescription = false
             status = nil
             observedSlot = nil
             startOwnError = nil
@@ -2633,6 +2649,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             bytesSinceWait = 0
             role = .controller
             slotResolution = .created
+            isNewTerminalUncertain = false
             createUnanswered = false
             foundUnseen = false
             connection = .connecting
@@ -2654,7 +2671,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                         guard !closed, generation == started.generation else { return nil }
                         createSent = false
                         terminalID = terminal.id
-                        seedFromInfoLocked(terminal, overwrite: true)
+                        seedFromInfoLocked(terminal)
                         sendPendingDescriptionLocked()
                         home = RemoteHome.derive(requested: slot.workingDirectory, resolved: terminal.workingDirectory) ?? home
                         return snapshotLocked()
@@ -2795,8 +2812,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                     control = found
                     changed = true
                 }
-                // A stream is open, so a live `metadata` frame wins.
-                if seedFromInfoLocked(foundInfo, overwrite: false) { changed = true }
+                // What came on this stream may be newer than the list.
+                if seedFromInfoLocked(foundInfo, folder: !heardFolder, description: !heardDescription) { changed = true }
                 if pendingDemotion {
                     pendingDemotion = false
                     demotion = RemoteDemotion(sequence: (demotion?.sequence ?? 0) + 1, controllerName: found?.controllerName)
@@ -2986,6 +3003,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
             guard !closed, terminalID == id else { return nil }
             serverDescription = .some(result)
+            heardDescription = true
             return mergeDescriptionLocked(result.map { .set($0) } ?? .cleared) ? snapshotLocked() : nil
         }
         logger.info("\(self.logLabel, privacy: .public) description \(result == nil ? "cleared" : "set", privacy: .public)")

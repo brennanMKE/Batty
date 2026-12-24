@@ -416,6 +416,114 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(!harness.channel.calls.buffered.contains { Self.isList($0) })
     }
 
+    /// An observer that saw folder and description `old`, dropped, and is back.
+    /// The server lists `listed`, asked for only after the replay; `heard`
+    /// comes on the new stream before that.
+    private static func observerBack(listing listed: TerminalInfo, heard: [TerminalMetadata] = []) async throws -> TerminalMetadata? {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        defer { harness.bridge.close() }
+        harness.channel.reply(listing([]))
+        let first = try await harness.start()
+        first.events(.frame(.replayEnd))
+        first.events(.frame(.metadata(TerminalMetadata(workingDirectory: "/srv/old"))))
+        first.events(.frame(.metadata(.descriptionChanged(to: "old"))))
+        await harness.bridge.pendingControlLookup?.value
+        #expect(harness.bridge.snapshot.metadata?.workingDirectory == "/srv/old")
+        #expect(harness.bridge.snapshot.metadata?.description == "old")
+        harness.channel.reply(listing([listed]))
+        first.events(.ended(lost, terminal: nil))
+        try #require(await harness.clock.waitForSleepers(1))
+        await harness.clock.advance(by: .seconds(1))
+        let second = try await harness.nextOpen()
+        for change in heard { second.events(.frame(.metadata(change))) }
+        second.events(.frame(.replayEnd))
+        await harness.bridge.pendingControlLookup?.value
+        return harness.bridge.snapshot.metadata
+    }
+
+    private static func listed(folder: String?, description: String?) -> TerminalInfo {
+        var info = info()
+        info.workingDirectory = folder
+        info.description = description
+        return info
+    }
+
+    @Test func anObserverThatReconnectsShowsTheFolderTheTerminalIsInNow() async throws {
+        let shown = try await Self.observerBack(listing: Self.listed(folder: "/srv/new", description: "new"))
+        #expect(shown?.workingDirectory == "/srv/new")
+        #expect(shown?.description == "new")
+    }
+
+    @Test func aFolderHeardOnThisStreamWinsOverTheList() async throws {
+        let shown = try await Self.observerBack(listing: Self.listed(folder: "/srv/new", description: "new"), heard: [TerminalMetadata(workingDirectory: "/srv/newer")])
+        #expect(shown?.workingDirectory == "/srv/newer")
+        #expect(shown?.description == "new", "only the folder was heard")
+    }
+
+    @Test(arguments: ["newer", nil])
+    func aDescriptionHeardOnThisStreamWinsOverTheList(_ newer: String?) async throws {
+        let shown = try await Self.observerBack(listing: Self.listed(folder: "/srv/new", description: "new"), heard: [.descriptionChanged(to: newer)])
+        #expect(shown?.description == newer)
+        #expect(shown?.workingDirectory == "/srv/new", "only the description was heard")
+    }
+
+    @Test func aDescriptionClearedMeanwhileIsCleared() async throws {
+        let shown = try await Self.observerBack(listing: Self.listed(folder: "/srv/old", description: nil))
+        #expect(shown?.description == nil)
+        #expect(shown?.descriptionCleared == true)
+    }
+
+    @Test(arguments: ["", nil])
+    func aListWithoutAFolderKeepsTheOldOne(_ folder: String?) async throws {
+        let shown = try await Self.observerBack(listing: Self.listed(folder: folder, description: "new"))
+        #expect(shown?.workingDirectory == "/srv/old")
+        #expect(shown?.description == "new")
+    }
+
+    /// The Tab heard both on each stream but the last.
+    @Test func aFolderHeardBeforeTheDropDoesNotCount() async throws {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        defer { harness.bridge.close() }
+        harness.channel.reply(Self.listing([Self.listed(folder: "/srv/new", description: "new")]))
+        var open = try await harness.start()
+        for heard in ["/srv/one", "/srv/two"] {
+            open.events(.frame(.metadata(TerminalMetadata(workingDirectory: heard))))
+            open.events(.frame(.metadata(.descriptionChanged(to: heard))))
+            open.events(.frame(.replayEnd))
+            await harness.bridge.pendingControlLookup?.value
+            #expect(harness.bridge.snapshot.metadata?.workingDirectory == heard)
+            #expect(harness.bridge.snapshot.metadata?.description == heard)
+            open.events(.ended(Self.lost, terminal: nil))
+            try #require(await harness.clock.waitForSleepers(1))
+            await harness.clock.advance(by: .seconds(1))
+            open = try await harness.nextOpen()
+        }
+        open.events(.frame(.replayEnd))
+        await harness.bridge.pendingControlLookup?.value
+        #expect(harness.bridge.snapshot.metadata?.workingDirectory == "/srv/new")
+        #expect(harness.bridge.snapshot.metadata?.description == "new")
+    }
+
+    /// Another Mac took control: the list says where the terminal is, unless
+    /// this stream already did.
+    @Test(arguments: [false, true])
+    func aTabThatLosesControlTakesFromTheListWhatItHasNotHeard(heard: Bool) async throws {
+        let harness = Harness()
+        defer { harness.bridge.close() }
+        harness.channel.reply(Self.listing([Self.listed(folder: "/srv/listed", description: "listed")]))
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        if heard {
+            open.events(.frame(.metadata(TerminalMetadata(workingDirectory: "/srv/heard"))))
+            open.events(.frame(.metadata(.descriptionChanged(to: "heard"))))
+        }
+        open.events(.frame(.role(.observer)))
+        await harness.bridge.pendingControlLookup?.value
+        #expect(harness.bridge.snapshot.metadata?.workingDirectory == (heard ? "/srv/heard" : "/srv/listed"))
+        #expect(harness.bridge.snapshot.metadata?.description == (heard ? "heard" : "listed"))
+    }
+
     @Test func parkedProjectSlotLooksAgainWhenTheNetworkComesBack() async throws {
         let harness = Self.slotHarness([Self.slotInfo("mine")])
         harness.channel.reply { _ in .failure(.transport(domain: NSURLErrorDomain, code: -1009, message: "offline")) }

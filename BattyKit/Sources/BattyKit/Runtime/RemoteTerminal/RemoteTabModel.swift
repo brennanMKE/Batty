@@ -66,6 +66,9 @@ public final class RemoteTabModel {
     /// How a Project slot found its terminal; nil for other Tabs and until
     /// the bridge resolves it.
     public private(set) var slotResolution: SlotResolution?
+    /// The slot's terminal may be a new one whose startup command nobody
+    /// typed; only with `.reconnected`.
+    @ObservationIgnored private(set) var isNewTerminalUncertain = false
     /// The Project slot terminal another device started, while
     /// this Tab observes it; nil otherwise. Offers Start My Own.
     public private(set) var observedSlot: ObservedSlot?
@@ -657,6 +660,7 @@ public final class RemoteTabModel {
         if metadata != snapshot.metadata { metadata = snapshot.metadata }
         if home != snapshot.home { home = snapshot.home }
         if status != snapshot.status { status = snapshot.status }
+        isNewTerminalUncertain = snapshot.isNewTerminalUncertain
         if slotResolution != snapshot.slotResolution { slotResolution = snapshot.slotResolution }
         if observedSlot != snapshot.observedSlot { observedSlot = snapshot.observedSlot }
         if takeControlError != snapshot.takeControlError { takeControlError = snapshot.takeControlError }

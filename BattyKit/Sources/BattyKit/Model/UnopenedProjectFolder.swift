@@ -55,14 +55,30 @@ nonisolated struct UnopenedProjectFolder: Codable, Equatable, Sendable {
     }
 }
 
-/// An approved Project startup command that wasn't typed, because its Tab
-/// isn't in the folder the command was approved for.
+/// An approved Project startup command that wasn't typed.
 public struct StartupCommandNotRun: Equatable, Sendable {
     /// The text the Tab would have typed.
     public let command: String
-    let folder: UnopenedProjectFolder
+    let reason: Reason
 
-    var help: String { "Startup command not run \u{2014} \(folder.reason)" }
+    enum Reason: Equatable, Sendable {
+        /// The Tab isn't in the folder the command was approved for.
+        case folder(UnopenedProjectFolder)
+        /// A server's terminal that may be new or may already run a program.
+        case uncertainTerminal
+    }
+
+    var folder: UnopenedProjectFolder? {
+        if case .folder(let folder) = reason { folder } else { nil }
+    }
+
+    var help: String {
+        let why = switch reason {
+        case .folder(let folder): folder.reason
+        case .uncertainTerminal: "Batty couldn\u{2019}t tell whether this terminal is new. Check it, then run the command yourself."
+        }
+        return "Startup command not run \u{2014} \(why)"
+    }
 }
 
 /// The folder a Project's Tab was opened with on this Mac.

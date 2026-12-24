@@ -1646,7 +1646,7 @@ struct ProjectStartupFolderTests {
         #expect(await drainMainQueue())
         #expect(typed(in: tab, fixture).isEmpty)
         #expect(tab.workingDirectory == fixture.root.path)
-        #expect(tab.startupCommandNotRun?.folder.problem == .missing)
+        #expect(tab.startupCommandNotRun?.folder?.problem == .missing)
         #expect(store.projectStore.project(id: project.id)?.approvedCommandsHash == project.startupCommandsHash, "the approval is for the saved folder and stays")
     }
 
@@ -1658,7 +1658,7 @@ struct ProjectStartupFolderTests {
         report(fixture.root.path, on: tab)
         #expect(await drainMainQueue())
         #expect(typed(in: tab, fixture).isEmpty)
-        #expect(tab.startupCommandNotRun?.folder.problem == .notAFolder)
+        #expect(tab.startupCommandNotRun?.folder?.problem == .notAFolder)
     }
 
     @Test(arguments: ["../other", "/usr"])
@@ -1672,7 +1672,7 @@ struct ProjectStartupFolderTests {
         report(fixture.root.path, on: tab)
         #expect(await drainMainQueue())
         #expect(typed(in: tab, fixture).isEmpty)
-        #expect(tab.startupCommandNotRun?.folder.problem == .outsideRoot)
+        #expect(tab.startupCommandNotRun?.folder?.problem == .outsideRoot)
     }
 
     @Test func aCommandDoesNotRunInTheServersOwnFolderOnThatMac() async throws {
@@ -1693,7 +1693,7 @@ struct ProjectStartupFolderTests {
         #expect(await sinks.sink(for: tabs[1].id).waitForEvents(2))
         #expect(await drainMainQueue())
         #expect(sinks.sink(for: tabs[0].id).events.isEmpty)
-        #expect(tabs[0].startupCommandNotRun?.folder.problem == .missing)
+        #expect(tabs[0].startupCommandNotRun?.folder?.problem == .missing)
     }
 
     /// Reports `path` as the first folder, and waits until the disk has said
@@ -1727,7 +1727,7 @@ struct ProjectStartupFolderTests {
         await firstReport(reported, on: tab)
         #expect(typed(in: tab, fixture).isEmpty)
         #expect(tab.startupCommandWaiting == nil)
-        #expect(tab.startupCommandNotRun?.folder.problem == .shellElsewhere(reported))
+        #expect(tab.startupCommandNotRun?.folder?.problem == .shellElsewhere(reported))
         #expect(tab.startupCommandNotRun?.command == "rm -rf dist")
 
         await firstReport(fixture.root.path + "/src", on: tab)
@@ -1740,7 +1740,7 @@ struct ProjectStartupFolderTests {
         let tab = try await openInSrc(fixture)
         await firstReport(fixture.root.path, on: tab)
         #expect(typed(in: tab, fixture).isEmpty)
-        #expect(tab.startupCommandNotRun?.folder.problem == .shellElsewhere(fixture.root.path))
+        #expect(tab.startupCommandNotRun?.folder?.problem == .shellElsewhere(fixture.root.path))
     }
 
     @Test func anotherSpellingOfTheFolderStillRunsItsCommand() async throws {
@@ -1834,7 +1834,7 @@ struct ProjectStartupFolderTests {
         await awaitTaskBounded(check)
         #expect(await drainMainQueue())
         #expect(typed(in: tab, fixture).isEmpty)
-        #expect(tab.startupCommandNotRun?.folder.problem == .unconfirmed("/link"))
+        #expect(tab.startupCommandNotRun?.folder?.problem == .unconfirmed("/link"))
     }
 
     @Test func closingTheTabOrDismissDropsTheQuestion() async throws {
@@ -1885,7 +1885,7 @@ struct ProjectStartupFolderTests {
         await awaitTaskBounded(check)
         #expect(await drainMainQueue())
         #expect(typed(in: tab, fixture).isEmpty)
-        #expect(tab.startupCommandNotRun?.folder.problem == .shellElsewhere("/elsewhere"))
+        #expect(tab.startupCommandNotRun?.folder?.problem == .shellElsewhere("/elsewhere"))
     }
 
     @Test func aReportThatCameBeforeTheCommandIsCheckedToo() async throws {
@@ -1904,14 +1904,14 @@ struct ProjectStartupFolderTests {
     @Test func theTabSaysWhyItsCommandDidNotRun() async throws {
         let fixture = try Fixture()
         let tab = try #require(try await open(fixture.project(tabs: [Self.command]), in: fixture.store()).first)
-        let mark = StartupCommandNotRun(command: "rm -rf dist", folder: UnopenedProjectFolder(root: fixture.root.path, relative: "web", problem: .missing, openedAt: fixture.root.path))
+        let mark = StartupCommandNotRun(command: "rm -rf dist", reason: .folder(UnopenedProjectFolder(root: fixture.root.path, relative: "web", problem: .missing, openedAt: fixture.root.path)))
         #expect(tab.startupCommandNotRun == mark)
         report(fixture.root.path, on: tab)
         #expect(await drainMainQueue())
         #expect(tab.startupCommandNotRun == mark, "the first folder report doesn't clear it")
 
         func help(_ problem: UnopenedProjectFolder.Problem, _ relative: String = "web") -> String {
-            StartupCommandNotRun(command: "x", folder: UnopenedProjectFolder(root: "/work/app", relative: relative, problem: problem)).help
+            StartupCommandNotRun(command: "x", reason: .folder(UnopenedProjectFolder(root: "/work/app", relative: relative, problem: problem))).help
         }
         #expect(help(.missing) == "Startup command not run \u{2014} this Tab\u{2019}s folder, web, doesn\u{2019}t exist")
         #expect(help(.notAFolder) == "Startup command not run \u{2014} this Tab\u{2019}s folder, web, isn\u{2019}t a folder")
@@ -1921,6 +1921,14 @@ struct ProjectStartupFolderTests {
         #expect(help(.shellElsewhere(NSHomeDirectory()), ".") == "Startup command not run \u{2014} the shell wasn\u{2019}t in this Tab\u{2019}s folder, app, but in ~")
         #expect(help(.unconfirmed("/srv/x")) == "Startup command not run \u{2014} Batty couldn\u{2019}t tell whether the shell was in this Tab\u{2019}s folder, web. It was in /srv/x")
         #expect(help(.missing, "we\u{200B}b").contains("we\\u{200B}b"))
+    }
+
+    @Test func theMarkSaysWhy() {
+        let tab = TabRuntime(hostBridgeFactory: .disabled)
+        tab.startupCommandDidNotRun("make\n", reason: .uncertainTerminal)
+        #expect(tab.startupCommandNotRun == StartupCommandNotRun(command: "make", reason: .uncertainTerminal))
+        #expect(tab.startupCommandNotRun?.folder == nil)
+        #expect(tab.startupCommandNotRun?.help == "Startup command not run \u{2014} Batty couldn\u{2019}t tell whether this terminal is new. Check it, then run the command yourself.")
     }
 
     @Test func dismissRemovesTheMark() async throws {

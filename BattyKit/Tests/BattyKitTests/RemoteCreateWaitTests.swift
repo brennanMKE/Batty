@@ -755,7 +755,7 @@ nonisolated struct RemoteCreateWaitTests {
         let told = await tab.waiting()
         try #require(told == wait(10))
         // For another Tab, a terminal with these labels may still be this one's.
-        let mayBeThisTabs = harness.controls.decidingFound(pin: harness.server.pin, terminalID: "another", labels: Fixtures.slot.labels, folder: nil, tabID: UUID(), for: tab.bridge) { _, othersMade, _ in othersMade }
+        let mayBeThisTabs = harness.controls.decidingFound(pin: harness.server.pin, terminalID: "another", labels: Fixtures.slot.labels, folder: nil, tabID: UUID(), for: tab.bridge) { _, othersMade, _, _ in othersMade }
         #expect(mayBeThisTabs)
         server.serve([Fixtures.slotInfo("lost")])
         try await harness.pass(10)

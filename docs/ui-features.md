@@ -547,7 +547,8 @@ untruncated title is exposed via `accessibilityLabel` for assertions.
   - Label: the full untruncated title, or for a remote Tab its tooltip text
     ("waiting to start" while its server allows no new terminal yet, #1224),
     then "Startup command not run…" while one waits or was given up because the
-    Tab isn't in its folder (#1207; the text names the folder), then the read-only hint
+    Tab isn't in its folder (#1207; the text names the folder) or its remote terminal may not
+    be new (#1222), then the read-only hint
     while it shows.
   - Value: `active` or `inactive`, plus `, unseen bells` while the dot shows.
   - Actions: "Close Tab", "Move Left", "Move Right", and "Run Startup Command
@@ -1555,7 +1556,9 @@ unchanged; these are the ones they do not cover):
   was ready". Its menu items are "Run Now" and "Dismiss"; see Tab chip rendering for how tests reach
   them (#1015). For a Tab that isn't in its command's folder the label ends "this Tab's folder, <name>,
   doesn't exist" (or "isn't a folder", "is outside the Project's folder", or that the shell "wasn't in this Tab's folder, <name>, but in <path>"), and the
-  menu items are "Copy Startup Command" and "Dismiss" (#1207).
+  menu items are "Copy Startup Command" and "Dismiss" (#1207). For a remote Tab of a Project whose
+  terminal may or may not be new, after a create without an answer, it ends "Batty couldn't tell whether
+  this terminal is new. Check it, then run the command yourself.", with the same menu (#1222).
 - `open-quickly.root`, `open-quickly.row.project.<name>`, `open-quickly.open-badge.<name>`, `open-quickly.hint` (#0491), `open-quickly.tab-hint` (#0499; see Fuzzy finders).
 - `command-palette.root`. Palette rows have no identifiers; the tests find them by their
   title text ("Open Project: <name>", "Open Project...", "Save Session as Project...").

@@ -672,7 +672,7 @@ extension AppStateStore {
             if let remote = tab.remote {
                 armRemoteStartupCommand(entry.command, on: tab, remote: remote, sink: sink)
             } else if let folder = tab.unopenedProjectFolder {
-                tab.startupCommandDidNotRun(entry.command, folder: folder)
+                tab.startupCommandDidNotRun(entry.command, reason: .folder(folder))
             } else {
                 let requirement = tab.projectStartFolder.map { StartupFolderRequirement(folder: $0, folders: localFolders) }
                 tab.armStartupCommand(entry.command, sink: sink, clock: startupReadinessClock, requirement: requirement)
@@ -682,13 +682,18 @@ extension AppStateStore {
 
     /// A Project slot types its command only into a terminal it created: a
     /// reconnected one is still running its program, and an observer can't
-    /// type. The server's folder, once the stream is live, is the readiness signal; the
-    /// surface's own report, or Run Now on the waiting state, also delivers,
-    /// and the delivery happens at most once.
+    /// type. If it can't be told whether the terminal is new, nothing is typed
+    /// either, and the Tab gets the ``StartupCommandNotRun`` mark. The server's
+    /// folder, once the stream is live, is the readiness signal; the surface's
+    /// own report, or Run Now on the waiting state, also delivers, and the
+    /// delivery happens at most once.
     private func armRemoteStartupCommand(_ command: String, on tab: TabRuntime, remote: RemoteTabModel, sink: any TerminalInputSink) {
         remote.whenSlotResolved { [weak self, weak tab, weak remote] resolution in
             guard resolution == .created, let self, let tab, let remote else {
                 logger.notice("armStartupCommands: remote slot not created (\(String(describing: resolution), privacy: .public)); not typing its command")
+                if resolution == .reconnected, remote?.isNewTerminalUncertain == true {
+                    tab?.startupCommandDidNotRun(command, reason: .uncertainTerminal)
+                }
                 return
             }
             armCreatedRemoteStartupCommand(command, on: tab, remote: remote, sink: sink)

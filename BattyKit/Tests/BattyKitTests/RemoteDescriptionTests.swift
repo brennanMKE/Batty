@@ -131,6 +131,22 @@ nonisolated struct RemoteDescriptionTests {
         #expect(harness.bridge.snapshot.metadata?.description == "deploy")
     }
 
+    /// The list may have been read before the rename.
+    @Test func aRenameOfAnObservedTerminalWinsOverTheList() async throws {
+        var listed = B.owned(controller: "belfry attach")
+        listed.description = "old"
+        let (harness, open) = try await B.liveObserver(listing: [listed])
+        defer { harness.bridge.close() }
+        #expect(harness.bridge.snapshot.metadata?.description == "old")
+        harness.channel.reply(Self.serving([listed]))
+        harness.bridge.commitDescription("deploy")
+        await harness.bridge.pendingDescriptionUpdate?.value
+        #expect(harness.bridge.snapshot.metadata?.description == "deploy")
+        open.events(.frame(.role(.observer)))
+        await harness.bridge.pendingControlLookup?.value
+        #expect(harness.bridge.snapshot.metadata?.description == "deploy")
+    }
+
     @Test func sameValueIsNotResent() async throws {
         let (harness, open) = try await Self.liveController()
         open.events(.frame(.metadata(TerminalMetadata(description: "deploy"))))

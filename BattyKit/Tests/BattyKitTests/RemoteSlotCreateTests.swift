@@ -155,12 +155,14 @@ nonisolated struct RemoteSlotCreateTests {
 
         /// The Tab looks again and attaches as controller to `id`, taking it
         /// for a running terminal, so nobody types the slot's command there.
-        func expectReconnected(to id: String) async throws {
+        /// `marked`: it may be the slot's new one, and the Tab says so.
+        func expectReconnected(to id: String, marked: Bool) async throws {
             await clock.advance(by: .seconds(1))
             let open = try #require(await openedOrStopped())
             #expect(open.terminalID == id)
             #expect(open.role == .controller)
             #expect(bridge.snapshot.slotResolution == .reconnected)
+            #expect(bridge.snapshot.isNewTerminalUncertain == marked)
         }
 
         func answerCreated() { channel.answer(.success(.created(Fixtures.slotInfo("new1"), usage: nil))) }
@@ -244,6 +246,7 @@ nonisolated struct RemoteSlotCreateTests {
         #expect(open.ifUncontrolled)
         // The terminal is this Tab's own new one, so its command is typed.
         #expect(harness.bridge.snapshot.slotResolution == .created)
+        #expect(!harness.bridge.snapshot.isNewTerminalUncertain)
         harness.expectLive(on: open, "new1")
         #expect(harness.channel.createCount == 1)
     }
@@ -409,7 +412,7 @@ nonisolated struct RemoteSlotCreateTests {
         #expect(other.snapshot.terminalID == "new2" && other.snapshot.slotResolution == .created)
         harness.serve([Fixtures.slotInfo("new2")])
         other.close()
-        try await harness.expectReconnected(to: "new2")
+        try await harness.expectReconnected(to: "new2", marked: error == Self.noAnswer)
     }
 
     /// The other Tab's create gets no answer either: the terminal could be
@@ -434,7 +437,7 @@ nonisolated struct RemoteSlotCreateTests {
         otherChannel.answer(.failure(Self.noAnswer))
         try #require(await awaitBounded { await create.value })
         harness.serve([Fixtures.slotInfo("new2")])
-        try await harness.expectReconnected(to: "new2")
+        try await harness.expectReconnected(to: "new2", marked: true)
     }
 
     /// The user opened it from the Remote Terminals list and closed that Tab.
@@ -446,7 +449,7 @@ nonisolated struct RemoteSlotCreateTests {
         let other = harness.otherTab(.attach(terminalID: "new1", role: .controller))
         _ = try #require(await harness.channel.inner.opens.next())
         other.close()
-        try await harness.expectReconnected(to: "new1")
+        try await harness.expectReconnected(to: "new1", marked: true)
     }
 
     @Test func aCreateThatWasNeverSentMadeNoTerminal() async throws {
@@ -454,7 +457,7 @@ nonisolated struct RemoteSlotCreateTests {
         defer { harness.bridge.close() }
         try await harness.loseCreate(Self.refusedConnection)
         harness.serve([Fixtures.slotInfo("new1")])
-        try await harness.expectReconnected(to: "new1")
+        try await harness.expectReconnected(to: "new1", marked: false)
     }
 
     /// By what the server says of it, a client used it, or it isn't clear
@@ -471,7 +474,33 @@ nonisolated struct RemoteSlotCreateTests {
         defer { harness.bridge.close() }
         try await harness.loseCreate(Self.noAnswer)
         harness.serve([info])
-        try await harness.expectReconnected(to: "new1")
+        try await harness.expectReconnected(to: "new1", marked: true)
+    }
+
+    @Test func anOrdinaryReconnectShowsNoMark() async throws {
+        let harness = Harness()
+        defer { harness.bridge.close() }
+        harness.serve([Fixtures.slotInfo("mine")])
+        harness.start()
+        #expect(await harness.openedOrStopped()?.terminalID == "mine")
+        #expect(harness.bridge.snapshot.slotResolution == .reconnected)
+        #expect(!harness.bridge.snapshot.isNewTerminalUncertain)
+    }
+
+    /// Another Mac's, or this Mac's own that another Tab here controls.
+    @Test(arguments: [false, true])
+    func anObservedTerminalShowsNoMark(heldHere: Bool) async throws {
+        let harness = Harness()
+        defer { harness.bridge.close() }
+        try await harness.loseCreate(Self.noAnswer)
+        harness.serve([heldHere ? Fixtures.slotInfo("new1") : Fixtures.slotInfo("theirs", creatorKey: "ffee")])
+        let other = heldHere ? harness.otherTab(.attach(terminalID: "new1", role: .controller)) : nil
+        defer { other?.close() }
+        if heldHere { try #require(await harness.channel.inner.opens.next()?.role == .controller) }
+        await harness.clock.advance(by: .seconds(1))
+        #expect(await harness.openedOrStopped()?.role == .observer)
+        #expect(harness.bridge.snapshot.slotResolution == .observing)
+        #expect(!harness.bridge.snapshot.isNewTerminalUncertain)
     }
 
     /// Another Mac's Tab for the same slot: observed, so nothing is typed.
