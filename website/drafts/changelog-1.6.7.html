@@ -338,5 +338,7 @@
                 <li><strong>A Tab says when a Project's startup command wasn't typed on a server.</strong> If the connection
                 fails while a terminal starts, Batty sometimes can't tell whether the one it finds is new, and types nothing.
                 The Tab now shows the orange triangle, with the reason and <strong>Copy Startup Command</strong>. (#1222)</li>
+                <li><strong>A Tab closed at the moment its shell starts no longer leaves the shell running.</strong> With Keep
+                terminals running on, such a shell could go on without a Tab until Batty was opened again. (#1201)</li>
             </ul>
         </article>

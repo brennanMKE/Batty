@@ -13,6 +13,9 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
     var keepsAllInput: Bool { client.helperKeepsAllInput }
 
     private let client: HostClient
+    /// Held while a start, an attach, a close or a detach queues its messages
+    /// too, so an overlapping one can't put its own between them. The client
+    /// only queues, and calls back later from its queue.
     private let lock = NSLock()
     private var sessionID: UUID?
     private var events: (@Sendable (TransportEvent) -> Void)?
@@ -20,6 +23,8 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
     /// A restored Tab's Terminal Session id, known before `attach` binds
     /// it, so closing a Tab that was never shown still ends its shell.
     private var restoredSessionID: UUID?
+    /// Closed or detached: a late start or attach does nothing.
+    private var ended = false
 
     init(client: HostClient, restoredSessionID: UUID? = nil) {
         self.client = client
@@ -32,20 +37,12 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
     }
 
     func start(sessionID: UUID, spec: SpawnSpec, xpixel: UInt16, ypixel: UInt16, events: @escaping @Sendable (TransportEvent) -> Void) {
-        bind(sessionID, events)
         let metadata = HostClientPlacement(spec: spec).encoded()
-        client.send(.create(HostCreate(sessionID: sessionID, spec: spec, xpixel: xpixel, ypixel: ypixel, clientMetadata: metadata))) { [client] in
-            logger.notice("create not sent session=\(sessionID, privacy: .public) helper status=\(String(describing: client.currentStatus), privacy: .public)")
-            events(.unavailable("Couldn't reach the terminal helper."))
-        }
+        open(sessionID, events, with: .create(HostCreate(sessionID: sessionID, spec: spec, xpixel: xpixel, ypixel: ypixel, clientMetadata: metadata)), named: "create")
     }
 
     func attach(sessionID: UUID, events: @escaping @Sendable (TransportEvent) -> Void) {
-        bind(sessionID, events)
-        client.send(.attach(sessionID: sessionID)) { [client] in
-            logger.notice("attach not sent session=\(sessionID, privacy: .public) helper status=\(String(describing: client.currentStatus), privacy: .public)")
-            events(.unavailable("Couldn't reach the terminal helper."))
-        }
+        open(sessionID, events, with: .attach(sessionID: sessionID), named: "attach")
     }
 
     func sendInput(_ data: Data) {
@@ -59,14 +56,18 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
     }
 
     func close() {
-        let restored = lock.withLock { restoredSessionID }
-        guard let id = unbind() ?? restored else { return }
-        client.send(.close(sessionID: id))
+        lock.withLock {
+            let restored = restoredSessionID
+            guard let id = endLocked() ?? restored else { return }
+            client.send(.close(sessionID: id))
+        }
     }
 
     func detach() {
-        guard let id = unbind() else { return }
-        client.send(.detach(sessionID: id))
+        lock.withLock {
+            guard let id = endLocked() else { return }
+            client.send(.detach(sessionID: id))
+        }
     }
 
     func forget() {
@@ -74,25 +75,28 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
         client.send(.forget(sessionID: id))
     }
 
-    private func bind(_ id: UUID, _ events: @escaping @Sendable (TransportEvent) -> Void) {
+    private func open(_ id: UUID, _ events: @escaping @Sendable (TransportEvent) -> Void, with message: HostMessage, named name: String) {
         lock.withLock {
+            guard !ended else { return }
             sessionID = id
             self.events = events
+            client.register(id, handler: { [weak self] in self?.handle($0) }, onLink: { [weak self] in self?.handle($0) })
+            client.send(message) { [client] in
+                logger.notice("\(name, privacy: .public) not sent session=\(id, privacy: .public) helper status=\(String(describing: client.currentStatus), privacy: .public)")
+                events(.unavailable("Couldn't reach the terminal helper."))
+            }
         }
-        client.register(id, handler: { [weak self] in self?.handle($0) }, onLink: { [weak self] in self?.handle($0) })
     }
 
-    private func unbind() -> UUID? {
-        let id: UUID? = lock.withLock {
-            defer {
-                sessionID = nil
-                events = nil
-                restoredSessionID = nil
-                // No `.exited` arrives any more.
-                pid = nil
-            }
-            return sessionID
-        }
+    /// The Terminal Session this transport had started or attached.
+    private func endLocked() -> UUID? {
+        ended = true
+        let id = sessionID
+        sessionID = nil
+        events = nil
+        restoredSessionID = nil
+        // No `.exited` arrives any more.
+        pid = nil
         if let id { client.unregister(id) }
         return id
     }
@@ -105,7 +109,7 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
         }
     }
 
-    /// Not after `unbind`, which can run while a message is handled.
+    /// Not after `endLocked`, which can run while a message is handled.
     private func reportPID(_ pid: Int32?) {
         lock.withLock {
             if sessionID != nil { self.pid = pid }
