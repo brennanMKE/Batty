@@ -298,7 +298,7 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
             kept = kept[...end]
         }
         guard let text = String(data: kept, encoding: .utf8) else { return .unavailable(nil) }
-        if text.split(separator: "\n").contains(where: { $0.hasPrefix("Binary files ") && $0.hasSuffix(" differ") }) {
+        if GitDiffLines(text, limit: .max).shown.contains(where: { $0.hasPrefix("Binary files ") && $0.hasSuffix(" differ") }) {
             return .binary
         }
         return .text(text, truncated: truncated)

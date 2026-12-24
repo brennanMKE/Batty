@@ -772,13 +772,6 @@ public struct GitStatusPaneView: View {
         }
     }
 
-    /// (Review round 1, D2.) Caps the diff peek's rendered line count so a
-    /// huge diff doesn't build a correspondingly deep `Text` concatenation
-    /// on the main actor — each `+` in `partial = partial + ... + Text("\n")`
-    /// below is itself an allocation, so an uncapped 50k-line diff was
-    /// 50k of them.
-    private static let diffPeekMaxLines = 2000
-
     @ViewBuilder
     private func diffPeek(staged: Bool) -> some View {
         Group {
@@ -790,18 +783,16 @@ public struct GitStatusPaneView: View {
             } else if case .unavailable(let message?)? = content.diffPeek {
                 diffNote(message)
             } else if case .text(let diffText, let cutShort)? = content.diffPeek, !diffText.isEmpty {
-                let allLines = diffText.split(separator: "\n", omittingEmptySubsequences: false)
-                let shownLines = allLines.prefix(Self.diffPeekMaxLines)
-                let wasTruncated = allLines.count > Self.diffPeekMaxLines
+                let lines = GitDiffLines(diffText)
                 ScrollView(.horizontal) {
                     VStack(alignment: .leading, spacing: 0) {
-                        shownLines
+                        lines.shown
                             .reduce(into: Text("")) { partial, line in
-                                partial = partial + diffLine(String(line)) + Text("\n")
+                                partial = partial + diffLine(line) + Text("\n")
                             }
                             .font(.system(.caption, design: .monospaced))
-                        if wasTruncated {
-                            Text("Diff truncated — showing first \(Self.diffPeekMaxLines) of \(allLines.count) lines.")
+                        if lines.count > lines.shown.count {
+                            Text("Diff truncated — showing first \(lines.shown.count) of \(lines.count) lines.")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 4)
