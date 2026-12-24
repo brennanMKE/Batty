@@ -198,8 +198,8 @@ struct RemoteReconnectModelTests {
     @Test(arguments: 1 ... 24)
     func aLocalReplayAnywhereLeavesTheUncutScreen(_ seed: Int) async throws {
         var random = Generator(state: UInt64(2000 + seed))
-        // With the alternate screen up the main one is left out on purpose.
-        let stream = Self.program(150, alternateScreen: false, &random)
+        // Ends on the main screen, whose history a program can hide.
+        let stream = Self.program(150, &random) + Data("\u{1B}[?1049l".utf8)
         let attach = Int.random(in: 40 ... stream.count, using: &random)
         let result = try await Self.reopened(stream, saved: attach, attach: attach, local: true)
         #expect(result == (try await Self.uncut(stream)), "SEED \(seed) cut \(Self.around(stream, attach))")

@@ -50,12 +50,59 @@ nonisolated struct OutputModeTrackerTests {
         #expect(!state.alternateScreenActive)
     }
 
-    @Test func alternateScreenSnapshotStartsAtTheLastEnter() {
+    @Test func theReplayKeepsTheOutputBeforeTheProgram() {
         let stream = "shell\n\u{1B}[?1049hvim screen\u{1B}[?2004h"
         let state = tracker(stream)
         #expect(state.alternateScreenActive)
         let replay = String(decoding: state.replay(of: Data(stream.utf8)), as: UTF8.self)
-        #expect(replay == "\u{1B}[?1049hvim screen\u{1B}[?2004h\u{1B}[?2004h")
+        #expect(replay == "shell\n\u{1B}[?1049hvim screen\u{1B}[?2004h\u{1B}[?2004h")
+    }
+
+    @Test func historyBeforeAFullScreenProgramIsReplayed() {
+        let stream = Data("$ make\nBUILD LOG\n$ nvim\n\u{1B}[?1049hEDITOR".utf8)
+        var state = OutputModeTracker()
+        state.feed(stream)
+        #expect(state.replay(of: stream) == stream)
+    }
+
+    @Test func aCutRingStillStartsAtAWholeLineBeforeTheProgram() {
+        func replay(_ stream: String, dropping count: Int) -> String {
+            String(decoding: tracker(stream).replay(of: Data(stream.utf8.dropFirst(count))), as: UTF8.self)
+        }
+        #expect(replay("old\u{1B}[31mline\nnext line\n$ vim\n\u{1B}[?1049hEDITOR\n", dropping: 5) == "next line\n$ vim\n\u{1B}[?1049hEDITOR\n")
+        #expect(replay("\u{1B}_Ga=T;QUJDREVG\u{1B}\\$ vim\n\u{1B}[?1049hEDITOR", dropping: 10) == "$ vim\n\u{1B}[?1049hEDITOR")
+        // A newline of the program's own never cuts into it.
+        #expect(replay("older\n$ vim\u{1B}[?1049hEDITOR\nmore", dropping: 6) == "$ vim\u{1B}[?1049hEDITOR\nmore")
+        // The ring starts at the switch, and just inside it.
+        #expect(replay("old\n\u{1B}[?1049hEDITOR", dropping: 4) == "\u{1B}[?1049hEDITOR")
+        #expect(replay("old\n\u{1B}[?1049hEDITOR\nmore", dropping: 6) == "\u{1B}[?1049hmore")
+    }
+
+    @Test func clipboardSequencesAreNotReplayed() {
+        func replay(_ stream: String) -> String {
+            String(decoding: tracker(stream).replay(of: Data(stream.utf8)), as: UTF8.self)
+        }
+        #expect(replay("a\u{1B}]52;c;b2xk\u{07}b\u{1B}]52;c;?\u{1B}\\c\u{1B}]5522;type=read;Lg==\u{1B}\\d") == "abcd")
+        #expect(replay("log\u{1B}]52;c;b2xk\u{07}\n\u{1B}[?1049hTUI\u{1B}]52;c;b2xk\u{07}!") == "log\n\u{1B}[?1049hTUI!")
+        // Ended by the next sequence, which stays.
+        #expect(replay("a\u{1B}]52;c;b2xk\u{1B}[1mb") == "a\u{1B}[1mb")
+        // Unfinished: the live output ends it, so it is a new copy.
+        #expect(replay("a\u{1B}]52;c;b2xk\u{07}b\u{1B}]52;c;bmV3") == "ab\u{1B}]52;c;bmV3")
+        #expect(replay("a\u{1B}]52;c;bmV3\u{1B}") == "a\u{1B}]52;c;bmV3\u{1B}")
+        #expect(replay("\u{1B}]522;x\u{07}\u{1B}]5;x\u{07}") == "\u{1B}]522;x\u{07}\u{1B}]5;x\u{07}")
+    }
+
+    @Test func aProgramOpenedAndClosedTwiceReplaysInOrder() {
+        let closed = "$ less\n\u{1B}[?1049hONE\u{1B}[?1049l$ make\nLOG\n$ vim\n"
+        let stream = closed + "\u{1B}[?1049hTWO"
+        #expect(tracker(stream).alternateScreenEnteredAt == UInt64(closed.utf8.count))
+        #expect(String(decoding: tracker(stream).replay(of: Data(stream.utf8)), as: UTF8.self) == stream)
+    }
+
+    @Test func theMainScreensKeyboardFlagsGoBeforeTheSwitch() {
+        let stream = "\u{1B}[>1u$ log\n$ vim\n\u{1B}[?1049h\u{1B}[>7uTUI"
+        let replay = String(decoding: tracker(stream).replay(of: Data(stream.utf8.dropFirst(5))), as: UTF8.self)
+        #expect(replay == "$ vim\n\u{1B}[<8u\u{1B}[>1u\u{1B}[?1049h\u{1B}[>7uTUI\u{1B}[<8u\u{1B}[>7u")
     }
 
     @Test func alternateScreenEnteredBeforeTheRingIsReentered() {
@@ -125,7 +172,7 @@ nonisolated struct OutputModeTrackerTests {
     @Test func replayGivesEachScreenItsKittyFlags() {
         let stream = "\u{1B}[=2u\u{1B}[?1049h\u{1B}[>7uvim"
         let replay = String(decoding: tracker(stream).replay(of: Data(stream.utf8)), as: UTF8.self)
-        #expect(replay == "\u{1B}[<8u\u{1B}[=2;1u\u{1B}[?1049h\u{1B}[>7uvim\u{1B}[<8u\u{1B}[>7u")
+        #expect(replay == "\u{1B}[=2u\u{1B}[<8u\u{1B}[=2;1u\u{1B}[?1049h\u{1B}[>7uvim\u{1B}[<8u\u{1B}[>7u")
     }
 
     @Test func modifyOtherKeysIsTracked() {

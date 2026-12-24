@@ -4,6 +4,7 @@ import AppKit
 @testable import BattyKit
 import Foundation
 import GhosttyTerminal
+import HostProtocol
 import Testing
 
 /// Bells and desktop notifications in replayed output rang when the output
@@ -28,8 +29,8 @@ struct ReplayAlertGhosttyTests {
         }
     }
 
-    private func host() async throws -> Hosted {
-        let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+    private func host(write: @escaping @Sendable (Data) -> Void = { _ in }) async throws -> Hosted {
+        let session = InMemoryTerminalSession(write: write, resize: { _ in })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.borderless], backing: .buffered, defer: true)
         window.contentView = NSView(frame: window.contentLayoutRect)
         let view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
@@ -105,5 +106,69 @@ struct ReplayAlertGhosttyTests {
 
         #expect(hosted.state.bellCount == 1)
         #expect(hosted.state.lastDesktopNotificationBody == "new")
+    }
+
+    /// What BattyHost sends for a terminal that printed `stream`.
+    private func helperReplay(of stream: String) -> Data {
+        var tracker = OutputModeTracker()
+        tracker.feed(Data(stream.utf8))
+        return tracker.replay(of: Data(stream.utf8))
+    }
+
+    private static let history = (1 ... 200).map { "row\($0)." }.joined(separator: "\r\n") + "\r\n$ vim\r\n"
+
+    @Test func leavingTheProgramAfterAReplayShowsTheOldScreen() async throws {
+        let hosted = try await host()
+        defer { tearDown(hosted) }
+        let replay = helperReplay(of: Self.history + "\u{1B}[?1049h\u{1B}[HEDITOR")
+
+        hosted.session.receiveReplay(replay)
+        #expect(hosted.session.waitForPendingOutput())
+        let program = try #require(hosted.state.surface?.readScreenText())
+        #expect(program.contains("EDITOR"))
+        #expect(!program.contains("row200."))
+
+        // A reconnect draws it again from a reset, over the program's screen.
+        hosted.session.receiveReplay(Data("\u{1B}c".utf8) + replay)
+        hosted.session.receive(Data("\u{1B}[?1049l$ next".utf8))
+        #expect(hosted.session.waitForPendingOutput())
+        let lines = try #require(hosted.state.surface?.readScreenText()).components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        #expect(lines == (1 ... 200).map { "row\($0)." } + ["$ vim", "$ next"])
+    }
+
+    @Test func theHistoryBeforeAProgramReplaysQuietly() async throws {
+        let (replies, continuation) = AsyncStream.makeStream(of: String.self)
+        let hosted = try await host { continuation.yield(String(decoding: $0, as: UTF8.self)) }
+        defer { tearDown(hosted) }
+
+        hosted.session.receiveReplay(helperReplay(of: "\u{07}\u{1B}]9;replayed\u{07}\u{1B}[c\u{1B}[6n\r\n$ vim\r\n\u{1B}[?1049hEDITOR"))
+        // The surface answers in order, so its first answer is to the live query.
+        hosted.session.receive(Data("\u{1B}]2;live title\u{07}\u{1B}[?1049$p".utf8))
+        #expect(hosted.session.waitForPendingOutput())
+        hosted.state.controller.tick()
+        await awaitTerminalStatePublish { hosted.state.title == "live title" }
+
+        #expect(hosted.state.title == "live title")
+        #expect(hosted.state.bellCount == 0)
+        #expect(hosted.state.lastDesktopNotificationBody == nil)
+        let first = await awaitBoundedValue { await replies.first { _ in true } }
+        #expect(first == "\u{1B}[?1049;1$y")
+    }
+
+    /// An old copy must not replace what the user has copied since. Any use of
+    /// the clipboard fails the test (`GeneralPasteboardGuard`).
+    @Test func aReplayedCopyLeavesTheClipboardAlone() async throws {
+        let hosted = try await host()
+        defer { tearDown(hosted) }
+        let copy = "\u{1B}]52;c;b2xk\u{07}"
+
+        hosted.session.receiveReplay(helperReplay(of: copy + "$ vim\r\n\u{1B}[?1049h" + copy + "EDITOR"))
+        hosted.session.receive(Data("\u{1B}]2;live title\u{07}".utf8))
+        #expect(hosted.session.waitForPendingOutput())
+        hosted.state.controller.tick()
+        await awaitTerminalStatePublish { hosted.state.title == "live title" }
+
+        #expect(hosted.state.title == "live title")
+        #expect(hosted.state.surface?.readScreenText()?.contains("EDITOR") == true)
     }
 }

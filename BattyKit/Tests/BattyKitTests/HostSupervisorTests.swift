@@ -85,8 +85,30 @@ nonisolated struct HostSupervisorTests {
             Issue.record("expected the snapshot")
             return
         }
-        #expect(String(decoding: bytes, as: UTF8.self) == "\u{1B}[?1049hTUI")
+        #expect(String(decoding: bytes, as: UTF8.self) == "prompt\n\u{1B}[?1049hTUI")
         #expect(await harness.event { $0 == .signalled(pgid: 777, signal: SIGWINCH) } != nil)
+    }
+
+    @Test func attachDuringAFullScreenProgramSendsTheHistoryToo() async throws {
+        let harness = SupervisorHarness()
+        let first = try #require(await harness.connectedClient())
+        let created = try #require(await harness.create(on: first))
+        let shell = try #require(harness.spawner.shell(0)).shellFD
+        FakeShellReader.write(fd: shell, "$ make\nBUILD LOG\n$ vim\n")
+        #expect(await first.output(of: created.id, containing: "vim") != nil)
+        FakeShellReader.write(fd: shell, "\u{1B}[?1049hTUI")
+        #expect(await first.output(of: created.id, containing: "TUI") != nil)
+        first.close()
+        #expect(await harness.event { $0 == .clientClosed } != nil)
+
+        // The second attach, as after a lost connection, gets it once too.
+        let second = try #require(await harness.connectedClient())
+        for _ in 0 ..< 2 {
+            second.send(.attach(sessionID: created.id))
+            var bytes = Data()
+            while case .snapshot(_, let chunk)? = await second.next(where: { if case .snapshot = $0 { true } else { isAttached($0) } }) { bytes.append(chunk) }
+            #expect(String(decoding: bytes, as: UTF8.self) == "$ make\nBUILD LOG\n$ vim\n\u{1B}[?1049hTUI")
+        }
     }
 
     @Test func attachOnTheMainScreenSendsNoSigwinch() async throws {

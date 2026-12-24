@@ -239,5 +239,12 @@
                 <li><strong>Showing a terminal that is open in another window brings that window forward.</strong> Reconnect, Show
                 Tab in the Remote Terminals list and Show Terminal in the server list selected it there, but left the window
                 behind the others or in the Dock. (#1149)</li>
+                <li><strong>The output from before a full-screen program is still there after Batty is reopened.</strong> With vim,
+                less or Claude Code's full-screen view open while Batty was closed, the terminal behind it was empty once the
+                program ended. Output older than the last 2 MB that the terminal printed, the program's own included, is still
+                lost. (#1178)</li>
+                <li><strong>Opening Batty again no longer puts an old copy on the clipboard.</strong> What a program had copied
+                earlier, in a terminal that kept running, was copied once more and replaced what you had copied since. Remote
+                terminals still do this. (#1178)</li>
             </ul>
         </article>

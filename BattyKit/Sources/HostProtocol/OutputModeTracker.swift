@@ -330,28 +330,40 @@ public nonisolated struct OutputModeTracker: Sendable, Codable, Equatable {
     }
 
     /// What to send on attach instead of the raw ring. `ring` holds the
-    /// newest bytes, ending at `position`. With the alternate screen up,
-    /// only the bytes since it was entered; otherwise the ring, cut after the
-    /// string payload or line it starts in when older output was dropped (so
-    /// it doesn't start mid-sequence; see `ReplayBoundary`). Then the tracked modes are re-asserted, because their
-    /// last set or reset may have fallen out of the ring. They go before a
-    /// sequence or character the ring ends inside, which the live output that
-    /// follows finishes. Each screen has its own kitty keyboard flags, so the
-    /// main screen's go before the alternate screen is entered.
+    /// newest bytes, ending at `position`. When older output was dropped, it
+    /// is cut after the string payload or line it starts in (so it doesn't
+    /// start mid-sequence; see `ReplayBoundary`). With the alternate screen
+    /// up, the main screen's output goes first, for when the program ends;
+    /// if the ring starts after the switch, that output is gone and the
+    /// replay switches first. Then the tracked modes are re-asserted, because
+    /// their last set or reset may have fallen out of the ring. They go before
+    /// a sequence or character the ring ends inside, which the live output that
+    /// follows finishes. Clipboard sequences are left out (`ReplayBoundary`).
     public func replay(of ring: Data) -> Data {
-        let ringStart = position - UInt64(ring.count)
-        var body: Data
-        if alternateScreenActive {
-            if let entered = alternateScreenEnteredAt, entered >= ringStart {
-                body = ring.subdata(in: Int(entered - ringStart)..<ring.count)
-            } else {
-                body = Data("\u{1B}[?1049h".utf8) + Self.trimmed(ring)
-            }
-        } else {
-            body = ringStart > 0 ? Self.trimmed(ring) : ring
+        ReplayBoundary.withoutClipboard(screens(of: ring))
+    }
+
+    private func screens(of ring: Data) -> Data {
+        let start = position - UInt64(ring.count)
+        let cut = { (front: Data) in start > 0 ? Self.trimmed(front) : front }
+        guard alternateScreenActive else { return asserted(cut(ring)) }
+        guard let entered = alternateScreenEnteredAt, entered >= start else {
+            return withAlternateScreen(cut(ring), after: Data(), entering: true)
         }
-        if alternateScreenActive, usesKitty { body = Data(mainKitty.sequence.utf8) + body }
-        return asserted(body)
+        let entry = Int(entered - start)
+        return withAlternateScreen(Data(ring.dropFirst(entry)), after: cut(Data(ring.prefix(entry))), entering: false)
+    }
+
+    /// The main screen's output, its kitty keyboard flags, then the alternate
+    /// screen's output with the assertion. Each screen has its own flags, so
+    /// the main screen's go before the switch, which is `alternate`'s first
+    /// sequence unless `entering`.
+    private func withAlternateScreen(_ alternate: Data, after main: Data, entering: Bool) -> Data {
+        var output = main
+        if usesKitty { output.append(Data(mainKitty.sequence.utf8)) }
+        if entering { output.append(Data("\u{1B}[?1049h".utf8)) }
+        output.append(asserted(alternate))
+        return output
     }
 
     /// `output` with the assertion at its end, but before a sequence or
@@ -389,8 +401,7 @@ public nonisolated struct OutputModeTracker: Sendable, Codable, Equatable {
     /// new, empty terminal both that output and the modes. The modes are
     /// those at `position`; `reply` ends at or after it, and its part before
     /// it only needs drawing. As in `replay(of:)`, a sequence or character
-    /// that `reply` ends inside stays whole. Unlike it, this keeps all of `reply`,
-    /// the main screen under the alternate one included.
+    /// that `reply` ends inside stays whole. Unlike it, this keeps all of `reply`.
     public mutating func restore(over reply: Data, from start: UInt64) -> Data {
         // Known up to `start`, but inside a sequence: the terminal gets only the
         // end of that, so the modes go behind it.
@@ -408,10 +419,7 @@ public nonisolated struct OutputModeTracker: Sendable, Codable, Equatable {
         feed(Data(reply.dropFirst(Int(position - start))))
         guard alternateScreenActive else { return asserted(reply) }
         let entry = Int(clamping: max(alternateScreenEnteredAt ?? 0, start) - start)
-        var restored = Data(reply.prefix(entry))
-        if usesKitty { restored.append(Data(mainKitty.sequence.utf8)) }
-        if (alternateScreenEnteredAt ?? 0) < start { restored.append(Data("\u{1B}[?1049h".utf8)) }
-        return restored + asserted(Data(reply.dropFirst(entry)))
+        return withAlternateScreen(Data(reply.dropFirst(entry)), after: Data(reply.prefix(entry)), entering: (alternateScreenEnteredAt ?? 0) < start)
     }
 
     /// The modes for a file, nil while none was ever set.

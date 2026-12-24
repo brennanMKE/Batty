@@ -145,6 +145,45 @@ nonisolated final class ViewPaneRestoreTests: XCTestCase {
         XCTAssertTrue(users.output.contains("isn't known to be opened with batty"), users.summary)
     }
 
+    /// The program switches to its own screen, so what was printed before it
+    /// shows again only once it ends.
+    @MainActor
+    func testTheOutputBeforeAFullScreenProgramIsBackAfterARelaunch() throws {
+        let script = scratch.appending(path: "program.sh")
+        let end = scratch.appending(path: "end")
+        try """
+        seq -f 'log-%g.' 1 200
+        printf '\\033[?1049h\\033[HFULL-SCREEN'
+        while [ ! -e '\(end.path)' ]; do sleep 0.2; done
+        printf '\\033[?1049lENDED\\n'
+        sleep 600
+        """.write(to: script, atomically: true, encoding: .utf8)
+
+        let (app, first) = try launchConnected()
+        let pane = try XCTUnwrap(first.selectedSession?.panes.first)
+        let created = BattyCLI.runExpectingSuccess(["tab", "new", "--pane", pane.id.uuidString, "--json", "-c", "/bin/sh '\(script.path)'"])
+        let tab = try XCTUnwrap(CLITopology.jsonObject(in: created.output)?["tabID"] as? String, created.summary)
+        waitForOutput(of: tab, "before the quit") { $0.contains("FULL-SCREEN") }
+        quit(app)
+
+        let (relaunched, _) = try launchConnected()
+        defer { relaunched.terminate() }
+        waitForOutput(of: tab, "after the relaunch") { $0.contains("FULL-SCREEN") && !$0.contains { $0.hasPrefix("log-") } }
+        XCTAssertTrue(FileManager.default.createFile(atPath: end.path, contents: nil))
+        let expected = (1 ... 200).map { "log-\($0)." } + ["ENDED"]
+        waitForOutput(of: tab, "after the program ended") { $0.filter { $0.hasPrefix("log-") || $0 == "ENDED" } == expected }
+    }
+
+    @MainActor
+    private func waitForOutput(of tab: String, _ moment: String, _ predicate: @escaping ([String]) -> Bool) {
+        var last: CLIResult?
+        let matched = BattyUITestHarness.waitFor({
+            last = BattyCLI.run(["pane", "output", "--tab", tab, "--tail", "400"])
+            return last.map { $0.status == 0 && predicate($0.lines) } ?? false
+        }, timeout: 20)
+        XCTAssertTrue(matched, "wrong text \(moment): \(last?.summary ?? "<none>")")
+    }
+
     @MainActor
     func testADamagedLayoutFileOpensAWorkingWindowAndIsKept() throws {
         try "x".write(to: layoutFile, atomically: false, encoding: .utf8)

@@ -58,6 +58,33 @@ public nonisolated enum ReplayBoundary {
         Data(data.dropFirst(dropCount(data, newlineFallback: newlineFallback)))
     }
 
+    /// `data` without its finished OSC 52 and OSC 5522 (kitty) sequences.
+    /// Replayed, an old copy would replace what is on the clipboard now, and
+    /// an old read would ask the user again. One that `data` ends inside
+    /// stays: the live output that follows finishes it.
+    public static func withoutClipboard(_ data: Data) -> Data {
+        let terminators: Set<UInt8> = [bell, escape, 0x18, 0x1A]
+        var output = data
+        for prefix in ["\u{1B}]52;", "\u{1B}]5522;"].map({ Data($0.utf8) }) where output.range(of: prefix) != nil {
+            let source = output
+            output = Data()
+            var kept = source.startIndex
+            while let found = source.range(of: prefix, in: kept ..< source.endIndex),
+                  let end = source[found.upperBound...].firstIndex(where: terminators.contains) {
+                var next = end + 1
+                if source[end] == escape {
+                    guard next < source.endIndex else { break }
+                    // An escape that isn't ST starts the next sequence.
+                    next = source[next] == backslash ? next + 1 : end
+                }
+                output.append(source[kept ..< found.lowerBound])
+                kept = next
+            }
+            output.append(source[kept...])
+        }
+        return output
+    }
+
     /// Bytes at the end of `data` that belong to a sequence or character it
     /// doesn't finish. The output that follows goes on from them, so whatever
     /// is added to `data` goes before them, where a terminal that started
