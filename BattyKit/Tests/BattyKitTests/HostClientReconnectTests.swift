@@ -1,0 +1,545 @@
+// HostClientReconnectTests.swift
+
+@testable import BattyKit
+import Foundation
+import HostProtocol
+import Testing
+
+/// A lost connection to the helper is made again, and its Terminal Sessions
+/// attached again, before any Tab ends (#1175).
+nonisolated struct HostClientReconnectTests {
+    private static let ack = HostMessage.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: "test", helperPID: 4242))
+
+    private static func info(_ id: UUID) -> HostSessionInfo {
+        HostSessionInfo(id: id, pid: 7, cols: 80, rows: 24, createdAt: Date(timeIntervalSince1970: 0), state: .running)
+    }
+
+    /// Fails an unwrap with a readable error.
+    private struct Missing: Error {
+        var what: String
+    }
+
+    /// The client doesn't hold a transport; in the app its bridge does.
+    private final class Held: @unchecked Sendable {
+        private let lock = NSLock()
+        private var transports: [HostSocketTransport] = []
+        func add(_ transport: HostSocketTransport) { lock.withLock { transports.append(transport) } }
+    }
+
+    private struct Rig {
+        let held = Held()
+        let client: HostClient
+        let opener: ScriptedOpener
+        let clock: TestClock
+        let status: AsyncMailbox<HostClient.Status>
+
+        func helper() async throws -> TestFrameClient {
+            guard let helper = await opener.helpers.next() else { throw Missing(what: "connection") }
+            guard case .hello? = await helper.next() else { throw Missing(what: "hello") }
+            return helper
+        }
+
+        func connectedHelper() async throws -> TestFrameClient {
+            let helper = try await helper()
+            helper.send(HostClientReconnectTests.ack)
+            guard await status.next(where: { if case .connected = $0 { true } else { false } }) != nil else { throw Missing(what: "connected") }
+            return helper
+        }
+
+        var isUnavailable: Bool {
+            if case .unavailable = client.currentStatus { true } else { false }
+        }
+
+        func settle() async {
+            await withCheckedContinuation { continuation in client.queue.async { continuation.resume() } }
+        }
+
+        /// A Terminal Session that is attached, with its first events read.
+        func attached(_ id: UUID, on helper: TestFrameClient) async throws -> (HostSocketTransport, AsyncMailbox<TransportEvent>) {
+            let transport = HostSocketTransport(client: client)
+            held.add(transport)
+            let events = AsyncMailbox<TransportEvent>()
+            transport.attach(sessionID: id) { events.put($0) }
+            #expect(await helper.next() == .attach(sessionID: id))
+            helper.send(.attached(HostClientReconnectTests.info(id)))
+            #expect(await events.next() == .attached)
+            return (transport, events)
+        }
+    }
+
+    private func rig(_ script: [ScriptedOpener.Outcome] = [.connect], recovery: FakeRecovery? = nil) -> Rig {
+        let clock = TestClock()
+        let opener = ScriptedOpener(script)
+        let client = HostClient(opener: opener, clock: clock, helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current, retry: .standard, recovery: recovery)
+        let status = AsyncMailbox<HostClient.Status>()
+        client.observeStatus { status.put($0) }
+        client.start()
+        return Rig(client: client, opener: opener, clock: clock, status: status)
+    }
+
+    @Test func aLostConnectionAttachesItsTabsAgain() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let (a, b) = (UUID(), UUID())
+        let (_, eventsA) = try await rig.attached(a, on: first)
+        let (_, eventsB) = try await rig.attached(b, on: first)
+        first.close()
+
+        #expect(await eventsA.next() == .reattaching)
+        #expect(await eventsB.next() == .reattaching)
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .attach(sessionID: a))
+        #expect(await second.next() == .attach(sessionID: b))
+        second.send(.snapshot(sessionID: a, Data("screen".utf8)))
+        second.send(.attached(Self.info(a)))
+        second.send(.attached(Self.info(b)))
+        #expect(await eventsA.next() == .snapshot(Data("screen".utf8)))
+        #expect(await eventsA.next() == .attached)
+        #expect(await eventsB.next() == .attached)
+        #expect(rig.opener.openCount == 2)
+        second.close()
+    }
+
+    @Test func silenceThenAHelperThatAnswersKeepsTheTabs() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let id = UUID()
+        let (_, events) = try await rig.attached(id, on: first)
+        for beat in 1...4 {
+            #expect(await rig.clock.waitForSleepers(1))
+            await rig.clock.advance(by: .seconds(5))
+            if beat < 4 { #expect(await first.next() == .heartbeat) }
+        }
+        #expect(await events.next() == .reattaching)
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .attach(sessionID: id))
+        second.send(.attached(Self.info(id)))
+        #expect(await events.next() == .attached)
+        first.close()
+        second.close()
+    }
+
+    @Test func aBadFrameIsALostConnection() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let id = UUID()
+        let (_, events) = try await rig.attached(id, on: first)
+        first.sendRaw(Data(repeating: 0xFF, count: 64))
+        #expect(await events.next() == .reattaching)
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .attach(sessionID: id))
+        first.close()
+        second.close()
+    }
+
+    @Test func aCreateWithoutAnAnswerIsSentAgain() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let id = UUID()
+        let transport = HostSocketTransport(client: rig.client)
+        let events = AsyncMailbox<TransportEvent>()
+        transport.start(sessionID: id, spec: SupervisorHarness.spec(), xpixel: 0, ypixel: 0) { events.put($0) }
+        guard case .create(let create)? = await first.next() else { throw Missing(what: "create") }
+        first.close()
+        #expect(await events.next() == .reattaching)
+
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .create(create))
+        #expect(transport.shellPID == nil)
+        second.send(.created(sessionID: id, pid: 9))
+        second.send(.output(sessionID: id, Data("prompt".utf8)))
+        #expect(await events.next() == .output(Data("prompt".utf8)))
+        #expect(transport.shellPID == 9)
+
+        // Answered: from now on it is attached, never created.
+        second.close()
+        let third = try await rig.connectedHelper()
+        #expect(await third.next() == .attach(sessionID: id))
+        third.close()
+    }
+
+    @Test func keysTypedMeanwhileFollowTheAttach() async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let first = try await rig.connectedHelper()
+        let id = UUID()
+        let (transport, events) = try await rig.attached(id, on: first)
+        first.close()
+        #expect(await events.next() == .reattaching)
+        // The limit and the retry delay. The heartbeat's sleeper is gone.
+        #expect(await rig.clock.waitForSleepers(2))
+        transport.sendInput(Data("l".utf8))
+        transport.sendInput(Data("s\r".utf8))
+        await rig.settle()
+        await rig.clock.advance(by: .milliseconds(250))
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .attach(sessionID: id))
+        #expect(await second.next() == .input(sessionID: id, Data("l".utf8)))
+        #expect(await second.next() == .input(sessionID: id, Data("s\r".utf8)))
+        second.send(.attached(Self.info(id)))
+        #expect(await events.next() == .attached)
+        await rig.settle()
+        #expect(events.buffered.isEmpty)
+        second.close()
+    }
+
+    /// More than the socket takes, so the rest of the paste is still here
+    /// when the connection goes. BattyHost has closed the paste by then.
+    @Test func aCutPasteIsNotFinishedAfterTheReconnect() async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let first = try await rig.connectedHelper()
+        let (id, other) = (UUID(), UUID())
+        let (transport, events) = try await rig.attached(id, on: first)
+        let (otherTransport, otherEvents) = try await rig.attached(other, on: first)
+        first.pauseReading()
+        transport.sendInput(PasteFixture.bracketed(PasteFixture.text(bytes: 4 * 1024 * 1024)))
+        await rig.settle()
+        first.close()
+        #expect(await events.next() == .reattaching)
+        #expect(await otherEvents.next() == .reattaching)
+        #expect(await rig.clock.waitForSleepers(2))
+        transport.sendInput(Data("typed meanwhile\r".utf8))
+        otherTransport.sendInput(Data("other".utf8))
+        await rig.settle()
+        await rig.clock.advance(by: .milliseconds(250))
+
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .attach(sessionID: id))
+        #expect(await second.next() == .attach(sessionID: other))
+        #expect(await second.next() == .input(sessionID: other, Data("other".utf8)))
+        transport.sendInput(Data("before the answer\r".utf8))
+        await rig.settle()
+        second.send(.attached(Self.info(id)))
+        second.send(.attached(Self.info(other)))
+        #expect(await events.next() == .attached)
+        #expect(await events.next() == .inputLost)
+        #expect(await otherEvents.next() == .attached)
+        transport.sendInput(Data("after".utf8))
+        #expect(await second.next() == .input(sessionID: id, Data("after".utf8)))
+        await rig.settle()
+        #expect(events.buffered.isEmpty)
+        #expect(otherEvents.buffered.isEmpty)
+        second.close()
+    }
+
+    /// The socket took all there was, and the rest of the paste comes only
+    /// after the loss.
+    @Test func aPasteCutBetweenTwoWritesIsNotFinished() async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let first = try await rig.connectedHelper()
+        let id = UUID()
+        let (transport, events) = try await rig.attached(id, on: first)
+        let start = Data("\u{1B}[200~rm -rf build".utf8)
+        transport.sendInput(start)
+        #expect(await first.next() == .input(sessionID: id, start))
+        first.close()
+        #expect(await events.next() == .reattaching)
+        #expect(await rig.clock.waitForSleepers(2))
+        transport.sendInput(Data("\rmake\r\u{1B}[201~".utf8))
+        await rig.settle()
+        await rig.clock.advance(by: .milliseconds(250))
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .attach(sessionID: id))
+        second.send(.attached(Self.info(id)))
+        #expect(await events.next() == .attached)
+        #expect(await events.next() == .inputLost)
+        transport.sendInput(Data("x".utf8))
+        #expect(await second.next() == .input(sessionID: id, Data("x".utf8)))
+        second.close()
+    }
+
+    @Test func anUnansweredListIsAskedAgain() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let lists = AsyncMailbox<[HostSessionInfo]?>()
+        rig.client.listSessions { lists.put($0) }
+        #expect(await first.next() == .listSessions)
+        first.close()
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .listSessions)
+        let info = Self.info(UUID())
+        second.send(.sessions([info]))
+        #expect(await lists.next() == .some([info]))
+        await rig.settle()
+        #expect(lists.buffered.isEmpty)
+        second.close()
+    }
+
+    /// Without a Terminal Session: each connection fails on the list.
+    @Test func aConnectionLostOnEachListKeepsTheLimit() async throws {
+        let rig = rig()
+        let lists = AsyncMailbox<[HostSessionInfo]?>()
+        let first = try await rig.connectedHelper()
+        rig.client.listSessions { lists.put($0) }
+        #expect(await first.next() == .listSessions)
+        first.close()
+        for _ in 0..<10 {
+            let helper = try await rig.connectedHelper()
+            #expect(await helper.next() == .listSessions)
+            helper.close()
+            // Before this the heartbeat sleeps too.
+            #expect(await rig.status.next { $0 == .connecting } != nil)
+            // The limit and the delay.
+            #expect(await rig.clock.waitForSleepers(2))
+            await rig.clock.advance(by: .seconds(2))
+        }
+        #expect(await lists.next() == .some(nil))
+        #expect(rig.isUnavailable)
+    }
+
+    @Test func theHelperStaysProtectedWhileItsConnectionIsMadeAgain() {
+        let connected = HostClient.Status.connected(helperPID: 42, helperVersion: "test", protocolVersion: 1)
+        #expect(HostClient.protectedHelperPID(connected, before: nil) == 42)
+        #expect(HostClient.protectedHelperPID(.connecting, before: 42) == 42)
+        #expect(HostClient.protectedHelperPID(.connecting, before: nil) == nil)
+        #expect(HostClient.protectedHelperPID(.unavailable("gone"), before: 42) == nil)
+    }
+
+    @Test func aHelperStartedAnewEndsTheTabs() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let id = UUID()
+        let (transport, events) = try await rig.attached(id, on: first)
+        first.close()
+        #expect(await events.next() == .reattaching)
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .attach(sessionID: id))
+        let unknown = HostMessage.error(HostErrorReply(code: .unknownSession, message: "No terminal \(id).", sessionID: id))
+        second.send(unknown)
+        // The answer to a size that was sent behind the attach.
+        second.send(unknown)
+        #expect(await events.next() == .failed("Lost the terminal helper."))
+        // Answered after both errors.
+        let lists = AsyncMailbox<[HostSessionInfo]?>()
+        rig.client.listSessions { lists.put($0) }
+        #expect(await second.next() == .listSessions)
+        second.send(.sessions([]))
+        #expect(await lists.next() == .some([]))
+        #expect(events.buffered.isEmpty)
+        withExtendedLifetime(transport) {}
+        second.close()
+    }
+
+    /// A restored Tab attaches when it is first shown, which can be after the
+    /// helper that had its program is gone.
+    @Test func aTabFirstShownAfterThatSaysTheHelperWasLost() async throws {
+        let rig = rig()
+        let helper = try await rig.connectedHelper()
+        let id = UUID()
+        let transport = HostSocketTransport(client: rig.client, restoredSessionID: id)
+        let events = AsyncMailbox<TransportEvent>()
+        transport.attach(sessionID: id) { events.put($0) }
+        #expect(await helper.next() == .attach(sessionID: id))
+        helper.send(.error(HostErrorReply(code: .unknownSession, message: "No terminal \(id).", sessionID: id)))
+        #expect(await events.next() == .failed("Lost the terminal helper."))
+        withExtendedLifetime(transport) {}
+        helper.close()
+    }
+
+    @Test func theReconnectGivesUpAfterTheBound() async throws {
+        let clock = TestClock()
+        let opener = FirstConnectOpener()
+        let client = HostClient(opener: opener, clock: clock, helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current, retry: .standard)
+        let events = AsyncMailbox<TransportEvent>()
+        let transport = try await Self.attachedTransport(client, opener: opener, events: events)
+        opener.helper.close()
+        #expect(await events.next() == .reattaching)
+        // This open is never answered, so only the limit sleeps.
+        guard let late = await opener.held.next() else { throw Missing(what: "second open") }
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: .milliseconds(19_999)) == 0)
+        #expect(await clock.advance(by: .milliseconds(1)) == 1)
+        #expect(await events.next() == .failed("Lost the terminal helper."))
+        #expect({ if case .unavailable = client.currentStatus { true } else { false } }())
+
+        // An answer after that must not bring half a connection back.
+        let (stray, fd) = TestFrameClient.pair()
+        late(fd, nil)
+        // The end of the stream, not the wait's own limit.
+        #expect(await stray.messages.next() == .some(nil))
+        #expect({ if case .unavailable = client.currentStatus { true } else { false } }())
+        withExtendedLifetime(transport) {}
+        stray.close()
+    }
+
+    @Test func sleepDoesNotUseUpTheBound() async throws {
+        let clock = TestClock()
+        let opener = FirstConnectOpener()
+        let client = HostClient(opener: opener, clock: clock, helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current, retry: .standard)
+        let events = AsyncMailbox<TransportEvent>()
+        let transport = try await Self.attachedTransport(client, opener: opener, events: events)
+        opener.helper.close()
+        #expect(await events.next() == .reattaching)
+        #expect(await opener.held.next() != nil)
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: .seconds(5)) == 0)
+        #expect(await clock.sleepMac(for: .seconds(3600)) == 1)
+        // It waits for the rest.
+        #expect(await clock.waitForSleepers(1))
+        #expect(client.currentStatus == .connecting)
+        #expect(await clock.advance(by: .milliseconds(14_999)) == 0)
+        #expect(await clock.advance(by: .milliseconds(1)) == 1)
+        #expect(await events.next() == .failed("Lost the terminal helper."))
+        withExtendedLifetime(transport) {}
+    }
+
+    private static func attachedTransport(_ client: HostClient, opener: FirstConnectOpener, events: AsyncMailbox<TransportEvent>) async throws -> HostSocketTransport {
+        client.start()
+        guard case .hello? = await opener.helper.next() else { throw Missing(what: "hello") }
+        opener.helper.send(ack)
+        let id = UUID()
+        let transport = HostSocketTransport(client: client)
+        transport.attach(sessionID: id) { events.put($0) }
+        #expect(await opener.helper.next() == .attach(sessionID: id))
+        opener.helper.send(.attached(info(id)))
+        #expect(await events.next() == .attached)
+        return transport
+    }
+
+    /// Ending the helper would end every program in it.
+    @Test func aReconnectNeverReplacesTheHelper() async throws {
+        let recovery = FakeRecovery(atOnce: true)
+        let rig = rig([.connect, .reject(peer: 82523)], recovery: recovery)
+        let first = try await rig.connectedHelper()
+        let (transport, events) = try await rig.attached(UUID(), on: first)
+        first.close()
+        #expect(await events.next() == .reattaching)
+        await runOutTheRetries(rig, sleepers: 2)
+        #expect(await events.next() == .failed("Lost the terminal helper."))
+        #expect(rig.isUnavailable)
+        #expect(recovery.callCount == 0)
+        withExtendedLifetime(transport) {}
+    }
+
+    @Test func afterALossTheNextCycleDoesNotReplaceTheHelper() async throws {
+        let recovery = FakeRecovery(atOnce: true)
+        let rig = rig([.connect, .reject(peer: 82523)], recovery: recovery)
+        let first = try await rig.connectedHelper()
+        let (transport, events) = try await rig.attached(UUID(), on: first)
+        first.close()
+        #expect(await events.next() == .reattaching)
+        await runOutTheRetries(rig, sleepers: 2)
+        #expect(await events.next() == .failed("Lost the terminal helper."))
+        _ = await rig.status.next { if case .unavailable = $0 { true } else { false } }
+        rig.client.start()
+        await runOutTheRetries(rig, sleepers: 1)
+        #expect(await rig.status.next { if case .unavailable = $0 { true } else { false } } != nil)
+        #expect(recovery.callCount == 0)
+        withExtendedLifetime(transport) {}
+    }
+
+    /// The ten retry sleeps of one 20 s limit.
+    private func runOutTheRetries(_ rig: Rig, sleepers: Int) async {
+        for _ in 0..<10 {
+            #expect(await rig.clock.waitForSleepers(sleepers))
+            await rig.clock.advance(by: .seconds(2))
+        }
+    }
+
+    @Test func aTabClosedMeanwhileIsClosedInTheHelper() async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let first = try await rig.connectedHelper()
+        let (id, other) = (UUID(), UUID())
+        let (transport, events) = try await rig.attached(id, on: first)
+        let (otherTransport, _) = try await rig.attached(other, on: first)
+        first.close()
+        #expect(await events.next() == .reattaching)
+        #expect(await rig.clock.waitForSleepers(2))
+        transport.close()
+        await rig.settle()
+        await rig.clock.advance(by: .milliseconds(250))
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .attach(sessionID: other))
+        #expect(await second.next() == .close(sessionID: id))
+        withExtendedLifetime(otherTransport) {}
+        second.close()
+    }
+
+    /// A close the socket didn't take isn't lost with it: the program would
+    /// run on without a Tab.
+    @Test func anUnsentCloseIsSentAfterTheReconnect() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let (id, other) = (UUID(), UUID())
+        let (transport, _) = try await rig.attached(id, on: first)
+        let (otherTransport, otherEvents) = try await rig.attached(other, on: first)
+        first.pauseReading()
+        otherTransport.sendInput(Data(repeating: 0x61, count: 4 * 1024 * 1024))
+        transport.close()
+        await rig.settle()
+        first.close()
+        #expect(await otherEvents.next() == .reattaching)
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .close(sessionID: id))
+        #expect(await second.next() == .attach(sessionID: other))
+        second.close()
+    }
+
+    @Test func anExitedTerminalIsNotAttachedAgain() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let (id, other) = (UUID(), UUID())
+        let (transport, events) = try await rig.attached(id, on: first)
+        let (otherTransport, _) = try await rig.attached(other, on: first)
+        first.send(.exited(HostExited(sessionID: id, status: 0, runtimeMilliseconds: 5)))
+        #expect(await events.next() == .exited(status: 0, runtimeMilliseconds: 5))
+        first.close()
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .attach(sessionID: other))
+        rig.client.send(.heartbeat)
+        #expect(await second.next() == .heartbeat)
+        #expect(events.buffered.isEmpty)
+        withExtendedLifetime((transport, otherTransport)) {}
+        second.close()
+    }
+
+    @Test func noReconnectAfterKillHelper() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let (transport, events) = try await rig.attached(UUID(), on: first)
+        rig.client.shutdownHelper()
+        #expect(await first.next() == .shutdown)
+        first.close()
+        #expect(await events.next() == .failed("Lost the terminal helper."))
+        #expect(rig.isUnavailable)
+        #expect(rig.opener.openCount == 1)
+        withExtendedLifetime(transport) {}
+    }
+
+    /// Lost again before everything is back: a delay between the attempts
+    /// and the first loss's limit, so a helper that fails on every attach
+    /// can't keep Batty connecting for good.
+    @Test func aConnectionLostWhileAttachingKeepsTheLimit() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let (transport, events) = try await rig.attached(UUID(), on: first)
+        first.close()
+        #expect(await events.next() == .reattaching)
+        for _ in 0..<10 {
+            let helper = try await rig.connectedHelper()
+            guard case .attach? = await helper.next() else { throw Missing(what: "attach") }
+            helper.close()
+            #expect(await events.next() == .reattaching)
+            // The limit and the delay.
+            #expect(await rig.clock.waitForSleepers(2))
+            await rig.clock.advance(by: .seconds(2))
+        }
+        #expect(await events.next() == .failed("Lost the terminal helper."))
+        withExtendedLifetime(transport) {}
+    }
+}
+
+/// Connects the first time; every later open waits for the test.
+nonisolated final class FirstConnectOpener: HostChannelOpening, @unchecked Sendable {
+    let helper: TestFrameClient
+    let held = AsyncMailbox<@Sendable (Int32?, String?) -> Void>()
+    private let clientFD: Int32
+    private let once = HostOnce()
+
+    init() {
+        (helper, clientFD) = TestFrameClient.pair()
+    }
+
+    func open(completion: @escaping @Sendable (Int32?, String?) -> Void) {
+        if once.claim() { completion(clientFD, nil) } else { held.put(completion) }
+    }
+}

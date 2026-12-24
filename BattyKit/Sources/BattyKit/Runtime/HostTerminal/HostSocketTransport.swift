@@ -50,12 +50,7 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
 
     func sendInput(_ data: Data) {
         guard let id = lock.withLock({ sessionID }) else { return }
-        var offset = 0
-        while offset < data.count {
-            let end = min(offset + HostFrame.maxDataChunk, data.count)
-            client.send(.input(sessionID: id, data.subdata(in: offset..<end)))
-            offset = end
-        }
+        client.sendInput(data, to: id)
     }
 
     func resize(cols: UInt16, rows: UInt16, xpixel: UInt16, ypixel: UInt16) {
@@ -84,7 +79,7 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
             sessionID = id
             self.events = events
         }
-        client.register(id) { [weak self] message in self?.handle(message) }
+        client.register(id, handler: { [weak self] in self?.handle($0) }, onLink: { [weak self] in self?.handle($0) })
     }
 
     private func unbind() -> UUID? {
@@ -100,6 +95,14 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
         }
         if let id { client.unregister(id) }
         return id
+    }
+
+    private func handle(_ event: HostClient.LinkEvent) {
+        guard let events = lock.withLock({ self.events }) else { return }
+        switch event {
+        case .reattaching: events(.reattaching)
+        case .inputLost: events(.inputLost)
+        }
     }
 
     /// Not after `unbind`, which can run while a message is handled.

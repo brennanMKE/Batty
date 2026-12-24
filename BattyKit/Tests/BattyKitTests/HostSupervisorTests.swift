@@ -167,6 +167,42 @@ nonisolated struct HostSupervisorTests {
         #expect(read == "ls -la\r")
     }
 
+    /// #1175: Batty gave the first connection up and attached on a second
+    /// one, before BattyHost noticed that the first is gone.
+    @Test func aSecondConnectionTakesOverATerminal() async throws {
+        let harness = SupervisorHarness()
+        let first = try #require(await harness.connectedClient())
+        let created = try #require(await harness.create(on: first))
+        let shell = try #require(harness.spawner.shell(0))
+        FakeShellReader.write(fd: shell.shellFD, "before,")
+        #expect(await first.output(of: created.id, containing: "before,") != nil)
+        first.send(.input(sessionID: created.id, Data("\u{1B}[200~cut".utf8)))
+        #expect(await FakeShellReader.read(fd: shell.shellFD, until: "cut") != nil)
+
+        let second = try #require(await harness.connectedClient())
+        second.send(.attach(sessionID: created.id))
+        var snapshot = Data()
+        while let message = await second.next() {
+            if case .snapshot(_, let bytes) = message { snapshot.append(bytes) }
+            if isAttached(message) { break }
+        }
+        #expect(String(decoding: snapshot, as: UTF8.self).contains("before,"))
+
+        // The rest of that paste, still in the old connection.
+        first.send(.input(sessionID: created.id, Data("rm\r\u{1B}[201~".utf8)))
+        #expect(await sessions(first) != nil)
+        second.send(.input(sessionID: created.id, Data("new".utf8)))
+        #expect(await FakeShellReader.read(fd: shell.shellFD, until: "new") == "\u{1B}[201~new")
+
+        first.close()
+        #expect(await harness.event { $0 == .clientClosed } != nil)
+        FakeShellReader.write(fd: shell.shellFD, "after")
+        #expect(await second.output(of: created.id, containing: "after") == "after")
+        #expect(harness.spawner.spawned.count == 1)
+        #expect(await sessions(second)?.first?.attached == true)
+        second.close()
+    }
+
     @Test func resizeAppliesToMaster() async throws {
         let harness = SupervisorHarness()
         let client = try #require(await harness.connectedClient())

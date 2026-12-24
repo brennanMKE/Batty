@@ -128,6 +128,15 @@ public nonisolated enum HostProcessIdentity {
         get { lock.withLock { pid } }
         set { lock.withLock { pid = newValue } }
     }
+
+    nonisolated(unsafe) private static var protectedPID: pid_t?
+
+    /// The helper that must never be stopped, also while the connection to
+    /// it is made again and `helperPID` is nil.
+    static var protectedHelperPID: pid_t? {
+        get { lock.withLock { protectedPID } }
+        set { lock.withLock { protectedPID = newValue } }
+    }
 }
 
 /// The moment before a server's terminal Tab was created, so its shell
@@ -272,7 +281,7 @@ public nonisolated enum ServerJobResolver {
     /// Batty and every ancestor of Batty.
     static func protectedPids(selfPid: pid_t, snapshot: ProcessSnapshot) -> Set<pid_t> {
         var pids = Set([selfPid] + snapshot.ancestors(of: selfPid))
-        if let helper = HostProcessIdentity.helperPID { pids.insert(helper) }
+        if let helper = HostProcessIdentity.protectedHelperPID ?? HostProcessIdentity.helperPID { pids.insert(helper) }
         return pids
     }
 

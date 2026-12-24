@@ -85,6 +85,7 @@ nonisolated final class FakeSurfaceSink: HostSurfaceSink, @unchecked Sendable {
     enum Call: Equatable {
         case receive(Data)
         case replay(Data)
+        case discard
         case finish(UInt32, UInt64)
         case wait
     }
@@ -105,6 +106,11 @@ nonisolated final class FakeSurfaceSink: HostSurfaceSink, @unchecked Sendable {
 
     func receiveReplay(_ data: Data) {
         lock.withLock { recorded.append(.replay(data)) }
+    }
+
+    func discardPendingOutput() -> Int {
+        lock.withLock { recorded.append(.discard) }
+        return 0
     }
 
     func finish(exitCode: UInt32, runtimeMilliseconds: UInt64) {
@@ -210,6 +216,64 @@ nonisolated struct HostTerminalBridgeTests {
         transport.emit(.attached)
         bridge.handleWrite(Data("y".utf8))
         #expect(transport.calls.last == .input(Data("y".utf8)))
+    }
+
+    /// #1175: the Tab has a screen already, and the snapshot holds it and
+    /// what came since, so nothing may show twice.
+    @Test func aReattachReplacesTheScreenOnce() {
+        let (bridge, transport, sink) = makeBridge(mode: .reattach)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        transport.emit(.snapshot(Data("old".utf8)))
+        transport.emit(.attached)
+        transport.emit(.reattaching)
+        #expect(sink.calls == [.replay(Data("old".utf8))])
+        transport.emit(.snapshot(Data("old,".utf8)))
+        transport.emit(.snapshot(Data("missed".utf8)))
+        transport.emit(.attached)
+        transport.emit(.output(Data("live".utf8)))
+        #expect(sink.calls == [.replay(Data("old".utf8)), .discard, .replay(Data("\u{1B}cold,missed".utf8)), .receive(Data("live".utf8))])
+    }
+
+    @Test func aReattachSendsTheSizeAgain() {
+        let (bridge, transport, _) = makeBridge(mode: .reattach)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.handleResize(cols: 100, rows: 30, xpixel: 0, ypixel: 0)
+        transport.emit(.attached)
+        let before = transport.calls.count
+        transport.emit(.reattaching)
+        #expect(transport.calls.count == before)
+        transport.emit(.attached)
+        #expect(Array(transport.calls.dropFirst(before)) == [.resize(100, 30)])
+    }
+
+    @Test func aHalfReceivedSnapshotIsDropped() {
+        let (bridge, transport, sink) = makeBridge(mode: .reattach)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        transport.emit(.snapshot(Data("half".utf8)))
+        transport.emit(.reattaching)
+        transport.emit(.snapshot(Data("whole".utf8)))
+        transport.emit(.attached)
+        #expect(sink.calls == [.discard, .replay(Data("\u{1B}cwhole".utf8))])
+    }
+
+    /// A create that never arrived starts its shell only now: there is no
+    /// snapshot, and a later one isn't a replacement.
+    @Test func aShellStartedAfterTheLossShowsItsOutputAsIs() {
+        let (bridge, transport, sink) = makeBridge()
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        transport.emit(.reattaching)
+        transport.emit(.output(Data("prompt".utf8)))
+        #expect(sink.calls == [.receive(Data("prompt".utf8))])
+    }
+
+    @Test func lostInputDoesNotEndTheTab() {
+        let (bridge, transport, sink) = makeBridge(mode: .reattach)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        transport.emit(.attached)
+        transport.emit(.inputLost)
+        #expect(sink.calls.isEmpty)
+        bridge.handleWrite(Data("x".utf8))
+        #expect(transport.calls.last == .input(Data("x".utf8)))
     }
 
     @Test func attachedWithoutASnapshotReplaysNothing() {

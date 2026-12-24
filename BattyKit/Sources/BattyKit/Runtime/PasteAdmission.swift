@@ -11,11 +11,16 @@ public extension Notification.Name {
     nonisolated static let battyPasteRefused = Notification.Name("co.sstools.Batty.pasteRefused")
 }
 
+/// Input that didn't reach its terminal: a refused paste, or what was lost
+/// with the connection to the helper.
 public nonisolated struct PasteRefusal: Identifiable, Equatable, Sendable {
     public enum Reason: Equatable, Sendable {
         case tooLarge(bytes: Int, limit: Int)
         /// Too much input already waits for the program.
         case notReading
+        /// The connection to the terminal helper was lost with input on its
+        /// way, and is back (#1175).
+        case connectionLost
     }
 
     public let id = UUID()
@@ -31,6 +36,7 @@ public nonisolated struct PasteRefusal: Identifiable, Equatable, Sendable {
         switch reason {
         case .tooLarge: "This text is too large to paste"
         case .notReading: "This text couldn’t be pasted"
+        case .connectionLost: "Some of your input is missing"
         }
     }
 
@@ -40,6 +46,8 @@ public nonisolated struct PasteRefusal: Identifiable, Equatable, Sendable {
             "It is \(Self.size(bytes)). Batty can paste up to \(Self.size(limit)) at once. Nothing was pasted."
         case .notReading:
             "The program in this terminal isn’t reading its input. Nothing was pasted."
+        case .connectionLost:
+            "Batty lost its connection to the terminal helper for a moment. Some of what you typed or pasted didn’t reach this terminal. Check it before you go on."
         }
     }
 

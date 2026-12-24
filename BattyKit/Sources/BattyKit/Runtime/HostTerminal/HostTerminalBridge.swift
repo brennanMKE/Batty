@@ -11,7 +11,10 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// production; a recording stand-in in tests, because its test initializer
 /// is internal to its package. `receiveReplay` parses earlier output with
 /// the surface's replies to queries in it dropped inside libghostty.
+/// `discardPendingOutput` drops what isn't parsed yet, before a replay of
+/// the whole screen takes its place.
 nonisolated protocol HostSurfaceSink: AnyObject, Sendable {
+    @discardableResult func discardPendingOutput() -> Int
     func receive(_ data: Data)
     func receiveReplay(_ data: Data)
     func finish(exitCode: UInt32, runtimeMilliseconds: UInt64)
@@ -158,6 +161,9 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     /// libghostty wants a whole screen in one replay write, and the helper
     /// sends it in chunks, so they collect here until `.attached`.
     private var pendingSnapshot = Data()
+    /// Set while the transport attaches a Tab that has a screen already
+    /// (#1175): the next snapshot replaces it.
+    private var replacesScreen = false
 
     init(tabID: UUID, inputs: HostSpawnInputs, transport: any TerminalTransport, mode: Mode = .start, fallback: (@Sendable () -> any TerminalTransport)? = nil) {
         self.tabID = tabID
@@ -377,9 +383,18 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
                 unconfirmedInput = nil
                 pendingSnapshot.append(data)
             }
+        case .reattaching:
+            lock.withLock {
+                pendingSnapshot = Data()
+                replacesScreen = true
+            }
         case .attached:
-            lock.withLock { unconfirmedInput = nil }
+            let wasReattaching = lock.withLock {
+                unconfirmedInput = nil
+                return replacesScreen
+            }
             flushSnapshot(sink: sink)
+            if wasReattaching { sendCurrentSize(generation: eventGeneration) }
         case .output(let data):
             flushSnapshot(sink: sink)
             sink.receive(data)
@@ -410,23 +425,39 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             }
         case .inputRefused:
             PasteRefusal(tabID: tabID, reason: .notReading).post()
+        case .inputLost:
+            PasteRefusal(tabID: tabID, reason: .connectionLost).post()
         case .failed(let message):
             lock.withLock { pendingSnapshot = Data() }
             fail(message, sink: sink)
         }
     }
 
-    /// Only a freshly made sink is ever attached, so nothing is queued ahead
-    /// of the replay. A path that re-attaches a live surface should call
-    /// `discardPendingOutput()` on it right before `receiveReplay`.
+    /// A first attach has a freshly made sink with nothing queued ahead of
+    /// the replay. After a reconnect the snapshot holds what the sink showed
+    /// and what it missed, so it starts from a reset, in the same write.
     private func flushSnapshot(sink: any HostSurfaceSink) {
-        let snapshot = lock.withLock {
-            defer { pendingSnapshot = Data() }
-            return pendingSnapshot
+        let (snapshot, replaces) = lock.withLock {
+            defer {
+                pendingSnapshot = Data()
+                replacesScreen = false
+            }
+            return (pendingSnapshot, replacesScreen)
         }
-        if !snapshot.isEmpty {
+        guard !snapshot.isEmpty else { return }
+        if replaces {
+            sink.discardPendingOutput()
+            sink.receiveReplay(Data("\u{1B}c".utf8) + snapshot)
+        } else {
             sink.receiveReplay(snapshot)
         }
+    }
+
+    /// A resize can have been lost with the connection.
+    private func sendCurrentSize(generation current: Int) {
+        let (viewport, transport) = lock.withLock { (closed || current != generation ? nil : viewport, self.transport) }
+        guard let viewport else { return }
+        transport.resize(cols: viewport.cols, rows: viewport.rows, xpixel: viewport.xpixel, ypixel: viewport.ypixel)
     }
 
     private func fail(_ message: String, sink: any HostSurfaceSink) {
@@ -460,6 +491,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         restartAfterExit = false
         generation += 1
         pendingSnapshot = Data()
+        replacesScreen = false
         let current = generation
         let spec = HostSpawnSpecBuilder.build(inputs, cols: viewport.cols, rows: viewport.rows)
         let transport = transport
@@ -488,6 +520,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         restoreOutcome = nil
         restartAfterExit = false
         pendingSnapshot = Data()
+        replacesScreen = false
         started = false
         acceptsInput = false
         pendingInput = (unconfirmedInput ?? Data()) + pendingInput

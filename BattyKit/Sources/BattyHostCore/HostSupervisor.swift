@@ -160,6 +160,9 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
             guard let session = session(id, for: client) else { return }
             if session.attachedClient === client { detachClient(from: session) }
         case .input(let id, let bytes):
+            // A client that attached again on a new connection can have left
+            // input in the old one: the rest of a paste that was closed.
+            guard let attached = sessions[id]?.attachedClient, attached === client else { return }
             if sessions[id]?.write(bytes) == true {
                 client.send(.error(HostErrorReply(code: .inputRefused, message: "The program isn't reading its input.", sessionID: id)))
             }

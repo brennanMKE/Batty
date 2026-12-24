@@ -636,12 +636,13 @@ def kill_checks(a, g, sig, prefix, until=None):
     app_before = before.get("app", "")
     r.append((prefix + "no-hang", None if ping.startswith("ok") and f"app={app_before}" in ping else
               f"{prefix}no-hang: {ping or 'no ping.txt'} (app before {app_before})"))
-    unavailable = any("terminal helper connection: unavailable" in l for l in lines)
+    # Batty connects again, to a new helper (#1175); an app without that gives up at once.
+    noticed = any("terminal helper connection lost (" in l or "terminal helper connection: unavailable" in l for l in lines)
     lost = sum("helper error for a terminal: Lost the terminal helper." in l for l in lines)
     want = len(tab_ids(layout))
     # One error per connected Tab; a Tab connects only once it is first shown.
-    r.append((prefix + "lost-helper-logged", None if unavailable and 1 <= lost <= want else
-              f"{prefix}lost-helper-logged: unavailable {unavailable}, {lost} lost-helper errors, expected 1 to {want} (one per shown Tab)"))
+    r.append((prefix + "lost-helper-logged", None if noticed and 1 <= lost <= want else
+              f"{prefix}lost-helper-logged: loss noticed {noticed}, {lost} lost-helper errors, expected 1 to {want} (one per shown Tab)"))
     alive = [p for p in shells if p in procs and not procs[p][1].startswith("Z")]
     r.append((prefix + "no-orphans", None if shells and not alive else
               f"{prefix}no-orphans: {len(shells)} shells, still alive {alive}"))

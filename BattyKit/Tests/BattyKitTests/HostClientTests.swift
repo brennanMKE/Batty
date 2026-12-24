@@ -490,6 +490,7 @@ nonisolated final class BlockingSink: HostSurfaceSink, @unchecked Sendable {
     private let gate = DispatchSemaphore(value: 0)
 
     func receive(_ data: Data) {}
+    func discardPendingOutput() -> Int { 0 }
     func finish(exitCode: UInt32, runtimeMilliseconds: UInt64) {}
 
     func receiveReplay(_ data: Data) {

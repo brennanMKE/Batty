@@ -2,8 +2,8 @@
 
 import SwiftUI
 
-/// Says, as a sheet on the Window that holds the Tab, that a paste was
-/// refused. It only ever answers the user's own paste or drop.
+/// Says, as a sheet on the Window that holds the Tab, that a paste was refused
+/// or that input was lost with the connection to the helper.
 struct PasteRefusalAlert: ViewModifier {
     let windowRuntime: WindowRuntime
     @State private var refusal: PasteRefusal?

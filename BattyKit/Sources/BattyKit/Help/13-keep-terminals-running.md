@@ -41,6 +41,8 @@ The quit question counts only the terminals that will close: "N terminals will c
 
 If Batty can't reach the helper, a new Tab shows "[The terminal helper isn't available. This tab runs inside Batty and ends when Batty quits.]" and works like any other Tab.
 
+If Batty loses its connection to a helper that is still running, it connects again within 20 seconds and your open terminals go on, with their recent output. Only if that fails does a Tab say "Lost the terminal helper." If something you typed or pasted got lost on the way, Batty tells you.
+
 After an update that changes the helper's version, Helper details says "The terminal helper is from a different version of Batty. Running terminals keep running. Restart the helper to use the new version: this closes them." Your running terminals are fine. **Kill Helper…** starts the new helper and closes them.
 
 ## Turning it off

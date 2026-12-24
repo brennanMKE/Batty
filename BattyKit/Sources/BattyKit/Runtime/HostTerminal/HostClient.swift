@@ -352,6 +352,41 @@ nonisolated final class HostClient: @unchecked Sendable {
 
     typealias Handler = @Sendable (HostMessage) -> Void
 
+    /// What a lost connection means for one Terminal Session (#1175).
+    enum LinkEvent: Sendable, Equatable {
+        /// The connection is gone; the client connects and attaches again.
+        /// What comes next replaces the screen.
+        case reattaching
+        /// It is attached again, but input was dropped on the way.
+        case inputLost
+    }
+
+    private struct Registration {
+        var handler: Handler
+        var onLink: @Sendable (LinkEvent) -> Void
+    }
+
+    /// A Terminal Session this client opened in the helper, so a lost
+    /// connection can be put back for it.
+    private struct Attachment {
+        /// Attached again in the order they were opened.
+        var order: Int
+        /// Kept until the helper answers it.
+        var create: HostCreate?
+        /// A lost connection's attachment, not answered yet on a new one.
+        var isReattaching = false
+        /// The helper closed a paste that was cut, or keys are missing, so
+        /// what the user typed after that must not run on its own.
+        var dropsInput = false
+        /// The input given to this connection's socket.
+        var sent = BracketedPasteScanner()
+    }
+
+    private struct OutgoingFrame {
+        var message: HostMessage
+        var data: Data
+    }
+
     static let shared: HostClient = {
         let variant = currentVariant
         return HostClient(
@@ -389,9 +424,25 @@ nonisolated final class HostClient: @unchecked Sendable {
     private var fd: Int32 = -1
     private var readSource: DispatchSourceRead?
     private var writeSource: DispatchSourceWrite?
-    private var outgoing = Data()
+    private var outgoing: [OutgoingFrame] = []
+    /// How much of the first outgoing frame is written.
+    private var outgoingOffset = 0
     private var decoder = HostFrameDecoder()
-    private var handlers: [UUID: Handler] = [:]
+    private var handlers: [UUID: Registration] = [:]
+    private var attachments: [UUID: Attachment] = [:]
+    private var nextAttachment = 0
+    /// What a lost connection still owed the helper (a close, a forget). It
+    /// goes before anything is attached again.
+    private var owed: [HostMessage] = []
+    /// Uptime of the loss, until every Terminal Session is attached again.
+    /// One limit for all of it, also when a new connection is lost too.
+    private var reconnectingSince: Duration?
+    private var reconnectLimitTask: Task<Void, Never>?
+    /// Batty asked the helper to end, so losing it isn't an accident.
+    private var askedToShutDown = false
+    /// The helper this client lost may still run the user's programs, so no
+    /// recovery may end it until a helper answers again.
+    private var mayNotReplace = false
     private var waitingForConnection: [(message: HostMessage, onFailure: (@Sendable () -> Void)?)] = []
     private var listWaiters: [@Sendable ([HostSessionInfo]?) -> Void] = []
     private var heartbeat: HeartbeatMonitor?
@@ -544,7 +595,7 @@ nonisolated final class HostClient: @unchecked Sendable {
     private func attemptFailed(_ failure: HostChannelOpenFailure) {
         guard case .connecting = status, !recovering else { return }
         var failure = failure
-        if failure.rejected, failure.peerPID == 0, let located = locatedPeer() {
+        if failure.rejected, !mayNotReplace, failure.peerPID == 0, let located = locatedPeer() {
             failure.peerPID = located
         }
         let reason = failure.reason
@@ -556,7 +607,7 @@ nonisolated final class HostClient: @unchecked Sendable {
         if failure.rejected, failure.peerPID > 0, let identity = recovery?.identify(failure.peerPID) {
             attemptLog.note(identity)
         }
-        if failure.rejected, let recovery, !recoveryUsed, recovery.replacesAtOnce(attemptLog.failure()) {
+        if failure.rejected, let recovery, !recoveryUsed, !mayNotReplace, recovery.replacesAtOnce(attemptLog.failure()) {
             beginRecovery(attemptLog.failure())
             return
         }
@@ -597,7 +648,7 @@ nonisolated final class HostClient: @unchecked Sendable {
     /// the helper that replaces this one.
     @discardableResult
     private func beginRecovery(_ failure: HostConnectFailure) -> Bool {
-        guard let recovery, !recoveryUsed else { return false }
+        guard let recovery, !recoveryUsed, !mayNotReplace else { return false }
         recoveryUsed = true
         recovering = true
         attemptInFlight = false
@@ -643,26 +694,187 @@ nonisolated final class HostClient: @unchecked Sendable {
         attempt()
     }
 
-    func register(_ sessionID: UUID, handler: @escaping Handler) {
-        queue.async { self.handlers[sessionID] = handler }
+    // MARK: - Reconnecting
+
+    /// The connected helper went away. With Terminal Sessions in it (or a
+    /// list request, whose nil answer would make the restore pass start new
+    /// shells), connect again and attach them: their programs may well run
+    /// on. Every other loss fails as before.
+    private func lost(_ reason: String) {
+        guard case .connected = status, !askedToShutDown, !retry.delays.isEmpty, !(attachments.isEmpty && listWaiters.isEmpty) else {
+            if case .connected = status, !askedToShutDown { mayNotReplace = true }
+            if case .connecting = status, reconnectingSince != nil {
+                attemptFailed(reason)
+            } else {
+                fail(.unavailable(reason))
+            }
+            return
+        }
+        logger.notice("terminal helper connection lost (\(reason, privacy: .public)); connecting again for \(self.attachments.count, privacy: .public) terminals")
+        mayNotReplace = true
+        keepUnsent()
+        closeSocket()
+        let since = reconnectingSince
+        let attemptsSoFar = attempts
+        setStatus(.connecting)
+        beginCycle()
+        for id in attachments.keys {
+            attachments[id]?.isReattaching = true
+            handlers[id]?.onLink(.reattaching)
+        }
+        if let since {
+            // Lost again before everything was back: the same limit, and no
+            // immediate attempt, so a helper that keeps failing isn't hammered.
+            firstAttemptAt = since
+            attempts = attemptsSoFar
+            attemptFailed(reason)
+        } else {
+            reconnectingSince = firstAttemptAt
+            limitReconnect()
+            attempt()
+        }
+    }
+
+    /// Sorts what the socket didn't take. Input is never sent later: the
+    /// helper closes an open paste when its client goes, so the rest of a cut
+    /// one would run as typed lines. Only where the frame that opens the
+    /// Terminal Session didn't go out either is its input still whole.
+    private func keepUnsent() {
+        var unopened: Set<UUID> = []
+        var held: [HostMessage] = []
+        var cut: Set<UUID> = []
+        var stillOwed: [HostMessage] = []
+        for frame in outgoing {
+            switch frame.message {
+            case .create(let create): unopened.insert(create.sessionID)
+            case .attach(let id): unopened.insert(id)
+            case .input(let id, _):
+                if unopened.contains(id) { held.append(frame.message) } else { cut.insert(id) }
+            case .resize: held.append(frame.message)
+            case .close, .detach, .forget, .kill, .setMetadata, .restoreComplete: stillOwed.append(frame.message)
+            default: break
+            }
+        }
+        for (id, attachment) in attachments {
+            if cut.contains(id) || (attachment.sent.isOpen && !unopened.contains(id)) { attachments[id]?.dropsInput = true }
+            attachments[id]?.sent = BracketedPasteScanner()
+        }
+        owed = stillOwed + owed
+        let waitingLists = waitingForConnection.count { $0.message == .listSessions }
+        let lists = Array(repeating: HostMessage.listSessions, count: max(0, listWaiters.count - waitingLists))
+        // What still waited behind a cut paste is input after it.
+        let waiting = waitingForConnection.filter {
+            guard case .input(let id, _) = $0.message else { return true }
+            return attachments[id]?.dropsInput != true
+        }
+        waitingForConnection = (lists + held).map { ($0, nil) } + waiting
+    }
+
+    /// The limit for a reconnect: an open that is never answered has none
+    /// of its own.
+    private func limitReconnect() {
+        guard let since = reconnectingSince else { return }
+        let bound = Duration.seconds(retry.bound)
+        let left = bound - (clock.uptime - since)
+        let clock = clock
+        reconnectLimitTask = Task { [weak self] in
+            await clock.sleep(for: left)
+            guard let self, !Task.isCancelled else { return }
+            self.queue.async {
+                guard self.reconnectingSince == since else { return }
+                // The Mac slept through a part of it.
+                guard self.clock.uptime - since >= bound else { return self.limitReconnect() }
+                guard case .connecting = self.status else { return }
+                self.generation += 1
+                self.fail(.unavailable("The terminal helper didn't answer."))
+            }
+        }
+    }
+
+    private func endReconnect() {
+        reconnectingSince = nil
+        reconnectLimitTask?.cancel()
+        reconnectLimitTask = nil
+    }
+
+    /// Also waits for the lists: a helper that fails on each one would
+    /// otherwise get a fresh limit, and an immediate attempt, every time.
+    private func endReconnectIfAttached() {
+        guard isConnected, reconnectingSince != nil, listWaiters.isEmpty, !attachments.values.contains(where: \.isReattaching) else { return }
+        endReconnect()
+    }
+
+    /// After `helloAck`: what the last connection still owed, the Terminal
+    /// Sessions it had, then what waited. Each step stops when this
+    /// connection is lost too, and the rest stays for the next one.
+    private func sendAfterConnecting() {
+        while isConnected, !owed.isEmpty { write(owed.removeFirst()) }
+        for (id, attachment) in attachments.sorted(by: { $0.value.order < $1.value.order }) where isConnected {
+            // BattyHost attaches when it already has the id.
+            write(attachment.create.map { .create($0) } ?? .attach(sessionID: id))
+        }
+        while isConnected, !waitingForConnection.isEmpty { write(waitingForConnection.removeFirst().message) }
+        endReconnectIfAttached()
+    }
+
+    private var isConnected: Bool {
+        if case .connected = status { true } else { false }
+    }
+
+    /// The helper has answered for this Terminal Session: it takes input again.
+    private func opened(_ id: UUID) {
+        attachments[id]?.isReattaching = false
+        if attachments[id]?.dropsInput == true {
+            attachments[id]?.dropsInput = false
+            handlers[id]?.onLink(.inputLost)
+        }
+        endReconnectIfAttached()
+    }
+
+    private func forgetAttachment(_ id: UUID) {
+        attachments.removeValue(forKey: id)
+        endReconnectIfAttached()
+    }
+
+    func register(_ sessionID: UUID, handler: @escaping Handler, onLink: @escaping @Sendable (LinkEvent) -> Void = { _ in }) {
+        queue.async { self.handlers[sessionID] = Registration(handler: handler, onLink: onLink) }
     }
 
     func unregister(_ sessionID: UUID) {
-        queue.async { self.handlers.removeValue(forKey: sessionID) }
+        queue.async { [self] in
+            handlers.removeValue(forKey: sessionID)
+            if attachments[sessionID] != nil { forgetAttachment(sessionID) }
+        }
+    }
+
+    /// `data` in order and without anything between its frames, so a
+    /// connection lost in the middle of it can't take only its beginning.
+    func sendInput(_ data: Data, to sessionID: UUID) {
+        queue.async { [self] in
+            var offset = 0
+            while offset < data.count {
+                let end = min(offset + HostFrame.maxDataChunk, data.count)
+                deliver(.input(sessionID: sessionID, data.subdata(in: offset..<end)))
+                offset = end
+            }
+        }
     }
 
     /// Sends now when connected, after `helloAck` while connecting. Returns
     /// false, on the queue, when it can't be sent at all.
     func send(_ message: HostMessage, onFailure: (@Sendable () -> Void)? = nil) {
-        queue.async { [self] in
-            switch status {
-            case .connected:
-                write(message)
-            case .connecting:
-                waitingForConnection.append((message, onFailure))
-            default:
-                onFailure?()
-            }
+        queue.async { self.deliver(message, onFailure: onFailure) }
+    }
+
+    private func deliver(_ message: HostMessage, onFailure: (@Sendable () -> Void)? = nil) {
+        if case .input(let id, _) = message, attachments[id]?.dropsInput == true { return }
+        switch status {
+        case .connected:
+            write(message)
+        case .connecting:
+            waitingForConnection.append((message, onFailure))
+        default:
+            onFailure?()
         }
     }
 
@@ -693,7 +905,7 @@ nonisolated final class HostClient: @unchecked Sendable {
         let result = HostFlushResult()
         queue.async { [self] in
             if fd >= 0 { flush() }
-            result.set(outgoing.isEmpty && waitingForConnection.isEmpty)
+            result.set(outgoing.isEmpty && owed.isEmpty && waitingForConnection.isEmpty)
             done.signal()
         }
         guard done.wait(timeout: .now() + timeout) == .success else { return false }
@@ -737,7 +949,7 @@ nonisolated final class HostClient: @unchecked Sendable {
             } else if case .connecting = status {
                 attemptFailed("The terminal helper closed the connection.")
             } else {
-                fail(.unavailable("The terminal helper closed the connection."))
+                lost("The terminal helper closed the connection.")
             }
             return
         }
@@ -745,7 +957,7 @@ nonisolated final class HostClient: @unchecked Sendable {
         do {
             frames = try decoder.append(Data(buffer[0..<count]))
         } catch {
-            fail(.unavailable("The terminal helper sent a bad frame: \(error)"))
+            lost("The terminal helper sent a bad frame: \(error)")
             return
         }
         heartbeat?.received()
@@ -767,10 +979,10 @@ nonisolated final class HostClient: @unchecked Sendable {
             statusLock.withLock { publishedKeepsAllInput = ack.keepsAllInput ?? false }
             logger.info("connected to helper pid=\(ack.helperPID, privacy: .public) version=\(ack.helperVersion, privacy: .public)")
             setStatus(.connected(helperPID: ack.helperPID, helperVersion: ack.helperVersion, protocolVersion: ack.protocolVersion))
-            let waiting = waitingForConnection
-            waitingForConnection.removeAll()
-            waiting.forEach { write($0.message) }
+            askedToShutDown = false
+            mayNotReplace = false
             startHeartbeat()
+            sendAfterConnecting()
         case .error(let error) where error.code == .protocolMismatch:
             logger.error("helper protocol mismatch: \(error.message, privacy: .public)")
             // This helper passed the code-signing check: never replace it from
@@ -778,42 +990,102 @@ nonisolated final class HostClient: @unchecked Sendable {
             fail(.versionMismatch(helper: nil, app: protocolVersion), closeNow: false)
         case .error(let error):
             if let id = error.sessionID {
-                handlers[id]?(message)
+                handleError(error, for: id)
             } else {
                 logger.error("helper error \(error.code.rawValue, privacy: .public): \(error.message, privacy: .public)")
             }
         case .sessions(let list):
             guard !listWaiters.isEmpty else { return }
             listWaiters.removeFirst()(list)
+            endReconnectIfAttached()
         case .heartbeat:
             break
-        case .created(let id, _), .attach(let id), .detach(let id), .close(let id), .forget(let id),
+        case .created(let id, _):
+            attachments[id]?.create = nil
+            handlers[id]?.handler(message)
+            opened(id)
+        case .attach(let id), .detach(let id), .close(let id), .forget(let id),
              .output(let id, _), .snapshot(let id, _), .input(let id, _), .setMetadata(let id, _), .kill(let id, _):
-            handlers[id]?(message)
+            handlers[id]?.handler(message)
         case .attached(let info):
-            handlers[info.id]?(message)
+            handlers[info.id]?.handler(message)
+            opened(info.id)
         case .exited(let exited):
-            handlers[exited.sessionID]?(message)
+            forgetAttachment(exited.sessionID)
+            handlers[exited.sessionID]?.handler(message)
         case .resize(let resize):
-            handlers[resize.sessionID]?(message)
+            handlers[resize.sessionID]?.handler(message)
         case .create(let create):
-            handlers[create.sessionID]?(message)
+            handlers[create.sessionID]?.handler(message)
         case .hello, .listSessions, .shutdown, .restoreComplete:
             break
         }
     }
 
+    private func handleError(_ error: HostErrorReply, for id: UUID) {
+        guard error.code == .unknownSession || error.code == .spawnFailed else {
+            handlers[id]?.handler(.error(error))
+            return
+        }
+        guard attachments[id] != nil else {
+            // Its Tab was told already: this answers a later frame, such as
+            // the size sent behind an attach that failed.
+            logger.notice("helper error for a terminal that isn't attached: \(error.message, privacy: .public)")
+            return
+        }
+        forgetAttachment(id)
+        var error = error
+        // The helper was started anew: its programs are gone, also that of a
+        // restored Tab first shown after that.
+        if error.code == .unknownSession {
+            logger.notice("attach refused: \(error.message, privacy: .public)")
+            error.message = Self.lostMessage
+        }
+        handlers[id]?.handler(.error(error))
+    }
+
+    private static let lostMessage = "Lost the terminal helper."
+
     private func write(_ message: HostMessage) {
         guard fd >= 0 else { return }
-        outgoing.append(message.encoded())
+        note(message)
+        outgoing.append(OutgoingFrame(message: message, data: message.encoded()))
         flush()
+    }
+
+    private func note(_ message: HostMessage) {
+        switch message {
+        case .create(let create):
+            openAttachment(create.sessionID)
+            attachments[create.sessionID]?.create = create
+        case .attach(let id):
+            openAttachment(id)
+        case .input(let id, let bytes):
+            attachments[id]?.sent.feed(bytes)
+        case .close(let id), .detach(let id), .forget(let id):
+            if attachments[id] != nil { forgetAttachment(id) }
+        case .shutdown:
+            askedToShutDown = true
+        default:
+            break
+        }
+    }
+
+    private func openAttachment(_ id: UUID) {
+        guard attachments[id] == nil else { return }
+        attachments[id] = Attachment(order: nextAttachment)
+        nextAttachment += 1
     }
 
     private func flush() {
         while fd >= 0, !outgoing.isEmpty {
-            let written = outgoing.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+            let written = outgoing[0].data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress! + outgoingOffset, $0.count - outgoingOffset) }
             if written > 0 {
-                outgoing.removeFirst(written)
+                outgoingOffset += written
+                if outgoingOffset == outgoing[0].data.count {
+                    outgoing.removeFirst()
+                    outgoingOffset = 0
+                }
                 continue
             }
             if written < 0, errno == EINTR { continue }
@@ -826,7 +1098,7 @@ nonisolated final class HostClient: @unchecked Sendable {
                 }
                 return
             }
-            fail(.unavailable("Writing to the terminal helper failed (errno \(errno))."))
+            lost("Writing to the terminal helper failed (errno \(errno)).")
             return
         }
         writeSource?.cancel()
@@ -840,6 +1112,7 @@ nonisolated final class HostClient: @unchecked Sendable {
         readSource = nil
         fd = -1
         outgoing.removeAll()
+        outgoingOffset = 0
         heartbeatTask?.cancel()
         heartbeatTask = nil
         heartbeat = nil
@@ -850,6 +1123,9 @@ nonisolated final class HostClient: @unchecked Sendable {
         if closeNow { closeSocket() }
         retryTask?.cancel()
         retryTask = nil
+        endReconnect()
+        attachments.removeAll()
+        owed.removeAll()
         setStatus(newStatus)
         let unsent = waitingForConnection
         waitingForConnection.removeAll()
@@ -857,8 +1133,8 @@ nonisolated final class HostClient: @unchecked Sendable {
         let waiters = listWaiters
         listWaiters.removeAll()
         waiters.forEach { $0(nil) }
-        let lost = HostMessage.error(HostErrorReply(code: .unknownSession, message: "Lost the terminal helper."))
-        for handler in handlers.values { handler(lost) }
+        let lost = HostMessage.error(HostErrorReply(code: .unknownSession, message: Self.lostMessage))
+        for registration in handlers.values { registration.handler(lost) }
     }
 
     private func setStatus(_ newStatus: Status) {
@@ -879,8 +1155,19 @@ nonisolated final class HostClient: @unchecked Sendable {
             } else {
                 HostProcessIdentity.helperPID = nil
             }
+            HostProcessIdentity.protectedHelperPID = Self.protectedHelperPID(newStatus, before: HostProcessIdentity.protectedHelperPID)
         }
         statusObservers.forEach { $0(newStatus) }
+    }
+
+    /// Stays while the connection is made again: that helper still runs the
+    /// user's programs.
+    static func protectedHelperPID(_ status: Status, before: pid_t?) -> pid_t? {
+        switch status {
+        case .connected(let pid, _, _): pid
+        case .connecting: before
+        default: nil
+        }
     }
 
     // MARK: - Heartbeat
@@ -909,7 +1196,7 @@ nonisolated final class HostClient: @unchecked Sendable {
             guard !socketHasInput() else { return }
             let silence: TimeInterval = monitor.silence(at: now) / .seconds(1)
             logger.error("terminal helper: no answer for \(silence, format: .fixed(precision: 1), privacy: .public)s")
-            fail(.unavailable("The terminal helper stopped answering."))
+            lost("The terminal helper stopped answering.")
             return
         }
         if monitor.due(at: now) {

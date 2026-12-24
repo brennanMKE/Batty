@@ -10,10 +10,8 @@ import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "RemoteTerminalBridge")
 
-/// The surface side of a remote Tab. A reconnect whose reply can't be joined
-/// to the screen rebuilds it, so pending output must be droppable first.
+/// The surface side of a remote Tab.
 nonisolated protocol RemoteSurfaceSink: HostSurfaceSink {
-    @discardableResult func discardPendingOutput() -> Int
     /// Bytes from `offset` on are output this Tab never saw: their bells and
     /// notifications ring once the replay is parsed.
     func receiveReplay(_ data: Data, unseenFrom offset: Int)

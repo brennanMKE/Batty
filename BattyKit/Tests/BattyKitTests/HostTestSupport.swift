@@ -251,7 +251,10 @@ nonisolated final class TestFrameClient: @unchecked Sendable {
     }
 
     func send(_ message: HostMessage) {
-        let data = message.encoded()
+        sendRaw(message.encoded())
+    }
+
+    func sendRaw(_ data: Data) {
         data.withUnsafeBytes { buffer in
             var offset = 0
             while offset < buffer.count {

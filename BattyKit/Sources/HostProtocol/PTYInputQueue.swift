@@ -32,6 +32,13 @@ public nonisolated struct BracketedPasteScanner: Codable, Equatable, Sendable {
         return nil
     }
 
+    /// Whether the stream ends inside a paste, or inside one of its markers.
+    public var isOpen: Bool { !closing.isEmpty }
+
+    public mutating func feed(_ data: Data) {
+        data.withUnsafeBytes { feed($0) }
+    }
+
     mutating func feed(_ bytes: UnsafeRawBufferPointer) {
         var index = 0
         while let next = scan(bytes, from: index) { index = next }

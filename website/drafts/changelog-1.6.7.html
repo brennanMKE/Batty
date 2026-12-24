@@ -58,7 +58,8 @@
                 <li><strong>Terminals go on after the Mac sleeps.</strong> With Keep terminals running on, terminals could
                 say "Lost the terminal helper." after the Mac had slept for more than 15 seconds, and the next key closed
                 the Tab. The programs in them were fine. Batty no longer counts time asleep, or time it was busy itself,
-                as the helper not answering. (#1175)</li>
+                as the helper not answering. If the connection to the helper is really lost, Batty now connects again and
+                brings the terminals back instead of ending their Tabs. (#1175)</li>
                 <li><strong>The last output of a remote command is shown.</strong> If a command in a remote Tab ended while the
                 Mac slept or was offline, the Tab said so but didn't show what the command had printed meanwhile, and closing
                 the Tab deleted it from the server. The Tab now shows it, and says so if some is missing. If it can't be

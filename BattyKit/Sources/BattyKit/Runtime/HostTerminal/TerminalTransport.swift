@@ -16,6 +16,11 @@ nonisolated enum TransportEvent: Sendable, Equatable {
     case unavailable(String)
     /// A paste was refused as a whole; the Terminal Session goes on.
     case inputRefused
+    /// The connection to the helper was lost and is being made again. The
+    /// next snapshot is the whole screen, not something to add to it.
+    case reattaching
+    /// Attached again, but some input was dropped on the way.
+    case inputLost
 }
 
 /// Where a host-managed Tab's bytes go: a PTY in this process (Phase 0) or a

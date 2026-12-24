@@ -621,7 +621,8 @@ def write_kill(root, sig, new_host):
                                           ps_row(642, new_host, "Ss", "ttys011", "/bin/zsh")]) + "\n")
     (d / "fresh.txt").write_text(f"host={new_host}\nk1=641\nk2=642\n")
     t = "10:01" if sig == "KILL" else "10:02"
-    add_stream(root, [f"2026-11-21 {t}:01.000 N  Batty Beta[800:1] terminal helper connection: unavailable(\"x\")"]
+    noticed = "connection lost (The terminal helper closed the connection.); connecting again for 5 terminals" if sig == "KILL" else "connection: unavailable(\"x\")"
+    add_stream(root, [f"2026-11-21 {t}:01.000 N  Batty Beta[800:1] terminal helper {noticed}"]
                + [f"2026-11-21 {t}:01.100 E  Batty Beta[800:1] helper error for a terminal: Lost the terminal helper." for _ in range(5)])
 
 
