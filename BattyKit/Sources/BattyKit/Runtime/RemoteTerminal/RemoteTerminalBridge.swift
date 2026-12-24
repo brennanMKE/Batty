@@ -100,7 +100,9 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
 /// reply can't be placed, a reset (RIS) goes in front and the screen is
 /// rebuilt (`.rebuild`). Surface writes are dropped until then, and always as
 /// an observer. Replay bytes this Tab never drew are marked unseen, so the
-/// bells and notifications raised while it was away ring once.
+/// bells and notifications raised while it was away ring once. Likewise the
+/// clipboard: a screen drawn again has its old copies and reads taken out,
+/// while a copy in appended output runs, once.
 ///
 /// An observer's replay is held at `replayEnd` until its surface has the
 /// controller's grid (`geometry`), so a full-screen program's screen isn't
@@ -1675,8 +1677,18 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         var skipped: Int
     }
 
+    /// A replay without its finished clipboard sequences, and `unseenFrom`
+    /// moved with the bytes behind them; nil when nothing unseen is left.
+    static func withoutClipboard(_ replay: Data, unseenFrom: Int?) -> (data: Data, unseenFrom: Int?) {
+        guard let unseenFrom else { return (ReplayBoundary.withoutClipboard(replay), nil) }
+        let (data, offset) = ReplayBoundary.withoutClipboard(replay, marking: unseenFrom)
+        return (data, offset < data.count ? offset : nil)
+    }
+
     /// Under the lock: turns the server's `received` bytes into what the
-    /// surface gets for `join`.
+    /// surface gets for `join`. Where that may have been drawn before, its
+    /// clipboard sequences are left out. That comes last: offsets and modes
+    /// count the server's bytes.
     private func replyLocked(_ received: Data, join: ReplayJoin, position: ReplayPosition?, since: UInt64?, sentSavedOffset: Bool) -> Reply {
         var modes = tracker
         switch join {
@@ -1705,7 +1717,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             let unseenFrom = Self.unseenStart(
                 since: since, sentSavedOffset: sentSavedOffset, positionKnown: position != nil, start: position?.start,
                 received: received.count, skipped: skipped, prefix: prefix)
-            return Reply(data: replay, unseenFrom: unseenFrom, modes: modes, skipped: skipped)
+            // All of it is new: a copy in it runs, as its bells ring.
+            if join == .gap, unseenFrom != nil {
+                return Reply(data: replay, unseenFrom: unseenFrom, modes: modes, skipped: skipped)
+            }
+            let quiet = Self.withoutClipboard(replay, unseenFrom: unseenFrom)
+            return Reply(data: quiet.data, unseenFrom: quiet.unseenFrom, modes: modes, skipped: skipped)
         }
     }
 

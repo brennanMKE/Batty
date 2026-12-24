@@ -104,6 +104,17 @@ nonisolated struct RemoteTerminalEndedOutputTests {
         #expect(harness.bridge.snapshot.endedOutput == .complete, "the server dropped nothing")
     }
 
+    /// Below the old screen when a Tab has one, else as its first screen.
+    @Test func anEndedOutputThatCannotBePlacedRunsNoOldCopy() async throws {
+        let kept = Self.seen + RemoteTerminalBridgeTests.copy + Self.missed
+        let harness = try await Self.dropped(Self.server(kept: kept, end: nil))
+        await harness.bridge.pendingEndedOutput?.value
+        #expect(harness.sink.calls == [.replay(RemoteTerminalBridge.gapPrefix + Self.seen + Self.missed)])
+        let reopened = await Self.reopened(Self.server(kept: kept, end: UInt64(kept.count)))
+        await reopened.bridge.pendingEndedOutput?.value
+        #expect(reopened.sink.calls == [.discard, .replay(Self.seen + Self.missed)])
+    }
+
     @Test func anUnknownOffsetAfterACutMayHaveMissedOutput() async throws {
         let harness = try await Self.dropped(Self.server(kept: Self.missed, end: nil, truncated: true))
         await harness.bridge.pendingEndedOutput?.value

@@ -386,4 +386,137 @@ nonisolated struct RemoteTerminalBridgeUnseenReplayTests {
             prefix: policy.prefix,
         ) == policy.expected)
     }
+
+    // MARK: - The clipboard
+
+    static let copy = RemoteTerminalBridgeTests.copy
+
+    @Test func aReconnectPassesOnACopyItNeverDrew() async throws {
+        let harness = Harness()
+        let second = try await Self.drewAAndB(harness)
+        let since = Self.a.count + Self.b.count
+        let missed = Self.copy + Self.c
+        second.events(.frame(Self.position(since, since + missed.count)))
+        second.events(.frame(.replay(missed)))
+        second.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.unseenReplay(missed, from: 0)])
+    }
+
+    @Test func aGapPassesOnACopyItNeverDrew() async throws {
+        let harness = Harness()
+        let second = try await Self.drewAAndB(harness)
+        let start = Self.a.count + Self.b.count + 40
+        let kept = Self.copy + Self.c
+        second.events(.frame(Self.position(start, start + kept.count, truncated: true)))
+        second.events(.frame(.replay(kept)))
+        second.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.unseenReplay(Self.gap + kept, from: Self.gap.count)])
+    }
+
+    /// Cut at every byte of the copy, with a whole one behind it.
+    @Test func aCopyCutByADropIsFinishedByTheReconnect() async throws {
+        for cut in 1..<Self.copy.count {
+            let harness = Harness()
+            let first = try await harness.start()
+            first.events(.frame(Self.position(0, 0)))
+            first.events(.frame(.replayEnd))
+            first.events(.frame(.output(Data(Self.copy.prefix(cut)))))
+            harness.bridge.reattach(role: .controller)
+            let second = try await harness.nextOpen()
+            #expect(second.since == UInt64(cut))
+            harness.sink.reset()
+            let rest = Data(Self.copy.dropFirst(cut)) + Self.copy
+            second.events(.frame(Self.position(cut, cut + rest.count)))
+            second.events(.frame(.replay(rest)))
+            second.events(.frame(.replayEnd))
+            #expect(harness.sink.calls == [.unseenReplay(rest, from: 0)], "\(cut)")
+        }
+    }
+
+    /// A reply that holds the offset but can't be joined: it says that output
+    /// was dropped though it starts before the offset.
+    @Test func aRebuildWithoutCopiesStillRingsOnlyTheUnseenPart() async throws {
+        let before = Data("x\u{07}".utf8), after = Data("\u{07}y".utf8), text = Data("mn".utf8)
+        // The offset at every byte: beside and inside the copies, and inside a character.
+        let all = before + Self.copy + Data("é".utf8) + text + Self.copy + after + Self.copy
+        let expected = Self.reset + before + Data("é".utf8) + text + after
+        for since in before.count...(all.count - Self.copy.count - after.count) {
+            let harness = Harness()
+            let first = try await harness.start()
+            first.events(.frame(Self.position(0, 0)))
+            first.events(.frame(.replayEnd))
+            first.events(.frame(.output(Data(all.prefix(since)))))
+            harness.bridge.reattach(role: .controller)
+            let second = try await harness.nextOpen()
+            #expect(second.since == UInt64(since))
+            harness.sink.reset()
+            second.events(.frame(Self.position(0, all.count, truncated: true)))
+            second.events(.frame(.replay(all)))
+            second.events(.frame(.replayEnd))
+            guard harness.sink.calls.count == 2, case .unseenReplay(let data, let from) = harness.sink.calls[1] else {
+                Issue.record("\(since): \(harness.sink.calls)")
+                continue
+            }
+            #expect(data == expected, "\(since)")
+            #expect(data.prefix(from).filter { $0 == 0x07 }.count == 1, "\(since)")
+            #expect(data.dropFirst(from).filter { $0 == 0x07 }.count == 1, "\(since)")
+        }
+    }
+
+    @Test func theUnseenPartMovesWithTheCopies() {
+        func moved(_ front: String, _ rest: String) -> [String]? {
+            let (data, from) = RemoteTerminalBridge.withoutClipboard(Data((front + rest).utf8), unseenFrom: front.utf8.count)
+            return from.map { [String(decoding: data.prefix($0), as: UTF8.self), String(decoding: data.dropFirst($0), as: UTF8.self)] }
+        }
+        let copy = "\u{1B}]52;c;b2xk\u{07}"
+        #expect(moved("a" + copy, "b" + copy + "c") == ["a", "bc"])
+        #expect(moved("a\u{1B}]52;c;b2", "xk\u{07}b") == ["a", "b"])
+        #expect(moved("a\u{1B}]52;c;b2xk\u{1B}", "\\b") == ["a", "b"])
+        // What follows starts as the copy does.
+        #expect(moved("a\u{1B}]5", "2;c;b2xk\u{07}\u{1B}]9;hi\u{07}") == ["a", "\u{1B}]9;hi\u{07}"])
+        // Inside another sequence, which stays.
+        #expect(moved(copy + "\u{1B}]9;h", "i\u{07}") == ["\u{1B}]9;h", "i\u{07}"])
+        // Nothing but copies is new.
+        #expect(moved("a", copy) == nil)
+        #expect(moved("a\u{1B}]52;c;", "b2xk\u{07}") == nil)
+        // The live output ends this one.
+        #expect(moved(copy + "a", "b\u{1B}]52;c;b2") == ["a", "b\u{1B}]52;c;b2"])
+    }
+
+    @Test func aReplayWithoutCopiesKeepsTheOffset() async throws {
+        let harness = Harness()
+        let first = try await harness.start()
+        let all = Self.a + Self.copy + Self.b
+        first.events(.frame(Self.position(0, all.count)))
+        first.events(.frame(.replay(all)))
+        first.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard, .replay(Self.a + Self.b)])
+        first.events(.frame(.output(Self.copy)))
+        harness.bridge.reattach(role: .controller)
+        #expect(try await harness.nextOpen().since == UInt64(all.count + Self.copy.count))
+    }
+
+    /// With and without a position from the server.
+    @Test(arguments: [false, true], ["\u{07}", "\u{1B}\\"])
+    func aReplayCutAnywhereInACopyRunsItOnce(positioned: Bool, end: String) async throws {
+        let before = Data("\u{1B}[?2004hab".utf8), after = Data("cd".utf8)
+        let copy = Data("\u{1B}]52;c;b2xk\(end)".utf8)
+        let all = before + copy + after
+        for cut in 0...all.count {
+            let harness = Harness()
+            let open = try await harness.start()
+            if positioned { open.events(.frame(Self.position(0, cut))) }
+            open.events(.frame(.replay(Data(all.prefix(cut)))))
+            open.events(.frame(.replayEnd))
+            open.events(.frame(.output(Data(all.dropFirst(cut)))))
+            let drawn = harness.sink.calls.reduce(into: Data()) { data, call in
+                switch call {
+                case .replay(let part), .receive(let part): data.append(part)
+                default: break
+                }
+            }
+            let runs = cut < before.count + copy.count
+            #expect(drawn == before + (runs ? copy : Data()) + after, "\(cut)")
+        }
+    }
 }

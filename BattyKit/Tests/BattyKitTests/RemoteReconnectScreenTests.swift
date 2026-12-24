@@ -216,6 +216,22 @@ struct RemoteReconnectScreenTests {
         }
     }
 
+    /// Any use of the clipboard fails a test (`GeneralPasteboardGuard`).
+    @Test func aRestoredTabLeavesTheClipboardAlone() async throws {
+        let copy = Data("\u{1B}]52;c;b2xk\u{07}\u{1B}]1337;Copy=:b2xk\u{07}".utf8)
+        let hosted = try await Hosted(request: .restore(terminalID: "t1", savedRole: .controller))
+        defer { hosted.tearDown() }
+        hosted.printed = Data("one\r\n".utf8) + copy + Data("two\r\n".utf8) + copy + Data("three".utf8)
+        let open = try await hosted.nextOpen()
+        hosted.reply(open, start: 0)
+        hosted.output(Data("\u{1B}]2;live title\u{07}".utf8), on: open)
+        #expect(hosted.session.waitForPendingOutput())
+        hosted.state.controller.tick()
+        await awaitTerminalStatePublish { hosted.state.title == "live title" }
+        #expect(hosted.state.title == "live title")
+        #expect(try hosted.screen().prefix(3) == ["one", "two", "three"])
+    }
+
     @Test func aRestoredTabGetsItsModesBack() async throws {
         let (hosted, open) = try await restored(Self.modes)
         defer { hosted.tearDown() }

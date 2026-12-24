@@ -333,6 +333,37 @@ nonisolated struct RemoteTerminalBridgeShowTests {
         }
     }
 
+    @Test func theFirstShowingRunsNoOldCopy() async throws {
+        let harness = Harness()
+        let copy = "\u{1B}]52;c;b2xk\u{07}"
+        // One from before the Tab listened and one that it heard.
+        let own = try await harness.listening("a" + copy)
+        own.events(output("b" + copy))
+        harness.show()
+        let history = try await harness.nextOpen()
+        history.replay("a" + copy + "b" + copy)
+        #expect(harness.sink.calls == [.discard, .replay(Data("ab".utf8))])
+        own.events(output(copy))
+        #expect(harness.sink.calls.last == .receive(Data(copy.utf8)))
+    }
+
+    /// The history ends at every byte, the Tab's own stream anywhere.
+    @Test func aCopyAcrossTheEndOfTheHistoryRunsOnce() async throws {
+        let copy = Data("\u{1B}]52;c;b2xk\u{07}".utf8)
+        let all = Data("a".utf8) + copy + Data("b\u{07}".utf8)
+        for end in 0...all.count {
+            for arrived in 0...all.count {
+                let harness = Harness()
+                let (own, history) = try await shown("", harness)
+                own.events(.frame(.output(Data(all.prefix(arrived)))))
+                history.replay(String(decoding: all.prefix(end), as: UTF8.self))
+                own.events(.frame(.output(Data(all.dropFirst(arrived)))))
+                let expected = end < 1 + copy.count ? all : Data("ab\u{07}".utf8)
+                #expect(drawn(harness) == expected, "history to \(end), own stream at \(arrived)")
+            }
+        }
+    }
+
     /// Output that comes while the history is drawn goes behind it.
     @Test func outputWhileDrawingKeepsItsPlace() async throws {
         let harness = Harness()

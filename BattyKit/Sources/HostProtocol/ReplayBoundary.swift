@@ -58,31 +58,79 @@ public nonisolated enum ReplayBoundary {
         Data(data.dropFirst(dropCount(data, newlineFallback: newlineFallback)))
     }
 
-    /// `data` without its finished OSC 52 and OSC 5522 (kitty) sequences.
-    /// Replayed, an old copy would replace what is on the clipboard now, and
-    /// an old read would ask the user again. One that `data` ends inside
-    /// stays: the live output that follows finishes it.
+    /// What the payload of an OSC that uses the clipboard starts with: xterm's,
+    /// kitty's and iTerm2's.
+    private static let clipboardPayloads = ["52;", "5522;", "1337;copy="].map { Array($0.utf8) }
+
+    /// `data` without its finished clipboard sequences (OSC 52, kitty's OSC
+    /// 5522, iTerm2's OSC 1337 `Copy`). Replayed, an old copy would replace
+    /// what is on the clipboard now, and an old read would ask the user again.
+    /// One that `data` ends inside stays: the live output that follows finishes
+    /// it. Only for a replay that starts in the ground state, never for output
+    /// that goes on from what a terminal has: its front may be the rest of such
+    /// a sequence.
     public static func withoutClipboard(_ data: Data) -> Data {
-        let terminators: Set<UInt8> = [bell, escape, 0x18, 0x1A]
-        var output = data
-        for prefix in ["\u{1B}]52;", "\u{1B}]5522;"].map({ Data($0.utf8) }) where output.range(of: prefix) != nil {
-            let source = output
-            output = Data()
-            var kept = source.startIndex
-            while let found = source.range(of: prefix, in: kept ..< source.endIndex),
-                  let end = source[found.upperBound...].firstIndex(where: terminators.contains) {
-                var next = end + 1
-                if source[end] == escape {
-                    guard next < source.endIndex else { break }
-                    // An escape that isn't ST starts the next sequence.
-                    next = source[next] == backslash ? next + 1 : end
-                }
-                output.append(source[kept ..< found.lowerBound])
-                kept = next
+        withoutClipboard(data, marking: 0).data
+    }
+
+    /// The same, with where the byte at `offset` is in the result, or for one
+    /// that was taken out, what came behind it.
+    public static func withoutClipboard(_ data: Data, marking offset: Int) -> (data: Data, offset: Int) {
+        var output = Data()
+        var marked = offset
+        var kept = 0
+        data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            /// Takes out `start ..< end`. When the sequence cut another one off
+            /// (`interrupts`), ESC \ ends that one in its place.
+            func remove(_ start: Int, _ end: Int, interrupts: Bool) {
+                output.append(contentsOf: bytes[kept ..< start])
+                if interrupts { output.append(contentsOf: [escape, backslash]) }
+                if offset > start { marked = output.count + max(0, offset - end) }
+                kept = end
             }
-            output.append(source[kept...])
+            var index = 0
+            while let next = bytes[index...].firstIndex(of: escape) {
+                index = next
+                var state = TerminalParserState.ground
+                var start = next
+                var interrupts = false
+                var payload: [UInt8] = []
+                repeat {
+                    let byte = bytes[index]
+                    let after = state.after(byte)
+                    if state == .osc, after != .osc {
+                        if clipboardPayloads.contains(where: payload.starts(with:)) {
+                            guard byte == escape else {
+                                remove(start, index + 1, interrupts: interrupts)
+                                index += 1
+                                break
+                            }
+                            guard index + 1 < bytes.count else { return }
+                            if bytes[index + 1] == backslash {
+                                remove(start, index + 2, interrupts: interrupts)
+                                index += 2
+                                break
+                            }
+                            // An escape that isn't ST starts the next sequence.
+                            remove(start, index, interrupts: interrupts)
+                            state = .ground
+                        }
+                        payload = []
+                    } else if state == .osc, byte >= 0x20, payload.count < 10 {
+                        payload.append((0x41...0x5A).contains(byte) ? byte | 0x20 : byte)
+                    }
+                    if byte == escape || (after == .osc && state != .osc && state != .escape) {
+                        start = index
+                        interrupts = state != .ground
+                    }
+                    state = after
+                    index += 1
+                } while state != .ground && index < bytes.count
+            }
         }
-        return output
+        guard kept > 0 else { return (data, offset) }
+        output.append(data.dropFirst(kept))
+        return (output, marked)
     }
 
     /// Bytes at the end of `data` that belong to a sequence or character it

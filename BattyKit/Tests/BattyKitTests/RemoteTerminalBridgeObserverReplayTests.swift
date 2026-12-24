@@ -397,4 +397,15 @@ nonisolated struct RemoteTerminalBridgeObserverReplayTests {
         #expect(harness.sink.calls.isEmpty)
         #expect(harness.bridge.snapshot.connection == .live(.controller))
     }
+
+    @Test func aHeldReplayRunsNoOldCopyButQueuedOutputDoes() async throws {
+        let (harness, open) = try await Self.observer()
+        let copy = RemoteTerminalBridgeTests.copy
+        open.events(.frame(.replay(Data("a".utf8) + copy + Data("b".utf8))))
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.output(copy)))
+        #expect(harness.sink.calls.isEmpty)
+        open.events(.frame(.geometry(Self.pane)))
+        #expect(harness.sink.calls == [.discard, .replay(Data("ab".utf8)), .receive(copy)])
+    }
 }

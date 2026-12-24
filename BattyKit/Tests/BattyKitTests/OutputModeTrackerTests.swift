@@ -92,6 +92,78 @@ nonisolated struct OutputModeTrackerTests {
         #expect(replay("\u{1B}]522;x\u{07}\u{1B}]5;x\u{07}") == "\u{1B}]522;x\u{07}\u{1B}]5;x\u{07}")
     }
 
+    @Test func onlyClipboardSequencesAreTakenOut() {
+        func quiet(_ text: String) -> String { String(decoding: ReplayBoundary.withoutClipboard(Data(text.utf8)), as: UTF8.self) }
+        #expect(quiet("a\u{1B}]1337;Copy=:b2xk\u{07}b\u{1B}]1337;copy=:b2xk\u{1B}\\c") == "abc")
+        #expect(quiet("\u{1B}]1337;SetMark\u{07}") == "\u{1B}]1337;SetMark\u{07}")
+        // Ghostty ignores controls inside the sequence.
+        #expect(quiet("a\u{1B}]5\u{00}2;c;b2xk\u{07}b") == "ab")
+        #expect(quiet("a\u{1B}]52;c;b2xk\u{18}b") == "ab")
+        #expect(quiet("\u{1B}Ptmux;\u{1B}\u{1B}]52;c;b2xk\u{07}\u{1B}\\b") == "\u{1B}Ptmux;\u{1B}\u{1B}\\\u{1B}\\b")
+        // One that cut another sequence off still ends it: nothing behind it is
+        // swallowed, and the pieces around it don't make a new copy.
+        #expect(quiet("\u{1B}]2;ti\u{1B}]52;c;b2xk\u{07}text") == "\u{1B}]2;ti\u{1B}\\text")
+        #expect(quiet("\u{1B}]5\u{1B}]52;c;b2xk\u{07}2;c;bmV3\u{07}") == "\u{1B}]5\u{1B}\\2;c;bmV3\u{07}")
+        #expect(quiet("\u{1B}]2;ti\u{1B}]52;c;b2\u{1B}]52;c;b2xk\u{07}text") == "\u{1B}]2;ti\u{1B}\\text")
+    }
+
+    /// Every three of these pieces, with the offset at every byte: text, bells
+    /// and notifications stay, each on its side of the offset, and no copy does.
+    @Test nonisolated func takingCopiesOutKeepsEverythingElse() {
+        let pieces = [
+            "\u{1B}]52;c;b2\u{07}", "\u{1B}]5522;x\u{1B}\\", "\u{1B}]52;c;b2", "\u{1B}]9;h", "i\u{07}", "\u{1B}]5", "2;é", "\u{1B}[1", "\u{1B}",
+        ].map { Data($0.utf8) }
+        func pick(_ number: Int) -> Data {
+            var (all, rest) = (Data(), number)
+            for _ in 0..<3 {
+                all.append(pieces[rest % pieces.count])
+                rest /= pieces.count
+            }
+            return all
+        }
+        var failures: [String] = []
+        for number in 0..<(pieces.count * pieces.count * pieces.count) {
+            let all = pick(number)
+            for offset in 0...all.count {
+                let result = ReplayBoundary.withoutClipboard(all, marking: offset)
+                let before = Scan(all, offset: offset), after = Scan(result.data, offset: result.offset)
+                if after.copies != 0 || after.text != before.text || after.alerts != before.alerts {
+                    failures.append("\(offset) in \(String(decoding: all, as: UTF8.self).debugDescription)")
+                }
+            }
+        }
+        #expect(failures.prefix(5) == [])
+    }
+
+    /// What a terminal does with some output, by Ghostty's parser states.
+    private nonisolated struct Scan {
+        var text = Data()
+        /// Bells and OSC 9 notifications before an offset, and from it on.
+        var alerts = [0, 0]
+        var copies = 0
+
+        init(_ data: Data, offset: Int) {
+            var state = TerminalParserState.ground
+            var payload = Data()
+            for (index, byte) in data.enumerated() {
+                let next = state.after(byte)
+                if state == .osc, next != .osc {
+                    // Not one whose ST the live output still has to finish.
+                    if index < data.count - 1 || byte != 0x1B, payload.starts(with: Data("52;".utf8)) || payload.starts(with: Data("5522;".utf8)) { copies += 1 }
+                    if payload.starts(with: Data("9;".utf8)) { alerts[index < offset ? 0 : 1] += 1 }
+                    payload = Data()
+                } else if state == .osc {
+                    payload.append(byte)
+                } else if byte == 0x07, state.executesControls {
+                    alerts[index < offset ? 0 : 1] += 1
+                } else if state == .ground, next == .ground {
+                    text.append(byte)
+                }
+                state = next
+            }
+        }
+    }
+
     @Test func aProgramOpenedAndClosedTwiceReplaysInOrder() {
         let closed = "$ less\n\u{1B}[?1049hONE\u{1B}[?1049l$ make\nLOG\n$ vim\n"
         let stream = closed + "\u{1B}[?1049hTWO"

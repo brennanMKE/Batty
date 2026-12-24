@@ -160,7 +160,7 @@ struct ReplayAlertGhosttyTests {
     @Test func aReplayedCopyLeavesTheClipboardAlone() async throws {
         let hosted = try await host()
         defer { tearDown(hosted) }
-        let copy = "\u{1B}]52;c;b2xk\u{07}"
+        let copy = "\u{1B}]52;c;b2xk\u{07}\u{1B}]1337;Copy=:b2xk\u{07}"
 
         hosted.session.receiveReplay(helperReplay(of: copy + "$ vim\r\n\u{1B}[?1049h" + copy + "EDITOR"))
         hosted.session.receive(Data("\u{1B}]2;live title\u{07}".utf8))

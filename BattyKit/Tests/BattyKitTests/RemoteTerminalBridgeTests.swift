@@ -2333,4 +2333,51 @@ nonisolated extension RemoteTerminalBridgeTests {
         let open = try await harness.start()
         #expect(open.role == .controller)
     }
+
+    // MARK: - The clipboard
+
+    static let copy = Data("\u{1B}]52;c;b2xk\u{07}".utf8)
+    /// A copy ended by BEL and one by ST, kitty's, iTerm2's, and a read, with text around them.
+    static let oldCopies = Data("a".utf8) + copy + Data("b\u{1B}]52;c;b2xk\u{1B}\\c\u{1B}]5522;type=read;Lg==\u{1B}\\d\u{1B}]52;c;?\u{07}\u{1B}]1337;Copy=:b2xk\u{07}e".utf8)
+
+    static func position(_ start: Int, _ end: Int) -> StreamFrame {
+        .replayPosition(ReplayPosition(start: UInt64(start), end: UInt64(end), truncated: false, droppedBytes: 0))
+    }
+
+    /// In chunks that end inside the sequences.
+    @Test(arguments: [1, 5, 1000])
+    func aFirstReplayRunsNoOldCopy(chunk: Int) async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(Self.position(0, Self.oldCopies.count)))
+        for start in stride(from: 0, to: Self.oldCopies.count, by: chunk) {
+            open.events(.frame(.replay(Data(Self.oldCopies.dropFirst(start).prefix(chunk)))))
+        }
+        open.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard, .replay(Data("abcde".utf8))])
+    }
+
+    @Test func aReplayWithoutPositionRunsNoOldCopy() async throws {
+        let harness = Harness()
+        let first = try await harness.start()
+        first.events(.frame(.replay(Self.oldCopies)))
+        first.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard, .replay(Data("abcde".utf8))])
+        harness.bridge.reattach(role: .controller)
+        let second = try await harness.nextOpen()
+        harness.sink.reset()
+        second.events(.frame(.replay(Self.oldCopies)))
+        second.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard, .replay(RemoteTerminalBridge.reset + Data("abcde".utf8))])
+    }
+
+    @Test func aCopyAfterTheReplayIsPassedOn() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(Self.position(0, Self.copy.count + 1)))
+        open.events(.frame(.replay(Self.copy + Data("$".utf8))))
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.output(Self.copy)))
+        #expect(harness.sink.calls == [.discard, .replay(Data("$".utf8)), .receive(Self.copy)])
+    }
 }
