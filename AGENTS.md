@@ -199,7 +199,7 @@ See `docs/async-test-seams.md` for the shared injected clock, child-readiness he
 
 ## Never end processes by name (binding, 2026-12-23)
 
-**Never use `pkill`, `killall`, or `kill` on pids found with `pgrep`, `ps` or `lsof` by a name or pattern.** On 2026-12-23 a subagent ran `pkill -f "<pattern>" -n`. macOS reads options only before the pattern, so `-n` became a second pattern and the command ended every process with `-n` in its command line, among them nine of the user's Claude sessions.
+**Never use `pkill`, `killall`, or `kill` on pids found with `pgrep`, `ps` or `lsof` by a name or pattern.** On 2026-12-23 a subagent ran `pkill -f "<pattern>" -n`. macOS reads options only before the pattern, so `-n` became a second pattern and the command ended every process with `-n` in its command line, among them twelve of the user's Claude sessions.
 
 - End only a process you started yourself, by the pid you saved when you started it (`$!`, a pid file) or by its task id.
 - If you don't have the pid, leave the process running and say so in your report.
