@@ -429,7 +429,7 @@ nonisolated final class SupervisorHarness: @unchecked Sendable {
     /// Creates a Terminal Session and waits for `created`.
     func create(_ id: UUID = UUID(), on client: TestFrameClient) async -> (id: UUID, pid: pid_t)? {
         client.send(.create(HostCreate(sessionID: id, spec: Self.spec())))
-        guard case .created(let sid, let pid)? = await client.next(where: { if case .created = $0 { true } else { false } }) else { return nil }
+        guard case .created(let sid, let pid, _)? = await client.next(where: { if case .created = $0 { true } else { false } }) else { return nil }
         return (sid, pid)
     }
 

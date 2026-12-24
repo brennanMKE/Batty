@@ -10,8 +10,9 @@ import Testing
 nonisolated struct HostClientReconnectTests {
     private static let ack = HostMessage.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: "test", helperPID: 4242))
 
-    private static func info(_ id: UUID) -> HostSessionInfo {
-        HostSessionInfo(id: id, pid: 7, cols: 80, rows: 24, createdAt: Date(timeIntervalSince1970: 0), state: .running)
+    /// `received` nil: an older helper, or one that doesn't know.
+    private static func info(_ id: UUID, received: UInt64? = nil) -> HostSessionInfo {
+        HostSessionInfo(id: id, pid: 7, cols: 80, rows: 24, createdAt: Date(timeIntervalSince1970: 0), state: .running, inputReceived: received)
     }
 
     /// Fails an unwrap with a readable error.
@@ -60,7 +61,7 @@ nonisolated struct HostClientReconnectTests {
             held.add(transport)
             let events = AsyncMailbox<TransportEvent>()
             transport.attach(sessionID: id) { events.put($0) }
-            #expect(await helper.next() == .attach(sessionID: id))
+            #expect(await helper.next()?.withoutStream == .attach(sessionID: id))
             helper.send(.attached(HostClientReconnectTests.info(id)))
             #expect(await events.next() == .attached)
             return (transport, events)
@@ -88,8 +89,8 @@ nonisolated struct HostClientReconnectTests {
         #expect(await eventsA.next() == .reattaching)
         #expect(await eventsB.next() == .reattaching)
         let second = try await rig.connectedHelper()
-        #expect(await second.next() == .attach(sessionID: a))
-        #expect(await second.next() == .attach(sessionID: b))
+        #expect(await second.next()?.withoutStream == .attach(sessionID: a))
+        #expect(await second.next()?.withoutStream == .attach(sessionID: b))
         second.send(.snapshot(sessionID: a, Data("screen".utf8)))
         second.send(.attached(Self.info(a)))
         second.send(.attached(Self.info(b)))
@@ -112,7 +113,7 @@ nonisolated struct HostClientReconnectTests {
         }
         #expect(await events.next() == .reattaching)
         let second = try await rig.connectedHelper()
-        #expect(await second.next() == .attach(sessionID: id))
+        #expect(await second.next()?.withoutStream == .attach(sessionID: id))
         second.send(.attached(Self.info(id)))
         #expect(await events.next() == .attached)
         first.close()
@@ -127,7 +128,7 @@ nonisolated struct HostClientReconnectTests {
         first.sendRaw(Data(repeating: 0xFF, count: 64))
         #expect(await events.next() == .reattaching)
         let second = try await rig.connectedHelper()
-        #expect(await second.next() == .attach(sessionID: id))
+        #expect(await second.next()?.withoutStream == .attach(sessionID: id))
         first.close()
         second.close()
     }
@@ -154,7 +155,7 @@ nonisolated struct HostClientReconnectTests {
         // Answered: from now on it is attached, never created.
         second.close()
         let third = try await rig.connectedHelper()
-        #expect(await third.next() == .attach(sessionID: id))
+        #expect(await third.next()?.withoutStream == .attach(sessionID: id))
         third.close()
     }
 
@@ -172,11 +173,11 @@ nonisolated struct HostClientReconnectTests {
         await rig.settle()
         await rig.clock.advance(by: .milliseconds(250))
         let second = try await rig.connectedHelper()
-        #expect(await second.next() == .attach(sessionID: id))
-        #expect(await second.next() == .input(sessionID: id, Data("l".utf8)))
-        #expect(await second.next() == .input(sessionID: id, Data("s\r".utf8)))
+        #expect(await second.next()?.withoutStream == .attach(sessionID: id))
         second.send(.attached(Self.info(id)))
         #expect(await events.next() == .attached)
+        #expect(await second.next() == .input(sessionID: id, Data("l".utf8)))
+        #expect(await second.next() == .input(sessionID: id, Data("s\r".utf8)))
         await rig.settle()
         #expect(events.buffered.isEmpty)
         second.close()
@@ -203,9 +204,8 @@ nonisolated struct HostClientReconnectTests {
         await rig.clock.advance(by: .milliseconds(250))
 
         let second = try await rig.connectedHelper()
-        #expect(await second.next() == .attach(sessionID: id))
-        #expect(await second.next() == .attach(sessionID: other))
-        #expect(await second.next() == .input(sessionID: other, Data("other".utf8)))
+        #expect(await second.next()?.withoutStream == .attach(sessionID: id))
+        #expect(await second.next()?.withoutStream == .attach(sessionID: other))
         transport.sendInput(Data("before the answer\r".utf8))
         await rig.settle()
         second.send(.attached(Self.info(id)))
@@ -213,6 +213,7 @@ nonisolated struct HostClientReconnectTests {
         #expect(await events.next() == .attached)
         #expect(await events.next() == .inputLost)
         #expect(await otherEvents.next() == .attached)
+        #expect(await second.next() == .input(sessionID: other, Data("other".utf8)))
         transport.sendInput(Data("after".utf8))
         #expect(await second.next() == .input(sessionID: id, Data("after".utf8)))
         await rig.settle()
@@ -238,7 +239,7 @@ nonisolated struct HostClientReconnectTests {
         await rig.settle()
         await rig.clock.advance(by: .milliseconds(250))
         let second = try await rig.connectedHelper()
-        #expect(await second.next() == .attach(sessionID: id))
+        #expect(await second.next()?.withoutStream == .attach(sessionID: id))
         second.send(.attached(Self.info(id)))
         #expect(await events.next() == .attached)
         #expect(await events.next() == .inputLost)
@@ -247,62 +248,398 @@ nonisolated struct HostClientReconnectTests {
         second.close()
     }
 
-    /// #1123: the helper held `rm -rf ` for a shell that waits for an older
-    /// one to close, and dropped it with the connection.
-    @Test func aLineBegunBeforeAnUnansweredCreateWasLostDoesNotRun() async throws {
-        let rig = rig([.connect, .unreachable, .connect])
+    // MARK: What was typed around the loss (#1272)
+
+    /// Types `sent` before the loss and `held` after it. The helper reads
+    /// `sent` off the socket in every case; the test says what it received.
+    private func lost(_ rig: Rig, _ id: UUID, sent: [String], held: [String]) async throws -> (HostSocketTransport, AsyncMailbox<TransportEvent>, TestFrameClient) {
         let first = try await rig.connectedHelper()
-        let id = UUID()
-        let transport = HostSocketTransport(client: rig.client)
-        let events = AsyncMailbox<TransportEvent>()
-        transport.start(sessionID: id, spec: SupervisorHarness.spec(), xpixel: 0, ypixel: 0) { events.put($0) }
-        guard case .create(let create)? = await first.next() else { throw Missing(what: "create") }
-        transport.sendInput(Data("rm -rf ".utf8))
-        #expect(await first.next() == .input(sessionID: id, Data("rm -rf ".utf8)))
+        let (transport, events) = try await rig.attached(id, on: first)
+        for text in sent {
+            transport.sendInput(Data(text.utf8))
+            #expect(await first.next() == .input(sessionID: id, Data(text.utf8)))
+        }
         first.close()
         #expect(await events.next() == .reattaching)
         #expect(await rig.clock.waitForSleepers(2))
-        transport.sendInput(Data("./".utf8))
+        for text in held { transport.sendInput(Data(text.utf8)) }
         await rig.settle()
         await rig.clock.advance(by: .milliseconds(250))
-
         let second = try await rig.connectedHelper()
-        #expect(await second.next() == .create(create))
-        second.send(.created(sessionID: id, pid: 9))
-        second.send(.output(sessionID: id, Data("prompt".utf8)))
-        #expect(await events.next() == .output(Data("prompt".utf8)))
-        transport.sendInput(Data("x".utf8))
-        let reply = Data("\u{1B}[1;1R".utf8)
-        transport.sendInput(reply)
+        #expect(await second.next()?.withoutStream == .attach(sessionID: id))
+        return (transport, events, second)
+    }
+
+    private func expectInput(_ texts: [String], _ id: UUID, on helper: TestFrameClient) async {
+        for text in texts { #expect(await helper.next() == .input(sessionID: id, Data(text.utf8))) }
+    }
+
+    /// Nothing else went to the helper or to the Tab.
+    private func expectNothingMore(_ rig: Rig, _ events: AsyncMailbox<TransportEvent>, on helper: TestFrameClient) async {
+        rig.client.send(.listSessions)
+        #expect(await helper.next() == .listSessions)
         await rig.settle()
         #expect(events.buffered.isEmpty)
+    }
+
+    @Test(arguments: [(0, ["rm -rf ", "./"]), (7, ["./"]), (9, [])] as [(UInt64, [String])])
+    func onlyTheInputThatDidNotArriveIsSentAgain(received: UInt64, again: [String]) async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let id = UUID()
+        let (transport, events, second) = try await lost(rig, id, sent: ["rm -rf ", "./"], held: ["x"])
+        await rig.settle()
+        #expect(second.messages.buffered.isEmpty, "nothing goes out before the answer")
+        second.send(.attached(Self.info(id, received: received)))
+        #expect(await events.next() == .attached)
+        await expectInput(again + ["x"], id, on: second)
         transport.sendInput(Data("\r".utf8))
-        #expect(await events.next() == .inputLost)
-        transport.sendInput(Data("ls\r".utf8))
-        #expect(await second.next() == .input(sessionID: id, reply), "an answer to the new shell")
-        #expect(await second.next() == .input(sessionID: id, Data("ls\r".utf8)))
+        await expectInput(["\r"], id, on: second)
+        await expectNothingMore(rig, events, on: second)
         second.close()
     }
 
-    @Test func wholeLinesLostWithAnUnansweredCreateAreReportedAtOnce() async throws {
+    @Test func aSecondLossBeforeTheAnswerKeepsEverything() async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let id = UUID()
+        let (transport, events, second) = try await lost(rig, id, sent: ["a", "b"], held: ["c"])
+        second.close()
+        #expect(await events.next() == .reattaching)
+        #expect(await rig.clock.waitForSleepers(2))
+        transport.sendInput(Data("d".utf8))
+        await rig.settle()
+        await rig.clock.advance(by: .seconds(1))
+        let third = try await rig.connectedHelper()
+        #expect(await third.next()?.withoutStream == .attach(sessionID: id))
+        third.send(.attached(Self.info(id, received: 1)))
+        #expect(await events.next() == .attached)
+        await expectInput(["b", "c", "d"], id, on: third)
+        await expectNothingMore(rig, events, on: third)
+        third.close()
+    }
+
+    /// The rest was sent, and that connection is lost as well.
+    @Test func aLossAfterTheRestWasSentCountsOn() async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let id = UUID()
+        let (transport, events, second) = try await lost(rig, id, sent: ["a", "b"], held: ["c"])
+        second.send(.attached(Self.info(id, received: 1)))
+        #expect(await events.next() == .attached)
+        await expectInput(["b", "c"], id, on: second)
+        second.close()
+        #expect(await events.next() == .reattaching)
+        let third = try await rig.connectedHelper()
+        #expect(await third.next()?.withoutStream == .attach(sessionID: id))
+        third.send(.attached(Self.info(id, received: 2)))
+        #expect(await events.next() == .attached)
+        await expectInput(["c"], id, on: third)
+        await expectNothingMore(rig, events, on: third)
+        withExtendedLifetime(transport) {}
+        third.close()
+    }
+
+    @Test func theSameStreamIsNamedOnEveryConnection() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let id = UUID()
+        let transport = HostSocketTransport(client: rig.client)
+        transport.attach(sessionID: id) { _ in }
+        let stream = try #require(await first.next()?.inputStream)
+        #expect(stream.isNew)
+        first.close()
+        let second = try await rig.connectedHelper()
+        #expect(await second.next()?.inputStream == stream, "still new: nothing was typed")
+        second.send(.attached(Self.info(id, received: 0)))
+        transport.sendInput(Data("a".utf8))
+        await expectInput(["a"], id, on: second)
+        second.close()
+        let third = try await rig.connectedHelper()
+        #expect(await third.next()?.inputStream == HostInputStream(id: stream.id, isNew: false))
+        third.close()
+    }
+
+    @Test(arguments: [true, false])
+    func aReconnectWithNothingInDoubtIsSilent(olderHelper: Bool) async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let id = UUID()
+        let (transport, events, second) = try await lost(rig, id, sent: ["\u{1B}[I"], held: [])
+        second.send(.attached(Self.info(id, received: olderHelper ? nil : 3)))
+        #expect(await events.next() == .attached)
+        for key in ["l", "s", "\r"] { transport.sendInput(Data(key.utf8)) }
+        await expectInput(["l", "s", "\r"], id, on: second)
+        await expectNothingMore(rig, events, on: second)
+        second.close()
+    }
+
+    @Test func anOlderHelperInDoubtIsReportedAndHoldsOneReturn() async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let id = UUID()
+        let (transport, events, second) = try await lost(rig, id, sent: ["rm -rf "], held: ["./"])
+        second.send(.attached(Self.info(id)))
+        #expect(await events.next() == .attached)
+        #expect(await events.next() == .inputLost)
+        for key in ["x", "\r"] { transport.sendInput(Data(key.utf8)) }
+        #expect(await events.next() == .inputLost, "the Return is kept back")
+        transport.sendInput(Data("\r".utf8))
+        await expectInput(["x", "\r"], id, on: second)
+        await expectNothingMore(rig, events, on: second)
+        second.close()
+    }
+
+    @Test func anOlderHelperGetsWhatNeverLeft() async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let id = UUID()
+        let (transport, events, second) = try await lost(rig, id, sent: [], held: ["l", "s\r"])
+        second.send(.attached(Self.info(id)))
+        #expect(await events.next() == .attached)
+        await expectInput(["l", "s\r"], id, on: second)
+        await expectNothingMore(rig, events, on: second)
+        withExtendedLifetime(transport) {}
+        second.close()
+    }
+
+    @Test func aFullScreenProgramGetsKeysRightAfterALoss() async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let id = UUID()
+        let (transport, events, second) = try await lost(rig, id, sent: ["j"], held: ["j"])
+        second.send(.attached(Self.info(id)))
+        #expect(await events.next() == .attached)
+        #expect(await events.next() == .inputLost)
+        transport.sendInput(Data("q".utf8))
+        await expectInput(["q"], id, on: second)
+        await expectNothingMore(rig, events, on: second)
+        second.close()
+    }
+
+    /// The older helper answers no count, so only a heartbeat tells what it read.
+    @Test(arguments: [true, false])
+    func aHeartbeatAnswerConfirmsOnlyWhatWasSentBeforeIt(typesAfterIt: Bool) async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let id = UUID()
+        let (transport, events) = try await rig.attached(id, on: first)
+        transport.sendInput(Data("a".utf8))
+        await expectInput(["a"], id, on: first)
+        #expect(await rig.clock.waitForSleepers(1))
+        await rig.clock.advance(by: .seconds(5))
+        #expect(await first.next() == .heartbeat)
+        if typesAfterIt {
+            transport.sendInput(Data("b".utf8))
+            await expectInput(["b"], id, on: first)
+        }
+        first.send(.heartbeat)
+        // One that nobody asked for confirms nothing.
+        first.send(.heartbeat)
+        first.close()
+        #expect(await events.next() == .reattaching)
+        let second = try await rig.connectedHelper()
+        #expect(await second.next()?.withoutStream == .attach(sessionID: id))
+        second.send(.attached(Self.info(id)))
+        #expect(await events.next() == .attached)
+        if typesAfterIt { #expect(await events.next() == .inputLost) }
+        await expectNothingMore(rig, events, on: second)
+        second.close()
+    }
+
+    @Test func outputDoesNotConfirmInput() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let id = UUID()
+        let (transport, events) = try await rig.attached(id, on: first)
+        transport.sendInput(Data("a".utf8))
+        await expectInput(["a"], id, on: first)
+        first.send(.output(sessionID: id, Data("out".utf8)))
+        #expect(await events.next() == .output(Data("out".utf8)))
+        first.close()
+        #expect(await events.next() == .reattaching)
+        let second = try await rig.connectedHelper()
+        #expect(await second.next()?.withoutStream == .attach(sessionID: id))
+        second.send(.attached(Self.info(id)))
+        #expect(await events.next() == .attached)
+        #expect(await events.next() == .inputLost)
+        second.close()
+    }
+
+    /// Types before the `create` is answered, loses the connection, and
+    /// returns the second one, whose `create` isn't answered yet.
+    private func lostCreate(_ rig: Rig, _ id: UUID, sent: [String], held: [String]) async throws -> (HostSocketTransport, AsyncMailbox<TransportEvent>, TestFrameClient) {
+        let first = try await rig.connectedHelper()
+        let transport = HostSocketTransport(client: rig.client)
+        let events = AsyncMailbox<TransportEvent>()
+        transport.start(sessionID: id, spec: SupervisorHarness.spec(), xpixel: 0, ypixel: 0) { events.put($0) }
+        guard case .create? = await first.next() else { throw Missing(what: "create") }
+        for text in sent { transport.sendInput(Data(text.utf8)) }
+        await expectInput(sent, id, on: first)
+        first.close()
+        #expect(await events.next() == .reattaching)
+        #expect(await rig.clock.waitForSleepers(2))
+        for text in held { transport.sendInput(Data(text.utf8)) }
+        await rig.settle()
+        await rig.clock.advance(by: .milliseconds(250))
+        let second = try await rig.connectedHelper()
+        guard case .create? = await second.next() else { throw Missing(what: "second create") }
+        return (transport, events, second)
+    }
+
+    /// #1123: the helper held `rm -rf ` for a shell that waits for an older
+    /// one to close, and dropped it with the connection.
+    @Test(arguments: [true, false])
+    func aLineBegunBeforeAnUnansweredCreateWasLostDoesNotRun(olderHelper: Bool) async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let id = UUID()
+        let (transport, events, second) = try await lostCreate(rig, id, sent: ["rm -rf "], held: ["./"])
+        second.send(.created(sessionID: id, pid: 9, inputReceived: olderHelper ? nil : 0))
+        if olderHelper {
+            #expect(await events.next() == .inputLost)
+            for key in ["x", "\r"] { transport.sendInput(Data(key.utf8)) }
+            #expect(await events.next() == .inputLost)
+            await expectInput(["x"], id, on: second)
+        } else {
+            for key in ["x", "\r"] { transport.sendInput(Data(key.utf8)) }
+            await expectInput(["rm -rf ", "./", "x", "\r"], id, on: second)
+        }
+        await expectNothingMore(rig, events, on: second)
+        second.close()
+    }
+
+    @Test(arguments: [true, false])
+    func wholeLinesLostWithAnUnansweredCreateAreReportedAtOnce(olderHelper: Bool) async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let id = UUID()
+        let (transport, events, second) = try await lostCreate(rig, id, sent: ["make\r"], held: [])
+        second.send(.created(sessionID: id, pid: 9, inputReceived: olderHelper ? nil : 0))
+        if olderHelper { #expect(await events.next() == .inputLost) }
+        transport.sendInput(Data("ls\r".utf8))
+        await expectInput(olderHelper ? ["ls\r"] : ["make\r", "ls\r"], id, on: second)
+        await expectNothingMore(rig, events, on: second)
+        second.close()
+    }
+
+    @Test func controlCTypedBeforeALostCreateDoesNotReachTheNewShell() async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let id = UUID()
+        let (transport, events, second) = try await lostCreate(rig, id, sent: ["make\r", "\u{03}"], held: ["l", "s\r"])
+        second.send(.created(sessionID: id, pid: 9, inputReceived: 0))
+        await expectInput(["l", "s\r"], id, on: second)
+        await expectNothingMore(rig, events, on: second)
+        withExtendedLifetime(transport) {}
+        second.close()
+    }
+
+    /// The helper may still drop what it holds for a waiting `create`, though
+    /// it has read it.
+    @Test func aHeartbeatConfirmsNothingBeforeTheCreateIsAnswered() async throws {
         let rig = rig()
         let first = try await rig.connectedHelper()
         let id = UUID()
         let transport = HostSocketTransport(client: rig.client)
         let events = AsyncMailbox<TransportEvent>()
         transport.start(sessionID: id, spec: SupervisorHarness.spec(), xpixel: 0, ypixel: 0) { events.put($0) }
-        guard case .create(let create)? = await first.next() else { throw Missing(what: "create") }
-        transport.sendInput(Data("make\r".utf8))
-        #expect(await first.next() == .input(sessionID: id, Data("make\r".utf8)))
+        guard case .create? = await first.next() else { throw Missing(what: "create") }
+        transport.sendInput(Data("ls\r".utf8))
+        await expectInput(["ls\r"], id, on: first)
+        #expect(await rig.clock.waitForSleepers(1))
+        await rig.clock.advance(by: .seconds(5))
+        #expect(await first.next() == .heartbeat)
+        first.send(.heartbeat)
         first.close()
         #expect(await events.next() == .reattaching)
         let second = try await rig.connectedHelper()
-        #expect(await second.next() == .create(create))
-        second.send(.created(sessionID: id, pid: 9))
-        #expect(await events.next() == .inputLost)
-        transport.sendInput(Data("ls\r".utf8))
-        #expect(await second.next() == .input(sessionID: id, Data("ls\r".utf8)))
+        guard case .create? = await second.next() else { throw Missing(what: "second create") }
+        second.send(.created(sessionID: id, pid: 9, inputReceived: 0))
+        await expectInput(["ls\r"], id, on: second)
+        await expectNothingMore(rig, events, on: second)
         second.close()
+    }
+
+    /// The first helper may have run the line, and ended with its shell.
+    @Test func aNewHelperNeverRunsWhatTheLostOneMayHaveRun() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let id = UUID()
+        let transport = HostSocketTransport(client: rig.client)
+        let events = AsyncMailbox<TransportEvent>()
+        transport.start(sessionID: id, spec: SupervisorHarness.spec(), xpixel: 0, ypixel: 0) { events.put($0) }
+        guard case .create? = await first.next() else { throw Missing(what: "create") }
+        transport.sendInput(Data("make\r".utf8))
+        await expectInput(["make\r"], id, on: first)
+        first.close()
+        #expect(await events.next() == .reattaching)
+        let second = try await rig.helper()
+        second.send(.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: "test", helperPID: 4343)))
+        guard case .create? = await second.next() else { throw Missing(what: "second create") }
+        second.send(.created(sessionID: id, pid: 9, inputReceived: 0))
+        #expect(await events.next() == .inputLost)
+        await expectNothingMore(rig, events, on: second)
+        second.close()
+    }
+
+    /// The connection goes while the first frames of a new Tab are written:
+    /// what waited behind its `create` stays before what is typed later.
+    @Test func inputBehindACreateThatWasJustSentKeepsItsOrder() async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let first = try await rig.connectedHelper()
+        let (other, id) = (UUID(), UUID())
+        let (otherTransport, events) = try await rig.attached(other, on: first)
+        first.pauseReading()
+        otherTransport.sendInput(Data(repeating: 0x61, count: 4 * 1024 * 1024))
+        let transport = HostSocketTransport(client: rig.client)
+        transport.start(sessionID: id, spec: SupervisorHarness.spec(), xpixel: 0, ypixel: 0) { _ in }
+        for key in ["1", "2"] { transport.sendInput(Data(key.utf8)) }
+        await rig.settle()
+        first.close()
+        #expect(await events.next() == .reattaching)
+        #expect(await rig.clock.waitForSleepers(2))
+        transport.sendInput(Data("3".utf8))
+        await rig.settle()
+        await rig.clock.advance(by: .milliseconds(250))
+        let second = try await rig.connectedHelper()
+        #expect(await second.next()?.withoutStream == .attach(sessionID: other))
+        let create = await second.next()
+        #expect(create?.inputStream?.isNew == true)
+        // An older helper: none of it left, so all of it goes.
+        second.send(.created(sessionID: id, pid: 9))
+        await expectInput(["1", "2", "3"], id, on: second)
+        second.close()
+    }
+
+    /// A real helper, and the connection lost after each frame of a line. The
+    /// frames left in the old connection arrive after the new one attached.
+    @Test(arguments: 0...5)
+    func aLineSplitByALostConnectionArrivesOnce(arrived: Int) async throws {
+        let harness = SupervisorHarness()
+        let rig = rig()
+        let id = UUID()
+        let keys = ["r", "m", " x", "\r", "y"]
+        let first = try await rig.connectedHelper()
+        let transport = HostSocketTransport(client: rig.client)
+        let events = AsyncMailbox<TransportEvent>()
+        transport.start(sessionID: id, spec: SupervisorHarness.spec(), xpixel: 0, ypixel: 0) { events.put($0) }
+        let old = try #require(await harness.connectedClient())
+        old.send(try #require(await first.next()))
+        first.send(try #require(await old.next()))
+        for key in keys { transport.sendInput(Data(key.utf8)) }
+        var frames: [HostMessage] = []
+        for _ in keys { frames.append(try #require(await first.next())) }
+        for frame in frames.prefix(arrived) { old.send(frame) }
+        #expect(await old.settle().isEmpty)
+        first.close()
+        #expect(await events.next() == .reattaching)
+
+        let second = try await rig.connectedHelper()
+        let new = try #require(await harness.connectedClient())
+        new.send(try #require(await second.next()))
+        let attached = try #require(await new.next(where: { if case .attached = $0 { true } else { false } }))
+        for frame in frames.dropFirst(arrived) { old.send(frame) }
+        #expect(await old.settle().isEmpty)
+        second.send(attached)
+        transport.sendInput(Data("|".utf8))
+        for _ in 0...(keys.count - arrived) { new.send(try #require(await second.next())) }
+        let shell = try #require(harness.spawner.shell(0))
+        #expect(await FakeShellReader.read(fd: shell.shellFD, until: "|") == "rm x\ry|")
+        #expect(await events.next() == .attached)
+        await rig.settle()
+        #expect(events.buffered.isEmpty)
+        for client in [first, second, old, new] { client.close() }
     }
 
     @Test func anUnansweredListIsAskedAgain() async throws {
@@ -360,7 +697,7 @@ nonisolated struct HostClientReconnectTests {
         first.close()
         #expect(await events.next() == .reattaching)
         let second = try await rig.connectedHelper()
-        #expect(await second.next() == .attach(sessionID: id))
+        #expect(await second.next()?.withoutStream == .attach(sessionID: id))
         let unknown = HostMessage.error(HostErrorReply(code: .unknownSession, message: "No terminal \(id).", sessionID: id))
         second.send(unknown)
         // The answer to a size that was sent behind the attach.
@@ -386,7 +723,7 @@ nonisolated struct HostClientReconnectTests {
         let transport = HostSocketTransport(client: rig.client, restoredSessionID: id)
         let events = AsyncMailbox<TransportEvent>()
         transport.attach(sessionID: id) { events.put($0) }
-        #expect(await helper.next() == .attach(sessionID: id))
+        #expect(await helper.next()?.withoutStream == .attach(sessionID: id))
         helper.send(.error(HostErrorReply(code: .unknownSession, message: "No terminal \(id).", sessionID: id)))
         #expect(await events.next() == .failed("Lost the terminal helper."))
         withExtendedLifetime(transport) {}
@@ -447,7 +784,7 @@ nonisolated struct HostClientReconnectTests {
         let id = UUID()
         let transport = HostSocketTransport(client: client)
         transport.attach(sessionID: id) { events.put($0) }
-        #expect(await opener.helper.next() == .attach(sessionID: id))
+        #expect(await opener.helper.next()?.withoutStream == .attach(sessionID: id))
         opener.helper.send(.attached(info(id)))
         #expect(await events.next() == .attached)
         return transport
@@ -517,7 +854,7 @@ nonisolated struct HostClientReconnectTests {
             let helper = try await connect()
             let transport = HostSocketTransport(client: client)
             transport.attach(sessionID: id) { events.put($0) }
-            #expect(await helper.next() == .attach(sessionID: id))
+            #expect(await helper.next()?.withoutStream == .attach(sessionID: id))
             helper.send(.attached(HostClientReconnectTests.info(id)))
             #expect(await events.next() == .attached)
             helper.close()
@@ -547,7 +884,7 @@ nonisolated struct HostClientReconnectTests {
         await rig.timeOut()
         await rig.clock.advance(by: .milliseconds(250))
         let second = try await rig.connect()
-        #expect(await second.next() == .attach(sessionID: id))
+        #expect(await second.next()?.withoutStream == .attach(sessionID: id))
         second.send(.attached(Self.info(id)))
         #expect(await events.next() == .attached)
         #expect(rig.opener.openCount == 3)
@@ -635,7 +972,7 @@ nonisolated struct HostClientReconnectTests {
         await rig.settle()
         await rig.clock.advance(by: .milliseconds(250))
         let second = try await rig.connectedHelper()
-        #expect(await second.next() == .attach(sessionID: other))
+        #expect(await second.next()?.withoutStream == .attach(sessionID: other))
         #expect(await second.next() == .close(sessionID: id))
         withExtendedLifetime(otherTransport) {}
         second.close()
@@ -657,7 +994,7 @@ nonisolated struct HostClientReconnectTests {
         #expect(await otherEvents.next() == .reattaching)
         let second = try await rig.connectedHelper()
         #expect(await second.next() == .close(sessionID: id))
-        #expect(await second.next() == .attach(sessionID: other))
+        #expect(await second.next()?.withoutStream == .attach(sessionID: other))
         second.close()
     }
 
@@ -671,7 +1008,7 @@ nonisolated struct HostClientReconnectTests {
         #expect(await events.next() == .exited(status: 0, runtimeMilliseconds: 5))
         first.close()
         let second = try await rig.connectedHelper()
-        #expect(await second.next() == .attach(sessionID: other))
+        #expect(await second.next()?.withoutStream == .attach(sessionID: other))
         rig.client.send(.heartbeat)
         #expect(await second.next() == .heartbeat)
         #expect(events.buffered.isEmpty)

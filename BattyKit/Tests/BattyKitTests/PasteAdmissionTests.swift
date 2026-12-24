@@ -25,6 +25,13 @@ struct PasteAdmissionTests {
         #expect(PasteAdmission.refusal(of: String(repeating: "é", count: PasteAdmission.limit / 2 + 1), tabID: tabID, keepsAllInput: true) != nil)
     }
 
+    /// #1272: said when it isn't certain, and when a Return was kept back.
+    @Test func lostInputSaysWhatToDo() {
+        let refusal = PasteRefusal(tabID: UUID(), reason: .connectionLost)
+        #expect(refusal.title == "Some of your input may be missing")
+        #expect(refusal.message.hasSuffix("If Return did nothing, press it again."))
+    }
+
     @Test func usesTheSmallerLimitForAnOlderHelper() {
         let transport = FakeTransport(keepsRunningAfterQuit: true, keepsAllInput: false)
         let tab = TabRuntime(hostBridgeFactory: HostBridgeFactory { tabID, inputs in

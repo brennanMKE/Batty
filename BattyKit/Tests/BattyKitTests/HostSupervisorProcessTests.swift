@@ -48,7 +48,7 @@ nonisolated struct HostSupervisorProcessTests {
         guard case .helloAck? = await client.next() else { throw CancellationError() }
         let id = UUID()
         client.send(.create(HostCreate(sessionID: id, spec: spec(script))))
-        guard case .created(_, let pid)? = await client.next() else { throw CancellationError() }
+        guard case .created(_, let pid, _)? = await client.next() else { throw CancellationError() }
         #expect(await client.output(of: id, containing: "ready") != nil)
         return (client, id, pid)
     }

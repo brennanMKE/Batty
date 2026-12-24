@@ -6,7 +6,7 @@ public nonisolated enum HostProtocolVersion {
     public static let current = 1
     /// Bumped by hand when the helper's behaviour changes in a way worth
     /// seeing in the debug panel; independent of the wire version.
-    public static let helperVersion = "1198.3"
+    public static let helperVersion = "1272.1"
 }
 
 public nonisolated enum HostMessageType: UInt8, Sendable, CaseIterable {

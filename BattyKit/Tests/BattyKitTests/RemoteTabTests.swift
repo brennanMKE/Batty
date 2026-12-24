@@ -1038,6 +1038,15 @@ struct RemoteTabModelTests {
         #expect(model.stripText == nil)
     }
 
+    /// #1272
+    @Test func aReturnThatWasKeptBackSaysWhatToDo() {
+        var (model, _, live) = reconnectedModel(lost: 1, missed: nil)
+        live.lostInput = RemoteLostInput(sequence: 2)
+        live.lostInput?.keptReturn = true
+        model.apply(live)
+        #expect(model.stripText == "Some of what you typed may not have reached gordon. Check the line, then press Return again.")
+    }
+
     @Test func lostInputAndMissedOutputShareOneStrip() {
         let (model, _, _) = reconnectedModel(lost: 1, missed: 1)
         #expect(model.stripText == "Some of what you typed may not have reached gordon. Some output was missed while disconnected.")

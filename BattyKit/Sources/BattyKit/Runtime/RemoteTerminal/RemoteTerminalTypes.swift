@@ -384,6 +384,8 @@ nonisolated enum RemoteCreateFailure: Sendable, Equatable {
 public nonisolated struct RemoteLostInput: Sendable, Equatable {
     /// Bumped on each such reconnect, so each one is reported once.
     public var sequence: Int
+    /// The user pressed Return after that, and it wasn't sent.
+    var keptReturn = false
 
     public init(sequence: Int) {
         self.sequence = sequence
@@ -582,6 +584,10 @@ public nonisolated enum RemoteTabStatusText {
 
     static func lostInput(server: String) -> String {
         String(localized: "Some of what you typed may not have reached \(server).")
+    }
+
+    static func keptReturn(server: String) -> String {
+        String(localized: "Some of what you typed may not have reached \(server). Check the line, then press Return again.")
     }
 
     static func forgetText(_ error: GatewayCallError, server: String) -> String {

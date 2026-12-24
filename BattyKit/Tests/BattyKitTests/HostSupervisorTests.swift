@@ -225,6 +225,99 @@ nonisolated struct HostSupervisorTests {
         second.close()
     }
 
+    // MARK: How much of the client's input arrived (#1272)
+
+    private func received(_ id: UUID, _ stream: HostInputStream?, on client: TestFrameClient) async -> UInt64? {
+        client.send(.attach(sessionID: id, inputStream: stream))
+        guard case .attached(let info)? = await client.next(where: isAttached) else {
+            Issue.record("expected attached")
+            return nil
+        }
+        return info.inputReceived
+    }
+
+    @Test func anAttachReportsWhatItsStreamDelivered() async throws {
+        let harness = SupervisorHarness()
+        let client = try #require(await harness.connectedClient())
+        let (id, stream) = (UUID(), UUID())
+        client.send(.create(HostCreate(sessionID: id, spec: SupervisorHarness.spec(), inputStream: HostInputStream(id: stream, isNew: true))))
+        guard case .created(id, _, 0)? = await client.next() else {
+            Issue.record("a new shell has received nothing")
+            return
+        }
+        client.sendInput(Data("ls".utf8), to: id)
+        client.sendInput(Data("\r".utf8), to: id)
+        let known = HostInputStream(id: stream, isNew: false)
+        #expect(await received(id, known, on: client) == 3)
+        client.send(.create(HostCreate(sessionID: id, spec: SupervisorHarness.spec(), inputStream: known)))
+        guard case .created(id, _, 3)? = await client.next() else {
+            Issue.record("a repeated create gets the count too")
+            return
+        }
+        client.close()
+    }
+
+    @Test func anotherStreamStartsAtZero() async throws {
+        let harness = SupervisorHarness()
+        let client = try #require(await harness.connectedClient())
+        let created = try #require(await harness.create(on: client))
+        client.sendInput(Data("ls\r".utf8), to: created.id)
+        #expect(await received(created.id, HostInputStream(id: UUID(), isNew: true), on: client) == 0)
+        client.sendInput(Data("a".utf8), to: created.id)
+        #expect(await received(created.id, nil, on: client) == nil, "an older client")
+        client.close()
+    }
+
+    /// Another client had the Terminal Session meanwhile. With 0, the first
+    /// one would send again what has arrived.
+    @Test func aStreamThatCameBackIsUnknown() async throws {
+        let harness = SupervisorHarness()
+        let client = try #require(await harness.connectedClient())
+        let created = try #require(await harness.create(on: client))
+        let stream = UUID()
+        _ = await received(created.id, HostInputStream(id: stream, isNew: true), on: client)
+        client.sendInput(Data("ls\r".utf8), to: created.id)
+        #expect(await received(created.id, HostInputStream(id: UUID(), isNew: true), on: client) == 0)
+        for _ in 0..<2 {
+            #expect(await received(created.id, HostInputStream(id: stream, isNew: false), on: client) == nil)
+            client.sendInput(Data("x".utf8), to: created.id)
+        }
+        client.close()
+    }
+
+    @Test func inputFromTheOldConnectionAfterTheAttachIsNotCounted() async throws {
+        let harness = SupervisorHarness()
+        let first = try #require(await harness.connectedClient())
+        let created = try #require(await harness.create(on: first))
+        let stream = UUID()
+        _ = await received(created.id, HostInputStream(id: stream, isNew: true), on: first)
+        first.sendInput(Data("ab".utf8), to: created.id)
+        #expect(await first.settle().isEmpty)
+        let second = try #require(await harness.connectedClient())
+        let known = HostInputStream(id: stream, isNew: false)
+        #expect(await received(created.id, known, on: second) == 2)
+        first.sendInput(Data("cde".utf8), to: created.id)
+        #expect(await first.settle().isEmpty)
+        #expect(await received(created.id, known, on: second) == 2)
+        first.close()
+        second.close()
+    }
+
+    @Test func refusedInputCountsAsReceived() async throws {
+        let harness = SupervisorHarness()
+        let client = try #require(await harness.connectedClient())
+        let created = try #require(await harness.create(on: client))
+        let stream = UUID()
+        _ = await received(created.id, HostInputStream(id: stream, isNew: true), on: client)
+        let large = PasteFixture.bracketed(Data(repeating: 0x61, count: 50 * 1024 * 1024))
+        client.sendInput(large, to: created.id)
+        let refused = PasteFixture.bracketed(PasteFixture.text(bytes: 200 * 1024))
+        client.sendInput(refused, to: created.id)
+        #expect(await client.settle().map(\.code) == [.inputRefused])
+        #expect(await received(created.id, HostInputStream(id: stream, isNew: false), on: client) == UInt64(large.count + refused.count))
+        client.close()
+    }
+
     @Test func resizeAppliesToMaster() async throws {
         let harness = SupervisorHarness()
         let client = try #require(await harness.connectedClient())
@@ -330,7 +423,7 @@ nonisolated struct HostSupervisorTests {
         #expect(harness.spawner.spawned.count == 1)
         harness.signals.markGone(created.pid)
         harness.watcher.exit(created.pid, status: 128 + SIGHUP)
-        guard case .created(let id, let pid)? = await client.next(where: { if case .created = $0 { true } else { false } }) else {
+        guard case .created(let id, let pid, _)? = await client.next(where: { if case .created = $0 { true } else { false } }) else {
             Issue.record("expected the waiting create to spawn")
             return
         }

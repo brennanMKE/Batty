@@ -36,7 +36,7 @@ public nonisolated struct PasteRefusal: Identifiable, Equatable, Sendable {
         switch reason {
         case .tooLarge: "This text is too large to paste"
         case .notReading: "This text couldn’t be pasted"
-        case .connectionLost: "Some of your input is missing"
+        case .connectionLost: "Some of your input may be missing"
         }
     }
 
@@ -47,7 +47,7 @@ public nonisolated struct PasteRefusal: Identifiable, Equatable, Sendable {
         case .notReading:
             "The program in this terminal isn’t reading its input. Nothing was pasted."
         case .connectionLost:
-            "Batty lost its connection to the terminal helper for a moment. Some of what you typed or pasted didn’t reach this terminal. Check it before you go on."
+            "Batty lost its connection to the terminal helper for a moment. Some of what you typed or pasted may not have reached this terminal. Check it before you go on. If Return did nothing, press it again."
         }
     }
 

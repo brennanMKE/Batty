@@ -31,6 +31,7 @@ nonisolated final class PTYSession: @unchecked Sendable {
     var attachedClient: HostClientConnection?
     private(set) var exitStatus: Int32?
     var closing = false
+    var receipt: InputReceipt
     var watch: HostScheduledWork?
     var unclaimedTimer: HostScheduledWork?
     /// The scheduler's `uptime` at which the unclaimed timer fires.
@@ -39,10 +40,11 @@ nonisolated final class PTYSession: @unchecked Sendable {
     /// Each chunk read from the master, after it went into the ring.
     var onOutput: ((PTYSession, Data) -> Void)?
 
-    init(id: UUID, child: SpawnedChild, cols: UInt16, rows: UInt16, createdAt: Date, ringCapacity: Int, clientMetadata: Data?, input: PTYInputQueue = PTYInputQueue(), queue: DispatchQueue) {
+    init(id: UUID, child: SpawnedChild, cols: UInt16, rows: UInt16, createdAt: Date, ringCapacity: Int, clientMetadata: Data?, input: PTYInputQueue = PTYInputQueue(), receipt: InputReceipt = InputReceipt(), queue: DispatchQueue) {
         self.id = id
         self.pid = child.pid
         self.input = input
+        self.receipt = receipt
         self.masterFD = child.masterFD
         SIGPIPESuppression.apply(to: child.masterFD)
         self.cols = cols
@@ -71,11 +73,12 @@ nonisolated final class PTYSession: @unchecked Sendable {
         self.exitStatus = state.exitStatus
         self.closing = state.closing
         self.input = PTYInputQueue(waiting: state.pendingInput, written: state.writtenPaste)
+        self.receipt = InputReceipt(stream: state.inputStream, count: state.inputReceived)
         self.queue = queue
     }
 
     func handoffState(unclaimedDeadline: Date?) -> HostHandoffState.Session {
-        HostHandoffState.Session(id: id, pid: pid, masterFD: masterFD, cols: cols, rows: rows, createdAt: createdAt, startedUptimeNanoseconds: startedUptime, clientMetadata: clientMetadata, exitStatus: exitStatus, closing: closing, pendingInput: input.waiting, writtenPaste: input.written, unclaimedDeadline: unclaimedDeadline, ring: HostHandoffState.Ring(capacity: ring.capacity, contents: ring.contents(), totalWritten: ring.totalWritten), modes: modes)
+        HostHandoffState.Session(id: id, pid: pid, masterFD: masterFD, cols: cols, rows: rows, createdAt: createdAt, startedUptimeNanoseconds: startedUptime, clientMetadata: clientMetadata, exitStatus: exitStatus, closing: closing, pendingInput: input.waiting, writtenPaste: input.written, inputStream: receipt.stream, inputReceived: receipt.count, unclaimedDeadline: unclaimedDeadline, ring: HostHandoffState.Ring(capacity: ring.capacity, contents: ring.contents(), totalWritten: ring.totalWritten), modes: modes)
     }
 
     /// Forgets the master without closing it, for a session whose

@@ -360,6 +360,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// said at the next `replayEnd`.
     private var inputWasLost = false
     private var lostInput: RemoteLostInput?
+    private var typedLines = RemoteTypedLines()
+    private var lineGuard = LostLineGuard()
     /// The server refused a `since`; after the second, attaches send none.
     private var sinceRefusals = 0
     private var sinceDisabled = false
@@ -1606,7 +1608,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     /// Sends at once and never again: when a stream drops, an unanswered part
-    /// may still have arrived. Batty only says so (`lostInput`).
+    /// may still have arrived. Batty only says so (`lostInput`), and keeps the
+    /// next Return back when a line may have lost its beginning.
     func handleWrite(_ data: Data) {
         let typed = RemoteInputKind.isTyped(data)
         // Keeps another thread's write out of a split one.
@@ -1614,12 +1617,22 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         defer { writeLock.unlock() }
         var rest = data[...]
         var stream: Int?
+        var warning: RemoteTerminalSnapshot?
         repeat {
             let chunk = Data(rest.prefix(Self.inputChunk))
             let sending = lock.withLock { () -> ((any RemoteStreamHandle), StreamFrame)? in
                 guard !closed, replayDone, role == .controller, case .live = connection, let handle = streamHandle,
                       stream == nil || stream == generation else {
-                    if typed, expectsControlLocked() { inputWasLost = true }
+                    if typed, expectsControlLocked() {
+                        inputWasLost = true
+                        typedLines.dropped(Data(rest))
+                    }
+                    return nil
+                }
+                if stream == nil, lineGuard.holdsBack(data, at: clock.uptime) {
+                    lostInput = RemoteLostInput(sequence: (lostInput?.sequence ?? 0) + 1)
+                    lostInput?.keptReturn = true
+                    warning = snapshotLocked()
                     return nil
                 }
                 stream = generation
@@ -1627,9 +1640,16 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 let seq = nextInputSeq
                 nextInputSeq += 1
                 lastTypedSeq = seq
+                typedLines.sent(chunk, seq: seq)
                 return (handle, .sequencedInput(seq: seq, chunk))
             }
-            guard let (handle, frame) = sending else { return }
+            guard let (handle, frame) = sending else {
+                if let warning {
+                    logger.notice("\(self.logLabel, privacy: .public) Return kept back")
+                    onStateChange(warning)
+                }
+                return
+            }
             handle.send(frame)
             rest = rest.dropFirst(Self.inputChunk)
         } while !rest.isEmpty
@@ -1648,6 +1668,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Under the lock: nothing typed so far is waited for any more.
     private func settleTypedInputLocked() {
         highestAck = max(highestAck, lastTypedSeq)
+        typedLines.settle()
     }
 
     func handleResize(_ viewport: InMemoryTerminalViewport) {
@@ -2006,6 +2027,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 if inputWasLost {
                     inputWasLost = false
                     lostInput = RemoteLostInput(sequence: (lostInput?.sequence ?? 0) + 1)
+                    if typedLines.mayBeMidLine { lineGuard.arm(at: clock.uptime) }
+                    typedLines.reported()
                 }
                 connection = .live(role)
                 if takingControl, role == .controller { takeControlError = nil }
@@ -2154,6 +2177,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             lock.withLock {
                 guard isCurrentLocked(generation) else { return }
                 highestAck = max(highestAck, seq)
+                typedLines.answered(seq)
             }
         case .input, .resize, .sequencedInput, .closeInput, .clientReply:
             break
@@ -2697,6 +2721,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             tracker = nil
             savedModes = nil
             inputWasLost = false
+            typedLines = RemoteTypedLines()
+            lineGuard = LostLineGuard()
             sinceRefusals = 0
             sinceDisabled = false
             wasLive = false

@@ -51,7 +51,7 @@ nonisolated struct HostHandoffProcessTests {
         guard let client = await a.client() else { throw CancellationError() }
         let id = UUID()
         client.send(.create(HostCreate(sessionID: id, spec: SpawnSpec(path: "/bin/sh", argv: ["sh", "-c", script], env: ["PATH": "/usr/bin:/bin"], cwd: "/", cols: 80, rows: 24))))
-        guard case .created(_, let pid)? = await client.next() else { throw CancellationError() }
+        guard case .created(_, let pid, _)? = await client.next() else { throw CancellationError() }
         #expect(await client.output(of: id, containing: "ready") != nil)
         client.close()
         _ = await a.events.next(where: { $0 == .clientClosed })

@@ -142,11 +142,11 @@ public final class RemoteTabModel {
     /// What a live Tab's strip says while it shows.
     @ObservationIgnored private var reconnectNotice: ReconnectNotice?
     private struct ReconnectNotice {
-        var lostInput: Bool
+        var lostInput: RemoteLostInput?
         var missedOutput: Bool
 
         func text(server: String) -> String {
-            [lostInput ? RemoteTabStatusText.lostInput(server: server) : nil, missedOutput ? RemoteTabStatusText.missedOutput : nil]
+            [lostInput.map { $0.keptReturn ? RemoteTabStatusText.keptReturn(server: server) : RemoteTabStatusText.lostInput(server: server) }, missedOutput ? RemoteTabStatusText.missedOutput : nil]
                 .compactMap(\.self).joined(separator: " ")
         }
     }
@@ -713,7 +713,7 @@ public final class RemoteTabModel {
             updateStrip()
         }
         if missedOutput != nil || lostInput != nil, case .live = connection {
-            showReconnectNotice(ReconnectNotice(lostInput: lostInput != nil, missedOutput: missedOutput != nil))
+            showReconnectNotice(ReconnectNotice(lostInput: lostInput, missedOutput: missedOutput != nil))
         }
         updateObservedGrid(snapshot)
     }

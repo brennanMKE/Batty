@@ -20,7 +20,9 @@ nonisolated struct HostFrameTests {
         .sessions([info]),
         .create(HostCreate(sessionID: id, spec: SpawnSpec(path: "/bin/zsh", argv: ["-zsh"], env: ["A": "b"], cwd: "/", cols: 80, rows: 24), xpixel: 1, ypixel: 2, clientMetadata: Data([9]))),
         .created(sessionID: id, pid: 99),
+        .created(sessionID: id, pid: 99, inputReceived: 5),
         .attach(sessionID: id),
+        .attach(sessionID: id, inputStream: HostInputStream(id: id, isNew: true)),
         .attached(info),
         .detach(sessionID: id),
         .input(sessionID: id, Data("ls\r".utf8)),
@@ -88,6 +90,24 @@ nonisolated struct HostFrameTests {
         #expect(throws: HostFrameError.unknownType(200)) {
             _ = try decoder.append(Data([0, 0, 0, 1, 200]))
         }
+    }
+
+    @Test func messagesWithoutTheInputFieldsDecode() throws {
+        let id = Self.id.uuidString
+        #expect(try HostMessage(frame: HostFrame(type: .attach, payload: Data(#"{"sessionID":"\#(id)"}"#.utf8))) == .attach(sessionID: Self.id))
+        #expect(try HostMessage(frame: HostFrame(type: .created, payload: Data(#"{"pid":9,"sessionID":"\#(id)"}"#.utf8))) == .created(sessionID: Self.id, pid: 9))
+    }
+
+    /// What a peer from before the fields reads.
+    @Test func anOlderPeerIgnoresTheInputFields() throws {
+        struct OlderAttach: Decodable { var sessionID: UUID }
+        struct OlderCreated: Decodable { var sessionID: UUID; var pid: Int32 }
+        let attach = HostMessage.attach(sessionID: Self.id, inputStream: HostInputStream(id: UUID(), isNew: false)).frame()
+        #expect(try JSONDecoder().decode(OlderAttach.self, from: attach.payload).sessionID == Self.id)
+        let created = HostMessage.created(sessionID: Self.id, pid: 9, inputReceived: 5).frame()
+        #expect(try JSONDecoder().decode(OlderCreated.self, from: created.payload).pid == 9)
+        // Without a count the frame is what it was.
+        #expect(HostMessage.created(sessionID: Self.id, pid: 9).frame().payload == Data(#"{"pid":9,"sessionID":"\#(Self.id.uuidString)"}"#.utf8))
     }
 
     @Test func dataFrameCarriesSessionIDAndRawBytes() {

@@ -1099,6 +1099,77 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.bridge.snapshot.lostInput == RemoteLostInput(sequence: 1))
     }
 
+    // MARK: A Return after a lost piece of a line (#1272)
+
+    /// What the second stream got after its size.
+    private static func typed(on open: FakeRemoteChannel.Open) -> [String] {
+        open.handle.sent.buffered.compactMap { if case .sequencedInput(_, let data) = $0 { String(decoding: data, as: UTF8.self) } else { nil } }
+    }
+
+    /// The user checklist's third step; the last piece of `rm -rf ./x` comes
+    /// after the reconnect.
+    @Test(arguments: [true, false])
+    func theRestOfAHalfLostLineDoesNotRun(typedWhileAway: Bool) async throws {
+        let (harness, first) = try await Self.liveController()
+        if !typedWhileAway { harness.bridge.handleWrite(Data("rm -rf ".utf8)) }
+        let second = try await Self.reconnect(harness, dropping: first) {
+            if typedWhileAway { harness.bridge.handleWrite(Data("rm -rf ".utf8)) }
+        }
+        Self.goLive(second)
+        #expect(harness.bridge.snapshot.lostInput == RemoteLostInput(sequence: 1))
+        for key in ["./x", "\r"] { harness.bridge.handleWrite(Data(key.utf8)) }
+        #expect(Self.typed(on: second) == ["./x"])
+        #expect(harness.bridge.snapshot.lostInput?.sequence == 2)
+        #expect(harness.bridge.snapshot.lostInput?.keptReturn == true)
+        harness.bridge.handleWrite(Data("\r".utf8))
+        #expect(Self.typed(on: second) == ["./x", "\r"])
+        #expect(harness.bridge.snapshot.lostInput?.sequence == 2)
+    }
+
+    /// `rm -rf ` was answered, so the terminal has it, and `x` with its Return
+    /// never went out: the next line would be joined to the first.
+    @Test func aLineWhoseEndWasLostDoesNotTakeTheNextOne() async throws {
+        let (harness, first) = try await Self.liveController()
+        harness.bridge.handleWrite(Data("rm -rf ".utf8))
+        first.events(.frame(.inputAck(seq: 1)))
+        let second = try await Self.reconnect(harness, dropping: first) { harness.bridge.handleWrite(Data("x\r".utf8)) }
+        Self.goLive(second)
+        for key in ["y", "\r"] { harness.bridge.handleWrite(Data(key.utf8)) }
+        #expect(Self.typed(on: second) == ["y"])
+    }
+
+    @Test func aFinishedLineLostHoldsNothingBack() async throws {
+        let (harness, first) = try await Self.liveController()
+        harness.bridge.handleWrite(Data("make\r".utf8))
+        let second = try await Self.reconnect(harness, dropping: first)
+        Self.goLive(second)
+        #expect(harness.bridge.snapshot.lostInput == RemoteLostInput(sequence: 1))
+        harness.bridge.handleWrite(Data("ls\r".utf8))
+        #expect(Self.typed(on: second) == ["ls\r"])
+        #expect(harness.bridge.snapshot.lostInput == RemoteLostInput(sequence: 1))
+    }
+
+    @Test func aReconnectWithoutTypingHoldsNothingBack() async throws {
+        let (harness, first) = try await Self.liveController()
+        harness.bridge.handleWrite(Data("ls".utf8))
+        first.events(.frame(.inputAck(seq: 1)))
+        let second = try await Self.reconnect(harness, dropping: first)
+        Self.goLive(second)
+        harness.bridge.handleWrite(Data("\r".utf8))
+        #expect(Self.typed(on: second) == ["\r"])
+        #expect(harness.bridge.snapshot.lostInput == nil)
+    }
+
+    @Test func aServerWithoutAnswersDoesNotMakeTheLinesGrow() {
+        var lines = RemoteTypedLines()
+        lines.sent(Data("a".utf8), seq: 1)
+        for seq in 2...UInt64(3 * RemoteTypedLines.limit) { lines.sent(Data("\r".utf8), seq: seq) }
+        #expect(lines.mayBeMidLine, "what was forgotten still counts")
+        lines.answered(UInt64(3 * RemoteTypedLines.limit))
+        #expect(!lines.mayBeMidLine)
+        #expect(lines == RemoteTypedLines())
+    }
+
     @Test func acknowledgedKeysAreNotMentioned() async throws {
         let (harness, first) = try await Self.liveController()
         harness.bridge.handleWrite(Data("a".utf8))

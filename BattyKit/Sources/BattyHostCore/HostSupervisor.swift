@@ -74,11 +74,13 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
         let client: HostClientConnection
         /// What the client sent for the shell that isn't there yet.
         var input = PTYInputQueue()
+        var receipt: InputReceipt
 
         /// Like `PTYSession.write`, without a PTY to write to. Ctrl-C only
         /// drops what waits: sent on, it would interrupt the new shell
         /// before that has started up, and end it.
         mutating func take(_ data: Data) -> Bool {
+            receipt.received(data.count)
             if input.isInterrupt(data) {
                 input = PTYInputQueue()
                 return false
@@ -175,13 +177,13 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
             client.send(.sessions(sessions.values.map { $0.info() }.sorted { $0.createdAt < $1.createdAt }))
         case .create(let create):
             self.create(create, from: client)
-        case .attach(let id):
+        case .attach(let id, let stream):
             guard let session = session(id, for: client) else { return }
             guard !session.closing else {
                 client.send(.error(HostErrorReply(code: .unknownSession, message: "Terminal \(id) is closing.", sessionID: id)))
                 return
             }
-            attach(session, to: client)
+            attach(session, to: client, received: session.receipt.open(stream))
         case .detach(let id):
             guard let session = session(id, for: client) else { return }
             if session.attachedClient === client { detachClient(from: session) }
@@ -189,6 +191,7 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
             // A client that attached again on a new connection can have left
             // input in the old one: the rest of a paste that was closed.
             guard let attached = sessions[id]?.attachedClient, attached === client else { return }
+            sessions[id]?.receipt.received(bytes.count)
             if sessions[id]?.write(bytes) == true { sendInputRefused(id, to: client) }
         case .resize(let resize):
             guard let session = session(resize.sessionID, for: client) else { return }
@@ -254,20 +257,23 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
         return session
     }
 
-    private func create(_ create: HostCreate, from client: HostClientConnection, input: PTYInputQueue = PTYInputQueue()) {
+    private func create(_ create: HostCreate, from client: HostClientConnection, input: PTYInputQueue = PTYInputQueue(), receipt: InputReceipt? = nil) {
         if let existing = sessions[create.sessionID], existing.closing {
             logger.info("create waits for the closing session=\(create.sessionID, privacy: .public) to be dropped")
             if createsAfterDrop[create.sessionID]?.client === client {
                 createsAfterDrop[create.sessionID]?.create = create
+                _ = createsAfterDrop[create.sessionID]?.receipt.open(create.inputStream)
             } else {
-                createsAfterDrop[create.sessionID] = WaitingCreate(create: create, client: client)
+                // What another connection sent for it goes with that one.
+                createsAfterDrop[create.sessionID] = WaitingCreate(create: create, client: client, receipt: InputReceipt(startingWith: create.inputStream))
             }
             return
         }
         if let existing = sessions[create.sessionID] {
             // A retry after a client crashed mid-create: same Terminal Session.
-            client.send(.created(sessionID: existing.id, pid: existing.pid))
-            attach(existing, to: client)
+            let received = existing.receipt.open(create.inputStream)
+            client.send(.created(sessionID: existing.id, pid: existing.pid, inputReceived: received))
+            attach(existing, to: client, received: received)
             return
         }
         guard !shuttingDown else {
@@ -282,7 +288,7 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
             client.send(.error(HostErrorReply(code: .spawnFailed, message: "Couldn't start \(create.spec.path): \(error)", sessionID: create.sessionID)))
             return
         }
-        let session = PTYSession(id: create.sessionID, child: child, cols: create.spec.cols, rows: create.spec.rows, createdAt: dependencies.scheduler.now, ringCapacity: configuration.ringCapacity, clientMetadata: create.clientMetadata, input: input, queue: queue)
+        let session = PTYSession(id: create.sessionID, child: child, cols: create.spec.cols, rows: create.spec.rows, createdAt: dependencies.scheduler.now, ringCapacity: configuration.ringCapacity, clientMetadata: create.clientMetadata, input: input, receipt: receipt ?? InputReceipt(startingWith: create.inputStream), queue: queue)
         session.onOutput = { [weak self] session, chunk in self?.forward(chunk, from: session) }
         sessions[session.id] = session
         session.attachedClient = client
@@ -291,11 +297,11 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
         watchChild(session)
         logger.info("spawned session=\(session.id, privacy: .public) pid=\(child.pid, privacy: .public) sessions=\(self.sessions.count, privacy: .public)")
         observer?(.spawned(session.id, pid: child.pid))
-        client.send(.created(sessionID: session.id, pid: child.pid))
+        client.send(.created(sessionID: session.id, pid: child.pid, inputReceived: session.receipt.count))
         updateIdleTimer()
     }
 
-    private func attach(_ session: PTYSession, to client: HostClientConnection) {
+    private func attach(_ session: PTYSession, to client: HostClientConnection, received: UInt64?) {
         if let previous = session.attachedClient, previous !== client {
             detachClient(from: session)
         } else if session.attachedClient == nil {
@@ -313,7 +319,9 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
             client.send(.snapshot(sessionID: session.id, snapshot.subdata(in: offset..<end)))
             offset = end
         }
-        client.send(.attached(session.info()))
+        var info = session.info()
+        info.inputReceived = received
+        client.send(.attached(info))
         if let status = session.exitStatus {
             client.send(.exited(HostExited(sessionID: session.id, status: status, runtimeMilliseconds: session.runtimeMilliseconds)))
         } else if session.modes.alternateScreenActive, session.masterFD >= 0 {
@@ -479,7 +487,7 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
         logger.info("dropped session=\(session.id, privacy: .public) sessions=\(self.sessions.count, privacy: .public)")
         observer?(.dropped(session.id))
         if let waiting = createsAfterDrop.removeValue(forKey: session.id), clients[waiting.client.id] === waiting.client {
-            create(waiting.create, from: waiting.client, input: waiting.input)
+            create(waiting.create, from: waiting.client, input: waiting.input, receipt: waiting.receipt)
         }
         updateIdleTimer()
     }

@@ -87,6 +87,42 @@ nonisolated struct HostSupervisorHandoffTests {
         bClient.close()
     }
 
+    /// #1272: the helper is replaced while Batty connects again. An older one
+    /// hands no count over, and 0 would make Batty send everything twice.
+    @Test(arguments: [true, false])
+    func theInputCountSurvivesAHandoff(isHandedOver: Bool) async throws {
+        let a = SupervisorHarness()
+        let client = try #require(await a.connectedClient())
+        let created = try #require(await a.create(on: client))
+        let stream = UUID()
+        client.send(.attach(sessionID: created.id, inputStream: HostInputStream(id: stream, isNew: true)))
+        client.sendInput(Data("ls\r".utf8), to: created.id)
+        #expect(await client.settle().isEmpty)
+        client.close()
+        _ = await a.event { $0 == .clientClosed }
+        var state = try a.supervisor.sync { try a.supervisor.exportHandoff() }
+        state.sessions[0].masterFD = dup(state.sessions[0].masterFD)
+        #expect(state.sessions[0].inputReceived == 3)
+        if !isHandedOver {
+            state.sessions[0].inputStream = nil
+            state.sessions[0].inputReceived = nil
+        }
+        let b = SupervisorHarness()
+        b.supervisor.sync { b.supervisor.resume(from: state, fdControl: RecordingFDControl()) }
+        let second = try #require(await b.connectedClient())
+        // Unknown stays unknown, however often it is asked.
+        for more in 0..<2 {
+            second.send(.attach(sessionID: created.id, inputStream: HostInputStream(id: stream, isNew: false)))
+            guard case .attached(let info)? = await second.next(where: { if case .attached = $0 { true } else { false } }) else {
+                Issue.record("expected attached")
+                return
+            }
+            #expect(info.inputReceived == (isHandedOver ? UInt64(3 + more) : nil))
+            second.sendInput(Data("x".utf8), to: created.id)
+        }
+        second.close()
+    }
+
     @Test func resumeReportsAShellThatExitedDuringHandoff() async {
         let (master, shellEnd) = Self.socketPair()
         defer { close(shellEnd) }

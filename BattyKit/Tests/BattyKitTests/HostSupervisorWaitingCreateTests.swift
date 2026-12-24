@@ -29,7 +29,7 @@ nonisolated struct HostSupervisorWaitingCreateTests {
     }
 
     private func newShell(_ id: UUID, on client: TestFrameClient) async throws -> FakePTYSpawner.Spawned {
-        #expect(await client.next(where: { if case .created(id, _) = $0 { true } else { false } }) != nil)
+        #expect(await client.next(where: { if case .created(id, _, _) = $0 { true } else { false } }) != nil)
         return try #require(harness.spawner.shell(1))
     }
 
@@ -50,6 +50,33 @@ nonisolated struct HostSupervisorWaitingCreateTests {
         client.sendInput(Data("exit\r|".utf8), to: old.id)
         #expect(await FakeShellReader.read(fd: shell.shellFD, until: "|") == "ls -la\rexit\r|")
         client.close()
+    }
+
+    /// #1272: a client that lost the connection sends the rest.
+    @Test func inputHeldForAWaitingCreateIsCounted() async throws {
+        let first = try #require(await harness.connectedClient())
+        let old = try await closing(on: first)
+        let stream = UUID()
+        func create(isNew: Bool) -> HostMessage {
+            .create(HostCreate(sessionID: old.id, spec: SupervisorHarness.spec(), inputStream: HostInputStream(id: stream, isNew: isNew)))
+        }
+        first.send(create(isNew: true))
+        first.sendInput(Data("dropped".utf8), to: old.id)
+        #expect(await first.settle().isEmpty)
+        // Its own `create` starts the shell; what the first one held is gone.
+        let second = try #require(await harness.connectedClient())
+        second.send(create(isNew: false))
+        second.sendInput(Data("ls".utf8), to: old.id)
+        #expect(await second.settle().isEmpty)
+        endOldShell(old.pid)
+        guard case .created(old.id, _, 2)? = await second.next() else {
+            Issue.record("expected the count of what waited")
+            return
+        }
+        second.sendInput(Data("|".utf8), to: old.id)
+        #expect(await FakeShellReader.read(fd: try #require(harness.spawner.shell(1)).shellFD, until: "|") == "ls|")
+        first.close()
+        second.close()
     }
 
     @Test func aPasteDuringTheWaitArrivesWhole() async throws {

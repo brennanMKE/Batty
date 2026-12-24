@@ -105,6 +105,21 @@ nonisolated struct HostHandoffStateTests {
         #expect(!decoded.sessions[1].modes.usesKitty)
     }
 
+    @Test func stateWithoutTheInputCountDecodes() throws {
+        var state = Self.sampleState()
+        state.sessions[1].inputStream = UUID()
+        state.sessions[1].inputReceived = 12
+        let encoded = try PropertyListEncoder().encode(state)
+        #expect(try PropertyListDecoder().decode(HostHandoffState.self, from: encoded) == state)
+        #expect(try PropertyListDecoder().decode(OlderState.self, from: encoded).sessions[1].pendingInput == Data("ls\n".utf8))
+        var plist = try #require(try PropertyListSerialization.propertyList(from: encoded, format: nil) as? [String: Any])
+        var sessions = try #require(plist["sessions"] as? [[String: Any]])
+        for key in ["inputStream", "inputReceived"] { #expect(sessions[1].removeValue(forKey: key) != nil) }
+        plist["sessions"] = sessions
+        let older = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+        #expect(try PropertyListDecoder().decode(HostHandoffState.self, from: older).sessions[1].inputReceived == nil)
+    }
+
     /// What a helper from before the field reads of a Session.
     private struct OlderState: Decodable {
         struct Session: Decodable {

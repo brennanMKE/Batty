@@ -399,7 +399,7 @@ nonisolated struct HostClientTests {
         let bridge = HostTerminalBridge(tabID: UUID(), inputs: Self.inputs, transport: transport, mode: .reattach)
         bridge.setSink(sink)
         bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
-        guard case .attach(let id)? = await helper.next() else {
+        guard case .attach(let id, _)? = await helper.next() else {
             Issue.record("expected attach")
             return
         }
@@ -443,7 +443,7 @@ nonisolated struct HostClientTests {
         let bridge = HostTerminalBridge(tabID: UUID(), inputs: Self.inputs, transport: transport, mode: .reattach)
         bridge.setSink(sink)
         bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
-        guard case .attach(let id)? = await helper.next() else {
+        guard case .attach(let id, _)? = await helper.next() else {
             Issue.record("expected attach")
             return
         }

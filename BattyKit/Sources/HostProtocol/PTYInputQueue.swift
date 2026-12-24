@@ -18,7 +18,7 @@ public nonisolated struct BracketedPasteScanner: Codable, Equatable, Sendable {
 
     /// Reads from `index` until a marker completes. Returns the index after
     /// it, or nil when the bytes ran out first.
-    mutating func scan(_ bytes: UnsafeRawBufferPointer, from index: Int) -> Int? {
+    public mutating func scan(_ bytes: UnsafeRawBufferPointer, from index: Int) -> Int? {
         var index = index
         while index < bytes.count {
             if matched == 0 {

@@ -22,8 +22,11 @@ public nonisolated struct HostSessionInfo: Codable, Sendable, Equatable {
     public var clientMetadata: Data?
     public var bufferedBytes: Int
     public var attached: Bool
+    /// Only in `attached`: the bytes received of the input stream that the
+    /// request named. Nil means unknown, never none.
+    public var inputReceived: UInt64?
 
-    public init(id: UUID, pid: Int32, title: String? = nil, cwd: String? = nil, cols: UInt16, rows: UInt16, createdAt: Date, state: State, clientMetadata: Data? = nil, bufferedBytes: Int = 0, attached: Bool = false) {
+    public init(id: UUID, pid: Int32, title: String? = nil, cwd: String? = nil, cols: UInt16, rows: UInt16, createdAt: Date, state: State, clientMetadata: Data? = nil, bufferedBytes: Int = 0, attached: Bool = false, inputReceived: UInt64? = nil) {
         self.id = id
         self.pid = pid
         self.title = title
@@ -35,6 +38,7 @@ public nonisolated struct HostSessionInfo: Codable, Sendable, Equatable {
         self.clientMetadata = clientMetadata
         self.bufferedBytes = bufferedBytes
         self.attached = attached
+        self.inputReceived = inputReceived
     }
 }
 
@@ -74,19 +78,36 @@ public nonisolated struct HostHelloAck: Codable, Sendable, Equatable {
     }
 }
 
+/// One client's input for one Terminal Session, across the connections it is
+/// sent on, so that the helper can say how much of it has arrived.
+public nonisolated struct HostInputStream: Codable, Sendable, Equatable {
+    public var id: UUID
+    /// None of its input has gone to any connection yet. A stream that isn't
+    /// new and that the helper doesn't know has an unknown count, not 0.
+    public var isNew: Bool
+
+    public init(id: UUID, isNew: Bool) {
+        self.id = id
+        self.isNew = isNew
+    }
+}
+
 public nonisolated struct HostCreate: Codable, Sendable, Equatable {
     public var sessionID: UUID
     public var spec: SpawnSpec
     public var xpixel: UInt16
     public var ypixel: UInt16
     public var clientMetadata: Data?
+    /// Missing from older clients.
+    public var inputStream: HostInputStream?
 
-    public init(sessionID: UUID, spec: SpawnSpec, xpixel: UInt16 = 0, ypixel: UInt16 = 0, clientMetadata: Data? = nil) {
+    public init(sessionID: UUID, spec: SpawnSpec, xpixel: UInt16 = 0, ypixel: UInt16 = 0, clientMetadata: Data? = nil, inputStream: HostInputStream? = nil) {
         self.sessionID = sessionID
         self.spec = spec
         self.xpixel = xpixel
         self.ypixel = ypixel
         self.clientMetadata = clientMetadata
+        self.inputStream = inputStream
     }
 }
 
@@ -139,8 +160,9 @@ public nonisolated enum HostMessage: Sendable, Equatable {
     case listSessions
     case sessions([HostSessionInfo])
     case create(HostCreate)
-    case created(sessionID: UUID, pid: Int32)
-    case attach(sessionID: UUID)
+    /// `inputReceived` as in `HostSessionInfo`.
+    case created(sessionID: UUID, pid: Int32, inputReceived: UInt64? = nil)
+    case attach(sessionID: UUID, inputStream: HostInputStream? = nil)
     /// Sent after the snapshot, before live output.
     case attached(HostSessionInfo)
     case detach(sessionID: UUID)
@@ -195,9 +217,15 @@ public nonisolated enum HostMessage: Sendable, Equatable {
         var sessionID: UUID
     }
 
+    private struct Attach: Codable {
+        var sessionID: UUID
+        var inputStream: HostInputStream?
+    }
+
     private struct Created: Codable {
         var sessionID: UUID
         var pid: Int32
+        var inputReceived: UInt64?
     }
 
     private struct Sessions: Codable {
@@ -245,8 +273,9 @@ public nonisolated enum HostMessage: Sendable, Equatable {
         case .listSessions, .heartbeat, .shutdown: payload = Data()
         case .sessions(let list): payload = Self.json(Sessions(sessions: list))
         case .create(let value): payload = Self.json(value)
-        case .created(let id, let pid): payload = Self.json(Created(sessionID: id, pid: pid))
-        case .attach(let id), .detach(let id), .close(let id), .forget(let id): payload = Self.json(SessionRef(sessionID: id))
+        case .created(let id, let pid, let received): payload = Self.json(Created(sessionID: id, pid: pid, inputReceived: received))
+        case .attach(let id, let stream): payload = Self.json(Attach(sessionID: id, inputStream: stream))
+        case .detach(let id), .close(let id), .forget(let id): payload = Self.json(SessionRef(sessionID: id))
         case .attached(let info): payload = Self.json(info)
         case .input(let id, let bytes), .output(let id, let bytes), .snapshot(let id, let bytes): payload = Self.dataPayload(id, bytes)
         case .resize(let value): payload = Self.json(value)
@@ -288,8 +317,10 @@ public nonisolated enum HostMessage: Sendable, Equatable {
         case .create: self = .create(try decode(HostCreate.self))
         case .created:
             let value = try decode(Created.self)
-            self = .created(sessionID: value.sessionID, pid: value.pid)
-        case .attach: self = .attach(sessionID: try decode(SessionRef.self).sessionID)
+            self = .created(sessionID: value.sessionID, pid: value.pid, inputReceived: value.inputReceived)
+        case .attach:
+            let value = try decode(Attach.self)
+            self = .attach(sessionID: value.sessionID, inputStream: value.inputStream)
         case .attached: self = .attached(try decode(HostSessionInfo.self))
         case .detach: self = .detach(sessionID: try decode(SessionRef.self).sessionID)
         case .input:

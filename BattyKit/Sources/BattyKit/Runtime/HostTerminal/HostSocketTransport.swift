@@ -115,7 +115,7 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
     func handle(_ message: HostMessage) {
         guard let events = lock.withLock({ self.events }) else { return }
         switch message {
-        case .created(_, let pid):
+        case .created(_, let pid, _):
             reportPID(pid)
         case .attached(let info):
             let exited = if case .exited = info.state { true } else { false }

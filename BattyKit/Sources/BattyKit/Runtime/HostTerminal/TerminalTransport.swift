@@ -19,7 +19,8 @@ nonisolated enum TransportEvent: Sendable, Equatable {
     /// The connection to the helper was lost and is being made again. The
     /// next snapshot is the whole screen, not something to add to it.
     case reattaching
-    /// Attached again, but some input was dropped on the way.
+    /// Input is, or may be, missing after that, or a Return was kept back
+    /// because of it.
     case inputLost
 }
 

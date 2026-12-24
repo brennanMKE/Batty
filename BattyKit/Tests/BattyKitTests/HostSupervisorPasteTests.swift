@@ -197,7 +197,7 @@ nonisolated struct HostSupervisorPasteTests {
         #expect(await client.settle().isEmpty)
         old.go()
         #expect(await rig.reaped(id, pid) == 0)
-        guard case .created(_, let newPID)? = await client.next(where: { if case .created = $0 { true } else { false } }) else {
+        guard case .created(_, let newPID, _)? = await client.next(where: { if case .created = $0 { true } else { false } }) else {
             Issue.record("no new shell")
             return
         }

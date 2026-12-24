@@ -101,7 +101,7 @@ nonisolated struct PasteRig {
     func start(_ spec: SpawnSpec, on client: TestFrameClient) async throws -> (id: UUID, pid: pid_t) {
         let id = UUID()
         client.send(.create(HostCreate(sessionID: id, spec: spec)))
-        guard case .created(_, let pid)? = await client.next(where: { if case .created = $0 { true } else { false } }),
+        guard case .created(_, let pid, _)? = await client.next(where: { if case .created = $0 { true } else { false } }),
               await client.output(of: id, containing: "ready") != nil else { throw CancellationError() }
         return (id, pid)
     }
@@ -129,5 +129,20 @@ nonisolated extension TestFrameClient {
             if case .sessions = message { return errors }
         }
         return errors
+    }
+}
+
+nonisolated extension HostMessage {
+    /// Without the input stream's id, which the client makes up.
+    var withoutStream: HostMessage {
+        if case .attach(let id, _) = self { .attach(sessionID: id) } else { self }
+    }
+
+    var inputStream: HostInputStream? {
+        switch self {
+        case .attach(_, let stream): stream
+        case .create(let create): create.inputStream
+        default: nil
+        }
     }
 }

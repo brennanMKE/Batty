@@ -407,7 +407,8 @@ nonisolated final class HostClient: @unchecked Sendable {
         /// The connection is gone; the client connects and attaches again.
         /// What comes next replaces the screen.
         case reattaching
-        /// It is attached again, but input was dropped on the way.
+        /// Input is, or may be, missing: it is attached again without all of
+        /// it, or a Return was kept back because of that.
         case inputLost
     }
 
@@ -425,21 +426,12 @@ nonisolated final class HostClient: @unchecked Sendable {
         var create: HostCreate?
         /// A lost connection's attachment, not answered yet on a new one.
         var isReattaching = false
-        /// The helper closed a paste that was cut, or keys are missing, so
-        /// what the user typed after that must not run on its own.
-        var dropsInput = false
-        /// The input given to this connection's socket.
-        var sent = BracketedPasteScanner()
-        /// Input went out while `create` had no answer. The helper may still
-        /// hold it for a shell that waits for an older one to close (#1123),
-        /// and drops it with the connection.
-        var sentBeforeAnswer = false
-        /// The last input of this Terminal Session, sent or dropped, didn't
-        /// end a line.
-        var isMidLine = false
-        /// Input from before the answer may be lost: what is dropped ends
-        /// with a whole line, so that the rest of one can't run on its own.
-        var dropsWholeLines = false
+        /// Names its input in the helper, on every connection.
+        let inputStream = UUID()
+        var unconfirmed = UnconfirmedInput()
+        /// The helper that got the last input.
+        var sentTo: pid_t?
+        var lineGuard = LostLineGuard()
     }
 
     private struct OutgoingFrame {
@@ -510,6 +502,10 @@ nonisolated final class HostClient: @unchecked Sendable {
     private var listWaiters: [@Sendable ([HostSessionInfo]?) -> Void] = []
     private var heartbeat: HeartbeatMonitor?
     private var heartbeatTask: Task<Void, Never>?
+    /// For each heartbeat of this connection without an answer, the oldest
+    /// first: each input stream's position when it was sent. The socket keeps
+    /// its order, so an answer confirms the input before it.
+    private var heartbeatMarks: [[UUID: UInt64]] = []
     private var generation = 0
     private var statusObservers: [@Sendable (Status) -> Void] = []
     private let retry: HostConnectRetryPolicy
@@ -887,43 +883,41 @@ nonisolated final class HostClient: @unchecked Sendable {
         }
     }
 
-    /// Sorts what the socket didn't take. Input is never sent later: the
-    /// helper closes an open paste when its client goes, so the rest of a cut
-    /// one would run as typed lines. Only where the frame that opens the
-    /// Terminal Session didn't go out either is its input still whole.
+    /// Sorts what the socket didn't take. Input goes back to its Terminal
+    /// Session, which waits for the helper's answer before it sends any.
     private func keepUnsent() {
-        var unopened: Set<UUID> = []
         var held: [HostMessage] = []
-        var cut: Set<UUID> = []
+        var untaken: [UUID: Int] = [:]
         var stillOwed: [HostMessage] = []
-        for frame in outgoing {
+        for (index, frame) in outgoing.enumerated() {
             switch frame.message {
-            case .create(let create): unopened.insert(create.sessionID)
-            case .attach(let id): unopened.insert(id)
-            case .input(let id, _):
-                if unopened.contains(id) { held.append(frame.message) } else { cut.insert(id) }
+            // Input before it belonged to an earlier Terminal Session.
+            case .create(let create): untaken[create.sessionID] = nil
+            case .attach(let id, _): untaken[id] = nil
+            case .input(let id, let bytes):
+                if index > 0 || outgoingOffset == 0 { untaken[id, default: 0] += bytes.count }
             case .resize: held.append(frame.message)
             case .close, .detach, .forget, .kill, .setMetadata, .restoreComplete: stillOwed.append(frame.message)
             default: break
             }
         }
-        for (id, attachment) in attachments {
-            if cut.contains(id) || (attachment.sent.isOpen && !unopened.contains(id)) { attachments[id]?.dropsInput = true }
-            if attachment.sentBeforeAnswer, !unopened.contains(id) {
-                attachments[id]?.dropsInput = true
-                attachments[id]?.dropsWholeLines = true
-            }
-            attachments[id]?.sent = BracketedPasteScanner()
-            attachments[id]?.sentBeforeAnswer = false
-        }
+        for (id, count) in untaken { attachments[id]?.unconfirmed.takeBack(count) }
         owed = stillOwed + owed
         let waitingLists = waitingForConnection.count { $0.message == .listSessions }
         let lists = Array(repeating: HostMessage.listSessions, count: max(0, listWaiters.count - waitingLists))
-        // What still waited behind a cut paste is input after it.
+        // Input still waiting behind a frame that has just opened its
+        // Terminal Session, up to where another one begins.
+        var passed: Set<UUID> = []
         let waiting = waitingForConnection.filter {
-            guard case .input(let id, let bytes) = $0.message, attachments[id]?.dropsInput == true else { return true }
-            if bytes.first != 0x1B { attachments[id]?.isMidLine = !PTYInputQueue.endsLine(bytes.last) }
-            return false
+            switch $0.message {
+            case .input(let id, let bytes) where attachments[id] != nil && !passed.contains(id):
+                attachments[id]?.unconfirmed.append(bytes, isSent: false)
+                return false
+            case .create(let create): passed.insert(create.sessionID)
+            case .attach(let id, _), .close(let id), .detach(let id), .forget(let id): passed.insert(id)
+            default: break
+            }
+            return true
         }
         waitingForConnection = (lists + held).map { ($0, nil) } + waiting
     }
@@ -972,22 +966,39 @@ nonisolated final class HostClient: @unchecked Sendable {
         endReconnectIfAttached()
     }
 
+    private var connectedPID: pid_t? {
+        if case .connected(let pid, _, _) = status { pid } else { nil }
+    }
+
     private var isConnected: Bool {
         if case .connected = status { true } else { false }
     }
 
-    /// The helper has answered for this Terminal Session: it takes input again.
-    private func opened(_ id: UUID) {
-        attachments[id]?.isReattaching = false
-        endDroppingInput(id)
+    /// The helper has answered for this Terminal Session. After a reconnect
+    /// that says how much input it has, and the rest follows.
+    private func opened(_ id: UUID, inputReceived: UInt64?, isStarting: Bool = false) {
+        if attachments[id]?.isReattaching == true { resumeInput(id, received: inputReceived, isStarting: isStarting) }
         endReconnectIfAttached()
     }
 
-    private func endDroppingInput(_ id: UUID) {
-        guard let attachment = attachments[id], attachment.dropsInput, !attachment.isReattaching, !(attachment.dropsWholeLines && attachment.isMidLine) else { return }
-        attachments[id]?.dropsInput = false
-        attachments[id]?.dropsWholeLines = false
-        handlers[id]?.onLink(.inputLost)
+    private func resumeInput(_ id: UUID, received: UInt64?, isStarting: Bool) {
+        guard var attachment = attachments[id] else { return }
+        attachment.isReattaching = false
+        // Another process: what the lost one got ended with it.
+        let isSameHelper = attachment.sentTo == nil || attachment.sentTo == connectedPID
+        let resumption = attachment.unconfirmed.resume(received: received, isStarting: isStarting, isSameHelper: isSameHelper)
+        if case .lost(midLine: true) = resumption { attachment.lineGuard.arm(at: clock.uptime) }
+        attachments[id] = attachment
+        switch resumption {
+        case .send(let frames):
+            if !frames.isEmpty {
+                logger.notice("sending input again session=\(id, privacy: .public) bytes=\(frames.reduce(0) { $0 + $1.count }, privacy: .public)")
+            }
+            for bytes in frames { deliverInput(bytes, to: id) }
+        case .lost(let midLine):
+            logger.notice("input may be missing session=\(id, privacy: .public) received=\(received.map(String.init) ?? "unknown", privacy: .public) midLine=\(midLine, privacy: .public)")
+            handlers[id]?.onLink(.inputLost)
+        }
     }
 
     private func forgetAttachment(_ id: UUID) {
@@ -1011,20 +1022,27 @@ nonisolated final class HostClient: @unchecked Sendable {
     func sendInput(_ data: Data, to sessionID: UUID) {
         queue.async { [self] in
             guard !data.isEmpty else { return }
-            // Escape sequences type no text, and once the shell has answered
-            // they can be replies to its queries, which it waits for.
-            let isSequence = data.first == 0x1B
-            if !isSequence { attachments[sessionID]?.isMidLine = !PTYInputQueue.endsLine(data.last) }
-            if let attachment = attachments[sessionID], attachment.dropsInput, attachment.isReattaching || !isSequence {
-                endDroppingInput(sessionID)
+            if attachments[sessionID]?.lineGuard.holdsBack(data, at: clock.uptime) == true {
+                logger.notice("Return kept back session=\(sessionID, privacy: .public)")
+                handlers[sessionID]?.onLink(.inputLost)
                 return
             }
             var offset = 0
             while offset < data.count {
                 let end = min(offset + HostFrame.maxDataChunk, data.count)
-                deliver(.input(sessionID: sessionID, data.subdata(in: offset..<end)))
+                deliverInput(data.subdata(in: offset..<end), to: sessionID)
                 offset = end
             }
+        }
+    }
+
+    /// Waits for the helper's answer while the Terminal Session is being
+    /// attached again: only then is it known what goes before it.
+    private func deliverInput(_ bytes: Data, to id: UUID) {
+        if attachments[id]?.isReattaching == true {
+            attachments[id]?.unconfirmed.append(bytes, isSent: false)
+        } else {
+            deliver(.input(sessionID: id, bytes))
         }
     }
 
@@ -1072,7 +1090,7 @@ nonisolated final class HostClient: @unchecked Sendable {
         let result = HostFlushResult()
         queue.async { [self] in
             if fd >= 0 { flush() }
-            result.set(outgoing.isEmpty && owed.isEmpty && waitingForConnection.isEmpty)
+            result.set(outgoing.isEmpty && owed.isEmpty && waitingForConnection.isEmpty && !attachments.values.contains { $0.isReattaching && $0.unconfirmed.hasUnsent })
             done.signal()
         }
         guard done.wait(timeout: .now() + timeout) == .success else { return false }
@@ -1163,17 +1181,18 @@ nonisolated final class HostClient: @unchecked Sendable {
             listWaiters.removeFirst()(list)
             endReconnectIfAttached()
         case .heartbeat:
-            break
-        case .created(let id, _):
+            confirmInput()
+        case .created(let id, _, let received):
+            let isStarting = attachments[id]?.create != nil
             attachments[id]?.create = nil
             handlers[id]?.handler(message)
-            opened(id)
-        case .attach(let id), .detach(let id), .close(let id), .forget(let id),
+            opened(id, inputReceived: received, isStarting: isStarting)
+        case .attach(let id, _), .detach(let id), .close(let id), .forget(let id),
              .output(let id, _), .snapshot(let id, _), .input(let id, _), .setMetadata(let id, _), .kill(let id, _):
             handlers[id]?.handler(message)
         case .attached(let info):
             handlers[info.id]?.handler(message)
-            opened(info.id)
+            opened(info.id, inputReceived: info.inputReceived)
         case .exited(let exited):
             forgetAttachment(exited.sessionID)
             handlers[exited.sessionID]?.handler(message)
@@ -1212,27 +1231,58 @@ nonisolated final class HostClient: @unchecked Sendable {
 
     private func write(_ message: HostMessage) {
         guard fd >= 0 else { return }
-        note(message)
+        let message = noted(message)
         outgoing.append(OutgoingFrame(message: message, data: message.encoded()))
         flush()
     }
 
-    private func note(_ message: HostMessage) {
+    /// Follows what goes to the helper, and names the input stream in what
+    /// opens a Terminal Session.
+    private func noted(_ message: HostMessage) -> HostMessage {
         switch message {
-        case .create(let create):
+        case .create(var create):
             openAttachment(create.sessionID)
+            create.inputStream = inputStream(of: create.sessionID)
             attachments[create.sessionID]?.create = create
-        case .attach(let id):
+            return .create(create)
+        case .attach(let id, _):
             openAttachment(id)
+            return .attach(sessionID: id, inputStream: inputStream(of: id))
         case .input(let id, let bytes):
-            attachments[id]?.sent.feed(bytes)
-            if attachments[id]?.create != nil { attachments[id]?.sentBeforeAnswer = true }
+            attachments[id]?.unconfirmed.append(bytes, isSent: true)
+            attachments[id]?.sentTo = connectedPID
+        case .heartbeat:
+            markInput()
         case .close(let id), .detach(let id), .forget(let id):
             if attachments[id] != nil { forgetAttachment(id) }
         case .shutdown:
             askedToShutDown = true
         default:
             break
+        }
+        return message
+    }
+
+    private func inputStream(of id: UUID) -> HostInputStream? {
+        attachments[id].map { HostInputStream(id: $0.inputStream, isNew: $0.unconfirmed.sent == 0) }
+    }
+
+    /// Not before a `create` is answered: the helper may hold the input for a
+    /// shell that waits for an older one to close (#1123), and drops it with
+    /// the connection.
+    private func markInput() {
+        var mark: [UUID: UInt64] = [:]
+        for attachment in attachments.values where !attachment.isReattaching && attachment.create == nil {
+            mark[attachment.inputStream] = attachment.unconfirmed.end
+        }
+        heartbeatMarks.append(mark)
+    }
+
+    private func confirmInput() {
+        guard !heartbeatMarks.isEmpty else { return }
+        let mark = heartbeatMarks.removeFirst()
+        for (id, attachment) in attachments {
+            if let position = mark[attachment.inputStream] { attachments[id]?.unconfirmed.confirm(upTo: position) }
         }
     }
 
@@ -1282,6 +1332,7 @@ nonisolated final class HostClient: @unchecked Sendable {
         heartbeatTask?.cancel()
         heartbeatTask = nil
         heartbeat = nil
+        heartbeatMarks.removeAll()
     }
 
     private func fail(_ newStatus: Status, closeNow: Bool = true) {
