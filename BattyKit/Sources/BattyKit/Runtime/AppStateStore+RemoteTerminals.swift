@@ -72,11 +72,13 @@ extension AppStateStore {
     }
 
     /// Opens a terminal in a new split to the right of `window`'s focused
-    /// terminal Pane. Call from user-event handlers.
+    /// terminal Pane. `isAgreed` as in `reattachRemoteTerminal`. Call from user-event handlers.
     @discardableResult
-    func openRemoteTerminalInSplit(on server: RemoteServerRef, _ request: RemoteTerminalRequest, in window: WindowRuntime?) -> TabRuntime? {
+    func openRemoteTerminalInSplit(on server: RemoteServerRef, _ request: RemoteTerminalRequest, isAgreed: Bool = false, in window: WindowRuntime?) -> TabRuntime? {
         guard remoteTerminalsEnabled, let (_, pane) = remoteTargetPane(paneID: nil, in: window), pane.kind == .terminal else { return nil }
-        return splitRemoteTerminal(remoteTabSpecFactory(server, request), from: pane.id, direction: .horizontal)
+        var spec = remoteTabSpecFactory(server, request)
+        spec.isAgreed = isAgreed
+        return splitRemoteTerminal(spec, from: pane.id, direction: .horizontal)
     }
 
     /// Creates a remote terminal at once, with no sheet: on `server` (nil:

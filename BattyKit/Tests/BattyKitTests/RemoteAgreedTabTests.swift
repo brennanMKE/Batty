@@ -309,4 +309,117 @@ nonisolated struct RemoteAgreedTabTests {
         let forget = try #require(harness.bridge.closeForget)
         await forget.value
     }
+
+    // MARK: - Opened from the Remote Terminals list (#1235)
+
+    /// A terminal that asks, made by a program in one of this Mac's terminals,
+    /// observed with a click on its row.
+    @MainActor
+    private final class FromTheList {
+        let fixture: RemoteCreateFixture
+        let channel = FakeRemoteChannel()
+        let clock = TestClock()
+        let bridge: RemoteTerminalBridge
+        let open: FakeRemoteChannel.Open
+
+        init(_ change: (inout TerminalInfo) -> Void = { _ in }) async throws {
+            fixture = RemoteCreateFixture()
+            var info = RemoteAgreedTabTests.theirs(labels: Base.slot.labels)
+            info.parent = "t0"
+            info.attention = TerminalAttention(level: .question)
+            change(&info)
+            let (store, channel, clock) = (fixture.store, channel, clock)
+            channel.reply(Base.serving([info], capabilities: Base.offered))
+            store.remoteTabSpecFactory = { RemoteTabSpec(server: $0, request: $1, channel: channel, clock: clock) }
+            let calls = FakeTargetedGatewayCalls()
+            store.remoteCalls = calls
+            store.remoteTerminalRegistry = store.makeRemoteTerminalRegistry(clock: TestClock(), wakeCenter: nil)
+            calls.answer("device", pin: "aa11", with: .success(.device(DeviceInfo(deviceName: "Mac", keyHash: Base.myKey, permissions: ["controlOwn"]))))
+            calls.answer("terminals", pin: "aa11", with: .success(.terminals([info])))
+            let model = RemoteTerminalListModel.live(store: store, window: fixture.window)
+            await model.registry.refresh(pins: ["aa11"])
+            #expect(model.registry.summary().tint == .accent)
+            let section = try #require(model.sections(showAll: false).first)
+            let row = try #require(section.groups.first { $0.group == .needsYou }?.rows.first)
+            #expect(await model.perform(try #require(row.actions.first), row: row, server: section.server))
+            model.registry.stop()
+            bridge = try #require(store.remoteTabs().first?.remoteBridge)
+            bridge.start()
+            bridge.handleResize(Base.grid)
+            open = try #require(await channel.opens.next())
+            await bridge.pendingAttach?.value
+            open.events(.frame(.replayEnd))
+            await bridge.pendingControlLookup?.value
+        }
+
+        var offer: RemoteTabControl.Action? {
+            let snapshot = bridge.snapshot
+            return RemoteTabControl.available(connection: snapshot.connection, observedSlot: snapshot.observedSlot, control: snapshot.control,
+                                              gateOpen: true, canControlOnServer: true)
+        }
+
+        func nextOpen() async throws -> FakeRemoteChannel.Open {
+            let open = try #require(await channel.opens.next())
+            await bridge.pendingAttach?.value
+            return open
+        }
+    }
+
+    @MainActor @Test func aTabOpenedFromTheListWatchesAndOffersTakeControl() async throws {
+        let tab = try await FromTheList()
+        defer { tab.fixture.tearDown() }
+        #expect(tab.open.role == .observer)
+        #expect(tab.bridge.snapshot.connection == .live(.observer))
+        #expect(tab.offer == .takeControl)
+        #expect(tab.bridge.persistedRecord?.agreed == true)
+        #expect(tab.bridge.persistedRecord?.agreedToControl == false)
+        tab.bridge.close()
+    }
+
+    @MainActor @Test func itComesBackWatchingAfterARelaunch() async throws {
+        let tab = try await FromTheList()
+        defer { tab.fixture.tearDown() }
+        let record = try #require(tab.bridge.persistedRecord)
+        tab.bridge.close()
+        let harness = Self.harness(.restore(terminalID: record.terminalID, savedRole: record.role), isAgreed: record.agreed, toControl: record.agreedToControl)
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        open.events(.frame(.replayEnd))
+        await harness.bridge.pendingControlLookup?.value
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+        #expect(Self.offer(harness) == .takeControl)
+    }
+
+    @MainActor @Test func afterTakeControlItGetsControlBackAfterADrop() async throws {
+        let tab = try await FromTheList()
+        defer { tab.fixture.tearDown() }
+        tab.bridge.takeControl()
+        let controlling = try await tab.nextOpen()
+        #expect(controlling.role == .controller)
+        controlling.events(.frame(.replayEnd))
+        controlling.events(.ended(Base.lost, terminal: nil))
+        try #require(await tab.clock.waitForSleepers(1))
+        #expect(await tab.clock.advance(by: .seconds(1)) == 1)
+        let again = try await tab.nextOpen()
+        #expect(again.role == .controller)
+        #expect(again.ifUncontrolled)
+        tab.bridge.close()
+    }
+
+    /// That needs the question of `batty terminal show`, which says "Type in it".
+    @MainActor @Test func creatorOnlyOffersNoTakeControl() async throws {
+        let tab = try await FromTheList { $0.controllerPolicy = .creatorOnly }
+        defer { tab.fixture.tearDown() }
+        #expect(tab.bridge.snapshot.connection == .live(.observer))
+        #expect(tab.offer == nil)
+        tab.bridge.close()
+    }
+
+    @MainActor @Test func openingItRecordsNoBell() async throws {
+        let tab = try await FromTheList()
+        defer { tab.fixture.tearDown() }
+        #expect(tab.fixture.store.bellFeed.entries.isEmpty)
+        #expect(tab.fixture.store.bellDecisionHistory.records.isEmpty)
+        tab.bridge.close()
+    }
 }

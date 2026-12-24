@@ -95,6 +95,21 @@ nonisolated struct RemoteTerminalOwnershipTests {
 
     // MARK: - Agreed (#1234)
 
+    @Test func startedFromMineNeedsAParentAndThisKey() {
+        func started(_ creator: TerminalCreator?, parent: String? = "t0", key: String? = Self.myKey) -> Bool {
+            RemoteTerminalOwnership.isStartedFromMine(info(creator: creator, client: "belfry", parent: parent, labels: Self.slotLabels), myKeyHash: key)
+        }
+        let mine = TerminalCreator.device(name: "Mac", keyHash: Self.myKey)
+        #expect(started(mine))
+        #expect(!started(mine, parent: nil))
+        #expect(!started(mine, key: nil))
+        #expect(!started(.device(name: "Mac", keyHash: "ffee")))
+        #expect(!started(.local(client: "batty")))
+        #expect(!started(.unknown(type: "robot")))
+        #expect(!started(nil))
+        #expect(!started(nil, key: nil))
+    }
+
     private func mayControl(_ info: TerminalInfo, myKeyHash: String? = myKey, agreed: Bool) -> Bool {
         RemoteTerminalOwnership.mayControl(info, myKeyHash: myKeyHash, myClient: "batty", agreed: agreed)
     }

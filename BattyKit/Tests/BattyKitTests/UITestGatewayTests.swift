@@ -151,6 +151,17 @@ nonisolated struct UITestGatewayTests {
         client.stop()
     }
 
+    @Test func startedFromTerminalScenarioListsOneThatNeedsYou() async throws {
+        let client = try await connectedClient(.startedFromTerminal)
+        let device = try await device(client, .startedFromTerminal)
+        let list = try await terminals(client, .startedFromTerminal)
+        #expect(list.map(\.id) == ["uitest-started"])
+        let info = try #require(list.first)
+        #expect(RemoteTerminalOwnership.isStartedFromMine(info, myKeyHash: device.keyHash))
+        #expect(RemoteTerminalGroups.needsYou(info))
+        client.stop()
+    }
+
     @Test func emptyScenarioListsNoTerminals() async throws {
         let client = try await connectedClient(.empty)
         #expect(try await terminals(client, .empty).isEmpty)

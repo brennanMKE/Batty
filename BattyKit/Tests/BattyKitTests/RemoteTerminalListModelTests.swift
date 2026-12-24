@@ -45,6 +45,8 @@ struct RemoteTerminalListModelTests {
     private final class Recorder {
         var opened: [(RemoteServerRef, RemoteTerminalRequest)] = []
         var split: [(RemoteServerRef, RemoteTerminalRequest)] = []
+        /// The agreement of each open, in a Tab or a split.
+        var agreed: [Bool] = []
         var shown: [UUID] = []
         var endedTabs: [UUID] = []
         var endedListed: [String] = []
@@ -56,8 +58,16 @@ struct RemoteTerminalListModelTests {
 
     private func model(_ f: RemoteRegistryFixture, recorder: Recorder = Recorder(), now: @escaping () -> Date = { Self.now }) -> RemoteTerminalListModel {
         RemoteTerminalListModel(registry: f.registry(), hooks: .init(
-            open: { server, terminal, role in recorder.opened.append((server, .attach(terminalID: terminal.id, role: role))); return true },
-            openInSplit: { server, request in recorder.split.append((server, request)); return true },
+            open: { server, terminal, role, agreed in
+                recorder.opened.append((server, .attach(terminalID: terminal.id, role: role)))
+                recorder.agreed.append(agreed)
+                return true
+            },
+            openInSplit: { server, request, agreed in
+                recorder.split.append((server, request))
+                recorder.agreed.append(agreed)
+                return true
+            },
             showTab: { recorder.shown.append($0) },
             tabOffers: { _ in recorder.offers },
             control: { _, _ in },
@@ -491,6 +501,113 @@ struct RemoteTerminalListModelTests {
         #expect(RemoteTerminalListModel.actions(held, access: access(["controlOwn"]), tabOffers: nil) == [.observe, .openInSplit, .endRemoteTerminal])
         let mine = Self.terminal("t", controller: "Batty", controlledBy: .device(name: "Batty", keyHash: Self.me))
         #expect(RemoteTerminalListModel.actions(mine, access: access(["controlOwn"]), tabOffers: nil).first == .control)
+    }
+
+    // MARK: - Started by a program in one of this Mac's terminals (#1235)
+
+    private static func child(asks: Bool = true, mine: Bool = true, state: TerminalState = .running, parent: String? = "t1") -> TerminalInfo {
+        RemoteTerminalStartedFromMineGroupTests.child(asks: asks, mine: mine, state: state, parent: parent)
+    }
+
+    /// Its row, listed under Show All, after its action `action` ran.
+    private func performed(_ action: RemoteTerminalListModel.Action, on info: TerminalInfo, showAll: Bool = true) async throws -> (Recorder, RemoteTerminalListModel.Row) {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let recorder = Recorder()
+        let model = model(f, recorder: recorder)
+        f.device(["controlOwn", "observeOthers"])
+        f.terminals([info])
+        await model.registry.refresh(pins: ["aa11"])
+        let row = try #require(model.sections(showAll: showAll).first?.groups.first?.rows.first)
+        #expect(row.actions.contains(action))
+        #expect(await model.perform(action, row: row, server: Self.gordon))
+        model.registry.stop()
+        return (recorder, row)
+    }
+
+    @Test func itsRowOffersObserveFirstAndNeverControl() async throws {
+        let (_, row) = try await performed(.observe, on: Self.child(), showAll: false)
+        #expect(row.group == .needsYou)
+        #expect(row.actions == [.observe, .openInSplit, .endRemoteTerminal])
+        #expect(row.title(for: .observe) == "Observe")
+    }
+
+    @Test func itsRowSaysItWasStartedFromAnotherTerminal() async throws {
+        let (_, row) = try await performed(.observe, on: Self.child())
+        #expect(row.creator == "Started from another terminal")
+        #expect(row.statusLine == "Started from another terminal · " + row.status)
+        #expect(row.accessibilityLabel.hasSuffix(", Started from another terminal"))
+        let (_, others) = try await performed(.observe, on: Self.child(mine: false))
+        #expect(others.creator == "Started from Joe")
+        #expect(others.statusLine == others.status + " · Started from Joe")
+        let (_, plain) = try await performed(.observe, on: Self.child(parent: nil))
+        #expect(plain.creator == nil)
+    }
+
+    /// Its program chose the command that the server lists, and the title,
+    /// so they stand there bare and nothing says that it runs.
+    @Test func itsRowClaimsNothingAboutItsCommand() async throws {
+        var info = Self.child()
+        info.title = "production"
+        info.workingDirectory = "/src"
+        info.command = "claude"
+        let (_, row) = try await performed(.observe, on: info)
+        #expect(row.name == "production")
+        #expect(row.detail == "/src · claude")
+        let own = [row.statusLine, row.tooltip].joined(separator: "\n").lowercased()
+        #expect(!own.contains("claude") && !own.contains("runs") && !own.contains("production"))
+    }
+
+    /// Its program can set an agent's labels too: the row takes the name from
+    /// them, but only the server says who is in control.
+    @Test(arguments: [ControllerPolicy.any, .creatorOnly])
+    func itsLabelsDoNotSayWhoIsInControl(policy: ControllerPolicy) async throws {
+        var info = Self.child()
+        info.labels = [RemoteAgentLabels.agentKey: "Brennan", RemoteAgentLabels.nameKey: "deploy"]
+        info.controllerPolicy = policy
+        let (_, row) = try await performed(.observe, on: info, showAll: false)
+        #expect(row.name == "deploy")
+        #expect(row.statusLine.hasPrefix("Started from another terminal · No one in control · Not open here"))
+        #expect(!row.accessibilityLabel.contains("Brennan"))
+        #expect(row.actions == [.observe, .openInSplit, .endRemoteTerminal])
+        info.controller = "MacBook Pro"
+        let (_, held) = try await performed(.observe, on: info, showAll: false)
+        #expect(held.status.hasPrefix("Controlled from MacBook Pro"))
+    }
+
+    @Test func observingItAgreesToTheTab() async throws {
+        let (recorder, _) = try await performed(.observe, on: Self.child())
+        #expect(recorder.opened.map(\.1) == [.attach(terminalID: "t2", role: .observer)])
+        #expect(recorder.agreed == [true])
+    }
+
+    @Test func openingItInASplitAgreesToo() async throws {
+        let (recorder, _) = try await performed(.openInSplit, on: Self.child())
+        #expect(recorder.split.map(\.1) == [.attach(terminalID: "t2", role: .observer)])
+        #expect(recorder.agreed == [true])
+    }
+
+    @Test(arguments: [RemoteTerminalListModel.Action.observe, .openInSplit])
+    func anotherKeysRowGivesNoAgreement(action: RemoteTerminalListModel.Action) async throws {
+        #expect(try await performed(action, on: Self.child(mine: false)).0.agreed == [false])
+    }
+
+    @Test(arguments: [RemoteTerminalListModel.Action.observe, .openInSplit])
+    func aRowWithoutAParentGivesNoAgreement(action: RemoteTerminalListModel.Action) async throws {
+        #expect(try await performed(action, on: Self.child(parent: nil)).0.agreed == [false])
+    }
+
+    @Test func itsEndedRowGivesNoAgreement() async throws {
+        let (recorder, row) = try await performed(.observe, on: Self.child(state: .exited(code: 0)))
+        #expect(row.title(for: .observe) == "Show Output")
+        #expect(recorder.agreed == [false])
+    }
+
+    @Test func underShowAllItOpensTheSameWay() async throws {
+        let (recorder, row) = try await performed(.observe, on: Self.child(asks: false))
+        #expect(row.group == .others)
+        #expect(recorder.opened.map(\.1) == [.attach(terminalID: "t2", role: .observer)])
+        #expect(recorder.agreed == [true])
     }
 
     @Test func refreshNotesAccessInTheDirectory() async {

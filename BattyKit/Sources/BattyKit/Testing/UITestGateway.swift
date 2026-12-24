@@ -13,6 +13,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// with its own pin so remembered terminals of one never show in another.
 nonisolated enum UITestGatewayScenario: String, CaseIterable, Sendable {
     case disconnected, mixed, empty
+    /// A terminal that a program in one of this Mac's terminals started, and that asks.
+    case startedFromTerminal = "started-from-terminal"
 }
 
 nonisolated enum UITestGateway {
@@ -95,6 +97,7 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
         case .disconnected: String(repeating: "1", count: 64)
         case .mixed: String(repeating: "2", count: 64)
         case .empty: String(repeating: "3", count: 64)
+        case .startedFromTerminal: String(repeating: "4", count: 64)
         }
     }
 
@@ -130,11 +133,12 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
         serverInfo = ServerInfo(name: Self.serverName, serverVersion: "uitest", keyHash: pin, capabilities: Self.capabilities)
         device = DeviceInfo(deviceName: Self.deviceName, keyHash: Self.deviceKeyHash, permissions: ["controlOwn", "observeOthers", "observeLocal"])
         func terminal(_ id: String, age: TimeInterval, controller: String? = nil, controlledBy: TerminalCreator? = nil,
-                      attention: TerminalAttention = .none, purpose: TerminalPurpose = .interactive) -> TerminalInfo {
+                      attention: TerminalAttention = .none, purpose: TerminalPurpose = .interactive,
+                      client: String = BelfryTerminalTags.currentClientName, parent: String? = nil) -> TerminalInfo {
             TerminalInfo(id: id, title: id, workingDirectory: "/srv/uitest", createdAt: now.addingTimeInterval(-age),
                          lastOutputAt: now.addingTimeInterval(-age / 2), columns: 80, rows: 24,
                          controller: controller, controlledBy: controlledBy, creator: Self.me,
-                         client: BelfryTerminalTags.currentClientName, attention: attention, purpose: purpose)
+                         client: client, attention: attention, purpose: purpose, parent: parent)
         }
         switch scenario {
         case .disconnected:
@@ -152,6 +156,10 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
             endsAfterFirstListing = ["uitest-ended"]
         case .empty:
             terminals = []
+            endsAfterFirstListing = []
+        case .startedFromTerminal:
+            terminals = [terminal("uitest-started", age: 300, attention: TerminalAttention(level: .question, reason: "Proceed?"),
+                                  client: "belfry", parent: "uitest-ended-parent")]
             endsAfterFirstListing = []
         }
     }

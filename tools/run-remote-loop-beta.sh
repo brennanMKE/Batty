@@ -30,8 +30,9 @@
 #   tools/run-remote-loop-beta.sh --restore-app     # back to the app that --app replaced
 #
 # Scenarios: create, drop, half-open, relaunch, requests, ask-dropped,
-# ask-unanswered and show-unanswered (two minutes each: only with --full or by
-# name), no-client, child-request, show-ask, child, ended, server-gone, view-only. The last line is CHECK REMOTE-BETA: PASSED|FAILED|ERROR (detail).
+# ask-unanswered, show-unanswered and needs-you-alone (two minutes each: only with
+# --full or by name), no-client, child-request, show-ask, child, needs-you, ended,
+# server-gone, view-only. The last line is CHECK REMOTE-BETA: PASSED|FAILED|ERROR (detail).
 # Exit 0, 1 or 2, 129/130/143 interrupted. Results: build/remote-loop/beta-<run-id>/.
 # See docs/ui-testing-vm.md, "The loop on this Mac".
 
@@ -64,10 +65,11 @@ GATEWAY_FILES=("$GATEWAY_DIR/paired-server-addresses.json" "$GATEWAY_DIR/shared-
 PRIVATE="${TMPDIR:A}/batty-remote-loop-beta"
 LOCK="$PRIVATE.lock"
 STATE="$PRIVATE/state"
-REAL=(create drop half-open relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered child ended server-gone view-only)
+REAL=(create drop half-open relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered child needs-you needs-you-alone ended server-gone view-only)
 # Batty gives an open question 100 s, and other scenarios restart the app or freeze
-# the server meanwhile, so these can't run beside them.
-SLOW=(ask-unanswered show-unanswered)
+# the server meanwhile, so these can't run beside them. needs-you-alone waits for
+# the app's own poll, twice.
+SLOW=(ask-unanswered show-unanswered needs-you-alone)
 STEP_SECS=300
 uid=$(/usr/bin/id -u)
 

@@ -66,8 +66,8 @@ nonisolated enum RemoteTerminalsTint: Sendable, Equatable {
 }
 
 nonisolated enum RemoteTerminalGroups {
-    /// `promotesAttention` lets a group-4 terminal that needs a person count
-    /// as started here; no setting turns it on yet.
+    /// `promotesAttention` lets a running group-4 terminal count as started
+    /// here while it needs a person: `RemoteTerminalRegistry.promotesAttention`.
     static func classify(_ terminal: TerminalInfo, mine: Bool, openHere: Bool, endedUnseen: Bool,
                          promotesAttention: Bool = false) -> RemoteTerminalGroup {
         if openHere { return .openHere }

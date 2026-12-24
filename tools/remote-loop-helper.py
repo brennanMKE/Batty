@@ -7,6 +7,7 @@
     remote-loop-helper.py guard <pid> <command...>
     remote-loop-helper.py busy <app-pid,...> <host-pid,...>
     remote-loop-helper.py session-tab <batty-list-json> <folder-name>
+    remote-loop-helper.py retry-after <saved-answer>
     remote-loop-helper.py settings save|back <defaults-domain> <file>
     remote-loop-helper.py files save|back <folder> <file>...
 
@@ -34,6 +35,9 @@ runs a Pane's own command without a shell, so anything else right below it count
 
 `session-tab` prints the first Tab of the Session whose folder has that name, which
 only the run's own can have.
+
+`retry-after` prints the seconds to wait when a saved `belfry create` was refused by the
+server's create rate limit, and nothing for any other answer.
 
 `settings` and `files` keep what Batty Beta and its gateway write about remote
 servers, and put it back exactly, including what wasn't there.
@@ -261,6 +265,24 @@ def session_tab(tree, folder):
 REMOTE_SETTINGS = ("co.sstools.Batty.remote", "co.sstools.Batty.gitStatus.recentFoldersByServer")
 
 
+RATE_LIMIT = re.compile(r"[\w-]+: create rate limit; retry in (\d+) s\n?")
+
+
+def retry_after(path):
+    """`tell` saves one document with the exit code and stderr, `save` a file for each."""
+    path = Path(path)
+    try:
+        answer = json.loads(path.read_text())
+    except ValueError:
+        answer = None
+    if isinstance(answer, dict) and "exit" in answer:
+        code, said = answer["exit"], answer["stderr"]
+    else:
+        code, said = int(path.with_suffix(".rc").read_text()), path.with_suffix(".err").read_text()
+    found = RATE_LIMIT.fullmatch(said)
+    return max(1, int(found[1])) if code and found else None
+
+
 def remote_settings(domain):
     out = subprocess.run(["/usr/bin/defaults", "export", domain, "-"], capture_output=True, check=True, timeout=20).stdout
     return {key: value for key, value in plistlib.loads(out).items() if key.startswith(REMOTE_SETTINGS)}
@@ -316,6 +338,8 @@ if __name__ == "__main__":
         busy(*rest)
     elif what == "session-tab":
         print(session_tab(json.loads(Path(rest[0]).read_text()), rest[1]))
+    elif what == "retry-after":
+        print(retry_after(rest[0]) or "")
     elif what == "settings":
         settings(*rest)
     elif what == "files":

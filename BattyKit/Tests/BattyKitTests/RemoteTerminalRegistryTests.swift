@@ -1099,3 +1099,141 @@ struct RemoteTerminalDropWarningTests {
         #expect(registry.summary().tint == .plain)
     }
 }
+
+/// The icon and the poll for a terminal that a program in one of this Mac's
+/// remote terminals started (#1235).
+@MainActor
+struct RemoteTerminalStartedFromMineRegistryTests {
+    private typealias F = RemoteRegistryFixture
+    private static func child(asks: Bool = true, mine: Bool = true, state: TerminalState = .running) -> TerminalInfo {
+        RemoteTerminalStartedFromMineGroupTests.child(asks: asks, mine: mine, state: state)
+    }
+
+    private func refreshed(_ f: F, _ list: [TerminalInfo]) async -> RemoteTerminalRegistry {
+        f.device()
+        f.terminals(list)
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        return registry
+    }
+
+    @Test func itGivesTheIconTheAccentColor() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [Self.child()])
+        #expect(registry.summary() == .init(active: 1, needsYou: 1, tint: .accent, disconnected: 0))
+        registry.stop()
+    }
+
+    @Test func theAccentGoesWhenItStopsAsking() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [Self.child()])
+        #expect(registry.summary().tint == .accent)
+        f.terminals([Self.child(asks: false)])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary() == .init(active: 0, needsYou: 0, tint: .plain, disconnected: 0))
+        registry.stop()
+    }
+
+    /// Its server is asked again and again, for more than the 30 seconds after
+    /// which a terminal of this app turns the icon orange.
+    @Test func itIsNeverDisconnectedAndNeverOrange() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [Self.child()])
+        for asks in [true, true, false, false, true, false] {
+            f.terminals([Self.child(asks: asks)])
+            await f.clock.advance(by: .seconds(31))
+            await registry.refresh(pins: ["aa11"])
+            #expect(registry.summary() == .init(active: asks ? 1 : 0, needsYou: asks ? 1 : 0, tint: asks ? .accent : .plain, disconnected: 0))
+            #expect(registry.listed().map(\.isDisconnected) == [false])
+            #expect(registry.disconnectedNewestFirst().isEmpty)
+            #expect(registry.dropped.isEmpty)
+            #expect(registry.dropTasks.isEmpty)
+        }
+        registry.stop()
+    }
+
+    @Test func anotherKeysTerminalWithAParentIsNotPromoted() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [Self.child(mine: false)])
+        #expect(registry.listed().map(\.group) == [.other])
+        #expect(registry.summary() == .init(active: 0, needsYou: 0, tint: .plain))
+        #expect(registry.pollablePins().isEmpty)
+        registry.stop()
+    }
+
+    @Test func itIsNotRememberedAsOwn() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [Self.child()])
+        #expect(registry.own.isEmpty)
+        f.terminals([Self.child(state: .exited(code: 1))])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.own.isEmpty)
+        #expect(registry.listed().map(\.group) == [.other])
+        #expect(registry.summary().tint == .plain)
+        registry.stop()
+    }
+
+    @Test func nothingIsPromotedBeforeTheKeyIsKnown() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.calls.answer("device", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        f.terminals([Self.child()])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.listed().map(\.group) == [.other])
+        #expect(registry.summary().tint == .plain)
+        #expect(registry.pollablePins().isEmpty)
+        f.device()
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary().tint == .accent)
+        registry.stop()
+    }
+
+    /// Also while it doesn't ask: nothing else would notice a new question.
+    @Test func itsServerIsPolledWithoutATabOrAnOwnTerminal() async {
+        let f = F(servers: [F.gordon, F.joe])
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [Self.child(asks: false)])
+        #expect(registry.pollablePins() == ["aa11"])
+        #expect(registry.summary().tint == .plain)
+        #expect(await f.clock.waitForSleepers(1))
+        f.terminals([Self.child()])
+        await f.clock.advance(by: .seconds(60))
+        #expect(await f.clock.waitForSleepers(1), "the poll has asked and waits again")
+        #expect(registry.summary().tint == .accent)
+        f.terminals([Self.child(asks: false)])
+        await f.clock.advance(by: .seconds(60))
+        #expect(await f.clock.waitForSleepers(1))
+        #expect(registry.summary().tint == .plain)
+        #expect(f.terminalCalls(pin: "bb22") == 0)
+        registry.stop()
+    }
+
+    @Test func thePollEndsWhenItEnds() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [Self.child()])
+        let poll = try #require(registry.pollTask)
+        #expect(await f.clock.waitForSleepers(1))
+        f.terminals([Self.child(state: .exited(code: 0))])
+        await f.clock.advance(by: .seconds(60))
+        #expect(await awaitTaskBounded(poll))
+        #expect(registry.pollTask == nil)
+        #expect(registry.summary().tint == .plain)
+        registry.stop()
+    }
+
+    @Test func itsLabelsAreNotGiven() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [Self.child()])
+        #expect(registry.snapshots["aa11"]?.terminals.first?.labels.count == 2)
+        #expect(registry.placementLabels(pin: "aa11", terminalID: "t2") == [:])
+        registry.stop()
+    }
+}

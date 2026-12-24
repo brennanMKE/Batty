@@ -198,6 +198,14 @@ nonisolated enum RemoteTerminalOwnership {
         }
     }
 
+    /// Made with this Mac's key by a program in a terminal that a device
+    /// started: Belfry alone sets `parent` (0208). Never own, and false for a
+    /// local creator or while this Mac's key isn't known.
+    static func isStartedFromMine(_ info: TerminalInfo, myKeyHash: String?) -> Bool {
+        guard info.parent != nil, let myKeyHash, case .device(_, let keyHash) = info.creator else { return false }
+        return keyHash == myKeyHash
+    }
+
     /// Whether this Mac may control it: this app's own, or one that this
     /// Mac's key made through another program, in a Tab the user allowed for
     /// it (`RemoteTabSpec.isAgreed`). Never makes a terminal own.

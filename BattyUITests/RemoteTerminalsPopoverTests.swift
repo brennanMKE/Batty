@@ -96,6 +96,34 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
     }
 
     @MainActor
+    func testATerminalStartedFromAnotherOpensToWatchAndOffersTakeControl() throws {
+        let app = launchAndOpen(scenario: "started-from-terminal")
+        defer { app.terminate() }
+
+        XCTAssertTrue(element("remote-terminals.group.needsYou", in: app).waitForExistence(timeout: 10), "it is listed under Needs You without Show All")
+        let row = element("remote-terminals.row.uitest-started", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let primary = row.buttons["remote-terminals.row.primary"]
+        XCTAssertTrue(primary.waitForExistence(timeout: 5))
+        XCTAssertTrue(primary.label.hasPrefix("Observe"), "the primary button is Observe, got \(primary.label)")
+        primary.click()
+
+        let chip = BattyUITestHarness.tabChip(named: "uitest-remote-ready", in: app)
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "a remote Tab opens with the server's title")
+        func shows(_ role: String) -> Bool {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "uitest-remote-ready, on UITest Server, \(role)"))
+                .firstMatch.waitForExistence(timeout: 10)
+        }
+        XCTAssertTrue(shows("observing"), "the Tab only watches")
+
+        chip.rightClick()
+        let takeControl = app.menuItems["Take Control"].firstMatch
+        XCTAssertTrue(takeControl.waitForExistence(timeout: 5), "the Tab offers Take Control")
+        takeControl.click()
+        XCTAssertTrue(shows("controller"), "after Take Control this Mac controls it")
+    }
+
+    @MainActor
     func testGroupsAppearInOrder() throws {
         let app = launchAndOpen(scenario: "mixed")
         defer { app.terminate() }

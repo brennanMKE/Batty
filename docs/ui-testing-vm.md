@@ -909,6 +909,8 @@ a relaunch, when `pane output` refuses the Tab. Anything else that arrives on it
 | `show-ask` | `batty terminal show` for an id that isn't there, for the asking terminal, and from a new `--as-parent` terminal for itself; then for that new one, which nobody answers, and once more; the Tab is closed | Exit 4 with the `--as-parent` hint; exit 0 with `changed` false and the asking Tab; exit 3; none of them rings. The question rings once, without the program's reason; meanwhile every request is `busy`, and no Tab opens; exit 5 `pending` when the Tab goes |
 | `show-unanswered` | The same question, left alone for 100 s | Exit 12 `waiting`; until the Tab is closed another request is `busy`; no Tab opens and the front Session stays |
 | `child` | In the terminal, `belfry-beta create --as-parent` | Listed with its parent, not as Batty's own; `remote attach` is refused as controller and works with `--observe`; `remote terminate` closes that Tab and leaves the parent |
+| `needs-you` | A terminal made with `--as-parent` asks with `belfry-beta attention --level question`, stops, asks again and is ended. `remote set` on the main terminal makes Batty ask the server at once | The button (the app's `icon:` log line) turns the accent color with one more that needs you, then is as before, twice; `remote list` has the question, and the terminal isn't Batty's own, disconnected or in a Tab; no row in the Bell Feed, no Tab, never orange |
+| `needs-you-alone` | The same with the main terminal ended first, and nothing that prompts Batty | Its own poll finds the question and its end, each within 75 s; never orange, no row, no Tab |
 | `ended` | The program exits 7 while the relay is stopped | The Tab stays, `remote list` has exit code 7, no new terminal; closing the Tab removes the record |
 | `server-gone` | Ends the server for good | After its last try the Tab stays and says so; `ping` answers; `unreachable`; the server left no folder and no shell |
 | `view-only` | A new server with `--permissions observeOthers,observeLocal` | `remote open` is refused with `cant-create` and makes nothing; `createDenied`; a terminal made on the server can be observed, not controlled |
@@ -983,7 +985,7 @@ of a batch, and for the scenarios with the stand-in. Both runners share `tools/r
 the checker, so a check means the same in both. `AGENTS.md` says who may run it.
 
 ```bash
-tools/run-remote-loop-beta.sh                       # all scenarios but the two that wait 100 s
+tools/run-remote-loop-beta.sh                       # all scenarios but the three that take two minutes
 tools/run-remote-loop-beta.sh --full                # those too: before a release, or after a change to requests
 tools/run-remote-loop-beta.sh --scenario drop       # one
 tools/run-remote-loop-beta.sh --app <Batty Beta.app>  # install this build first; the old one is kept
@@ -1006,7 +1008,7 @@ temporary home on a port outside Belfry's own (7600 to 7699). It refuses to star
 - Keep terminals running is off, since a restart would end the terminals;
 - Batty Beta still has servers from before Belfry's client store, which the run's gateway would take over.
 
-**`ask-unanswered` and `show-unanswered` run only with `--full` or by name,** since each takes two minutes. They can't run beside the
+**`ask-unanswered`, `show-unanswered` and `needs-you-alone` run only with `--full` or by name,** since each takes two minutes. They can't run beside the
 others: they restart the app and freeze or end the server, which ends an open question. `notRun` says that it was
 left out. The VM runner always runs it.
 

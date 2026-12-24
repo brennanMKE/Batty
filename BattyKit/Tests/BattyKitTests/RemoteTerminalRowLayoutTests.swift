@@ -61,6 +61,21 @@ struct RemoteTerminalRowLayoutTests {
         }
     }
 
+    @Test func whoStartedItIsNeverCut() async throws {
+        var child = RemoteTerminalStartedFromMineGroupTests.child()
+        child.description = Self.longName
+        let row = RemoteTerminalListModel.row(
+            child, server: RemoteTerminalListModelTests.gordon,
+            access: RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: RemoteTerminalListModelTests.me, permissions: ["controlOwn"]), clientName: "batty"),
+            open: [], group: .needsYou, now: Self.now)
+        let lead = "Started from another terminal"
+        #expect(row.statusLine.hasPrefix(lead + " · "))
+        try await withRow(row) { snapshot in
+            let status = try #require(lines(snapshot).last)
+            #expect(status.characters > lead.count, "\(status) for \(lead)")
+        }
+    }
+
     @Test func theStatusStaysOnOneLine() async {
         await withRow(Self.row(name: Self.longName, disconnected: -345 * 86_400)) { snapshot in
             let lines = lines(snapshot)

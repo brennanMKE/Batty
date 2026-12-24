@@ -128,4 +128,52 @@ struct RemoteReconnectPlacementTests {
         _ = try #require(f.store.reattachRemoteTerminal(on: Self.server, terminalID: "t1", labels: labels, request: .attach(terminalID: "t1", role: .controller), in: f.window))
         #expect(f.store.sessions.count == sessions)
     }
+
+    /// Observes `info` from the Remote Terminals list of `f`'s app.
+    private func observeFromTheList(_ info: TerminalInfo, _ f: RemoteProjectFixture, in window: WindowRuntime) async throws {
+        let calls = FakeTargetedGatewayCalls()
+        f.store.remoteCalls = calls
+        f.store.remoteTerminalRegistry = f.store.makeRemoteTerminalRegistry(clock: TestClock(), wakeCenter: nil)
+        calls.answer("device", pin: "aa11", with: .success(.device(DeviceInfo(deviceName: "Batty", keyHash: RemoteRegistryFixture.me, permissions: ["controlOwn"]))))
+        calls.answer("terminals", pin: "aa11", with: .success(.terminals([info])))
+        let model = RemoteTerminalListModel.live(store: f.store, window: window)
+        await model.registry.refresh(pins: ["aa11"])
+        let section = try #require(model.sections(showAll: true).first)
+        let row = try #require(section.groups.flatMap(\.rows).first { $0.terminalID == info.id })
+        #expect(await model.perform(.observe, row: row, server: section.server))
+        model.registry.stop()
+    }
+
+    /// One that a program in a terminal made can carry any labels.
+    private func slotted(_ project: Project, parent: String?) -> TerminalInfo {
+        RemoteRegistryFixture.terminal(
+            "t9", client: "belfry", labels: [ProjectSlotRequest.projectLabel: project.id.uuidString.lowercased(), ProjectSlotRequest.slotLabel: "0.1"], parent: parent)
+    }
+
+    @Test(arguments: [nil, "t1"])
+    func aTerminalWithAParentIgnoresProjectLabels(parent: String?) async throws {
+        let f = try RemoteProjectFixture(plainSession: true)
+        defer { f.tearDown() }
+        let session = try f.open()
+        let window = try f.window(of: session)
+        let plain = try #require(window.sessions.first { $0.id != session.id })
+        window.selectedSessionID = plain.id
+        try await observeFromTheList(slotted(f.project, parent: parent), f, in: window)
+        let opened = try #require(f.store.remoteTabs().first { $0.remote?.terminalID == "t9" })
+        #expect(plain.tree.allPanes.contains { $0.tabs.contains { $0.id == opened.id } } == (parent != nil))
+        #expect(window.selectedSessionID == (parent == nil ? session.id : plain.id))
+        #expect(opened.remoteBridge?.persistedRecord?.agreed == (parent != nil))
+    }
+
+    @Test(arguments: [nil, "t1"])
+    func itNeverReplacesAStoppedSlotTab(parent: String?) async throws {
+        let f = try RemoteProjectFixture()
+        defer { f.tearDown() }
+        let session = try f.open()
+        let (pane, stopped) = try #require(Self.slotTab(session, "0.1"))
+        stopped.remote?.apply(RemoteTerminalSnapshot(terminalID: "old", connection: .stopped(.refused("busy"))))
+        try await observeFromTheList(slotted(f.project, parent: parent), f, in: try f.window(of: session))
+        #expect(pane.tabs.contains { $0.id == stopped.id } == (parent != nil), "without a parent the labels decide, as before")
+        #expect(f.store.remoteTabs().contains { $0.remote?.terminalID == "t9" })
+    }
 }

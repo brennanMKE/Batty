@@ -48,12 +48,15 @@ final class RemoteTerminalListModel {
         var isLost = false
         /// In the Disconnected group: its primary button reads Reconnect.
         var isDisconnected = false
+        /// A program in one of ours started it. Says so first, since the row
+        /// cuts its last line at the end.
+        var isStartedFromMine = false
         var serverName = ""
         var tooltip = ""
         var accessibilityLabel = ""
         var accessibilityValue = ""
         var id: String { terminalID }
-        var statusLine: String { RemoteTerminalListModel.statusLine(status, creator) }
+        var statusLine: String { RemoteTerminalListModel.statusLine(status, creator, creatorLeads: isStartedFromMine) }
 
         var primaryAccessibilityLabel: String? {
             guard let primary = actions.first else { return nil }
@@ -111,8 +114,9 @@ final class RemoteTerminalListModel {
     /// What the rows' buttons call; the app passes the store's actions.
     struct Hooks {
         /// Control or Observe: attaches in the Pane `reattachRemoteTerminal` picks.
-        var open: @MainActor (RemoteServerRef, TerminalInfo, TerminalRole) -> Bool
-        var openInSplit: @MainActor (RemoteServerRef, RemoteTerminalRequest) -> Bool
+        /// The last parameter is the Tab's `RemoteTabSpec.isAgreed`, as in `openInSplit`.
+        var open: @MainActor (RemoteServerRef, TerminalInfo, TerminalRole, Bool) -> Bool
+        var openInSplit: @MainActor (RemoteServerRef, RemoteTerminalRequest, Bool) -> Bool
         var showTab: @MainActor (UUID) -> Void
         var tabOffers: @MainActor (UUID) -> RemoteTabOffers
         var control: @MainActor (RemoteTabControl.Action, UUID) -> Void
@@ -204,7 +208,10 @@ final class RemoteTerminalListModel {
             ? disconnectedStatus(terminal, projectName: projectName, now: now)
             : statusPhrase(terminal, openTab: openTab, now: now)
         let name = RemoteTerminalRegistry.name(of: terminal)
-        let creator = creatorLine(terminal.creator, server: server, myKeyHash: access.deviceKeyHash)
+        let isStartedFromMine = RemoteTerminalOwnership.isStartedFromMine(terminal, myKeyHash: access.deviceKeyHash)
+        let creator = isStartedFromMine
+            ? String(localized: "Started from another terminal", comment: "Remote Terminals list: a program in one of this Mac's remote terminals started the terminal")
+            : creatorLine(terminal.creator, server: server, myKeyHash: access.deviceKeyHash)
         let spoken = [name, detail.isEmpty ? nil : detail, RemoteTerminalListStrings.onHost(server.name), status, creator]
             .compactMap { $0?.replacingOccurrences(of: " · ", with: ", ") }
         return Row(
@@ -225,6 +232,7 @@ final class RemoteTerminalListModel {
             agent: agent,
             isLost: isLost,
             isDisconnected: disconnected,
+            isStartedFromMine: isStartedFromMine,
             serverName: server.name,
             tooltip: tooltipLines(terminal, name: name, statusLine: disconnected && !isStale ? statusLine(status, creator) : nil, now: now).joined(separator: "\n"),
             accessibilityLabel: spoken.joined(separator: ", "),
@@ -233,8 +241,8 @@ final class RemoteTerminalListModel {
     }
 
     /// The row's last line.
-    nonisolated static func statusLine(_ status: String, _ creator: String?) -> String {
-        [status, creator].compactMap { $0 }.joined(separator: " · ")
+    nonisolated static func statusLine(_ status: String, _ creator: String?, creatorLeads: Bool = false) -> String {
+        (creatorLeads ? [creator, status] : [status, creator]).compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Lead with Disconnected and since when: the time its last controller
@@ -301,7 +309,10 @@ final class RemoteTerminalListModel {
             return String(localized: "Ended (exit \(code))", comment: "Remote Terminals list: an ended terminal and its exit code")
         }
         let age = RemoteTerminalListStrings.relative(terminal.createdAt, to: now)
-        if let agent = RemoteAgentLabels.of(terminal), terminal.controller?.isEmpty != false || openTab?.isController == true {
+        // A program can give any labels to a terminal it makes, so with a
+        // `parent` they never say who is in control.
+        if terminal.parent == nil, let agent = RemoteAgentLabels.of(terminal),
+           terminal.controller?.isEmpty != false || openTab?.isController == true {
             if openTab?.isController == true {
                 return String(localized: "You took over from \(agent.agent)", comment: "Remote Terminals list: the person controls an agent's terminal")
             }
@@ -393,12 +404,12 @@ final class RemoteTerminalListModel {
         switch action {
         case .control, .observe:
             let role: TerminalRole = action == .control ? .controller : .observer
-            guard hooks.open(server, row.terminal, role) else { return false }
+            guard hooks.open(server, row.terminal, role, Self.agrees(row)) else { return false }
             registry.noteShown(pin: server.pin, terminalID: row.terminalID)
             return true
         case .openInSplit:
             let role: TerminalRole = row.actions.contains(.control) && row.agent == nil ? .controller : .observer
-            guard hooks.openInSplit(server, .attach(terminalID: row.terminalID, role: role)) else { return false }
+            guard hooks.openInSplit(server, .attach(terminalID: row.terminalID, role: role), Self.agrees(row)) else { return false }
             registry.noteShown(pin: server.pin, terminalID: row.terminalID)
             return true
         case .showTab:
@@ -439,6 +450,13 @@ final class RemoteTerminalListModel {
         return false
     }
 
+    /// Opening a running terminal that a program in one of ours started agrees
+    /// to that Tab, so it offers Take Control. Never to typing: the row says
+    /// nothing about that, so its buttons open it to watch.
+    private static func agrees(_ row: Row) -> Bool {
+        row.isRunning && row.isStartedFromMine
+    }
+
     /// The message shown beside `pin`'s section: this list's last failed
     /// action there, else a failed End confirmed in the End sheet.
     func error(for pin: String) -> String? {
@@ -455,12 +473,12 @@ extension RemoteTerminalListModel {
     /// The list wired to the app's store, acting in `window`.
     static func live(store: AppStateStore, window: WindowRuntime) -> RemoteTerminalListModel {
         RemoteTerminalListModel(registry: store.remoteTerminalRegistry, hooks: Hooks(
-            open: { server, terminal, role in
+            open: { server, terminal, role, agreed in
                 store.reattachRemoteTerminal(
                     on: server, terminalID: terminal.id, labels: terminal.placementLabels,
-                    request: .attach(terminalID: terminal.id, role: role), in: window) != nil
+                    request: .attach(terminalID: terminal.id, role: role), isAgreed: agreed, in: window) != nil
             },
-            openInSplit: { server, request in store.openRemoteTerminalInSplit(on: server, request, in: window) != nil },
+            openInSplit: { server, request, agreed in store.openRemoteTerminalInSplit(on: server, request, isAgreed: agreed, in: window) != nil },
             showTab: { tabID in
                 for window in store.windows {
                     for session in window.sessions where session.tree.allPanes.contains(where: { $0.tabs.contains { $0.id == tabID } }) {

@@ -219,12 +219,38 @@ ask_for() {  # ask_for <name> <batty args...>: the same for any question
   WANT=$(last_request "$name-before") wait_server 20 "the app has the question '$name'" "$name-sent" "$term" \
     "[(r['id'] != want, r['stage'] != 'delivered') for r in d['clientRequests']['requests'][-1:]] == [(True, True)]"
 }
+# The color of the Remote Terminals button: the app logs it after a refresh that changed it.
+icon_lines() { /usr/bin/grep -aF 'RemoteTerminalRegistry] icon: '; }
+# await_icon <secs> <state>: the button shows <state> by now, seen from icon_from on.
+# A state that doesn't come is an answer, for the checker.
+await_icon() {
+  local deadline=$(( SECONDS + $1 ))
+  until /usr/bin/tail -c "+$(( icon_from + 1 ))" "$STREAM" | icon_lines | /usr/bin/grep -qF "$2"; do (( SECONDS < deadline )) || return 0; sleep 0.5; done
+}
+icon_mark() { icon_from=$(/usr/bin/stat -f %z "$STREAM" 2>/dev/null || print 0); }
+# asks <name> <question|none>: the program in $child_dir asks for the user, or stops asking.
+asks() { icon_mark; tell "$1" "$child_dir" run "$BELFRY" attention --level "$2"; }
+# Every change of the button in this scenario, and the state it found.
+save_icon() {
+  /usr/bin/head -c "$since" "$STREAM" | icon_lines | /usr/bin/tail -1 > "$D/icon-before.txt"
+  /usr/bin/tail -c "+$(( since + 1 ))" "$STREAM" | icon_lines > "$D/icon.txt"
+}
+# creating <command...>: a `belfry-beta create` saved as created.json. The scenarios before
+# may have used up the server's creates, so its rate limit is waited out, for the seconds it
+# names and a minute in all. Any other refusal, and one that lasts, stays the answer.
+creating() {
+  local deadline=$(( SECONDS + 60 )) secs
+  while "$@"; secs=$(/usr/bin/python3 -I "$HELPER" retry-after "$D/created.json") || err "nothing says how the create ended"; [[ -n "$secs" ]]; do
+    (( SECONDS + secs <= deadline )) || return 0
+    sleep "$secs"
+  done
+}
 # make_child <name>: a terminal that the one in $dir makes as its parent, listed by the app.
 # Sets child and child_dir; child is empty when none was made.
 make_child() {
   child_dir="$STATE/terminals/$1-$EPOCHSECONDS"
   /bin/mkdir -p "$child_dir/in" "$child_dir/work"
-  tell created "$dir" run "$BELFRY" create --as-parent --json --cwd "$child_dir/work" -- /usr/bin/python3 -I "$HELPER" terminal "$child_dir"
+  creating tell created "$dir" run "$BELFRY" create --as-parent --json --cwd "$child_dir/work" -- /usr/bin/python3 -I "$HELPER" terminal "$child_dir"
   child=$(/usr/bin/python3 -I -c 'import json,sys
 try: print(json.loads(json.load(open(sys.argv[1]))["stdout"])["id"])
 except Exception: print("")' "$D/created.json")
@@ -251,7 +277,7 @@ drop_terminal() {
 }
 
 real_scenario() {
-  local term tab dir since pid child child_tab child_dir limit seen
+  local term tab dir since pid child child_tab child_dir limit seen icon_from
   mark
   case "$1" in
   create)
@@ -455,7 +481,7 @@ print(next(w["selectedSessionID"] for w in json.load(open(sys.argv[1]))["windows
     main_terminal
     child_dir="$STATE/terminals/asking-child-$EPOCHSECONDS"
     /bin/mkdir -p "$child_dir/in" "$child_dir/work"
-    tell created "$dir" run "$BELFRY" create --as-parent --json --cwd "$child_dir/work" -- /usr/bin/python3 -I "$HELPER" terminal "$child_dir"
+    creating tell created "$dir" run "$BELFRY" create --as-parent --json --cwd "$child_dir/work" -- /usr/bin/python3 -I "$HELPER" terminal "$child_dir"
     child=$(/usr/bin/python3 -I -c 'import json,sys
 try: print(json.loads(json.load(open(sys.argv[1]))["stdout"])["id"])
 except Exception: print("")' "$D/created.json")
@@ -523,7 +549,7 @@ except Exception: print("")' "$D/created.json")
     main_terminal
     child_dir="$STATE/terminals/child-$EPOCHSECONDS"
     /bin/mkdir -p "$child_dir/in" "$child_dir/work"
-    tell created "$dir" run "$BELFRY" create --as-parent --json --cwd "$child_dir/work" -- /usr/bin/python3 -I "$HELPER" terminal "$child_dir"
+    creating tell created "$dir" run "$BELFRY" create --as-parent --json --cwd "$child_dir/work" -- /usr/bin/python3 -I "$HELPER" terminal "$child_dir"
     child=$(/usr/bin/python3 -I -c 'import json,sys
 try: print(json.loads(json.load(open(sys.argv[1]))["stdout"])["id"])
 except Exception: print("")' "$D/created.json")
@@ -547,6 +573,48 @@ except Exception: print("")' "$D/created.json")
     wait_for 20 "the new terminal's program has ended" terminal_ended "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$child_dir/info.json")"
     record left remote list --json
     record left-tabs list --json ;;
+  needs-you)
+    main_terminal
+    make_child asking || return 0
+    record before list --json
+    record bells-before bell list --json
+    # `remote set` on the main terminal makes the app ask its server at once.
+    asks asked question
+    record refresh remote set "$term" --add-tag loop-refresh --json
+    await_icon 20 tint=accent
+    record remote remote list --json
+    record during list --json
+    asks cleared none
+    record refresh-cleared remote set "$term" --add-tag loop-refresh --json
+    await_icon 20 tint=plain
+    asks asked-again question
+    record refresh-again remote set "$term" --add-tag loop-refresh --json
+    await_icon 20 tint=accent
+    icon_mark
+    drop_child
+    await_icon 20 tint=plain
+    record bells bell list --json
+    record after list --json
+    save_icon ;;
+  needs-you-alone)
+    main_terminal
+    make_child asking-alone || return 0
+    icon_mark
+    drop_terminal
+    keep term ""
+    # Those of the ended terminal come first, so that what follows is the poll's.
+    await_icon 20 'active=0 '
+    sleep 5
+    record before list --json
+    record bells-before bell list --json
+    asks asked question
+    await_icon 75 tint=accent
+    asks cleared none
+    await_icon 75 tint=plain
+    record bells bell list --json
+    record after list --json
+    drop_child
+    save_icon ;;
   ended)
     main_terminal
     record before list --json
@@ -585,7 +653,7 @@ except Exception: print("")' "$D/created.json")
     real_server view --permissions observeOthers,observeLocal
     dir="$STATE/terminals/local"
     /bin/mkdir -p "$dir/in" "$dir/work"
-    record_belfry created create --json --cwd "$dir/work" -- /usr/bin/python3 -I "$HELPER" terminal "$dir"
+    creating record_belfry created create --json --cwd "$dir/work" -- /usr/bin/python3 -I "$HELPER" terminal "$dir"
     term=$(field created id)
     [[ -n "$term" ]] || err "belfry-beta create made no terminal"
     wait_for 30 "the program in the terminal runs" test -s "$dir/info.json"

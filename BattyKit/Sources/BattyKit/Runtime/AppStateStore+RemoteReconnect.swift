@@ -65,12 +65,14 @@ extension AppStateStore {
 
     /// Reattaches a remote terminal in the Pane `remoteReconnectPlacement`
     /// picks, and selects its Session and Tab. A stopped slot Tab is
-    /// replaced in place. Call from user-event handlers.
+    /// replaced in place. `isAgreed`: the user chose this terminal, which a
+    /// program in one of ours started, for this Tab. Call from user-event handlers.
     @discardableResult
-    func reattachRemoteTerminal(on server: RemoteServerRef, terminalID: String, labels: [String: String]?, request: RemoteTerminalRequest, in window: WindowRuntime?) -> TabRuntime? {
+    func reattachRemoteTerminal(on server: RemoteServerRef, terminalID: String, labels: [String: String]?, request: RemoteTerminalRequest, isAgreed: Bool = false, in window: WindowRuntime?) -> TabRuntime? {
         guard remoteTerminalsEnabled,
               let placement = remoteReconnectPlacement(pin: server.pin, terminalID: terminalID, labels: labels, in: window) else { return nil }
-        let spec = remoteTabSpecFactory(server, request)
+        var spec = remoteTabSpecFactory(server, request)
+        spec.isAgreed = isAgreed
         let tab: TabRuntime?
         if case .fillSlot(let paneID, let replacing?) = placement,
            let (_, pane) = locatePane(id: paneID), let index = pane.tabs.firstIndex(where: { $0.id == replacing }) {

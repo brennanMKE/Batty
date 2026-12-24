@@ -84,6 +84,40 @@ with tempfile.TemporaryDirectory() as folder:
     assert helper.session_tab(layout, "loop-elsewhere-1") == "T3"
     assert helper.session_tab(layout, "loop-elsewhere-2") == "" and helper.session_tab(layout, "") == ""
 
+    # Only the create rate limit is waited out, as a program in a terminal saw it and as saved here.
+    LIMIT, saved_answer = "belfry-beta: create rate limit; retry in 3 s\n", root / "created.json"
+    for code, said, wanted in ((1, LIMIT, 3), (1, LIMIT.replace("3 s", "0 s"), 1), (0, LIMIT, None), (1, "", None),
+                               (1, "belfry-beta: terminal limit reached\n", None), (1, LIMIT + "belfry-beta: not permitted\n", None),
+                               (1, "belfry-beta: too many requests for this terminal; retry in 3 s\n", None)):
+        saved_answer.write_text(json.dumps({"exit": code, "stdout": "", "stderr": said, "seconds": 0.1}))
+        assert helper.retry_after(saved_answer) == wanted, said
+        saved_answer.write_text("" if code else '{"id": "r1"}')
+        (root / "created.rc").write_text(f"{code}\n")
+        (root / "created.err").write_text(said)
+        assert helper.retry_after(saved_answer) == wanted, said
+
+    # The scenarios' own loop around it, with a stand-in for `sleep` and for the create.
+    def creating(*answers):
+        for name in ("tries", "slept"):
+            (root / name).write_text("")
+        for n, said in enumerate(answers, 1):
+            (root / f"answer-{n}").write_text(json.dumps({"exit": 1 if said else 0, "stdout": "", "stderr": said}))
+        script = f"""
+            source '{Path(__file__).with_name("remote-loop-scenarios.zsh")}'
+            D='{root}' HELPER='{Path(__file__).with_name("remote-loop-helper.py")}'
+            err() {{ print -r -- "$*" >&2; exit 3; }}
+            sleep() {{ print -r -- "$1" >> "$D/slept"; SECONDS=$(( SECONDS + $1 )); }}
+            create() {{ print x >> "$D/tries"; local n=$(( $(/usr/bin/grep -c x "$D/tries") )); (( n <= {len(answers)} )) || n={len(answers)}
+                        /bin/cp "$D/answer-$n" "$D/created.json"; }}
+            creating create"""
+        subprocess.run(["/bin/zsh", "-f", "-c", script], check=True, timeout=60)
+        return (root / "tries").read_text().count("x"), [int(n) for n in (root / "slept").read_text().split()], json.loads(saved_answer.read_text())["exit"]
+    assert creating("") == (1, [], 0)
+    assert creating(LIMIT, LIMIT.replace("3 s", "7 s"), "") == (3, [3, 7], 0), "it waits as long as the server says"
+    assert creating("belfry-beta: not permitted\n") == (1, [], 1), "another refusal is the answer"
+    tries, slept, code = creating(LIMIT.replace("3 s", "20 s"))
+    assert code == 1 and tries == len(slept) + 1 and sum(slept) <= 60, "a limit that lasts is the answer, after a minute"
+
     # A command that the terminal's program doesn't wait for; the pipe says when it may end.
     terminal = helper.Terminal.__new__(helper.Terminal)
     terminal.folder, result = root, root / "started" / "ask.json"

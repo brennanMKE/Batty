@@ -206,3 +206,56 @@ struct RemoteTerminalsToolbarItemVisibilityTests {
         #expect(decide(isShown: true, active: 0) != nil)
     }
 }
+
+/// A terminal that a program in one of this Mac's remote terminals started (#1235).
+@MainActor
+struct RemoteTerminalStartedFromMineGroupTests {
+    private typealias F = RemoteRegistryFixture
+
+    static func child(_ id: String = "t2", asks: Bool = true, mine: Bool = true, state: TerminalState = .running, kind: TerminalKind = .terminal,
+                      parent: String? = "t1", client: String? = "belfry") -> TerminalInfo {
+        var info = RemoteRegistryFixture.terminal(
+            id, mine: mine, client: client, state: state,
+            labels: [ProjectSlotRequest.projectLabel: "p1", ProjectSlotRequest.slotLabel: "0.0"], parent: parent)
+        info.attention = TerminalAttention(level: asks ? .question : .none)
+        info.kind = kind
+        return info
+    }
+
+    /// Its group in the list, without and with Show All.
+    private func groups(_ info: TerminalInfo) async throws -> [RemoteTerminalPopoverGroup?] {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = f.registry()
+        f.device()
+        f.terminals([info])
+        await registry.refresh(pins: ["aa11"])
+        defer { registry.stop() }
+        let entry = try #require(registry.listed().first)
+        return [false, true].map {
+            RemoteTerminalGroups.popoverGroup(entry.terminal, group: entry.group, showAll: $0, disconnected: entry.isDisconnected)
+        }
+    }
+
+    @Test(arguments: ["belfry", "batty", nil])
+    func aTerminalWithAParentThatAsksIsUnderNeedsYou(client: String?) async throws {
+        #expect(try await groups(Self.child(client: client)) == [.needsYou, .needsYou])
+    }
+
+    @Test func withoutAParentItStaysAmongTheOthers() async throws {
+        #expect(try await groups(Self.child(parent: nil)) == [nil, .others])
+    }
+
+    @Test func oneThatDoesNotAskStaysAmongTheOthers() async throws {
+        #expect(try await groups(Self.child(asks: false)) == [nil, .others])
+    }
+
+    @Test func anEndedOneIsNotPromoted() async throws {
+        #expect(try await groups(Self.child(state: .exited(code: 1))) == [nil, .others])
+    }
+
+    @Test func oneOfAnUnknownKindIsNotPromoted() async throws {
+        #expect(try await groups(Self.child(kind: .unknown("canvas"))) == [nil, .others])
+        #expect(try await groups(Self.child(state: .unknown("paused"))) == [nil, .others])
+    }
+}

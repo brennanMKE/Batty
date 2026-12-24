@@ -25,6 +25,7 @@ the check can fail. A run with --expect never ends as PASSED.
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -726,13 +727,74 @@ def show_unanswered(s):
     s.reply("terminated")
 
 
+ICON = re.compile(r"\] icon: active=(\d+) needsYou=(\d+) disconnected=(\d+) tint=(\w+)\s*$")
+
+
+def icon_states(s, file):
+    """The Remote Terminals button's states, as the app logged them."""
+    found = [ICON.search(line) for line in s.text(file).splitlines()]
+    return [{"active": int(m[1]), "needsYou": int(m[2]), "disconnected": int(m[3]), "tint": m[4]} for m in found if m]
+
+
+def asked_and_stopped(s):
+    """The button turned the accent color, then was as before. Returns the state before,
+    the one in between, and every later one."""
+    states = icon_states(s, "icon-before.txt") + icon_states(s, "icon.txt")
+    if not states:
+        raise Unreadable(f"{s.name}/icon.txt has no state of the button")
+    at = next((n for n, state in enumerate(states) if n and state["tint"] == "accent"), len(states))
+    before = states[at - 1]
+    asking = {**before, "active": before["active"] + 1, "needsYou": before["needsYou"] + 1, "tint": "accent"}
+    later = states[at:] + ["never", "never"]
+    s.check("accent", later[0], asking, needed=True)
+    s.check("plain-again", later[1], before)
+    return before, asking, states[at + 2:]
+
+
+def quiet(s, *stems):
+    """Never orange, no new row in the Bell Feed, no new Tab."""
+    s.check("never-orange", [state for state in icon_states(s, "icon.txt") if state["tint"] == "warning"], [])
+    s.check("no-bell", [b.get("id") for b in rows(s.reply("bells").get("entries"))], [b.get("id") for b in rows(s.reply("bells-before").get("entries"))])
+    before = tab_ids(s.reply("before"))
+    s.check("no-tab", [tab_ids(s.reply(stem)) for stem in stems], [before] * len(stems))
+
+
+def says(s, *stems):
+    """What the program in the child ran, and that Belfry took it."""
+    s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
+    for stem in stems:
+        s.check(f"{stem}-exit-code", s.load(stem + ".json").get("exit", MISSING), 0, needed=True)
+
+
+def needs_you(s):
+    says(s, "asked", "cleared", "asked-again")
+    for stem in ("refresh", "refresh-cleared", "refresh-again", "terminated-child"):
+        s.reply(stem)
+    row = terminals(s.reply("remote")).get(s.load("ids.json").get("child"), {})
+    s.check("child-in-list", [row.get("state"), row.get("attention"), row.get("own", False), bool(row.get("disconnected")), row.get("openTabID")],
+            ["running", "question", False, False, None])
+    quiet(s, "during", "after")
+    before, asking, later = asked_and_stopped(s)
+    s.check("ended-is-out", later, [asking, before])
+
+
+def needs_you_alone(s):
+    """Nothing prompted the app: only its own poll can have seen both."""
+    says(s, "asked", "cleared")
+    s.reply("terminated")
+    s.reply("terminated-child")
+    quiet(s, "after")
+    s.check("nothing-else", asked_and_stopped(s)[2], [])
+
+
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "relaunch": relaunch, "requests": requests,
         "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request,
-        "show-ask": show_ask, "show-unanswered": show_unanswered, "child": child, "ended": ended,
+        "show-ask": show_ask, "show-unanswered": show_unanswered, "child": child,
+        "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
         "server-gone": server_gone, "view-only": view_only}
 SCENARIOS = {**STAND_IN, **REAL}
-SLOW = {"ask-unanswered", "show-unanswered"}
+SLOW = {"ask-unanswered", "show-unanswered", "needs-you-alone"}
 RESTARTS = {"off", "relaunch", "view-only"}
 
 

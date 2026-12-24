@@ -105,6 +105,8 @@ final class RemoteTerminalRegistry {
     /// Called after each refresh lands, with the pins it asked about.
     @ObservationIgnored var onRefreshed: (@MainActor ([String]) -> Void)?
     @ObservationIgnored private var wakeToken: NSObjectProtocol?
+    /// What the last `icon:` log line said.
+    @ObservationIgnored private var loggedSummary: Summary?
 
     /// This app's Belfry client name, for `RemoteTerminalOwnership.isOwn`.
     @ObservationIgnored private let clientName: String
@@ -205,13 +207,27 @@ final class RemoteTerminalRegistry {
         eventTask = Task { [weak self] in await self?.refresh(pins: pins) }
     }
 
-    /// Servers with an open remote Tab here or a running terminal of ours;
-    /// any other server is never polled.
+    /// Servers with an open remote Tab here, a running terminal of ours, or
+    /// one that may ask for the user (`promotesAttention`): nothing else would
+    /// notice that it asks, or that it no longer does. Any other server is
+    /// never polled.
     func pollablePins() -> [String] {
         let tabbed = Set(openTabs().map(\.pin))
         return servers().map(\.pin).filter { pin in
-            tabbed.contains(pin) || own[pin, default: []].contains(where: \.wasRunning)
+            tabbed.contains(pin) || own[pin, default: []].contains(where: \.wasRunning) || mayAsk(pin: pin)
         }
+    }
+
+    private func mayAsk(pin: String) -> Bool {
+        guard let snapshot = snapshots[pin] else { return false }
+        return snapshot.terminals.contains { $0.isLive && Self.promotesAttention($0, myKeyHash: snapshot.access?.deviceKeyHash) }
+    }
+
+    /// Whether this terminal is listed under Needs You while it runs and asks,
+    /// though it isn't ours: a program in one of our terminals made it, and it
+    /// can be opened here.
+    private static func promotesAttention(_ terminal: TerminalInfo, myKeyHash: String?) -> Bool {
+        RemoteTerminalOwnership.isStartedFromMine(terminal, myKeyHash: myKeyHash) && terminal.isAttachable
     }
 
     /// For the popover's `.task`: every paired server now, then every 15
@@ -398,8 +414,17 @@ final class RemoteTerminalRegistry {
             if let setAt = endErrorSetAt[result.pin], setAt <= startedAt { clearEndError(pin: result.pin) }
         }
         noteDrops(answered: results.map(\.pin))
+        logSummary()
         startPollIfNeeded()
         onRefreshed?(pins)
+    }
+
+    /// Numbers only. `tools/remote-loop-check.py` reads this line.
+    private func logSummary() {
+        let summary = summary()
+        guard summary != loggedSummary else { return }
+        loggedSummary = summary
+        logger.notice("icon: active=\(summary.active, privacy: .public) needsYou=\(summary.needsYou, privacy: .public) disconnected=\(summary.disconnected, privacy: .public) tint=\(String(describing: summary.tint), privacy: .public)")
     }
 
     // MARK: - Dropped terminals
@@ -625,7 +650,8 @@ final class RemoteTerminalRegistry {
                     ownIDs.contains(terminal.id)
                 }
                 let unseen = ownList.first { $0.id == terminal.id }?.endedUnseen ?? false
-                let group = RemoteTerminalGroups.classify(terminal, mine: mine, openHere: openTab != nil, endedUnseen: unseen)
+                let group = RemoteTerminalGroups.classify(terminal, mine: mine, openHere: openTab != nil, endedUnseen: unseen,
+                                                          promotesAttention: Self.promotesAttention(terminal, myKeyHash: myKey))
                 let disconnected = judged && lostAt == nil
                     && RemoteTerminalOwnership.listsAsDisconnected(terminal, myKeyHash: myKey, myClient: clientName, shownHere: openTab != nil)
                 all.append(Listed(server: server, terminal: terminal, group: group, openTab: openTab, access: snapshot?.access,
