@@ -330,7 +330,7 @@ struct HostLayoutRemoteTabTests {
         #expect(onlyPane(snapshot.windowsWithRemote)?.tabs.last?.remote?.role == "observer")
     }
 
-    @Test func pendingGoneAndEndedRemoteTabsAreNotCaptured() async throws {
+    @Test func pendingTabsAndEndsThatWereSeenAreNotCaptured() async throws {
         let local = localTab()
         let pane = PaneRuntime(tabs: [local])
         // A create still pending has no terminal id.
@@ -350,8 +350,13 @@ struct HostLayoutRemoteTabTests {
         endedOpen.events(.frame(.replayEnd))
         endedOpen.events(.frame(.exited(code: 0, runtimeMilliseconds: 1)))
 
-        let snapshot = HostLayoutSnapshot.capture(windows: [window([SessionRuntime(tree: SplitTree(root: .leaf(pane)))])]) { _ in nil }
+        let session = SessionRuntime(tree: SplitTree(root: .leaf(pane)))
+        let unseen = HostLayoutSnapshot.capture(windows: [window([session])]) { _ in nil }
+        #expect(onlyPane(unseen.windowsWithRemote)?.tabs.map(\.id) == [local.id, gone.id, ended.id, kept.id])
+        for tab in [gone, ended] { tab.remoteBridge?.setOnScreen(true) }
+        let snapshot = HostLayoutSnapshot.capture(windows: [window([session])]) { _ in nil }
         #expect(onlyPane(snapshot.windowsWithRemote)?.tabs.map(\.id) == [local.id, kept.id])
+        #expect(snapshot.sessionsLackingTabs == nil, "no Project's Session")
     }
 
     @Test func restoredButNeverShownRemoteTabIsCapturedAgain() throws {

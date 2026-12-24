@@ -32,6 +32,7 @@ extension AppStateStore {
         let waiting = applyLinkedSlotBackgrounds(resolution.project, source: source, to: session)
         applyActiveSessionTheme(for: session, isDark: isDark)
         session.wasSavedWithoutHeldTabs = true
+        session.lacksUnsavedTabs = false
         if let captured = source.captured {
             // It shows everything of `project` now but the layout.
             var base = project

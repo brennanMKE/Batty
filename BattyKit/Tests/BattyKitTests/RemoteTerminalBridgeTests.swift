@@ -963,6 +963,7 @@ nonisolated struct RemoteTerminalBridgeTests {
     @Test func restoreOfAMissingTerminalStopsAsGoneWithoutOpeningAStream() async throws {
         let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
         harness.channel.reply(Self.listing([Self.info("other")]))
+        harness.bridge.setOnScreen(true)
         harness.bridge.start()
         harness.bridge.handleResize(Self.grid)
         #expect(await harness.state { $0 == .stopped(.gone) } != nil)
@@ -996,6 +997,8 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(harness.bridge.snapshot.connection == .ended(exitCode: 3))
         #expect(harness.channel.opens.buffered.isEmpty)
         #expect(!harness.sink.calls.contains(.finish(3)))
+        #expect(harness.bridge.persistedRecord?.role == .controller, "nobody has seen it")
+        harness.bridge.setOnScreen(true)
         #expect(harness.bridge.persistedRecord == nil)
     }
 
@@ -1072,7 +1075,31 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(harness.bridge.persistedRecord?.terminalID == "t1")
         #expect(harness.bridge.persistedRecord?.role == .controller)
         let open = try await harness.start()
+        harness.bridge.setOnScreen(true)
         open.events(.ended(.gone, terminal: nil))
+        #expect(harness.bridge.persistedRecord == nil)
+    }
+
+    /// Shown before, but not when it ended.
+    @Test func anEndBehindAnotherTabKeepsTheRecord() async throws {
+        let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
+        harness.bridge.setOnScreen(true)
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        harness.bridge.setOnScreen(false)
+        open.events(.frame(.exited(code: 0, runtimeMilliseconds: 1)))
+        #expect(harness.bridge.persistedRecord?.terminalID == "t1")
+        harness.bridge.setOnScreen(true)
+        #expect(harness.bridge.persistedRecord == nil)
+    }
+
+    /// Its Tab closes by itself, so it doesn't come back.
+    @Test func aControllersExitKeepsNoRecord() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.exited(code: 0, runtimeMilliseconds: 1)))
+        #expect(harness.sink.calls.contains(.finish(0)))
         #expect(harness.bridge.persistedRecord == nil)
     }
 
@@ -2291,6 +2318,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.bridge.snapshot.connection == .stopped(.notOwn(.device(name: "MacBook Pro"))))
         #expect(harness.channel.opens.buffered.isEmpty)
         #expect(harness.clock.pendingCount == 0)
+        harness.bridge.setOnScreen(true)
         #expect(harness.bridge.persistedRecord == nil)
         #expect(!RemoteTabControl.canRetry(harness.bridge.snapshot.connection))
         harness.bridge.retryNow()

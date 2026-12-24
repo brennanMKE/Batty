@@ -104,6 +104,12 @@ public final class SessionRuntime: Identifiable {
     /// held back at launch, so that Project no longer has them unknown to the
     /// user. Not kept over a relaunch.
     @ObservationIgnored var wasSavedWithoutHeldTabs = false
+
+    /// When Batty quit, a remote Tab of this Project Session had nothing to
+    /// come back to, so it is missing though the user didn't close it. An
+    /// Update asks until the layout is saved to a Project from here. Kept over
+    /// a relaunch only in the terminal layout.
+    @ObservationIgnored var lacksUnsavedTabs = false
     /// The backing Project's symbol, copied at open and refreshed when the
     /// Project is saved. Persisted only with `projectID`; the Sidebar row
     /// reads this rather than looking the Project up from `body`.
@@ -396,6 +402,7 @@ extension SessionRuntime {
         remoteOverride = nil
         landedHere = nil
         projectBase = nil
+        lacksUnsavedTabs = false
         projectSymbol = nil
         projectSymbolName = nil
         pendingProjectImage = false

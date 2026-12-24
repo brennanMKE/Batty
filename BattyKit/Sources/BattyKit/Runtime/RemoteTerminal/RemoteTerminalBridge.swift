@@ -212,7 +212,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Means nothing once `agreedTerminalID` isn't the Tab's terminal.
     private let isAgreedToControl: Bool
     private var role: TerminalRole
-    private var connection: RemoteConnectionState = .connecting
+    private var connection: RemoteConnectionState = .connecting {
+        didSet { overWasShown = Self.isOver(connection) && onScreen }
+    }
+    private var onScreen = false
+    /// The Tab has been on screen since `connection` came to an end
+    /// (`isOver`), or it closes by itself now.
+    private var overWasShown = false
     private var grid: TerminalGrid?
     private var metadata: TerminalMetadata?
     /// The server user's home, when a create reply showed it.
@@ -740,8 +746,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     /// Whether this Tab's terminal is on screen, which decides whose turn to
-    /// create comes first. Changes nothing else.
+    /// create comes first, and whether the user has seen how it ended.
     func setOnScreen(_ onScreen: Bool) {
+        lock.withLock {
+            self.onScreen = onScreen
+            if onScreen, Self.isOver(connection) { overWasShown = true }
+        }
         if isRestored { controls?.listens.setOnScreen(onScreen, pin: server.pin, tabID: tabID) }
         guard makesTerminal, lock.withLock({ !closed && terminalID == nil }) else { return }
         creates.setOnScreen(onScreen, tabID: tabID)
@@ -1154,19 +1164,30 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case retry
     }
 
+    /// The Tab is done with its terminal, and doesn't go back to it by itself.
+    private static func isOver(_ connection: RemoteConnectionState) -> Bool {
+        switch connection {
+        case .stopped(.gone), .stopped(.createFailed), .stopped(.notOwn), .stopped(.released), .stopped(.displaced), .ended: true
+        case .connecting, .live, .reconnecting, .unreachable, .stopped: false
+        }
+    }
+
     /// The layout snapshot's record of this Tab, or nil when there is
-    /// nothing to reattach to: no terminal id yet, or the terminal ended or
-    /// is gone. The role is the current one, so a Tab demoted while open is
-    /// saved as an observer, except when only restore demoted it.
+    /// nothing to come back to: no terminal id yet, or the Tab is done with
+    /// its terminal and was on screen since. One that nobody has seen keeps
+    /// its record, so the next launch can say what happened. The role is the
+    /// current one, so a Tab demoted while open is saved as an observer,
+    /// except when only restore demoted it. One that was released or replaced
+    /// is saved as an observer too: only the user takes control again.
     var persistedRecord: (terminalID: String, role: TerminalRole, agreed: Bool, agreedToControl: Bool)? {
         lock.withLock {
             guard let terminalID else { return nil }
-            switch connection {
-            case .stopped(.gone), .stopped(.createFailed), .stopped(.notOwn), .stopped(.released), .stopped(.displaced), .ended:
-                return nil
-            case .connecting, .live, .reconnecting, .unreachable, .stopped:
-                return (terminalID, keepsSavedController ? .controller : role, isAgreedLocked, isAgreedLocked && isAgreedToControl)
+            guard !overWasShown else { return nil }
+            let savedRole: TerminalRole = switch connection {
+            case .stopped(.released), .stopped(.displaced): .observer
+            default: keepsSavedController ? .controller : role
             }
+            return (terminalID, savedRole, isAgreedLocked, isAgreedLocked && isAgreedToControl)
         }
     }
 
@@ -2165,6 +2186,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 settleTypedInputLocked()
                 endProgramRequestsLocked()
                 connection = .ended(exitCode: code)
+                if exitedAsController { overWasShown = true }
                 return (exitedAsController, snapshotLocked())
             }
             guard let (asController, snapshot) = exited else { return }

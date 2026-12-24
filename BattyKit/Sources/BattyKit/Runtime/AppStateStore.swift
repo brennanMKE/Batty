@@ -1877,7 +1877,7 @@ public final class AppStateStore {
             let holdsTabs = !remoteTerminalsOpen && panes.contains { $0.tabs.contains { $0.remote?.record != nil } }
             let holdsViews = !remoteViewsOpen && panes.contains { $0.remoteView?.record != nil }
             if holdsTabs || holdsViews {
-                self.heldRemoteLayout = HostLayoutSnapshot.HeldRemote(windows: layoutSnapshot.restorable, tabs: holdsTabs, views: holdsViews, projectBases: layoutSnapshot.projectBases ?? [:])
+                self.heldRemoteLayout = HostLayoutSnapshot.HeldRemote(windows: layoutSnapshot.restorable, tabs: holdsTabs, views: holdsViews, projectBases: layoutSnapshot.projectBases ?? [:], sessionsLackingTabs: layoutSnapshot.sessionsLackingTabs ?? [])
                 logger.notice("holding the saved remote records: tabs=\(holdsTabs, privacy: .public) views=\(holdsViews, privacy: .public)")
             }
         }
@@ -2181,7 +2181,10 @@ public final class AppStateStore {
                 var placesAreFresh = false
                 if let source, source.sessionID == session.id {
                     placesAreFresh = refreshProjectPlaces(of: session, source: source, saved: saved)
-                    session.wasSavedWithoutHeldTabs = true
+                    if !source.tookStoredLayout {
+                        session.wasSavedWithoutHeldTabs = true
+                        session.lacksUnsavedTabs = false
+                    }
                 } else if let previous {
                     updateStartupCommands(of: session, previous: previous.layout, saved: saved.layout)
                 }

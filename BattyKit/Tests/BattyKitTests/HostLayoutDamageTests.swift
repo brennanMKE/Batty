@@ -82,7 +82,8 @@ struct HostLayoutDamageTests {
                 windowsWithViews: windows([full, plain, withoutPlaceholder]),
                 windowsWithRemote: windows([full, remoteOnly, plain, withoutPlaceholder]),
                 windowsWithAllPanes: windows([full, remoteOnly, plain, placeholder]),
-                projectBases: [full.id.uuidString: "{}"]
+                projectBases: [full.id.uuidString: "{}"],
+                sessionsLackingTabs: [full.id.uuidString]
             )
         }
     }

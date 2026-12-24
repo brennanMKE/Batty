@@ -692,6 +692,49 @@ struct UpdateFromOlderSessionTests {
         #expect(ProjectEditorViewModel.message(for: conflict).contains("Changed both"))
     }
 
+    // MARK: - Tabs that couldn't be saved at a quit (#1278)
+
+    /// `w` as after a relaunch that couldn't bring `build` back, with a Tab in
+    /// its place that the user opened since.
+    private func lackingBuild(_ w: World, opened: String? = nil) throws {
+        if let opened {
+            w.firstPane.tabs.insert(TabRuntime(workingDirectory: w.fixture.root.appendingPathComponent(opened).path, hostBridgeFactory: .disabled), at: 0)
+        }
+        w.closeTab(opened == nil ? 0 : 1)
+        w.session.lacksUnsavedTabs = true
+    }
+
+    /// The new Tab has the folder of the missing one, so the saved layout fits
+    /// the Session's in every place.
+    @Test func useTheSavedOnesStillAsksWhenANewTabIsInThePlace() throws {
+        let w = try world()
+        try lackingBuild(w, opened: "api")
+        for _ in 0..<2 {
+            let model = w.update()
+            #expect(model.save() == nil)
+            #expect(model.pendingConflict?.source == .tabsNotSaved)
+            #expect(model.pendingConflict?.layoutLoss == ProjectLayoutLoss(tabs: ["build"]))
+            try answer(model, .useSaved)
+            model.save()
+            #expect(tabs(try w.stored()) == [Self.build, Self.shell])
+        }
+    }
+
+    @Test(arguments: [ProjectEditorConflictChoice.keepMine, .useSaved])
+    func aTabAddedOnTheOtherMacIsInTheQuestionToo(_ choice: ProjectEditorConflictChoice) throws {
+        let w = try world()
+        try lackingBuild(w)
+        try w.receive { $0.layout = Self.layout([Self.build, Self.shell, Self.logs]) }
+        let model = w.update()
+        #expect(model.save() == nil)
+        #expect(model.pendingConflict?.source == .tabsNotSaved)
+        #expect(model.pendingConflict?.layoutLoss == ProjectLayoutLoss(tabs: ["build", "logs"]))
+        try answer(model, choice)
+        model.save()
+        #expect(tabs(try w.stored()) == (choice == .keepMine ? [Self.shell] : [Self.build, Self.shell, Self.logs]))
+        #expect(w.session.lacksUnsavedTabs == (choice == .useSaved))
+    }
+
     @Test func aTabOpenedSinceIsNotTakenForAHeldOne() throws {
         let w = try relaunchHoldingTabs(world(Self.layout([Self.build, ProjectTab(workingDirectory: "web")])))
         w.firstPane.tabs.append(TabRuntime(workingDirectory: w.fixture.root.appendingPathComponent("api").path, hostBridgeFactory: .disabled))

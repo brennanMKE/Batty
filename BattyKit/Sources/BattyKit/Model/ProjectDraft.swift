@@ -86,6 +86,9 @@ struct ProjectDraft: Equatable {
     /// Remote Terminals was off when Batty started. Without them its layout
     /// says nothing about them. Not part of the Project.
     var lacksHeldTabs = false
+    /// Some of the captured Session's Tabs had nothing to come back to when
+    /// Batty quit (`SessionRuntime.lacksUnsavedTabs`). Not part of the Project.
+    var lacksUnsavedTabs = false
     /// Captured and not shown yet, so nothing in it is an edit.
     private var isFreshCapture = false
 
@@ -282,15 +285,18 @@ struct ProjectDraft: Equatable {
 
     /// Whether a Pane or Tab that `layoutLoss(from:)` finds may be one the user
     /// didn't remove, so a save has to ask.
-    var asksAboutLayoutLoss: Bool { sessionBaseIsUnknown || lacksHeldTabs }
+    var asksAboutLayoutLoss: Bool { sessionBaseIsUnknown || lacksRestoredTabs }
+
+    /// The Session lacks Tabs since a relaunch, for one reason or the other.
+    var lacksRestoredTabs: Bool { lacksHeldTabs || lacksUnsavedTabs }
 
     /// The Panes and Tabs of `stored` that a save of this draft would remove.
-    /// After Tabs were held back, one that the user opened since isn't taken
+    /// After a relaunch without some Tabs, one that the user opened since isn't taken
     /// for a stored one with another name and folder.
     func layoutLoss(from stored: Project) -> ProjectLayoutLoss {
         let own = makeProject().layout
         let loss = stored.layout.missing(from: own)
-        return lacksHeldTabs && loss.isEmpty ? stored.layout.missing(from: own, matchingNamesOnly: true) : loss
+        return lacksRestoredTabs && loss.isEmpty ? stored.layout.missing(from: own, matchingNamesOnly: true) : loss
     }
 
     /// Takes only the layout of `captured`, an Update draft of the same Project,
@@ -306,6 +312,7 @@ struct ProjectDraft: Equatable {
         leftOutViews = captured.leftOutViews
         sessionBaseIsUnknown = captured.sessionBaseIsUnknown
         lacksHeldTabs = captured.lacksHeldTabs
+        lacksUnsavedTabs = captured.lacksUnsavedTabs
         guard captured.comparesWithSession, let layout = captured.base?.layout else { return }
         base?.layout = layout
         sessionBase = base
@@ -399,6 +406,7 @@ struct ProjectDraft: Equatable {
             let again = comparingAgain(captured, in: groups, shown: own.layout)
             mergedSource?.captured = again
         }
+        if groups.contains(.layout) { sessionSource?.tookStoredLayout = true }
         take(own.taking(groups, from: base), over: own)
     }
 
@@ -598,6 +606,9 @@ struct ProjectSessionSource: Equatable {
     /// The Project Editor removed a Tab, changed a Pane's kind or changed the
     /// preset, so equal counts no longer mean the same Tabs.
     var layoutRestructured = false
+    /// The user took the stored layout instead of the Session's, which then
+    /// still lacks what it lacked.
+    var tookStoredLayout = false
 
     /// For a save that takes only the Session's layout: the rest of the Session
     /// is still compared with `older`.

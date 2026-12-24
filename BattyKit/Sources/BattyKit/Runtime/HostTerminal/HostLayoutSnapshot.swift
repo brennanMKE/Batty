@@ -474,6 +474,10 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
     /// it is written once and not in each copy of the Windows. As text, a
     /// damaged one fails alone, when it is used.
     var projectBases: [String: String]?
+    /// The ids of the Project Sessions that had a remote Tab which no copy
+    /// has, as `SessionRuntime.lacksUnsavedTabs`. Written only when there are
+    /// any. An older Batty ignores it and drops it at its next write.
+    var sessionsLackingTabs: [String]?
 
     /// What a restore builds: the fullest copy there is.
     var restorable: [Window] {
@@ -574,6 +578,8 @@ nonisolated extension HostLayoutSnapshot {
         windowsWithViews = copies[2].windows
         windows = copies[3].windows ?? []
         projectBases = Self.readableBases(container)
+        // Not a loss of the layout either.
+        sessionsLackingTabs = try? container.decodeIfPresent([String].self, forKey: .sessionsLackingTabs)
     }
 
     /// One that can't be read costs nothing the user sees: the Session is only
@@ -895,7 +901,27 @@ extension HostLayoutSnapshot {
             windowsWithAllPanes: all == remote ? nil : all
         )
         snapshot.projectBases = projectBases(of: windows, held: held, in: snapshot)
+        snapshot.sessionsLackingTabs = sessionsLackingTabs(windows, held: held, in: snapshot)
         return snapshot
+    }
+
+    /// Those of the Sessions in `snapshot`, a held one's from its launch.
+    @MainActor
+    private static func sessionsLackingTabs(_ windows: [WindowRuntime], held: HeldRemote?, in snapshot: HostLayoutSnapshot) -> [String]? {
+        var lacking = Set(held?.sessionsLackingTabs ?? [])
+        for session in windows.flatMap(\.sessions) {
+            let lacks = session.projectID != nil && (session.lacksUnsavedTabs || leavesOutATab(of: session))
+            if lacks { lacking.insert(session.id.uuidString) } else { lacking.remove(session.id.uuidString) }
+        }
+        guard !lacking.isEmpty else { return nil }
+        lacking.formIntersection(snapshot.restorable.flatMap(\.sessions).map(\.id.uuidString))
+        return lacking.isEmpty ? nil : lacking.sorted()
+    }
+
+    /// Whether an open remote Tab of `session` goes into no copy.
+    @MainActor
+    private static func leavesOutATab(of session: SessionRuntime) -> Bool {
+        session.tree.allPanes.contains { $0.tabs.contains { $0.isRemote && $0.remoteBridge?.persistedRecord == nil } }
     }
 
     /// Those of the Sessions in `snapshot`: an open one's own, and for a held
@@ -1048,7 +1074,7 @@ extension HostLayoutSnapshot {
     }
 
     /// A remote Tab is kept only in the remote copy, and only while its
-    /// bridge knows a terminal that still exists (`persistedRecord`).
+    /// bridge has something to come back to (`persistedRecord`).
     @MainActor
     private static func capture(tab: TabRuntime, include: Include) -> Tab? {
         let startup: Startup? = switch tab.startupCommandRecord {
@@ -1203,6 +1229,8 @@ nonisolated extension HostLayoutSnapshot {
         var views: Bool
         /// `HostLayoutSnapshot.projectBases` of that launch.
         var projectBases: [String: String] = [:]
+        /// `HostLayoutSnapshot.sessionsLackingTabs` of that launch.
+        var sessionsLackingTabs: [String] = []
 
         /// Whether something of Session `id` was held back, which the open
         /// Session then lacks.
@@ -1615,6 +1643,7 @@ enum HostLayoutRestorer {
             }
             guard !sessions.isEmpty else { return nil }
             for session in sessions where session.projectID != nil {
+                session.lacksUnsavedTabs = snapshot.sessionsLackingTabs?.contains(session.id.uuidString) == true
                 guard let base = snapshot.projectBases?[session.id.uuidString].flatMap(SessionProjectBase.init(text:)),
                       base.project.id == session.projectID else { continue }
                 session.projectBase = base

@@ -393,15 +393,17 @@ struct SessionProjectCapture: Equatable {
     ])
 
     /// This capture with the folder the Project has saved for each Tab and
-    /// Git Status Pane whose disk didn't answer. `base` is the Project as
+    /// Git Status Pane whose disk didn't answer, and for each server Tab whose
+    /// folder isn't known, as when it wasn't connected since the launch or its
+    /// terminal is gone. `base` is the Project as
     /// `session` last matched it.
     @MainActor
     func keepingUnansweredFolders(of session: SessionRuntime, base: Project?) -> SessionProjectCapture {
-        guard let base, !origins.unanswered.isEmpty else { return self }
+        guard let base, !origins.unanswered.isEmpty || !origins.unknownFolders.isEmpty else { return self }
         let tabs = session.tree.allPanes.flatMap(\.tabs)
         let slotsMatch = layout.hasSameArrangement(as: base.layout)
         var result = self
-        let kept = result.folders.keepSaved { field in
+        func savedFolder(_ field: ProjectEditorField) -> String? {
             switch field {
             case .tabDirectory(let slot, let index):
                 // By the Tab's own place in the Project, since it may have moved.
@@ -417,9 +419,15 @@ struct SessionProjectCapture: Equatable {
                 return nil
             }
         }
-        for (field, folder) in kept {
+        for (field, folder) in result.folders.keepSaved(savedFolder) {
             result.layout.setFolder(folder, at: field)
             result.notes[field] = CaptureText.unanswered(field, keepsSaved: true)
+        }
+        for field in origins.unknownFolders {
+            guard let folder = savedFolder(field) else { continue }
+            result.layout.setFolder(folder, at: field)
+            result.notes[field] = nil
+            result.origins.unknownFolders.remove(field)
         }
         return result
     }

@@ -187,6 +187,7 @@ enum SaveSessionAsProject {
     private static func finish(_ draft: inout ProjectDraft, of session: SessionRuntime, stored: Project, store: AppStateStore) {
         if session.projectID == stored.id {
             draft.lacksHeldTabs = !session.wasSavedWithoutHeldTabs && store.heldRemoteLayout?.holds(sessionID: session.id) == true
+            draft.lacksUnsavedTabs = session.lacksUnsavedTabs
             draft.compareWithSession(base: session.projectBase(for: stored.id), stored: stored)
         }
         let project = draft.makeProject()

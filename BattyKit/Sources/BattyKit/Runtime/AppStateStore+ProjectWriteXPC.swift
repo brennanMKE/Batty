@@ -306,10 +306,11 @@ extension AppStateStore {
         let hint = settleHint
         // Those of the Session's own Tabs that weren't reopened at launch.
         func heldTabsRefusal() -> CLIOutcome<String?>? {
-            guard draft.lacksHeldTabs else { return nil }
+            guard draft.lacksRestoredTabs else { return nil }
             let loss = draft.layoutLoss(from: ProjectDraft.normalized(stored))
             guard !loss.isEmpty else { return nil }
-            return .failure("layout: some of this Session's Tabs weren't reopened, because Remote Terminals was off when Batty started; saving would remove \(loss.summary) from the Project, so nothing was saved. \(hint)")
+            let reason = draft.lacksHeldTabs ? "Remote Terminals was off when Batty started" : "their terminals had ended or hadn't started when Batty quit"
+            return .failure("layout: some of this Session's Tabs weren't reopened, because \(reason); saving would remove \(loss.summary) from the Project, so nothing was saved. \(hint)")
         }
         if draft.sessionBaseIsUnknown {
             if let refusal = heldTabsRefusal() { return refusal }

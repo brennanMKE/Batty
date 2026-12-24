@@ -453,6 +453,23 @@ nonisolated struct RemoteTerminalBridgeListenTests {
         #expect(harness.sink.calls.count == 2)
     }
 
+    /// The layout keeps a Tab until its end was on screen.
+    @Test(arguments: [GatewayStreamEnded.Reason.gone, Base.detached, Base.displaced])
+    func anEndStaysInTheLayoutUntilItIsSeen(_ reason: GatewayStreamEnded.Reason) async throws {
+        let harness = Harness()
+        let open = try await harness.listening()
+        open.events(.ended(reason, terminal: nil))
+        guard case .stopped = harness.connection else { Issue.record("\(harness.connection)"); return }
+        let record = try #require(harness.bridge.persistedRecord)
+        #expect(record.terminalID == "t1")
+        // Someone took control away on purpose, so a relaunch doesn't take it back.
+        #expect(record.role == (reason == .gone ? .controller : .observer))
+        harness.bridge.setOnScreen(true)
+        #expect(harness.bridge.persistedRecord == nil)
+        harness.bridge.setOnScreen(false)
+        #expect(harness.bridge.persistedRecord == nil)
+    }
+
     // MARK: - The first showing (a Tab in control: `RemoteTerminalBridgeShowTests`)
 
     @Test func showingDrawsEverythingThenResizesOnce() async throws {

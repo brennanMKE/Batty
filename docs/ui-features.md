@@ -1114,7 +1114,10 @@ with no content window.
   again. A Session without a base, from before 1.6.7, asks when the saved
   Project has Panes or Tabs that it doesn't have. So does one whose remote Tabs
   or server views were held back, because Remote Terminals was off when Batty
-  started (`HeldRemote.holds(sessionID:)`), until it is saved once (#1223).
+  started (`HeldRemote.holds(sessionID:)`), until it is saved once (#1223). So
+  does one that lost a remote Tab at a quit, because its terminal had ended and
+  the user had seen that, or it had no terminal yet
+  (`SessionRuntime.lacksUnsavedTabs`, #1278).
   `batty project edit --from-session` can't ask: it keeps the changes with a warning, and refuses
   where Save would ask.
 - Fields inside the layout are combined only when every Tab is certainly the

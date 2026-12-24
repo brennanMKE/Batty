@@ -431,6 +431,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.clock.pendingCount == 0)
         #expect(harness.channel.opens.buffered.isEmpty)
         #expect(harness.bridge.controlClaim == nil)
+        harness.bridge.setOnScreen(true)
         #expect(harness.bridge.persistedRecord == nil)
     }
 
@@ -461,6 +462,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(await harness.clock.advance(by: .seconds(60)) == 0)
         #expect(harness.channel.opens.buffered.isEmpty)
         #expect(harness.bridge.controlClaim == nil)
+        harness.bridge.setOnScreen(true)
         #expect(harness.bridge.persistedRecord == nil)
     }
 
