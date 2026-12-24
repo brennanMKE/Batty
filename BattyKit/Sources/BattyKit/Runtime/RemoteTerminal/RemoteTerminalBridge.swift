@@ -69,6 +69,8 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
     var endedOutput: RemoteEndedOutput? = nil
     /// Why the server refused the last try, while the Tab keeps trying.
     var refusal: String? = nil
+    /// Why the Tab can't get further by itself, when that is known.
+    var trouble: RemoteTabTrouble? = nil
     /// Set while the server allows no new terminal yet, and the Tab waits
     /// for its own. Nothing was started for it.
     var createWait: RemoteCreateWait? = nil
@@ -311,8 +313,15 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Set when the network comes back, until the next attempt ends: a
     /// network failure then means the server isn't on this network.
     private var afterNetworkBack = false
-    /// The last probe failed for a network reason.
-    private var probeNetworkFailure = false
+    /// Why the last probe failed, when it was for a network reason.
+    private var probeNetworkFailure: GatewayCallError?
+    /// `.untrusted` is set each time the Tab parks as `.unreachable`, and `.helperUnavailable` by a
+    /// failed try until the helper is back; means nothing in another state (`troubleLocked`).
+    private var trouble: RemoteTabTrouble?
+    /// Set while the last try found the helper out of reach.
+    private var helperOutage: RemoteHelperOutage?
+    /// The failed try from which a Tab says that the helper is out of reach: it may just be starting.
+    static let helperOutageShownAfter = 3
     /// A 1013 reconnected at once; the next one before live backs off.
     private var reconnectedNowSinceLive = false
     /// The current terminal was live in this Tab once: an automatic
@@ -519,7 +528,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Every snapshot is made under the lock, so its sequence is lock order.
     private func snapshotLocked() -> RemoteTerminalSnapshot {
         sequence += 1
-        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, isNewTerminalUncertain: isNewTerminalUncertain, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: attachRefusal, createWait: createWait, demotion: demotion, missedOutput: missedOutput, lostInput: lostInput, sequence: sequence, role: role, home: home)
+        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, isNewTerminalUncertain: isNewTerminalUncertain, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: attachRefusal, trouble: troubleLocked, createWait: createWait, demotion: demotion, missedOutput: missedOutput, lostInput: lostInput, sequence: sequence, role: role, home: home)
+    }
+
+    private var troubleLocked: RemoteTabTrouble? {
+        switch (connection, trouble) {
+        case (.unreachable, .untrusted?), (.reconnecting, .helperUnavailable?): trouble
+        default: nil
+        }
     }
 
     /// Under the lock: the user allowed this Tab for its terminal.
@@ -686,7 +702,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             // The server answered, so failures from before it don't count.
             failures = 0
             attachRefusal = nil
-            if parksLocked(networkFailure: false) { return snapshotLocked() }
+            if parksLocked(networkFailure: nil) { return snapshotLocked() }
             createWait = wait
             waitsOutRestart = wait.reason == .restarting
             connection = .reconnecting(attempt: 0)
@@ -701,7 +717,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let (parked, snapshot) = lock.withLock { () -> (Bool, RemoteTerminalSnapshot?) in
             guard !closed, !Task.isCancelled else { return (true, nil) }
             guard !networkOnline else { return (false, nil) }
-            return (parksLocked(networkFailure: false), snapshotLocked())
+            return (parksLocked(networkFailure: nil), snapshotLocked())
         }
         if let snapshot { onStateChange(snapshot) }
         return parked
@@ -800,7 +816,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 // slot's labels, which finds a terminal this one started.
                 // The lookup before it reached the server, so this is no
                 // network failure that parks the Tab.
-                scheduleSlotRetry(networkFailure: false)
+                scheduleSlotRetry(networkFailure: nil)
             case .unanswered, .retryable, .refused:
                 // Never retried by itself: without a slot's labels nothing
                 // tells whether it started a terminal, and after a refusal it
@@ -954,12 +970,33 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case over
     }
 
+    /// How every try starts: connects to the helper if needed. The Tab says so when the helper
+    /// stays out of reach, and stops saying it once the helper answers.
+    private func awaitHelper() async -> GatewayClient.Status {
+        let status = await channel.awaitConnected()
+        let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+            guard !closed, !Task.isCancelled else { return nil }
+            helperOutage = RemoteHelperOutage(status)
+            guard helperOutage == nil, case .helperUnavailable? = trouble else { return nil }
+            trouble = nil
+            return snapshotLocked()
+        }
+        if let snapshot { onStateChange(snapshot) }
+        return status
+    }
+
+    /// Under the lock, after a failed try that didn't park the Tab.
+    private func noteHelperOutageLocked() {
+        let shown = if case .helperUnavailable? = trouble { true } else { false }
+        trouble = helperOutage.flatMap { shown || failures >= Self.helperOutageShownAfter ? .helperUnavailable($0) : nil }
+    }
+
     /// Finds the slot's terminal: this Mac's own running one (controller
     /// unless another client, or another Tab here, holds control), else one another device made
     /// (observer). Creates nothing.
     private func resolveSlot(_ slot: ProjectSlotRequest) async -> SlotLookup {
-        guard case .connected = await channel.awaitConnected() else {
-            scheduleSlotRetry(networkFailure: false)
+        guard case .connected = await awaitHelper() else {
+            scheduleSlotRetry(networkFailure: nil)
             return .over
         }
         let myKeyHash: String
@@ -979,7 +1016,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             guard !Task.isCancelled else { return .over }
             switch RemoteStopReason.classify(.failed(error)) {
             case .stop(let reason): stop(reason)
-            case .retry, .observe, .reconnectNow: scheduleSlotRetry(networkFailure: Self.isNetworkFailure(error))
+            case .retry, .observe, .reconnectNow: scheduleSlotRetry(networkFailure: Self.networkFailure(error))
             }
             return .over
         }
@@ -1066,13 +1103,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Looks for the slot's terminal again after the backoff, or waits for
     /// the network when it is the network that failed. Does nothing for a
     /// try that a newer one replaced.
-    private func scheduleSlotRetry(networkFailure: Bool) {
+    private func scheduleSlotRetry(networkFailure: GatewayCallError?) {
         let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
             guard !closed, !Task.isCancelled else { return nil }
             creating = false
             endCreateWaitLocked()
             failures += 1
             if parksLocked(networkFailure: networkFailure) { return snapshotLocked() }
+            noteHelperOutageLocked()
             let delay = Self.backoff[min(failures, Self.backoff.count) - 1]
             connection = .reconnecting(attempt: failures)
             retryTask?.cancel()
@@ -1147,8 +1185,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// first attach when another program with this Mac's key has control.
     private func probeRole(wanted: TerminalRole, restoring: Bool) async -> ProbeOutcome {
         let label = restoring ? "restore probe" : "reconnect probe"
-        lock.withLock { probeNetworkFailure = false }
-        guard case .connected(let ack) = await channel.awaitConnected() else { return .retry }
+        lock.withLock { probeNetworkFailure = nil }
+        guard case .connected(let ack) = await awaitHelper() else { return .retry }
         let myKeyHash: String? = if case .ready(let key) = ack.key { key.pin } else { nil }
         let (known, agreed, firstAttach, neverOpened) = lock.withLock { (terminalID, isAgreedLocked, !wasLive, generation == 0) }
         guard let terminalID = known else { return .gone }
@@ -1164,7 +1202,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             switch RemoteStopReason.classify(.failed(error)) {
             case .stop(let reason): return .stop(reason)
             case .retry, .observe, .reconnectNow:
-                lock.withLock { probeNetworkFailure = Self.isNetworkFailure(error) }
+                lock.withLock { probeNetworkFailure = Self.networkFailure(error) }
                 return .retry
             }
         }
@@ -1499,7 +1537,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     private func attach(role: TerminalRole, ifUncontrolled: Bool = false) async {
-        let status = await channel.awaitConnected()
+        let status = await awaitHelper()
         let connected = if case .connected = status { true } else { false }
         open(role: role, ifUncontrolled: ifUncontrolled, connected: connected)
     }
@@ -2365,13 +2403,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case .retry:
             if terminal != nil, listenFailed(.later, generation: generation) { return }
             // `terminal` is an answer from the server, so it can be reached.
-            let networkFailure = if terminal == nil, case .failed(let error) = reason { Self.isNetworkFailure(error) } else { false }
+            let networkFailure: GatewayCallError? = if terminal == nil, case .failed(let error) = reason { Self.networkFailure(error) } else { nil }
             let refusal: String? = if terminal != nil, case .failed(.transport(GatewayCallError.belfryStreamDomain, _, let text)) = reason, !text.isEmpty { text } else { nil }
             scheduleRetry(networkFailure: networkFailure, refusal: refusal, generation: generation)
         case .reconnectNow:
             if listenFailed(.unreachable, generation: generation) { return }
             if !reconnectNow(generation: generation) {
-                scheduleRetry(networkFailure: false, generation: generation)
+                scheduleRetry(networkFailure: nil, generation: generation)
             }
         case .observe:
             fallBackToObserver(generation: generation)
@@ -2384,6 +2422,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     static func isNetworkFailure(_ error: GatewayCallError) -> Bool {
         guard case .transport(let domain, _, _) = error else { return false }
         return domain != GatewayCallError.belfryStreamDomain
+    }
+
+    private static func networkFailure(_ error: GatewayCallError) -> GatewayCallError? {
+        isNetworkFailure(error) ? error : nil
     }
 
     /// How to attach again after the server refused a stream's `since`.
@@ -2528,22 +2570,36 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Under the lock: parks the Tab as `.unreachable`, with no retry, when
     /// the Mac is offline, or the network just came back and this server
     /// still can't be reached on it, or network failures reached the
-    /// backoff's cap.
-    private func parksLocked(networkFailure: Bool) -> Bool {
-        let parks = !networkOnline || (networkFailure && (afterNetworkBack || failures >= Self.backoff.count))
+    /// backoff's cap. If that failure was the server's identity, the Tab says
+    /// so, but only at the cap, and quietly goes on trying: a sign-in page on
+    /// a new network fails the same way, and passing it changes no network.
+    private func parksLocked(networkFailure: GatewayCallError?) -> Bool {
+        let untrusted = networkOnline ? networkFailure.flatMap { $0.isIdentityFailure ? $0 : nil } : nil
+        let parks = !networkOnline || (networkFailure != nil && ((afterNetworkBack && untrusted == nil) || failures >= Self.backoff.count))
         afterNetworkBack = false
         guard parks else { return false }
         endCreateWaitLocked()
         retryTask?.cancel()
         retryTask = nil
         connection = .unreachable
+        trouble = untrusted.map { .untrusted($0) }
+        if untrusted != nil {
+            let clock = clock
+            let delay = Self.backoff[Self.backoff.count - 1]
+            retryTask = Task { [weak self] in
+                await clock.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                guard await obtainTerminal() else { return }
+                await connect(role: lock.withLock { self.role })
+            }
+        }
         return true
     }
 
     /// Reconnects after the backoff. The role is read when it fires; an
     /// automatic controller reconnect probes first (`connect(role:)`), so it
     /// never takes control back by itself from another client.
-    private func scheduleRetry(networkFailure: Bool, refusal: String? = nil, generation: Int? = nil) {
+    private func scheduleRetry(networkFailure: GatewayCallError?, refusal: String? = nil, generation: Int? = nil) {
         if listenFailed(.unreachable, generation: generation) { return }
         let scheduled = lock.withLock { () -> (Duration, Int, TerminalRole, RemoteTerminalSnapshot)? in
             guard isCurrentLocked(generation) else { return nil }
@@ -2553,6 +2609,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             failures += 1
             attachRefusal = nil
             if parksLocked(networkFailure: networkFailure) { return (.zero, failures, role, snapshotLocked()) }
+            noteHelperOutageLocked()
             let delay = Self.backoff[min(failures, Self.backoff.count) - 1]
             let nextRole = role
             attachRefusal = refusal
@@ -3431,12 +3488,19 @@ nonisolated extension RemoteTerminalBridge: RemoteNetworkFollower {
         if isRestored { controls?.listens.networkUnavailable() }
         let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
             networkOnline = false
+            if !closed, !creating, trouble != nil, case .unreachable = connection {
+                retryTask?.cancel()
+                retryTask = nil
+                trouble = nil
+                return snapshotLocked()
+            }
             guard !closed, !creating, case .reconnecting = connection else { return nil }
             retryTask?.cancel()
             retryTask = nil
             afterNetworkBack = false
             endCreateWaitLocked()
             connection = .unreachable
+            trouble = nil
             return snapshotLocked()
         }
         guard let snapshot else { return }

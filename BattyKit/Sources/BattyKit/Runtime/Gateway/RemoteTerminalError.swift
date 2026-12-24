@@ -236,13 +236,13 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             self = Self.mapTransport(domain: domain, code: code, message: message, server: server, operation: operation)
         case .keyUnavailable(let reason):
             self.init(kind: .keyUnavailable, category: .localProblem,
-                      message: String(localized: "This Mac's key couldn't be read: \(reason)."), remedy: .openSettings, detail: reason)
+                      message: String(localized: "This Mac's key couldn't be read: \(Self.unstopped(reason))."), remedy: .openSettings, detail: reason)
         case .storeUnreadable(let reason):
             self.init(kind: .storeUnreadable, category: .localProblem,
-                      message: String(localized: "Batty couldn't read its list of paired servers: \(reason)."), detail: reason)
+                      message: String(localized: "Batty couldn't read its list of paired servers: \(Self.unstopped(reason))."), detail: reason)
         case .storeUnwritable(let reason):
             self.init(kind: .storeUnwritable, category: .localProblem,
-                      message: String(localized: "Batty couldn't save its list of paired servers: \(reason)."), detail: reason)
+                      message: String(localized: "Batty couldn't save its list of paired servers: \(Self.unstopped(reason))."), detail: reason)
         case .notPaired:
             self.init(kind: .notPaired, category: .notPermitted,
                       message: String(localized: "This Mac isn't paired with \(server)."), remedy: .openSettings)
@@ -262,7 +262,7 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                       message: String(localized: "\(server)'s answer was too large (\(size))."))
         case .gatewayUnavailable(let reason):
             self.init(kind: .gatewayUnavailable, category: .retryable,
-                      message: String(localized: "Batty's background helper isn't available: \(reason)."),
+                      message: String(localized: "Batty's background helper isn't available: \(Self.unstopped(reason))."),
                       remedy: .tryAgain, retry: .backoff, detail: reason)
         case .dataRequestFailed(let error):
             self = Self.mapRefusal(error, server: server)
@@ -280,6 +280,11 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                           message: String(localized: "Something went wrong in Batty: \(text)."), detail: text)
             }
         }
+    }
+
+    /// `reason` without its full stop, for a sentence that ends with it.
+    static func unstopped(_ reason: String) -> String {
+        reason.hasSuffix(".") && !reason.hasSuffix("..") ? String(reason.dropLast()) : reason
     }
 
     /// How a data subscription ended, as Batty shows it. Belfry's code goes in `detail`, verbatim.
@@ -385,6 +390,9 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
 
     private static func mapDisconnect(_ disconnect: GatewayDataDisconnect, server: String) -> RemoteTerminalError {
         switch disconnect {
+        case .policy(let reason) where BelfryPolicyClose.meansNotPaired(reason: reason):
+            return RemoteTerminalError(kind: .notPaired, category: .notPermitted,
+                                       message: String(localized: "This Mac isn't paired with \(server)."), remedy: .openSettings, detail: reason)
         case .policy(let reason):
             return RemoteTerminalError(kind: .notPermitted, category: .notPermitted,
                                        message: String(localized: "\(server) closed the connection: \(reason)."), detail: reason)
@@ -569,12 +577,6 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
     nonisolated static let unreachablePOSIXCodes: Set<Int> = [
         Int(ECONNREFUSED), Int(ETIMEDOUT), Int(EHOSTUNREACH), Int(EHOSTDOWN), Int(ENETUNREACH), Int(ENETDOWN), Int(ECONNRESET),
     ]
-    /// -999 is Belfry's `PinningDelegate` cancelling the TLS challenge on a pin mismatch: a refused
-    /// server identity. A user cancel never reaches the app as a transport error. -1200…-1206 are
-    /// TLS failures: -1205 is a client certificate the server rejected, -1206 one it required, and
-    /// -1206 is also how URL loading reports a 403 over a client-certificate connection (Belfry
-    /// never sends one).
-    nonisolated static let identityURLCodes: Set<Int> = Set([-999]).union(-1206 ... -1200)
 
     private static func mapTransport(domain: String, code: Int, message: String, server: String, operation: RemoteOperation) -> RemoteTerminalError {
         let detail = "\(domain) \(code): \(message)"
@@ -583,7 +585,7 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             return RemoteTerminalError(kind: .unreachable, category: .retryable, message: String(localized: "Can't reach \(server)."),
                                        remedy: .tryAgain, retry: .backoff, detail: detail)
         }
-        if (isURL && identityURLCodes.contains(code)) || (domain == NSOSStatusErrorDomain && (-9899 ... -9800).contains(code)) {
+        if GatewayCallError.transport(domain: domain, code: code, message: message).isIdentityFailure {
             if operation == .pair {
                 return RemoteTerminalError(kind: .serverIdentity, category: .notPermitted,
                                            message: String(localized: "Batty couldn't make a secure connection to \(server): there's a problem with its certificate.",

@@ -174,6 +174,52 @@ nonisolated extension GatewayRelayTests {
         #expect(servers.attempts == [Self.lan.host, Self.tail.host])
     }
 
+    /// Belfry's client cancels the TLS challenge of a server with another key.
+    static let otherKey = URLError(.cancelled)
+
+    /// Another device may have the old address: that says nothing about the server.
+    @Test(arguments: [true, false])
+    func oneAddressWithAnotherKeyAndOneSilentIsUnreachable(otherKeyFirst: Bool) async throws {
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail])
+        servers.server(Self.lan.host).fail(with: otherKeyFirst ? Self.otherKey : URLError(.timedOut))
+        servers.server(Self.tail.host).fail(with: otherKeyFirst ? URLError(.timedOut) : Self.otherKey)
+        #expect(await relay.perform(.terminals(Self.target, labels: [:])) == .failure(GatewayCallError(URLError(.timedOut))))
+        #expect(servers.attempts == [Self.lan.host, Self.tail.host])
+    }
+
+    @Test func everyAddressWithAnotherKeyIsAnIdentityError() async throws {
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail])
+        servers.server(Self.lan.host).fail(with: Self.otherKey)
+        servers.server(Self.tail.host).fail(with: URLError(.clientCertificateRejected))
+        #expect(await relay.perform(.terminals(Self.target, labels: [:])) == .failure(GatewayCallError(URLError(.clientCertificateRejected))))
+    }
+
+    /// What is sent to one address after the other, once the address that answered last doesn't.
+    @Test(arguments: [true, false])
+    func aChangeWithAnotherKeyAtOneAddressIsUnreachable(otherKeyFirst: Bool) async throws {
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail], answered: Self.lan)
+        servers.server(Self.lan.host).fail(with: otherKeyFirst ? Self.otherKey : URLError(.timedOut))
+        servers.server(Self.tail.host).fail(with: otherKeyFirst ? URLError(.timedOut) : Self.otherKey)
+        #expect(await relay.perform(.updateTags(Self.target, id: "t1", add: ["a"], remove: [])) == .failure(GatewayCallError(URLError(.timedOut))))
+        #expect(servers.attempts == [Self.lan.host, Self.tail.host])
+    }
+
+    @Test func aCreateStillStopsAtALostConnection() async throws {
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail], live: [Self.bonjour], answered: Self.lan)
+        servers.server(Self.lan.host).fail(with: Self.otherKey)
+        servers.server(Self.tail.host).fail(with: URLError(.networkConnectionLost))
+        #expect(await relay.perform(.create(Self.target, CreateTerminalRequest())) == .failure(GatewayCallError(URLError(.networkConnectionLost))))
+        #expect(servers.attempts == [Self.lan.host, Self.tail.host])
+    }
+
     @Test func explicitTargetAddressIsTheOnlyAttempt() async throws {
         let folder = PairedServerFolder()
         let servers = AddressedServers()
@@ -384,6 +430,32 @@ nonisolated extension GatewayRelayTests {
         silent.tail.release(Self.silence)
         silent.lan.release(Self.silence)
         #expect(await task.value == .failure(GatewayCallError(Self.refused)))
+    }
+
+    /// The other device answers at once, the server's own address fails only later.
+    @Test func anotherKeyDuringTheRaceIsNotTheAnswer() async throws {
+        let silent = try Silent()
+        silent.lan.fail(with: URLError(.timedOut))
+        silent.tail.fail(with: Self.otherKey)
+        let task = try await silent.start(.device(Self.target), sleepers: 1)
+        await silent.clock.advance(by: .seconds(1))
+        silent.lan.release(Self.silence)
+        #expect(await task.value == .failure(GatewayCallError(URLError(.timedOut))))
+        #expect(silent.servers.attempts == [Self.lan.host, Self.tail.host])
+    }
+
+    /// The search before a create or a stream.
+    @Test func aSearchWithAnotherKeyAtOneAddressIsUnreachable() async throws {
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail])
+        servers.server(Self.lan.host).fail(with: URLError(.timedOut))
+        servers.server(Self.tail.host).fail(with: Self.otherKey)
+        guard case .failure(let error) = await relay.locate(Self.target) else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(error == GatewayCallError(URLError(.timedOut)))
     }
 
     @Test func aCancelledReadAsksNoFurtherAddress() async throws {

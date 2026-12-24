@@ -424,7 +424,7 @@ extension RemoteStopReason {
         case .finished:
             return .retry
         case .refused(let text):
-            return .stop(.refused(text))
+            return .stop(refusal(text))
         case .gone:
             return .stop(.gone)
         case .controlled:
@@ -433,13 +433,14 @@ extension RemoteStopReason {
             if error.isDetached { return .stop(.released) }
             if error.isDisplaced { return .stop(.displaced) }
             if error.isServerRestarting { return .reconnectNow }
+            if error.isUnpairedClose { return .stop(.notPaired) }
             switch error {
             case .notPaired:
                 return .stop(.notPaired)
             case .belfry(.http(let status, _)) where status == 404:
                 return .stop(.gone)
             case .belfry(.http(let status, let message)) where status == 403 || status == 409:
-                return .stop(.refused(message))
+                return .stop(refusal(message))
             case .belfry(.unauthorized), .belfry(.protocolMismatch), .keyUnavailable, .storeUnreadable, .noAddress,
                  .pairing, .nameTaken, .invalidName, .dataRequestFailed, .dataSubscriptionNotLive, .signInRequired:
                 return .stop(.unavailable(error))
@@ -448,6 +449,19 @@ extension RemoteStopReason {
             }
         }
     }
+
+    private nonisolated static func refusal(_ text: String) -> RemoteStopReason {
+        BelfryPolicyClose.meansNotPaired(reason: text) ? .notPaired : .refused(text)
+    }
+}
+
+/// Why a Tab that isn't connected can't get further by itself, when Batty knows it.
+public nonisolated enum RemoteTabTrouble: Sendable, Equatable {
+    /// Unreachable: something answers at each address, but not with a key and certificates both
+    /// sides trust. Batty still looks every 30 s, as the cause can pass.
+    case untrusted(GatewayCallError)
+    /// Reconnecting, and Batty's own helper has been out of reach for a while.
+    case helperUnavailable(RemoteHelperOutage)
 }
 
 /// The strip and status-line sentences. Failures that carry a
@@ -463,7 +477,7 @@ public nonisolated enum RemoteTabStatusText {
     public static func statusLine(
         _ state: RemoteConnectionState, server: String, observedSlot: ObservedSlot? = nil, startOwnError: GatewayCallError? = nil,
         takeControlError: RemoteStopReason? = nil, control: RemoteControlInfo? = nil, forgetError: GatewayCallError? = nil,
-        endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, createWait: RemoteCreateWait? = nil, hint: RemoteLocalNetworkHint? = nil
+        endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, createWait: RemoteCreateWait? = nil, hint: RemoteLocalNetworkHint? = nil, trouble: RemoteTabTrouble? = nil
     ) -> String {
         if case .ended = state, let forgetError { return forgetText(forgetError, server: server) }
         if case .live(.observer) = state {
@@ -488,7 +502,7 @@ public nonisolated enum RemoteTabStatusText {
                 return String(localized: "Observing · \(agent.agent) in control")
             }
             return String(localized: "Observing · no one in control")
-        default: return strip(state, server: server, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: hint)
+        default: return strip(state, server: server, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: hint, trouble: trouble)
         }
     }
 
@@ -584,7 +598,10 @@ public nonisolated enum RemoteTabStatusText {
 
     /// `hint` explains an unreachable server known only by a `.local` name.
     /// `endedOutput` says whether an ended terminal's last output is missing.
-    public static func strip(_ state: RemoteConnectionState, server: String, endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, createWait: RemoteCreateWait? = nil, hint: RemoteLocalNetworkHint? = nil) -> String {
+    public static func strip(_ state: RemoteConnectionState, server: String, endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, createWait: RemoteCreateWait? = nil, hint: RemoteLocalNetworkHint? = nil, trouble: RemoteTabTrouble? = nil) -> String {
+        if case .unreachable = state, case .untrusted(let error)? = trouble {
+            return RemoteTerminalError(error, operation: .info, serverName: server).message
+        }
         if case .unreachable = state, let hint {
             let parked = String(localized: "\(server) isn't reachable on this network. \(hint.reason) Batty will reconnect when the network changes.",
                                 comment: "Remote Tab strip: parked Tab whose server is known only by a .local name")
@@ -597,6 +614,8 @@ public nonisolated enum RemoteTabStatusText {
         case .reconnecting:
             if let createWait {
                 waitText(createWait, server: server)
+            } else if case .helperUnavailable(let outage)? = trouble {
+                outage.message(server: server)
             } else if let refusal {
                 String(localized: "\(server) refused the connection (\(refusal)). Batty keeps trying.")
             } else {

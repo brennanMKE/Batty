@@ -85,6 +85,8 @@ public final class RemoteTabModel {
     public private(set) var endedOutput: RemoteEndedOutput?
     /// Why the server refused the last try, while the Tab keeps trying.
     public private(set) var refusal: String?
+    /// Why the Tab can't get further by itself, when Batty knows it.
+    public private(set) var trouble: RemoteTabTrouble?
     /// Set while the server allows no new terminal yet, and this Tab waits
     /// for its own. Nothing runs on the server for it.
     public private(set) var createWait: RemoteCreateWait?
@@ -493,7 +495,7 @@ public final class RemoteTabModel {
     /// one whose last output isn't all there says so.
     private func strip(for state: RemoteConnectionState) -> String {
         if case .ended = state, let forgetError { return RemoteTabStatusText.forgetText(forgetError, server: server.name) }
-        return RemoteTabStatusText.strip(state, server: server.name, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: currentHint)
+        return RemoteTabStatusText.strip(state, server: server.name, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: currentHint, trouble: trouble)
     }
 
     /// Calls `body` once with the server-reported folder, once the stream is
@@ -534,7 +536,7 @@ public final class RemoteTabModel {
     public var statusLine: String {
         RemoteTabStatusText.statusLine(
             connection, server: server.name, observedSlot: observedSlot, startOwnError: startOwnError,
-            takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: currentHint)
+            takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: currentHint, trouble: trouble)
     }
 
     /// What the terminal is for (its Belfry description), ready to show; nil
@@ -565,7 +567,7 @@ public final class RemoteTabModel {
     func offers(gateOpen: Bool, canControlOnServer: Bool) -> RemoteTabOffers {
         RemoteTabControl.offers(
             connection: connection, terminalID: terminalID, observedSlot: observedSlot, control: control,
-            serverName: server.name, gateOpen: gateOpen, canControlOnServer: canControlOnServer, createWait: createWait)
+            serverName: server.name, gateOpen: gateOpen, canControlOnServer: canControlOnServer, createWait: createWait, trouble: trouble)
     }
 
     /// The chip's glyph, its motion and tint, the title's dimming, and the
@@ -691,6 +693,8 @@ public final class RemoteTabModel {
         let lostInput = snapshot.lostInput.flatMap { $0 != lastLostInput ? $0 : nil }
         if let lostInput { lastLostInput = lostInput }
         let waitChanged = createWait != snapshot.createWait
+        let troubleChanged = trouble != snapshot.trouble
+        if troubleChanged { trouble = snapshot.trouble }
         if waitChanged { createWait = snapshot.createWait }
         if connection != snapshot.connection {
             switch snapshot.connection {
@@ -705,7 +709,7 @@ public final class RemoteTabModel {
                RemoteTerminalError(error, operation: .create, serverName: server.name).kind == .cantCreate {
                 onCreateRefused?(server)
             }
-        } else if waitChanged {
+        } else if waitChanged || troubleChanged {
             updateStrip()
         }
         if missedOutput != nil || lostInput != nil, case .live = connection {
@@ -802,7 +806,7 @@ public final class RemoteTabModel {
         case .connecting, .reconnecting:
             // Already showing: a later attempt keeps the strip up. A wait is
             // no quick reconnect, so it shows at once.
-            if stripText != nil || createWait != nil {
+            if stripText != nil || createWait != nil || trouble != nil {
                 stripText = strip(for: state)
                 return
             }

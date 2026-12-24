@@ -176,6 +176,13 @@ public nonisolated struct GatewayRelay: Sendable {
         }
     }
 
+    /// What the app hears when every address failed, `failures` being in the order of the
+    /// addresses: the last one, but an identity error only if all of them gave one. Otherwise
+    /// another device may have the server's old address, while the server itself is off.
+    static func reported(_ failures: [GatewayCallError]) -> GatewayCallError {
+        failures.last { !$0.isIdentityFailure } ?? failures[failures.count - 1]
+    }
+
     public func perform(_ call: GatewayCall) async -> GatewayResult {
         switch call {
         case .rename(let pinHex, let name):
@@ -216,10 +223,13 @@ public nonisolated struct GatewayRelay: Sendable {
             case .failure(let error): return .failure(error)
             }
         }
+        var failures: [GatewayCallError] = []
         for (index, address) in addresses.enumerated() {
             let result = await attempt(call, pin: pin, address: address)
             settle(result, pin: pin, address: address)
-            guard case .failure(let error) = result, Self.triesNextAddress(after: error, for: call), !Task.isCancelled, index < addresses.count - 1 else { return result }
+            guard case .failure(let error) = result, Self.triesNextAddress(after: error, for: call), !Task.isCancelled else { return result }
+            failures.append(error)
+            guard index < addresses.count - 1 else { return .failure(Self.reported(failures)) }
             logger.notice("\(call.kind, privacy: .public) \(String(pin.hex.prefix(8)), privacy: .public) at \(address.host, privacy: .public) failed: transport, trying next")
         }
         return .failure(.noAddress(pin: pin.hex))
@@ -268,7 +278,7 @@ public nonisolated struct GatewayRelay: Sendable {
                     reachability.failed(addresses[index], pin: pin)
                     failures[index] = error
                     let failed = failures.compactMap(\.self)
-                    if failed.count == addresses.count { return .failure(failed[failed.count - 1]) }
+                    if failed.count == addresses.count { return .failure(Self.reported(failed)) }
                     if index == started - 1, started < addresses.count { startNext() }
                 case .headStartOver(let index):
                     guard index == started - 1, !Task.isCancelled else { continue }

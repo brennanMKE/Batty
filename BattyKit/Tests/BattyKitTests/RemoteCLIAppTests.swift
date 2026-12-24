@@ -128,6 +128,102 @@ struct RemoteCLIAppTests {
         #expect(f.calls.calls.isEmpty)
     }
 
+    // MARK: - Without the paired servers (#1254)
+
+    nonisolated static let failedKey = GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: .failed(reason: "The Keychain is locked."))
+    static let stillThere = " The paired servers are still there; don't pair again."
+
+    /// A fixture whose list never loaded in this launch, with `status` for its helper.
+    private func unloaded(_ status: GatewayClient.Status, registration: BrokerAgentRegistrationState = .enabled, hadServers: Bool = true,
+                          call: Result<GatewayReply, GatewayCallError>? = nil) -> RemoteCLIFixture {
+        let f = RemoteCLIFixture(agentControl: true)
+        let defaults = TestDefaults().defaults
+        if hadServers { RemoteCreateMemory.setHadPairedServers(true, defaults: defaults) }
+        let calls = FakeGatewayCalls()
+        if let call { calls.answer("servers", with: call) }
+        f.store.remoteServerDirectory = RemoteServerDirectory(calls: calls, awaitConnected: { status }, gateOn: { true }, localHostName: "x",
+                                                              defaults: defaults, clock: TestClock())
+        f.store.remoteHelperRegistration = { registration }
+        return f
+    }
+
+    @Test func notLoadedIsNotCalledNoServers() async {
+        let f = unloaded(.unavailable("The Remote Terminals helper isn't available."))
+        defer { f.tearDown() }
+        for refusal in await allVerbs(f.store) {
+            #expect(refusal?.kind == "gateway-unavailable")
+            #expect(refusal?.message == "Batty's background helper isn't answering. Batty keeps trying; try again in a moment." + Self.stillThere)
+            #expect(refusal?.detail == "The Remote Terminals helper isn't available.")
+            #expect(refusal?.exitCode == 4)
+        }
+        #expect(f.calls.calls.isEmpty)
+    }
+
+    private nonisolated static let down = GatewayClient.Status.unavailable("gone")
+    private nonisolated static let ready = RemoteServerDirectoryTests.connected
+
+    @Test(arguments: [
+        (down, BrokerAgentRegistrationState.requiresApproval, nil, "gateway-unavailable",
+         "Batty's background helper isn't allowed to run. The user can allow Batty in System Settings › General › Login Items."),
+        (down, .notRegistered, nil, "gateway-unavailable",
+         "Batty's background helper isn't set up. The user can set it up in Settings › Advanced › Remote Terminals (Preview)."),
+        (.versionMismatch(gateway: 9, app: 1), .enabled, nil, "gateway-unavailable",
+         "Batty's background helper is from another version. The user has to quit and reopen Batty."),
+        (down, .enabled, nil, "gateway-unavailable", "Batty's background helper isn't answering. Batty keeps trying; try again in a moment."),
+        (.connected(failedKey), .enabled, nil, "key-unavailable", "This Mac's key couldn't be read: The Keychain is locked."),
+        (ready, .enabled, .storeUnreadable(reason: "bad JSON"), "store-unreadable", "Batty couldn't read its list of paired servers: bad JSON."),
+        (ready, .enabled, .gatewayUnavailable(reason: "closed"), "gateway-unavailable", "Batty's background helper isn't answering. Batty keeps trying; try again in a moment."),
+    ] as [(GatewayClient.Status, BrokerAgentRegistrationState, GatewayCallError?, String, String)])
+    func eachHelperProblemHasItsText(_ status: GatewayClient.Status, _ registration: BrokerAgentRegistrationState, _ error: GatewayCallError?, _ kind: String, _ text: String) async {
+        let f = unloaded(status, registration: registration, call: error.map { .failure($0) })
+        defer { f.tearDown() }
+        let refusal = await f.store.remoteServersForCLI().failure
+        #expect(refusal?.kind == kind)
+        // A damaged list may have lost them.
+        #expect(refusal?.message == text + (kind == "store-unreadable" ? " Batty can't tell which servers are paired." : Self.stillThere))
+        #expect(refusal?.exitCode == 4)
+        #expect((refusal?.category == "retryable") == text.hasSuffix("try again in a moment."))
+
+        let unknown = unloaded(status, registration: registration, hadServers: false, call: error.map { .failure($0) })
+        defer { unknown.tearDown() }
+        #expect(await unknown.store.remoteServersForCLI().failure?.message == text + " Batty can't tell which servers are paired.")
+    }
+
+    @Test func aLaterLoadAnswersTheVerb() async {
+        let f = unloaded(Self.ready, call: .success(.servers([RemoteCLIFixture.gordon])))
+        defer { f.tearDown() }
+        #expect(await f.store.remoteCLIPairedServers() == .success([RemoteServerRef(pin: RemoteCLIFixture.gordon.pin, name: "gordon")]))
+    }
+
+    @Test func anEmptyLoadedListIsStillNoServers() async {
+        let f = unloaded(Self.ready, call: .success(.servers([])))
+        defer { f.tearDown() }
+        #expect(await f.store.remoteServersForCLI().failure?.kind == RemoteErrorPayload.noServersKind)
+    }
+
+    /// The verbs then ask each server, and hear of the helper there.
+    @Test func aListLoadedEarlierIsKept() async {
+        let f = unloaded(Self.down)
+        defer { f.tearDown() }
+        f.store.remoteServerDirectory.replace(with: [RemoteCLIFixture.gordon])
+        await f.store.remoteServerDirectory.reload()
+        #expect(f.store.remoteServerDirectory.loadProblem != nil)
+        #expect(await f.store.remoteCLIPairedServers() == .success([RemoteServerRef(pin: RemoteCLIFixture.gordon.pin, name: "gordon")]))
+    }
+
+    @Test func splitWithAServerSaysTheSame() async {
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        testDefaults.defaults.set(true, forKey: SettingsPreference.remoteTerminalsEnabledKey)
+        let store = AppStateStore(sessions: [], preferences: testDefaults.defaults, featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: true))
+        let defaults = TestDefaults().defaults
+        RemoteCreateMemory.setHadPairedServers(true, defaults: defaults)
+        store.remoteServerDirectory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { Self.down }, gateOn: { true }, localHostName: "x", defaults: defaults, clock: TestClock())
+        store.remoteHelperRegistration = { .requiresApproval }
+        let expected = "Batty's background helper isn't allowed to run. The user can allow Batty in System Settings › General › Login Items." + Self.stillThere
+        #expect(await store.resolveViewServer(named: "gordon") == .failure(ViewServerRefusal(message: expected)))
+    }
+
     @Test func serversListsShortNamesPinsAndHosts() async throws {
         let f = RemoteCLIFixture()
         defer { f.tearDown() }

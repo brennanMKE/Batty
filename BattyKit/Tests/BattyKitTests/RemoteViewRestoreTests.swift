@@ -154,6 +154,37 @@ struct RemoteViewRestoreTests {
         #expect(fakes.data.subscribes.isEmpty)
     }
 
+    @Test func aMissingHelperIsNamedAndTheViewComesBack() async throws {
+        defer { testDefaults.tearDown() }
+        let fixture = Fixture()
+        let fakes = Fakes()
+        let (store, directory) = makeStore(fixture.snapshot, fakes: fakes)
+        defer { tearDown(store) }
+        for _ in 1...2 {
+            await directory.reload()
+            #expect((try pane(fixture.metrics.id, in: store).content as? RemoteViewRestoringPaneContent)?.state == .waiting)
+        }
+        await directory.reload()
+        for id in [fixture.metrics.id, fixture.git.id] {
+            let content = try #require(try pane(id, in: store).content as? RemoteViewRestoringPaneContent)
+            #expect(content.state == .cantLoad("Batty's background helper isn't running, so this view's server can't be reached. Batty keeps trying."))
+        }
+        #expect(fakes.data.subscribes.isEmpty)
+        directory.replace(with: [Self.paired()])
+        #expect(try pane(fixture.metrics.id, in: store).content is SystemMetricsPaneContent)
+        #expect(!fakes.data.subscribes(service: "host").isEmpty)
+    }
+
+    @Test(arguments: [
+        (RemoteServersLoadProblem.helper(.versionMismatch(gateway: 9, app: 1)), "Batty's background helper is from another version. Quit and reopen Batty to reach this view's server."),
+        (.helper(.connected(RemoteCLIAppTests.failedKey)), "This Mac's key couldn't be read: The Keychain is locked."),
+        (.call(.storeUnreadable(reason: "bad JSON")), "Batty couldn't read its list of paired servers: bad JSON."),
+        (.call(.gatewayUnavailable(reason: "closed")), "Batty's background helper isn't running, so this view's server can't be reached. Batty keeps trying."),
+    ])
+    func aViewSaysWhyTheListIsMissing(_ problem: RemoteServersLoadProblem, _ text: String) {
+        #expect(problem.viewMessage == text)
+    }
+
     @Test func serverPairedLaterResolvesTheView() throws {
         defer { testDefaults.tearDown() }
         let fixture = Fixture()

@@ -84,11 +84,22 @@ extension AppStateStore {
         guard remoteTerminalsEnabled else {
             return .failure(ViewServerRefusal(message: "Remote Terminals is off; turn it on in Settings › Advanced › Remote Terminals (Preview)"))
         }
-        // A CLI call right after launch can land before the list has loaded.
-        if remoteServerDirectory.servers.isEmpty {
-            await remoteServerDirectory.reload()
+        switch await loadedPairedServers() {
+        case .failure(let refusal):
+            return .failure(ViewServerRefusal(message: refusal.message))
+        case .success(let servers):
+            return RemoteViewServerMatch.resolve(typed, servers: servers, hostnames: remoteServerDirectory.hostnames).mapError { ViewServerRefusal(message: $0.message) }
         }
-        return RemoteViewServerMatch.resolve(typed, servers: remoteServerDirectory.servers, hostnames: remoteServerDirectory.hostnames).mapError { ViewServerRefusal(message: $0.message) }
+    }
+
+    /// The paired servers couldn't be loaded, so the restored view Panes that wait for them say
+    /// why. They go on once the list loads. Event-origin only.
+    func noteRestoredRemoteViewsWait(_ problem: RemoteServersLoadProblem) {
+        let state = RemoteViewRestoringPaneContent.State.cantLoad(problem.viewMessage)
+        for pane in windows.flatMap(\.sessions).flatMap(\.tree.allPanes) {
+            guard let restoring = pane.content as? RemoteViewRestoringPaneContent, restoring.state != state else { continue }
+            restoring.state = state
+        }
     }
 
     /// Gives every restored view Pane still waiting on its server

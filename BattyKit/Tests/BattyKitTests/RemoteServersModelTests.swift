@@ -131,6 +131,23 @@ struct RemoteServersModelTests {
         #expect(model.loadError == nil)
     }
 
+    @Test func theCaptionInvitesToPairOnlyAfterLoading() async {
+        let model = model(servers: [], tailscaleInstalled: false)
+        #expect(!model.hasLoaded)
+        #expect(model.emptyCaption == "Paired servers appear here once the background helper is connected.")
+        calls.answer("servers", with: .failure(.storeUnreadable(reason: "bad")))
+        await model.reload()
+        #expect(!model.hasLoaded)
+        #expect(model.emptyCaption == nil)
+        calls.answer("servers", with: .success(.servers([])))
+        await model.reload()
+        #expect(model.hasLoaded)
+        #expect(model.emptyCaption == "No paired servers. Add one with its address; it must have pairing open.")
+        calls.answer("servers", with: .success(.servers([Self.gordon])))
+        await model.reload()
+        #expect(model.emptyCaption == nil)
+    }
+
     @Test func reloadErrorKeepsRowsAndShowsMessage() async {
         let model = model()
         await model.reload()

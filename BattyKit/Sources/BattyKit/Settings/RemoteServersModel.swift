@@ -75,6 +75,8 @@ final class RemoteServersModel {
 
     private(set) var servers: [Row] = []
     private(set) var loadError: String?
+    /// Whether `servers` is a loaded list, so an empty one means that none is paired.
+    private(set) var hasLoaded = false
     private(set) var isLoading = false
     private(set) var checkResults: [String: CheckResult] = [:]
     /// The server quick remote creates prefer; device state, never synced.
@@ -119,6 +121,14 @@ final class RemoteServersModel {
         self.localHostName = localHostName ?? ServerShortName.thisMacName()
     }
 
+    /// Under Paired Servers while the list is empty. Never invites to pair before the list has
+    /// loaded; an error has its own line.
+    var emptyCaption: String? {
+        guard servers.isEmpty else { return nil }
+        if hasLoaded { return "No paired servers. Add one with its address; it must have pairing open." }
+        return loadError == nil ? "Paired servers appear here once the background helper is connected." : nil
+    }
+
     var defaultPort: UInt16 { RemoteServerDefaults.apiPort(for: variant) }
 
     var takenNames: [String] { servers.map(\.shortName) }
@@ -143,6 +153,7 @@ final class RemoteServersModel {
                 )
             }
             loadError = nil
+            hasLoaded = true
             directory.replace(with: list)
             RemoteCreateMemory.mirrorDefault(from: list, defaults: defaults)
             publishDefault()

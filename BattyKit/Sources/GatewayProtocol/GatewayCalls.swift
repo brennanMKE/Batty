@@ -412,6 +412,26 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
         return false
     }
 
+    /// Belfry closed a stream because this Mac isn't paired with the server.
+    public var isUnpairedClose: Bool {
+        if case .transport(Self.belfryStreamDomain, BelfryCloseCode.policy, let reason) = self { return BelfryPolicyClose.meansNotPaired(reason: reason) }
+        return false
+    }
+
+    /// -999 is Belfry's `PinningDelegate` cancelling the TLS challenge on a pin mismatch: a refused
+    /// server identity. A user cancel never reaches the app as a transport error. -1200…-1206 are
+    /// TLS failures: -1205 is a client certificate the server rejected, -1206 one it required, and
+    /// -1206 is also how URL loading reports a 403 over a client-certificate connection (Belfry
+    /// never sends one).
+    public static let identityURLCodes: Set<Int> = Set([-999]).union(-1206 ... -1200)
+
+    /// Something answered, but not with a key and certificates both sides trust.
+    public var isIdentityFailure: Bool {
+        guard case .transport(let domain, let code, _) = self else { return false }
+        if domain == NSURLErrorDomain || domain == kCFErrorDomainCFNetwork as String { return Self.identityURLCodes.contains(code) }
+        return domain == NSOSStatusErrorDomain && (-9899 ... -9800).contains(code)
+    }
+
     /// URL loading codes raised before any request byte reached the server:
     /// the name didn't resolve, the connection was refused or unreachable, or
     /// TLS failed. `cancelled` is the pin or client-certificate rejection

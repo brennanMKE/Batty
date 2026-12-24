@@ -7,7 +7,7 @@ import Observation
 
 /// Settings › Advanced › Remote Terminals (Preview): the client opt-in
 /// (#0825) and the BattyGateway registration behind it (#0827). Registering
-/// happens only from the toggle, and only with the flag on (#0674).
+/// happens only from the toggle and Set Up Helper, and only with the flag on (#0674).
 @MainActor
 @Observable
 final class RemoteTerminalsSettingsModel {
@@ -80,10 +80,7 @@ final class RemoteTerminalsSettingsModel {
         if enabled {
             if gateOn {
                 agent.register()
-                statusModel.observe()
-                connect()
-                let directory = directory
-                directoryReload = Task { await directory.reload() }
+                connectAndLoad()
             }
         } else {
             // The gateway holds nothing the user would lose.
@@ -92,6 +89,52 @@ final class RemoteTerminalsSettingsModel {
             agent.unregister()
         }
         refreshAgent()
+    }
+
+    /// What to offer beside the helper's line when it is out of reach.
+    enum HelperFix: Equatable {
+        case setUp
+        case tryAgain
+
+        var title: String {
+            switch self {
+            case .setUp: "Set Up Helper"
+            case .tryAgain: "Try Again"
+            }
+        }
+    }
+
+    var helperFix: HelperFix? {
+        gateOn && isOn ? Self.helperFix(registration: agentState, status: statusModel.status) : nil
+    }
+
+    /// Nothing while the helper is connected or connecting, and nothing beside Open Login Items
+    /// or the advice to reopen Batty.
+    static func helperFix(registration: BrokerAgentRegistrationState, status: GatewayClient.Status) -> HelperFix? {
+        switch status {
+        case .disabled, .connecting, .connected, .versionMismatch: return nil
+        case .unavailable: break
+        }
+        return switch registration {
+        case .requiresApproval: nil
+        case .notRegistered: .setUp
+        case .enabled, .unknown: .tryAgain
+        }
+    }
+
+    /// From the button. Only Set Up Helper registers, a user action like the toggle (#0674).
+    func perform(_ fix: HelperFix) {
+        guard gateOn else { return }
+        if fix == .setUp { agent.register() }
+        connectAndLoad()
+        refreshAgent()
+    }
+
+    private func connectAndLoad() {
+        statusModel.observe()
+        connect()
+        let directory = directory
+        directoryReload = Task { await directory.reload() }
     }
 
     /// When the section appears. Never registers; launchd starts an already
@@ -125,13 +168,13 @@ final class RemoteTerminalsSettingsModel {
         case .connecting:
             return "Connecting to the background helper…"
         case .versionMismatch:
-            return "Background helper version doesn't match Batty"
+            return "Background helper version doesn't match Batty. Quit and reopen Batty."
         case .unavailable(let reason):
             return "Background helper not available: \(reason)"
         case .connected(let ack):
             switch ack.key {
             case .failed(let reason):
-                return "This Mac's key couldn't be read: \(reason). Batty left it as it is."
+                return "This Mac's key couldn't be read: \(RemoteTerminalError.unstopped(reason)). Batty left it as it is."
             case .ready(let info):
                 switch info.protection {
                 case .secureEnclave:

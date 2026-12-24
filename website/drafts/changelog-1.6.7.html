@@ -316,6 +316,14 @@
                 minutes ago, each Tab that needed a new terminal stopped, and Try Again didn't help. Batty now shows the sign-in
                 page before it opens the Project. A Tab that stops for it anyway offers <strong>Sign In…</strong>, which starts
                 all Tabs that wait for that account. (#1233)</li>
+                <li><strong>A remote Tab says when the server doesn't trust this Mac.</strong> After you unpaired this Mac on a
+                server, or the server got a new key, its Tabs said that the server isn't reachable on this network. They now
+                say that this Mac isn't paired, or that no trusted connection is possible, and offer
+                <strong>Open Settings…</strong> beside Try Again. (#1227)</li>
+                <li><strong>Batty no longer says that no servers are paired when its helper isn't running.</strong>
+                <code>batty remote</code>, Settings and restored Tabs and Panes now say that the background helper is out of
+                reach and what to do, and Settings has <strong>Set Up Helper</strong> or <strong>Try Again</strong>. Your
+                pairings were never gone. (#1254)</li>
                 <li><strong>An observed remote terminal shows the folder it is in now.</strong> If its folder or description
                 changed while your Mac was disconnected, the Tab kept the old one until the next change. (#1230)</li>
                 <li><strong>A Tab says when a Project's startup command wasn't typed on a server.</strong> If the connection

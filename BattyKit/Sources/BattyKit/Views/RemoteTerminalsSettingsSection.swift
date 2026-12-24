@@ -79,10 +79,17 @@ struct RemoteTerminalsSettingsSection: View {
                             .foregroundStyle(.red)
                     }
                     if let line = RemoteTerminalsSettingsModel.keyLine(for: model.statusModel.status) {
-                        Text(line)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("settings.remoteTerminals.key")
+                        HStack(alignment: .top) {
+                            Text(line)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("settings.remoteTerminals.key")
+                            if let fix = model.helperFix {
+                                Spacer()
+                                Button(fix.title) { model.perform(fix) }
+                                    .accessibilityIdentifier("settings.remoteTerminals.helperFix")
+                            }
+                        }
                     }
                     RemoteServersList(servers: servers, pairing: pairing, discovery: discovery, canLook: model.isGatewayConnected)
                     Toggle("Always show Remote Terminals in the toolbar", isOn: $alwaysShowToolbar)
@@ -140,8 +147,8 @@ struct RemoteServersList: View {
     var body: some View {
         Text("Paired Servers")
             .font(.headline)
-        if servers.servers.isEmpty {
-            Text("No paired servers. Add one with its address; it must have pairing open.")
+        if let caption = servers.emptyCaption {
+            Text(caption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -176,6 +183,7 @@ struct RemoteServersList: View {
                 .foregroundStyle(.red)
         }
         Button("Add Server…") { sheet = .add }
+            .disabled(!canLook || !servers.hasLoaded)
             .accessibilityIdentifier("settings.remoteTerminals.addServer")
             // Esc, Cancel, or Settings closing while pairing ends it on the server too.
             .sheet(item: $sheet, onDismiss: { pairing.cancel() }) { sheet in

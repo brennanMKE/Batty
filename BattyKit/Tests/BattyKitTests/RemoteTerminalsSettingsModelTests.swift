@@ -120,6 +120,68 @@ struct RemoteTerminalsSettingsModelTests {
         #expect(model.showsApprovalGuidance)
     }
 
+    // MARK: - A helper out of reach (#1254)
+
+    private func optedIn(_ agent: FakeHostAgent, _ calls: Calls, _ gateway: FakeGatewayCalls = FakeGatewayCalls()) -> (RemoteTerminalsSettingsModel, RemoteServerDirectory) {
+        defaults.set(true, forKey: SettingsPreference.remoteTerminalsEnabledKey)
+        gateway.answer("servers", with: .success(.servers([Self.gordon])))
+        let directory = isolatedDirectory(calls: gateway)
+        return (model(agent: agent, calls: calls, directory: directory), directory)
+    }
+
+    @Test func setUpHelperRegistersAndConnects() async {
+        let agent = FakeHostAgent()
+        let calls = Calls()
+        let (model, directory) = optedIn(agent, calls)
+        model.perform(.setUp)
+        #expect(agent.registerCount == 1)
+        #expect(calls.connects == 1)
+        #expect(model.agentState == .enabled)
+        await awaitTaskBounded(model.directoryReload)
+        #expect(directory.servers.map(\.name) == ["gordon"])
+    }
+
+    @Test func tryAgainRegistersNothing() async {
+        let agent = FakeHostAgent()
+        let calls = Calls()
+        let (model, directory) = optedIn(agent, calls)
+        model.perform(.tryAgain)
+        #expect(agent.registerCount == 0)
+        #expect(calls.connects == 1)
+        await awaitTaskBounded(model.directoryReload)
+        #expect(directory.servers.map(\.name) == ["gordon"])
+    }
+
+    @Test func openingSettingsRegistersNothing() {
+        let agent = FakeHostAgent()
+        let (model, _) = optedIn(agent, Calls())
+        model.refresh()
+        #expect(agent.registerCount == 0)
+        #expect(model.agentState == .notRegistered)
+    }
+
+    @Test func noButtonActsWithTheSettingOff() {
+        let agent = FakeHostAgent()
+        let calls = Calls()
+        let model = model(agent: agent, calls: calls)
+        #expect(model.helperFix == nil)
+        model.perform(.setUp)
+        #expect(agent.registerCount == 0)
+        #expect(calls.connects == 0)
+    }
+
+    @Test func whichButtonIsOffered() {
+        let fix = RemoteTerminalsSettingsModel.helperFix
+        let down = GatewayClient.Status.unavailable("gone")
+        #expect(fix(.notRegistered, down) == .setUp)
+        #expect(fix(.requiresApproval, down) == nil)
+        #expect(fix(.enabled, down) == .tryAgain)
+        #expect(fix(.unknown, down) == .tryAgain)
+        for status in [GatewayClient.Status.disabled, .connecting, .versionMismatch(gateway: nil, app: 1), Self.connected] {
+            #expect(fix(.notRegistered, status) == nil)
+        }
+    }
+
     @Test func keyLineWording() {
         func ack(_ key: GatewayKeyStatus) -> GatewayClient.Status {
             .connected(GatewayHelloAck(protocolVersion: 1, gatewayVersion: "t", pid: 1, key: key))
@@ -127,7 +189,7 @@ struct RemoteTerminalsSettingsModelTests {
         let line = RemoteTerminalsSettingsModel.keyLine
         #expect(line(.disabled) == nil)
         #expect(line(.connecting) == "Connecting to the background helper…")
-        #expect(line(.versionMismatch(gateway: nil, app: 1)) == "Background helper version doesn't match Batty")
+        #expect(line(.versionMismatch(gateway: nil, app: 1)) == "Background helper version doesn't match Batty. Quit and reopen Batty.")
         #expect(line(.unavailable("gone")) == "Background helper not available: gone")
         #expect(line(ack(.ready(GatewayKeyInfo(protection: .secureEnclave, fallbackReason: nil, pin: "p")))) == "This Mac's key: Protected by the Secure Enclave")
         #expect(line(ack(.ready(GatewayKeyInfo(protection: .software, fallbackReason: "no enclave", pin: "p")))) == "This Mac's key: Stored in a file (no enclave)")

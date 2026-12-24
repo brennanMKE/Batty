@@ -192,7 +192,8 @@ public nonisolated enum RemoteTabControl {
         serverName: String,
         gateOpen: Bool,
         canControlOnServer: Bool,
-        createWait: RemoteCreateWait? = nil
+        createWait: RemoteCreateWait? = nil,
+        trouble: RemoteTabTrouble? = nil
     ) -> RemoteTabOffers {
         guard gateOpen else { return .none }
         let tryAgain = canRetry(connection, createWait: createWait)
@@ -203,6 +204,11 @@ public nonisolated enum RemoteTabControl {
             case .signIn: remedy = .signIn
             case .tryAgain, .none: remedy = nil
             }
+        }
+        switch (connection, trouble) {
+        case (.unreachable, .untrusted?), (.reconnecting, .helperUnavailable?):
+            if tryAgain { remedy = .openSettings }
+        default: break
         }
         let ended: Bool = if case .ended = connection { true } else { false }
         let action = available(connection: connection, observedSlot: observedSlot, control: control,

@@ -835,6 +835,10 @@ extension AppStateStore {
     func remoteTabOffers(for tab: TabRuntime) -> RemoteTabOffers {
         guard let remote = tab.remote else { return .none }
         let state = remoteMenuState()
+        // Without the helper no server is listed, and the Tab still needs a way out.
+        if !state.isVisible, remoteTerminalsEnabled, case .helperUnavailable? = remote.trouble {
+            return RemoteTabOffers(tryAgain: remote.canRetry, remedy: remote.canRetry ? .openSettings : nil)
+        }
         return remote.offers(gateOpen: state.isVisible, canControlOnServer: !state.denied.contains(remote.server.pin))
     }
 
@@ -1019,6 +1023,9 @@ extension AppStateStore {
             self?.refreshRemoteHomes()
             self?.resolveRestoredRemoteViews(servers)
         }
+        remoteServerDirectory.onLoadFailed = { [weak self] problem in
+            self?.noteRestoredRemoteViewsWait(problem)
+        }
         remoteServerDirectory.onLocalServerKeysChanged = { [weak self] in
             self?.refreshRemoteHomes()
         }
@@ -1027,6 +1034,8 @@ extension AppStateStore {
         // An empty list that hasn't loaded yet isn't "no server is paired".
         if remoteServerDirectory.hasLoaded {
             resolveRestoredRemoteViews(remoteServerDirectory.servers)
+        } else if let problem = remoteServerDirectory.lastingLoadProblem {
+            noteRestoredRemoteViewsWait(problem)
         }
     }
 

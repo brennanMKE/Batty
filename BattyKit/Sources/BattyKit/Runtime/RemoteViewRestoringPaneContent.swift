@@ -8,13 +8,15 @@ import Observation
 /// reads the paired list, and a subscription refused by a closed gate never
 /// retries. Does no work and touches no network. `state` is written only by
 /// `AppStateStore.resolveRestoredRemoteViews`, from the directory's
-/// `replace(with:)`.
+/// `replace(with:)`, and by `noteRestoredRemoteViewsWait` when its load failed.
 @MainActor
 @Observable
 public final class RemoteViewRestoringPaneContent: PaneContentLifecycle {
     public enum State: Equatable, Sendable {
         /// The paired servers haven't loaded yet.
         case waiting
+        /// They couldn't be loaded yet, and why.
+        case cantLoad(String)
         /// The paired servers don't include this view's server.
         case notPaired
     }

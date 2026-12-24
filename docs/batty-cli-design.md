@@ -293,7 +293,11 @@ every paired server (an id on two servers is an error naming them).
   batty new remote` before any XPC call. With the flag
   but the opt-in off, or no server paired, the app refuses: exit `4`, kind
   `feature-off` or `no-servers`, naming Settings › Advanced › Remote Terminals
-  (Preview). A hidden option on an existing verb prints `--<option> isn't
+  (Preview). `no-servers` is said only of a list that was loaded: when the helper that
+  has it is out of reach, the kind is `gateway-unavailable`, and the message says
+  what the user has to do and that the pairings are still there (its category is
+  `localProblem` when only the user can fix it, else `retryable`). A key or list that
+  can't be read is `key-unavailable` or `store-unreadable`. All exit `4`. A hidden option on an existing verb prints `--<option> isn't
   available in this build`, as `pane split --server` does.
 - **Projects on a server (#0911).** `project create` and `project edit` take
   `--remote <server>` (matched as `--server` is; the Project stores the full pin

@@ -107,6 +107,205 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.clock.pendingCount == 0)
     }
 
+    // MARK: - A server that can't be trusted, or doesn't trust this Mac (#1227)
+
+    /// What Belfry's client makes of a server with another key.
+    static let otherKeyError = GatewayCallError.transport(domain: NSURLErrorDomain, code: -999, message: "cancelled")
+    static let otherKey = GatewayStreamEnded.Reason.failed(otherKeyError)
+
+    static func policyClose(_ reason: String) -> GatewayStreamEnded.Reason {
+        .failed(.transport(domain: GatewayCallError.belfryStreamDomain, code: BelfryCloseCode.policy, message: reason))
+    }
+
+    /// A Tab that gave up because every try since the network came back failed the server's identity.
+    static func parkedUntrusted() async throws -> Harness {
+        let (harness, first) = try await liveController()
+        harness.bridge.networkUnavailable()
+        first.events(.ended(lost, terminal: nil))
+        harness.bridge.networkAvailable(trigger: .network)
+        var open = try await harness.nextOpen()
+        for (index, delay) in RemoteTerminalBridge.backoff.dropLast().enumerated() {
+            open.events(.ended(otherKey, terminal: nil))
+            #expect(harness.bridge.snapshot.connection == .reconnecting(attempt: index + 1))
+            #expect(harness.bridge.snapshot.trouble == nil)
+            #expect(await harness.clock.waitForSleepers(1))
+            #expect(await harness.clock.advance(by: delay) == 1)
+            open = try await harness.nextOpen()
+        }
+        open.events(.ended(otherKey, terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .unreachable)
+        #expect(harness.bridge.snapshot.trouble == .untrusted(otherKeyError))
+        return harness
+    }
+
+    /// Not at once after a network change either: a sign-in page fails the same way.
+    @Test func aTabWithAnIdentityErrorSaysSoWhenItParks() async throws {
+        let harness = try await Self.parkedUntrusted()
+        #expect(harness.bridge.persistedRecord?.role == .controller)
+    }
+
+    /// Passing a sign-in page changes no network.
+    @Test func aTabWithAnIdentityErrorComesBackByItself() async throws {
+        let harness = try await Self.parkedUntrusted()
+        for _ in 1...2 {
+            #expect(await harness.clock.waitForSleepers(1))
+            #expect(await harness.clock.advance(by: .seconds(30)) == 1)
+            let open = try await harness.nextOpen()
+            #expect(harness.bridge.snapshot.connection == .unreachable)
+            open.events(.ended(Self.otherKey, terminal: nil))
+            #expect(harness.bridge.snapshot.trouble == .untrusted(Self.otherKeyError))
+        }
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(30)) == 1)
+        try await harness.nextOpen().events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        #expect(harness.bridge.snapshot.trouble == nil)
+        #expect(harness.clock.pendingCount == 0)
+    }
+
+    @Test func closingATabWithAnIdentityErrorEndsItsTries() async throws {
+        let harness = try await Self.parkedUntrusted()
+        #expect(await harness.clock.waitForSleepers(1))
+        harness.bridge.close()
+        #expect(harness.clock.pendingCount == 0)
+    }
+
+    @Test func aTabWithAnIdentityErrorTriesAgainWhenTheNetworkChanges() async throws {
+        let harness = try await Self.parkedUntrusted()
+        #expect(harness.bridge.snapshot.trouble == .untrusted(Self.otherKeyError))
+        harness.bridge.networkAvailable(trigger: .network)
+        #expect(harness.bridge.snapshot.trouble == nil)
+        try await harness.nextOpen().events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        #expect(harness.bridge.snapshot.trouble == nil)
+    }
+
+    @Test func offlineAfterAnIdentityErrorIsUnreachable() async throws {
+        let parked = try await Self.parkedUntrusted()
+        #expect(await parked.clock.waitForSleepers(1))
+        parked.bridge.networkUnavailable()
+        #expect(parked.clock.pendingCount == 0)
+        #expect(parked.bridge.snapshot.connection == .unreachable)
+        #expect(parked.bridge.snapshot.trouble == nil)
+
+        let trying = try await Self.parkedUntrusted()
+        trying.bridge.retryNow()
+        trying.bridge.networkUnavailable()
+        #expect(trying.bridge.snapshot.connection == .unreachable)
+        #expect(trying.bridge.snapshot.trouble == nil)
+    }
+
+    /// A lost connection may be the network's fault, so it is never called a missing pairing.
+    @Test func anotherErrorAfterItClearsTheReason() async throws {
+        let harness = try await Self.parkedUntrusted()
+        harness.bridge.networkAvailable(trigger: .network)
+        try await harness.nextOpen().events(.ended(Self.lost, terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .unreachable)
+        #expect(harness.bridge.snapshot.trouble == nil)
+    }
+
+    @Test func aProjectTabsLookupSaysSoToo() async throws {
+        let harness = Self.slotHarness([])
+        harness.channel.reply { _ in .failure(Self.otherKeyError) }
+        harness.bridge.start()
+        harness.bridge.handleResize(Self.grid)
+        for delay in RemoteTerminalBridge.backoff.dropLast() {
+            #expect(await harness.clock.waitForSleepers(1))
+            #expect(await harness.clock.advance(by: delay) == 1)
+        }
+        #expect(await harness.state { $0 == .unreachable } != nil)
+        #expect(harness.bridge.snapshot.trouble == .untrusted(Self.otherKeyError))
+    }
+
+    @Test func aReconnectsLookupSaysSoToo() async throws {
+        let (harness, open) = try await Self.liveController()
+        harness.bridge.networkUnavailable()
+        open.events(.ended(Self.lost, terminal: nil))
+        harness.channel.reply { _ in .failure(Self.otherKeyError) }
+        harness.bridge.networkAvailable(trigger: .network)
+        for delay in RemoteTerminalBridge.backoff.dropLast() {
+            #expect(await harness.clock.waitForSleepers(1))
+            #expect(await harness.clock.advance(by: delay) == 1)
+        }
+        #expect(await harness.states.next { $0.trouble != nil }?.trouble == .untrusted(Self.otherKeyError))
+        #expect(harness.bridge.snapshot.connection == .unreachable)
+    }
+
+    @Test(arguments: [
+        policyClose("device unpaired"), policyClose("this device is not paired"), policyClose("not permitted: this device is not paired"),
+        .refused("not permitted: this device is not paired"),
+        .failed(.belfry(.http(status: 409, message: "not permitted: this device is not paired"))),
+    ])
+    func unpairedWhileConnectedStopsAsNotPaired(_ reason: GatewayStreamEnded.Reason) async throws {
+        let (harness, open) = try await Self.liveController()
+        open.events(.ended(reason, terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .stopped(.notPaired))
+        #expect(harness.clock.pendingCount == 0)
+        #expect(harness.bridge.persistedRecord?.terminalID == "t1")
+        harness.bridge.retryNow()
+        #expect(try await harness.nextOpen().terminalID == "t1")
+    }
+
+    @Test(arguments: [BelfryCloseReason.ownerChanged, BelfryCloseReason.ownerRemoved, "not permitted: something new", ""])
+    func anotherPolicyCloseIsRetried(_ reason: String) async throws {
+        let (harness, open) = try await Self.liveController()
+        open.events(.ended(Self.policyClose(reason), terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .reconnecting(attempt: 1))
+    }
+
+    // MARK: - A helper out of reach (#1254)
+
+    /// A Tab that failed `tries` times because of `status`, waiting for its next try.
+    static func withoutHelper(_ status: GatewayClient.Status = .unavailable("no helper"), tries: Int, slot: Bool = false) async throws -> Harness {
+        let harness = slot ? slotHarness([slotInfo("mine")]) : Harness()
+        harness.channel.setStatus(status)
+        harness.bridge.start()
+        harness.bridge.handleResize(grid)
+        for attempt in 1...tries {
+            #expect(await harness.state { $0 == .reconnecting(attempt: attempt) } != nil)
+            #expect(await harness.clock.waitForSleepers(1))
+            #expect((harness.bridge.snapshot.trouble == nil) == (attempt < 3), "try \(attempt)")
+            if attempt < tries { #expect(await harness.clock.advance(by: .seconds(30)) == 1) }
+        }
+        return harness
+    }
+
+    @Test(arguments: [false, true])
+    func aMissingHelperIsNamedAfterTheThirdTry(slot: Bool) async throws {
+        let harness = try await Self.withoutHelper(tries: 5, slot: slot)
+        #expect(harness.bridge.snapshot.trouble == .helperUnavailable(.notRunning))
+        #expect(harness.bridge.snapshot.connection == .reconnecting(attempt: 5))
+    }
+
+    @Test func aHelperOfAnotherVersionIsNamedAsThat() async throws {
+        let harness = try await Self.withoutHelper(.versionMismatch(gateway: 9, app: 1), tries: 3)
+        #expect(harness.bridge.snapshot.trouble == .helperUnavailable(.otherVersion))
+    }
+
+    @Test func itsReturnClearsTheText() async throws {
+        let harness = try await Self.withoutHelper(tries: 3)
+        harness.channel.setStatus(RemoteServerDirectoryTests.connected)
+        #expect(await harness.clock.advance(by: .seconds(30)) == 1)
+        let open = try await harness.nextOpen()
+        #expect(harness.bridge.snapshot.connection == .reconnecting(attempt: 3))
+        #expect(harness.bridge.snapshot.trouble == nil)
+        // The server's own failure isn't the helper's.
+        open.events(.ended(Self.lost, terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .reconnecting(attempt: 4))
+        #expect(harness.bridge.snapshot.trouble == nil)
+    }
+
+    @Test func aNetworkChangeKeepsTheText() async throws {
+        let harness = try await Self.withoutHelper(tries: 3)
+        harness.bridge.networkAvailable(trigger: .network)
+        #expect(harness.bridge.snapshot.trouble == .helperUnavailable(.notRunning))
+        #expect(await harness.state { $0 == .reconnecting(attempt: 1) } != nil)
+        #expect(harness.bridge.snapshot.trouble == .helperUnavailable(.notRunning))
+        harness.bridge.networkUnavailable()
+        #expect(harness.bridge.snapshot.connection == .unreachable)
+        #expect(harness.bridge.snapshot.trouble == nil)
+    }
+
     /// How Belfry refuses to attach to a terminal that has ended.
     static let refusedAttach = GatewayStreamEnded.Reason.failed(.transport(domain: GatewayCallError.belfryStreamDomain, code: BelfryCloseCode.policy, message: "terminal t1 has exited"))
 

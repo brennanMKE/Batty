@@ -423,6 +423,15 @@ nonisolated struct RemoteTerminalErrorTests {
         #expect(policy.serverMessage == nil)
     }
 
+    /// As a Tab on that server says it.
+    @Test(arguments: ["device unpaired", "this device is not paired"])
+    func aViewOfAServerThatUnpairedThisMacSaysSo(_ reason: String) {
+        let error = RemoteTerminalError(dataEnded: .disconnected(.policy(reason: reason)), serverName: "gordon")
+        #expect(error.kind == .notPaired)
+        #expect(error.message == RemoteTerminalError(.notPaired(pin: "aa"), operation: .data, serverName: "gordon").message)
+        #expect(error.remedy == .openSettings)
+    }
+
     @Test func needsPermissionOnServerAsksForPermissionOnTheServer() {
         let request = RemoteTerminalError(.dataRequestFailed(DataError(code: .needsPermissionOnServer, message: "m")),
                                           operation: .data, serverName: "cameron")
@@ -509,6 +518,14 @@ extension RemoteTerminalErrorTests {
         let notPaired = map(.notPaired(pin: "aa"))
         #expect(notPaired.kind == .notPaired)
         #expect(notPaired.explaining(Self.localHint, serverName: "gordon") == notPaired)
+    }
+
+    @Test func aReasonWithAFullStopIsNotDoubled() {
+        #expect(map(.gatewayUnavailable(reason: "The helper is gone.")).message == "Batty's background helper isn't available: The helper is gone.")
+        #expect(map(.gatewayUnavailable(reason: "The helper is gone.")).detail == "The helper is gone.")
+        #expect(map(.keyUnavailable(reason: "Locked.")).message == "This Mac's key couldn't be read: Locked.")
+        #expect(map(.storeUnreadable(reason: "Bad.")).message == "Batty couldn't read its list of paired servers: Bad.")
+        #expect(map(.storeUnwritable(reason: "Full")).message == "Batty couldn't save its list of paired servers: Full.")
     }
 
     @Test func explainingWithoutAHintKeepsCantReach() {

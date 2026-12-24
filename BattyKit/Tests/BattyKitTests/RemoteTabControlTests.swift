@@ -161,6 +161,27 @@ nonisolated struct RemoteTabControlTests {
         #expect(offers(.stopped(.unavailable(.noAddress(pin: "aa")))).remedy == .openSettings)
     }
 
+    @Test func anIdentityErrorOffersOpenSettings() {
+        func offers(_ connection: RemoteConnectionState) -> RemoteTabOffers {
+            RemoteTabControl.offers(
+                connection: connection, terminalID: "t1", observedSlot: nil, control: Self.mine, serverName: "gordon",
+                gateOpen: true, canControlOnServer: true, trouble: .untrusted(RemoteTerminalBridgeTests.otherKeyError))
+        }
+        #expect(offers(.unreachable).tryAgain)
+        #expect(offers(.unreachable).remedy == .openSettings)
+        #expect(offers(.unreachable).disconnect)
+        #expect(offers(.reconnecting(attempt: 1)).remedy == nil)
+    }
+
+    @Test(arguments: [RemoteHelperOutage.notRunning, .otherVersion])
+    func aMissingHelperOffersSettings(_ outage: RemoteHelperOutage) {
+        let offered = RemoteTabControl.offers(
+            connection: .reconnecting(attempt: 3), terminalID: "t1", observedSlot: nil, control: nil, serverName: "gordon",
+            gateOpen: true, canControlOnServer: true, trouble: .helperUnavailable(outage))
+        #expect(offered.tryAgain)
+        #expect(offered.remedy == .openSettings)
+    }
+
     @Test func stoppedOnUnauthorizedOffersSignIn() {
         let offered = offers(.stopped(.unavailable(Self.challenge)))
         #expect(offered.tryAgain)

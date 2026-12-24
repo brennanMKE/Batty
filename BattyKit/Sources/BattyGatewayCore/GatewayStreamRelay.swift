@@ -273,6 +273,11 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             end(.failed(GatewayCallError(failure!)), terminal: nil)
             return
         }
+        // The list lookup below would fail with a lost connection, which says less.
+        if let failure, GatewayCallError(failure).isUnpairedClose {
+            end(.failed(GatewayCallError(failure)), terminal: nil)
+            return
+        }
         // Belfry sends a `refusal` frame only when it refuses a `since` or
         // `resume`, on a terminal it knows; the frame is relayed, and the app
         // decides how to reattach by its typed reason, so this skips the lookup.

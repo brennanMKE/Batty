@@ -874,6 +874,66 @@ nonisolated struct GatewayBelfryEndToEndTests {
         await harness.shutdown()
     }
 
+    /// A Tab on the harness's server, whose waits before a reconnect the test ends.
+    private final class LiveTab: @unchecked Sendable {
+        let clock = TestClock()
+        let states = AsyncMailbox<RemoteTerminalSnapshot>()
+        let bridge: RemoteTerminalBridge
+
+        init(_ harness: EndToEndHarness) {
+            let states = states
+            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteServerRef(pin: harness.target.pin, name: "loopback"),
+                                          request: .attach(terminalID: "t1", role: .controller),
+                                          channel: harness.client, clock: clock, clientName: "batty") { states.put($0) }
+            bridge.setSink(RecordingRemoteSink())
+            bridge.start()
+            bridge.handleResize(TerminalGrid(columns: 80, rows: 24))
+        }
+
+        /// The state in which the Tab gives up.
+        func settled() async -> RemoteTerminalSnapshot? {
+            for _ in 0...RemoteTerminalBridge.backoff.count {
+                let next = await states.next { snapshot in
+                    switch snapshot.connection {
+                    case .reconnecting, .unreachable, .stopped, .ended: true
+                    case .connecting, .live: false
+                    }
+                }
+                guard case .reconnecting? = next?.connection else { return next }
+                _ = await clock.waitForSleepers(1)
+                _ = await clock.advance(by: .seconds(30))
+            }
+            return nil
+        }
+    }
+
+    @Test func anUnpairedMacIsToldSo() async throws {
+        let harness = try await EndToEndHarness()
+        harness.provider.add("t1", creator: harness.creator, replay: Data("hello".utf8), outputOffset: 5)
+        let tab = LiveTab(harness)
+        #expect(await tab.states.next { $0.connection == .live(.controller) } != nil)
+        try harness.server.unpair(harness.gateway.pin)
+        #expect(await tab.settled()?.connection == .stopped(.notPaired))
+        tab.bridge.close()
+        await harness.shutdown()
+    }
+
+    @Test func aServerWithANewKeyIsNotCalledUnreachable() async throws {
+        let harness = try await EndToEndHarness(storedPin: try DeviceIdentity.ephemeral(name: "before").pin)
+        let tab = LiveTab(harness)
+        let settled = try #require(await tab.settled())
+        #expect(settled.connection == .unreachable)
+        guard case .untrusted(let error)? = settled.trouble else {
+            Issue.record("expected a trust problem, got \(String(describing: settled.trouble))")
+            tab.bridge.close()
+            await harness.shutdown()
+            return
+        }
+        #expect(RemoteTerminalError(error, operation: .info, serverName: "loopback").kind == .serverIdentity)
+        tab.bridge.close()
+        await harness.shutdown()
+    }
+
     /// URLSession reports a 1013 close as 1005 with the code in its payload;
     /// the gateway still ends the stream as a server restart.
     @Test func serverRestartAfterReplayEndsAsReconnectNowOverMutualTLS() async throws {

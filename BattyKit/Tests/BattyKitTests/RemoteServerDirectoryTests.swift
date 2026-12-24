@@ -9,7 +9,7 @@ import Testing
 
 @MainActor
 struct RemoteServerDirectoryTests {
-    static let connected: GatewayClient.Status = .connected(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey))
+    nonisolated static let connected: GatewayClient.Status = .connected(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey))
     static let joe = GatewayPairedServer(pin: "bb22", name: "Joe", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "joe")
     static let gordon = GatewayPairedServer(pin: "aa11", name: "Gordon's Mac mini", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "gordon")
 
@@ -59,6 +59,70 @@ struct RemoteServerDirectoryTests {
         let directory = directory()
         await directory.reload()
         #expect(directory.servers == [RemoteServerRef(pin: "aa11", name: "gordon"), RemoteServerRef(pin: "bb22", name: "joe")])
+    }
+
+    @Test func aFailedLoadKeepsItsReason() async {
+        var heard: [RemoteServersLoadProblem] = []
+        let down = GatewayClient.Status.unavailable("down")
+        let unreachable = directory(status: down)
+        unreachable.onLoadFailed = { heard.append($0) }
+        // It may just be starting, so nobody hears of it before the third time.
+        for _ in 1...2 {
+            await unreachable.reload()
+            #expect(unreachable.loadProblem == .helper(down))
+            #expect(unreachable.lastingLoadProblem == nil)
+            #expect(heard.isEmpty)
+        }
+        await unreachable.reload()
+        #expect(unreachable.lastingLoadProblem == .helper(down))
+        #expect(!unreachable.hasLoaded && unreachable.servers.isEmpty)
+
+        let failing = directory()
+        failing.onLoadFailed = { heard.append($0) }
+        calls.answer("servers", with: .failure(.storeUnreadable(reason: "bad")))
+        await failing.reload()
+        #expect(failing.loadProblem == .call(.storeUnreadable(reason: "bad")))
+        #expect(heard == [.helper(down), .call(.storeUnreadable(reason: "bad"))])
+
+        // A list that is known stays, and nobody who waited for it hears of the failure.
+        failing.replace(with: [Self.gordon])
+        await failing.reload()
+        #expect(failing.loadProblem != nil)
+        #expect(failing.hasLoaded && failing.servers.count == 1)
+        #expect(heard.count == 2)
+        #expect(failing.lastingLoadProblem == nil)
+    }
+
+    /// Nothing tries again then, so there is no third time to wait for.
+    @Test func aFailedLoadThatIsNotTriedAgainIsSaidAtOnce() async {
+        let defaults = TestDefaults().defaults
+        RemoteCreateMemory.setHadPairedServers(false, defaults: defaults)
+        let down = GatewayClient.Status.unavailable("down")
+        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { down }, gateOn: { true }, localHostName: "x", defaults: defaults, clock: TestClock())
+        await directory.reload()
+        #expect(!directory.isRetryScheduled)
+        #expect(directory.lastingLoadProblem == .helper(down))
+    }
+
+    @Test func loadingClearsTheReason() async {
+        let directory = directory()
+        calls.answer("servers", with: .failure(.storeUnreadable(reason: "bad")))
+        await directory.reload()
+        #expect(directory.loadProblem != nil)
+        calls.answer("servers", with: .success(.servers([])))
+        await directory.reload()
+        #expect(directory.loadProblem == nil)
+        #expect(directory.hasLoaded)
+    }
+
+    @Test func turningOffClearsTheReason() async {
+        let gate = Gate()
+        let directory = directory(gate: gate, status: .unavailable("down"))
+        await directory.reload()
+        #expect(directory.loadProblem != nil)
+        gate.on = false
+        await directory.reload()
+        #expect(directory.loadProblem == nil)
     }
 
     /// Hands the directory's gateway-connected handler to the test.

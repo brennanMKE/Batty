@@ -36,6 +36,21 @@ nonisolated struct BelfryPolicyCloseTests {
         #expect(BelfryPolicyClose.isFinal(reason: reason), "\(reason)")
     }
 
+    @Test(arguments: [BelfryCloseReason.deviceUnpaired, "this device is not paired", "not permitted: this device is not paired"])
+    func anUnpairingMeansNotPaired(reason: String) {
+        #expect(BelfryPolicyClose.meansNotPaired(reason: reason))
+    }
+
+    @Test(arguments: [BelfryCloseReason.ownerChanged, BelfryCloseReason.ownerRemoved, "not permitted: this device may not create terminals", "not permitted", ""])
+    func onlyAnUnpairingMeansNotPaired(reason: String) {
+        #expect(!BelfryPolicyClose.meansNotPaired(reason: reason))
+    }
+
+    @Test func theServersRefusalOfAnUnknownDeviceMeansNotPaired() async throws {
+        let reason = try await policyReason(InProcessDataConnection(hub, pin: KeyPin(hex: "bb22"), devices: devices))
+        #expect(BelfryPolicyClose.meansNotPaired(reason: reason), "\(reason)")
+    }
+
     /// The limit's text is Belfry 0.3.0's; later ones close the oldest connection with 1013 instead.
     @Test(arguments: ["this device already has 2 data connections", "something new", ""])
     func theConnectionLimitAndUnknownReasonsAreNot(reason: String) {

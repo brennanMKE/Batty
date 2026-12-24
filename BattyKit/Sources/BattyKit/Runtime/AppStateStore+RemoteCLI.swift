@@ -44,15 +44,25 @@ extension AppStateStore {
 
     func remoteCLIPairedServers() async -> Result<[RemoteServerRef], RemoteErrorPayload> {
         if let refusal = remoteCLIRefusal() { return .failure(refusal) }
+        return await loadedPairedServers()
+    }
+
+    /// The paired servers for a verb that needs one. That none is paired is said only of a list
+    /// that was loaded.
+    func loadedPairedServers() async -> Result<[RemoteServerRef], RemoteErrorPayload> {
+        let directory = remoteServerDirectory
         // A CLI call right after launch can land before the list has loaded.
-        if !remoteServerDirectory.hasLoaded || remoteServerDirectory.servers.isEmpty {
-            await remoteServerDirectory.reload()
+        if !directory.hasLoaded || directory.servers.isEmpty {
+            await directory.reload()
         }
-        let servers = remoteServerDirectory.servers
-        guard !servers.isEmpty else {
+        guard directory.hasLoaded else {
+            return .failure(RemoteHelperProblem.refusal(directory.loadProblem, registration: remoteHelperRegistration(),
+                                                        hadPairedServers: directory.hadPairedServers, appName: (ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod).appProductName))
+        }
+        guard !directory.servers.isEmpty else {
             return .failure(.local(RemoteErrorPayload.noServersKind, RemoteViewServerMatch.Failure.noServers.message))
         }
-        return .success(servers)
+        return .success(directory.servers)
     }
 
     /// `--server`, or every paired server when nil.

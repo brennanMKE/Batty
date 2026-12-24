@@ -45,6 +45,14 @@ public final class RemoteServerDirectory {
     /// is paired rather than not known yet. Set by `replace(with:)`, cleared
     /// by `clear()`.
     @ObservationIgnored public private(set) var hasLoaded = false
+    /// Why the last load failed; nil after one that worked. `hasLoaded` alone says whether an
+    /// empty `servers` means that none is paired.
+    @ObservationIgnored private(set) var loadProblem: RemoteServersLoadProblem?
+    /// `loadProblem` once a waiting view should say it: at once if only the user can end it, else
+    /// from the third failed load on. At launch the helper may just be starting.
+    @ObservationIgnored private(set) var lastingLoadProblem: RemoteServersLoadProblem?
+    /// Called with each `lastingLoadProblem` while no load has worked yet.
+    @ObservationIgnored var onLoadFailed: (@MainActor (RemoteServersLoadProblem) -> Void)?
     /// Pin → the account a bound server names, from its stored details or the last `ServerInfo`.
     @ObservationIgnored public private(set) var accounts: [String: AccountRequirements] = [:]
 
@@ -131,25 +139,47 @@ public final class RemoteServerDirectory {
         let status = await awaitConnected()
         guard RemoteTerminalsSettingsModel.isGatewayConnected(status) else {
             logger.notice("gateway not connected; keeping \(self.servers.count, privacy: .public) servers")
+            noteLoadFailed(.helper(status))
             // A failed key is pushed again by the gateway, which reloads. A
             // version mismatch lasts until Batty relaunches.
             if case .unavailable = status { scheduleRetryIfNotLoaded() }
             return
         }
         do {
-            guard case .servers(let list) = try await calls.call(.servers), gateOn() else { return }
+            let reply = try await calls.call(.servers)
+            guard gateOn() else { return }
+            guard case .servers(let list) = reply else {
+                noteLoadFailed(.call(.other("The helper answered with something else.")))
+                return
+            }
             replace(with: list)
         } catch {
             logger.error("servers call failed: \(String(describing: error), privacy: .public)")
+            noteLoadFailed(.call(error))
             if case .keyUnavailable = error { return }
             scheduleRetryIfNotLoaded()
         }
     }
 
+    private func noteLoadFailed(_ problem: RemoteServersLoadProblem) {
+        guard gateOn() else { return }
+        loadProblem = problem
+        guard !hasLoaded, !(problem.mayPass && retriesLoad && failedLoads < Self.failedLoadsBeforeSaying) else { return }
+        lastingLoadProblem = problem
+        onLoadFailed?(problem)
+    }
+
+    private static let failedLoadsBeforeSaying = 2
+
+    /// Whether the last list this Mac loaded, in this launch or an earlier one, named a server.
+    var hadPairedServers: Bool { RemoteCreateMemory.hadPairedServers(defaults) == true }
+
     /// Not when the last list this Mac loaded was empty: nothing is paired,
     /// so nothing needs the helper.
+    private var retriesLoad: Bool { RemoteCreateMemory.hadPairedServers(defaults) != false }
+
     private func scheduleRetryIfNotLoaded() {
-        guard gateOn(), !hasLoaded, retryTask == nil, RemoteCreateMemory.hadPairedServers(defaults) != false else { return }
+        guard gateOn(), !hasLoaded, retryTask == nil, retriesLoad else { return }
         let delay = RemoteRetryPolicy.backoffDelay(attempt: failedLoads)
         failedLoads += 1
         logger.notice("paired servers not loaded; trying again in \(delay, privacy: .public) s")
@@ -196,6 +226,8 @@ public final class RemoteServerDirectory {
         let pins = Set(refs.map(\.pin))
         if !createDenied.isSubset(of: pins) { setDenied(createDenied.intersection(pins)) }
         hasLoaded = true
+        loadProblem = nil
+        lastingLoadProblem = nil
         onServersReplaced?(refs)
         onLoaded?()
         resumeLoadWaiters()
@@ -293,6 +325,8 @@ public final class RemoteServerDirectory {
         cancelRetry()
         failedLoads = 0
         hasLoaded = false
+        loadProblem = nil
+        lastingLoadProblem = nil
         setLocalServerKeyHashes([])
         hostnames = [:]
         addresses = [:]

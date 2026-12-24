@@ -246,6 +246,12 @@ public final class AppStateStore {
     @ObservationIgnored var remoteServerDirectory: RemoteServerDirectory = .shared {
         didSet { if followsRemoteServerNames { followRemoteServerNames() } }
     }
+    /// What macOS says of the Remote Terminals helper's registration. Reading it registers nothing.
+    /// Tests replace it, and a process that isn't Batty, such as theirs, never asks macOS.
+    @ObservationIgnored var remoteHelperRegistration: @MainActor () -> BrokerAgentRegistrationState = {
+        guard let variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) else { return .unknown }
+        return GatewayAgentController(variant: variant).state
+    }
     /// Set when the launch restored a remote Tab (#0847) or a Project
     /// Session that opens on a server, or such a Project opened (#0855).
     @ObservationIgnored var followsRemoteServerNames = false

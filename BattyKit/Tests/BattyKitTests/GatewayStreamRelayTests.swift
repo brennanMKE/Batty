@@ -307,6 +307,21 @@ nonisolated struct GatewayStreamRelayTests {
         #expect(moved.tail.calls == [.terminals([:])])
     }
 
+    @Test func anUnpairingBeforeTheReplayEndsIsReported() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        harness.fake.fail(with: URLError(.networkConnectionLost))
+        attached.opened.stream.finish(throwing: BelfryStreamEnd.policy(reason: BelfryCloseReason.deviceUnpaired))
+        guard case (.failed(let error), nil)? = await ended(attached.events) else {
+            Issue.record("expected a failure")
+            harness.client.stop()
+            return
+        }
+        #expect(error.isUnpairedClose)
+        harness.client.stop()
+    }
+
     // MARK: - An address that gets no answer (#1121)
 
     @Test func aStreamOpensAtTheAddressThatAnswers() async throws {

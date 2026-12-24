@@ -20,4 +20,12 @@ public nonisolated enum BelfryPolicyClose {
             reason.hasPrefix("not permitted")
         }
     }
+
+    /// Whether the server says that this Mac isn't paired with it: the reason
+    /// of a 1008, or the text of a refusal.
+    public static func meansNotPaired(reason: String) -> Bool {
+        let prefix = "not permitted: "
+        let text = reason.hasPrefix(prefix) ? String(reason.dropFirst(prefix.count)) : reason
+        return text == "device unpaired" || text == "this device is not paired"
+    }
 }

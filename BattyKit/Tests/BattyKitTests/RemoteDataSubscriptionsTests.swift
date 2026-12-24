@@ -334,9 +334,10 @@ nonisolated struct RemoteDataErrorMappingTests {
         func map(_ disconnect: GatewayDataDisconnect) -> RemoteTerminalError {
             RemoteTerminalError(dataEnded: .disconnected(disconnect), serverName: "mini")
         }
-        let policy = map(.policy(reason: "this device is not paired"))
+        let policy = map(.policy(reason: "not permitted: something new"))
         #expect(policy.kind == .notPermitted)
-        #expect(policy.detail == "this device is not paired")
+        #expect(policy.detail == "not permitted: something new")
+        #expect(map(.policy(reason: "this device is not paired")).kind == .notPaired)
         #expect(map(.unauthorized(GatewayAuthChallenge(error: nil, description: nil, maxAge: nil))).kind == .signInRequired)
         #expect(map(.unauthorized(GatewayAuthChallenge(error: "invalid_token", description: nil, maxAge: nil))).kind == .signInRejected)
         #expect(map(.unauthorized(GatewayAuthChallenge(error: nil, description: nil, maxAge: nil))).remedy == .signIn)

@@ -284,6 +284,31 @@ struct RemoteTabTests {
         #expect(opened == 1)
     }
 
+    @Test func aMissingHelperOffersSettingsWithoutAServerList() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        store.remoteServerDirectory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .unavailable("no helper") }, gateOn: { true },
+                                                            localHostName: "x", defaults: TestDefaults().defaults, clock: TestClock())
+        let pane = store.sessions[0].tree.allPanes[0]
+        let tab = try #require(store.openRemoteTerminal(spec(), inPaneID: pane.id))
+        var snapshot = RemoteTerminalSnapshot(terminalID: "t1", connection: .reconnecting(attempt: 3))
+        tab.remote?.apply(snapshot)
+        #expect(store.remoteTabOffers(for: tab) == .none)
+        snapshot.trouble = .helperUnavailable(.notRunning)
+        tab.remote?.apply(snapshot)
+        #expect(tab.remote?.stripText == "Batty's background helper isn't running, so gordon can't be reached. Batty keeps trying.")
+        #expect(store.remoteTabOffers(for: tab) == RemoteTabOffers(tryAgain: true, remedy: .openSettings))
+        var opened = 0
+        let performed = store.performRemoteRemedy(tabID: tab.id, openSettings: { opened += 1 })
+        #expect(performed)
+        #expect(opened == 1)
+        snapshot.trouble = .helperUnavailable(.otherVersion)
+        tab.remote?.apply(snapshot)
+        #expect(tab.remote?.stripText == "Batty's background helper is from another version. Quit and reopen Batty to reach gordon.")
+        store.preferences.set(false, forKey: SettingsPreference.remoteTerminalsEnabledKey)
+        #expect(store.remoteTabOffers(for: tab) == .none)
+    }
+
     private func openObserved(_ store: AppStateStore, clock: TestClock = TestClock()) throws -> TabRuntime {
         let pane = store.sessions[0].tree.allPanes[0]
         let spec = RemoteTabSpec(server: Self.server, request: .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel(), clock: clock)
@@ -940,6 +965,21 @@ struct RemoteTabModelTests {
         #expect(model.stripText == "gordon isn't reachable on this network. Batty will reconnect when the network changes.")
         #expect(model.statusLine == model.stripText)
         #expect(clock.pendingCount == 0)
+    }
+
+    @Test func theStripNamesTheTrustProblem() {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        let text = "Batty couldn't make a trusted connection to gordon. It may have a new key, or it may no longer have this Mac paired."
+        var untrusted = snapshot(.unreachable)
+        untrusted.trouble = .untrusted(RemoteTerminalBridgeTests.otherKeyError)
+        model.apply(untrusted)
+        #expect(model.stripText == text)
+        #expect(model.statusLine == text)
+        #expect(model.offers(gateOpen: true, canControlOnServer: true).remedy == .openSettings)
+        // Offline now: the connection stays as it was, and only the reason goes.
+        model.apply(snapshot(.unreachable))
+        #expect(model.stripText == RemoteTabStatusText.strip(.unreachable, server: "gordon"))
+        #expect(model.offers(gateOpen: true, canControlOnServer: true).remedy == nil)
     }
 
     @Test func unreachableOffersTryAgain() {
