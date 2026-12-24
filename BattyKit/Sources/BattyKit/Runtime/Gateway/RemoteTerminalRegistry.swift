@@ -90,6 +90,8 @@ final class RemoteTerminalRegistry {
     @ObservationIgnored private let gateOpen: @MainActor () -> Bool
     @ObservationIgnored private let servers: @MainActor () -> [RemoteServerRef]
     @ObservationIgnored private let openTabs: @MainActor () -> [OpenRemoteTab]
+    /// The servers some Tab gave up on and waits for (`onAnswered`).
+    @ObservationIgnored private let waitingPins: @MainActor () -> Set<String>
     @ObservationIgnored private let noteAccess: @MainActor (String, RemoteServerAccess) -> Void
     /// Pin → the server's capabilities, as last learned.
     @ObservationIgnored private let capabilities: @MainActor (String) -> [String]?
@@ -107,6 +109,9 @@ final class RemoteTerminalRegistry {
     @ObservationIgnored private var loadedOwn = false
     /// Called after each refresh lands, with the pins it asked about.
     @ObservationIgnored var onRefreshed: (@MainActor ([String]) -> Void)?
+    /// Called with a server's pin as soon as it answers a refresh, whatever it
+    /// says, and before slower servers have. Tabs that gave up on it try again.
+    @ObservationIgnored var onAnswered: (@MainActor (String) -> Void)?
     @ObservationIgnored private var wakeToken: NSObjectProtocol?
     /// What the last `icon:` log line said.
     @ObservationIgnored private var loggedSummary: Summary?
@@ -114,6 +119,7 @@ final class RemoteTerminalRegistry {
     /// This app's Belfry client name, for `RemoteTerminalOwnership.isOwn`.
     @ObservationIgnored private let clientName: String
 
+    /// Also how soon a Tab that gave up on its server comes back (`onAnswered`).
     static let pollInterval: Duration = .seconds(60)
     static let openInterval: Duration = .seconds(15)
     /// How long a server may take to make a terminal after the create's caller
@@ -127,6 +133,7 @@ final class RemoteTerminalRegistry {
         gateOpen: @escaping @MainActor () -> Bool,
         servers: @escaping @MainActor () -> [RemoteServerRef],
         openTabs: @escaping @MainActor () -> [OpenRemoteTab],
+        waitingPins: @escaping @MainActor () -> Set<String> = { [] },
         noteAccess: @escaping @MainActor (String, RemoteServerAccess) -> Void = { _, _ in },
         capabilities: @escaping @MainActor (String) -> [String]? = { _ in nil },
         now: @escaping () -> Date = Date.init,
@@ -141,6 +148,7 @@ final class RemoteTerminalRegistry {
         self.gateOpen = gateOpen
         self.servers = servers
         self.openTabs = openTabs
+        self.waitingPins = waitingPins
         self.noteAccess = noteAccess
         self.capabilities = capabilities
         self.now = now
@@ -218,10 +226,11 @@ final class RemoteTerminalRegistry {
 
     /// Servers with an open remote Tab here, a running terminal of ours, one
     /// that may ask for the user (`promotesAttention`): nothing else would
-    /// notice that it asks, or that it no longer does, or a create without an
-    /// answer. Any other server is never polled.
+    /// notice that it asks, or that it no longer does, a create without an
+    /// answer, or a Tab that waits for the server, with a terminal or without.
+    /// Any other server is never polled.
     func pollablePins() -> [String] {
-        let tabbed = Set(openTabs().map(\.pin))
+        let tabbed = Set(openTabs().map(\.pin)).union(waitingPins())
         return servers().map(\.pin).filter { pin in
             tabbed.contains(pin) || own[pin, default: []].contains(where: \.wasRunning) || mayAsk(pin: pin) || unanswered[pin] != nil
         }
@@ -378,6 +387,8 @@ final class RemoteTerminalRegistry {
         var terminals: Result<[TerminalInfo], GatewayCallError>
         var device: DeviceInfo?
         var missing: MissingLookup = .notAsked
+        /// The server was reached.
+        var answered: Bool
     }
 
     /// What the server said about remembered ids missing from its list.
@@ -401,17 +412,28 @@ final class RemoteTerminalRegistry {
         forgetUnpairedCreates()
         let askedAt = uptime()
         let calls = calls()
+        let waiting = waitingPins()
         var results = await withTaskGroup(of: Loaded.self) { group in
             for pin in pins {
                 let target = GatewayServerTarget(pin: pin)
                 group.addTask {
                     async let terminals = RemoteTerminalQuery.terminals(calls, target)
                     async let device = try? RemoteTerminalQuery.device(calls, target).get()
-                    return Loaded(pin: pin, terminals: await terminals, device: await device)
+                    let list = await terminals
+                    var answered = RemoteTerminalQuery.isAnswer(list)
+                    // Without a sign-in the list was never asked for. A Tab that
+                    // waits can say so once its server is back.
+                    if case .failure(.signInRequired) = list, waiting.contains(pin) {
+                        answered = await RemoteTerminalQuery.answersInfo(calls, target)
+                    }
+                    return Loaded(pin: pin, terminals: list, device: await device, answered: answered)
                 }
             }
             var all: [Loaded] = []
-            for await result in group { all.append(result) }
+            for await result in group {
+                all.append(result)
+                if result.answered, !Task.isCancelled, gateOpen() { onAnswered?(result.pin) }
+            }
             return all
         }
         guard !Task.isCancelled, gateOpen() else { return }

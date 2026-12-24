@@ -252,12 +252,12 @@ nonisolated struct RemoteTabControlTests {
 }
 
 extension RemoteTabControlTests {
-    static let localHint = RemoteLocalNetworkHint(host: "brennan-mac-mini-m4.local", suggestsTailscale: false)
-    static let parked = "gordon isn't reachable on this network. Its address, brennan-mac-mini-m4.local, works only on the same local network. Batty will reconnect when the network changes."
+    static let localHint = RemoteLocalNetworkHint(host: "gordon.local", suggestsTailscale: false)
+    static let parked = "gordon isn't reachable on this network. Its address, gordon.local, works only on the same local network. Batty will reconnect when the network changes or gordon is back."
 
     @Test func unreachableStripExplainsALocalOnlyAddress() {
         #expect(RemoteTabStatusText.strip(.unreachable, server: "gordon", hint: Self.localHint) == Self.parked)
-        let tailscale = RemoteLocalNetworkHint(host: "brennan-mac-mini-m4.local", suggestsTailscale: true)
+        let tailscale = RemoteLocalNetworkHint(host: "gordon.local", suggestsTailscale: true)
         #expect(RemoteTabStatusText.strip(.unreachable, server: "gordon", hint: tailscale)
             == "\(Self.parked) If both Macs use Tailscale, pair again using its Tailscale name in Settings \u{203A} Remote Terminals.")
     }
@@ -265,7 +265,7 @@ extension RemoteTabControlTests {
     @Test func stoppedUnavailableStripExplainsALocalOnlyAddress() {
         let state = RemoteConnectionState.stopped(.unavailable(.transport(domain: NSURLErrorDomain, code: -1004, message: "")))
         #expect(RemoteTabStatusText.strip(state, server: "gordon", hint: Self.localHint)
-            == "Can't reach gordon. Its address, brennan-mac-mini-m4.local, works only on the same local network.")
+            == "Can't reach gordon. Its address, gordon.local, works only on the same local network.")
     }
 
     @Test func stripIgnoresTheHintForOtherStates() {

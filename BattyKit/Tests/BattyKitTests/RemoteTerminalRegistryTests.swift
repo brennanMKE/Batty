@@ -22,6 +22,7 @@ final class RemoteRegistryFixture {
     var now = Date(timeIntervalSince1970: 1_800_000_000)
     var servers: [RemoteServerRef]
     var openTabs: [OpenRemoteTab] = []
+    var waitingPins: Set<String> = []
     var access: [String] = []
     var capabilities: [String: [String]] = [:]
     /// Asked in place of `calls`.
@@ -42,6 +43,7 @@ final class RemoteRegistryFixture {
             gateOpen: { [unowned self] in gate },
             servers: { [unowned self] in servers },
             openTabs: { [unowned self] in openTabs },
+            waitingPins: { [unowned self] in waitingPins },
             noteAccess: { [unowned self] pin, _ in access.append(pin) },
             capabilities: { [unowned self] pin in capabilities[pin] },
             now: { [unowned self] in now },
@@ -1158,10 +1160,16 @@ private nonisolated final class HeldListCalls: GatewayCalling, @unchecked Sendab
     private let lock = NSLock()
     private var held = false
 
-    init(_ inner: FakeTargetedGatewayCalls) { self.inner = inner }
+    /// Nil holds any server's list.
+    private let pin: String?
+
+    init(_ inner: FakeTargetedGatewayCalls, pin: String? = nil) {
+        self.inner = inner
+        self.pin = pin
+    }
 
     func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply {
-        let holds = call.kind == "terminals" && lock.withLock {
+        let holds = call.kind == "terminals" && (pin == nil || call.target?.pin == pin) && lock.withLock {
             defer { held = true }
             return !held
         }
@@ -1469,6 +1477,128 @@ struct RemoteTerminalStartedFromMineRegistryTests {
         let registry = await refreshed(f, [Self.child()])
         #expect(registry.snapshots["aa11"]?.terminals.first?.labels.count == 2)
         #expect(registry.placementLabels(pin: "aa11", terminalID: "t2") == [:])
+        registry.stop()
+    }
+}
+
+/// What tells the Tabs that their server is back (#1281).
+@MainActor
+struct RemoteServerAnswerTests {
+    private typealias F = RemoteRegistryFixture
+
+    private nonisolated static let lost = GatewayCallError.transport(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost, message: "refused")
+    nonisolated static let account = AccountRequirements(issuer: "https://id.example.test", audience: "belfry-test", recentSignInSeconds: 600)
+    private nonisolated static let signIn = GatewayCallError.signInRequired(GatewaySignInNeeded(account: account, serverName: "gordon", recent: false, appUnavailable: false))
+
+    private final class Answers {
+        var pins: [String] = []
+    }
+
+    private func registry(_ f: F) -> (RemoteTerminalRegistry, Answers) {
+        let registry = f.registry()
+        let answers = Answers()
+        registry.onAnswered = { answers.pins.append($0) }
+        return (registry, answers)
+    }
+
+    @Test func aListIsAnAnswer() async {
+        let f = F()
+        defer { f.tearDown() }
+        let (registry, answers) = registry(f)
+        f.device()
+        f.terminals([])
+        await registry.refresh(pins: ["aa11"])
+        #expect(answers.pins == ["aa11"])
+        registry.stop()
+    }
+
+    @Test func aRefusalFromTheServerIsAnAnswer() async {
+        let f = F()
+        defer { f.tearDown() }
+        let (registry, answers) = registry(f)
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.belfry(.http(status: 403, message: "not permitted"))))
+        await registry.refresh(pins: ["aa11"])
+        #expect(answers.pins == ["aa11"])
+        registry.stop()
+    }
+
+    @Test(arguments: [lost, .gatewayUnavailable(reason: "closed"), .noAddress(pin: "aa11"), signIn])
+    func aLostConnectionIsNoAnswer(_ error: GatewayCallError) async {
+        let f = F()
+        defer { f.tearDown() }
+        let (registry, answers) = registry(f)
+        f.calls.answer("terminals", pin: "aa11", with: .failure(error))
+        await registry.refresh(pins: ["aa11"])
+        #expect(answers.pins.isEmpty)
+        #expect(!f.calls.calls.contains { $0.kind == "info" })
+        registry.stop()
+    }
+
+    @Test func aSilentServerDoesNotHoldUpAnothersAnswer() async throws {
+        let f = F(servers: [F.gordon, F.joe])
+        defer { f.tearDown() }
+        let held = HeldListCalls(f.calls, pin: "aa11")
+        f.heldCalls = held
+        f.terminals([])
+        f.terminals([], pin: "bb22")
+        let registry = f.registry()
+        let answered = AsyncMailbox<String>()
+        registry.onAnswered = { answered.put($0) }
+        let refresh = Task { await registry.refresh(pins: ["aa11", "bb22"]) }
+        #expect(await held.asked.next() == true)
+        #expect(await answered.next() == "bb22")
+        #expect(registry.snapshots.isEmpty, "the other server's list is still out")
+        held.release.put(true)
+        #expect(await answered.next() == "aa11")
+        await awaitTaskBounded(refresh)
+        registry.stop()
+    }
+
+    /// Without a sign-in the list request never leaves this Mac.
+    @Test(arguments: [true, false])
+    func aMissingSignInAsksForInfoOnlyWhileATabWaits(isBack: Bool) async {
+        let f = F(servers: [F.gordon, F.joe])
+        defer { f.tearDown() }
+        let (registry, answers) = registry(f)
+        for pin in ["aa11", "bb22"] {
+            f.calls.answer("terminals", pin: pin, with: .failure(Self.signIn))
+            let info = ServerInfo(name: "gordon", serverVersion: "1", keyHash: pin, capabilities: [])
+            f.calls.answer("info", pin: pin, with: isBack ? .success(.info(info)) : .failure(Self.lost))
+        }
+        f.waitingPins = ["aa11"]
+        await registry.refresh(pins: ["aa11", "bb22"])
+        #expect(answers.pins == (isBack ? ["aa11"] : []))
+        #expect(f.calls.calls.filter { $0.kind == "info" }.map { $0.target?.pin } == ["aa11"])
+        #expect(registry.snapshots["aa11"]?.status == .signInRequired)
+        registry.stop()
+    }
+
+    /// Such as a Project's Tab before its first terminal.
+    @Test func aParkedTabWithoutATerminalIsPolled() async throws {
+        let f = F(servers: [F.gordon, F.joe])
+        defer { f.tearDown() }
+        let (registry, answers) = registry(f)
+        f.calls.answer("terminals", pin: "aa11", with: .failure(Self.lost))
+        registry.startPollIfNeeded()
+        #expect(registry.pollTask == nil)
+        f.waitingPins = ["aa11"]
+        registry.startPollIfNeeded()
+        #expect(registry.pollablePins() == ["aa11"])
+        try #require(await f.clock.waitForSleepers(1))
+        #expect(await f.clock.advance(by: .seconds(60)) == 1)
+        try #require(await f.clock.waitForSleepers(1))
+        #expect(answers.pins.isEmpty)
+        f.terminals([])
+        #expect(await f.clock.advance(by: .seconds(60)) == 1)
+        try #require(await f.clock.waitForSleepers(1))
+        #expect(answers.pins == ["aa11"])
+        #expect(f.terminalCalls(pin: "bb22") == 0)
+        // The Tab is back: the poll ends by itself.
+        f.waitingPins = []
+        let poll = registry.pollTask
+        #expect(await f.clock.advance(by: .seconds(60)) == 1)
+        await awaitTaskBounded(poll)
+        #expect(registry.pollTask == nil)
         registry.stop()
     }
 }

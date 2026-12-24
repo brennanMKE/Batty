@@ -164,6 +164,76 @@ nonisolated struct RemoteListenQueueTests {
         #expect(asks(tabs) == [before + 1])
     }
 
+    // MARK: - The server answers another request (#1281)
+
+    /// One finds out for all, and then the line goes on four at a time.
+    @Test func anAnswerStartsAWaitingLine() {
+        let tabs = tabs(6)
+        queue.open(pins: ["aa"])
+        for tab in tabs.prefix(4) { tab.finish(.unreachable) }
+        queue.giveUpForTesting(pin: "aa")
+        #expect(queue.waitingPins == ["aa"])
+        queue.serverAnswered(pin: "aa")
+        #expect(asks(tabs) == [1, 1, 1, 1, 1, 0])
+        #expect(queue.waitingPins.isEmpty)
+        queue.serverAnswered(pin: "aa")
+        #expect(asks(tabs) == [1, 1, 1, 1, 1, 0])
+        tabs[4].finish(.live(.controller))
+        #expect(asks(tabs) == [2, 2, 2, 1, 1, 1])
+    }
+
+    @Test func aFailedTryAfterAnAnswerWaitsForTheNextOne() {
+        let tabs = tabs(2)
+        queue.open(pins: ["aa"])
+        for tab in tabs { tab.finish(.unreachable) }
+        queue.giveUpForTesting(pin: "aa")
+        for asked in [[2, 1], [2, 2], [3, 2]] {
+            queue.serverAnswered(pin: "aa")
+            #expect(asks(tabs) == asked)
+            for tab in tabs { tab.finish(.unreachable) }
+            #expect(queue.waitingPins == ["aa"])
+            #expect(clock.pendingCount == 0)
+        }
+    }
+
+    @Test func anAnswerLeavesABackoffAndARefusalAlone() async throws {
+        let away = tabs(1)
+        let refused = tabs(1, pin: "bb")
+        queue.open(pins: ["aa", "bb"])
+        away[0].finish(.unreachable)
+        refused[0].finish(.serverRefused)
+        try #require(await clock.waitForSleepers(1))
+        queue.serverAnswered(pin: "aa")
+        queue.serverAnswered(pin: "bb")
+        #expect(asks(away + refused) == [1, 1])
+        #expect(clock.pendingCount == 1)
+        #expect(queue.waitingPins.isEmpty)
+    }
+
+    @Test func anAnswerForOneServerLeavesTheOtherWaiting() {
+        let here = tabs(1)
+        let other = tabs(1, pin: "bb")
+        queue.giveUpForTesting(pin: "aa")
+        queue.giveUpForTesting(pin: "bb")
+        // Opening asks once more, after which one failure is enough.
+        queue.open(pins: ["aa", "bb"])
+        for tab in here + other { tab.finish(.unreachable) }
+        queue.serverAnswered(pin: "aa")
+        #expect(asks(here + other) == [2, 1])
+        #expect(queue.waitingPins == ["bb"])
+    }
+
+    @Test func anAnswerWhileOfflineStartsNothing() {
+        let tabs = tabs(1)
+        queue.open(pins: ["aa"])
+        queue.networkUnavailable()
+        tabs[0].finish(.unreachable)
+        queue.serverAnswered(pin: "aa")
+        #expect(asks(tabs) == [1])
+        queue.networkAvailable()
+        #expect(asks(tabs) == [2])
+    }
+
     @Test func offlineNothingIsTriedUntilTheNetworkIsBack() {
         let tabs = tabs(5)
         queue.open(pins: ["aa"])
