@@ -430,6 +430,16 @@ nonisolated final class HostClient: @unchecked Sendable {
         var dropsInput = false
         /// The input given to this connection's socket.
         var sent = BracketedPasteScanner()
+        /// Input went out while `create` had no answer. The helper may still
+        /// hold it for a shell that waits for an older one to close (#1123),
+        /// and drops it with the connection.
+        var sentBeforeAnswer = false
+        /// The last input of this Terminal Session, sent or dropped, didn't
+        /// end a line.
+        var isMidLine = false
+        /// Input from before the answer may be lost: what is dropped ends
+        /// with a whole line, so that the rest of one can't run on its own.
+        var dropsWholeLines = false
     }
 
     private struct OutgoingFrame {
@@ -899,15 +909,21 @@ nonisolated final class HostClient: @unchecked Sendable {
         }
         for (id, attachment) in attachments {
             if cut.contains(id) || (attachment.sent.isOpen && !unopened.contains(id)) { attachments[id]?.dropsInput = true }
+            if attachment.sentBeforeAnswer, !unopened.contains(id) {
+                attachments[id]?.dropsInput = true
+                attachments[id]?.dropsWholeLines = true
+            }
             attachments[id]?.sent = BracketedPasteScanner()
+            attachments[id]?.sentBeforeAnswer = false
         }
         owed = stillOwed + owed
         let waitingLists = waitingForConnection.count { $0.message == .listSessions }
         let lists = Array(repeating: HostMessage.listSessions, count: max(0, listWaiters.count - waitingLists))
         // What still waited behind a cut paste is input after it.
         let waiting = waitingForConnection.filter {
-            guard case .input(let id, _) = $0.message else { return true }
-            return attachments[id]?.dropsInput != true
+            guard case .input(let id, let bytes) = $0.message, attachments[id]?.dropsInput == true else { return true }
+            if bytes.first != 0x1B { attachments[id]?.isMidLine = !PTYInputQueue.endsLine(bytes.last) }
+            return false
         }
         waitingForConnection = (lists + held).map { ($0, nil) } + waiting
     }
@@ -963,11 +979,15 @@ nonisolated final class HostClient: @unchecked Sendable {
     /// The helper has answered for this Terminal Session: it takes input again.
     private func opened(_ id: UUID) {
         attachments[id]?.isReattaching = false
-        if attachments[id]?.dropsInput == true {
-            attachments[id]?.dropsInput = false
-            handlers[id]?.onLink(.inputLost)
-        }
+        endDroppingInput(id)
         endReconnectIfAttached()
+    }
+
+    private func endDroppingInput(_ id: UUID) {
+        guard let attachment = attachments[id], attachment.dropsInput, !attachment.isReattaching, !(attachment.dropsWholeLines && attachment.isMidLine) else { return }
+        attachments[id]?.dropsInput = false
+        attachments[id]?.dropsWholeLines = false
+        handlers[id]?.onLink(.inputLost)
     }
 
     private func forgetAttachment(_ id: UUID) {
@@ -990,6 +1010,15 @@ nonisolated final class HostClient: @unchecked Sendable {
     /// connection lost in the middle of it can't take only its beginning.
     func sendInput(_ data: Data, to sessionID: UUID) {
         queue.async { [self] in
+            guard !data.isEmpty else { return }
+            // Escape sequences type no text, and once the shell has answered
+            // they can be replies to its queries, which it waits for.
+            let isSequence = data.first == 0x1B
+            if !isSequence { attachments[sessionID]?.isMidLine = !PTYInputQueue.endsLine(data.last) }
+            if let attachment = attachments[sessionID], attachment.dropsInput, attachment.isReattaching || !isSequence {
+                endDroppingInput(sessionID)
+                return
+            }
             var offset = 0
             while offset < data.count {
                 let end = min(offset + HostFrame.maxDataChunk, data.count)
@@ -1006,7 +1035,6 @@ nonisolated final class HostClient: @unchecked Sendable {
     }
 
     private func deliver(_ message: HostMessage, onFailure: (@Sendable () -> Void)? = nil) {
-        if case .input(let id, _) = message, attachments[id]?.dropsInput == true { return }
         switch status {
         case .connected:
             write(message)
@@ -1198,6 +1226,7 @@ nonisolated final class HostClient: @unchecked Sendable {
             openAttachment(id)
         case .input(let id, let bytes):
             attachments[id]?.sent.feed(bytes)
+            if attachments[id]?.create != nil { attachments[id]?.sentBeforeAnswer = true }
         case .close(let id), .detach(let id), .forget(let id):
             if attachments[id] != nil { forgetAttachment(id) }
         case .shutdown:

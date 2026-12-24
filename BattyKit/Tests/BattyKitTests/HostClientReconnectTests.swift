@@ -247,6 +247,64 @@ nonisolated struct HostClientReconnectTests {
         second.close()
     }
 
+    /// #1123: the helper held `rm -rf ` for a shell that waits for an older
+    /// one to close, and dropped it with the connection.
+    @Test func aLineBegunBeforeAnUnansweredCreateWasLostDoesNotRun() async throws {
+        let rig = rig([.connect, .unreachable, .connect])
+        let first = try await rig.connectedHelper()
+        let id = UUID()
+        let transport = HostSocketTransport(client: rig.client)
+        let events = AsyncMailbox<TransportEvent>()
+        transport.start(sessionID: id, spec: SupervisorHarness.spec(), xpixel: 0, ypixel: 0) { events.put($0) }
+        guard case .create(let create)? = await first.next() else { throw Missing(what: "create") }
+        transport.sendInput(Data("rm -rf ".utf8))
+        #expect(await first.next() == .input(sessionID: id, Data("rm -rf ".utf8)))
+        first.close()
+        #expect(await events.next() == .reattaching)
+        #expect(await rig.clock.waitForSleepers(2))
+        transport.sendInput(Data("./".utf8))
+        await rig.settle()
+        await rig.clock.advance(by: .milliseconds(250))
+
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .create(create))
+        second.send(.created(sessionID: id, pid: 9))
+        second.send(.output(sessionID: id, Data("prompt".utf8)))
+        #expect(await events.next() == .output(Data("prompt".utf8)))
+        transport.sendInput(Data("x".utf8))
+        let reply = Data("\u{1B}[1;1R".utf8)
+        transport.sendInput(reply)
+        await rig.settle()
+        #expect(events.buffered.isEmpty)
+        transport.sendInput(Data("\r".utf8))
+        #expect(await events.next() == .inputLost)
+        transport.sendInput(Data("ls\r".utf8))
+        #expect(await second.next() == .input(sessionID: id, reply), "an answer to the new shell")
+        #expect(await second.next() == .input(sessionID: id, Data("ls\r".utf8)))
+        second.close()
+    }
+
+    @Test func wholeLinesLostWithAnUnansweredCreateAreReportedAtOnce() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let id = UUID()
+        let transport = HostSocketTransport(client: rig.client)
+        let events = AsyncMailbox<TransportEvent>()
+        transport.start(sessionID: id, spec: SupervisorHarness.spec(), xpixel: 0, ypixel: 0) { events.put($0) }
+        guard case .create(let create)? = await first.next() else { throw Missing(what: "create") }
+        transport.sendInput(Data("make\r".utf8))
+        #expect(await first.next() == .input(sessionID: id, Data("make\r".utf8)))
+        first.close()
+        #expect(await events.next() == .reattaching)
+        let second = try await rig.connectedHelper()
+        #expect(await second.next() == .create(create))
+        second.send(.created(sessionID: id, pid: 9))
+        #expect(await events.next() == .inputLost)
+        transport.sendInput(Data("ls\r".utf8))
+        #expect(await second.next() == .input(sessionID: id, Data("ls\r".utf8)))
+        second.close()
+    }
+
     @Test func anUnansweredListIsAskedAgain() async throws {
         let rig = rig()
         let first = try await rig.connectedHelper()

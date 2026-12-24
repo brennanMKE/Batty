@@ -81,8 +81,12 @@ public nonisolated struct PTYInputQueue: Sendable {
     public static let defaultLimit = 64 * 1024 * 1024
     /// The room a paste needs at its start: the app's largest paste.
     public static let defaultPasteRoom = 16 * 1024 * 1024
-    /// Keys and a program's own query replies: always taken.
-    static let alwaysTaken = 1024
+    /// Keys and a program's own query replies: taken past the limit too, up
+    /// to `smallWriteRoom` more.
+    static let smallWrite = 1024
+    /// A program that prints queries and never reads would otherwise fill
+    /// the memory with their answers.
+    public static let defaultSmallWriteRoom = 1024 * 1024
 
     private enum Mode {
         case outside
@@ -100,6 +104,7 @@ public nonisolated struct PTYInputQueue: Sendable {
 
     private let limit: Int
     private let pasteRoom: Int
+    private let smallWriteRoom: Int
     private var bytes = Data()
     private var offset = 0
     private var mode = Mode.outside
@@ -110,10 +115,17 @@ public nonisolated struct PTYInputQueue: Sendable {
     private var accepted = BracketedPasteScanner()
     /// The stream as written to the PTY.
     public private(set) var written = BracketedPasteScanner()
+    /// From the first small write dropped for lack of room until one is
+    /// taken again. Not a refusal: the user pasted nothing.
+    public private(set) var isDroppingSmallWrites = false
+    /// Typed text was dropped, so the rest of its line is dropped too, up to
+    /// Return or Ctrl-C: `./x` must not run where `rm -rf ./x` was typed.
+    private var skipsLine = false
 
-    public init(limit: Int = Self.defaultLimit, pasteRoom: Int = Self.defaultPasteRoom) {
+    public init(limit: Int = Self.defaultLimit, pasteRoom: Int = Self.defaultPasteRoom, smallWriteRoom: Int = Self.defaultSmallWriteRoom) {
         self.limit = limit
         self.pasteRoom = pasteRoom
+        self.smallWriteRoom = smallWriteRoom
     }
 
     /// Input carried over from another process, and what its program had
@@ -188,13 +200,32 @@ public nonisolated struct PTYInputQueue: Sendable {
         switch run {
         case .taking: takes = true
         case .refusing: takes = false
+        case .none where segment.count <= Self.smallWrite:
+            takes = takesSmallWrite(segment)
+            isDroppingSmallWrites = !takes
         case .none:
-            takes = segment.count <= Self.alwaysTaken || limit - count >= (mayContinue ? max(pasteRoom, segment.count) : segment.count)
+            takes = !skipsLine && limit - count >= (mayContinue ? max(pasteRoom, segment.count) : segment.count)
             refused = !takes
         }
         if takes { append(segment) }
         run = mayContinue ? (takes ? .taking : .refusing) : .none
         return refused
+    }
+
+    private mutating func takesSmallWrite(_ segment: Slice<UnsafeRawBufferPointer>) -> Bool {
+        let hasRoom = limit + smallWriteRoom - count >= segment.count
+        // A program's query replies, and keys that type no text.
+        if segment.first == 0x1B { return hasRoom }
+        if hasRoom, !skipsLine { return true }
+        skipsLine = !Self.endsLine(segment.last)
+        // With nothing waiting, Ctrl-C comes here instead of `cancel`.
+        return hasRoom && segment.count == 1 && segment.first == 0x03
+    }
+
+    /// Whether what follows `last` begins a line of its own: after Return, or
+    /// Ctrl-C.
+    public static func endsLine(_ last: UInt8?) -> Bool {
+        last == 0x0D || last == 0x0A || last == 0x03
     }
 
     /// Ends a paste whose rest won't arrive any more, and forgets one that
@@ -221,7 +252,12 @@ public nonisolated struct PTYInputQueue: Sendable {
     /// Whether `data` is Ctrl-C with input waiting ahead of it. Inside an
     /// arriving paste it is text.
     public func cancels(_ data: Data) -> Bool {
-        !isEmpty && mode == .outside && Self.isControlC(data)
+        !isEmpty && isInterrupt(data)
+    }
+
+    /// Whether `data` is Ctrl-C, and not text of an arriving paste.
+    public func isInterrupt(_ data: Data) -> Bool {
+        mode == .outside && Self.isControlC(data)
     }
 
     /// Drops the waiting input, except the rest of a marker or character the
@@ -245,6 +281,7 @@ public nonisolated struct PTYInputQueue: Sendable {
         bytes = Data()
         offset = 0
         accepted = written
+        skipsLine = false
         append(kept)
         closeOpenPaste()
         append(key)

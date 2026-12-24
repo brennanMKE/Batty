@@ -122,6 +122,25 @@ nonisolated struct HostSupervisorHandoffTests {
         #expect(b.supervisor.sessionInfos.isEmpty)
     }
 
+    /// #1123: an update of the helper while a shell was closing.
+    @Test func inputForAShellThatWaitsForAHandedOverOneReachesIt() async throws {
+        let saved = Self.session(pid: 802, masterFD: -1, closing: true)
+        let termination = HostHandoffState.Termination(pgid: 802, remainingSignals: [SIGKILL], dueAt: Date(timeIntervalSince1970: 1))
+        let b = SupervisorHarness()
+        b.supervisor.sync { b.supervisor.resume(from: Self.state([saved], terminations: [termination]), fdControl: RecordingFDControl()) }
+        let client = try #require(await b.connectedClient())
+        client.send(.create(HostCreate(sessionID: saved.id, spec: SupervisorHarness.spec())))
+        client.sendInput(Data("ls\r".utf8), to: saved.id)
+        #expect(await client.settle().isEmpty)
+        #expect(b.spawner.spawned.isEmpty)
+        b.signals.markGone(802)
+        b.watcher.exit(802, status: 137)
+        #expect(await b.event { if case .spawned(saved.id, _) = $0 { true } else { false } } != nil)
+        let shell = try #require(b.spawner.shell(0))
+        #expect(await FakeShellReader.read(fd: shell.shellFD, until: "\r") == "ls\r")
+        client.close()
+    }
+
     /// An older helper armed the grace timer for running terminals too.
     @Test func resumeDropsTheGraceTimerOfARunningTerminal() async {
         let (master, shellEnd) = Self.socketPair()

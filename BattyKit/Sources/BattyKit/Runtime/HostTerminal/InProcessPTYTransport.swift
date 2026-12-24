@@ -114,7 +114,12 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
                 finishWrite(input.interrupt(with: data, master: child.masterFD))
                 return
             }
-            if input.accept(data) {
+            let wasDropping = input.isDroppingSmallWrites
+            let refused = input.accept(data)
+            if input.isDroppingSmallWrites, !wasDropping {
+                logger.notice("input dropped pid=\(child.pid, privacy: .public) waiting=\(self.input.count, privacy: .public)")
+            }
+            if refused {
                 logger.notice("input refused pid=\(child.pid, privacy: .public) waiting=\(self.input.count, privacy: .public)")
                 events?(.inputRefused)
             }

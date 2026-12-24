@@ -91,6 +91,8 @@ nonisolated final class FakePTYSpawner: PTYSpawner, @unchecked Sendable {
         var pid: pid_t
         var shellFD: Int32
         var masterFD: Int32
+        var xpixel: UInt16
+        var ypixel: UInt16
     }
 
     private let lock = NSLock()
@@ -109,7 +111,7 @@ nonisolated final class FakePTYSpawner: PTYSpawner, @unchecked Sendable {
         return lock.withLock {
             let pid = nextPID
             nextPID += 1
-            spawned.append(Spawned(spec: spec, pid: pid, shellFD: fds[1], masterFD: fds[0]))
+            spawned.append(Spawned(spec: spec, pid: pid, shellFD: fds[1], masterFD: fds[0], xpixel: xpixel, ypixel: ypixel))
             return SpawnedChild(masterFD: fds[0], pid: pid)
         }
     }

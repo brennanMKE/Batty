@@ -22,7 +22,7 @@ nonisolated final class PTYSession: @unchecked Sendable {
     private var readSuspended = false
     private var writeSource: DispatchSourceWrite?
     private var writeSourceSuspended = true
-    private var input = PTYInputQueue()
+    private var input: PTYInputQueue
     private(set) var ring: ByteRing
     private(set) var modes = OutputModeTracker()
     var cols: UInt16
@@ -39,9 +39,10 @@ nonisolated final class PTYSession: @unchecked Sendable {
     /// Each chunk read from the master, after it went into the ring.
     var onOutput: ((PTYSession, Data) -> Void)?
 
-    init(id: UUID, child: SpawnedChild, cols: UInt16, rows: UInt16, createdAt: Date, ringCapacity: Int, clientMetadata: Data?, queue: DispatchQueue) {
+    init(id: UUID, child: SpawnedChild, cols: UInt16, rows: UInt16, createdAt: Date, ringCapacity: Int, clientMetadata: Data?, input: PTYInputQueue = PTYInputQueue(), queue: DispatchQueue) {
         self.id = id
         self.pid = child.pid
+        self.input = input
         self.masterFD = child.masterFD
         SIGPIPESuppression.apply(to: child.masterFD)
         self.cols = cols
@@ -84,8 +85,9 @@ nonisolated final class PTYSession: @unchecked Sendable {
         input.removeAll()
     }
 
-    /// Writes input that was still pending when the state was handed over.
-    func flushRestoredInput() {
+    /// Writes input that was already waiting when this session began: handed
+    /// over, or typed before its shell could start.
+    func flushEarlierInput() {
         if !input.isEmpty { flushInput() }
     }
 
@@ -149,7 +151,11 @@ nonisolated final class PTYSession: @unchecked Sendable {
             finishWrite(input.interrupt(with: data, master: masterFD))
             return false
         }
+        let wasDropping = input.isDroppingSmallWrites
         let refused = input.accept(data)
+        if input.isDroppingSmallWrites, !wasDropping {
+            logger.notice("input dropped session=\(self.id, privacy: .public) waiting=\(self.input.count, privacy: .public)")
+        }
         if refused {
             logger.notice("input refused session=\(self.id, privacy: .public) waiting=\(self.input.count, privacy: .public)")
         }

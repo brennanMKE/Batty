@@ -159,4 +159,52 @@ nonisolated struct HostSupervisorPasteTests {
         #expect(errors.first?.sessionID == created.id)
         client.close()
     }
+
+    /// #1106: past the limit the answers are dropped, without the alert that
+    /// a refused paste shows.
+    @Test func queriesNobodyReadsSendNoRefusal() async throws {
+        let harness = SupervisorHarness()
+        let client = try #require(await harness.connectedClient())
+        let created = try #require(await harness.create(on: client))
+        client.sendInput(PasteFixture.bracketed(Data(repeating: 0x61, count: PTYInputQueue.defaultLimit)), to: created.id)
+        #expect(await client.settle().isEmpty)
+        let reply = Data(String(repeating: "\u{1B}[24;80R", count: 100).utf8)
+        for _ in 0..<(3 * PTYInputQueue.defaultSmallWriteRoom / reply.count) { client.sendInput(reply, to: created.id) }
+        #expect(await client.settle().isEmpty)
+        client.close()
+        #expect(await harness.event { $0 == .clientClosed } != nil)
+        let state = try harness.supervisor.sync { try harness.supervisor.exportHandoff() }
+        let waiting = try #require(state.sessions.first).pendingInput.count
+        #expect(waiting > PTYInputQueue.defaultLimit)
+        #expect(waiting <= PTYInputQueue.defaultLimit + PTYInputQueue.defaultSmallWriteRoom)
+    }
+
+    /// #1123, with real shells: the old one ignores the hangup, so the new
+    /// one starts only once `go()` lets the old one end.
+    @Test func linesTypedWhileTheOldShellClosesRunInTheNewOneOnce() async throws {
+        let old = try PasteReader()
+        let client = try await rig.client()
+        let env = ["PATH": "/usr/bin:/bin"]
+        let ignoring = SpawnSpec(path: "/bin/sh", argv: ["sh", "-c", "trap '' HUP; printf ready; read -r _ < '\(old.directory.path)/go'; exit 0"], env: env, cwd: "/", cols: 80, rows: 24)
+        let (id, pid) = try await rig.start(ignoring, on: client)
+        client.send(.close(sessionID: id))
+        #expect(await rig.events.next(where: { $0 == .signalled(pgid: pid, signal: SIGHUP) }) != nil)
+
+        let script = "read -r a; read -r b; read -r c; printf '[%s][%s][%s]' \"$a\" \"$b\" \"$c\"; printf done"
+        client.send(.create(HostCreate(sessionID: id, spec: SpawnSpec(path: "/bin/sh", argv: ["sh", "-c", script], env: env, cwd: "/", cols: 80, rows: 24))))
+        client.sendInput(Data("one\ntw".utf8), to: id)
+        client.sendInput(Data("o\n".utf8), to: id)
+        #expect(await client.settle().isEmpty)
+        old.go()
+        #expect(await rig.reaped(id, pid) == 0)
+        guard case .created(_, let newPID)? = await client.next(where: { if case .created = $0 { true } else { false } }) else {
+            Issue.record("no new shell")
+            return
+        }
+        client.sendInput(Data("three\n".utf8), to: id)
+        let output = try #require(await client.output(of: id, containing: "]done"))
+        #expect(output.contains("[one][two][three]done"), "\(output)")
+        #expect(await rig.reaped(id, newPID) == 0)
+        client.close()
+    }
 }

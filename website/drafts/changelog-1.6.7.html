@@ -276,5 +276,11 @@
                 <li><strong>Process Status of a server no longer switches to another program.</strong> When the process you
                 picked ended while the connection was away, or the server restarted, the Pane could show whatever program had
                 got its number. It now says that the process has exited. (#1228)</li>
+                <li><strong>A program that never reads its input can no longer use up the memory.</strong> A faulty program that
+                keeps asking the terminal questions and never reads the answers made the terminal helper grow without end, and
+                the helper holds all your terminals. The answers waiting for one terminal now have a limit. (#1106)</li>
+                <li><strong>What you type before a new shell has started is no longer lost.</strong> When a Tab got a new shell while
+                its old one was still closing, keys and pastes went to the old shell and disappeared. They now wait for the
+                new one. (#1123)</li>
             </ul>
         </article>

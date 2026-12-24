@@ -75,6 +75,94 @@ nonisolated struct PTYInputQueueTests {
         #expect(queue.waiting == paste("over the limit") + text("\u{1B}:q\r"))
     }
 
+    /// #1106: the answers to queries of a program that never reads.
+    @Test func smallWritesStopAtTheirOwnLimit() {
+        var queue = PTYInputQueue(limit: 20, pasteRoom: 20, smallWriteRoom: 10)
+        for _ in 0..<100 { offer(text("\u{1B}[1;1R"), to: &queue, refused: false) }
+        #expect(queue.count == 30)
+        #expect(queue.waiting == text(String(repeating: "\u{1B}[1;1R", count: 5)))
+    }
+
+    @Test func smallWritesPastALargeOneHaveRoomOfTheirOwn() {
+        var queue = PTYInputQueue(limit: 2000, pasteRoom: 2000, smallWriteRoom: 5)
+        offer(Data(repeating: 0x61, count: 2000), to: &queue, refused: false)
+        offer(text(":wq\r"), to: &queue, refused: false)
+        offer(text("no"), to: &queue, refused: false)
+        #expect(queue.waiting.suffix(4) == text(":wq\r"))
+        #expect(queue.count == 2004)
+    }
+
+    @Test func aDroppedSmallWriteIsNeitherCutNorReported() {
+        var queue = PTYInputQueue(limit: 4, pasteRoom: 4, smallWriteRoom: 4)
+        offer(text("123456"), to: &queue, refused: false)
+        #expect(!queue.isDroppingSmallWrites)
+        offer(text("ab\r"), to: &queue, refused: false)
+        #expect(queue.waiting == text("123456"))
+        #expect(queue.isDroppingSmallWrites)
+        offer(text("78"), to: &queue, refused: false)
+        #expect(queue.waiting == text("12345678"))
+        #expect(!queue.isDroppingSmallWrites)
+    }
+
+    @Test func smallWritesAreTakenAgainOnceThereIsRoom() {
+        var queue = PTYInputQueue(limit: 4, pasteRoom: 4, smallWriteRoom: 4)
+        offer(text("12345678"), to: &queue, refused: false)
+        offer(text("\r"), to: &queue, refused: false)
+        queue.consume(3)
+        offer(text("abc"), to: &queue, refused: false)
+        #expect(queue.waiting == text("45678abc"))
+        #expect(!queue.isDroppingSmallWrites)
+    }
+
+    /// `./x` must not run where `rm -rf ./x` was typed.
+    @Test func theRestOfALineThatLostItsBeginningIsDroppedToo() {
+        var queue = PTYInputQueue(limit: 30, pasteRoom: 5, smallWriteRoom: 0)
+        offer(text(String(repeating: ".", count: 30)), to: &queue, refused: false)
+        offer(text("rm -rf "), to: &queue, refused: false)
+        queue.consume(30)
+        for key in ["./", "x", "\r"] { offer(text(key), to: &queue, refused: false) }
+        #expect(queue.isEmpty)
+        offer(text("ls\r"), to: &queue, refused: false)
+        #expect(queue.waiting == text("ls\r"))
+    }
+
+    @Test func aProgramStillGetsItsAnswersWhileALineIsDropped() {
+        var queue = PTYInputQueue(limit: 3000, pasteRoom: 5, smallWriteRoom: 0)
+        offer(Data(repeating: 0x61, count: 3000), to: &queue, refused: false)
+        offer(text("rm -rf "), to: &queue, refused: false)
+        queue.consume(3000)
+        offer(text("\u{1B}[1;1R"), to: &queue, refused: false)
+        #expect(queue.waiting == text("\u{1B}[1;1R"))
+        offer(Data(repeating: 0x62, count: 2000), to: &queue, refused: true)
+        offer(text("\r"), to: &queue, refused: false)
+        #expect(queue.waiting == text("\u{1B}[1;1R"))
+        offer(Data(repeating: 0x62, count: 2000), to: &queue, refused: false)
+        #expect(queue.count == 2006)
+    }
+
+    /// With nothing waiting it isn't a `cancel`.
+    @Test func controlCEndsTheDroppingOfALine() {
+        var queue = PTYInputQueue(limit: 4, pasteRoom: 4, smallWriteRoom: 0)
+        offer(text("1234"), to: &queue, refused: false)
+        offer(text("rm "), to: &queue, refused: false)
+        queue.consume(4)
+        offer(Data([0x03]), to: &queue, refused: false)
+        offer(text("ls\r"), to: &queue, refused: false)
+        #expect(queue.waiting == Data([0x03]) + text("ls\r"))
+    }
+
+    @Test func controlCWorksAtTheLimit() {
+        let key = Data([0x03])
+        var queue = PTYInputQueue(limit: 4, pasteRoom: 4, smallWriteRoom: 4)
+        offer(text("12345678"), to: &queue, refused: false)
+        offer(text("x"), to: &queue, refused: false)
+        #expect(queue.cancels(key))
+        queue.cancel(with: key)
+        #expect(queue.waiting == key)
+        offer(text("ls\r"), to: &queue, refused: false)
+        #expect(queue.waiting == key + text("ls\r"))
+    }
+
     @Test func inputAfterARefusedPasteIsTaken() {
         var queue = PTYInputQueue(limit: 20, pasteRoom: 15)
         _ = queue.accept(text("0123456789"))
