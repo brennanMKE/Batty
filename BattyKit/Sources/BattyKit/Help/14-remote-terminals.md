@@ -136,7 +136,7 @@ With Remote Terminals on and a server paired, the Project Editor shows a **Serve
 
 ## Requests from programs
 
-- With a server whose Belfry supports it, a program in a remote terminal, such as an agent running `batty`, can ask the Batty you are looking at for something. It can only ask about the Session its terminal is in.
+- With a server whose Belfry supports it, a program in a remote terminal, such as an agent running `batty`, can ask the Batty you are looking at for something. It can only ask about the Session its terminal is in, or to show another terminal of that server.
 - Each server's **Requests from programs** setting in Settings → Remote Terminals chooses **Ask First** (the default) or **Never**.
 - With **Ask First**, Batty asks you before it changes anything. It answers without asking when a program sends a notification, or wants to know which Session it is in, the titles and folders of that Session's Tabs on the same server, whether the Session has a Reminder, or which pictures Batty's own Background Sets have.
 - With **Never**, every request is declined, `batty notify` too. A program can still ring the bell or send a notification through its terminal's output, as in a local terminal.

@@ -124,6 +124,8 @@ struct RemoteRequestQuestionView: View {
         }
         .padding(14)
         .frame(width: Self.width)
+        // Without a container the identifier replaces those of the controls inside.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("remote-request.\(paneID)")
     }
 

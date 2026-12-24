@@ -66,6 +66,8 @@ nonisolated struct UITestGatewayTests {
         #expect(UITestGatewayOptions(environment: Self.uiTestEnvironment) == UITestGatewayOptions())
         #expect(!UITestGatewayOptions().secondServer)
         #expect(UITestGatewayOptions().titleCountFile == nil)
+        #expect(UITestGatewayOptions().requestFolder == nil)
+        #expect(UITestGatewayOptions(environment: [UITestGatewayOptions.requestFolderEnvVar: "relative"]).requestFolder == nil)
     }
 
     @Test func channelOpenerIgnoresTheOptionsWithoutAScenario() {
@@ -315,6 +317,113 @@ nonisolated struct UITestGatewayTests {
         let info = try #require(try await terminals(client, .disconnected).first)
         #expect(info.controller == nil)
         #expect(info.controlledBy == nil)
+        client.stop()
+    }
+
+    // MARK: - Requests from programs
+
+    /// The stand-in's request folder, and a controller stream of `uitest-asking`.
+    private final class Requests {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "uitest-gateway-\(UUID().uuidString)")
+        let client: GatewayClient
+        let events = AsyncMailbox<GatewayStreamEvent>()
+        let handle: GatewayStreamHandle
+
+        init(accepts: [String] = ["batty/1"], beforeAttach: [String: String] = [:]) async throws {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for (name, json) in beforeAttach { try Data(json.utf8).write(to: folder.appending(path: name), options: .atomic) }
+            let options = UITestGatewayOptions(environment: [UITestGatewayOptions.requestFolderEnvVar: folder.path])
+            client = GatewayClient(opener: UITestGatewayChannelOpener(scenario: .requests, options: options), clock: TestClock())
+            _ = await client.awaitConnected()
+            handle = client.openStream(
+                target: GatewayServerTarget(pin: UITestGatewayFixture.pin(for: .requests)), terminalID: UITestGatewayFixture.askingTerminal,
+                role: .controller, ifUncontrolled: false, since: nil, resume: false, accepts: accepts, app: nil) { [events] in events.put($0) }
+        }
+
+        func write(_ json: String, to name: String) throws {
+            try Data(json.utf8).write(to: folder.appending(path: name), options: .atomic)
+        }
+
+        func nextRequest() async throws -> ClientRequest {
+            let event = await events.next { if case .frame(.clientRequest) = $0 { true } else { false } }
+            guard case .frame(.clientRequest(let request))? = event else { throw UITestGatewayTestError.unexpectedReply }
+            return request
+        }
+
+        /// The stand-in writes a file before it takes the next frame, so once it echoes this it has.
+        func settle() async throws {
+            handle.send(.input(Data("settled".utf8)))
+            _ = try #require(await events.next { $0 == .frame(.output(Data("settled".utf8))) })
+        }
+
+        func text(_ name: String) -> String? { try? String(contentsOf: folder.appending(path: name), encoding: .utf8) }
+
+        func end() {
+            client.stop()
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    private static let ask = #"{"terminal": "uitest-asking", "request": {"id": "r1", "token": "batty/1", "body": "{}"}}"#
+    private static let heldAsk = #"{"terminal": "uitest-asking", "hold": true, "request": {"id": "r1", "token": "batty/1", "body": "{}"}}"#
+
+    @Test func requestIsSentThenProceedsAndItsAnswerIsRecorded() async throws {
+        let requests = try await Requests()
+        defer { requests.end() }
+        try requests.write(Self.ask, to: "1.send")
+        #expect(try await requests.nextRequest() == ClientRequest(id: "r1", token: "batty/1", body: "{}"))
+        requests.handle.send(.clientReply(ClientRequestReply(id: "r1", answer: .received)))
+        #expect(try await requests.nextRequest() == ClientRequest(id: "r1", token: "batty/1", proceed: true))
+        requests.handle.send(.clientReply(ClientRequestReply(id: "r1", answer: .done, body: "answer")))
+        try await requests.settle()
+        #expect(requests.text("r1.received") == "")
+        #expect(requests.text("r1.done") == "answer")
+        #expect(requests.text("uitest-asking.input") == "settled")
+        #expect(requests.text("1.send") == nil)
+    }
+
+    @Test func heldRequestDoesNotProceed() async throws {
+        let requests = try await Requests()
+        defer { requests.end() }
+        try requests.write(Self.heldAsk, to: "1.send")
+        _ = try await requests.nextRequest()
+        requests.handle.send(.clientReply(ClientRequestReply(id: "r1", answer: .received)))
+        try requests.write(#"{"terminal": "uitest-asking", "request": {"id": "r1", "token": "batty/1", "cancelled": true, "reason": "timedOut"}}"#, to: "2.send")
+        #expect(try await requests.nextRequest() == ClientRequest(id: "r1", token: "batty/1", cancelled: true, reason: .timedOut))
+    }
+
+    @Test func requestWrittenBeforeTheStreamIsSentOnceItOpens() async throws {
+        let requests = try await Requests(beforeAttach: ["1.send": Self.ask])
+        defer { requests.end() }
+        #expect(try await requests.nextRequest().id == "r1")
+    }
+
+    @Test func requestOfAKindTheStreamDidNotListIsUnsupported() async throws {
+        let requests = try await Requests(accepts: ["open/1"], beforeAttach: ["1.send": Self.ask])
+        defer { requests.end() }
+        try await requests.settle()
+        #expect(requests.text("r1.unsupported") == "")
+    }
+
+    @Test func dropEndsTheStreamAndFreesTheTerminal() async throws {
+        let requests = try await Requests()
+        defer { requests.end() }
+        try requests.write(#"{"terminal": "uitest-asking"}"#, to: "1.drop")
+        let ended = await requests.events.next { if case .ended = $0 { true } else { false } }
+        guard case .ended(.failed, _)? = ended else {
+            Issue.record("expected the stream to fail")
+            return
+        }
+        #expect(try await terminals(requests.client, .requests).allSatisfy { $0.controlledBy == nil })
+    }
+
+    @Test func requestsScenarioListsAnOwnTerminalAndItsChild() async throws {
+        let client = try await connectedClient(.requests)
+        let list = try await terminals(client, .requests)
+        #expect(list.map(\.id) == [UITestGatewayFixture.askingTerminal, UITestGatewayFixture.workerTerminal])
+        let mine = list.map { RemoteTerminalOwnership.isOwn($0, myKeyHash: UITestGatewayFixture.deviceKeyHash, myClient: BelfryTerminalTags.currentClientName) }
+        #expect(mine == [true, false])
+        #expect(list.last?.parent == UITestGatewayFixture.askingTerminal)
         client.stop()
     }
 }

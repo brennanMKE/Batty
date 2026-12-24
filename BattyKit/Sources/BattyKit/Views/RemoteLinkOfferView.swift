@@ -39,6 +39,8 @@ struct RemoteLinkOfferView: View {
         }
         .padding(14)
         .frame(width: 340)
+        // Without a container the identifier replaces those of the controls inside.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("remote-link-offer.\(paneID)")
     }
 }

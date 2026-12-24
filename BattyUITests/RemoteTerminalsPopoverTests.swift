@@ -106,6 +106,7 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
         let primary = row.buttons["remote-terminals.row.primary"]
         XCTAssertTrue(primary.waitForExistence(timeout: 5))
         XCTAssertTrue(primary.label.hasPrefix("Observe"), "the primary button is Observe, got \(primary.label)")
+        keepScreenshot("needs-you")
         primary.click()
 
         let chip = BattyUITestHarness.tabChip(named: "uitest-remote-ready", in: app)

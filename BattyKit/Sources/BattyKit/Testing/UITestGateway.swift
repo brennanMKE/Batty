@@ -15,6 +15,8 @@ nonisolated enum UITestGatewayScenario: String, CaseIterable, Sendable {
     case disconnected, mixed, empty
     /// A terminal that a program in one of this Mac's terminals started, and that asks.
     case startedFromTerminal = "started-from-terminal"
+    /// Two terminals whose programs can ask this Mac for something (`UITestGatewayOptions.requestFolder`).
+    case requests
 }
 
 nonisolated enum UITestGateway {
@@ -23,8 +25,12 @@ nonisolated enum UITestGateway {
     static let testModeEnvVar = "BATTY_UI_TEST_MODE"
     static let readyTitle = "uitest-remote-ready"
     /// The first row ends in an OSC 8 file link, columns 20 to 59.
-    static let replayScreen = "\u{1B}]2;uitest-remote-ready\u{07}uitest-remote-ready "
+    static let replayScreen = replayScreen(title: readyTitle)
+
+    static func replayScreen(title: String) -> String {
+        "\u{1B}]2;\(title)\u{07}\(title) "
         + "\u{1B}]8;;file:///srv/uitest/a%20b.txt\u{1B}\\\(String(repeating: "osc8-link-", count: 4))\u{1B}]8;;\u{1B}\\\r\n$ "
+    }
 
     /// Both variables are needed; anything else is nil.
     static func scenario(in environment: [String: String]) -> UITestGatewayScenario? {
@@ -38,16 +44,21 @@ nonisolated enum UITestGateway {
 nonisolated struct UITestGatewayOptions: Sendable, Equatable {
     static let secondServerEnvVar = "BATTY_UI_TEST_SECOND_SERVER"
     static let titleCountFileEnvVar = "BATTY_UI_TEST_REMOTE_TITLES"
+    static let requestFolderEnvVar = "BATTY_UI_TEST_REMOTE_REQUESTS"
 
     var secondServer = false
     /// An attached terminal keeps changing its title and writes how many it sent here.
     var titleCountFile: String?
+    /// Where a test leaves requests for the stand-in to send and reads the answers
+    /// (`UITestGatewayRequests`).
+    var requestFolder: String?
 
     init() {}
 
     init(environment: [String: String]) {
         secondServer = environment[Self.secondServerEnvVar] == "1"
         titleCountFile = environment[Self.titleCountFileEnvVar]
+        requestFolder = environment[Self.requestFolderEnvVar].flatMap { $0.hasPrefix("/") ? $0 : nil }
     }
 }
 
@@ -90,6 +101,9 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
     static let secondServerName = "UITest Two"
     static let secondServerPin = String(repeating: "9", count: 64)
     static let capabilities = [ServerCapability.streamIfUncontrolled, ServerCapability.terminalStatus]
+    static let requestCapabilities = capabilities + [ServerCapability.clientRequests, ServerCapability.openLink]
+    static let askingTerminal = "uitest-asking"
+    static let workerTerminal = "uitest-worker"
     static let me = TerminalCreator.device(name: deviceName, keyHash: deviceKeyHash)
 
     static func pin(for scenario: UITestGatewayScenario) -> String {
@@ -98,9 +112,11 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
         case .mixed: String(repeating: "2", count: 64)
         case .empty: String(repeating: "3", count: 64)
         case .startedFromTerminal: String(repeating: "4", count: 64)
+        case .requests: String(repeating: "5", count: 64)
         }
     }
 
+    let scenario: UITestGatewayScenario
     let options: UITestGatewayOptions
     let pin: String
     let server: GatewayPairedServer
@@ -115,8 +131,10 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
     private var endsAfterFirstListing: Set<String>
 
     init(scenario: UITestGatewayScenario, options: UITestGatewayOptions = UITestGatewayOptions(), now: Date = Date()) {
+        self.scenario = scenario
         self.options = options
         pin = Self.pin(for: scenario)
+        let capabilities = scenario == .requests ? Self.requestCapabilities : Self.capabilities
         let fixed = Date(timeIntervalSince1970: 1_780_000_000)
         second = options.secondServer ? GatewayPairedServer(
             pin: Self.secondServerPin, name: Self.secondServerName, pairedAt: fixed, lastConnectedAt: nil,
@@ -128,14 +146,14 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
             pin: pin, name: Self.serverName, pairedAt: fixed, lastConnectedAt: nil,
             addresses: [GatewayServerAddress(kind: .manual, host: "uitest.invalid", port: 4100)], lastWorkingAddress: nil,
             shortName: Self.serverName,
-            details: GatewayServerDetails(serverVersion: "uitest", platform: nil, capabilities: Self.capabilities, learnedAt: fixed),
+            details: GatewayServerDetails(serverVersion: "uitest", platform: nil, capabilities: capabilities, learnedAt: fixed),
             isDefault: true)
-        serverInfo = ServerInfo(name: Self.serverName, serverVersion: "uitest", keyHash: pin, capabilities: Self.capabilities)
+        serverInfo = ServerInfo(name: Self.serverName, serverVersion: "uitest", keyHash: pin, capabilities: capabilities)
         device = DeviceInfo(deviceName: Self.deviceName, keyHash: Self.deviceKeyHash, permissions: ["controlOwn", "observeOthers", "observeLocal"])
         func terminal(_ id: String, age: TimeInterval, controller: String? = nil, controlledBy: TerminalCreator? = nil,
                       attention: TerminalAttention = .none, purpose: TerminalPurpose = .interactive,
-                      client: String = BelfryTerminalTags.currentClientName, parent: String? = nil) -> TerminalInfo {
-            TerminalInfo(id: id, title: id, workingDirectory: "/srv/uitest", createdAt: now.addingTimeInterval(-age),
+                      command: String? = nil, client: String = BelfryTerminalTags.currentClientName, parent: String? = nil) -> TerminalInfo {
+            TerminalInfo(id: id, title: id, workingDirectory: "/srv/uitest", command: command, createdAt: now.addingTimeInterval(-age),
                          lastOutputAt: now.addingTimeInterval(-age / 2), columns: 80, rows: 24,
                          controller: controller, controlledBy: controlledBy, creator: Self.me,
                          client: client, attention: attention, purpose: purpose, parent: parent)
@@ -160,6 +178,13 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
         case .startedFromTerminal:
             terminals = [terminal("uitest-started", age: 300, attention: TerminalAttention(level: .question, reason: "Proceed?"),
                                   client: "belfry", parent: "uitest-ended-parent")]
+            endsAfterFirstListing = []
+        case .requests:
+            terminals = [
+                terminal(Self.askingTerminal, age: 600),
+                // As `belfry create --as-parent` makes it from the first one.
+                terminal(Self.workerTerminal, age: 300, command: "claude --resume", client: "belfry", parent: Self.askingTerminal),
+            ]
             endsAfterFirstListing = []
         }
     }
@@ -217,6 +242,11 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
         }
     }
 
+    /// What the terminal calls itself. Two Tabs with one title couldn't be told apart.
+    func title(ofTerminal id: String) -> String {
+        scenario == .requests ? id : UITestGateway.readyTitle
+    }
+
     enum Attach {
         case attached
         case gone
@@ -255,6 +285,7 @@ nonisolated final class UITestGatewayConnection: @unchecked Sendable {
     private struct Stream {
         var terminalID: String
         var role: TerminalRole
+        var accepts: [String]
     }
 
     private let fd: Int32
@@ -267,6 +298,7 @@ nonisolated final class UITestGatewayConnection: @unchecked Sendable {
     private var streams: [UInt64: Stream] = [:]
     private var ended = false
     private var titleTimers: [any DispatchSourceTimer] = []
+    private var requests: UITestGatewayRequests?
 
     init(fd: Int32, fixture: UITestGatewayFixture, onEnded: @escaping @Sendable (UITestGatewayConnection) -> Void) {
         self.fd = fd
@@ -288,6 +320,11 @@ nonisolated final class UITestGatewayConnection: @unchecked Sendable {
             source.setCancelHandler { closer.release() }
             readSource = source
             source.resume()
+            if let folder = fixture.options.requestFolder {
+                requests = UITestGatewayRequests(folder: URL(filePath: folder, directoryHint: .isDirectory), queue: queue) { [weak self] in
+                    self?.sendRequests()
+                }
+            }
         }
     }
 
@@ -335,16 +372,42 @@ nonisolated final class UITestGatewayConnection: @unchecked Sendable {
         case .controlled(let info):
             send(.streamEnded(GatewayStreamEnded(streamID: open.streamID, reason: .controlled, terminal: info)))
         case .attached:
-            streams[open.streamID] = Stream(terminalID: open.terminalID, role: open.role)
+            streams[open.streamID] = Stream(terminalID: open.terminalID, role: open.role, accepts: open.accepts)
+            let title = fixture.title(ofTerminal: open.terminalID)
             for frame: StreamFrame in [
                 .geometry(TerminalGrid(columns: 80, rows: 24)),
-                .replay(Data(UITestGateway.replayScreen.utf8)),
+                .replay(Data(UITestGateway.replayScreen(title: title).utf8)),
                 .replayEnd,
-                .metadata(TerminalMetadata(title: UITestGateway.readyTitle)),
+                .metadata(TerminalMetadata(title: title)),
             ] {
                 send(.streamData(streamID: open.streamID, frame: frame.encoded()))
             }
             animateTitle(streamID: open.streamID)
+            sendRequests()
+        }
+    }
+
+    /// Sends what waits in the folder for a terminal that this connection serves. The rest stays
+    /// there, for the stream that comes later.
+    private func sendRequests() {
+        guard !ended, let requests else { return }
+        for (file, item) in requests.waiting() {
+            guard let streamID = streams.first(where: { $0.value.terminalID == item.terminal && $0.value.role == .controller })?.key else { continue }
+            requests.remove(file)
+            switch item.what {
+            case .request(let request, let holds):
+                // As Belfry: only a client that listed the kind is asked.
+                guard streams[streamID]?.accepts.contains(request.token) == true else {
+                    requests.record(ClientRequestReply(id: request.id, answer: .unsupported))
+                    continue
+                }
+                if request.proceed != true, request.cancelled != true { requests.tokensToProceed[request.id] = holds ? nil : request.token }
+                send(.streamData(streamID: streamID, frame: StreamFrame.clientRequest(request).encoded()))
+            case .drop:
+                streams[streamID] = nil
+                fixture.releaseControl(terminalID: item.terminal)
+                send(.streamEnded(GatewayStreamEnded(streamID: streamID, reason: .failed(.transport(domain: "UITestGateway", code: 0, message: "dropped by the UI test")), terminal: nil)))
+            }
         }
     }
 
@@ -371,6 +434,17 @@ nonisolated final class UITestGatewayConnection: @unchecked Sendable {
     private func streamFrame(_ frame: StreamFrame, stream: Stream, streamID: UInt64) {
         let reply: [StreamFrame]
         switch frame {
+        case .input(let data), .sequencedInput(_, let data):
+            if stream.role == .controller { requests?.recordInput(data, terminal: stream.terminalID) }
+        case .clientReply(let answer):
+            requests?.record(answer)
+        default:
+            break
+        }
+        switch frame {
+        case .clientReply(let answer) where answer.answer == .received:
+            let token = requests?.tokensToProceed.removeValue(forKey: answer.id)
+            reply = token.map { [.clientRequest(ClientRequest(id: answer.id, token: $0, proceed: true))] } ?? []
         case .input(let data):
             reply = stream.role == .controller ? [.output(data)] : [.error("observers can't send input")]
         case .sequencedInput(let seq, let data):
@@ -398,11 +472,99 @@ nonisolated final class UITestGatewayConnection: @unchecked Sendable {
         streams.removeAll()
         titleTimers.forEach { $0.cancel() }
         titleTimers.removeAll()
+        requests?.stop()
+        requests = nil
         writer?.cancel()
         writer = nil
         readSource?.cancel()
         readSource = nil
         logger.info("UI-test stand-in gateway: a channel closed")
         onEnded(self)
+    }
+}
+
+/// The folder a UI test and the stand-in share. The test writes `<name>.send` or `<name>.drop`,
+/// whole and at once; the stand-in takes it, and writes `<request id>.<answer>` with the answer's
+/// body and `<terminal>.input` with all that was typed into the terminal. Used on `queue` only.
+nonisolated final class UITestGatewayRequests: @unchecked Sendable {
+    struct Item: Decodable {
+        enum What {
+            /// `holds`: the test sends `proceed` itself, or never.
+            case request(ClientRequest, holds: Bool)
+            /// The server's connection to the terminal is lost.
+            case drop
+        }
+
+        let terminal: String
+        let what: What
+
+        private enum CodingKeys: String, CodingKey { case terminal, request, hold }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            terminal = try container.decode(String.self, forKey: .terminal)
+            what = if let request = try container.decodeIfPresent(ClientRequest.self, forKey: .request) {
+                .request(request, holds: try container.decodeIfPresent(Bool.self, forKey: .hold) ?? false)
+            } else {
+                .drop
+            }
+        }
+    }
+
+    private let folder: URL
+    private var source: (any DispatchSourceFileSystemObject)?
+    private var input: [String: Data] = [:]
+    /// The requests that go on once the app has said `received`, and their kind.
+    var tokensToProceed: [String: String] = [:]
+
+    init?(folder: URL, queue: DispatchQueue, onChange: @escaping @Sendable () -> Void) {
+        self.folder = folder
+        let descriptor = Darwin.open(folder.path, O_EVTONLY | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            logger.error("UI-test stand-in gateway: no request folder at \(folder.path, privacy: .public)")
+            return nil
+        }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: queue)
+        source.setEventHandler(handler: onChange)
+        source.setCancelHandler { Darwin.close(descriptor) }
+        self.source = source
+        source.resume()
+    }
+
+    func stop() {
+        source?.cancel()
+        source = nil
+    }
+
+    /// In the order of their names.
+    func waiting() -> [(file: URL, item: Item)] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { ["send", "drop"].contains($0.pathExtension) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .compactMap { file in
+                guard let data = try? Data(contentsOf: file) else { return nil }
+                guard let item = try? JSONDecoder().decode(Item.self, from: data) else {
+                    logger.error("UI-test stand-in gateway: can't read \(file.lastPathComponent, privacy: .public)")
+                    return nil
+                }
+                return (file, item)
+            }
+    }
+
+    func remove(_ file: URL) {
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    func record(_ reply: ClientRequestReply) {
+        write(Data((reply.body ?? "").utf8), to: "\(reply.id).\(reply.answer.rawValue)")
+    }
+
+    func recordInput(_ data: Data, terminal: String) {
+        input[terminal, default: Data()].append(data)
+        write(input[terminal] ?? Data(), to: "\(terminal).input")
+    }
+
+    private func write(_ data: Data, to name: String) {
+        try? data.write(to: folder.appending(path: name), options: .atomic)
     }
 }

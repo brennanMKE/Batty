@@ -211,6 +211,25 @@ tools/export-ui-recordings.sh build/ui-tests/<run-id>/UITests.xcresult   # -> <r
   also include UI hierarchy snapshots and debug-description text; the helper exports only
   the clips.
 
+### Requests from programs in remote terminals (#1053)
+
+`RemoteRequestTests`, `RemoteRequestProjectTests` and `RemoteLinkRequestTests` ask as `batty` in a
+remote terminal does, and click the answer. The stand-in Paired Server inside the app
+(`BATTY_UI_TEST_FAKE_GATEWAY=requests`, `Testing/UITestGateway.swift`) plays Belfry's part. The
+test and the stand-in share the folder that `BATTY_UI_TEST_REMOTE_REQUESTS` names:
+
+| File | Written by | Meaning |
+|---|---|---|
+| `<name>.send` | the test | `{"terminal", "request", "hold"}`; `request` is Belfry's `ClientRequest`. After the app's `received` the stand-in sends `proceed`, unless `hold`. |
+| `<name>.drop` | the test | `{"terminal"}`: the terminal's connection is lost |
+| `<request id>.<answer>` | the stand-in | `received`, `done` (with the answer's body), `opened`, `declined`, `unsupported` |
+| `<terminal>.input` | the stand-in | Everything typed into the terminal |
+
+`Support/RemoteRequestHarness.swift` writes and reads them. To show that Batty does nothing with a
+request, send a second one that it answers at once (`settle()`) instead of waiting. The real Belfry
+server isn't part of these tests; `tools/run-remote-loop-vm.sh` has it. Their screenshots are named
+`gallery.request.*`, for `tools/export-ui-screenshots.sh`.
+
 ### View gallery screenshots (#0451)
 
 `BattyUITests/ViewGalleryTests` (on request only, see "Gating") produces review screenshots of the non-terminal view Panes
