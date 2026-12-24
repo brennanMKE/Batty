@@ -12,21 +12,19 @@ nonisolated struct NewSessionCommandRemoteTerminalTests {
     private static let context = BelfryTerminalContext(terminalID: "t-0996abcd", host: "cameron")
 
     /// The production connect step over a fake broker and app.
-    private func connect(endpoint: NSXPCListenerEndpoint?, warn: (String) -> Void) throws -> NSXPCListenerEndpoint {
-        try resolveProjectAppEndpoint {
-            AppConnectDance.resolveEndpoint(
-                fetchEndpoint: { _ in .endpoint(endpoint) },
-                resolveAppBundle: { .success(URL(fileURLWithPath: "/Applications/Batty.app", isDirectory: true)) },
-                launch: { _ in
-                    Issue.record("launched the app")
-                    return false
-                },
-                isAppRunning: { _ in false },
-                sleep: { _ in },
-                environment: Self.belfry,
-                warn: warn
-            )
-        }
+    private func connect(endpoint: NSXPCListenerEndpoint?, warn: (String) -> Void) -> Swift.Result<NSXPCListenerEndpoint, AppConnectDance.Failure> {
+        AppConnectDance.resolveEndpoint(
+            fetchEndpoint: { _ in .endpoint(endpoint) },
+            resolveAppBundle: { .success(URL(fileURLWithPath: "/Applications/Batty.app", isDirectory: true)) },
+            launch: { _ in
+                Issue.record("launched the app")
+                return false
+            },
+            isAppRunning: { _ in false },
+            sleep: { _ in },
+            environment: Self.belfry,
+            warn: warn
+        )
     }
 
     @Test(arguments: [[], ["--no-wait"]])
@@ -36,11 +34,9 @@ nonisolated struct NewSessionCommandRemoteTerminalTests {
         #expect(throws: ExitCode(XPCExitCode.appUnavailable)) {
             try command.run(
                 environment: Self.belfry,
-                connect: { try connect(endpoint: nil) { warnings.append($0) } },
-                open: { _ in
-                    Issue.record("opened the app")
-                    throw ExitCode.failure
-                })
+                steps: NewSessionCommand.Steps(
+                    connect: { connect(endpoint: nil) { warnings.append($0) } },
+                    open: { _ in Issue.record("opened the app") }))
         }
         #expect(warnings == [AgentContextNote.remoteCommandWarning(context: Self.context), AgentContextNote.remoteNotRunningMessage(context: Self.context)])
     }
@@ -55,8 +51,9 @@ nonisolated struct NewSessionCommandRemoteTerminalTests {
                     execute: { command in
                         try #require(command as? NewSessionCommand).run(
                             environment: Self.belfry,
-                            connect: { try connect(endpoint: nil) { warnings.append($0) } },
-                            open: { _ in Issue.record("opened the app") })
+                            steps: NewSessionCommand.Steps(
+                                connect: { connect(endpoint: nil) { warnings.append($0) } },
+                                open: { _ in Issue.record("opened the app") }))
                     })
             }
             #expect(warnings == [AgentContextNote.remoteCommandWarning(context: Self.context), AgentContextNote.remoteNotRunningMessage(context: Self.context)])
@@ -69,8 +66,9 @@ nonisolated struct NewSessionCommandRemoteTerminalTests {
         var events: [String] = []
         try command.run(
             environment: Self.belfry,
-            connect: { try connect(endpoint: endpoint) { events.append($0) } },
-            open: { _ in events.append("open") })
+            steps: NewSessionCommand.Steps(
+                connect: { connect(endpoint: endpoint) { events.append($0) } },
+                open: { _ in events.append("open") }))
         #expect(events == [AgentContextNote.remoteCommandWarning(context: Self.context), "open"])
     }
 
@@ -80,11 +78,12 @@ nonisolated struct NewSessionCommandRemoteTerminalTests {
         var opened: [URL] = []
         try command.run(
             environment: environment,
-            connect: {
-                Issue.record("connected before opening")
-                throw ExitCode.failure
-            },
-            open: { opened.append($0) })
+            steps: NewSessionCommand.Steps(
+                connect: {
+                    Issue.record("connected before opening")
+                    return .failure(.appUnavailable)
+                },
+                open: { opened.append($0) }))
         #expect(opened.count == 1)
     }
 }

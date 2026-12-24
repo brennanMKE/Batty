@@ -26,7 +26,7 @@ public protocol ServerStatsFetching: AnyObject, Sendable {
 
 /// One ephemeral `URLSession` with a 2 s timeout. A self-signed certificate
 /// is trusted only for a loopback host. Without `followsRedirects`, a redirect
-/// is the answer, so a probe never leaves the address it was given.
+/// is the answer, and no proxy is asked, so a probe never leaves the address it was given.
 public nonisolated final class URLSessionHTTPProbe: NSObject, HTTPProbing, ServerStatsFetching, URLSessionTaskDelegate, @unchecked Sendable {
     public static let timeout: TimeInterval = 2
     private let followsRedirects: Bool
@@ -39,6 +39,7 @@ public nonisolated final class URLSessionHTTPProbe: NSObject, HTTPProbing, Serve
         if !followsRedirects {
             configuration.httpCookieStorage = nil
             configuration.urlCredentialStorage = nil
+            configuration.connectionProxyDictionary = [:]
         }
         configuration.timeoutIntervalForRequest = Self.timeout
         configuration.timeoutIntervalForResource = Self.timeout

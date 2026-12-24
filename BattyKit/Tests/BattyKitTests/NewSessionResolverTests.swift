@@ -174,16 +174,9 @@ struct NewSessionResolverTests {
         #expect(match?.paneID == firstPaneID)
     }
 
-    /// #0380 round 3 review (B1): the exact `$HOME` collision scenario.
-    /// A cold launch creates `Session 1` at `$HOME` (`WindowRuntime.init`)
-    /// *and* the requested Session — both can qualify against an empty
-    /// `before` snapshot once their paths resolve, since neither id was
-    /// present beforehand. `findNewSessions` must surface both rather than
-    /// silently resolving to one, so the caller (`NewSessionCommand`) can
-    /// tell the difference between "found it" and "can't tell which one is
-    /// new" instead of ever returning `Session 1`'s id for a `batty ~`
-    /// request that actually wanted the freshly created one.
-    @Test func returnsBothCandidatesWhenAColdLaunchDefaultSessionCollidesWithTheRequestedPath() {
+    /// Two agents that open one folder at the same time: both Sessions come
+    /// back, so the caller can say that it can't tell which is new.
+    @Test func returnsBothCandidatesWhenTwoNewSessionsShareThePath() {
         let before = Self.payload(sessions: [])
         let defaultSessionID = UUID()
         let defaultPaneID = UUID()

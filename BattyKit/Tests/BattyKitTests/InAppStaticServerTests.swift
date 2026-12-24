@@ -671,11 +671,6 @@ struct ServerEntryInAppDisplayTests {
         #expect(ServerEntryDisplay.stateText(.stopped(exitCode: nil, reason: .requested), isResponding: nil, kind: .inApp) == "Stopped")
     }
 
-    @Test func stopShownForInAppListening() {
-        #expect(ServerEntryDisplay.showsStop(.listening(pid: nil), canStop: true, kind: .inApp))
-        #expect(!ServerEntryDisplay.showsStop(.listening(pid: nil), canStop: true, kind: .external))
-    }
-
     @Test func nameOfAPhotonServeIsTheFolder() {
         let entry = ServerEntry(port: 52200, backend: ExternalProcessServerBackend(), startsBackendOnSetUp: false)
         entry.served = ("/Users/x/my-site", .photon)

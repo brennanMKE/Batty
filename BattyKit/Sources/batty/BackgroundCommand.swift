@@ -54,15 +54,8 @@ struct BackgroundListCommand: ParsableCommand {
                 for warning in reply.warnings { fputs("batty: warning: \(warning)\n", stderr) }
                 print(Self.table(reply.images))
             }
-        case .unreachable:
-            fputs("batty: app unavailable\n", stderr)
-            throw ExitCode(XPCExitCode.appUnavailable)
-        case .requestFailed(let message):
-            fputs("batty: request failed — \(message)\n", stderr)
-            throw ExitCode(XPCExitCode.requestFailed)
-        case .appTerminated:
-            fputs("batty: app terminated\n", stderr)
-            throw ExitCode(XPCExitCode.sessionTerminated)
+        case let failed:
+            try failed.fail()
         }
     }
 

@@ -28,6 +28,30 @@ struct ServerPayloadTests {
         #expect(object["tabID"] == nil)
     }
 
+    @Test func theNewKeysAreAbsentWhenUnset() throws {
+        let reply = ServerReply(serverID: UUID(), url: "u", state: .listening, created: true)
+        let item = ServerListItem(serverID: UUID(), name: "go", port: 1, kind: .terminal, state: .starting, url: "u")
+        for data in [try JSONEncoder().encode(reply), try JSONEncoder().encode(item)] {
+            let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect(object.keys.filter { ["listenerSource", "portHolder", "otherPorts", "commandPending"].contains($0) }.isEmpty)
+        }
+    }
+
+    @Test func aReplyWithoutTheNewKeysDecodes() throws {
+        let old = #"{"serverID":"00000000-0000-0000-0000-000000000001","url":"u","state":"listening","created":true}"#
+        let reply = try JSONDecoder().decode(ServerReply.self, from: Data(old.utf8))
+        #expect(reply.listenerSource == nil && reply.portHolder == nil && reply.otherPorts == nil && reply.commandPending == nil)
+    }
+
+    @Test func theNewKeysRoundTrip() throws {
+        var reply = ServerReply(serverID: UUID(), url: "u", state: .listening, created: true)
+        reply.listenerSource = .other
+        reply.portHolder = ServerPortHolder(pid: 4121, name: "node")
+        reply.otherPorts = [5174]
+        reply.commandPending = true
+        #expect(try roundTripOffActor(reply) == reply)
+    }
+
     @Test func listReplyRoundTrips() throws {
         let reply = ServerListReply(servers: [
             ServerListItem(serverID: UUID(), name: "go", port: 8083, kind: .terminal, state: .listening, url: "http://127.0.0.1:8083/", pid: 42, terminalPaneID: UUID(), terminalTabID: UUID(), processPaneID: UUID()),

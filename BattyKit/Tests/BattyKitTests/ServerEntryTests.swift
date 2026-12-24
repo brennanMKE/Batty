@@ -27,6 +27,13 @@ final class FakePortScanner: PortListenerScanning, @unchecked Sendable {
         scans += 1
         return listeners.contains(pid)
     }
+
+    /// What `listeningPorts(of:)` finds, by pid.
+    var ports: [pid_t: [UInt16]] = [:]
+
+    func listeningPorts(of pids: [pid_t]) async -> Set<UInt16> {
+        Set(pids.flatMap { ports[$0] ?? [] })
+    }
 }
 
 /// A process table for Stop decisions. Pids sit above macOS's highest pid
@@ -53,8 +60,15 @@ final class FakeProcessTable: ProcessTableReading, @unchecked Sendable {
         add(ProcessRecord(pid: Self.login, ppid: Self.batty, pgid: Self.login, uid: 0))
         add(ProcessRecord(pid: Self.shell, ppid: Self.login, pgid: Self.shell, tpgid: Self.jobLeader))
         environments[Self.shell] = ["HOME=/tmp", ServerJobResolver.tabEnvironmentEntry(tabID)]
-        add(ProcessRecord(pid: Self.jobLeader, ppid: Self.shell, pgid: Self.jobLeader, startSeconds: 10))
-        add(ProcessRecord(pid: Self.listener, ppid: Self.jobLeader, pgid: Self.jobLeader, startSeconds: 11))
+        startServerJob()
+    }
+
+    /// The `go run .` job, in front, as at first or after a Restart typed it
+    /// again.
+    func startServerJob(startSeconds: UInt64 = 10) {
+        add(ProcessRecord(pid: Self.jobLeader, ppid: Self.shell, pgid: Self.jobLeader, startSeconds: startSeconds))
+        add(ProcessRecord(pid: Self.listener, ppid: Self.jobLeader, pgid: Self.jobLeader, startSeconds: startSeconds + 1))
+        setForeground(Self.jobLeader)
     }
 
     func add(_ record: ProcessRecord) {
@@ -64,6 +78,18 @@ final class FakeProcessTable: ProcessTableReading, @unchecked Sendable {
     /// Puts group `pgid` in front in the Tab's terminal.
     func setForeground(_ pgid: pid_t) {
         records[Self.shell]?.tpgid = pgid
+    }
+
+    /// Removes group `pgid`; the shell is in front again if it was.
+    func endJob(_ pgid: pid_t) {
+        records = records.filter { $0.value.pgid != pgid }
+        if records[Self.shell]?.tpgid == pgid { setForeground(Self.shell) }
+    }
+
+    /// A job of the Tab's shell, in front, with one process.
+    func startJob(_ pid: pid_t, name: String = "", startSeconds: UInt64 = 20) {
+        add(ProcessRecord(pid: pid, ppid: Self.shell, pgid: pid, startSeconds: startSeconds, name: name))
+        setForeground(pid)
     }
 
     private(set) var snapshotReads = 0
@@ -87,29 +113,45 @@ final class FakeProcessTable: ProcessTableReading, @unchecked Sendable {
 
 final class FakeHTTPProbe: HTTPProbing, @unchecked Sendable {
     var result: ProbeResult = .noResponse("refused")
+    /// Answers for single URLs, before `result`.
+    var results: [String: ProbeResult] = [:]
     var probes = 0
 
     func probe(_ url: URL) async -> ProbeResult {
         probes += 1
-        return result
+        return results[url.absoluteString] ?? result
     }
 }
 
 @MainActor
 final class FakeServerTerminalSink: ServerTerminalSink {
     var armed: [String] = []
-    var willType: [() -> Void] = []
+    private(set) var deliveries: [FakeCommandDelivery] = []
+    /// What `runLine` answers.
+    var takesInput = true
+    var onRun: ((String) -> Void)?
     var ran: [String] = []
     var observers: [UUID: (Int?) -> Void] = [:]
     var shellExited = false
     var reportedShellPID: pid_t?
 
-    func armStartupCommand(_ line: String, onWillType: @escaping () -> Void) {
+    var foregroundPID: pid_t?
+
+    func armStartupCommand(_ line: String, events: @escaping (StartupCommandDeliveryEvent) -> Void) -> ServerCommandDelivery? {
         armed.append(line)
-        willType.append(onWillType)
+        let delivery = FakeCommandDelivery(line: line, events: events)
+        deliveries.append(delivery)
+        return delivery
     }
-    func fireWillType() { for callback in willType { callback() } }
-    func runLine(_ line: String) -> Bool { ran.append(line); return true }
+    /// The lines that reached the shell from `armStartupCommand`.
+    var typed: [String] { deliveries.filter(\.isTyped).map(\.line) }
+    func fireWillType() { for delivery in deliveries { delivery.type() } }
+    func runLine(_ line: String) -> Bool {
+        guard takesInput else { return false }
+        ran.append(line)
+        onRun?(line)
+        return true
+    }
     func addCommandFinishedObserver(_ observer: @escaping (Int?) -> Void) -> UUID {
         let id = UUID()
         observers[id] = observer
@@ -117,6 +159,37 @@ final class FakeServerTerminalSink: ServerTerminalSink {
     }
     func removeCommandFinishedObserver(_ id: UUID) { observers.removeValue(forKey: id) }
     func finish(_ code: Int?) { for observer in Array(observers.values) { observer(code) } }
+}
+
+@MainActor
+final class FakeCommandDelivery: ServerCommandDelivery {
+    let line: String
+    private(set) var isTyped = false
+    private(set) var isCancelled = false
+    private let events: (StartupCommandDeliveryEvent) -> Void
+
+    init(line: String, events: @escaping (StartupCommandDeliveryEvent) -> Void) {
+        self.line = line
+        self.events = events
+    }
+
+    func type() {
+        guard !isTyped, !isCancelled else { return }
+        isTyped = true
+        events(.willType)
+    }
+
+    func dismiss() {
+        guard !isTyped, !isCancelled else { return }
+        isCancelled = true
+        events(.abandoned)
+    }
+
+    func cancel() -> Bool {
+        guard !isTyped else { return false }
+        dismiss()
+        return true
+    }
 }
 
 @MainActor
@@ -151,6 +224,7 @@ struct ServerEntryTests {
         let id = UUID()
         tabID = id
         table = FakeProcessTable(tabID: id)
+        signaller.table = table
     }
 
     func terminalBackend(command: String = "go run .", sink: FakeServerTerminalSink? = nil, present: @escaping () -> Bool = { true }, spawnBaseline: ShellSpawnBaseline? = nil) -> TerminalTabServerBackend {
@@ -203,10 +277,10 @@ struct ServerEntryTests {
     @Test func listenerOwnedByAnotherUserShowsListeningWithoutPid() async {
         let content = content()
         await active(content)
+        sink.fireWillType()
         probe.result = .answered(status: 301)
         await content.performTick()
         #expect(content.state == .listening(pid: nil))
-        #expect(!content.canStop)
     }
 
     @Test func commandFinishedWithoutStopIsCrashedWithExitCode() {
@@ -243,6 +317,7 @@ struct ServerEntryTests {
         signaller.diesOn = []
         content.stop()
         _ = await content.waitForState { $0 == .stopping }
+        table.endJob(FakeProcessTable.jobLeader)
         sink.finish(130)
         await clock.waitForSleepers(1)
         await clock.advance(by: .milliseconds(250))
@@ -337,9 +412,9 @@ struct ServerEntryTests {
         #expect(content.state == .listening(pid: FakeProcessTable.listener))
     }
 
-    /// The review's case: another Tab's agent already serves the port, in a
-    /// group under its own shell.
-    @Test func stopRefusesAListenerNotDescendedFromTheTabShell() async {
+    /// Another Tab's agent already serves the port, in a group under its own
+    /// shell: it is never this server, and never signalled.
+    @Test func aListenerOfAnotherTabThatWasThereFirstNeitherCountsNorIsSignalled() async {
         let content = content()
         table.add(ProcessRecord(pid: 100_250, ppid: FakeProcessTable.batty, pgid: 100_250, uid: 0))
         table.add(ProcessRecord(pid: 100_650, ppid: 100_250, pgid: 100_650))
@@ -349,26 +424,26 @@ struct ServerEntryTests {
         await active(content)
         scanner.listener = 100_950
         await content.performTick()
-        #expect(content.state == .listening(pid: 100_950))
-        #expect(content.listenerPid == 100_950)
-        #expect(content.stopRefusal != nil)
-        #expect(!content.canStop)
-        #expect(!content.canRestart)
-        #expect(await content.performStop() == false)
-        await content.performRestart()
-        #expect(signaller.sent.isEmpty)
-        #expect(sink.ran.isEmpty)
-        #expect(content.state == .listening(pid: 100_950))
+        #expect(content.state == .starting)
+        #expect(content.listenerPid == nil)
+        #expect(content.portHolder?.pid == 100_950)
+        sink.fireWillType()
+        await content.performTick()
+        #expect(content.state == .starting)
+        #expect(await content.performStop())
+        #expect(signaller.sent.allSatisfy { $0.0 == .processGroup(FakeProcessTable.jobLeader) })
+        #expect(content.portHolder?.pid == 100_950)
     }
 
-    @Test func stopRefusesAListenerFromAnotherApp() async {
+    @Test func aListenerOfAnotherAppThatWasThereFirstNeitherCountsNorIsSignalled() async {
         let content = content()
         table.add(ProcessRecord(pid: 100_960, ppid: 1, pgid: 100_960))
         await active(content)
         scanner.listener = 100_960
         await content.performTick()
-        #expect(content.stopRefusal != nil)
-        #expect(await content.performStop() == false)
+        #expect(content.state == .starting)
+        #expect(content.portHolder?.pid == 100_960)
+        #expect(await content.performStop())
         #expect(signaller.sent.isEmpty)
     }
 
@@ -397,6 +472,7 @@ struct ServerEntryTests {
         let content = content()
         table.environments[FakeProcessTable.shell] = ["HOME=/tmp"]
         await active(content)
+        sink.fireWillType()
         scanner.listener = FakeProcessTable.listener
         await content.performTick()
         #expect(content.stopRefusal != nil)
@@ -430,6 +506,7 @@ struct ServerEntryTests {
         let content = content(backend: terminalBackend(spawnBaseline: ShellSpawnBaseline(seconds: 40, microseconds: 0)))
         scanner.listener = FakeProcessTable.listener
         await active(content)
+        sink.fireWillType()
         await content.performTick()
         #expect(content.stopRefusal == nil)
         return content
@@ -453,8 +530,9 @@ struct ServerEntryTests {
         }
         addNewerTabServingThePort()
         await content.performTick()
-        #expect(content.stopRefusal?.contains("exited") == true)
+        #expect(content.listenerPid == nil)
         #expect(await content.performStop() == false)
+        #expect(content.lastOperationError?.contains("exited") == true)
         await content.performRestart()
         #expect(sink.ran.isEmpty)
         #expect(signaller.sent.isEmpty)
@@ -465,8 +543,9 @@ struct ServerEntryTests {
         table.add(ProcessRecord(pid: FakeProcessTable.shell, ppid: FakeProcessTable.login, pgid: FakeProcessTable.shell, isZombie: true))
         addNewerTabServingThePort()
         await content.performTick()
-        #expect(content.stopRefusal?.contains("exited") == true)
+        #expect(content.listenerPid == nil)
         #expect(await content.performStop() == false)
+        #expect(content.lastOperationError?.contains("exited") == true)
         #expect(signaller.sent.isEmpty)
     }
 
@@ -476,8 +555,9 @@ struct ServerEntryTests {
         table.add(ProcessRecord(pid: 100_210, ppid: FakeProcessTable.batty, pgid: 100_210, uid: 0, startSeconds: 51))
         table.add(ProcessRecord(pid: 100_610, ppid: 100_210, pgid: 100_610, startSeconds: 51))
         let content = content(backend: terminalBackend(spawnBaseline: ShellSpawnBaseline(seconds: 40, microseconds: 0)))
-        scanner.listener = FakeProcessTable.listener
         await active(content)
+        sink.fireWillType()
+        scanner.listener = FakeProcessTable.listener
         await content.performTick()
         #expect(content.stopRefusal?.contains("not found") == true)
         table.records.removeValue(forKey: 100_210)
@@ -540,9 +620,10 @@ struct ServerEntryTests {
 
     @Test func aNewerTabsListenerIsNeverSignalledThroughListenerEvidence() async {
         let content = content(backend: hideShellStartedAfterBaseline())
+        await active(content)
         addNewerTabServingThePort()
         table.environments[100_910] = [ServerJobResolver.tabEnvironmentEntry(UUID())]
-        await active(content)
+        sink.fireWillType()
         await content.performTick()
         #expect(content.stopRefusal != nil)
         #expect(await content.performStop() == false)
@@ -598,9 +679,11 @@ struct ServerEntryTests {
         let content = content(backend: hideShellStartedAfterBaseline())
         await active(content)
         ownShellExitedAndNewerTabServesThePort()
+        sink.fireWillType()
         await content.performTick()
-        #expect(content.stopRefusal?.contains("exited") == true)
+        #expect(content.listenerPid == nil)
         #expect(await content.performStop() == false)
+        #expect(content.lastOperationError?.contains("exited") == true)
         #expect(signaller.sent.isEmpty)
     }
 
@@ -610,8 +693,9 @@ struct ServerEntryTests {
         sink.fireWillType()
         ownShellExitedAndNewerTabServesThePort()
         await content.performTick()
-        #expect(content.stopRefusal?.contains("exited") == true)
+        #expect(content.listenerPid == nil)
         #expect(await content.performStop() == false)
+        #expect(content.lastOperationError?.contains("exited") == true)
         #expect(signaller.sent.isEmpty)
     }
 
@@ -677,8 +761,9 @@ struct ServerEntryTests {
 
     @Test func withoutAReportedShellPidTwoFreshHostShellsAreAmbiguous() async {
         let content = content(backend: hostShellsStartedAfterBaseline())
-        scanner.listener = 100_920
         await active(content)
+        sink.fireWillType()
+        scanner.listener = 100_920
         await content.performTick()
         #expect(content.stopRefusal?.contains("not found") == true)
         #expect(await content.performStop() == false)
@@ -734,6 +819,7 @@ struct ServerEntryTests {
         sink.reportedShellPID = 100_620
         scanner.listener = 100_920
         await active(content)
+        sink.fireWillType()
         await content.performTick()
         #expect(content.stopRefusal == nil)
         table.add(ProcessRecord(pid: 100_730, ppid: 100_630, pgid: 100_730, startSeconds: 61))
@@ -742,8 +828,9 @@ struct ServerEntryTests {
         sink.reportedShellPID = 100_630
         scanner.listener = 100_930
         await content.performTick()
-        #expect(content.stopRefusal?.contains("exited") == true)
+        #expect(content.listenerPid == nil)
         #expect(await content.performStop() == false)
+        #expect(content.lastOperationError?.contains("exited") == true)
         #expect(signaller.sent.isEmpty)
     }
 

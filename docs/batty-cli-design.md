@@ -125,12 +125,19 @@ defaults CLI flags to them (supacode `SUPACODE_SURFACE_ID`, cmux
 
 The earlier URL/snapshot/socket recommendation was superseded by #0265–#0274:
 
-- **Session creation** remains on `batty://` because Launch Services can start
-  the app and deliver the path with very little machinery. It is one-way, so
-  success only confirms that `/usr/bin/open` accepted the URL.
+- **Session creation** starts the app and then asks it over XPC
+  (`sessionNew`, #1140), which waits for the first window and answers with the
+  new Session's ids. The `batty://` URL remains for `--no-wait`, for people
+  without the broker, and for an older app.
 - **Queries and acknowledged mutations** use a launchd-managed broker plus a
   direct anonymous XPC endpoint exported by the app. The broker is only the
   rendezvous; after endpoint handoff the CLI talks directly to the app.
+  A request carries the latest time to start it (`XPCRequest.startBy`, at
+  most 10 s ahead). The app claims each request right before its work, or
+  takes it back at that time or once the connection ends, whichever comes
+  first; so a request that `batty` gave up on is never carried out later.
+  `batty` exits `13` when nothing was done and `5` when no answer came back
+  and it may have been done, and never tries again by itself (#1139).
 - **Local context** uses injected `BATTY_SESSION_ID`, `BATTY_PANE_ID`, and
   `BATTY_TAB_ID` environment variables, ignored when `BATTY_BUNDLE_ID`
   names the other app. `batty id` needs no IPC; targetable XPC
@@ -172,10 +179,10 @@ only if needed · **[skip]** off-mission for Batty.
 - `batty tab new [--pane] [-c <cmd> [--wait] [--notify]] [--cwd] [--background]` — new tab in the calling pane, optionally running a command and waiting for its exit status (`--timeout` counts from command start, plus a 30 s start bound; works in a hidden Pane, #0736). **Shipped over XPC (#0667, #0668).** *(supacode `tab new -i`, herdr `tab.create`)*
 - `batty pane close [--json]` and `batty session close [--json]` **shipped over XPC**. Both print nothing unless `--json` (#0754): `pane close` replies `paneID`, `sessionID`, `closedTabIDs` (Pane order) and `sessionClosed`; `session close` replies `sessionID`, `closedPaneIDs` (tree order) and `closedTabIDs`. `batty tab close [--tab <id>] [--json]` **[XPC, shipped, #0703]**: an emptied Pane or Session closes with it; a Tab running a command Batty started (`-c`, `--wait`) is refused (exit `4`) unless `--force` (#0779), and the app's last Tab is always refused; a command typed in the shell isn't detected. The refusal names the command and `--force`; a forced close's reply carries `endedCommand` (tab) or `endedCommands` (pane, session) when it ended a running command, and `closedTabIDs` lists only terminal Panes' Tabs (#0782). *(all three)*
 - `batty window new` — new window. *(Batty-specific; #0234)*
-- `batty server start --port N [--name S] [--url U] [--split right|down] [--pane P] [--no-process-view] [--wait [--timeout S]] -- <command…>` — run a dev server in a new terminal Pane split from the calling Pane and list it in the toolbar's Servers; once the port listens, a Process Status Pane on the listener opens below the terminal Pane. Re-running for the same port reuses the entry and its terminal and restarts; on a port a still-listening shared server holds it fails. Prints the server id (`serverID` in `--json`). **Shipped over XPC (#0648, #0692, 1.5.0).**
-- `batty server share --port N [--name S] [--url U] [--split right|down] [--pane P] [--no-process-view]` — list a server already listening on 127.0.0.1 and open a Process Status Pane on its pid beside the calling Pane; fails when nothing listens; a repeated share reuses the entry and the Pane. Replaces `attach` (removed, no alias). **Shipped over XPC (#0692, 1.5.0).**
+- `batty server start --port N [--name S] [--url U] [--split right|down] [--pane P] [--no-process-view] [--wait [--timeout S]] -- <command…>` — run a dev server in a new terminal Pane split from the calling Pane and list it in the toolbar's Servers; once the port listens, a Process Status Pane on the listener opens below the terminal Pane. Re-running for the same port reuses the entry and its terminal and restarts; on a port that another program or a still-listening shared server holds it fails before anything is typed (#1138). Prints the server id (`serverID` in `--json`). **Shipped over XPC (#0648, #0692, 1.5.0).**
+- `batty server share --port N [--name S] [--url U] [--split right|down] [--pane P] [--no-process-view]` — list a server already listening on 127.0.0.1 and open a Process Status Pane on its pid beside the calling Pane; fails when nothing listens; a repeated share reuses the entry and the Pane, and takes a new `--url`; refused for the port of a started server that another program holds. Replaces `attach` (removed, no alias). **Shipped over XPC (#0692, 1.5.0).**
 - `batty server list [--json]` — one line per server: id, name, port, kind (`terminal`, `external`, `static`), state, url, and the tailnet URL when set. **Shipped over XPC (#0692, 1.5.0).**
-- `batty server stop|restart (--port N | <server-id>)` — servers Batty started only (refused for a shared server); SIGINT, then SIGTERM, then SIGKILL; restart types the command again. **Shipped over XPC (#0648, 1.5.0).**
+- `batty server stop|restart (--port N | <server-id>)` — servers Batty started only (refused for a shared server); SIGINT, then SIGTERM, then SIGKILL; restart types the command again. Both act on the job of the server's own terminal, so they work before anything listens (#1129); "stopped" is only said once that job is gone and the shell is in front, and nothing is typed into a running program. Another program on the port is never signalled and is named in `portHolder` (#1138). **Shipped over XPC (#0648, 1.5.0).**
 - `batty server unshare (--port N | <server-id>)` — remove a shared server from the list without signalling it; refused for a server Batty started. **Shipped over XPC (#0692, 1.5.0).**
 - `batty server tailnet (--port N | <server-id>) [--off] [--json]` — share a listed server on the tailnet with `tailscale serve --bg --https=N http://127.0.0.1:N`, printing the id and the tailnet URL; `--off` turns off a mapping Batty made. It refuses a mapping Batty didn't make, including an identical one Batty found already in place and showed (adopted): Batty never removes that one, not even on quit, and the error names the `tailscale serve … off` command to run. `batty server share … --tailnet` shares and then does the same; if the tailnet step fails the share stands, the error goes to stderr and the exit is nonzero. **Shipped over XPC (#0694, 1.5.0).**
 - `batty server serve [<dir>] [--port N] [--engine builtin|photon] [--open] [--no-inject] [--split right|down] [--pane P]` — serve a folder on 127.0.0.1, listed in the toolbar's Servers; `--open` also opens it in the default browser. With no `--engine`, `serve` runs PhotonHTTP's `photon serve` in a terminal Pane split from the calling Pane when `photon` is installed, else Batty's built-in server; `--engine photon` fails when it isn't installed (#0693). The built-in server reloads open pages when a file changes (`--no-inject` turns that off); photon doesn't. `--split` and `--pane` apply to photon only. **Shipped over XPC (#0649, #0693, 1.5.0).**

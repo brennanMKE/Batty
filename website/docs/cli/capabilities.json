@@ -23,7 +23,7 @@
     },
     {
       "code" : 5,
-      "meaning" : "The app terminated while the request was in flight. In a remote terminal: the Batty showing it didn't answer; stderr says whether it may have been done."
+      "meaning" : "No answer came back: Batty quit or didn't answer in time; stderr says whether it may have been done. In a remote terminal: the Batty showing it didn't answer; stderr says whether it may have been done."
     },
     {
       "code" : 6,
@@ -52,6 +52,10 @@
     {
       "code" : 12,
       "meaning" : "In a remote terminal only: the user hasn't answered in the Batty showing it. It isn't done yet and may still happen; running it again doesn't help."
+    },
+    {
+      "code" : 13,
+      "meaning" : "Batty was busy and didn't start the request in time. Nothing was done; try again."
     },
     {
       "code" : 64,

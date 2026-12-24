@@ -53,6 +53,11 @@ public nonisolated struct ProcessRecord: Equatable, Sendable {
         ProcessStamp(pid: pid, startSeconds: startSeconds, startMicroseconds: startMicroseconds)
     }
 
+    /// "vim (pid 640)", for a message.
+    var label: String {
+        name.isEmpty ? "pid \(pid)" : "\(name) (pid \(pid))"
+    }
+
     /// The controlling terminal's path, such as `/dev/ttys004`.
     public var terminalPath: String? {
         guard terminalDevice != -1 else { return nil }
@@ -181,11 +186,15 @@ public nonisolated struct StopPlan: Equatable, Sendable {
     /// The group leader (group) or the root (tree), as found when planned.
     /// Nil when a group's leader had already exited.
     public var anchor: ProcessStamp?
+    /// For a group: its members when planned, each a descendant of the shell.
+    /// The child of a member that ended belongs to launchd, and is still ours.
+    public var members: Set<ProcessStamp>
 
-    public init(target: StopTarget, shell: ProcessStamp? = nil, anchor: ProcessStamp?) {
+    public init(target: StopTarget, shell: ProcessStamp? = nil, anchor: ProcessStamp?, members: Set<ProcessStamp> = []) {
         self.target = target
         self.shell = shell
         self.anchor = anchor
+        self.members = members
     }
 }
 
@@ -309,13 +318,34 @@ public nonisolated enum ServerJobResolver {
         guard snapshot.descends(listener, from: shell.pid) else {
             return .refused("pid \(listener) was not started from this server's terminal")
         }
-        let leader = snapshot.records[record.pgid].flatMap { $0.isZombie ? nil : $0.stamp }
-        let plan = StopPlan(target: .processGroup(record.pgid), shell: shell.stamp, anchor: leader)
+        return planGroupStop(group: record.pgid, shell: shell, snapshot: snapshot, selfPid: selfPid)
+    }
+
+    /// Group `pgid`, only when every member descends from `shell` and it is
+    /// not the shell's own.
+    public static func planGroupStop(group pgid: pid_t, shell: ProcessRecord, snapshot: ProcessSnapshot, selfPid: pid_t) -> ServerStopDecision {
+        let leader = snapshot.records[pgid].flatMap { $0.isZombie ? nil : $0.stamp }
+        var plan = StopPlan(target: .processGroup(pgid), shell: shell.stamp, anchor: leader)
         switch check(plan, snapshot: snapshot, selfPid: selfPid) {
-        case .proceed: return .signal(plan)
+        case .proceed:
+            plan.members = Set(snapshot.liveMembers(ofGroup: pgid).map(\.stamp))
+            return .signal(plan)
         case .gone: return .nothing
         case .refuse(let reason): return .refused(reason)
         }
+    }
+
+    /// Who is in front in a shell's terminal.
+    public enum Foreground: Equatable, Sendable {
+        case shell
+        case job(pid_t)
+        /// The shell has no terminal, so nothing is known.
+        case unknown
+    }
+
+    public static func foreground(of shell: ProcessRecord) -> Foreground {
+        if shell.tpgid <= 0 { return .unknown }
+        return shell.tpgid == shell.pgid ? .shell : .job(shell.tpgid)
     }
 
     public static func planTreeStop(listener: pid_t, snapshot: ProcessSnapshot, selfPid: pid_t) -> ServerStopDecision {
@@ -348,7 +378,7 @@ public nonisolated enum ServerJobResolver {
             }
             for member in members {
                 if protected.contains(member.pid) { return .refuse("pid \(member.pid) is Batty or one of its ancestors") }
-                if !snapshot.descends(member.pid, from: shell.pid) {
+                if !snapshot.descends(member.pid, from: shell.pid), !comes(member, from: plan.members, snapshot: snapshot) {
                     return .refuse("process group \(pgid) holds pid \(member.pid), which was not started from this server's terminal")
                 }
             }
@@ -359,6 +389,12 @@ public nonisolated enum ServerJobResolver {
             if let anchor = plan.anchor, record.stamp != anchor { return .refuse("pid \(root) was reused by another process") }
             return .proceed
         }
+    }
+
+    private static func comes(_ record: ProcessRecord, from members: Set<ProcessStamp>, snapshot: ProcessSnapshot) -> Bool {
+        if members.isEmpty { return false }
+        if members.contains(record.stamp) { return true }
+        return snapshot.ancestors(of: record.pid).contains { pid in snapshot.records[pid].map { members.contains($0.stamp) } ?? false }
     }
 }
 

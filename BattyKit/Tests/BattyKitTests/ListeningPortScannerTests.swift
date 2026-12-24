@@ -42,6 +42,14 @@ nonisolated struct ListeningPortScannerTests {
         #expect(ListeningPortScanner.listeners(port: socket.port, among: ListeningPortScanner.sameUserPids()).contains(getpid()))
     }
 
+    @Test func listeningPortsFindsASocketOfThisProcess() throws {
+        let listening = try LoopbackSocket(), bound = try LoopbackSocket(listen: false)
+        let ports = ListeningPortScanner.listeningPorts(of: [getpid()])
+        #expect(ports.contains(listening.port))
+        #expect(!ports.contains(bound.port))
+        #expect(ListeningPortScanner.listeningPorts(of: []).isEmpty)
+    }
+
     @Test func ignoresAConnectedNonListeningSocket() throws {
         let server = try LoopbackSocket()
         let client = Darwin.socket(AF_INET, SOCK_STREAM, 0)

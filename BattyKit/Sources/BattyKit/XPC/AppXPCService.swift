@@ -18,7 +18,7 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// that conformance is *used*, at `newConnection.exportedObject =
 /// exportedObject as any AppServiceProtocol` in
 /// `AppXPCListenerDelegate.swift` (see #0269 Gotchas).
-nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
+nonisolated final class AppXPCService: NSObject, AppServiceProtocol, Sendable {
     /// In-flight `perform` reply closures, so `shutdown()` can answer any
     /// still-outstanding call with `XPCTerminationSignal.appTerminating`
     /// before the process quits (#0272 item 4) instead of letting the
@@ -33,14 +33,22 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
     private let connectionRegistry: AppXPCConnectionRegistry?
     private let resolvedShell: @MainActor @Sendable () -> String
     private let commandWaitTab: @MainActor @Sendable (TabRuntime) -> any CommandWaitTab
+    /// The clock of `XPCRequest.startBy`.
+    private let uptime: @Sendable () -> UInt64
+    /// Returns once a new Session has a window to go to.
+    private let windowReady: @MainActor @Sendable (AppStateStore) async -> Void
 
     init(
         store: @escaping @MainActor @Sendable () -> AppStateStore = { AppStateStore.shared },
         clock: any SchedulingClock = SystemClock(),
         connectionRegistry: AppXPCConnectionRegistry? = nil,
         resolvedShell: @escaping @MainActor @Sendable () -> String = { SettingsPreference.resolvedShell() },
-        commandWaitTab: @escaping @MainActor @Sendable (TabRuntime) -> any CommandWaitTab = { TabRuntimeCommandWaitTab(tab: $0) }
+        commandWaitTab: @escaping @MainActor @Sendable (TabRuntime) -> any CommandWaitTab = { TabRuntimeCommandWaitTab(tab: $0) },
+        uptime: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
+        windowReady: @escaping @MainActor @Sendable (AppStateStore) async -> Void = { await $0.contentWindowRegistered() }
     ) {
+        self.windowReady = windowReady
+        self.uptime = uptime
         self.storeProvider = store
         self.clock = clock
         self.connectionRegistry = connectionRegistry
@@ -69,7 +77,91 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             reply(Self.encode(XPCResponse(ok: false, error: "malformed request")))
             return
         }
-        let requestID = pendingRequests.register(reply)
+        // `watch` has no work to do twice and stays open.
+        if decoded.verb == XPCVerb.watch {
+            _ = pendingRequests.register(reply)
+            watch(request, reply: reply)
+            return
+        }
+        let requestID = pendingRequests.register(reply, startBy: decoded.startBy)
+        watchOver(requestID, startBy: decoded.startBy, connectionID: connectionID)
+        Task { @MainActor in
+            if decoded.verb == XPCVerb.sessionNew, let refusal = await self.prepareNewSession(decoded.payload) {
+                self.pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: refusal)))
+                return
+            }
+            guard self.pendingRequests.claim(requestID, now: self.uptime()) else {
+                self.pendingRequests.withdraw(requestID, with: Self.notStartedReply)
+                return
+            }
+            self.dispatch(decoded, requestID: requestID, connectionID: connectionID)
+        }
+    }
+
+    /// What a new Session needs before its request may start, so that a
+    /// launch or a disk that takes too long ends with nothing opened. Returns
+    /// why the folder can't be opened, or nil.
+    @MainActor
+    private func prepareNewSession(_ payload: Data?) async -> String? {
+        guard let request = Self.sessionNewRequest(payload) else { return "malformed session new request" }
+        let path = request.path
+        let isFolder = await Task.detached {
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+        }.value
+        guard path.hasPrefix("/"), isFolder else { return "not a directory: \(path)" }
+        await windowReady(storeProvider())
+        return nil
+    }
+
+    private static func sessionNewRequest(_ payload: Data?) -> SessionNewRequest? {
+        payload.flatMap { try? JSONDecoder().decode(SessionNewRequest.self, from: $0) }
+    }
+
+    @MainActor
+    private static func sessionNewResponse(payload: Data?, store: AppStateStore) -> XPCResponse {
+        guard let request = sessionNewRequest(payload) else { return XPCResponse(ok: false, error: "malformed session new request") }
+        guard let reply = store.newSessionForXPC(path: request.path), let data = try? JSONEncoder().encode(reply) else {
+            return XPCResponse(ok: false, error: "no window for the new session")
+        }
+        logger.info("perform sessionNew -> session=\(reply.sessionID, privacy: .public)")
+        return XPCResponse(ok: true, payload: data)
+    }
+
+    private static let notStartedReply = encode(XPCResponse(ok: false, error: XPCNotStartedSignal.busy))
+
+    /// Takes the request back, unless it has started, at its deadline or once
+    /// its connection ends. Runs off the main actor, so a frozen app can
+    /// still say that it did nothing.
+    private func watchOver(_ requestID: UUID, startBy: UInt64?, connectionID: ObjectIdentifier?) {
+        let timer = startBy.map { startBy in
+            let now = uptime()
+            let left = Duration.nanoseconds(startBy > now ? Int64(clamping: startBy - now) : 0)
+            return Task.detached { [clock, pendingRequests] in
+                await clock.sleepStrictly(for: left)
+                guard !Task.isCancelled else { return }
+                if pendingRequests.withdraw(requestID, with: Self.notStartedReply) {
+                    logger.notice("perform: request not started in time; withdrawn")
+                }
+            }
+        }
+        var token: UUID?
+        if let connectionID, let connectionRegistry {
+            token = connectionRegistry.onUnregister(id: connectionID) { [pendingRequests] in
+                if pendingRequests.withdraw(requestID, with: Self.notStartedReply) {
+                    logger.notice("perform: client gone before its request started; withdrawn")
+                }
+            }
+        }
+        pendingRequests.stopWatching(requestID) { [connectionRegistry, token] in
+            timer?.cancel()
+            if let connectionID, let token { connectionRegistry?.removeUnregisterHandler(id: connectionID, token: token) }
+        }
+    }
+
+    /// Does a claimed request's work. Only `perform` calls it.
+    @MainActor
+    private func dispatch(_ decoded: XPCRequest, requestID: UUID, connectionID: ObjectIdentifier?) {
         if Self.isCommandWait(decoded) {
             startCommandWait(decoded, requestID: requestID, connectionID: connectionID)
             return
@@ -535,9 +627,6 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 }
             }
 
-            case XPCVerb.watch:
-            watch(request, reply: reply)
-
         case XPCVerb.projectList:
             Task { @MainActor [pendingRequests, storeProvider] in
                 let store = storeProvider()
@@ -693,6 +782,9 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 let response = await Self.serverResponse(verb: decoded.verb, payload: decoded.payload, store: storeProvider(), clock: clock)
                 pendingRequests.resolve(requestID, with: Self.encode(response))
             }
+
+        case XPCVerb.sessionNew:
+            pendingRequests.resolve(requestID, with: Self.encode(Self.sessionNewResponse(payload: decoded.payload, store: storeProvider())))
 
         case XPCVerb.paneState:
             Task { @MainActor [pendingRequests, storeProvider] in
@@ -1056,7 +1148,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 return XPCResponse(ok: false, error: "malformed server start request")
             }
             if let error = refusedWaitTimeout(request.wait, request.waitTimeoutSeconds) { return error }
-            result = store.startServerForXPC(request)
+            if let error = await store.checkPort(start: request) {
+                result = .failure(error)
+            } else {
+                result = store.startServerForXPC(request)
+            }
             wait = request.wait ?? false
             timeout = request.waitTimeoutSeconds ?? timeout
         case XPCVerb.serverWait:
@@ -1101,7 +1197,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             case XPCVerb.serverUnshare: result = store.unshareServerForXPC(request)
             default:
                 if let error = refusedWaitTimeout(request.wait, request.waitTimeoutSeconds) { return error }
-                result = store.restartServerForXPC(request)
+                if let error = await store.checkPort(restart: request) {
+                    result = .failure(error)
+                } else {
+                    result = store.restartServerForXPC(request)
+                }
                 wait = request.wait ?? false
                 timeout = request.waitTimeoutSeconds ?? timeout
             }
@@ -1115,9 +1215,9 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             outcome = value
         }
         if verb == XPCVerb.serverStop || verb == XPCVerb.serverRestart || verb == XPCVerb.serverStart {
-            await outcome.entry.awaitPendingWork()
-            if verb != XPCVerb.serverStart || !outcome.created, let reason = outcome.entry.stopRefusal {
-                return XPCResponse(ok: false, error: "stop refused: \(reason)")
+            if let error = await outcome.operation?.value {
+                logger.error("perform \(verb, privacy: .public): \(error, privacy: .public)")
+                return XPCResponse(ok: false, error: error)
             }
             if verb == XPCVerb.serverRestart, let error = outcome.entry.lastError {
                 return XPCResponse(ok: false, error: error)

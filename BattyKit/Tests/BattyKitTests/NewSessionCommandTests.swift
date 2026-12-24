@@ -1,30 +1,13 @@
 // NewSessionCommandTests.swift
 
+import ArgumentParser
 import BattyXPCCore
 import Foundation
 import Testing
 @testable import batty
 
-/// Covers `NewSessionCommand.pollForNewSession` (#0380). `fetchTopology`
-/// (#0380 round 4 review, B2) is an injected `(NSXPCListenerEndpoint) ->
-/// AppServiceClient.Outcome<TopologyPayload>` closure, defaulting to the
-/// real `AppServiceClient.list` call — a test overrides it with a pure
-/// closure instead, so **every** branch of `pollForNewSession` is testable
-/// with no live XPC connection at all: `resolveEndpoint` only needs to hand
-/// back *some* `NSXPCListenerEndpoint` value (`NSXPCListener.anonymous()
-/// .endpoint` below — never actually connected to, since `fetchTopology`
-/// intercepts before any real call would happen) to reach the
-/// `matches.count` `0`/`1`/`>1` dispatch, including the ambiguity branch
-/// round 3 review (N2) shipped with no test for on the mistaken belief that
-/// reaching it required a real endpoint.
-///
-/// Two other places in `NewSessionCommand` reach `BrokerAppEndpointClient
-/// .fetchEndpoint`, each through its own seam, in the same style #0365 gave
-/// `AppConnectDance.resolveEndpoint` (see `AppConnectDanceTests`):
-/// `fetchPreDispatchState`'s own `fetchEndpoint`/`fetchTopology` parameters
-/// (`FetchPreDispatchStateTests`), and `ColdLaunchEndpointResolver`, which
-/// the `.notRunningYet` case's cold-launch `resolveEndpoint:` closure
-/// delegates to (`ColdLaunchEndpointResolverTests`).
+/// `batty new` over injected steps, and `pollForNewSession`, which finds the
+/// new Session of a Batty from before `sessionNew`. No live XPC connection.
 struct NewSessionCommandTests {
 
     private static let samplePath = "/tmp/NewSessionCommandTests"
@@ -50,58 +33,9 @@ struct NewSessionCommandTests {
         return TopologyPayload(pid: 1, windows: [window])
     }
 
-    // MARK: - endpointEverSeen (round 2 review, B2)
-
-    /// The exact regression round 3 review named: an endpoint that never
-    /// resolves within the poll bound must time out with
-    /// `endpointEverSeen: false` (and, since `fetchTopology` is never
-    /// reached, `sawAmbiguousMatch: false`) — the state `run()` maps to
-    /// exit `3` ("app unavailable"), not exit `4`.
-    @Test func timesOutWithEndpointNeverSeenWhenResolveEndpointAlwaysFails() {
-        let outcome = NewSessionCommand.pollForNewSession(
-            path: Self.samplePath,
-            snapshot: Self.emptySnapshot(),
-            maxAttempts: 2,
-            interval: 0,
-            resolveEndpoint: { nil }
-        )
-
-        guard case .timedOut(let endpointEverSeen, let sawAmbiguousMatch) = outcome else {
-            Issue.record("expected .timedOut, got \(outcome)")
-            return
-        }
-        #expect(endpointEverSeen == false)
-        #expect(sawAmbiguousMatch == false)
-    }
-
-    /// Same assertion at a different `maxAttempts`, to pin that the outcome
-    /// doesn't depend on the bound being exactly the production value —
-    /// this is a pure function of "did `resolveEndpoint` ever return
-    /// non-`nil`," not of how many times it was tried.
-    @Test func timesOutWithEndpointNeverSeenRegardlessOfAttemptCount() {
-        let outcome = NewSessionCommand.pollForNewSession(
-            path: Self.samplePath,
-            snapshot: Self.emptySnapshot(),
-            maxAttempts: 5,
-            interval: 0,
-            resolveEndpoint: { nil }
-        )
-
-        guard case .timedOut(let endpointEverSeen, _) = outcome else {
-            Issue.record("expected .timedOut, got \(outcome)")
-            return
-        }
-        #expect(endpointEverSeen == false)
-    }
-
     // MARK: - matches.count dispatch (round 4 review, B2)
 
-    /// `matches.count == 0` every attempt: no Session ever shows up
-    /// matching the path, so the poll runs out its full bound with a live
-    /// endpoint the whole time — `endpointEverSeen: true`,
-    /// `sawAmbiguousMatch: false`.
     @Test func noMatchKeepsPollingUntilTheBoundExpires() {
-        let endpoint = Self.fakeEndpoint()
         let after = Self.payload(sessions: [Self.leafSession(id: UUID(), path: "/tmp/unrelated")])
 
         let outcome = NewSessionCommand.pollForNewSession(
@@ -109,22 +43,19 @@ struct NewSessionCommandTests {
             snapshot: Self.emptySnapshot(),
             maxAttempts: 3,
             interval: 0,
-            resolveEndpoint: { endpoint },
-            fetchTopology: { _ in .success(after) }
+            fetchTopology: { .success(after) }
         )
 
-        guard case .timedOut(let endpointEverSeen, let sawAmbiguousMatch) = outcome else {
+        guard case .timedOut(let sawAmbiguousMatch) = outcome else {
             Issue.record("expected .timedOut, got \(outcome)")
             return
         }
-        #expect(endpointEverSeen == true)
         #expect(sawAmbiguousMatch == false)
     }
 
     /// `matches.count == 1` on the very first attempt: returns `.found`
     /// with that Session's id and focused Pane id.
     @Test func singleMatchReturnsFoundImmediately() {
-        let endpoint = Self.fakeEndpoint()
         let sessionID = UUID()
         let paneID = UUID()
         let after = Self.payload(sessions: [Self.leafSession(id: sessionID, path: Self.samplePath, paneID: paneID)])
@@ -134,8 +65,7 @@ struct NewSessionCommandTests {
             snapshot: Self.emptySnapshot(),
             maxAttempts: 3,
             interval: 0,
-            resolveEndpoint: { endpoint },
-            fetchTopology: { _ in .success(after) }
+            fetchTopology: { .success(after) }
         )
 
         guard case .found(let match) = outcome else {
@@ -146,12 +76,11 @@ struct NewSessionCommandTests {
         #expect(match.paneID == paneID)
     }
 
-    /// `matches.count > 1` every attempt — the cold-launch `$HOME`
-    /// collision, simultaneous case — persists to the bound: exits the
+    /// `matches.count > 1` every attempt — two agents opened one
+    /// folder — persists to the bound: exits the
     /// loop `.timedOut` with `sawAmbiguousMatch: true`, not `.found` with
     /// either candidate's id.
     @Test func staysAmbiguousUntilTheBoundExpires() {
-        let endpoint = Self.fakeEndpoint()
         let defaultSessionID = UUID()
         let requestedSessionID = UUID()
         let after = Self.payload(sessions: [
@@ -164,15 +93,13 @@ struct NewSessionCommandTests {
             snapshot: Self.emptySnapshot(),
             maxAttempts: 3,
             interval: 0,
-            resolveEndpoint: { endpoint },
-            fetchTopology: { _ in .success(after) }
+            fetchTopology: { .success(after) }
         )
 
-        guard case .timedOut(let endpointEverSeen, let sawAmbiguousMatch) = outcome else {
+        guard case .timedOut(let sawAmbiguousMatch) = outcome else {
             Issue.record("expected .timedOut, got \(outcome)")
             return
         }
-        #expect(endpointEverSeen == true)
         #expect(sawAmbiguousMatch == true)
     }
 
@@ -188,7 +115,6 @@ struct NewSessionCommandTests {
     /// `.timedOut` and not latch onto the wrong id from the ambiguous
     /// attempt.
     @Test func matchesCorrectSessionOnceAmbiguityResolves() {
-        let endpoint = Self.fakeEndpoint()
         let defaultSessionID = UUID()
         let requestedSessionID = UUID()
         let requestedPaneID = UUID()
@@ -206,8 +132,7 @@ struct NewSessionCommandTests {
             snapshot: Self.emptySnapshot(),
             maxAttempts: 5,
             interval: 0,
-            resolveEndpoint: { endpoint },
-            fetchTopology: { _ in
+            fetchTopology: {
                 attempt += 1
                 return .success(attempt == 1 ? ambiguous : resolved)
             }
@@ -221,52 +146,10 @@ struct NewSessionCommandTests {
         #expect(match.paneID == requestedPaneID)
     }
 
-    /// #0380 round 4 review, B1 residual probe (the reviewer's own name for
-    /// this test, kept verbatim): a cold launch's default Session can have
-    /// its path resolve to the requested path (`$HOME`) while the
-    /// requested Session has not appeared in topology *at all* yet — every
-    /// attempt sees only the default Session as a candidate, so
-    /// `matches.count == 1` throughout and `pollForNewSession` has no
-    /// ambiguity to detect. This **passes today**, and is meant to: it
-    /// demonstrates, rather than merely asserts in prose, the residual the
-    /// round-4 pinned decision in `issues/0380.md` accepts — the
-    /// simultaneous-collision guard (round 3, B1) narrows the cold-launch
-    /// `$HOME` defect but does not close the sequential-ordering case. If
-    /// this test ever starts failing (i.e. `pollForNewSession` stops
-    /// returning the default Session here), the pinned decision and the
-    /// Gotchas entry describing this residual need updating to match,
-    /// not the other way around.
-    @Test func singleTransientDefaultSessionMatchIsStillReturned() {
-        let endpoint = Self.fakeEndpoint()
-        let defaultSessionID = UUID()
-        let defaultPaneID = UUID()
-        // The requested Session never appears — models both orderings the
-        // pinned decision names: the URL not yet delivered, and the URL
-        // dropped outright (#0251).
-        let after = Self.payload(sessions: [Self.leafSession(id: defaultSessionID, path: Self.samplePath, paneID: defaultPaneID)])
-
-        let outcome = NewSessionCommand.pollForNewSession(
-            path: Self.samplePath,
-            snapshot: Self.emptySnapshot(),
-            maxAttempts: 3,
-            interval: 0,
-            resolveEndpoint: { endpoint },
-            fetchTopology: { _ in .success(after) }
-        )
-
-        guard case .found(let match) = outcome else {
-            Issue.record("expected .found (the accepted residual — see issues/0380.md), got \(outcome)")
-            return
-        }
-        #expect(match.sessionID == defaultSessionID)
-        #expect(match.paneID == defaultPaneID)
-    }
-
     // MARK: - Replies that don't come
 
     /// Runs the poll over `replies`, then over `.success` without a match.
     private static func poll(_ replies: [AppServiceClient.Outcome<TopologyPayload>], calls: inout Int) -> NewSessionCommand.PollOutcome {
-        let endpoint = fakeEndpoint()
         var asked = 0
         defer { calls = asked }
         return NewSessionCommand.pollForNewSession(
@@ -274,8 +157,7 @@ struct NewSessionCommandTests {
             snapshot: emptySnapshot(),
             maxAttempts: 6,
             interval: 0,
-            resolveEndpoint: { endpoint },
-            fetchTopology: { _ in
+            fetchTopology: {
                 defer { asked += 1 }
                 return replies.indices.contains(asked) ? replies[asked] : .success(emptySnapshot())
             }
@@ -312,6 +194,18 @@ struct NewSessionCommandTests {
         #expect(calls == 3)
     }
 
+    @Test func aPollWithoutAnswersSaysThatTheSessionMayBeThere() {
+        var calls = 0
+        let silent = AppServiceClient.Outcome<TopologyPayload>.noAnswer(verb: XPCVerb.list)
+        let outcome = Self.poll([silent, silent, silent], calls: &calls)
+        guard case .failure(let code, let message) = outcome else {
+            Issue.record("expected .failure, got \(outcome)")
+            return
+        }
+        #expect(code == XPCExitCode.sessionTerminated)
+        #expect(message.contains("may have been done"))
+    }
+
     @Test func aTerminatedAppEndsItAtOnce() {
         var calls = 0
         let outcome = Self.poll([.appTerminated], calls: &calls)
@@ -321,5 +215,111 @@ struct NewSessionCommandTests {
         }
         #expect(code == XPCExitCode.sessionTerminated)
         #expect(calls == 1)
+    }
+
+    // MARK: - --no-wait
+
+    @Test func noWaitFlagParsesIndependentlyOfJSON() throws {
+        let command = try NewSessionCommand.parse(["--no-wait"])
+        #expect(command.noWait == true)
+        #expect(command.json == false)
+    }
+
+    /// #0380 round 3 review (N7): `--json` has no effect with `--no-wait`,
+    /// since `run()`'s `noWait` branch returns before `json` is ever
+    /// consulted — rejected up front by `validate()` rather than silently
+    /// printing nothing. `ParsableArguments.parse(_:)` calls `validate()`
+    /// internally, so parsing both flags together is enough to observe this
+    /// without calling `run()`.
+    @Test func jsonAndNoWaitTogetherFailValidation() {
+        #expect(throws: (any Error).self) {
+            _ = try NewSessionCommand.parse(["--json", "--no-wait"])
+        }
+    }
+
+    // MARK: - run
+
+    /// What `run` does, in order.
+    final class Trace {
+        var events: [String] = []
+        var output: [String] = []
+        var reports: [String] = []
+        var lists: [AppServiceClient.Outcome<TopologyPayload>] = []
+    }
+
+    private func steps(_ trace: Trace, connect: Swift.Result<NSXPCListenerEndpoint, AppConnectDance.Failure>, reply: AppServiceClient.Outcome<SessionNewReply> = .unreachable) -> NewSessionCommand.Steps {
+        NewSessionCommand.Steps(
+            connect: { trace.events.append("connect"); return connect },
+            sessionNew: { _, path in trace.events.append("sessionNew \(path)"); return reply },
+            list: { _, _, _ in
+                trace.events.append("list")
+                return trace.lists.count > 1 ? trace.lists.removeFirst() : trace.lists.first ?? .unreachable
+            },
+            open: { trace.events.append("open \($0.scheme ?? "")") },
+            output: { trace.output.append($0) },
+            report: { trace.reports.append($0) }
+        )
+    }
+
+    private func run(_ trace: Trace, _ arguments: [String] = [], connect: Swift.Result<NSXPCListenerEndpoint, AppConnectDance.Failure> = .success(fakeEndpoint()), reply: AppServiceClient.Outcome<SessionNewReply> = .unreachable) throws {
+        try NewSessionCommand.parse(["/tmp"] + arguments).run(environment: [:], steps: steps(trace, connect: connect, reply: reply))
+    }
+
+    /// The connect step starts Batty; nothing is sent before it is there,
+    /// and the URL, which would open a second Session, isn't sent at all.
+    @Test func aColdLaunchConnectsBeforeItAsks() throws {
+        let trace = Trace()
+        let reply = SessionNewReply(sessionID: UUID(), paneID: UUID())
+        try run(trace, reply: .success(reply))
+        #expect(trace.events == ["connect", "sessionNew /tmp"])
+        #expect(trace.output == [reply.sessionID.uuidString, reply.paneID.uuidString])
+    }
+
+    @Test func theReplyIsPrintedAsIs() throws {
+        let trace = Trace()
+        let reply = SessionNewReply(sessionID: UUID(), paneID: UUID())
+        try run(trace, ["--json"], reply: .success(reply))
+        let match = try JSONDecoder().decode(NewSessionMatch.self, from: Data(try #require(trace.output.first).utf8))
+        #expect(match == NewSessionMatch(sessionID: reply.sessionID, paneID: reply.paneID))
+        #expect(trace.output.count == 1)
+    }
+
+    @Test func anOlderAppIsAskedThroughTheURLWithARealBeforeList() throws {
+        let trace = Trace()
+        let restored = Self.leafSession(id: UUID(), path: "/tmp")
+        let new = Self.leafSession(id: UUID(), path: "/tmp")
+        trace.lists = [.success(Self.payload(sessions: [restored])), .success(Self.payload(sessions: [restored, new]))]
+        try run(trace, reply: .requestFailed("unknown verb: sessionNew"))
+        #expect(trace.events == ["connect", "sessionNew /tmp", "list", "open batty", "list"])
+        #expect(trace.output.first == new.id.uuidString)
+    }
+
+    @Test(arguments: [AppConnectDance.Failure.brokerUnreachable, .appRunningUnregistered, .appBundleUnresolved("moved")])
+    func withoutAConnectionTheURLIsStillOpened(_ failure: AppConnectDance.Failure) throws {
+        let trace = Trace()
+        try run(trace, connect: .failure(failure))
+        #expect(trace.events == ["connect", "open batty"])
+        #expect(trace.output.isEmpty)
+        #expect(trace.reports == ["batty: asked Batty to open a Session, but its id isn't known (no connection to Batty)"])
+    }
+
+    @Test func aBattyThatCannotStartIsExitThree() {
+        let trace = Trace()
+        #expect(throws: ExitCode(XPCExitCode.appUnavailable)) { try run(trace, connect: .failure(.appUnavailable)) }
+        #expect(trace.events == ["connect"])
+    }
+
+    /// The URL after a request that may have been done would open two.
+    @Test func aRequestThatFailedNeverSendsTheURL() {
+        for (reply, code): (AppServiceClient.Outcome<SessionNewReply>, Int32) in [
+            (.noAnswer(verb: XPCVerb.sessionNew), XPCExitCode.sessionTerminated),
+            (.notStarted, XPCExitCode.notStarted),
+            (.requestFailed("not a directory: /tmp"), XPCExitCode.requestFailed),
+        ] {
+            let trace = Trace()
+            #expect(throws: ExitCode(code)) { try run(trace, reply: reply) }
+            #expect(trace.events == ["connect", "sessionNew /tmp"])
+            #expect(trace.output.isEmpty)
+        }
     }
 }

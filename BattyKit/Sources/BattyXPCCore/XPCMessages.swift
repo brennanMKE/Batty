@@ -23,10 +23,16 @@ import Foundation
 public nonisolated struct XPCRequest: Codable, Sendable, Equatable {
     public let verb: String
     public let payload: Data?
+    /// The latest time to start the work, in `DispatchTime.uptimeNanoseconds`,
+    /// the same clock in every process on a Mac. The app never starts a
+    /// request after it, since `batty` has given up on it by then. Nil from
+    /// an older `batty`.
+    public let startBy: UInt64?
 
-    public init(verb: String, payload: Data? = nil) {
+    public init(verb: String, payload: Data? = nil, startBy: UInt64? = nil) {
         self.verb = verb
         self.payload = payload
+        self.startBy = startBy
     }
 }
 

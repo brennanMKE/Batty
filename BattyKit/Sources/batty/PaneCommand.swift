@@ -342,15 +342,8 @@ struct PaneSplitCommand: ParsableCommand {
                 let outcome = CommandWaitCLI.exit(for: reply.waitResult, exitCode: reply.exitCode, timeoutSeconds: timeout ?? CommandWaitDefaults.timeoutSeconds)
                 if let message = outcome.message { fputs("batty: \(message)\n", stderr) }
                 if outcome.status != 0 { throw ExitCode(outcome.status) }
-            case .unreachable:
-                fputs("batty: app unavailable\n", stderr)
-                throw ExitCode(XPCExitCode.appUnavailable)
-            case .requestFailed(let message):
-                fputs("batty: request failed — \(message)\n", stderr)
-                throw ExitCode(XPCExitCode.requestFailed)
-            case .appTerminated:
-                fputs("batty: app terminated\n", stderr)
-                throw ExitCode(XPCExitCode.sessionTerminated)
+            case let failed:
+                try failed.fail()
             }
         }
     }
@@ -465,15 +458,8 @@ struct PaneFocusCommand: ParsableCommand {
             switch AppServiceClient.paneFocus(endpoint: endpoint, paneID: targetPaneID, timeout: 3.0) {
             case .success:
                 break
-            case .unreachable:
-                fputs("batty: app unavailable\n", stderr)
-                throw ExitCode(XPCExitCode.appUnavailable)
-            case .requestFailed(let message):
-                fputs("batty: request failed — \(message)\n", stderr)
-                throw ExitCode(XPCExitCode.requestFailed)
-            case .appTerminated:
-                fputs("batty: app terminated\n", stderr)
-                throw ExitCode(XPCExitCode.sessionTerminated)
+            case let failed:
+                try failed.fail()
             }
         }
     }
@@ -544,15 +530,8 @@ struct PaneHideCommand: ParsableCommand {
             switch AppServiceClient.paneHide(endpoint: endpoint, paneID: targetPaneID, timeout: 3.0) {
             case .success:
                 break
-            case .unreachable:
-                fputs("batty: app unavailable\n", stderr)
-                throw ExitCode(XPCExitCode.appUnavailable)
-            case .requestFailed(let message):
-                fputs("batty: request failed — \(message)\n", stderr)
-                throw ExitCode(XPCExitCode.requestFailed)
-            case .appTerminated:
-                fputs("batty: app terminated\n", stderr)
-                throw ExitCode(XPCExitCode.sessionTerminated)
+            case let failed:
+                try failed.fail()
             }
         }
     }
@@ -617,15 +596,8 @@ struct PaneShowCommand: ParsableCommand {
             switch AppServiceClient.paneShow(endpoint: endpoint, paneID: targetPaneID, timeout: 3.0) {
             case .success:
                 break
-            case .unreachable:
-                fputs("batty: app unavailable\n", stderr)
-                throw ExitCode(XPCExitCode.appUnavailable)
-            case .requestFailed(let message):
-                fputs("batty: request failed — \(message)\n", stderr)
-                throw ExitCode(XPCExitCode.requestFailed)
-            case .appTerminated:
-                fputs("batty: app terminated\n", stderr)
-                throw ExitCode(XPCExitCode.sessionTerminated)
+            case let failed:
+                try failed.fail()
             }
         }
     }

@@ -24,7 +24,8 @@ public nonisolated enum XPCExitCode {
     /// Delivered to the app, which replied with a failure.
     public static let requestFailed: Int32 = 4
 
-    /// The app terminated while a session was attached.
+    /// No answer came back: the app quit, or didn't answer in time. The work
+    /// may have been done (`UnansweredText`).
     public static let sessionTerminated: Int32 = 5
 
     /// The app is running but not registered with the broker, and did not
@@ -66,4 +67,8 @@ public nonisolated enum XPCExitCode {
     /// hasn't answered yet. Unlike `awaitingConfirmation` the question is still
     /// open, so it may still happen, and running the verb again doesn't help.
     public static let awaitingUser: Int32 = 12
+
+    /// The app was busy and never started the request, so nothing was done.
+    /// The one code after which running the same command again is always safe.
+    public static let notStarted: Int32 = 13
 }

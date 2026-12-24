@@ -1022,7 +1022,7 @@ Hints: read-only, idempotent
 | 2 | Broker unreachable — agent not registered, or awaiting SMAppService approval. |
 | 3 | Broker answered but no app endpoint was registered, and the app could not be started. In a remote terminal: no Batty controls it, or Belfry isn't answering. |
 | 4 | Delivered to the app, which replied with a failure. In a remote terminal: the Batty showing it declined or refused, or couldn't do it. |
-| 5 | The app terminated while the request was in flight. In a remote terminal: the Batty showing it didn't answer; stderr says whether it may have been done. |
+| 5 | No answer came back: Batty quit or didn't answer in time; stderr says whether it may have been done. In a remote terminal: the Batty showing it didn't answer; stderr says whether it may have been done. |
 | 6 | The app is running but not registered with the broker, and did not re-register within the poll bound. |
 | 7 | Could not determine, deterministically, which on-disk app bundle to target. |
 | 8 | Reached the app, but the Project's startup commands need approval and the prompt in Batty went unanswered. Nothing was opened. |
@@ -1030,6 +1030,7 @@ Hints: read-only, idempotent
 | 10 | --wait, pane wait and server wait only: the wait ended without an exit status (still running or starting after --timeout, never started or run, its Tab closed, or a server stopped or exited 0); the reply's waitResult says which. A timed-out command or server keeps running. |
 | 11 | remote verbs only: a Belfry server limit refused the request (terminal limit, rate limit or capacity); --json has usage and, when rate-limited, retryAfterSeconds. In a remote terminal: another request is waiting, or there were too many. |
 | 12 | In a remote terminal only: the user hasn't answered in the Batty showing it. It isn't done yet and may still happen; running it again doesn't help. |
+| 13 | Batty was busy and didn't start the request in time. Nothing was done; try again. |
 | 64 | Invalid CLI syntax (ArgumentParser usage error). |
 
 Every `inputSchema` follows the JSON Schema dialect `https://json-schema.org/draft/2020-12/schema`.

@@ -67,23 +67,16 @@ nonisolated enum RemoteCLI {
                 let outcome: AppServiceClient.Outcome<Reply> = AppServiceClient.decode(response, logLabel: verb)
                 return try unwrapBellOutcome(outcome)
             }
-            if response.error == XPCTerminationSignal.appTerminating {
-                fputs("batty: app terminated\n", stderr)
-                throw ExitCode(XPCExitCode.sessionTerminated)
+            if let error = response.error, [XPCTerminationSignal.appTerminating, XPCNotStartedSignal.busy].contains(error) {
+                let outcome: AppServiceClient.Outcome<Reply> = AppServiceClient.decode(response, logLabel: verb)
+                try outcome.fail()
             }
             let failure = RemoteCLIFailure.from(response, json: json)
             if let stdout = failure.stdout { print(stdout) }
             fputs(failure.stderr + "\n", stderr)
             throw ExitCode(failure.exitCode)
-        case .unreachable:
-            fputs("batty: app unavailable\n", stderr)
-            throw ExitCode(XPCExitCode.appUnavailable)
-        case .requestFailed(let message):
-            fputs("batty: request failed — \(message)\n", stderr)
-            throw ExitCode(XPCExitCode.requestFailed)
-        case .appTerminated:
-            fputs("batty: app terminated\n", stderr)
-            throw ExitCode(XPCExitCode.sessionTerminated)
+        case let failed:
+            try failed.fail()
         }
     }
 

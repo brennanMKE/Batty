@@ -68,11 +68,6 @@ public enum ServerEntryDisplay {
 
     public static func showsRestart(canRestart: Bool) -> Bool { canRestart }
 
-    public static func showsStop(_ state: ServerEntryState, canStop: Bool, kind: ServerBackendKind) -> Bool {
-        if case .listening(nil) = state, kind != .inApp { return false }
-        return canStop
-    }
-
     /// Only servers Batty started (a terminal Pane's command or the in-app
     /// static server) offer Stop and Restart in the list.
     public static func offersStopAndRestart(kind: ServerBackendKind) -> Bool {
@@ -122,6 +117,11 @@ public enum ServerEntryDisplay {
             return program
         }
         return String(localized: "Port \(String(entry.port))", comment: "Servers list: row name when nothing else names the server; the argument is the port")
+    }
+
+    /// A program that holds a port, for a message.
+    static func holderName(_ commandLine: String?) -> String {
+        programName(commandLine) ?? "another program"
     }
 
     static func programName(_ commandLine: String?) -> String? {

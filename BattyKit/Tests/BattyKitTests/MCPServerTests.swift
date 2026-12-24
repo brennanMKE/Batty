@@ -278,6 +278,18 @@ nonisolated struct MCPServerTests {
         }
     }
 
+    @Test func notStartedIsAToolErrorThatSaysNothingWasDone() async throws {
+        let runner = ScriptedRunner(result: MCPToolRunResult(exitCode: XPCExitCode.notStarted, stdout: "", stderr: "batty: \(UnansweredText.notStarted)\n"))
+        try await MCPHarness.withHarness(runner: runner) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"pane_split","arguments":{}}}"#)
+            let reply = try await harness.reply("tools/call pane_split")
+            #expect(reply["result"]?["isError"] == .bool(true))
+            let body = try #require(text(reply))
+            #expect(body.hasPrefix("exit 13: "))
+            #expect(body.contains("so nothing was done"))
+        }
+    }
+
     private func texts(_ reply: MCPJSONValue) -> [String] {
         guard case let .array(content)? = reply["result"]?["content"] else { return [] }
         return content.compactMap { $0["text"]?.stringValue }

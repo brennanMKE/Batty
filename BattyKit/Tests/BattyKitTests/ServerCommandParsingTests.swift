@@ -105,6 +105,31 @@ struct ServerCommandParsingTests {
         #expect(ServerWaitCLI.exit(for: result, exitCode: exitCode, timeout: 30, waited: true).status == status)
     }
 
+    private func timedOut(_ facts: ServerPortFacts) -> String? {
+        let ending = ServerWaitCLI.exit(for: .timedOut, exitCode: nil, timeout: 15, waited: true, facts: facts)
+        #expect(ending.status == XPCExitCode.waitIncomplete)
+        return ending.message
+    }
+
+    @Test func theTimeoutMessageNamesTheOtherPort() {
+        #expect(timedOut(ServerPortFacts(port: 5173, otherPorts: [5174])) == "still starting after 15 seconds; nothing of this server listens on port 5173, but its command listens on 5174; stop it and start it with --port 5174")
+    }
+
+    @Test func theTimeoutMessageSaysTheCommandWasNotTyped() {
+        #expect(timedOut(ServerPortFacts(port: 5173, isCommandPending: true)) == "still starting after 15 seconds; its terminal's shell isn't ready, so the command hasn't been typed")
+    }
+
+    @Test func theTimeoutMessageNamesThePortsHolder() {
+        #expect(timedOut(ServerPortFacts(port: 5173, holder: ServerPortHolder(pid: 7, name: "node"))) == "still starting after 15 seconds; port 5173 is held by node (pid 7), which isn't this server")
+    }
+
+    @Test func aListenerFromElsewhereIsNoted() {
+        #expect(ServerPortFacts(port: 80, pid: 9, state: .listening, source: .other).notes == ["port 80 is held by pid 9, which this server's terminal didn't start (as with Docker)"])
+        #expect(ServerPortFacts(port: 80, pid: 9, state: .listening, source: .unknown).notes == ["port 80 is held by pid 9; Batty can't tell whether this server started it"])
+        #expect(ServerPortFacts(port: 80, pid: 9, state: .listening, source: .terminal).notes.isEmpty)
+        #expect(ServerPortFacts(port: 80, state: .stopped, holder: ServerPortHolder(pid: 9, name: "node")).notes == ["port 80 is still in use by node (pid 9)"])
+    }
+
     @Test func waitMessagesNameTheOutcome() {
         #expect(ServerWaitCLI.exit(for: .exited, exitCode: 1, timeout: 30, waited: true).message == "server exited 1 before listening")
         #expect(ServerWaitCLI.exit(for: .timedOut, exitCode: nil, timeout: 30, waited: true).message == "still starting after 30 seconds; the server keeps running")

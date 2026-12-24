@@ -10,5 +10,16 @@
                 a remote Tab, nothing reached you from its program: no bell, no notification, no link and no question from
                 an agent. Batty now connects all of them, a few at a time, and takes control only where nobody else has it.
                 The programs aren't resized or redrawn until you open the Tab. (#1253)</li>
+                <li><strong>Stopping a dev server really stops it.</strong> <code>batty server stop</code> and Stop in the
+                Servers list now also end a server that is still compiling or that moved to another port, and say so when
+                it can't be stopped. <code>batty server restart</code> never types into a running program. (#1129)</li>
+                <li><strong>A dev server isn't mistaken for another program on its port.</strong>
+                <code>batty server start</code> refuses a port that is taken and names the program, says when the server moved
+                to another port, and uses a new <code>--url</code> for a server that is already listed. (#1138)</li>
+                <li><strong>A <code>batty</code> command that gave up isn't carried out later.</strong> When Batty is too busy to
+                start a request, the command says that nothing was done and exits with 13, so trying again is safe. When no
+                answer comes back, it says that the work may have been done and exits with 5. (#1139)</li>
+                <li><strong><code>batty new</code> always prints the Session it made.</strong> When Batty wasn't running and
+                restored a Session in the same folder, the command could print that one, or fail. (#1140)</li>
             </ul>
         </article>

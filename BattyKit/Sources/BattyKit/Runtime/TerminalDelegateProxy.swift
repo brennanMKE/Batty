@@ -217,6 +217,15 @@ final class TerminalDelegateProxy: NSObject,
         return delivery
     }
 
+    /// Gives `delivery` up, also in the turn between its shell's report and
+    /// the typing. False once it was typed.
+    func cancelStartupCommand(_ delivery: StartupCommandDelivery) -> Bool {
+        if pendingStartupCommand === delivery { _ = takePendingStartupCommand() }
+        guard !delivery.isDelivered else { return false }
+        delivery.abandon()
+        return true
+    }
+
     func dismissStartupCommand() {
         takePendingStartupCommand()?.abandon()
     }

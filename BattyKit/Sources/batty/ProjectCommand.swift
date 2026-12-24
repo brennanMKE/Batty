@@ -82,15 +82,8 @@ struct ProjectListCommand: ParsableCommand {
             } else {
                 print(Self.table(reply.projects, home: NSHomeDirectory()))
             }
-        case .unreachable:
-            fputs("batty: app unavailable\n", stderr)
-            throw ExitCode(XPCExitCode.appUnavailable)
-        case .requestFailed(let message):
-            fputs("batty: request failed — \(message)\n", stderr)
-            throw ExitCode(XPCExitCode.requestFailed)
-        case .appTerminated:
-            fputs("batty: app terminated\n", stderr)
-            throw ExitCode(XPCExitCode.sessionTerminated)
+        case let failed:
+            try failed.fail()
         }
     }
 
@@ -220,15 +213,8 @@ struct ProjectOpenCommand: ParsableCommand {
                 fputs("batty: Batty is waiting for you to approve the startup commands for \"\(reply.name)\"; the prompt went unanswered and was withdrawn, so nothing was opened. Answer it in Batty next time, or run the command again\n", stderr)
                 throw ExitCode(XPCExitCode.awaitingConfirmation)
             }
-        case .unreachable:
-            fputs("batty: app unavailable\n", stderr)
-            throw ExitCode(XPCExitCode.appUnavailable)
-        case .requestFailed(let message):
-            fputs("batty: request failed — \(message)\n", stderr)
-            throw ExitCode(XPCExitCode.requestFailed)
-        case .appTerminated:
-            fputs("batty: app terminated\n", stderr)
-            throw ExitCode(XPCExitCode.sessionTerminated)
+        case let failed:
+            try failed.fail()
         }
     }
 

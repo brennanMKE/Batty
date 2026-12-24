@@ -351,7 +351,7 @@ actor MCPServer {
         if let signal = result.signal {
             let readOnly = catalog.tools.first { $0.name == toolName }?.annotations.readOnlyHint ?? false
             var text = "The batty command was stopped by signal \(signal) before it finished."
-            if !readOnly { text += " " + Self.mayHaveBeenDone }
+            if !readOnly { text += " " + UnansweredText.mayHaveBeenDone }
             if !result.stderr.isEmpty { text += "\n" + result.stderr }
             if !result.stdout.isEmpty { text += "\n" + result.stdout }
             send(result: Self.toolResult(text: text, isError: true), id: id, output: output)
@@ -368,8 +368,6 @@ actor MCPServer {
             send(result: Self.toolResult(text: text, isError: true), id: id, output: output)
         }
     }
-
-    private static let mayHaveBeenDone = "It may have been done: check there before trying again."
 
     /// A successful reply: stdout, plus the remote-terminal warning (without
     /// `batty: `) when the CLI printed it, so an agent sees which Mac answered.

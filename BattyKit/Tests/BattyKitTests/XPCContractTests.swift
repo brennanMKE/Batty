@@ -213,6 +213,15 @@ struct XPCContractTests {
         #expect(XPCExitCode.sessionTerminated == 5)
         #expect(XPCExitCode.appRunningUnregistered == 6)
         #expect(XPCExitCode.appBundleUnresolved == 7)
+        #expect(XPCExitCode.awaitingUser == 12)
+        #expect(XPCExitCode.notStarted == 13)
+    }
+
+    @Test func anOldRequestDecodesWithoutADeadline() throws {
+        let old = try JSONDecoder().decode(XPCRequest.self, from: Data(#"{"verb":"status"}"#.utf8))
+        #expect(old.startBy == nil)
+        let new = try JSONEncoder().encode(XPCRequest(verb: "status", startBy: 42))
+        #expect(try JSONDecoder().decode(XPCRequest.self, from: new).startBy == 42)
     }
 
     @Test func xpcExitCodesAreDistinct() {
@@ -223,8 +232,14 @@ struct XPCContractTests {
             XPCExitCode.sessionTerminated,
             XPCExitCode.appRunningUnregistered,
             XPCExitCode.appBundleUnresolved,
+            XPCExitCode.awaitingConfirmation,
+            XPCExitCode.commandFailed,
+            XPCExitCode.waitIncomplete,
+            XPCExitCode.remoteLimitReached,
+            XPCExitCode.awaitingUser,
+            XPCExitCode.notStarted,
         ]
-        #expect(codes.count == 6)
+        #expect(codes.count == 12)
     }
 
     // MARK: - StatusPayload (#0271) round trips

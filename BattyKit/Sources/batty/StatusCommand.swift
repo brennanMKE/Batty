@@ -72,6 +72,10 @@ struct StatusCommand: ParsableCommand {
                 try fail(state: "requestFailed", exitCode: XPCExitCode.requestFailed, message: "batty: request failed — \(message)")
             case .appTerminated:
                 try fail(state: "sessionTerminated", exitCode: XPCExitCode.sessionTerminated, message: "batty: app terminated")
+            case .noAnswer(let verb):
+                try fail(state: "noAnswer", exitCode: XPCExitCode.sessionTerminated, message: "batty: \(UnansweredText.noAnswer(verb: verb))")
+            case .notStarted:
+                try fail(state: "notStarted", exitCode: XPCExitCode.notStarted, message: "batty: \(UnansweredText.notStarted)")
             }
         }
     }

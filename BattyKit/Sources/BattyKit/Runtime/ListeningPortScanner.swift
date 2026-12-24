@@ -18,7 +18,21 @@ public nonisolated enum ListeningPortScanner {
     }
 
     public static func isListening(pid: pid_t, port: UInt16) -> Bool {
-        guard let descriptors = fileDescriptors(pid: pid) else { return false }
+        listeningPort(of: pid) { $0 == port } != nil
+    }
+
+    /// Every TCP port that one of `pids` listens on.
+    public static func listeningPorts(of pids: [pid_t]) -> Set<UInt16> {
+        var ports: Set<UInt16> = []
+        for pid in pids {
+            _ = listeningPort(of: pid) { ports.insert($0); return false }
+        }
+        return ports
+    }
+
+    /// The first listening port of `pid` that `matches`.
+    private static func listeningPort(of pid: pid_t, matches: (UInt16) -> Bool) -> UInt16? {
+        guard let descriptors = fileDescriptors(pid: pid) else { return nil }
         for fd in descriptors where fd.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
             var info = socket_fdinfo()
             let size = Int32(MemoryLayout<socket_fdinfo>.stride)
@@ -29,9 +43,10 @@ public nonisolated enum ListeningPortScanner {
             let tcp = socketInfo.soi_proto.pri_tcp
             guard tcp.tcpsi_state == TSI_S_LISTEN else { continue }
             let localPort = UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport)
-            if UInt16(bigEndian: localPort) == port { return true }
+            let port = UInt16(bigEndian: localPort)
+            if matches(port) { return port }
         }
-        return false
+        return nil
     }
 
     /// Members of process group `pgid`.
@@ -87,6 +102,8 @@ public protocol PortListenerScanning: AnyObject, Sendable {
     /// Every same-user pid listening on `port`. Runs off the main actor.
     func listeners(port: UInt16) async -> [pid_t]
     func isListening(pid: pid_t, port: UInt16) async -> Bool
+    /// Every port that one of `pids` listens on. Runs off the main actor.
+    func listeningPorts(of pids: [pid_t]) async -> Set<UInt16>
 }
 
 public nonisolated final class SystemPortListenerScanner: PortListenerScanning {
@@ -101,6 +118,12 @@ public nonisolated final class SystemPortListenerScanner: PortListenerScanning {
     public func isListening(pid: pid_t, port: UInt16) async -> Bool {
         await Task.detached(priority: .utility) {
             ListeningPortScanner.isListening(pid: pid, port: port)
+        }.value
+    }
+
+    public func listeningPorts(of pids: [pid_t]) async -> Set<UInt16> {
+        await Task.detached(priority: .utility) {
+            ListeningPortScanner.listeningPorts(of: pids)
         }.value
     }
 }

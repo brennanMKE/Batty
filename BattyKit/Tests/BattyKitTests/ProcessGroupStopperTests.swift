@@ -16,14 +16,31 @@ final class FakeProcessSignaller: ProcessSignalling, @unchecked Sendable {
     }
 
     var signals: [Int32] { sent.map(\.1) }
+    /// The process table whose jobs end when signalled; without one, a
+    /// single `alive` stands for every target.
+    weak var table: FakeProcessTable?
+    /// Called after a job of `table` ended.
+    var onDeath: ((StopTarget) -> Void)?
+    var survivesSIGKILL = false
+    /// The errno of every send.
+    var failure: Int32 = 0
 
     func signal(_ target: StopTarget, _ sig: Int32) -> Int32 {
         sent.append((target, sig))
-        if diesOn.contains(sig) || sig == SIGKILL { alive = false }
+        if failure != 0 { return failure }
+        guard diesOn.contains(sig) || (sig == SIGKILL && !survivesSIGKILL) else { return 0 }
+        alive = false
+        if let table, case .processGroup(let group) = target {
+            table.endJob(group)
+            onDeath?(target)
+        }
         return 0
     }
 
-    func isAlive(_ target: StopTarget) -> Bool { alive }
+    func isAlive(_ target: StopTarget) -> Bool {
+        if let table, case .processGroup(let group) = target { return !table.snapshot().liveMembers(ofGroup: group).isEmpty }
+        return alive
+    }
 }
 
 enum DriveStep<T: Sendable>: Sendable {
@@ -83,17 +100,27 @@ struct ProcessGroupStopperTests {
         #expect(clock.now == Date(timeIntervalSince1970: 8))
     }
 
-    @Test func exitEventEndsTheWaitBeforeTheBound() async {
+    @Test func aProcessOfAnotherUserIsRefusedAfterTheFirstSignal() async {
+        let signaller = FakeProcessSignaller(diesOn: [])
+        signaller.failure = EPERM
+        let outcome = await ProcessGroupStopper.stop(target, signaller: signaller, clock: TestClock())
+        #expect(outcome == .notPermitted)
+        #expect(signaller.signals == [SIGINT])
+    }
+
+    @Test func aSurvivorOfSIGKILLIsReported() async {
         let clock = TestClock()
         let signaller = FakeProcessSignaller(diesOn: [])
-        var finished = false
+        signaller.survivesSIGKILL = true
         let target = target
-        let task = Task { await ProcessGroupStopper.stop(target, signaller: signaller, clock: clock, exitEvent: { finished }) }
-        await clock.waitForSleepers(1)
-        finished = true
-        await clock.advance(by: .milliseconds(250))
-        #expect(await task.value == .exited(after: SIGINT))
-        #expect(signaller.signals == [SIGINT])
+        let outcome = await drive(Task { await ProcessGroupStopper.stop(target, signaller: signaller, clock: clock) }, clock: clock)
+        #expect(outcome == .survived)
+        #expect(clock.now == Date(timeIntervalSince1970: 10))
+    }
+
+    /// `launchd` belongs to root: `kill` answers `EPERM`, not that it is gone.
+    @Test func aLiveProcessOfAnotherUserIsNotTakenForDead() {
+        #expect(!SystemProcessSignaller.isZombie(1))
     }
 
     @Test func refusesBattysOwnGroupAndPgidOne() async {
@@ -253,7 +280,9 @@ struct ProcessGroupStopperRealProcessTests {
         #expect(await ChildProcessReadiness.waitForData(on: fixture.pipe))
         let clock = TestClock()
         let signaller = SystemProcessSignaller()
-        let stop = Task { await ProcessGroupStopper.stop(.processGroup(fixture.pid), signaller: signaller, clock: clock) }
+        // The driven clock must not run out before the real processes die.
+        let bounds = StopBounds(kill: .seconds(1_000_000))
+        let stop = Task { await ProcessGroupStopper.stop(.processGroup(fixture.pid), signaller: signaller, clock: clock, bounds: bounds) }
         let outcome = await drive(stop, clock: clock)
         #expect(outcome == .killed)
         guard await Self.awaitEOF(fixture.output), await Self.reap(fixture) else {

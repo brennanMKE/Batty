@@ -33,15 +33,8 @@ nonisolated func runEditVerb<Request: Encodable, Reply: Codable & Sendable>(
         } else {
             printPlain(reply)
         }
-    case .unreachable:
-        fputs("batty: app unavailable\n", stderr)
-        throw ExitCode(XPCExitCode.appUnavailable)
-    case .requestFailed(let message):
-        fputs("batty: request failed — \(message)\n", stderr)
-        throw ExitCode(XPCExitCode.requestFailed)
-    case .appTerminated:
-        fputs("batty: app terminated\n", stderr)
-        throw ExitCode(XPCExitCode.sessionTerminated)
+    case let failed:
+        try failed.fail()
     }
 }
 

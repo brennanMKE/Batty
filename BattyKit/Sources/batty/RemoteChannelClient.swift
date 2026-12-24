@@ -223,8 +223,8 @@ nonisolated enum RemoteChannelClient {
     private static func failure(for outcome: RemoteChannelOutcome, verb: ChannelVerb, host: String, without: String?) -> Failure {
         let instead = without.map { " \($0)" } ?? ""
         let changes = verb.kind != .tell
-        let maybe = verb == .notify ? " The notification may have been shown."
-            : changes ? " It may have been done: check there before trying again." : ""
+        let maybe = verb == .notify ? " \(UnansweredText.notificationMayHaveBeenShown)"
+            : changes ? " \(UnansweredText.mayHaveBeenDone)" : ""
         switch outcome {
         case .answer:
             return unreadable(verb)

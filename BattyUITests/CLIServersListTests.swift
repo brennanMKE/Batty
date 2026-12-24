@@ -165,6 +165,64 @@ nonisolated final class CLIServersListTests: XCTestCase {
         _ = BattyCLI.run(["server", "stop", "--port", String(port)])
     }
 
+    private func listItem(_ id: UUID) -> [String: Any]? {
+        guard let json = try? reply(BattyCLI.run(["server", "list", "--json"])) else { return nil }
+        return (json["servers"] as? [[String: Any]])?.first { $0["serverID"] as? String == id.uuidString }
+    }
+
+    /// Starts `sleep`, which never listens, and waits until it is typed.
+    @MainActor
+    private func startSleep(_ port: Int, from pane: UUID) throws -> UUID {
+        let result = BattyCLI.run(["server", "start", "--port", String(port), "--pane", pane.uuidString, "--json", "--", "sleep", "300"])
+        XCTAssertEqual(result.status, 0, result.summary)
+        let id = try serverID(reply(result))
+        XCTAssertTrue(BattyUITestHarness.waitFor({
+            self.listItem(id).map { $0["commandPending"] == nil } ?? false
+        }, timeout: 30), "sleep was never typed")
+        return id
+    }
+
+    @MainActor
+    func testServerStopEndsACommandThatNeverListens() throws {
+        let (app, session) = try launch()
+        defer { app.terminate() }
+        let id = try startSleep(freePort(from: session.focusedPaneID), from: session.focusedPaneID)
+        let stop = BattyCLI.run(["server", "stop", id.uuidString, "--json"])
+        XCTAssertEqual(stop.status, 0, stop.summary)
+        let json = try reply(stop)
+        XCTAssertEqual(json["state"] as? String, "stopped")
+        XCTAssertEqual(json["signal"] as? String, "SIGINT")
+        XCTAssertNil(listItem(id))
+    }
+
+    @MainActor
+    func testServerRestartOfACommandThatNeverListensRunsItOnce() throws {
+        let (app, session) = try launch()
+        defer { app.terminate() }
+        let id = try startSleep(freePort(from: session.focusedPaneID), from: session.focusedPaneID)
+        let restart = BattyCLI.run(["server", "restart", id.uuidString, "--json"])
+        XCTAssertEqual(restart.status, 0, restart.summary)
+        XCTAssertEqual(try reply(restart)["signal"] as? String, "SIGINT", "the first command wasn't ended")
+        // One stop ends it, so it runs once.
+        let stop = BattyCLI.run(["server", "stop", id.uuidString, "--json"])
+        XCTAssertEqual(stop.status, 0, stop.summary)
+        XCTAssertEqual(try reply(stop)["signal"] as? String, "SIGINT")
+    }
+
+    @MainActor
+    func testServerStartOnATakenPortIsRefused() throws {
+        let (app, session) = try launch()
+        defer { app.terminate() }
+        let port = try freePort(from: session.focusedPaneID)
+        let (id, _) = try sharePythonServer(port, from: session.focusedPaneID)
+        _ = BattyCLI.run(["server", "unshare", id.uuidString])
+        let panes = try XCTUnwrap(BattyCLI.topology()?.session(session.id)?.panes.count)
+        let result = start(port, from: session.focusedPaneID)
+        XCTAssertEqual(result.status, 4, result.summary)
+        XCTAssertTrue(result.summary.contains("already in use by"), result.summary)
+        XCTAssertEqual(BattyCLI.topology()?.session(session.id)?.panes.count, panes)
+    }
+
     private func processStatusPanes(in session: UUID) -> [UUID] {
         (BattyCLI.topology()?.session(session)?.panes ?? []).filter { $0.kind == "process-status" }.map(\.id)
     }

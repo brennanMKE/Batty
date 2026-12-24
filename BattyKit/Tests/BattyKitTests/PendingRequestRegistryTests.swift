@@ -2,6 +2,7 @@
 
 import BattyXPCCore
 import Foundation
+import os
 import Testing
 @testable import BattyKit
 
@@ -44,6 +45,71 @@ struct PendingRequestRegistryTests {
         let payload = Data("ok".utf8)
         #expect(registry.resolve(id, with: payload))
         #expect(received.first == payload)
+    }
+
+    @Test func aRequestIsClaimedOnce() {
+        let registry = PendingRequestRegistry()
+        let id = registry.register({ _ in }, startBy: 10)
+        #expect(registry.claim(id, now: 9))
+        #expect(!registry.claim(id, now: 9))
+        #expect(registry.count == 1, "it still waits for its answer")
+    }
+
+    @Test func aWithdrawnRequestCannotBeClaimed() {
+        let registry = PendingRequestRegistry()
+        let replies = OSAllocatedUnfairLock<[Data]>(initialState: [])
+        let id = registry.register { data in replies.withLock { $0.append(data) } }
+        #expect(registry.withdraw(id, with: Data("busy".utf8)))
+        #expect(!registry.claim(id, now: 0))
+        #expect(!registry.withdraw(id, with: Data("again".utf8)))
+        #expect(replies.withLock { $0 } == [Data("busy".utf8)])
+    }
+
+    @Test func aClaimedRequestCannotBeWithdrawn() {
+        let registry = PendingRequestRegistry()
+        let replies = OSAllocatedUnfairLock<[Data]>(initialState: [])
+        let id = registry.register({ data in replies.withLock { $0.append(data) } }, startBy: 10)
+        #expect(registry.claim(id, now: 0))
+        #expect(!registry.withdraw(id, with: Data("busy".utf8)))
+        #expect(registry.resolve(id, with: Data("done".utf8)))
+        #expect(replies.withLock { $0 } == [Data("done".utf8)])
+    }
+
+    @Test func anExpiredRequestCannotBeClaimedEvenBeforeItsTimer() {
+        let registry = PendingRequestRegistry()
+        let id = registry.register({ _ in }, startBy: 10)
+        #expect(!registry.claim(id, now: 10))
+        #expect(registry.withdraw(id, with: Data()))
+    }
+
+    @Test func aRequestWithoutADeadlineCanAlwaysBeClaimed() {
+        let registry = PendingRequestRegistry()
+        #expect(registry.claim(registry.register { _ in }, now: .max))
+    }
+
+    @Test func claimAfterTerminateAllIsRefused() {
+        let registry = PendingRequestRegistry()
+        let id = registry.register { _ in }
+        registry.terminateAll()
+        #expect(!registry.claim(id, now: 0))
+    }
+
+    @Test func theWatchEndsOnceWhicheverWayTheRequestGoes() {
+        let registry = PendingRequestRegistry()
+        let stops = OSAllocatedUnfairLock(initialState: 0)
+        func watched() -> UUID {
+            let id = registry.register { _ in }
+            registry.stopWatching(id) { stops.withLock { $0 += 1 } }
+            return id
+        }
+        let claimed = watched()
+        _ = registry.claim(claimed, now: 0)
+        registry.resolve(claimed, with: Data())
+        #expect(stops.withLock { $0 } == 1)
+        registry.withdraw(watched(), with: Data())
+        #expect(stops.withLock { $0 } == 2)
+        registry.stopWatching(claimed) { stops.withLock { $0 += 1 } }
+        #expect(stops.withLock { $0 } == 3, "at once when the request is over")
     }
 
     @Test func resolveOnAnUnknownIdReturnsFalseAndCallsNothing() {

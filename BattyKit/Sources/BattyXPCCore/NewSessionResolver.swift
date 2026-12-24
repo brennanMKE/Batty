@@ -2,6 +2,7 @@
 
 import Foundation
 
+/// Used only with a Batty from before `XPCVerb.sessionNew` (#1140).
 /// Finds the Session `batty new <path>` just created, given a topology
 /// snapshot taken before the `batty://` dispatch and a later snapshot from
 /// the post-dispatch poll (#0380).
@@ -33,18 +34,9 @@ public nonisolated enum NewSessionResolver {
     /// bound expires, rather than returning the wrong Session or crashing
     /// on a `nil` compare.
     ///
-    /// When more than one Session in `after` qualifies, the first one
-    /// encountered in `after.windows` order wins — the same "first match
-    /// wins" contract the shell workaround's `jq first(...)` expression
-    /// had. Prefer `findNewSessions(before:after:path:)` at any call site
-    /// that can act on ambiguity instead of silently picking one: round 3
-    /// review (#0380) found that a cold launch can make more than one
-    /// Session qualify for real (not just the "two agents raced" case this
-    /// comment used to name as the only way in) — see that function's doc
-    /// comment. This single-match form still exists for the (structurally
-    /// impossible in `NewSessionCommand`'s own callers, but not in
-    /// principle) case where a caller has already ruled out ambiguity, and
-    /// so it can afford to trust "first wins".
+    /// When more than one Session in `after` qualifies, the first in
+    /// `after.windows` order wins; `findNewSessions(before:after:path:)`
+    /// returns them all.
     public static func findNewSession(before: TopologyPayload, after: TopologyPayload, path: String) -> NewSessionMatch? {
         findNewSessions(before: before, after: after, path: path).first
     }
@@ -54,37 +46,10 @@ public nonisolated enum NewSessionResolver {
     /// Session in `after.windows` order instead of just the first, so a
     /// caller can detect ambiguity instead of guessing.
     ///
-    /// This is not only the "two agents raced on the same path"
-    /// possibility the original doc comment named: `NewSessionCommand`'s
-    /// cold-launch path (#0380 round 3 review, B1) snapshots an
-    /// intentionally empty `before` (nothing can predate a launch that
-    /// hasn't happened yet), but a cold launch creates **two** Sessions,
-    /// not one — `Session 1` at `$HOME` (`WindowRuntime.init`) plus the
-    /// requested path's Session (`docs/batty-cli-install.md`'s end-to-end
-    /// trace documents this as accepted behavior, #0251, not a bug). If the
-    /// requested path *is* `$HOME` (`batty ~`, `batty $HOME`, bare `batty`/
-    /// `batty .` run from home — "the interactive `batty .` habit" the
-    /// issue names), both Sessions can satisfy "path equal and id not in
-    /// `before`" **simultaneously** — both visible in the same `list`
-    /// response with resolved paths — and this function correctly returns
-    /// both rather than picking one. A caller polling for exactly one new
-    /// Session should keep polling (not guess) while this returns more
-    /// than one, and report the ambiguity explicitly if it never resolves
-    /// to exactly one before the bound.
-    ///
-    /// **What this does not close (#0380 round 4 review, B1):** the two
-    /// Sessions' paths need not resolve *together*. `Session 1`'s OSC 7
-    /// report can land — making it, alone, a "path matches and id is new"
-    /// match — before the `batty://` URL is even delivered to
-    /// `BattyURLHandler` (Apple Event ordering relative to broker
-    /// registration and shell startup is not guaranteed), or the URL can
-    /// be dropped entirely (`AppStateStore.addSession` returns `nil` when
-    /// no window is registered yet, #0251). In either case `after` contains
-    /// only `Session 1`, `matches.count == 1`, and the caller receives
-    /// `Session 1`'s id with no ambiguity signal — the original defect,
-    /// just narrowed to a smaller and more specific window than before this
-    /// function existed. See `issues/0380.md`'s pinned decision and
-    /// `## Gotchas` for why this is accepted rather than fixed here.
+    /// Two agents that open the same folder at the same time make two. A
+    /// caller that wants one keeps polling, and reports the ambiguity if it
+    /// stays. `before` must be a real list from a running Batty: right after a
+    /// launch it already holds the restored Sessions and the default one.
     public static func findNewSessions(before: TopologyPayload, after: TopologyPayload, path: String) -> [NewSessionMatch] {
         let priorSessionIDs = Set(before.windows.flatMap { $0.sessions.map(\.id) })
         let normalizedQueryPath = normalizedForComparison(path)

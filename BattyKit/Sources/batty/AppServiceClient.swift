@@ -18,10 +18,15 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 nonisolated enum AppServiceClient {
     enum Outcome<Payload: Sendable>: Sendable {
         case success(Payload)
-        /// The connection to the app itself failed or timed out — the
-        /// endpoint the broker handed back is stale (app died between
-        /// registering and this connection, or mid-poll).
+        /// The connection to the app itself failed — the endpoint the broker
+        /// handed back is stale (app died between registering and this
+        /// connection, or mid-poll).
         case unreachable
+        /// The request was sent and no answer came back, so it isn't known
+        /// whether the app did it.
+        case noAnswer(verb: String)
+        /// The app says it never started the request and never will.
+        case notStarted
         /// The app replied, but either declined the request or the reply
         /// couldn't be decoded.
         case requestFailed(String)
@@ -31,6 +36,13 @@ nonisolated enum AppServiceClient {
         /// declined request) so the CLI can report `XPCExitCode
         /// .sessionTerminated` (5) rather than either of those.
         case appTerminated
+    }
+
+    /// #1140. The app may just have been launched, so it gets the whole limit
+    /// to start.
+    static func sessionNew(endpoint: NSXPCListenerEndpoint, path: String, timeout: TimeInterval = 15) -> Outcome<SessionNewReply> {
+        let requestPayload = try? JSONEncoder().encode(SessionNewRequest(path: path))
+        return perform(verb: XPCVerb.sessionNew, requestPayload: requestPayload, endpoint: endpoint, timeout: timeout, startLimit: timeout, logLabel: "sessionNew")
     }
 
     static func status(endpoint: NSXPCListenerEndpoint, timeout: TimeInterval) -> Outcome<StatusPayload> {
@@ -278,9 +290,10 @@ nonisolated enum AppServiceClient {
         requestPayload: Data?,
         endpoint: NSXPCListenerEndpoint,
         timeout: TimeInterval,
+        startLimit: TimeInterval = startLimit,
         logLabel: String
     ) -> Outcome<Payload> {
-        switch exchange(verb: verb, requestPayload: requestPayload, endpoint: endpoint, timeout: timeout, logLabel: logLabel) {
+        switch exchange(verb: verb, requestPayload: requestPayload, endpoint: endpoint, timeout: timeout, startLimit: startLimit, logLabel: logLabel) {
         case .success(let response):
             return decode(response, logLabel: logLabel)
         case .unreachable:
@@ -289,6 +302,10 @@ nonisolated enum AppServiceClient {
             return .requestFailed(message)
         case .appTerminated:
             return .appTerminated
+        case .noAnswer(let verb):
+            return .noAnswer(verb: verb)
+        case .notStarted:
+            return .notStarted
         }
     }
 
@@ -302,10 +319,32 @@ nonisolated enum AppServiceClient {
                 logger.notice("\(logLabel, privacy: .public): app terminating mid-request")
                 return .appTerminated
             }
+            if response.error == XPCNotStartedSignal.busy {
+                logger.notice("\(logLabel, privacy: .public): app busy; nothing was done")
+                return .notStarted
+            }
             logger.error("\(logLabel, privacy: .public): app reported failure — \(response.error ?? "<none>", privacy: .public)")
             return .requestFailed(response.error ?? "app reported failure")
         }
         return .success(payload)
+    }
+
+    /// The most a request may wait for a busy app before it starts, also for
+    /// a verb with a long limit.
+    static let startLimit: TimeInterval = 10
+    /// How much longer than the verb's limit `batty` listens, so that the
+    /// app's "not started" can still arrive.
+    static let replyGrace: TimeInterval = 1
+
+    static func startBy(timeout: TimeInterval, limit: TimeInterval = startLimit, now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> UInt64 {
+        now + UInt64(max(0, min(timeout, limit)) * 1_000_000_000)
+    }
+
+    /// Interrupted (4097) and an unreadable reply come after the request was
+    /// sent. An invalid connection (4099) never took it.
+    static func isLostAfterSending(_ error: Error) -> Bool {
+        let error = error as NSError
+        return error.domain == NSCocoaErrorDomain && [NSXPCConnectionInterrupted, NSXPCConnectionReplyInvalid].contains(error.code)
     }
 
     /// One request and its raw reply envelope.
@@ -314,9 +353,11 @@ nonisolated enum AppServiceClient {
         requestPayload: Data?,
         endpoint: NSXPCListenerEndpoint,
         timeout: TimeInterval,
+        grace: TimeInterval = replyGrace,
+        startLimit: TimeInterval = startLimit,
         logLabel: String
     ) -> Outcome<XPCResponse> {
-        let once = XPCOnce<Outcome<XPCResponse>>(defaultValue: .unreachable)
+        let once = XPCOnce<Outcome<XPCResponse>>(defaultValue: .noAnswer(verb: verb))
         let connection = NSXPCConnection(listenerEndpoint: endpoint)
         connection.remoteObjectInterface = XPCInterfaces.appService
         // #0278: `endpoint` is data the broker handed back, not something
@@ -325,7 +366,7 @@ nonisolated enum AppServiceClient {
         OutgoingCodeSigningEnforcement.apply(to: connection, context: "CLI→app")
         connection.interruptionHandler = { @Sendable in
             logger.notice("\(logLabel, privacy: .public): app connection interrupted")
-            once.finish(.unreachable)
+            once.finish(.noAnswer(verb: verb))
         }
         connection.invalidationHandler = { @Sendable in
             logger.notice("\(logLabel, privacy: .public): app connection invalidated")
@@ -335,14 +376,14 @@ nonisolated enum AppServiceClient {
 
         guard let proxy = connection.remoteObjectProxyWithErrorHandler({ @Sendable error in
             logger.error("\(logLabel, privacy: .public): app unreachable — \(error.localizedDescription, privacy: .public)")
-            once.finish(.unreachable)
+            once.finish(isLostAfterSending(error) ? .noAnswer(verb: verb) : .unreachable)
         }) as? AppServiceProtocol else {
             logger.error("\(logLabel, privacy: .public): failed to obtain app proxy")
             connection.invalidate()
             return .unreachable
         }
 
-        guard let requestData = try? JSONEncoder().encode(XPCRequest(verb: verb, payload: requestPayload)) else {
+        guard let requestData = try? JSONEncoder().encode(XPCRequest(verb: verb, payload: requestPayload, startBy: startBy(timeout: timeout, limit: startLimit))) else {
             logger.error("\(logLabel, privacy: .public): failed to encode request")
             connection.invalidate()
             return .requestFailed("failed to encode request")
@@ -357,7 +398,7 @@ nonisolated enum AppServiceClient {
             once.finish(.success(response))
         }
 
-        let outcome = once.wait(timeout: timeout)
+        let outcome = once.wait(timeout: timeout + grace)
         connection.invalidate()
         return outcome
     }

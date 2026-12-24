@@ -24,6 +24,12 @@ public enum ServerXPCError: Error, Equatable, Sendable {
     case tailnet(String)
     case photonNotInstalled
     case ambiguousName(String, [UUID])
+    /// `holder` is nil for a program of another user; `listedPort` is the
+    /// listed server that `holder` belongs to.
+    case portTaken(port: Int, holder: ServerPortHolder?, listedPort: Int?)
+    case listedPortHeld(port: Int, name: String, holder: ServerPortHolder)
+    case movedPort(listed: Int, listens: Int)
+    case invalidURL(String)
 
     public var message: String {
         switch self {
@@ -43,6 +49,18 @@ public enum ServerXPCError: Error, Equatable, Sendable {
         case .managedServer: return "Batty started this server; use batty server stop"
         case .tailnet(let message): return message
         case .photonNotInstalled: return PhotonInstall.notInstalledMessage
+        case .portTaken(let port, let holder?, let listedPort?):
+            return "port \(port) is already in use by \(holder.name) (pid \(holder.pid)), part of the server listed on port \(listedPort); stop that one first"
+        case .portTaken(let port, let holder?, nil):
+            return "port \(port) is already in use by \(holder.name) (pid \(holder.pid)); nothing was started. Use another port, or batty server share --port \(port) to list that server"
+        case .portTaken(let port, nil, _):
+            return "port \(port) is already in use by a program of another user; nothing was started. Use another port"
+        case .listedPortHeld(let port, let name, let holder):
+            return "port \(port) is listed for \(name), which Batty started, but \(holder.name) (pid \(holder.pid)) listens there; stop one of them first"
+        case .movedPort(let listed, let listens):
+            return "the server listed on port \(listed) listens on \(listens); use --port \(listed) or its id"
+        case .invalidURL(let text):
+            return "invalid url: \(text); give an http or https URL"
         case .ambiguousName(let name, let ids):
             return "\(ids.count) servers are named \(name); pass the id (\(ids.map(\.uuidString).joined(separator: ", ")))"
         }
@@ -57,9 +75,12 @@ public struct ServerXPCResult {
     /// Stop and restart replies carry the entry's stop signal; other replies
     /// never do, so a signal from an earlier restart can't leak into them.
     public var reportsStopSignal: Bool
+    /// The Stop or Restart this verb asked for. Its value says why it failed.
+    public var operation: Task<String?, Never>?
 
-    public init(entry: ServerEntry, created: Bool, tailnetError: String? = nil, reportsStopSignal: Bool = false) {
+    public init(entry: ServerEntry, created: Bool, tailnetError: String? = nil, reportsStopSignal: Bool = false, operation: Task<String?, Never>? = nil) {
         self.reportsStopSignal = reportsStopSignal
+        self.operation = operation
         self.entry = entry
         self.created = created
         self.tailnetError = tailnetError
@@ -279,8 +300,49 @@ extension AppStateStore {
 
     // MARK: - Verbs
 
+    /// An http or https URL with a host, for `--url`; nil when none is given.
+    static func serverURL(_ text: String?) throws(ServerXPCError) -> URL? {
+        guard let text else { return nil }
+        guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false else {
+            throw .invalidURL(text)
+        }
+        return url
+    }
+
+    /// Why `server start` must not type its command: another program holds
+    /// the port. Nothing suspends between this answer and the start.
+    func checkPort(start request: ServerStartRequest) async -> ServerXPCError? {
+        do { _ = try Self.serverURL(request.url) } catch { return error }
+        return await checkPort(request.port, entry: { [servers] in Self.validPort(request.port).flatMap(servers.entry(port:)) })
+    }
+
+    /// The same for `server restart`.
+    func checkPort(restart request: ServerControlRequest) async -> ServerXPCError? {
+        guard case .success(let entry) = resolveServer(request) else { return nil }
+        return await checkPort(Int(entry.port), entry: { entry })
+    }
+
+    private func checkPort(_ rawPort: Int, entry find: () -> ServerEntry?) async -> ServerXPCError? {
+        guard let port = Self.validPort(rawPort) else { return nil }
+        let listeners = await serverPortScanner.listeners(port: port)
+        let entry = find()
+        // Shared servers and `server serve` have refusals of their own.
+        if let entry, entry.backend.kind != .terminal || entry.served != nil { return nil }
+        guard let first = listeners.first else {
+            // An entry's own server may run as another user.
+            guard entry == nil, case .answered = await serverPortProbe.probe(URL(string: "http://127.0.0.1:\(port)/")!), find() == nil else { return nil }
+            return .portTaken(port: rawPort, holder: nil, listedPort: nil)
+        }
+        if entry?.ownListener(among: listeners) != nil { return nil }
+        let owner = servers.entries.first { $0 !== entry && $0.port != port && $0.backend.kind == .terminal && $0.ownListener(among: [first]) != nil }
+        let holder = ServerPortHolder(pid: first, name: ServerEntryDisplay.holderName(serverCommandLine(first)))
+        return .portTaken(port: rawPort, holder: holder, listedPort: owner.map { Int($0.port) })
+    }
+
     public func startServerForXPC(_ request: ServerStartRequest) -> Result<ServerXPCResult, ServerXPCError> {
         guard let port = Self.validPort(request.port) else { return .failure(.invalidPort) }
+        let url: URL?
+        do { url = try Self.serverURL(request.url) } catch { return .failure(error) }
         let resolved = resolveCallingPane(request.paneID)
         guard case .success(let (_, _, callingPaneID)) = resolved else {
             if case .failure(let error) = resolved { return .failure(error) }
@@ -290,6 +352,7 @@ extension AppStateStore {
         let direction = direction(for: request.split)
 
         if let entry = servers.entry(port: port) {
+            var operation: Task<String?, Never>?
             if let inApp = entry.backend as? InAppStaticServerBackend {
                 return .failure(.alreadyServing(root: inApp.root, port: Int(port)))
             }
@@ -297,8 +360,7 @@ extension AppStateStore {
                 return .failure(.alreadyServing(root: served.root, port: Int(port)))
             }
             if let backend = entry.backend as? TerminalTabServerBackend, backend.isAvailable {
-                entry.update(command: request.command, workingDirectory: cwd)
-                entry.restart()
+                operation = entry.restart(replacing: ServerLaunch(command: request.command, workingDirectory: cwd))
             } else {
                 if entry.backend.kind == .external, case .listening = entry.state {
                     return .failure(.portShared(Int(port)))
@@ -309,16 +371,17 @@ extension AppStateStore {
                 }
             }
             apply(request.name, processView: request.processView, to: entry)
+            if let url { entry.updateURL(url) }
             servers.noteEntriesChanged()
             logger.info("server start: reused server \(entry.id, privacy: .public) for port \(port, privacy: .public)")
-            return .success(ServerXPCResult(entry: entry, created: false))
+            return .success(ServerXPCResult(entry: entry, created: false, operation: operation))
         }
 
         guard let (_, tab, spawnBaseline) = makeServerTerminal(from: callingPaneID, direction: direction, workingDirectory: cwd, title: request.name) else {
             return .failure(.unknownPane)
         }
         let backend = terminalBackend(tabID: tab.id, command: request.command, workingDirectory: cwd, spawnBaseline: spawnBaseline)
-        let entry = registerServer(port: port, url: request.url.flatMap(URL.init(string:)), backend: backend, anchorPaneID: callingPaneID)
+        let entry = registerServer(port: port, url: url, backend: backend, anchorPaneID: callingPaneID)
         apply(request.name, processView: request.processView, to: entry)
         servers.noteEntriesChanged()
         entry.startBackend()
@@ -341,16 +404,28 @@ extension AppStateStore {
 
     public func shareServerForXPC(_ request: ServerShareRequest) async -> Result<ServerXPCResult, ServerXPCError> {
         guard let port = Self.validPort(request.port) else { return .failure(.invalidPort) }
-        guard let pid = await serverPortScanner.listeners(port: port).first else {
+        let url: URL?
+        do { url = try Self.serverURL(request.url) } catch { return .failure(error) }
+        let listeners = await serverPortScanner.listeners(port: port)
+        guard var pid = listeners.first else {
             return .failure(.nothingListening(request.port))
         }
         let entry: ServerEntry
         let created: Bool
         if let existing = servers.entry(port: port) {
+            if existing.backend.kind == .terminal {
+                if let own = existing.ownListener(among: listeners) {
+                    pid = own
+                } else if existing.isShellKnown {
+                    let holder = ServerPortHolder(pid: pid, name: ServerEntryDisplay.holderName(serverCommandLine(pid)))
+                    return .failure(.listedPortHeld(port: request.port, name: ServerEntryDisplay.name(for: existing), holder: holder))
+                }
+            }
             entry = existing
             created = false
+            if let url { entry.updateURL(url) }
         } else {
-            entry = registerServer(port: port, url: request.url.flatMap(URL.init(string:)), backend: ExternalProcessServerBackend(), anchorPaneID: request.paneID)
+            entry = registerServer(port: port, url: url, backend: ExternalProcessServerBackend(), anchorPaneID: request.paneID)
             entry.startBackend()
             entry.adoptListener(pid)
             created = true
@@ -428,7 +503,12 @@ extension AppStateStore {
         }
         guard let rawPort = request.port else { return .failure(.unknownServer) }
         guard let port = Self.validPort(rawPort) else { return .failure(.invalidPort) }
-        guard let entry = servers.entry(port: port) else { return .failure(.unknownServer) }
+        guard let entry = servers.entry(port: port) else {
+            if let moved = servers.entries.first(where: { $0.otherPorts.contains(port) }) {
+                return .failure(.movedPort(listed: Int(moved.port), listens: rawPort))
+            }
+            return .failure(.unknownServer)
+        }
         return .success(entry)
     }
 
@@ -440,8 +520,8 @@ extension AppStateStore {
 
     public func stopServerForXPC(_ request: ServerControlRequest) -> Result<ServerXPCResult, ServerXPCError> {
         resolveManagedServer(request).map { entry in
-            entry.stop(closingTerminal: request.closeTerminal == true)
-            return ServerXPCResult(entry: entry, created: false, reportsStopSignal: true)
+            let operation = entry.stop(closingTerminal: request.closeTerminal == true)
+            return ServerXPCResult(entry: entry, created: false, reportsStopSignal: true, operation: operation)
         }
     }
 
@@ -449,8 +529,8 @@ extension AppStateStore {
         resolveManagedServer(request).flatMap { entry in
             if let reason = entry.stopRefusal { return .failure(.stopRefused(reason)) }
             guard entry.canRestart else { return .failure(.cannotRestart) }
-            entry.restart()
-            return .success(ServerXPCResult(entry: entry, created: false, reportsStopSignal: true))
+            let operation = entry.restart()
+            return .success(ServerXPCResult(entry: entry, created: false, reportsStopSignal: true, operation: operation))
         }
     }
 
@@ -521,7 +601,7 @@ extension AppStateStore {
         let terminalPaneID = tabID.flatMap(paneID(holdingTab:))
         let processPaneID = liveProcessPaneID(entry)
         let sessionID = owningSessionID(entry, terminalPaneID: terminalPaneID, processPaneID: processPaneID)
-        return ServerListItem(
+        var item = ServerListItem(
             serverID: entry.id, name: ServerEntryDisplay.name(for: entry), port: Int(entry.port),
             kind: ServerEntryDisplay.kind(for: entry), state: wire.state, url: entry.url.absoluteString,
             tailnetURL: entry.tailnetURL?.absoluteString, pid: wire.pid,
@@ -534,6 +614,19 @@ extension AppStateStore {
             root: ServerEntryDisplay.replyPath(entry.served?.root ?? (entry.backend as? InAppStaticServerBackend)?.root),
             startedAt: entry.startedAt.formatted(Date.ISO8601FormatStyle())
         )
+        item.listenerSource = entry.listenerSource
+        item.portHolder = entry.portHolder
+        item.otherPorts = wireOtherPorts(entry)
+        item.commandPending = isCommandPending(entry)
+        return item
+    }
+
+    private func wireOtherPorts(_ entry: ServerEntry) -> [Int]? {
+        entry.otherPorts.isEmpty ? nil : entry.otherPorts.map(Int.init)
+    }
+
+    private func isCommandPending(_ entry: ServerEntry) -> Bool? {
+        entry.state.isRunning && (entry.backend as? TerminalTabServerBackend)?.isWaitingToType == true ? true : nil
     }
 
     /// The wire reply for a server as it stands.
@@ -544,7 +637,7 @@ extension AppStateStore {
         let processPaneID = liveProcessPaneID(entry)
         let terminalPaneID = tabID.flatMap(paneID(holdingTab:))
         let closedPaneIDs = entry.closedOnStop.paneIDs + (entry.closedOnRemove.map { [$0] } ?? [])
-        return ServerReply(
+        var reply = ServerReply(
             serverID: entry.id, terminalPaneID: terminalPaneID, terminalTabID: tabID,
             url: entry.url.absoluteString, pid: wire.pid, state: wire.state, exitCode: wire.exitCode, created: result.created,
             root: ServerEntryDisplay.replyPath(entry.served?.root ?? (entry.backend as? InAppStaticServerBackend)?.root),
@@ -564,6 +657,11 @@ extension AppStateStore {
             sessionID: owningSessionID(entry, terminalPaneID: terminalPaneID, processPaneID: processPaneID),
             httpStatus: answeredHTTPStatus(entry)
         )
+        reply.listenerSource = entry.listenerSource
+        reply.portHolder = entry.portHolder
+        reply.otherPorts = wireOtherPorts(entry)
+        reply.commandPending = isCommandPending(entry)
+        return reply
     }
 
     private func owningSessionID(_ entry: ServerEntry, terminalPaneID: UUID?, processPaneID: UUID?) -> UUID? {

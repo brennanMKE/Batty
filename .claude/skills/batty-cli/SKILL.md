@@ -76,12 +76,12 @@ pane_id=$("$BATTY" pane split --horizontal --cwd ./web --command "npm run dev") 
 
 | Exit | Recovery |
 |---|---|
-| `0` | Continue; capture stdout. From `new` with no stdout: the Session exists, find it with `list --json`. |
+| `0` | Continue; capture stdout. From `new` with no stdout (no broker): the Session was asked for; find it with `list --json`. |
 | `1` | Client-side problem. Fix the invocation; don't retry unchanged. |
 | `2` | Broker unreachable. Ask the human to check the broker Login Item. |
 | `3` | App unavailable. Retry once, then report it. |
-| `4` | App rejected the request; refresh `list --json` (only your own Session: `list panes --self --json`; MCP `list` with `scope` + `self`) before retrying. From `new` it is a poll timeout: **don't re-run `new`**, look for the Session by path. |
-| `5` | App terminated mid-request. Restart from a fresh `list --json`. |
+| `4` | App rejected the request; refresh `list --json` (only your own Session: `list panes --self --json`; MCP `list` with `scope` + `self`) before retrying. From `new` with "may not have been created" or "multiple sessions" (an older Batty): **don't re-run `new`**, look for the Session by path. |
+| `5`, `13` | `5` no answer: Batty quit or didn't answer in time. It may have been done: look at `list --json` before trying again. `13` Batty was busy; nothing was done. Try again. |
 | `6` | App running but unregistered. Ask the human to relaunch it. |
 | `7` | Can't tell which app bundle to target. A local install problem; stop. |
 | `8` | `project open` only: the startup-command prompt went unanswered. Ask the human, then retry. |
@@ -96,7 +96,7 @@ pane_id=$("$BATTY" pane split --horizontal --cwd ./web --command "npm run dev") 
 "$BATTY" server list --json            # --name X; or server wait --name X --json for another agent's server
 ```
 
-`server serve` uses PhotonHTTP's `photon` when it is installed, else Batty's built-in server; `--engine builtin|photon` picks one. `start`, `restart`, `serve` and `share` take `--wait` (exit 0/9/10, `waitResult` in the reply); never poll `server list`.
+`server serve` uses PhotonHTTP's `photon` when it is installed, else Batty's built-in server; `--engine builtin|photon` picks one. `start`, `restart`, `serve` and `share` take `--wait` (exit 0/9/10, `waitResult` in the reply); never poll `server list`. `otherPorts` in a timed-out reply: it runs on another port; stop it and start it with that `--port`.
 
 Batty has no web view or in-app browser. To look at or test a page, use the webdriver the developer has told you about (for example `safaridriver`, after they run `safaridriver --enable` once) against the URL from `"$BATTY" server list --json`.
 Batty never launches a browser or a browser automation tool, and you don't open a browser yourself unless asked.
@@ -111,7 +111,7 @@ Stop or unshare only the servers you started or shared.
 "$BATTY" session close --session "$session_id"
 ```
 
-`pane close`, `session close` and `tab close` need the id, and with `--json` (MCP always) report the ids they closed; `server stop` and `server unshare` close the server's Process Status Pane (so does the server exiting by itself; closing it by hand keeps the server listed), `--close-terminal` its terminal Tab too (don't close the `closedPaneIDs`/`closedTabIDs` it reports again); `--self` closes your own Pane, Session or Tab. `session close`, `pane close` and `tab close` refuse (exit `4`) while a command Batty started runs; pass `--force` only for your own command. `session close` may refuse with exit `4`: check `list --json`, don't loop. Closing deletes the closed Tabs' Bell Feed rows, `notify` rows included (`removedBellCount`), so leave a Tab open while the user still needs its row.
+`pane close`, `session close` and `tab close` need the id, and with `--json` (MCP always) report the ids they closed; `server stop` and `server unshare` close the server's Process Status Pane (so does the server exiting by itself; closing it by hand keeps the server listed), `--close-terminal` its terminal Tab too (don't close the `closedPaneIDs`/`closedTabIDs` it reports again); a non-zero `server stop` means it still runs: tell the user; `--self` closes your own Pane, Session or Tab. `session close`, `pane close` and `tab close` refuse (exit `4`) while a command Batty started runs; pass `--force` only for your own command. `session close` may refuse with exit `4`: check `list --json`, don't loop. Closing deletes the closed Tabs' Bell Feed rows, `notify` rows included (`removedBellCount`), so leave a Tab open while the user still needs its row.
 
 ## 9. MCP
 

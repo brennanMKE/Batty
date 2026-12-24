@@ -131,13 +131,14 @@ public nonisolated struct CapabilitiesPayload: Codable, Sendable, Equatable {
             CapabilitiesExitCodePayload(code: XPCExitCode.brokerUnreachable, meaning: "Broker unreachable — agent not registered, or awaiting SMAppService approval."),
             CapabilitiesExitCodePayload(code: XPCExitCode.appUnavailable, meaning: "Broker answered but no app endpoint was registered, and the app could not be started."),
             CapabilitiesExitCodePayload(code: XPCExitCode.requestFailed, meaning: "Delivered to the app, which replied with a failure."),
-            CapabilitiesExitCodePayload(code: XPCExitCode.sessionTerminated, meaning: "The app terminated while the request was in flight."),
+            CapabilitiesExitCodePayload(code: XPCExitCode.sessionTerminated, meaning: "No answer came back: Batty quit or didn't answer in time; stderr says whether it may have been done."),
             CapabilitiesExitCodePayload(code: XPCExitCode.appRunningUnregistered, meaning: "The app is running but not registered with the broker, and did not re-register within the poll bound."),
             CapabilitiesExitCodePayload(code: XPCExitCode.appBundleUnresolved, meaning: "Could not determine, deterministically, which on-disk app bundle to target."),
             CapabilitiesExitCodePayload(code: validationFailure, meaning: "Invalid CLI syntax (ArgumentParser usage error)."),
             CapabilitiesExitCodePayload(code: XPCExitCode.awaitingConfirmation, meaning: "Reached the app, but the Project's startup commands need approval and the prompt in Batty went unanswered. Nothing was opened."),
             CapabilitiesExitCodePayload(code: XPCExitCode.commandFailed, meaning: "--wait, pane wait and server wait only: the command ran and exited non-zero (for a server: before listening); the reply's exitCode has its status."),
             CapabilitiesExitCodePayload(code: XPCExitCode.waitIncomplete, meaning: "--wait, pane wait and server wait only: the wait ended without an exit status (still running or starting after --timeout, never started or run, its Tab closed, or a server stopped or exited 0); the reply's waitResult says which. A timed-out command or server keeps running."),
+            CapabilitiesExitCodePayload(code: XPCExitCode.notStarted, meaning: "Batty was busy and didn't start the request in time. Nothing was done; try again."),
         ]
         return codes.sorted { $0.code < $1.code }
     }

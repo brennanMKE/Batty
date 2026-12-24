@@ -27,17 +27,23 @@ public nonisolated enum StopOutcome: Equatable, Sendable {
     /// Nothing was left to signal before the first signal.
     case alreadyGone
     case killed
+    /// Something is left even after SIGKILL.
+    case survived
+    /// The target belongs to another user.
+    case notPermitted
     case refused(String)
 }
 
 public nonisolated struct StopBounds: Equatable, Sendable {
     public var interrupt: Duration
     public var terminate: Duration
+    public var kill: Duration
     public var pollInterval: Duration
 
-    public init(interrupt: Duration = .seconds(5), terminate: Duration = .seconds(3), pollInterval: Duration = .milliseconds(250)) {
+    public init(interrupt: Duration = .seconds(5), terminate: Duration = .seconds(3), kill: Duration = .seconds(2), pollInterval: Duration = .milliseconds(250)) {
         self.interrupt = interrupt
         self.terminate = terminate
+        self.kill = kill
         self.pollInterval = pollInterval
     }
 }
@@ -47,15 +53,12 @@ public nonisolated struct StopBounds: Equatable, Sendable {
 public enum ProcessGroupStopper {
     /// `check` re-verifies the target right before every signal, so a pid
     /// reused or a group that changed hands mid-escalation is never
-    /// signalled. `exitEvent` returns true once the caller learned the job
-    /// ended (for example the Tab's command-finished callback), which ends a
-    /// wait early.
+    /// signalled.
     public static func stop(
         _ target: StopTarget,
         signaller: ProcessSignalling,
         clock: SchedulingClock,
         bounds: StopBounds = StopBounds(),
-        exitEvent: @escaping () -> Bool = { false },
         check: @escaping () -> StopCheck = { .proceed }
     ) async -> StopOutcome {
         if let reason = refusal(for: target) {
@@ -63,7 +66,7 @@ public enum ProcessGroupStopper {
             return .refused(reason)
         }
         var lastSent: Int32?
-        for (sig, bound) in [(SIGINT, bounds.interrupt), (SIGTERM, bounds.terminate), (SIGKILL, Duration.zero)] {
+        for (sig, bound) in [(SIGINT, bounds.interrupt), (SIGTERM, bounds.terminate), (SIGKILL, bounds.kill)] {
             switch check() {
             case .proceed: break
             case .gone: return lastSent.map { .exited(after: $0) } ?? .alreadyGone
@@ -73,15 +76,15 @@ public enum ProcessGroupStopper {
             }
             if Task.isCancelled { return .refused("cancelled") }
             let rc = signaller.signal(target, sig)
-            if sig == SIGKILL { return .killed }
-            if rc == ESRCH { return .exited(after: sig) }
+            if rc == EPERM { return .notPermitted }
+            if rc == ESRCH { return .exited(after: lastSent ?? sig) }
             lastSent = sig
-            if await waitForExit(target, signaller: signaller, clock: clock, bound: bound, poll: bounds.pollInterval, exitEvent: exitEvent) {
-                return .exited(after: sig)
+            if await waitForExit(target, signaller: signaller, clock: clock, bound: bound, poll: bounds.pollInterval) {
+                return sig == SIGKILL ? .killed : .exited(after: sig)
             }
             if Task.isCancelled { return .refused("cancelled") }
         }
-        return .killed
+        return .survived
     }
 
     /// Targets never signalled whatever the caller's check says: pid or
@@ -106,17 +109,16 @@ public enum ProcessGroupStopper {
         signaller: ProcessSignalling,
         clock: SchedulingClock,
         bound: Duration,
-        poll: Duration,
-        exitEvent: () -> Bool
+        poll: Duration
     ) async -> Bool {
         var waited: Duration = .zero
         while waited < bound {
-            if exitEvent() || !signaller.isAlive(target) { return true }
+            if !signaller.isAlive(target) { return true }
             if Task.isCancelled { return false }
             await clock.sleep(for: poll)
             waited += poll
         }
-        return exitEvent() || !signaller.isAlive(target)
+        return !signaller.isAlive(target)
     }
 }
 
@@ -150,10 +152,10 @@ public nonisolated final class SystemProcessSignaller: ProcessSignalling {
         }
     }
 
+    /// Also true once the process is gone.
     static func isZombie(_ pid: pid_t) -> Bool {
-        // An unreadable pid (mid-exec, say) counts as dead only if it's gone.
-        guard let info = bsdInfo(pid) else { return kill(pid, 0) != 0 }
-        return info.pbi_status == UInt32(SZOMB)
+        // libproc reads neither a zombie nor another user's process; sysctl reads both.
+        SystemProcessTable.record(pid: pid)?.isZombie ?? true
     }
 
     static func bsdInfo(_ pid: pid_t) -> proc_bsdinfo? {

@@ -326,6 +326,10 @@ public final class AppStateStore {
     /// Finds the listener for `server share` (#0692), and who holds the
     /// `--port` of a photon serve. Tests replace it.
     @ObservationIgnored var serverPortScanner: PortListenerScanning = SystemPortListenerScanner()
+    /// Asks a port that `server start` wants whether something answers there,
+    /// and names who holds it. Tests replace them.
+    @ObservationIgnored var serverPortProbe: HTTPProbing = URLSessionHTTPProbe(followsRedirects: false)
+    @ObservationIgnored var serverCommandLine: @MainActor (pid_t) -> String? = { try? ProcessInspector.commandLine(pid: $0).get() }
 
     /// The Servers list's Copy actions. Tests replace it.
     @ObservationIgnored var copyToPasteboard: @MainActor (String) -> Void = { text in
@@ -434,6 +438,7 @@ public final class AppStateStore {
     /// ones that find no `NSWindow` to act on (unit tests), so tests can pin
     /// when an activation is asked for. Nil in production.
     @ObservationIgnored var windowActivationObserver: ((WindowRuntime) -> Void)?
+    @ObservationIgnored private var contentWindowWaiters: [CheckedContinuation<Void, Never>] = []
     /// Test seam: called when a `batty project open` is dropped because its
     /// limit passed while its server was looked up. Nil in production.
     @ObservationIgnored var lateProjectOpenObserver: (() -> Void)?
@@ -1392,11 +1397,30 @@ public final class AppStateStore {
                 applyRestoredFrame(frame, to: nsWindow, windowID: windowID)
             }
             windows.first { $0.id == windowID }?.focusSelectedTerminal()
+            let waiters = contentWindowWaiters
+            contentWindowWaiters = []
+            for waiter in waiters { waiter.resume() }
             logger.debug("registerNSWindow: windowID=\(windowID.value, privacy: .public) registeredContentWindows=\(self.nsWindowMap.count, privacy: .public)")
         }
         if nsWindow.isKeyWindow {
             noteContentWindowBecameKey(windowID)
         }
+    }
+
+    /// Returns once a content window is there: at once in a running app, soon
+    /// after its launch otherwise. Until then a new Session has no window.
+    func contentWindowRegistered() async {
+        if !nsWindowMap.isEmpty { return }
+        await withCheckedContinuation { contentWindowWaiters.append($0) }
+    }
+
+    /// Opens a Session at `path` for `batty new` and brings its Window
+    /// forward; nil when there is no window.
+    func newSessionForXPC(path: String) -> SessionNewReply? {
+        guard let session = addSession(workingDirectory: path), let window = windowOwning(sessionID: session.id) else { return nil }
+        window.setSelectedSession(id: session.id)
+        activateWindow(window)
+        return SessionNewReply(sessionID: session.id, paneID: session.tree.focusedPaneID)
     }
 
     /// A window operation can't run inside registration (it may be inside

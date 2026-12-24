@@ -32,6 +32,27 @@ public nonisolated enum ServerWaitResult: String, Codable, Sendable, CaseIterabl
     case timedOut
 }
 
+/// Whose process holds a started server's port: `terminal` (it descends from
+/// the server's terminal), `other` (it came after the command was typed but
+/// not from that terminal, as with Docker) or `unknown` (Batty can't find the
+/// terminal's shell, so it can't tell).
+public nonisolated enum ServerListenerSource: String, Codable, Sendable, CaseIterable {
+    case terminal
+    case other
+    case unknown
+}
+
+/// A program on a server's port that isn't that server.
+public nonisolated struct ServerPortHolder: Codable, Sendable, Equatable {
+    public var pid: Int32
+    public var name: String
+
+    public init(pid: Int32, name: String) {
+        self.pid = pid
+        self.name = name
+    }
+}
+
 public nonisolated struct ServerStartRequest: Codable, Sendable, Equatable {
     /// The calling Pane; the terminal Pane is split from it. Nil falls back
     /// to the focused Pane.
@@ -222,6 +243,14 @@ public nonisolated struct ServerReply: Codable, Sendable, Equatable {
     /// reply usually has none: restart clears the last probe, and a wait that
     /// ends on the listening socket returns before the next probe answers.
     public var httpStatus: Int?
+    /// Absent for a shared server, and while nothing of the server listens.
+    public var listenerSource: ServerListenerSource?
+    /// The program that holds the port in the server's place.
+    public var portHolder: ServerPortHolder?
+    /// Ports the server's command listens on while its own port is quiet.
+    public var otherPorts: [Int]?
+    /// True while the command waits for the terminal's shell to be ready.
+    public var commandPending: Bool?
 
     public init(serverID: UUID, terminalPaneID: UUID? = nil, terminalTabID: UUID? = nil, url: String, pid: Int32? = nil, state: ServerState, exitCode: Int? = nil, created: Bool, root: String? = nil, name: String? = nil, kind: ServerKind? = nil, processPaneID: UUID? = nil, tailnetURL: String? = nil, tailnetError: String? = nil, engine: ServeEngine? = nil, processPanePending: Bool? = nil, closedPaneIDs: [UUID]? = nil, closedTabIDs: [UUID]? = nil, waitResult: ServerWaitResult? = nil, port: Int? = nil, command: String? = nil, cwd: String? = nil, signal: ServerStopSignal? = nil, removedBellCount: Int? = nil, removedUnreadBellCount: Int? = nil, sessionID: UUID? = nil, httpStatus: Int? = nil) {
         self.sessionID = sessionID
@@ -307,6 +336,11 @@ public nonisolated struct ServerListItem: Codable, Sendable, Equatable {
     public var root: String?
     /// ISO 8601: when Batty last started (or shared) the server.
     public var startedAt: String?
+    /// The same four values as in `ServerReply`.
+    public var listenerSource: ServerListenerSource?
+    public var portHolder: ServerPortHolder?
+    public var otherPorts: [Int]?
+    public var commandPending: Bool?
 
     public init(serverID: UUID, name: String, port: Int, kind: ServerKind, state: ServerState, url: String, tailnetURL: String? = nil, pid: Int32? = nil, terminalPaneID: UUID? = nil, terminalTabID: UUID? = nil, processPaneID: UUID? = nil, engine: ServeEngine? = nil, sessionID: UUID? = nil, httpStatus: Int? = nil, command: String? = nil, cwd: String? = nil, root: String? = nil, startedAt: String? = nil) {
         self.sessionID = sessionID

@@ -34,6 +34,7 @@ final class ServerStoreFixture {
             let tabID = self.ownsListener ? (backend as? TerminalTabServerBackend)?.tabID : nil
             let processTable = FakeProcessTable(tabID: tabID ?? UUID())
             self.processTables.append(processTable)
+            signaller.table = processTable
             return ServerEntry(
                 port: port, url: url, backend: backend, clock: clock, scanner: scanner,
                 probe: probe, commandLineProvider: { [unowned self] _ in self.commandLine },
@@ -41,6 +42,8 @@ final class ServerStoreFixture {
             )
         }
         store.serverPortScanner = scanner
+        store.serverPortProbe = probe
+        store.serverCommandLine = { [weak self] _ in self?.commandLine }
         store.locatePhoton = { _ in nil }
         store.tailnet.runner = tailscale
         store.tailnet.locate = { FakeTailscaleRunner.executable }
@@ -52,15 +55,30 @@ final class ServerStoreFixture {
     var callingPaneID: UUID { session.tree.focusedPaneID }
 
     func start(port: Int = 8083, command: String = "go run .", split: ServerSplit? = nil, paneID: UUID? = nil, url: String? = nil) throws -> ServerXPCResult {
-        try store.startServerForXPC(ServerStartRequest(paneID: paneID ?? callingPaneID, port: port, command: command, workingDirectory: "/tmp", url: url, split: split)).get()
+        try typed(store.startServerForXPC(ServerStartRequest(paneID: paneID ?? callingPaneID, port: port, command: command, workingDirectory: "/tmp", url: url, split: split)).get())
     }
 
     func start(port: Int = 8083, processView: Bool?) throws -> ServerXPCResult {
-        try store.startServerForXPC(ServerStartRequest(paneID: callingPaneID, port: port, command: "go run .", workingDirectory: "/tmp", processView: processView)).get()
+        try typed(store.startServerForXPC(ServerStartRequest(paneID: callingPaneID, port: port, command: "go run .", workingDirectory: "/tmp", processView: processView)).get())
     }
 
     func start(port: Int = 8083, name: String?) throws -> ServerXPCResult {
-        try store.startServerForXPC(ServerStartRequest(paneID: callingPaneID, port: port, command: "go run .", workingDirectory: "/tmp", name: name)).get()
+        try typed(store.startServerForXPC(ServerStartRequest(paneID: callingPaneID, port: port, command: "go run .", workingDirectory: "/tmp", name: name)).get())
+    }
+
+    /// A started server whose command still waits for its shell.
+    func startWaiting(port: Int = 8083, command: String = "go run .") throws -> ServerXPCResult {
+        try store.startServerForXPC(ServerStartRequest(paneID: callingPaneID, port: port, command: command, workingDirectory: "/tmp")).get()
+    }
+
+    /// `result` with its command typed, as once its shell is ready.
+    func typed(_ result: ServerXPCResult) -> ServerXPCResult {
+        type(result.entry)
+        return result
+    }
+
+    func type(_ entry: ServerEntry) {
+        (entry.backend as? TerminalTabServerBackend)?.noteTyped()
     }
 
     /// A started server, listening, with its Process Status Pane open.
@@ -80,6 +98,8 @@ final class ServerStoreFixture {
         let (result, _, processPane) = try await listeningServer()
         let tabID = try #require((result.entry.backend as? TerminalTabServerBackend)?.tabID)
         let sink = FakeServerTerminalSink()
+        let table = try #require(processTables.last)
+        sink.onRun = { _ in table.startServerJob(startSeconds: 100) }
         result.entry.replaceBackend(TerminalTabServerBackend(tabID: tabID, command: "go run .", workingDirectory: "/tmp", spawnBaseline: nil, lookup: { _ in sink }))
         await result.entry.performTick()
         return (result, processPane)
@@ -176,8 +196,8 @@ struct AppStateStoreServerTests {
 
     @Test func startOnSamePortWithNewCommandReplacesTheCommand() throws {
         let fixture = ServerStoreFixture()
-        let first = try fixture.start(command: "go run .")
-        _ = try fixture.start(command: "go run ./cmd/site")
+        let first = try fixture.startWaiting(command: "go run .")
+        _ = try fixture.startWaiting(command: "go run ./cmd/site")
         #expect(first.entry.backend.command == "go run ./cmd/site")
     }
 
@@ -350,6 +370,70 @@ struct AppStateStoreServerTests {
         fixture.store.unshareServer(shared.entry)
         #expect(fixture.store.servers.entries.map(\.id) == [started.entry.id])
         #expect(fixture.signaller.sent.isEmpty)
+    }
+
+    /// A program outside every Tab, such as a server the user runs in
+    /// another app.
+    static let foreignPid: pid_t = 100_050
+
+    @Test func startOnAListedPortAppliesTheNewURL() throws {
+        let fixture = ServerStoreFixture()
+        _ = try fixture.start()
+        let second = try fixture.start(url: "http://127.0.0.1:8083/admin")
+        #expect(fixture.store.serverReply(second).url == "http://127.0.0.1:8083/admin")
+    }
+
+    @Test func startAgainWithoutAURLKeepsTheOldOne() throws {
+        let fixture = ServerStoreFixture()
+        _ = try fixture.start(url: "http://127.0.0.1:8083/admin")
+        #expect(fixture.store.serverReply(try fixture.start()).url == "http://127.0.0.1:8083/admin")
+    }
+
+    @Test func shareOnAListedPortAppliesTheNewURL() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.scanner.listener = FakeProcessTable.listener
+        _ = try await fixture.share()
+        let request = ServerShareRequest(paneID: fixture.callingPaneID, port: 8083, url: "http://127.0.0.1:8083/admin")
+        let shared = try await fixture.store.shareServerForXPC(request).get()
+        #expect(!shared.created)
+        #expect(fixture.store.serverReply(shared).url == "http://127.0.0.1:8083/admin")
+    }
+
+    @Test(arguments: ["app.test", "ftp://localhost/", "http://", "not a url", ""])
+    func anInvalidURLStartsNothing(_ url: String) async throws {
+        let fixture = ServerStoreFixture()
+        let panes = fixture.session.tree.allPanes.count
+        #expect(throws: ServerXPCError.invalidURL(url)) { try fixture.start(url: url) }
+        fixture.scanner.listener = FakeProcessTable.listener
+        guard case .failure(.invalidURL) = await fixture.store.shareServerForXPC(ServerShareRequest(port: 8083, url: url)) else {
+            Issue.record("share took \(url)")
+            return
+        }
+        #expect(fixture.session.tree.allPanes.count == panes)
+        #expect(fixture.store.servers.entries.isEmpty)
+    }
+
+    @Test func shareOfAPortWhoseListedServerDoesNotHoldItIsRefused() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.ownsListener = true
+        fixture.commandLine = "node server.js"
+        _ = try fixture.start(name: "api")
+        fixture.scanner.listener = Self.foreignPid
+        await #expect(throws: ServerXPCError.listedPortHeld(port: 8083, name: "api", holder: ServerPortHolder(pid: Self.foreignPid, name: "node"))) {
+            try await fixture.share()
+        }
+    }
+
+    @Test func stopByTheMovedPortNamesTheListedOne() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.ownsListener = true
+        let entry = try fixture.start(port: 5173).entry
+        fixture.scanner.ports = [FakeProcessTable.listener: [5174]]
+        await entry.performTick()
+        #expect(fixture.store.serverListItem(entry).otherPorts == [5174])
+        #expect(throws: ServerXPCError.movedPort(listed: 5173, listens: 5174)) {
+            try fixture.store.stopServerForXPC(ServerControlRequest(port: 5174)).get()
+        }
     }
 
     @Test func startOnASharedPortThatStillListensFails() async throws {
@@ -938,12 +1022,12 @@ struct AppStateStoreServerTests {
 
     @Test func stopAndRestartResolveByPortAppWide() async throws {
         let fixture = ServerStoreFixture()
-        let started = try fixture.start()
+        let started = try fixture.startWaiting()
         let other = try #require(fixture.store.addSession(title: "Other"))
         let restarted = try fixture.store.restartServerForXPC(ServerControlRequest(paneID: other.tree.focusedPaneID, port: 8083)).get()
         #expect(restarted.entry === started.entry)
         await restarted.entry.awaitPendingWork()
-        let second = try fixture.start(port: 8084)
+        let second = try fixture.startWaiting(port: 8084)
         let stopped = try fixture.store.stopServerForXPC(ServerControlRequest(paneID: other.tree.focusedPaneID, port: 8084)).get()
         #expect(stopped.entry === second.entry)
         await stopped.entry.awaitPendingWork()
@@ -953,7 +1037,7 @@ struct AppStateStoreServerTests {
 
     @Test func stopResolvesByServerID() async throws {
         let fixture = ServerStoreFixture()
-        let started = try fixture.start()
+        let started = try fixture.startWaiting()
         let stopped = try fixture.store.stopServerForXPC(ServerControlRequest(serverID: started.entry.id)).get()
         #expect(stopped.entry === started.entry)
         await stopped.entry.awaitPendingWork()
@@ -1163,6 +1247,7 @@ struct AppXPCServiceServerTests {
         let task = Task { await respond(fixture, verb: XPCVerb.serverStart, payload: payload) }
         await fixture.clock.waitForSleepers(2)
         let content = try #require(fixture.store.servers.entries.first)
+        fixture.type(content)
         fixture.scanner.listener = 4321
         await content.performTick()
         let response = await task.value
@@ -1181,6 +1266,7 @@ struct AppXPCServiceServerTests {
         let task = Task { await respond(fixture, verb: XPCVerb.serverStart, payload: payload) }
         await fixture.clock.waitForSleepers(2)
         let content = try #require(fixture.store.servers.entries.first)
+        fixture.type(content)
         content.receive(.commandFinished(exitCode: 2))
         let response = await task.value
         #expect(response.ok)
@@ -1197,6 +1283,7 @@ struct AppXPCServiceServerTests {
         let task = Task { await respond(fixture, verb: XPCVerb.serverStart, payload: payload) }
         await fixture.clock.waitForSleepers(2)
         let content = try #require(fixture.store.servers.entries.first)
+        fixture.type(content)
         _ = try await fixture.stop(content)
         let response = await task.value
         #expect(response.ok)
@@ -1343,9 +1430,195 @@ struct AppXPCServiceServerTests {
         #expect(reply.state == .starting)
     }
 
+    /// A started server whose command was typed and never listens.
+    private func typedServer(_ fixture: ServerStoreFixture) throws -> (entry: ServerEntry, sink: FakeServerTerminalSink) {
+        fixture.ownsListener = true
+        let entry = try fixture.start().entry
+        let tabID = try #require((entry.backend as? TerminalTabServerBackend)?.tabID)
+        let sink = FakeServerTerminalSink()
+        entry.replaceBackend(TerminalTabServerBackend(tabID: tabID, command: "npm run dev", workingDirectory: "/tmp", spawnBaseline: nil, lookup: { _ in sink }))
+        sink.fireWillType()
+        #expect(entry.state == .starting && sink.typed == ["npm run dev"], "precondition")
+        return (entry, sink)
+    }
+
+    @Test func stopOfAServerThatIsNotListeningYetStopsItsJob() async throws {
+        let fixture = ServerStoreFixture()
+        let (entry, _) = try typedServer(fixture)
+        let response = await respond(fixture, verb: XPCVerb.serverStop, payload: try JSONEncoder().encode(ServerControlRequest(serverID: entry.id)))
+        let reply = try decodeReply(response)
+        #expect(reply.state == .stopped)
+        #expect(reply.signal == .sigint)
+        #expect(fixture.signaller.signals == [SIGINT])
+        #expect(fixture.store.servers.entries.isEmpty)
+    }
+
+    @Test func stopOfAServerKnownOnlyByItsURLIsNotASilentSuccess() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.probe.result = .answered(status: 200)
+        let (entry, _) = try typedServer(fixture)
+        await entry.performTick()
+        #expect(entry.state == .listening(pid: nil), "precondition")
+        let response = await respond(fixture, verb: XPCVerb.serverStop, payload: try JSONEncoder().encode(ServerControlRequest(serverID: entry.id)))
+        #expect(try decodeReply(response).state == .stopped)
+        #expect(fixture.signaller.signals == [SIGINT])
+    }
+
+    @Test(arguments: [XPCVerb.serverStop, XPCVerb.serverRestart])
+    func stopErrorsAreNotOK(_ verb: String) async throws {
+        let fixture = ServerStoreFixture()
+        fixture.signaller.failure = EPERM
+        let (entry, sink) = try typedServer(fixture)
+        let response = await respond(fixture, verb: verb, payload: try JSONEncoder().encode(ServerControlRequest(serverID: entry.id)))
+        #expect(!response.ok)
+        #expect(response.error?.hasPrefix("stop failed: ") == true)
+        #expect(fixture.store.servers.entries.map(\.id) == [entry.id])
+        #expect(sink.ran.isEmpty)
+    }
+
+    @Test func startOnAListedPortReportsAFailedStop() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.signaller.failure = EPERM
+        let (entry, sink) = try typedServer(fixture)
+        let response = await respond(fixture, verb: XPCVerb.serverStart, payload: try startPayload(fixture))
+        #expect(!response.ok)
+        #expect(response.error?.hasPrefix("stop failed: ") == true)
+        #expect(entry.backend.command == "npm run dev")
+        #expect(sink.ran.isEmpty)
+    }
+
+    /// The hunter's case: another program already serves the port.
+    @Test func startOnATakenPortOpensNoPaneAndNamesTheHolder() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.ownsListener = true
+        fixture.commandLine = "/usr/local/bin/node server.js"
+        fixture.scanner.listener = 100_050
+        let panes = fixture.session.tree.allPanes.count
+        let response = await respond(fixture, verb: XPCVerb.serverStart, payload: try startPayload(fixture, wait: true))
+        #expect(response.error == "port 8083 is already in use by node (pid 100050); nothing was started. Use another port, or batty server share --port 8083 to list that server")
+        #expect(fixture.session.tree.allPanes.count == panes)
+        #expect(fixture.store.servers.entries.isEmpty)
+    }
+
+    @Test func startOnAPortOfAnotherUserIsRefused() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.probe.result = .answered(status: 200)
+        let response = await respond(fixture, verb: XPCVerb.serverStart, payload: try startPayload(fixture))
+        #expect(response.error == "port 8083 is already in use by a program of another user; nothing was started. Use another port")
+        #expect(fixture.store.servers.entries.isEmpty)
+    }
+
+    @Test func aPortHeldByAMovedServerNamesItsEntry() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.ownsListener = true
+        fixture.commandLine = "node"
+        _ = try fixture.start(port: 5173)
+        fixture.scanner.listener = FakeProcessTable.listener
+        let response = await respond(fixture, verb: XPCVerb.serverStart, payload: try startPayload(fixture))
+        #expect(response.error == "port 8083 is already in use by node (pid \(FakeProcessTable.listener)), part of the server listed on port 5173; stop that one first")
+    }
+
+    @Test(arguments: [XPCVerb.serverRestart, XPCVerb.serverStart])
+    func restartOnATakenPortLeavesTheCommandRunning(_ verb: String) async throws {
+        let fixture = ServerStoreFixture()
+        let (entry, sink) = try typedServer(fixture)
+        fixture.scanner.listener = 100_050
+        let payload = verb == XPCVerb.serverStart ? try startPayload(fixture) : try restartPayload(entry, wait: false)
+        let response = await respond(fixture, verb: verb, payload: payload)
+        #expect(response.error?.contains("(pid 100050)") == true)
+        #expect(fixture.signaller.sent.isEmpty && sink.ran.isEmpty)
+        #expect(entry.backend.command == "npm run dev")
+    }
+
+    @Test func restartOfADockerServerIsNotRefused() async throws {
+        let fixture = ServerStoreFixture()
+        let (entry, sink) = try typedServer(fixture)
+        let table = try #require(fixture.processTables.last)
+        sink.onRun = { _ in table.startServerJob(startSeconds: 100) }
+        fixture.scanner.listener = 100_050
+        await entry.performTick()
+        #expect(entry.state == .listening(pid: 100_050) && entry.listenerSource == .other, "precondition")
+        let response = await respond(fixture, verb: XPCVerb.serverRestart, payload: try restartPayload(entry, wait: false))
+        #expect(response.ok)
+        #expect(sink.ran == ["npm run dev"])
+        #expect(fixture.signaller.sent.map(\.0) == [.processGroup(FakeProcessTable.jobLeader)])
+        await entry.performTick()
+        #expect(entry.state == .listening(pid: 100_050), "Docker's one process serves the next run too")
+    }
+
+    @Test func startWaitReportsTheOtherPortAtTheTimeout() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.ownsListener = true
+        let payload = try startPayload(fixture, wait: true)
+        let task = Task { await respond(fixture, verb: XPCVerb.serverStart, payload: payload) }
+        await fixture.clock.waitForSleepers(2)
+        let entry = try #require(fixture.store.servers.entries.first)
+        fixture.type(entry)
+        fixture.scanner.ports = [FakeProcessTable.listener: [8084]]
+        await entry.performTick()
+        await fixture.clock.advance(by: .seconds(30))
+        let reply = try decodeReply(await task.value)
+        #expect(reply.waitResult == .timedOut)
+        #expect(reply.otherPorts == [8084])
+        #expect(reply.commandPending == nil)
+    }
+
+    @Test func startWaitSaysThatTheCommandWasNotTyped() async throws {
+        let fixture = ServerStoreFixture()
+        let payload = try startPayload(fixture, wait: true)
+        let task = Task { await respond(fixture, verb: XPCVerb.serverStart, payload: payload) }
+        await fixture.clock.waitForSleepers(2)
+        await fixture.clock.advance(by: .seconds(30))
+        #expect(try decodeReply(await task.value).commandPending == true)
+    }
+
+    @Test func serverWaitReportsThePortHolder() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.ownsListener = true
+        fixture.commandLine = "node"
+        let result = try fixture.start()
+        let table = try #require(fixture.processTables.last)
+        table.endJob(FakeProcessTable.jobLeader)
+        await result.entry.performTick()
+        await result.entry.performTick()
+        fixture.scanner.listener = 100_050
+        await result.entry.performTick()
+        let reply = AppXPCService.serverWaitTimedOutReply(store: fixture.store) { $0 === result.entry }
+        #expect(reply.waitResult == .timedOut)
+        #expect(reply.server?.portHolder == ServerPortHolder(pid: 100_050, name: "node"))
+    }
+
+    @Test func twoStartsForOnePortMakeOneEntry() async throws {
+        let fixture = ServerStoreFixture()
+        let gate = AsyncGate()
+        fixture.scanner.gate = gate
+        let payload = try startPayload(fixture)
+        let first = Task { await respond(fixture, verb: XPCVerb.serverStart, payload: payload) }
+        await gate.waitUntilEntered()
+        fixture.scanner.gate = nil
+        let second = await respond(fixture, verb: XPCVerb.serverStart, payload: payload)
+        gate.open()
+        let replies = [try decodeReply(await first.value), try decodeReply(second)]
+        #expect(Set(replies.map(\.serverID)).count == 1)
+        #expect(replies.map(\.created).sorted { $0 && !$1 } == [true, false])
+        #expect(fixture.store.servers.entries.count == 1)
+    }
+
+    @Test func stopLeavesAForeignHolderAloneAndNamesIt() async throws {
+        let fixture = ServerStoreFixture()
+        fixture.commandLine = "node"
+        let (entry, _) = try typedServer(fixture)
+        fixture.scanner.listener = 100_050
+        let response = await respond(fixture, verb: XPCVerb.serverStop, payload: try JSONEncoder().encode(ServerControlRequest(serverID: entry.id)))
+        let reply = try decodeReply(response)
+        #expect(reply.state == .stopped)
+        #expect(reply.portHolder == ServerPortHolder(pid: 100_050, name: "node"))
+        #expect(fixture.signaller.sent.map(\.0) == [.processGroup(FakeProcessTable.jobLeader)])
+    }
+
     @Test func restartWithoutWaitHasNoWaitResult() async throws {
         let fixture = ServerStoreFixture()
-        let (result, _, _) = try await fixture.listeningServer()
+        let (result, _) = try await fixture.rerunnableListeningServer()
         let response = await respond(fixture, verb: XPCVerb.serverRestart, payload: try restartPayload(result.entry, wait: false))
         #expect(response.ok)
         #expect(try decodeReply(response).waitResult == nil)

@@ -105,6 +105,13 @@ public nonisolated enum XPCVerb {
     /// applied here unchanged).
     public static let sessionClose = "sessionClose"
 
+    /// #1140: opens a Session at a folder, brings its Window forward, and
+    /// replies with that Session's ids. Waits for the first content window,
+    /// so it can be sent right after the app is launched. Request payload is
+    /// `SessionNewRequest`; the reply is `SessionNewReply`. A failure reply
+    /// covers a path that isn't a folder.
+    public static let sessionNew = "sessionNew"
+
     /// #0567: sets, replaces or cancels the target Session's Reminder
     /// through `AppStateStore.setReminder` / `cancelReminder`. Request
     /// payload is `SessionRemindRequest`; replies with `SessionRemindReply`
@@ -305,6 +312,12 @@ public nonisolated enum XPCVerb {
     public static let remoteAttach = "remoteAttach"
     public static let remoteTerminate = "remoteTerminate"
     public static let remoteSet = "remoteSet"
+
+    /// Verbs that change nothing, so sending one again is always safe.
+    public static let readOnly: Set<String> = [
+        status, list, sessionInfo, projectList, backgroundList, reminderList, bellList, serverList, serverWait,
+        paneState, paneOutput, paneWait, remoteServers, remoteList, remoteOutput, remoteUsage,
+    ]
 
     public static let remoteVerbs: [String] = [remoteServers, remoteList, remoteOutput, remoteUsage, remoteOpen, remoteAttach, remoteTerminate, remoteSet]
 }

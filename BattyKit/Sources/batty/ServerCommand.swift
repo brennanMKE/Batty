@@ -50,15 +50,8 @@ private nonisolated func failOutcome<T>(_ outcome: AppServiceClient.Outcome<T>) 
     switch outcome {
     case .success(let value):
         return value
-    case .unreachable:
-        fputs("batty: app unavailable\n", stderr)
-        throw ExitCode(XPCExitCode.appUnavailable)
-    case .requestFailed(let message):
-        fputs("batty: request failed — \(message)\n", stderr)
-        throw ExitCode(XPCExitCode.requestFailed)
-    case .appTerminated:
-        fputs("batty: app terminated\n", stderr)
-        throw ExitCode(XPCExitCode.sessionTerminated)
+    case let failed:
+        try failed.fail()
     }
 }
 
@@ -83,6 +76,7 @@ private nonisolated func sendServer(verb: String, request: some Encodable, json:
         print(reply.serverID.uuidString)
         if let tailnet = reply.tailnetURL { print(tailnet) }
     }
+    for note in ServerPortFacts(reply).notes { fputs("batty: \(note)\n", stderr) }
     if let error = reply.tailnetError {
         fputs("batty: tailnet: \(error)\n", stderr)
         throw ExitCode(XPCExitCode.requestFailed)
@@ -95,9 +89,62 @@ private nonisolated func sendServer(verb: String, request: some Encodable, json:
 private nonisolated func sendWaitedServer(verb: String, request: some Encodable, json: Bool, timeout: TimeInterval, wait: Bool, waitSeconds: Double, result: (ServerReply) -> ServerWaitResult? = { $0.waitResult }) throws {
     let reply = try sendServer(verb: verb, request: request, json: json, timeout: timeout)
     guard wait else { return }
-    let (status, message) = ServerWaitCLI.exit(for: result(reply), exitCode: reply.exitCode, timeout: waitSeconds, waited: true)
+    let (status, message) = ServerWaitCLI.exit(for: result(reply), exitCode: reply.exitCode, timeout: waitSeconds, waited: true, facts: ServerPortFacts(reply))
     if let message { fputs("batty: \(message)\n", stderr) }
     if status != 0 { throw ExitCode(status) }
+}
+
+/// What a reply says about the server's port, for the messages on stderr.
+/// Every value is nil from an older Batty.
+nonisolated struct ServerPortFacts {
+    var port: Int?
+    var pid: Int32?
+    var state: ServerState?
+    var source: ServerListenerSource?
+    var holder: ServerPortHolder?
+    var otherPorts: [Int]?
+    var isCommandPending = false
+
+    init(port: Int? = nil, pid: Int32? = nil, state: ServerState? = nil, source: ServerListenerSource? = nil, holder: ServerPortHolder? = nil, otherPorts: [Int]? = nil, isCommandPending: Bool = false) {
+        self.port = port
+        self.pid = pid
+        self.state = state
+        self.source = source
+        self.holder = holder
+        self.otherPorts = otherPorts
+        self.isCommandPending = isCommandPending
+    }
+
+    init(_ reply: ServerReply) {
+        self.init(port: reply.port, pid: reply.pid, state: reply.state, source: reply.listenerSource, holder: reply.portHolder, otherPorts: reply.otherPorts, isCommandPending: reply.commandPending == true)
+    }
+
+    init(_ item: ServerListItem) {
+        self.init(port: item.port, pid: item.pid, state: item.state, source: item.listenerSource, holder: item.portHolder, otherPorts: item.otherPorts, isCommandPending: item.commandPending == true)
+    }
+
+    /// For a reply that succeeded.
+    var notes: [String] {
+        guard let port else { return [] }
+        if state == .stopped, let holder { return ["port \(port) is still in use by \(holder.name) (pid \(holder.pid))"] }
+        guard state == .listening else { return [] }
+        let process = pid.map { "pid \($0)" } ?? "a process"
+        switch source {
+        case .other: return ["port \(port) is held by \(process), which this server's terminal didn't start (as with Docker)"]
+        case .unknown: return ["port \(port) is held by \(process); Batty can't tell whether this server started it"]
+        case .terminal, nil: return []
+        }
+    }
+
+    /// Why a wait ran to its end.
+    var timeoutReason: String? {
+        if isCommandPending { return "its terminal's shell isn't ready, so the command hasn't been typed" }
+        if let port, let other = otherPorts?.first {
+            return "nothing of this server listens on port \(port), but its command listens on \(otherPorts?.map(String.init).joined(separator: ", ") ?? ""); stop it and start it with --port \(other)"
+        }
+        if let port, let holder { return "port \(port) is held by \(holder.name) (pid \(holder.pid)), which isn't this server" }
+        return nil
+    }
 }
 
 /// How a waited server verb exits (#0756, #0753 D1): 0 listening; 9 the
@@ -105,7 +152,7 @@ private nonisolated func sendWaitedServer(verb: String, request: some Encodable,
 /// the app replied without waiting (an older Batty), except a start reply
 /// that is listening (`startWaitResult`).
 nonisolated enum ServerWaitCLI {
-    static func exit(for result: ServerWaitResult?, exitCode: Int?, timeout: Double, waited: Bool) -> (status: Int32, message: String?) {
+    static func exit(for result: ServerWaitResult?, exitCode: Int?, timeout: Double, waited: Bool, facts: ServerPortFacts = ServerPortFacts()) -> (status: Int32, message: String?) {
         guard waited else { return (0, nil) }
         switch result {
         case nil:
@@ -121,7 +168,7 @@ nonisolated enum ServerWaitCLI {
             return (XPCExitCode.waitIncomplete, "server stopped before listening")
         case .timedOut?:
             let seconds = timeout.rounded() == timeout ? String(Int(timeout)) : String(timeout)
-            return (XPCExitCode.waitIncomplete, "still starting after \(seconds) seconds; the server keeps running")
+            return (XPCExitCode.waitIncomplete, "still starting after \(seconds) seconds; " + (facts.timeoutReason ?? "the server keeps running"))
         }
     }
 
@@ -162,7 +209,8 @@ struct ServerStartCommand: ParsableCommand {
         command's working directory or --cwd; the keyboard stays in the calling Pane. One argument after \
         `--` is used verbatim as shell text; several are quoted and joined. \
         Running it again for the same port reuses that server and its \
-        terminal, replaces the command and restarts. Once the port listens, a \
+        terminal, replaces the command and restarts. A port that another \
+        program holds is refused, and named, before anything starts. Once the port listens, a \
         Process Status Pane on the listener opens below the terminal Pane \
         (--no-process-view skips it); until then a --json reply has \
         processPanePending: true instead of processPaneID. --name also \
@@ -315,7 +363,8 @@ struct ServerListCommand: ParsableCommand {
         discussion: """
         This is how another Session or agent finds a server. --json items \
         also carry sessionID, command, cwd, root, startedAt, pid, \
-        terminalPaneID, terminalTabID and processPaneID; cwd and root use the /tmp \
+        terminalPaneID, terminalTabID and processPaneID, and listenerSource, \
+        portHolder, otherPorts and commandPending when they apply; cwd and root use the /tmp \
         spelling, not /private/tmp. --name keeps only the servers with \
         exactly that name. Lists every server unless --session or --self is \
         given (no BATTY_SESSION_ID fallback). A stopped server leaves the list.
@@ -607,7 +656,9 @@ struct ServerWaitCommand: ParsableCommand {
         } else if let server = reply.server {
             print([server.serverID.uuidString, server.state.rawValue, server.url].joined(separator: "\t"))
         }
-        let (status, message) = ServerWaitCLI.exit(for: reply.waitResult, exitCode: reply.exitCode, timeout: timeout, waited: true)
+        let facts = reply.server.map { ServerPortFacts($0) } ?? ServerPortFacts()
+        for note in facts.notes { fputs("batty: \(note)\n", stderr) }
+        let (status, message) = ServerWaitCLI.exit(for: reply.waitResult, exitCode: reply.exitCode, timeout: timeout, waited: true, facts: facts)
         if let message {
             fputs("batty: \(reply.server == nil && reply.waitResult == .timedOut ? Self.noMatchMessage(id: id, port: port, name: name, timeout: timeout) : message)\n", stderr)
         }

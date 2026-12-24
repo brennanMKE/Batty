@@ -86,15 +86,8 @@ struct SessionInfoCommand: ParsableCommand {
                 } else {
                     Self.printPlainText(payload, includeDimensions: includeDimensions)
                 }
-            case .unreachable:
-                fputs("batty: app unavailable\n", stderr)
-                throw ExitCode(XPCExitCode.appUnavailable)
-            case .requestFailed(let message):
-                fputs("batty: request failed — \(message)\n", stderr)
-                throw ExitCode(XPCExitCode.requestFailed)
-            case .appTerminated:
-                fputs("batty: app terminated\n", stderr)
-                throw ExitCode(XPCExitCode.sessionTerminated)
+            case let failed:
+                try failed.fail()
             }
         }
 
@@ -208,15 +201,8 @@ struct SessionFocusCommand: ParsableCommand {
             switch AppServiceClient.sessionFocus(endpoint: endpoint, sessionID: targetSessionID, timeout: 3.0) {
             case .success:
                 break
-            case .unreachable:
-                fputs("batty: app unavailable\n", stderr)
-                throw ExitCode(XPCExitCode.appUnavailable)
-            case .requestFailed(let message):
-                fputs("batty: request failed — \(message)\n", stderr)
-                throw ExitCode(XPCExitCode.requestFailed)
-            case .appTerminated:
-                fputs("batty: app terminated\n", stderr)
-                throw ExitCode(XPCExitCode.sessionTerminated)
+            case let failed:
+                try failed.fail()
             }
         }
     }

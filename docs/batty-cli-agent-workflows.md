@@ -76,32 +76,14 @@ The goal is this layout:
 project shell | command 1 | command 2 | ...
 ```
 
-`batty new <path>` (#0380) snapshots topology over XPC *before* dispatching
-the `batty://` URL, dispatches exactly as before, then polls topology until
-exactly one Session appears whose path matches the resolved directory and
-whose id was not in the snapshot — path alone isn't enough, since the user
-may already have a Session open on that directory. If Batty wasn't running
-yet, the snapshot is trivially "no Sessions" and the poll budget is larger,
-since `open` still has to launch the process and it has to register with
-the broker before Session creation even starts — but a cold launch also
-creates its own default Session (usually at `$HOME`, `docs/batty-cli-install.md`'s
-end-to-end trace covers this), so requesting `$HOME` itself (`batty ~`, bare
-`batty`/`batty .` run from home) can make *two* Sessions match. When both
-are visible **at once** with resolved paths, the poll waits rather than
-guessing which one is new, and reports the ambiguity explicitly (see the
-last failure mode below) if it never resolves to exactly one. This does
-not cover every ordering, though: the default Session's path can resolve,
-and be the only visible match, before the requested Session appears in
-topology at all (or the request can be dropped outright, #0251) — in that
-narrow window `batty new ~` can still report the default Session's id with
-no ambiguity signal. See `issues/0380.md`'s `## Gotchas` for the accepted
-residual. Once found, `batty new` prints the new Session id
-on line 1 and its `focusedPaneID` on line 2 (or `{"sessionID": "…",
-"paneID": "…"}` with `--json`), so an agent no longer has to snapshot and
-poll itself. `--no-wait` skips all of this and reverts to the original
-one-way, no-confirmation behavior — for scripts that already have their own
-way to identify the Session, or that genuinely don't care, and for the
-interactive `batty .` habit where nobody is scripting against the output:
+`batty new <path>` starts Batty if it isn't running, asks it to open the
+Session, and prints the ids from its answer (#1140): the new Session id on line
+1 and its `focusedPaneID` on line 2 (or `{"sessionID": "…", "paneID": "…"}` with
+`--json`). They are always the Session that this command made, also when Batty
+just restored other Sessions in the same folder, and when several agents open
+one folder at the same time. Batty comes to the front. `--no-wait` sends a
+one-way URL instead and confirms nothing, for the interactive `batty .` habit
+or a script that doesn't need the id:
 
 ```sh
 new_output=$(batty new "$HOME/Developer/MyApp"); status=$?
@@ -111,7 +93,7 @@ if [ "$status" -ne 0 ]; then
 fi
 pane_id=$(printf '%s\n' "$new_output" | tail -1)
 if [ -z "$pane_id" ]; then
-    echo "batty new created a session but did not report an id (degraded path — see below)" >&2
+    echo "batty new asked for a session but did not learn its id (no broker — see below)" >&2
     exit 1
 fi
 
@@ -128,73 +110,24 @@ visible. `--command` takes one line, with or without `--wait`. For several
 commands, write a script and pass its path, or join them with `;` or `&&`. A
 newline is refused (exit 1). Capture `batty new`'s exit status separately from its output — piping
 straight into `tail -1` (or any consumer) discards the exit code and hides a
-failure, including the degraded case below where stdout is legitimately empty.
+failure, including the case below where stdout is legitimately empty.
 
-**Four failure modes are specific to `batty new`:**
+**What `batty new` can answer:**
 
-- **Degraded (exit `0`, no stdout):** if the pre-dispatch check couldn't
-  establish that Batty was cleanly not-running (broker unreachable) or
-  cleanly running-and-registered (app running but the broker has no
-  endpoint for it — a state a launch would only duplicate, not fix), there
-  is no reliable snapshot to diff against, so the CLI cannot safely identify
-  which Session is the new one. It still dispatches the URL (the Session is
-  created) and exits `0`, but prints nothing on stdout and writes a one-line
-  note to stderr instead of guessing. An agent whose script assumes
-  non-empty stdout on success should check for this rather than treat empty
-  output as failure.
-- **Poll timeout while Batty was reachable (exit `4`):** if an XPC endpoint
-  was live at some point during the poll — Batty was already running, or a
-  cold launch registered before the session-match poll ran out — but the
-  poll never saw the new Session appear within its budget, `batty new`
-  exits `4` (the same "request failed" code other mutating verbs use)
-  rather than hanging or inventing a new code. **This is not the same
-  situation as a `4` from another verb:** `list` kept succeeding the whole
-  time, so the app never rejected anything — the Session may have been
-  created and just didn't show up before the poll gave up. Refresh topology
-  (`batty list --json`) and look for it by path; do not re-run `batty new`,
-  which would create a duplicate Session.
-- **Cold-launch timeout with no endpoint ever seen (exit `3`, or `2` if
-  the *last* poll attempt found the broker itself unreachable):** if Batty
-  was not running before dispatch and no XPC endpoint ever came up within
-  the (larger) cold-launch poll budget, `batty new` exits `3` ("app
-  unavailable") — the same code every other verb uses when the broker
-  answers but no app ever registers. If the broker's response to the
-  *final* attempt was "unreachable" specifically — rather than "reachable,
-  but no endpoint registered yet" — the exit is `2` ("broker unreachable")
-  instead, the same distinction every other XPC-backed verb makes. (Only
-  the last attempt is checked, not the whole history: a poll where the
-  broker was briefly unreachable mid-run but answered normally on the
-  final attempt still exits `3`.) Unlike the exit `4` case above, `list`
-  never succeeded even once during the poll, so there is no evidence the
-  Session was ever created. Check whether Batty is installed and
-  launchable (`batty ping`, `batty status`) before retrying.
-- **Persistent ambiguity with a cold-launch default Session (exit `4`):**
-  requesting `$HOME` itself while Batty is not running can make *two*
-  Sessions match the poll's criteria at once — the default Session a cold
-  launch also creates, plus the requested one (see above). `batty new`
-  never guesses here: if the ambiguity never resolves to exactly one match
-  before the poll's budget runs out, it exits `4` with a distinct "multiple
-  sessions matched" message on stderr instead of printing either id.
-  Refresh topology and disambiguate manually rather than re-running
-  `batty new`, which would add a third Session to the pile.
+- **Exit `0`, no stdout:** there is no connection to Batty (the broker's Login
+  Item is off, or Batty runs but isn't registered). The Session was asked for
+  through the URL and its id isn't known; a note on stderr says so.
+- **Exit `3`:** Batty couldn't be started. Nothing was opened.
+- **Exit `4`:** Batty refused the folder.
+- **Exit `13`:** Batty didn't get to it in time, for example because its launch
+  took too long. Nothing was opened, and nothing will be: try again.
+- **Exit `5`:** no answer came back. The Session may have been opened: look at
+  `batty list --json` before trying again.
 
-Any other XPC failure during the pre-dispatch check or the poll (broker
-unreachable, app unavailable, app terminated, running but unregistered, or
-bundle unresolved) surfaces through the same exit codes documented below.
-
-Two agents racing `batty new` on the same path at the same time still
-can't be told apart — there's no client-supplied token to disambiguate
-them — but the ambiguity guard (`#0380` round 3 review, B1) changed the
-likely outcome. If neither agent's dispatch has landed before the other's
-pre-dispatch snapshot, each agent's own snapshot excludes only its own
-pre-existing Sessions, so both new Sessions look "new" to both agents'
-polls; the guard treats that as unresolvable ambiguity and both callers
-time out at exit `4` rather than silently swapping ids. A silent swap is
-still possible in principle if the two dispatches are far enough apart
-that one agent's snapshot ends up including the other's already-created
-Session (making it look pre-existing, not new, to that agent) — narrower
-than before this issue, not eliminated. Avoid racing `batty new` against
-the same directory from parallel agents regardless.
+With a Batty from before 1.6.8 that is still running, `batty new` compares
+`list` before and after the URL as it used to. Only then can it exit `4` with
+"session may not have been created" or "multiple sessions matched"; look for the
+Session by its path instead of running `new` again.
 
 ## Simpler workflow inside the current Pane
 
@@ -760,11 +693,26 @@ batty server start --port 8083 --wait --json -- go run .
   or `--timeout` seconds pass (default 60); see the exit codes below.
 - Running the same `server start --port 8083` again reuses that server
   and terminal, replaces the command and restarts. It never adds Panes.
+- A port that another program holds is refused with exit `4` before
+  anything opens or is typed, naming the program: use another port, or
+  `server share` that one. `restart` refuses it too and leaves the running
+  command alone. `--url` on a port that is already listed is used from then
+  on; without it the old one stays.
 - `batty server stop --port 8083` interrupts the job's process group
   (then SIGTERM, then SIGKILL); `server restart --port 8083` runs it again.
-  If the port is held by something the server's terminal didn't start
-  (another Tab's server, another app), stop and restart exit non-zero with
-  `stop refused: <reason>` and signal nothing.
+  Both work before anything listens, while the server still compiles or
+  after it moved to another port: they end the command that Batty typed. A
+  restart types the command again only once the terminal is back at its
+  prompt.
+- A `stop` or `restart` that is refused or fails leaves the server running and
+  listed, with exit `4` and the reason on stderr. `stop refused: <reason>`
+  signalled nothing, for example because a program that you started by hand
+  is in front in that terminal. `stop failed: <reason>` tried: the program
+  belongs to another user (`sudo`; press Control-C in its terminal), or
+  survived SIGKILL. `restart failed: <reason>` stopped the server but didn't
+  type its command, and the server has left the list. A stop never touches another program on the port: it
+  succeeds for the server's own command and names the other one in
+  `portHolder` and on stderr.
 - A successful stop closes the server's Process Status Pane (unless you
   pointed it at another process, or it is its Session's only Pane), and so
   does `unshare` or the server's command exiting or crashing. The
@@ -792,8 +740,19 @@ batty server start --port 8083 --wait --json -- go run .
   url's last HTTP probe while it answers, nil before the first answer, so a
   waited start or serve reply often has none yet, and a waited restart reply
   usually doesn't (restart clears it, and the wait usually ends before the
-  next probe answers); `server list` shows it once the url answers. `server list` items also carry `terminalTabID`, as start replies do. "Listening" means a process listens
-  on the port, or the url answers HTTP with any status. For `server serve`
+  next probe answers); `server list` shows it once the url answers. `server list` items also carry `terminalTabID`, as start replies do. "Listening" means that
+  this server has the port. `listenerSource` says how Batty knows:
+  `terminal` (the listener was started from the server's terminal), `other`
+  (it came after the command was typed, from elsewhere, while the command
+  runs: Docker, tmux) or `unknown` (Batty can't find the terminal's shell).
+  Without a visible listener, an HTTP answer on `127.0.0.1:<port>` counts,
+  as for a server that runs with `sudo`; an answer from a proxy given with
+  `--url` doesn't. While a server is `starting`, `portHolder` (`pid`, `name`)
+  names another program on its port, `otherPorts` the ports its command
+  listens on instead, and `commandPending: true` says that the command isn't
+  typed yet. These keys are absent when they don't apply. A timed-out wait
+  with `otherPorts` means that the server moved: stop it and start it with
+  that `--port`; Batty doesn't move the entry. For `server serve`
   with photon, only `photon` itself on the port counts;
   `--name api` keeps only the servers named exactly `api`, and
   `--session <id>` or `--self` only one Session's servers (every server
@@ -922,22 +881,14 @@ batty pane close --pane "$pane_id"
 | `2` | Broker unreachable | Stop and ask the user to enable/reinstall the broker Login Item. |
 | `3` | App unavailable | Retry once; then report that Batty could not launch or register. |
 | `4` | App rejected the request | Report stderr; refresh topology before retrying a stale target. |
-| `5` | App terminated during the request | Stop or restart the complete workflow from a fresh topology snapshot. |
+| `5` | No answer came back: Batty quit or didn't answer in time | It may have been done; stderr says so. Look at a fresh topology snapshot before trying again. |
 | `6` | App is running but hasn't responded to the broker within the poll bound (about 12 s worst case — #0369 gave this arm its own, tighter bound than exit `3`'s ~25 s cold-launch poll) | Do not retry blindly — a retry cannot launch a duplicate, but the app may need a manual relaunch. Report stderr and ask the user to check/relaunch Batty. |
 | `7` | Couldn't determine which on-disk app bundle to target | Stop; this is a local install problem (moved/missing `Batty.app`, or multiple bundles claiming the same identifier), not something a retry fixes. Report stderr, which names the expected path and any other claimant bundles. |
 | `8` | `project open` only: the Project's startup commands need the user's approval and the prompt in Batty went unanswered | Nothing was opened and the prompt was withdrawn. Ask the user to be at Batty and answer it, then run the command again; do not look for a way around the prompt. |
 | `9` | `--wait`/`pane wait` only: the command ran and exited non-zero | Read `exitCode`; the command failed, not Batty. |
 | `10` | `--wait`/`pane wait` only: the wait ended without an exit status | Read `waitResult`. After `timedOut` the command is still running: `pane wait` resumes, don't re-run it. |
+| `13` | Batty was busy and didn't start the request in time | Nothing was done, and nothing will be. Try again. |
 | `64` | Invalid CLI syntax, or an empty value for a path or command (`--cwd ""`), as an unset shell variable gives | Correct the invocation; do not retry unchanged. |
-
-**`batty new`'s exit `4` is an exception to the "retry a stale target" advice
-above:** it means the poll timed out waiting to see the new Session, not that
-the app rejected the request — retrying re-dispatches `batty new` and creates
-a second Session. Refresh topology and look for the one that was (very
-likely) already created instead.
-
-**The same holds for its exit `3`:** Batty may have made the Session and only
-been too busy to say so. Look for it with `list --json` before you retry.
 
 Never parse human-readable `list sessions`, `list panes`, or `list tabs`
 output in automation. Use `list --json` (full tree) or `list <scope> --json`

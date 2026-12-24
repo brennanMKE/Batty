@@ -52,7 +52,11 @@ scans.
 - A "…" menu: Open in Browser; Show Terminal (a `start` server whose Tab
   still exists); Restart and Stop only for servers Batty started (terminal
   and in-app kinds), disabled with the refusal reason as help when the
-  ownership check refuses. A successful Stop (here or `batty server stop`)
+  ownership check refuses. Stop is offered as soon as the server is
+  listed, also while it is Starting: it ends the job in front in the
+  server's own terminal, and only that (#1129). Only a listener that is
+  this server makes the row Listening; another program on the port leaves
+  it Starting (#1138). A successful Stop (here or `batty server stop`)
   closes the Process Status Pane Batty opened, while it still watches the
   pid Batty pinned and isn't its Session's only Pane; the terminal Pane
   stays unless `server stop --close-terminal` (#0755). The same rule
