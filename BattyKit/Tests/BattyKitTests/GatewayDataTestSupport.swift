@@ -3,6 +3,7 @@
 @testable import BattyKit
 import BattyGatewayCore
 import BelfryClient
+import BelfryIdentity
 import BelfryProtocol
 import BelfryServer
 import Foundation
@@ -25,6 +26,7 @@ nonisolated final class FakeBelfryDataLink: BelfryDataLinking, @unchecked Sendab
     private var withheld: Set<String> = []
     private var endedValue: BelfryDataConnectionEnd?
     private var endWaiters: [CheckedContinuation<BelfryDataConnectionEnd, Never>] = []
+    private var heldOpen: TestTeardownReapGate?
     private var subscriptions: [FakeBelfryDataSubscription] = []
     private var openCount = 0
     private var attemptCount = 0
@@ -44,6 +46,11 @@ nonisolated final class FakeBelfryDataLink: BelfryDataLinking, @unchecked Sendab
         lock.withLock { refusals.append(error) }
     }
 
+    /// The next open waits at `gate` before it is answered.
+    func holdNextOpen(at gate: TestTeardownReapGate) {
+        lock.withLock { heldOpen = gate }
+    }
+
     /// Every open of `service` is refused with `error`. A `notPermitted`
     /// refusal also withholds `service` from the `hello`, as Belfry does for a
     /// missing device permission.
@@ -59,6 +66,11 @@ nonisolated final class FakeBelfryDataLink: BelfryDataLinking, @unchecked Sendab
     }
 
     func open(_ open: DataOpen) async throws -> any BelfryDataSubscribing {
+        let gate = lock.withLock { () -> TestTeardownReapGate? in
+            defer { heldOpen = nil }
+            return heldOpen
+        }
+        await gate?.waitUntilOpen()
         let (refusal, end) = lock.withLock { () -> (DataError?, BelfryDataConnectionEnd?) in
             attemptCount += 1
             if let end = endedValue { return (nil, end) }
@@ -250,6 +262,42 @@ nonisolated final class TestDataClock: DataClock, @unchecked Sendable {
             return due
         }
         due.forEach { $0.continuation.resume() }
+    }
+}
+
+/// A data connection served by a real `DataHub` without a network, for tests
+/// that need the hub to count one or to say why it refuses one.
+nonisolated final class InProcessDataConnection: Sendable {
+    private final class Transport: DataTransport {
+        let frames = AsyncMailbox<Data>()
+        let closed = AsyncMailbox<String>()
+
+        func send(_ data: Data) async throws { frames.put(data) }
+        func close(code: UInt16, reason: String) async { closed.put("\(code) \(reason)") }
+    }
+
+    private let transport = Transport()
+    private let inbound: AsyncStream<Data>.Continuation
+    private let task: Task<Void, Never>
+
+    init(_ hub: DataHub, pin: KeyPin?, devices: any PairedDeviceStore) {
+        let (stream, inbound) = AsyncStream<Data>.makeStream()
+        self.inbound = inbound
+        let transport = transport
+        task = Task { await hub.serve(transport: transport, inbound: stream, pin: pin, devices: devices) }
+    }
+
+    /// The `hello` arrived, so the hub has counted this connection.
+    func isCounted() async -> Bool { await transport.frames.next() != nil }
+
+    /// Close code and reason, as `1008 device unpaired`.
+    func closed() async -> String? { await transport.closed.next() }
+
+    /// Hangs up; once this returns true, the hub no longer counts it.
+    func end() async -> Bool {
+        inbound.finish()
+        let task = task
+        return await awaitBounded { await task.value }
     }
 }
 

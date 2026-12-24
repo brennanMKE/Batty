@@ -273,6 +273,40 @@ struct RemoteSystemMetricsSourceTests {
         #expect(recorder.snapshots.last?.processes.map(\.pid) == [300, 12, 77])
     }
 
+    /// After a drop the host can be live again while the list still waits for the server.
+    @Test(arguments: [false, true])
+    func aWaitingListDropsItsOldRowsOnceTheHostIsLive(hostOpensFirst: Bool) throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        let opened = RemoteDataEvent.opened(DataOpened(service: "host", version: 1))
+        let lost = RemoteDataEvent.interrupted(RemoteDataFixtures.error(.connectionFailed), attempt: 1, retrying: true)
+        let waiting = RemoteDataEvent.interrupted(RemoteDataFixtures.error(.rateLimited, category: .limitReached), attempt: 1, retrying: true)
+        try subscription(data).send(opened)
+        try sendSnapshot(data)
+        try sendList(data)
+        try subscription(data).send(lost)
+        try processes(data).send(lost)
+        #expect(recorder.listStatuses.last == .listed)
+        if hostOpensFirst {
+            try subscription(data).send(opened)
+            #expect(recorder.listStatuses.last == .listed)
+            try processes(data).send(waiting)
+        } else {
+            try processes(data).send(waiting)
+            #expect(recorder.listStatuses.last == .listed)
+            try subscription(data).send(opened)
+        }
+        #expect(recorder.listStatuses.last == .waiting)
+        #expect(recorder.statuses.last == .live)
+        try sendSnapshot(data)
+        #expect(recorder.snapshots.last?.processes.isEmpty == true)
+        try processes(data).send(.opened(DataOpened(service: "processes", version: 1)))
+        try sendList(data)
+        #expect(recorder.listStatuses.last == .listed)
+        #expect(recorder.snapshots.last?.processes.isEmpty == false)
+    }
+
     @Test func processListMergeKeepsSwapAndUptime() throws {
         let data = FakeRemoteData()
         let (source, recorder) = start(data)

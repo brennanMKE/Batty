@@ -19,9 +19,24 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// going keeps backing off; only one that delivered data and stayed up
 /// `GatewayDataBackoff.healthyAfter` starts again at 1 s. A permissions change
 /// (4001) reconnects once at once, and again only after the link is healthy.
+/// A policy close (1008) ends every subscriber only for a reason that is final
+/// (`BelfryPolicyClose`); any other, such as Belfry 0.3.0 still counting this
+/// Mac's dead connections, backs off like a lost connection.
 /// An open refused `notPermitted` for a service the server's `hello` doesn't
 /// offer is parked, not ended: it keeps the link open and is opened again on
 /// the link's next reconnect, which a grant causes (4001).
+///
+/// An open refused for the server's budget of opens and requests (`limit`,
+/// `operationBudget`) waits in the link's queue. The hub opens one waiting
+/// share at a time, the first after 1 s and each next one 1 s after the last
+/// opened, backing off while refused. A share opened meanwhile joins the end,
+/// so it can't use up the budget. While the queue isn't empty, a timer runs or
+/// its first share is being opened (`continueQueue`).
+///
+/// A share that was open before a drop and is now refused `perDevice` waits on
+/// its own (`waitForSlot`): the server counts this Mac's subscriptions on dead
+/// connections too, for up to about 30 s. It is asked again after 1, 2, 4, 8,
+/// 16 and 30 s, then ends. Every other refusal ends the subscription at once.
 ///
 /// Confined to `queue`: async Belfry work runs in tasks that hop back, and a
 /// generation on each link and share drops stale completions. Belfry calls on
@@ -72,6 +87,10 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         case live(any BelfryDataSubscribing, pump: Task<Void, Never>)
         /// Refused for want of a permission; opened again on the link's next reconnect.
         case parked(DataError)
+        /// Refused for the server's operation budget, or behind a share that was; in its link's `queue`.
+        case waiting(DataError)
+        /// Refused `perDevice` though it was open before; `timer` asks again.
+        case waitingForSlot(DataError, timer: Task<Void, Never>)
     }
 
     private final class Share: @unchecked Sendable {
@@ -83,6 +102,10 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         var latestSnapshot: (seq: UInt64, json: Data)?
         var generation = 0
         var openStarted: ContinuousClock.Instant?
+        /// The server opened it at least once.
+        var wasOpened = false
+        /// `perDevice` refusals in a row on this connection.
+        var slotRefusals = 0
 
         init(key: ShareKey, open: DataOpen) {
             self.key = key
@@ -91,6 +114,14 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
 
         var subscription: (any BelfryDataSubscribing)? {
             if case .live(let subscription, _) = state { subscription } else { nil }
+        }
+
+        /// The wait for a place on the server is over, whatever comes next.
+        func stopSlotWait() {
+            slotRefusals = 0
+            guard case .waitingForSlot(_, let timer) = state else { return }
+            timer.cancel()
+            state = .dormant
         }
     }
 
@@ -119,6 +150,14 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         /// Bumped by each linger, so a timer from an earlier one never closes the link.
         var lingerToken = 0
         var state: LinkState = .idle
+        /// Shares waiting for the server's operation budget, in turn. Each has an unpaused
+        /// subscriber. The first stays here while it is being opened.
+        var queue: [Share] = []
+        var queueTimer: Task<Void, Never>?
+        /// Bumped with each queue timer, so an earlier one never opens a share.
+        var queueToken = 0
+        /// Budget refusals in a row since a waiting share last opened.
+        var queueRefusals = 0
         /// The tail of the Belfry calls on this connection, so they go out in order.
         var chain: Task<Void, Never>?
 
@@ -206,7 +245,8 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             guard link.shares.count < cap else {
                 logger.notice("\(request.open.service, privacy: .public) subscription \(request.subscriptionID, privacy: .public) to \(link.prefix, privacy: .public) refused: \(cap, privacy: .public) subscriptions already")
                 outbox.end(GatewayDataEnded(subscriptionID: request.subscriptionID,
-                                            reason: .refused(DataError(code: .limit, message: "too many subscriptions to this server"))))
+                                            reason: .refused(DataError(code: .limit, message: "too many subscriptions to this server",
+                                                                               reason: DataErrorReason.perConnectionSubscriptions))))
                 if link.shares.isEmpty { sharesChanged(link) }
                 return
             }
@@ -229,10 +269,14 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             openShare(share, on: link)
         case .live:
             switch share.state {
-            case .dormant: openShare(share, on: link)
+            case .dormant: openOrQueue(share, on: link)
             case .opening: break
             case .live(let subscription, _): join(subscriber, share: share, link: link, subscription: subscription)
             case .parked(let refusal): subscriber.outbox.send(parkedInterruption(refusal, for: subscriber))
+            case .waiting(let refusal):
+                subscriber.outbox.send(waitingInterruption(refusal, attempt: link.queueRefusals, for: subscriber))
+            case .waitingForSlot(let refusal, _):
+                subscriber.outbox.send(waitingInterruption(refusal, attempt: share.slotRefusals, for: subscriber))
             }
         case .connecting:
             break
@@ -250,6 +294,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         subscriber.outbox.remove(subscriptionID)
         guard let (link, share) = location(of: subscriber) else { return }
         pauseBelfryIfIdle(share, on: link)
+        stopWaitingIfIdle(share, on: link)
         stopRetryIfIdle(link)
     }
 
@@ -266,11 +311,11 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             } else if let latest = share.latestSnapshot {
                 put(latest.seq, latest.json, kind: .snapshot, to: subscriber)
             }
-        case .opening, .parked:
+        case .opening, .parked, .waiting, .waitingForSlot:
             break
         case .dormant:
             switch link.state {
-            case .live: openShare(share, on: link)
+            case .live: openOrQueue(share, on: link)
             case .idle: connect(link)
             case .connecting, .waiting, .lingering: break
             }
@@ -303,7 +348,9 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     /// The app's network signal. Offline: every waiting retry stops and its
     /// subscribers hear the link isn't retrying. Online: every link that
     /// failed and has an unpaused subscriber reconnects now, its backoff
-    /// started over. Live and lingering links are left alone.
+    /// started over. A live link asks again now for its first waiting share and
+    /// for each that waits for a place, their waits started over too. Other live
+    /// and lingering links are left alone.
     public func networkChanged(online: Bool) {
         dispatchPrecondition(condition: .onQueue(queue))
         offline = !online
@@ -323,6 +370,17 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         var reconnecting = 0
         for link in links.values where hasUnpaused(link) {
             switch link.state {
+            case .live:
+                if !link.queue.isEmpty {
+                    link.queueRefusals = 0
+                    openFirstWaiting(link)
+                }
+                for share in link.shares.values {
+                    guard case .waitingForSlot = share.state else { continue }
+                    share.stopSlotWait()
+                    openOrQueue(share, on: link)
+                }
+                continue
             case .waiting(let task):
                 task.cancel()
                 link.generation += 1
@@ -401,6 +459,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             removeShare(share, from: link, closeBelfry: true)
         } else {
             pauseBelfryIfIdle(share, on: link)
+            stopWaitingIfIdle(share, on: link)
             stopRetryIfIdle(link)
         }
     }
@@ -485,12 +544,15 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             }
         }
         share.state = .live(subscription, pump: pump)
+        share.wasOpened = true
+        share.slotRefusals = 0
         share.belfryPaused = false
         share.latestSnapshot = nil
         for subscriber in all(share) {
             subscriber.outbox.send(.dataOpened(GatewayDataOpened(subscriptionID: subscriber.key.subscriptionID, opened: subscription.opened, epoch: link.epoch ?? "")))
         }
         pauseBelfryIfIdle(share, on: link)
+        if leaveQueue(share, on: link) { continueQueue(link) }
     }
 
     private func shareOpenFailed(_ share: Share, link: Link, generation: Int, error: any Error) {
@@ -498,12 +560,18 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         switch error {
         case BelfryDataError.refused(let refusal) where refusal.code == .notPermitted && !offers(link, share.open):
             park(share, on: link, refusal)
+        case BelfryDataError.refused(let refusal) where refusal.code == .limit && refusal.reason == DataErrorReason.operationBudget:
+            refusedForBudget(share, on: link, refusal)
+        case BelfryDataError.refused(let refusal) where refusal.code == .limit && refusal.reason == DataErrorReason.perDevice
+            && share.wasOpened && share.slotRefusals < Self.slotWaits:
+            waitForSlot(share, on: link, refusal)
         case BelfryDataError.refused(let refusal):
             logger.notice("\(share.open.service, privacy: .public) refused on \(link.prefix, privacy: .public): \(refusal.code.rawValue, privacy: .public) \(refusal.message ?? "", privacy: .private)")
             end(share, on: link, .refused(refusal))
         case BelfryDataError.disconnected:
             // The link's watch reconnects.
             share.state = .dormant
+            if leaveQueue(share, on: link) { continueQueue(link) }
         default:
             let mapped = GatewayCallError(error)
             logger.notice("\(share.open.service, privacy: .public) open on \(link.prefix, privacy: .public) failed: \(GatewayRelay.summary(mapped), privacy: .public)")
@@ -553,6 +621,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         link.deliveredPayload = true
         share.belfryPaused = false
         share.latestSnapshot = nil
+        if leaveQueue(share, on: link) { continueQueue(link) }
         for subscriber in all(share) {
             subscriber.outbox.send(parkedInterruption(refusal, for: subscriber))
         }
@@ -561,6 +630,139 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     private func parkedInterruption(_ refusal: DataError, for subscriber: Subscriber) -> GatewayMessage {
         .dataInterrupted(GatewayDataInterrupted(subscriptionID: subscriber.key.subscriptionID, error: .dataRequestFailed(refusal),
                                                 attempt: 0, retrying: false))
+    }
+
+    // MARK: - Waiting for the operation budget
+
+    /// Opens `share`, or puts it behind the shares that wait already.
+    private func openOrQueue(_ share: Share, on link: Link) {
+        guard !unpaused(share).isEmpty, let last = link.queue.last else {
+            openShare(share, on: link)
+            return
+        }
+        let refusal: DataError = if case .waiting(let refusal) = last.state { refusal } else {
+            DataError(code: .limit, reason: DataErrorReason.operationBudget)
+        }
+        wait(share, on: link, refusal)
+    }
+
+    private func refusedForBudget(_ share: Share, on link: Link, _ refusal: DataError) {
+        logger.notice("\(share.open.service, privacy: .public) refused on \(link.prefix, privacy: .public): the server's operation budget is used up")
+        guard !unpaused(share).isEmpty else {
+            share.state = .dormant
+            if leaveQueue(share, on: link) { continueQueue(link) }
+            return
+        }
+        // Several shares can be refused at once after a reconnect; that is one refusal in a row.
+        if link.queue.isEmpty || link.queue.first === share { link.queueRefusals += 1 }
+        wait(share, on: link, refusal)
+    }
+
+    private func wait(_ share: Share, on link: Link, _ refusal: DataError) {
+        share.state = .waiting(refusal)
+        if !link.queue.contains(where: { $0 === share }) { link.queue.append(share) }
+        for subscriber in all(share) {
+            subscriber.outbox.send(waitingInterruption(refusal, attempt: link.queueRefusals, for: subscriber))
+        }
+        continueQueue(link)
+    }
+
+    /// 1, 2, 4, 8, 16 and 30 s: twice as long as Belfry needs to forget a dead connection.
+    private static let slotWaits = 6
+
+    /// Not in the queue: no other share waits for this one's place.
+    private func waitForSlot(_ share: Share, on link: Link, _ refusal: DataError) {
+        if leaveQueue(share, on: link) { continueQueue(link) }
+        guard !unpaused(share).isEmpty else {
+            share.stopSlotWait()
+            share.state = .dormant
+            return
+        }
+        share.slotRefusals += 1
+        let generation = share.generation
+        let delay = GatewayDataBackoff.delay(attempt: share.slotRefusals)
+        let clock = clock
+        let timer = Task { [weak self] in
+            await clock.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.hop { $0.slotWaitEnded(share, link: link, generation: generation) }
+        }
+        share.state = .waitingForSlot(refusal, timer: timer)
+        logger.notice("\(share.open.service, privacy: .public) refused on \(link.prefix, privacy: .public): the server still counts this Mac's earlier ones; asking again in \(delay.components.seconds, privacy: .public) s")
+        for subscriber in all(share) {
+            subscriber.outbox.send(waitingInterruption(refusal, attempt: share.slotRefusals, for: subscriber))
+        }
+    }
+
+    private func slotWaitEnded(_ share: Share, link: Link, generation: Int) {
+        guard isCurrent(share, on: link, generation: generation), case .waitingForSlot = share.state else { return }
+        openOrQueue(share, on: link)
+    }
+
+    /// Starts the wait before the first waiting share is opened, unless it
+    /// runs or that share is being opened; stops it once nothing waits. Called
+    /// whenever the queue changes or its first share is no longer being opened.
+    private func continueQueue(_ link: Link) {
+        guard let first = link.queue.first else {
+            clearQueue(link)
+            return
+        }
+        if case .opening = first.state { return }
+        guard link.queueTimer == nil else { return }
+        link.queueToken += 1
+        let token = link.queueToken
+        let delay = GatewayDataBackoff.delay(attempt: link.queueRefusals)
+        let clock = clock
+        link.queueTimer = Task { [weak self] in
+            await clock.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.hop { $0.queueWaitEnded(link, token: token) }
+        }
+        logger.info("data connection to \(link.prefix, privacy: .public): \(link.queue.count, privacy: .public) subscriptions wait for the server's budget; opening one in \(delay.components.seconds, privacy: .public) s")
+    }
+
+    private func queueWaitEnded(_ link: Link, token: Int) {
+        guard links[link.pin] === link, link.queueToken == token, link.queueTimer != nil else { return }
+        openFirstWaiting(link)
+    }
+
+    private func openFirstWaiting(_ link: Link) {
+        link.queueTimer?.cancel()
+        link.queueTimer = nil
+        guard let first = link.queue.first else { return }
+        if case .opening = first.state { return }
+        openShare(first, on: link)
+    }
+
+    /// Whether `share` was in the queue. The caller goes on with `continueQueue`.
+    /// The refusals in a row were the first share's, so they go with it.
+    private func leaveQueue(_ share: Share, on link: Link) -> Bool {
+        guard let index = link.queue.firstIndex(where: { $0 === share }) else { return false }
+        link.queue.remove(at: index)
+        if index == 0 { link.queueRefusals = 0 }
+        return true
+    }
+
+    private func clearQueue(_ link: Link) {
+        link.queueTimer?.cancel()
+        link.queueTimer = nil
+        link.queue.removeAll()
+        link.queueRefusals = 0
+    }
+
+    /// A share nobody sees gives up its turn; a resume puts it at the end, or
+    /// asks again for its place.
+    private func stopWaitingIfIdle(_ share: Share, on link: Link) {
+        guard unpaused(share).isEmpty else { return }
+        share.stopSlotWait()
+        guard case .waiting = share.state else { return }
+        share.state = .dormant
+        if leaveQueue(share, on: link) { continueQueue(link) }
+    }
+
+    private func waitingInterruption(_ refusal: DataError, attempt: Int, for subscriber: Subscriber) -> GatewayMessage {
+        .dataInterrupted(GatewayDataInterrupted(subscriptionID: subscriber.key.subscriptionID, error: .dataRequestFailed(refusal),
+                                                attempt: max(attempt, 1), retrying: true))
     }
 
     /// Ends every subscriber of `share` with `reason`.
@@ -576,11 +778,13 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     private func removeShare(_ share: Share, from link: Link, closeBelfry: Bool) {
         link.shares[share.key] = nil
         share.generation += 1
+        share.stopSlotWait()
         if case .live(let subscription, let pump) = share.state {
             pump.cancel()
             if closeBelfry { link.enqueue { await subscription.close() } }
         }
         share.state = .dormant
+        if leaveQueue(share, on: link) { continueQueue(link) }
         sharesChanged(link)
     }
 
@@ -621,6 +825,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     /// Forgets `link`, closing its connection and cancelling what it waits on.
     private func remove(_ link: Link) {
         link.generation += 1
+        clearQueue(link)
         switch link.state {
         case .live(let connection, let watch):
             watch.cancel()
@@ -698,6 +903,10 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     private func connectFailed(_ link: Link, generation: Int, error: any Error) {
         guard links[link.pin] === link, link.generation == generation, case .connecting = link.state else { return }
         link.state = .idle
+        // `handle` logs no server text, and a reason Batty doesn't know is retried for as long as a view is visible.
+        if case BelfryDataError.disconnected(let end) = error {
+            logger.notice("data connection to \(link.prefix, privacy: .public) refused: \(String(describing: end), privacy: .public)")
+        }
         handle(Self.classify(error), on: link)
     }
 
@@ -707,8 +916,10 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         logger.notice("data connection to \(link.prefix, privacy: .public) ended: \(String(describing: end), privacy: .public)")
         if case .lingering(_, _, let timer) = link.state { timer.cancel() }
         link.state = .idle
+        clearQueue(link)
         for share in link.shares.values {
             share.generation += 1
+            share.stopSlotWait()
             if case .live(_, let pump) = share.state { pump.cancel() }
             share.state = .dormant
             share.belfryPaused = false
@@ -793,6 +1004,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         link.shares.removeAll()
         for share in shares {
             share.generation += 1
+            share.stopSlotWait()
             if case .live(let subscription, let pump) = share.state {
                 pump.cancel()
                 link.enqueue { await subscription.close() }
@@ -808,7 +1020,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
 
     // MARK: - Classification
 
-    private static let endDomain = "BelfryDataConnection"
+    private static let endDomain = BelfryPolicyClose.dataConnectionDomain
 
     private static func classify(_ end: BelfryDataConnectionEnd) -> Outcome {
         switch end {
@@ -822,8 +1034,10 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             .retry(.belfry(.http(status: status, message: "")))
         case .http(let status):
             .final(.disconnected(.http(status: status)))
-        case .policy(let reason):
+        case .policy(let reason) where BelfryPolicyClose.isFinal(reason: reason):
             .final(.disconnected(.policy(reason: reason)))
+        case .policy(let reason):
+            .retry(.transport(domain: endDomain, code: BelfryCloseCode.policy, message: reason))
         case .protocolError(let code, _):
             .final(.disconnected(.protocolError(code: code)))
         case .unauthorized(let challenge):

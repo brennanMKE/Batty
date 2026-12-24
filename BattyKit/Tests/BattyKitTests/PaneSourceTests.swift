@@ -229,6 +229,28 @@ nonisolated struct RemoteViewStatusTextTests {
         #expect(RemoteViewStatusText.strip(.interrupted(error, lastUpdated: nil), server: "cameron") == "Can't reach cameron.")
     }
 
+    @Test func aBusyServerSaysReconnectingAndKeepsTheTime() {
+        let busy = RemoteTerminalError(kind: .serverBusy, category: .retryable, message: "m")
+        let status = RemoteViewStatus.interrupted(busy, lastUpdated: Date(timeIntervalSince1970: 10 * 3600 + 42 * 60))
+        let text = RemoteViewStatusText.strip(status, server: "cameron", timeStyle: Self.style) ?? ""
+        #expect(text.hasPrefix("Reconnecting to cameron\u{2026} Updated 10:42"))
+        #expect(text.hasSuffix("AM."))
+        #expect(RemoteViewStatusText.strip(.interrupted(busy, lastUpdated: nil), server: "cameron") == "Reconnecting to cameron\u{2026}")
+        #expect(status.isWaitingForServer)
+        #expect(!RemoteViewStatus.interrupted(error, lastUpdated: nil).isWaitingForServer)
+        #expect(!RemoteViewStatus.stopped(busy).isWaitingForServer)
+    }
+
+    @Test func aViewWaitingForItsTurnSaysSo() {
+        let limited = RemoteTerminalError(kind: .rateLimited, category: .limitReached, message: "m")
+        let status = RemoteViewStatus.interrupted(limited, lastUpdated: Date(timeIntervalSince1970: 10 * 3600 + 42 * 60))
+        let text = RemoteViewStatusText.strip(status, server: "cameron", timeStyle: Self.style) ?? ""
+        #expect(text.hasPrefix("This view is waiting for cameron. Updated 10:42"))
+        #expect(text.hasSuffix("AM."))
+        #expect(RemoteViewStatusText.strip(.interrupted(limited, lastUpdated: nil), server: "cameron") == "This view is waiting for cameron.")
+        #expect(status.isWaitingForServer)
+    }
+
     @Test func stoppedUsesTheErrorMessage() {
         #expect(RemoteViewStatusText.strip(.stopped(error), server: "cameron") == "Can't connect to cameron.")
     }

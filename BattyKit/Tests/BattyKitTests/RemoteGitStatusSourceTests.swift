@@ -605,6 +605,23 @@ struct RemoteGitStatusSourceTests {
         #expect(recorder.states.count == 1)
     }
 
+    @Test func aWaitingViewKeepsItsSnapshotAndGoesLive() throws {
+        let (source, data, recorder) = makeSource()
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        git.send(opened)
+        git.send(try update(snapshotUpdate, seq: 1))
+        let error = RemoteDataFixtures.error(.rateLimited, category: .limitReached)
+        git.send(.interrupted(error, attempt: 1, retrying: true))
+        #expect(recorder.statuses.last == .interrupted(error, lastUpdated: RemoteDataFixtures.scannedAt))
+        #expect(recorder.states.count == 1)
+        git.send(opened)
+        #expect(recorder.statuses.last == .live)
+        git.send(try update(snapshotUpdate, seq: 1))
+        #expect(recorder.states.count == 2)
+        #expect(data.subscribes.count == 1)
+    }
+
     @Test func reopenedAfterInterruptionReportsLive() throws {
         let (source, data, recorder) = makeSource()
         defer { source.stop() }

@@ -109,6 +109,8 @@ public struct SystemMetricsPaneView: View {
         case .stopped(let error)?:
             remoteState(message: error.message, offersSettings: error.remedy == .openSettings,
                         identifier: "system-metrics-remote-stopped")
+        case let status? where status.isWaitingForServer:
+            remoteConnecting(server)
         case .interrupted?:
             VStack(spacing: 8) {
                 Image(systemName: "network.slash")
@@ -118,16 +120,20 @@ public struct SystemMetricsPaneView: View {
             .padding()
             .accessibilityIdentifier("system-metrics-waiting")
         default:
-            VStack(spacing: 8) {
-                ProgressView()
-                Text(RemoteViewStatusText.connecting(server: server.name))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, minHeight: 220)
-            .padding()
-            .accessibilityIdentifier("system-metrics-waiting")
+            remoteConnecting(server)
         }
+    }
+
+    private func remoteConnecting(_ server: RemoteServerRef) -> some View {
+        VStack(spacing: 8) {
+            ProgressView()
+            Text(RemoteViewStatusText.connecting(server: server.name))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 220)
+        .padding()
+        .accessibilityIdentifier("system-metrics-waiting")
     }
 
     private func remoteState(message: String, offersSettings: Bool, identifier: String) -> some View {

@@ -41,6 +41,10 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
     private var processLastSeq: UInt64?
     private var latestHost: SystemMetricsSnapshot?
     private var latestList: ProcessListMapping.List?
+    /// The host figures are live, so nothing dims the process list beside them.
+    private var isHostLive = false
+    /// The server refused the list for now; the gateway opens it later.
+    private var isListWaiting = false
     private var isStopped = false
 
     /// `capabilities` gives a server's own capability list by pin, nil while unknown.
@@ -126,6 +130,8 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
         case .opened(let opened):
             hostLastSeq = nil
             hostGroups = opened.groups ?? []
+            isHostLive = true
+            dropOutdatedList()
             onStatus?(.live)
         case .snapshot(let seq, let json):
             if let hostLastSeq, seq <= hostLastSeq { return }
@@ -146,8 +152,10 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
         case .events:
             break
         case .interrupted(let error, _, _):
+            isHostLive = false
             onStatus?(.interrupted(error, lastUpdated: lastUpdated))
         case .notPermitted(let error):
+            isHostLive = false
             onStatus?(.stopped(error))
         case .ended(let error):
             hostSubscription = nil
@@ -162,6 +170,7 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
         switch event {
         case .opened:
             processLastSeq = nil
+            isListWaiting = false
         case .snapshot(let seq, let json):
             if let processLastSeq, seq <= processLastSeq { return }
             let decoded: ProcessListSnapshot
@@ -175,8 +184,11 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
             latestList = ProcessListMapping.list(from: decoded)
             onProcessList?(.listed)
             deliver()
-        case .events, .interrupted:
+        case .events:
             break
+        case .interrupted(let error, _, _):
+            isListWaiting = error.kind == .rateLimited
+            dropOutdatedList()
         case .notPermitted:
             latestList = nil
             onProcessList?(.notPermitted)
@@ -191,6 +203,14 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
             }
             deliver()
         }
+    }
+
+    /// Rows from before a drop would pass for current ones beside live host
+    /// figures. The next host snapshot is delivered without them.
+    private func dropOutdatedList() {
+        guard isHostLive, isListWaiting, latestList != nil else { return }
+        latestList = nil
+        onProcessList?(.waiting)
     }
 
     private func deliver() {

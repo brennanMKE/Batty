@@ -3,6 +3,7 @@
 @testable import BattyKit
 import BattyGatewayCore
 import BelfryClient
+import BelfryIdentity
 import BelfryProtocol
 import Darwin
 import Foundation
@@ -224,6 +225,7 @@ nonisolated struct GatewayDataRelayTests {
             return
         }
         #expect(error.code == .limit)
+        #expect(error.reason == DataErrorReason.perConnectionSubscriptions)
         #expect(link.openedCount == 1)
         harness.client.stop()
     }
@@ -380,6 +382,657 @@ nonisolated struct GatewayDataRelayTests {
         #expect(await ended(subscribed.events) == .disconnected(.policy(reason: "this device is not paired")))
         #expect(harness.dataClock.pendingCount == 0)
         #expect(harness.fake.dataLinkOpenCount == 1)
+        harness.client.stop()
+    }
+
+    // MARK: - Policy closes that pass (#1225)
+
+    private static let busy = BelfryDataConnectionEnd.policy(reason: "this device already has 2 data connections")
+
+    /// The next interruption; a view that ended instead fails the test at once.
+    private func waiting(_ subscribed: Subscribed) async throws -> GatewayDataInterrupted {
+        let event = await subscribed.events.next {
+            switch $0 {
+            case .interrupted, .ended: true
+            default: false
+            }
+        }
+        var interruption: GatewayDataInterrupted?
+        if case .interrupted(let value)? = event { interruption = value }
+        return try #require(interruption, "expected the view to wait, got \(String(describing: event))")
+    }
+
+    /// Lets the one scheduled wait run out, checking that it lasts exactly `delay`.
+    private func runWait(_ harness: RelayHarness, _ delay: Duration) async throws {
+        try #require(await harness.dataClock.waitForSleepers(1))
+        #expect(harness.dataClock.pendingCount == 1)
+        #expect(await harness.dataClock.advance(by: delay - .milliseconds(1)) == 0)
+        #expect(await harness.dataClock.advance(by: .milliseconds(1)) == 1)
+    }
+
+    /// A data request answers from the hub's queue, so every message sent before it was handled.
+    private func settle(_ harness: RelayHarness) async {
+        #expect(await harness.call(.dataRequest(subscriptionID: 999, DataRequest(name: "echo"))) == .failure(.dataSubscriptionNotLive))
+    }
+
+    @Test func aThirdRefusalKeepsBackingOff() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (first, link, _) = try await openLive(harness, Self.counter("a"))
+        var views = [first]
+        for source in ["b", "c"] {
+            let view = subscribe(harness, Self.counter(source))
+            _ = try #require(await link.opens.next())
+            #expect(await view.events.next() == .opened(Self.opened, epoch: "e1"))
+            views.append(view)
+        }
+        for _ in 0..<3 { harness.fake.failNextLink(with: BelfryDataError.disconnected(Self.busy)) }
+        link.end(.failed(code: nil, reason: "lost"))
+        for (index, delay) in [Duration.seconds(1), .seconds(2), .seconds(4), .seconds(8)].enumerated() {
+            for view in views {
+                let interruption = try await waiting(view)
+                #expect(interruption.attempt == index + 1)
+                #expect(interruption.retrying)
+            }
+            #expect(harness.fake.dataLinkOpenCount == index + 1)
+            try await runWait(harness, delay)
+        }
+        let next = try #require(await harness.fake.dataLinks.next())
+        for _ in views { _ = try #require(await next.opens.next()) }
+        for view in views { #expect(await view.events.next() == .opened(Self.opened, epoch: "e1")) }
+        #expect(harness.fake.dataLinkOpenCount == 5)
+        #expect(harness.dataClock.pendingCount == 0)
+        harness.client.stop()
+    }
+
+    @Test(arguments: ["something new", ""])
+    func anUnknownPolicyReasonIsRetried(reason: String) async throws {
+        let harness = try RelayHarness()
+        harness.fake.failNextLink(with: BelfryDataError.disconnected(.policy(reason: reason)))
+        try await harness.connect()
+        let subscribed = subscribe(harness)
+        let interruption = try await waiting(subscribed)
+        #expect(interruption.error == .transport(domain: BelfryPolicyClose.dataConnectionDomain, code: BelfryCloseCode.policy, message: reason))
+        #expect(interruption.attempt == 1)
+        #expect(interruption.retrying)
+        try await runWait(harness, .seconds(1))
+        _ = try await nextLive(harness, subscribed)
+        harness.client.stop()
+    }
+
+    /// Belfry may close the oldest connection for a new one, instead of refusing the new one.
+    @Test func aLiveConnectionClosedToMakeRoomReconnects() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness)
+        link.end(Self.busy)
+        #expect(try await waiting(subscribed).retrying)
+        try await runWait(harness, .seconds(1))
+        _ = try await nextLive(harness, subscribed)
+        #expect(harness.fake.dataLinkOpenCount == 2)
+        harness.client.stop()
+    }
+
+    @Test func wakeEndsTheWaitForDeadConnections() async throws {
+        let harness = try RelayHarness()
+        for _ in 0..<3 { harness.fake.failNextLink(with: BelfryDataError.disconnected(Self.busy)) }
+        try await harness.connect()
+        let subscribed = subscribe(harness)
+        #expect(try await waiting(subscribed).attempt == 1)
+        try await runWait(harness, .seconds(1))
+        #expect(try await waiting(subscribed).attempt == 2)
+        try #require(await harness.dataClock.waitForSleepers(1))
+        try await network(harness, online: true)
+        // Refused once more, on a schedule that started over.
+        #expect(try await waiting(subscribed).attempt == 1)
+        try await runWait(harness, .seconds(1))
+        _ = try await nextLive(harness, subscribed)
+        #expect(harness.fake.dataLinkOpenCount == 4)
+        harness.client.stop()
+    }
+
+    @Test func hidingEveryViewStopsTheWaitAndShowingConnects() async throws {
+        let harness = try RelayHarness()
+        harness.fake.failNextLink(with: BelfryDataError.disconnected(Self.busy))
+        try await harness.connect()
+        let first = subscribe(harness, Self.counter("a"))
+        let second = subscribe(harness, Self.counter("b"))
+        #expect(try await waiting(first).retrying)
+        #expect(try await waiting(second).retrying)
+        try #require(await harness.dataClock.waitForSleepers(1))
+        first.handle.pause()
+        await settle(harness)
+        #expect(harness.dataClock.pendingCount == 1)
+        second.handle.pause()
+        await settle(harness)
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        first.handle.resume()
+        _ = try await nextLive(harness, first)
+        #expect(harness.fake.dataLinkOpenCount == 2)
+        harness.client.stop()
+    }
+
+    private func expectPolicyEnd(_ reason: String, live: Bool) async throws {
+        let harness = try RelayHarness()
+        if !live { harness.fake.failNextLink(with: BelfryDataError.disconnected(.policy(reason: reason))) }
+        try await harness.connect()
+        let subscribed: Subscribed
+        if live {
+            let (view, link, _) = try await openLive(harness)
+            subscribed = view
+            link.end(.policy(reason: reason))
+        } else {
+            subscribed = subscribe(harness)
+        }
+        let event = await subscribed.events.next()
+        #expect(event == .ended(.disconnected(.policy(reason: reason))))
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        harness.client.stop()
+    }
+
+    @Test(arguments: [BelfryCloseReason.deviceUnpaired, "not permitted: this device is not paired"], [false, true])
+    func anUnpairedMacsViewsStillEnd(reason: String, live: Bool) async throws {
+        try await expectPolicyEnd(reason, live: live)
+    }
+
+    @Test(arguments: [BelfryCloseReason.ownerChanged, BelfryCloseReason.ownerRemoved], [false, true])
+    func aChangedOwnerStillEndsTheViews(reason: String, live: Bool) async throws {
+        try await expectPolicyEnd(reason, live: live)
+    }
+
+    // MARK: - Waiting for the server's operation budget (#1226)
+
+    private static let overBudget = DataError(code: .limit, message: "too many requests; try again in 1 s", reason: DataErrorReason.operationBudget)
+
+    /// The next interruption, which has to say that the view waits its turn.
+    private func waitingForTurn(_ subscribed: Subscribed) async throws -> GatewayDataInterrupted {
+        let interruption = try await waiting(subscribed)
+        guard case .dataRequestFailed(let refusal) = interruption.error else {
+            Issue.record("expected a refusal, got \(interruption.error)")
+            return interruption
+        }
+        #expect(refusal.code == .limit)
+        #expect(refusal.reason == DataErrorReason.operationBudget)
+        #expect(interruption.retrying)
+        return interruption
+    }
+
+    /// The connection's next open, and that `subscribed` heard of it.
+    @discardableResult
+    private func opensNext(_ link: FakeBelfryDataLink, _ subscribed: Subscribed, _ source: String) async throws -> FakeBelfryDataSubscription {
+        let belfry = try #require(await link.opens.next())
+        #expect(belfry.open == Self.counter(source))
+        #expect(await subscribed.events.next() == .opened(Self.opened, epoch: link.epoch))
+        return belfry
+    }
+
+    @Test func aViewRefusedForTheBudgetSaysItIsWaiting() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (_, link, _) = try await openLive(harness, Self.counter("live"))
+        link.refuse(next: Self.overBudget)
+        let view = subscribe(harness, Self.counter("a"))
+        #expect(try await waitingForTurn(view).attempt == 1)
+        // One that joins it hears so at once.
+        let joiner = subscribe(harness, Self.counter("a"))
+        #expect(try await waitingForTurn(joiner).attempt == 1)
+        #expect(link.openAttemptCount == 2)
+        try await runWait(harness, .seconds(1))
+        try await opensNext(link, view, "a")
+        #expect(await joiner.events.next() == .opened(Self.opened, epoch: "e1"))
+        await settle(harness)
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func waitingViewsOpenOneAfterTheOther() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (first, link, _) = try await openLive(harness, Self.counter("a"))
+        var views = ["a": first]
+        for source in ["b", "c"] {
+            let view = subscribe(harness, Self.counter(source))
+            try await opensNext(link, view, source)
+            views[source] = view
+        }
+        let next = FakeBelfryDataLink(epoch: "e2")
+        for _ in views { next.refuse(next: Self.overBudget) }
+        harness.fake.queueLink(next)
+        link.end(.failed(code: nil, reason: "lost"))
+        for view in views.values { #expect(try await waiting(view).attempt == 1) }
+        try await runWait(harness, .seconds(1))
+        for view in views.values { #expect(try await waitingForTurn(view).attempt == 1) }
+        #expect(next.openAttemptCount == 3)
+        for opened in 1...3 {
+            try await runWait(harness, .seconds(1))
+            let belfry = try #require(await next.opens.next())
+            let source = try #require(views.keys.first { Self.counter($0) == belfry.open })
+            let view = try #require(views[source])
+            views[source] = nil
+            #expect(await view.events.next() == .opened(Self.opened, epoch: "e2"))
+            #expect(next.openAttemptCount == 3 + opened)
+            #expect(views.values.allSatisfy { $0.events.buffered.isEmpty })
+        }
+        await settle(harness)
+        #expect(harness.dataClock.pendingCount == 0)
+        harness.client.stop()
+    }
+
+    @Test func aSecondBudgetRefusalWaitsLonger() async throws {
+        let harness = try RelayHarness()
+        let link = FakeBelfryDataLink()
+        for _ in 0..<7 { link.refuse(next: Self.overBudget) }
+        harness.fake.queueLink(link)
+        try await harness.connect()
+        let view = subscribe(harness, Self.counter("a"))
+        let delays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(30)]
+        for (index, delay) in delays.enumerated() {
+            #expect(try await waitingForTurn(view).attempt == index + 1)
+            #expect(link.openAttemptCount == index + 1)
+            try await runWait(harness, delay)
+        }
+        try await opensNext(link, view, "a")
+        harness.client.stop()
+    }
+
+    @Test func aNewViewWaitsBehindTheOthers() async throws {
+        let harness = try RelayHarness()
+        let link = FakeBelfryDataLink()
+        link.refuse(next: Self.overBudget)
+        harness.fake.queueLink(link)
+        try await harness.connect()
+        let first = subscribe(harness, Self.counter("a"))
+        _ = try await waitingForTurn(first)
+        let second = subscribe(harness, Self.counter("b"))
+        _ = try await waitingForTurn(second)
+        #expect(link.openAttemptCount == 1)
+        try await runWait(harness, .seconds(1))
+        try await opensNext(link, first, "a")
+        #expect(link.openAttemptCount == 2)
+        try await runWait(harness, .seconds(1))
+        try await opensNext(link, second, "b")
+        harness.client.stop()
+    }
+
+    @Test func closingAWaitingViewOpensNothing() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (_, link, _) = try await openLive(harness, Self.counter("live"))
+        link.refuse(next: Self.overBudget)
+        let view = subscribe(harness, Self.counter("a"))
+        _ = try await waitingForTurn(view)
+        try #require(await harness.dataClock.waitForSleepers(1))
+        view.handle.close()
+        await settle(harness)
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(await harness.dataClock.advance(by: .seconds(60)) == 0)
+        #expect(link.openAttemptCount == 2)
+        harness.client.stop()
+    }
+
+    @Test func closingTheViewBeingOpenedLetsTheNextOneOpen() async throws {
+        let harness = try RelayHarness()
+        let link = FakeBelfryDataLink()
+        link.refuse(next: Self.overBudget)
+        harness.fake.queueLink(link)
+        try await harness.connect()
+        let first = subscribe(harness, Self.counter("a"))
+        _ = try await waitingForTurn(first)
+        let second = subscribe(harness, Self.counter("b"))
+        _ = try await waitingForTurn(second)
+        let gate = TestTeardownReapGate()
+        defer { gate.open() }
+        link.holdNextOpen(at: gate)
+        try await runWait(harness, .seconds(1))
+        try #require(await gate.waitForParkedWaiter())
+        await settle(harness)
+        #expect(harness.dataClock.pendingCount == 0)
+        first.handle.close()
+        await settle(harness)
+        gate.open()
+        // The answer comes too late: that subscription is closed again.
+        let late = try #require(await link.opens.next())
+        #expect(late.open == Self.counter("a"))
+        #expect(await late.closes.next() == 1)
+        try await runWait(harness, .seconds(1))
+        try await opensNext(link, second, "b")
+        #expect(first.events.buffered.isEmpty)
+        harness.client.stop()
+    }
+
+    @Test func hidingAWaitingViewTakesItOutOfTheQueue() async throws {
+        let harness = try RelayHarness()
+        let link = FakeBelfryDataLink()
+        link.refuse(next: Self.overBudget)
+        harness.fake.queueLink(link)
+        try await harness.connect()
+        let first = subscribe(harness, Self.counter("a"))
+        _ = try await waitingForTurn(first)
+        let second = subscribe(harness, Self.counter("b"))
+        _ = try await waitingForTurn(second)
+        // Shown again, it is behind the other one.
+        first.handle.pause()
+        first.handle.resume()
+        _ = try await waitingForTurn(first)
+        try await runWait(harness, .seconds(1))
+        try await opensNext(link, second, "b")
+        // Hidden while nothing else waits: no timer is left.
+        try #require(await harness.dataClock.waitForSleepers(1))
+        first.handle.pause()
+        await settle(harness)
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(await harness.dataClock.advance(by: .seconds(60)) == 0)
+        #expect(link.openAttemptCount == 2)
+        first.handle.resume()
+        try await opensNext(link, first, "a")
+        harness.client.stop()
+    }
+
+    @Test func aDropWhileViewsWaitStartsOver() async throws {
+        let harness = try RelayHarness()
+        let link = FakeBelfryDataLink()
+        link.refuse(next: Self.overBudget)
+        harness.fake.queueLink(link)
+        harness.fake.queueLink(FakeBelfryDataLink(epoch: "e2"))
+        try await harness.connect()
+        var views: [Subscribed] = []
+        for source in ["a", "b"] {
+            let view = subscribe(harness, Self.counter(source))
+            _ = try await waitingForTurn(view)
+            views.append(view)
+        }
+        try #require(await harness.dataClock.waitForSleepers(1))
+        link.end(.failed(code: nil, reason: "lost"))
+        for view in views {
+            let interruption = try await waiting(view)
+            #expect(interruption.error == .transport(domain: BelfryPolicyClose.dataConnectionDomain, code: 0, message: "lost"))
+            #expect(interruption.attempt == 1)
+        }
+        // Only the reconnect waits, and it opens both at once.
+        try await runWait(harness, .seconds(1))
+        let next = try #require(await harness.fake.dataLinks.next(where: { $0 !== link }))
+        for _ in views { _ = try #require(await next.opens.next()) }
+        for view in views { #expect(await view.events.next() == .opened(Self.opened, epoch: "e2")) }
+        #expect(link.openAttemptCount == 1)
+        #expect(harness.dataClock.pendingCount == 0)
+        harness.client.stop()
+    }
+
+    @Test func wakeOpensTheFirstWaitingViewAtOnce() async throws {
+        let harness = try RelayHarness()
+        let link = FakeBelfryDataLink()
+        for _ in 0..<3 { link.refuse(next: Self.overBudget) }
+        harness.fake.queueLink(link)
+        try await harness.connect()
+        let view = subscribe(harness, Self.counter("a"))
+        #expect(try await waitingForTurn(view).attempt == 1)
+        try await runWait(harness, .seconds(1))
+        #expect(try await waitingForTurn(view).attempt == 2)
+        try #require(await harness.dataClock.waitForSleepers(1))
+        try await network(harness, online: true)
+        // Asked at once and refused again; the waits start over.
+        #expect(try await waitingForTurn(view).attempt == 1)
+        #expect(link.openAttemptCount == 3)
+        try await runWait(harness, .seconds(1))
+        try await opensNext(link, view, "a")
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func twoServersWaitSeparately() async throws {
+        let harness = try RelayHarness()
+        let otherPin = KeyPin(hex: "bb22")
+        try harness.folder.store().save(PairedDevice(pin: otherPin, name: "studio", pairedAt: Date(timeIntervalSince1970: 1_800_000_000)), address: RelayHarness.address)
+        let links = [FakeBelfryDataLink(), FakeBelfryDataLink()]
+        links[0].refuse(next: Self.overBudget)
+        links[0].refuse(next: Self.overBudget)
+        links[1].refuse(next: Self.overBudget)
+        links.forEach { harness.fake.queueLink($0) }
+        try await harness.connect()
+        let first = subscribe(harness, Self.counter("a"))
+        #expect(try await waitingForTurn(first).attempt == 1)
+        try await runWait(harness, .seconds(1))
+        #expect(try await waitingForTurn(first).attempt == 2)
+        try #require(await harness.dataClock.waitForSleepers(1))
+        // The other server's wait starts at 1 s and runs beside this one's 2 s.
+        let second = subscribe(harness, Self.counter("b"), target: GatewayServerTarget(pin: otherPin.hex))
+        #expect(try await waitingForTurn(second).attempt == 1)
+        try #require(await harness.dataClock.waitForSleepers(2))
+        #expect(await harness.dataClock.advance(by: .seconds(1)) == 1)
+        try await opensNext(links[1], second, "b")
+        #expect(links[0].openAttemptCount == 2)
+        #expect(await harness.dataClock.advance(by: .seconds(1)) == 1)
+        try await opensNext(links[0], first, "a")
+        harness.client.stop()
+    }
+
+    @Test func aViewHiddenWhileBeingOpenedAndThenRefusedLetsTheNextOneOpen() async throws {
+        let harness = try RelayHarness()
+        let link = FakeBelfryDataLink()
+        link.refuse(next: Self.overBudget)
+        harness.fake.queueLink(link)
+        try await harness.connect()
+        let first = subscribe(harness, Self.counter("a"))
+        _ = try await waitingForTurn(first)
+        let second = subscribe(harness, Self.counter("b"))
+        _ = try await waitingForTurn(second)
+        let gate = TestTeardownReapGate()
+        defer { gate.open() }
+        link.holdNextOpen(at: gate)
+        link.refuse(next: Self.overBudget)
+        try await runWait(harness, .seconds(1))
+        try #require(await gate.waitForParkedWaiter())
+        first.handle.pause()
+        await settle(harness)
+        #expect(harness.dataClock.pendingCount == 0)
+        gate.open()
+        try await runWait(harness, .seconds(1))
+        try await opensNext(link, second, "b")
+        #expect(first.events.buffered.isEmpty)
+        first.handle.resume()
+        try await opensNext(link, first, "a")
+        harness.client.stop()
+    }
+
+    @Test func aWaitingViewLeavesTheQueueOnceItsLastVisiblePaneCloses() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (_, link, _) = try await openLive(harness, Self.counter("live"))
+        link.refuse(next: Self.overBudget)
+        let visible = subscribe(harness, Self.counter("a"))
+        _ = try await waitingForTurn(visible)
+        let hidden = subscribe(harness, Self.counter("a"))
+        _ = try await waitingForTurn(hidden)
+        try #require(await harness.dataClock.waitForSleepers(1))
+        hidden.handle.pause()
+        await settle(harness)
+        #expect(harness.dataClock.pendingCount == 1)
+        visible.handle.close()
+        await settle(harness)
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(link.openAttemptCount == 2)
+        hidden.handle.resume()
+        try await opensNext(link, hidden, "a")
+        harness.client.stop()
+    }
+
+    @Test func theAppGoingAwayEndsTheQueue() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (_, link, belfry) = try await openLive(harness, Self.counter("live"))
+        link.refuse(next: Self.overBudget)
+        for source in ["a", "b"] { _ = try await waitingForTurn(subscribe(harness, Self.counter(source))) }
+        try #require(await harness.dataClock.waitForSleepers(1))
+        harness.client.stop()
+        #expect(await belfry.closes.next() == 1)
+        // The hub lets go of every subscription in the turn that closed this one.
+        await withCheckedContinuation { continuation in harness.service.queue.async { continuation.resume() } }
+        // Only the linger is left.
+        try await runWait(harness, .seconds(30))
+        #expect(await link.closed.next() == true)
+        #expect(link.openAttemptCount == 2)
+        #expect(harness.dataClock.pendingCount == 0)
+    }
+
+    @Test func aWaitingViewRefusedForAnotherReasonLetsTheNextOneOpen() async throws {
+        let harness = try RelayHarness()
+        let link = FakeBelfryDataLink()
+        let final = DataError(code: .limit, message: "m", reason: DataErrorReason.perHost)
+        for refusal in [Self.overBudget, Self.overBudget, final] { link.refuse(next: refusal) }
+        harness.fake.queueLink(link)
+        try await harness.connect()
+        let first = subscribe(harness, Self.counter("a"))
+        _ = try await waitingForTurn(first)
+        let second = subscribe(harness, Self.counter("b"))
+        _ = try await waitingForTurn(second)
+        try await runWait(harness, .seconds(1))
+        #expect(try await waitingForTurn(first).attempt == 2)
+        try await runWait(harness, .seconds(2))
+        #expect(await first.events.next() == .ended(.refused(final)))
+        // The first one's refusals don't make this one wait longer.
+        try await runWait(harness, .seconds(1))
+        try await opensNext(link, second, "b")
+        harness.client.stop()
+    }
+
+    // MARK: - Waiting for a place the server still counts as taken (#1226)
+
+    private static let deviceFull = DataError(code: .limit, message: "at most 2 counter/1 subscriptions per device; close one first",
+                                              reason: DataErrorReason.perDevice)
+
+    private func waitingForPlace(_ subscribed: Subscribed) async throws -> GatewayDataInterrupted {
+        let interruption = try await waiting(subscribed)
+        #expect(interruption.error == .dataRequestFailed(Self.deviceFull))
+        #expect(interruption.retrying)
+        return interruption
+    }
+
+    /// `counter` "a" was live, the connection dropped, and `next`, which has to have a refusal ready, refused it once.
+    private func refusedAfterADrop(_ harness: RelayHarness, next: FakeBelfryDataLink) async throws -> Subscribed {
+        try await harness.connect()
+        let (view, link, _) = try await openLive(harness, Self.counter("a"))
+        harness.fake.queueLink(next)
+        link.end(.failed(code: nil, reason: "lost"))
+        #expect(try await waiting(view).attempt == 1)
+        try await runWait(harness, .seconds(1))
+        #expect(try #require(await harness.fake.dataLinks.next()) === next)
+        #expect(try await waitingForPlace(view).attempt == 1)
+        return view
+    }
+
+    /// As two Logs Panes with different predicates after one unclean drop.
+    @Test func viewsLiveBeforeADropWaitForTheirPlaces() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (first, link, _) = try await openLive(harness, Self.counter("a"))
+        let second = subscribe(harness, Self.counter("b"))
+        try await opensNext(link, second, "b")
+        let next = FakeBelfryDataLink(epoch: "e2")
+        for _ in 0..<2 { next.refuse(next: Self.deviceFull) }
+        harness.fake.queueLink(next)
+        link.end(.failed(code: nil, reason: "lost"))
+        for view in [first, second] { #expect(try await waiting(view).attempt == 1) }
+        try await runWait(harness, .seconds(1))
+        for view in [first, second] { #expect(try await waitingForPlace(view).attempt == 1) }
+        #expect(next.openAttemptCount == 2)
+        // Each waits on its own.
+        try #require(await harness.dataClock.waitForSleepers(2))
+        #expect(await harness.dataClock.advance(by: .milliseconds(999)) == 0)
+        #expect(await harness.dataClock.advance(by: .milliseconds(1)) == 2)
+        for _ in 0..<2 { _ = try #require(await next.opens.next()) }
+        for view in [first, second] { #expect(await view.events.next() == .opened(Self.opened, epoch: "e2")) }
+        #expect(harness.dataClock.pendingCount == 0)
+        harness.client.stop()
+    }
+
+    @Test func aViewWithoutAPlaceEndsAfterAMinuteAndHoldsUpNoOther() async throws {
+        let harness = try RelayHarness()
+        let next = FakeBelfryDataLink(epoch: "e2")
+        next.refuse(next: Self.deviceFull)
+        let view = try await refusedAfterADrop(harness, next: next)
+        let other = subscribe(harness, Self.counter("b"))
+        try await opensNext(next, other, "b")
+        for _ in 0..<6 { next.refuse(next: Self.deviceFull) }
+        let delays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30)]
+        for (index, delay) in delays.enumerated() {
+            if index > 0 { #expect(try await waitingForPlace(view).attempt == index + 1) }
+            try await runWait(harness, delay)
+        }
+        #expect(await view.events.next() == .ended(.refused(Self.deviceFull)))
+        await settle(harness)
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(next.openAttemptCount == 8)
+        harness.client.stop()
+    }
+
+    /// Nothing of this view can be on a dead connection.
+    @Test func aViewRefusedAPlaceOnItsFirstOpenEndsAtOnce() async throws {
+        let harness = try RelayHarness()
+        let next = FakeBelfryDataLink(epoch: "e2")
+        next.refuse(next: Self.deviceFull)
+        _ = try await refusedAfterADrop(harness, next: next)
+        next.refuse(next: Self.deviceFull)
+        let new = subscribe(harness, Self.counter("b"))
+        #expect(await new.events.next() == .ended(.refused(Self.deviceFull)))
+        #expect(next.openAttemptCount == 2)
+        harness.client.stop()
+    }
+
+    @Test func hidingAViewStopsItsWaitForAPlaceAndShowingAsksAgain() async throws {
+        let harness = try RelayHarness()
+        let next = FakeBelfryDataLink(epoch: "e2")
+        next.refuse(next: Self.deviceFull)
+        let view = try await refusedAfterADrop(harness, next: next)
+        try #require(await harness.dataClock.waitForSleepers(1))
+        view.handle.pause()
+        await settle(harness)
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(next.openAttemptCount == 1)
+        view.handle.resume()
+        try await opensNext(next, view, "a")
+        harness.client.stop()
+    }
+
+    @Test func anotherDropAndWakeStartTheWaitForAPlaceOver() async throws {
+        let harness = try RelayHarness()
+        let next = FakeBelfryDataLink(epoch: "e2")
+        for _ in 0..<3 { next.refuse(next: Self.deviceFull) }
+        let view = try await refusedAfterADrop(harness, next: next)
+        try await runWait(harness, .seconds(1))
+        #expect(try await waitingForPlace(view).attempt == 2)
+        try #require(await harness.dataClock.waitForSleepers(1))
+        try await network(harness, online: true)
+        #expect(try await waitingForPlace(view).attempt == 1)
+        try #require(await harness.dataClock.waitForSleepers(1))
+        let last = FakeBelfryDataLink(epoch: "e3")
+        last.refuse(next: Self.deviceFull)
+        harness.fake.queueLink(last)
+        next.end(.failed(code: nil, reason: "lost"))
+        // Only the reconnect waits now. It is the second in a row.
+        #expect(try await waiting(view).attempt == 2)
+        try await runWait(harness, .seconds(2))
+        #expect(try await waitingForPlace(view).attempt == 1)
+        try await runWait(harness, .seconds(1))
+        try await opensNext(last, view, "a")
+        #expect(next.openAttemptCount == 3)
+        harness.client.stop()
+    }
+
+    @Test(arguments: [DataErrorReason.perDevice, DataErrorReason.perHost, "something new", nil])
+    func aViewRefusedForAnotherLimitEndsAndPromisesNothing(reason: String?) async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (_, link, _) = try await openLive(harness, Self.counter("live"))
+        let refusal = DataError(code: .limit, message: "m", reason: reason)
+        link.refuse(next: refusal)
+        let view = subscribe(harness, Self.counter("a"))
+        #expect(await view.events.next() == .ended(.refused(refusal)))
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(link.openAttemptCount == 2)
+        #expect(!RemoteTerminalError(dataEnded: .refused(refusal), serverName: "mini").message.contains("will try"))
         harness.client.stop()
     }
 

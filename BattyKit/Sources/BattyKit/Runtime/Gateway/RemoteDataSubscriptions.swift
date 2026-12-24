@@ -191,7 +191,11 @@ final class GatewayRemoteDataSubscription: RemoteDataSubscription {
                     return
                 }
             }
-            let error = RemoteTerminalError(interrupted.error, operation: .data, serverName: serverName)
+            var error = RemoteTerminalError(interrupted.error, operation: .data, serverName: serverName)
+            // Views say "Reconnecting" for a busy server, which is wrong while nothing is retried.
+            if error.kind == .serverBusy, !interrupted.retrying {
+                error = RemoteTerminalError(.dataSubscriptionNotLive, operation: .data, serverName: serverName)
+            }
             logger.notice("interrupted \(self.label, privacy: .public): \(error.kind.rawValue, privacy: .public), attempt \(interrupted.attempt, privacy: .public)")
             onEvent(.interrupted(error, attempt: interrupted.attempt, retrying: interrupted.retrying))
         case .ended(let reason):

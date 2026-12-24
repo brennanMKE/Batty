@@ -193,5 +193,13 @@
                 <li><strong>Backspace erases a whole accented or Japanese character.</strong> In a program without its own line
                 editor, such as <code>cat</code> or an installer's question, it removed only a part of "é", and the program
                 got a broken character. This applies to terminals you open after the update. (#1177)</li>
+                <li><strong>Views of a server come back after the connection dropped several times in a row.</strong> Git
+                Status, Logs, System Metrics and Process Status ended for good after two quick drops, because the server
+                still counted the lost connections. They now say that they are reconnecting, and come back within about a
+                minute. (#1225)</li>
+                <li><strong>Many views of one server all come back after the connection dropped.</strong> With eight or more
+                open, the server could refuse the last ones after quick drops, and they ended while saying that Batty would
+                try again. They now wait and open one after the other. Two Logs
+                Panes with different predicates come back too, where one drop could end both. (#1226)</li>
             </ul>
         </article>

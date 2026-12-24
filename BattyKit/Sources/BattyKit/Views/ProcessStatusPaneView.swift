@@ -112,21 +112,27 @@ struct ProcessStatusPaneView: View {
         case .stopped(let error)?:
             RemoteViewStateView(message: error.message, offersSettings: error.remedy == .openSettings,
                                 identifier: "process-status-remote-stopped")
+        case let status? where status.isWaitingForServer:
+            remoteConnecting(server)
         case .interrupted?:
             Image(systemName: "network.slash")
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 120)
                 .accessibilityIdentifier("process-status-remote-waiting")
         default:
-            VStack(spacing: 8) {
-                ProgressView()
-                Text(RemoteViewStatusText.connecting(server: server.name))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, minHeight: 120)
-            .accessibilityIdentifier("process-status-remote-waiting")
+            remoteConnecting(server)
         }
+    }
+
+    private func remoteConnecting(_ server: RemoteServerRef) -> some View {
+        VStack(spacing: 8) {
+            ProgressView()
+            Text(RemoteViewStatusText.connecting(server: server.name))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 120)
+        .accessibilityIdentifier("process-status-remote-waiting")
     }
 
     // MARK: - Header (§3.1)

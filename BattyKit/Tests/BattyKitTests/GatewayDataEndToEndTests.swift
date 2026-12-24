@@ -178,6 +178,80 @@ nonisolated struct GatewayDataEndToEndTests {
         await harness.shutdown()
     }
 
+    /// The gateway asks for a third connection while the server still counts two that are dying. Belfry
+    /// closes the oldest for it. Belfry 0.3.0 refused the new one instead; for that see
+    /// `GatewayDataRelayTests.aThirdRefusalKeepsBackingOff`.
+    @Test func viewsOpenAtOnceWhileTheServerStillCountsDeadConnections() async throws {
+        let hub = makeHub()
+        let harness = try await EndToEndHarness(dataHub: hub)
+        var dead: [InProcessDataConnection] = []
+        for _ in 0..<Self.limits.connectionsPerDevice {
+            let connection = InProcessDataConnection(hub, pin: harness.gateway.pin, devices: harness.devices)
+            #expect(await connection.isCounted())
+            dead.append(connection)
+        }
+        let subscribed = subscribe(harness, CounterDataService.open(source: "a"))
+        #expect(await subscribed.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(await dead[0].closed() == "\(BelfryCloseCode.tryAgainLater) \(BelfryCloseReason.replacedByNewerConnection)")
+        for connection in dead { #expect(await connection.end()) }
+        subscribed.handle.close()
+        await harness.shutdown()
+    }
+
+    /// Eight views and two quick drops: 24 opens against Belfry's real budget of 20, refilled at one a second.
+    /// Before the last round 20 - 8 + 1 - 8 + 2 = 7 are left for 8 opens, so one view has to wait.
+    @Test func eightViewsSurviveTwoQuickDrops() async throws {
+        let serverClock = TestDataClock()
+        var limits = DataLimits.standard
+        limits.minimumSnapshotIntervalSeconds = 0
+        // Room for the dropped connections, however long the server counts them: this is about the budget only.
+        limits.connectionsPerDevice = 8
+        let harness = try await EndToEndHarness(dataHub: DataHub(services: [CounterDataService()], limits: limits, clock: serverClock, epoch: "e1"))
+        let views = (0..<8).map { subscribe(harness, CounterDataService.open(source: "s\($0)")) }
+        /// Waits until `view` opened, or for how it ended. Each wait for the budget lets both clocks run a second.
+        func opens(_ view: Subscribed) async -> Bool {
+            while true {
+                let event = await view.events.next {
+                    switch $0 {
+                    case .opened, .ended: true
+                    case .interrupted(let interruption): if case .dataRequestFailed = interruption.error { true } else { false }
+                    case .payload: false
+                    }
+                }
+                switch event {
+                case .opened?:
+                    return true
+                case .interrupted?:
+                    guard await harness.dataClock.waitForSleepers(1) else {
+                        Issue.record("a view waits, but nothing opens it")
+                        return false
+                    }
+                    serverClock.advance(by: .seconds(1))
+                    _ = await harness.dataClock.advance(by: .seconds(1))
+                default:
+                    Issue.record("a view ended for good: \(String(describing: event))")
+                    return false
+                }
+            }
+        }
+        rounds: for round in 0..<3 {
+            for view in views {
+                guard await opens(view) else { break rounds }
+            }
+            guard round < 2 else { break }
+            harness.server.liveStreams.drop(harness.gateway.pin, .init(code: BelfryCloseCode.tryAgainLater, reason: BelfryCloseReason.serverRestarting), kinds: [.data])
+            guard await harness.dataClock.waitForSleepers(1) else {
+                Issue.record("no reconnect was scheduled")
+                break
+            }
+            let wait: Duration = .seconds(1 << round)
+            serverClock.advance(by: wait)
+            _ = await harness.dataClock.advance(by: wait)
+        }
+        views.forEach { $0.handle.close() }
+        await harness.shutdown()
+    }
+
     @Test func unknownServiceIsRefusedWithItsCode() async throws {
         let harness = try await EndToEndHarness(dataHub: makeHub())
         let subscribed = subscribe(harness, DataOpen(service: "nope", version: 1, topic: "state"))

@@ -208,6 +208,45 @@ struct RemoteDataSubscriptionsTests {
         harness.client.stop()
     }
 
+    private static let busy = BelfryDataError.disconnected(.policy(reason: "this device already has 2 data connections"))
+
+    @Test func aBusyServerIsReportedAsReconnecting() async throws {
+        let harness = try RelayHarness()
+        harness.fake.failNextLink(with: Self.busy)
+        try await harness.connect()
+        let subscribed = try subscribe(remoteData(harness))
+        let event = await subscribed.events.next()
+        guard case .interrupted(let error, let attempt, let retrying)? = event else {
+            Issue.record("expected interrupted, got \(String(describing: event))")
+            return
+        }
+        #expect(error.kind == .serverBusy)
+        #expect(error.category == .retryable)
+        #expect(error.message == "mini isn't ready for a new connection from this Mac yet.")
+        #expect(attempt == 1)
+        #expect(retrying)
+        subscribed.subscription.cancel()
+        harness.client.stop()
+    }
+
+    @Test func aBusyServerWhileOfflineIsNotCalledReconnecting() async throws {
+        let harness = try RelayHarness()
+        harness.fake.failNextLink(with: Self.busy)
+        try await harness.connect()
+        #expect(try await harness.call(.networkChanged(online: false)).get() == .done)
+        let subscribed = try subscribe(remoteData(harness))
+        let event = await subscribed.events.next()
+        guard case .interrupted(let error, _, let retrying)? = event else {
+            Issue.record("expected interrupted, got \(String(describing: event))")
+            return
+        }
+        #expect(!retrying)
+        #expect(error.kind == .connectionFailed)
+        #expect(RemoteViewStatusText.strip(.interrupted(error, lastUpdated: nil), server: "mini") == "Can't reach mini.")
+        subscribed.subscription.cancel()
+        harness.client.stop()
+    }
+
     @Test func refusedOpenEndsWithTheMappedKind() async throws {
         let harness = try RelayHarness()
         let link = FakeBelfryDataLink()

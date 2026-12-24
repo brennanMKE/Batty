@@ -360,6 +360,7 @@ nonisolated struct RemoteTerminalErrorTests {
             (.gatewayUnavailable(reason: ""), .list),
             (.dataRequestFailed(DataError(code: .unknownService)), .data),
             (.dataRequestFailed(DataError(code: .timedOut)), .data),
+            (.transport(domain: BelfryPolicyClose.dataConnectionDomain, code: BelfryCloseCode.policy, message: "x"), .data),
             (.other("cancelled"), .list),
             (.other("x"), .list),
         ]
@@ -385,6 +386,24 @@ nonisolated struct RemoteTerminalErrorTests {
         let limit = RemoteTerminalError(dataEnded: .refused(DataError(code: .limit, reason: DataErrorReason.perHost)), serverName: "cameron")
         #expect(limit.serverReason == DataErrorReason.perHost)
         #expect(RemoteTerminalError(dataEnded: .refused(DataError(code: .badParams)), serverName: "cameron").serverMessage == nil)
+    }
+
+    @Test func noLimitTextPromisesAnotherTry() {
+        let tooMany = "This Mac has too many views of gordon open. Close one, then open this one again."
+        let other = "gordon can't take this request right now."
+        let rows: [(String?, String)] = [
+            (DataErrorReason.operationBudget, "Batty asked gordon for too much at once. Try again in a moment."),
+            (DataErrorReason.perDevice, tooMany), (DataErrorReason.perConnectionSubscriptions, tooMany),
+            (DataErrorReason.perHost, "gordon can't run more of these views at once. Open this one again later."),
+            (DataErrorReason.perConnectionRequests, other), (DataErrorReason.readsBusy, other), (DataErrorReason.showBusy, other),
+            (DataErrorReason.showTooLarge, other), ("something new", other), (nil, other),
+        ]
+        for (reason, message) in rows {
+            let error = map(.dataRequestFailed(DataError(code: .limit, message: "m", reason: reason)), .data)
+            #expect(error.message == message, "\(reason ?? "no reason")")
+            #expect(error.kind == .rateLimited)
+            #expect(error.category == .limitReached)
+        }
     }
 
     @Test func dataEndedKeepsTheServerMessage() {
@@ -429,7 +448,7 @@ nonisolated struct RemoteTerminalErrorTests {
 
     @Test func kindRawValuesAreStable() {
         #expect(RemoteErrorKind.allCases.map(\.rawValue) == [
-            "unreachable", "server-identity", "connection-failed", "cant-identify-this-mac", "owner-not-signed-in",
+            "unreachable", "server-identity", "connection-failed", "server-busy", "cant-identify-this-mac", "owner-not-signed-in",
             "not-paired-on-server", "cant-create", "not-permitted", "conflict", "pairing-refused", "already-forgotten",
             "pairing-expired", "gone", "folder-missing", "invalid-request", "too-many-pairing-attempts", "server-store-failed",
             "sign-in-unavailable", "server-error", "invalid-response", "protocol-mismatch", "sign-in-required", "sign-in-rejected",

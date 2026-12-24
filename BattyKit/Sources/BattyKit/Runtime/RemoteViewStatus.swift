@@ -15,6 +15,13 @@ public nonisolated enum RemoteViewStatus: Sendable, Equatable {
     case stopped(RemoteTerminalError)
     /// The remote views gate is closed; nothing touched the network.
     case gateOff
+
+    /// Interrupted, but the server answers: the view comes back by itself when
+    /// the server lets it.
+    public var isWaitingForServer: Bool {
+        guard case .interrupted(let error, _) = self else { return false }
+        return error.kind == .serverBusy || error.kind == .rateLimited
+    }
 }
 
 /// A view Pane's content that can read a server.
@@ -36,6 +43,18 @@ public nonisolated enum RemoteViewStatusText {
         switch status {
         case .connecting, .live, .gateOff:
             return nil
+        case .interrupted(let error, let lastUpdated?) where error.kind == .serverBusy:
+            return String(localized: "Reconnecting to \(server)\u{2026} Updated \(lastUpdated.formatted(timeStyle)).",
+                          comment: "Remote view strip: the server isn't ready for a new connection yet; the time the last snapshot arrived")
+        case .interrupted(let error, nil) where error.kind == .serverBusy:
+            return String(localized: "Reconnecting to \(server)\u{2026}",
+                          comment: "Remote view strip: the server isn't ready for a new connection yet")
+        case .interrupted(let error, let lastUpdated?) where error.kind == .rateLimited:
+            return String(localized: "This view is waiting for \(server). Updated \(lastUpdated.formatted(timeStyle)).",
+                          comment: "Remote view strip: too many views opened at once, so this one waits its turn; the time the last snapshot arrived")
+        case .interrupted(let error, nil) where error.kind == .rateLimited:
+            return String(localized: "This view is waiting for \(server).",
+                          comment: "Remote view strip: too many views opened at once, so this one waits its turn")
         case .interrupted(_, let lastUpdated?):
             return String(localized: "Can't reach \(server). Updated \(lastUpdated.formatted(timeStyle)).",
                           comment: "Remote view strip: the server is unreachable; the time the last snapshot arrived")

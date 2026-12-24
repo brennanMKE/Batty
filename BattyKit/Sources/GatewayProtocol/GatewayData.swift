@@ -45,13 +45,18 @@ public nonisolated struct GatewayDataOpened: Codable, Sendable, Equatable {
     }
 }
 
-/// Gateway to app: the connection to the server dropped and the subscription
-/// is still alive. With `retrying` false the gateway waits for a resume,
+/// Gateway to app: the subscription is still alive but delivers nothing for
+/// now, in most cases because the connection to the server dropped. With `retrying` false the gateway waits for a resume,
 /// because every subscriber is paused. With `error` `.dataRequestFailed`
 /// (code `notPermitted`) the server refused the open for want of a
 /// permission; the gateway opens it again after the server's next permissions
 /// change, and `dataOpened` follows if that succeeds. `attempt` is 0 and
-/// `retrying` false.
+/// `retrying` false. With `.dataRequestFailed` (code `limit`, reason
+/// `operationBudget`) the connection works, but this Mac opened too much at
+/// once: the subscription waits its turn, `retrying` is true and `attempt` is
+/// how often the server refused in a row. Reason `perDevice` is the same for a
+/// subscription that was open before a drop, whose place the server still
+/// counts as taken; after about a minute `dataEnded` follows.
 public nonisolated struct GatewayDataInterrupted: Codable, Sendable, Equatable {
     public var subscriptionID: UInt64
     public var error: GatewayCallError
@@ -68,8 +73,8 @@ public nonisolated struct GatewayDataInterrupted: Codable, Sendable, Equatable {
 
 /// How a data connection ended when reconnecting can't help.
 public nonisolated enum GatewayDataDisconnect: Codable, Sendable, Equatable {
-    /// Closed by the server's policy (1008): not paired or unpaired, the account
-    /// owner changed, too many connections.
+    /// Closed by the server's policy (1008) for a reason that is final
+    /// (`BelfryPolicyClose`): not paired or unpaired, the account owner changed.
     case policy(reason: String)
     case protocolError(code: Int)
     /// The server needs its owner's sign-in.

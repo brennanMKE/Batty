@@ -74,6 +74,9 @@ public nonisolated enum RemoteErrorKind: String, Sendable, CaseIterable {
     case unreachable
     case serverIdentity = "server-identity"
     case connectionFailed = "connection-failed"
+    /// The server answered but closed a new data connection for now: it still
+    /// counts earlier ones from this Mac.
+    case serverBusy = "server-busy"
     case cantIdentifyThisMac = "cant-identify-this-mac"
     case ownerNotSignedIn = "owner-not-signed-in"
     case notPairedOnServer = "not-paired-on-server"
@@ -331,7 +334,7 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                                        message: String(localized: "\(server) refused the request: \(error.code.rawValue)."), detail: detail)
         case .limit:
             return RemoteTerminalError(kind: .rateLimited, category: .limitReached,
-                                       message: String(localized: "Batty is asking \(server) for too much at once. It will try again."),
+                                       message: limitMessage(reason: error.reason, server: server),
                                        remedy: .tryAgain, retry: .backoff, detail: detail)
         case .timedOut:
             return RemoteTerminalError(kind: .timedOut, category: .serverProblem,
@@ -339,6 +342,20 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
         case .failed, .other:
             return RemoteTerminalError(kind: .serverError, category: .serverProblem,
                                        message: String(localized: "\(server) couldn't answer: \(error.code.rawValue)."), remedy: .tryAgain, detail: detail)
+        }
+    }
+
+    /// Promises no other try: a view that waits for one has its own strip (`RemoteViewStatusText`).
+    private static func limitMessage(reason: String?, server: String) -> String {
+        switch reason {
+        case DataErrorReason.operationBudget?:
+            String(localized: "Batty asked \(server) for too much at once. Try again in a moment.")
+        case DataErrorReason.perDevice?, DataErrorReason.perConnectionSubscriptions?:
+            String(localized: "This Mac has too many views of \(server) open. Close one, then open this one again.")
+        case DataErrorReason.perHost?:
+            String(localized: "\(server) can't run more of these views at once. Open this one again later.")
+        default:
+            String(localized: "\(server) can't take this request right now.")
         }
     }
 
@@ -576,6 +593,11 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             return RemoteTerminalError(kind: .serverIdentity, category: .notPermitted,
                                        message: String(localized: "Batty couldn't make a trusted connection to \(server). It may have a new key, or it may no longer have this Mac paired."),
                                        remedy: .openSettings, detail: detail)
+        }
+        if domain == BelfryPolicyClose.dataConnectionDomain, code == BelfryCloseCode.policy {
+            return RemoteTerminalError(kind: .serverBusy, category: .retryable,
+                                       message: String(localized: "\(server) isn't ready for a new connection from this Mac yet."),
+                                       remedy: .tryAgain, retry: .backoff, detail: detail)
         }
         return RemoteTerminalError(kind: .connectionFailed, category: .retryable,
                                    message: String(localized: "Batty couldn't connect to \(server): \(message)."),
