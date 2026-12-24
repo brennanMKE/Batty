@@ -57,6 +57,58 @@ static void BattyReplaceGeneralPasteboard(void) {
     method_setImplementation(method, (IMP)BattyPrivateGeneralPasteboard);
 }
 
+static void BattySkipContactStoreSetUp(id self, SEL _cmd) {
+}
+
+// Only the class's own +initialize: the inherited one is NSObject's, which every class uses.
+// objc_getClass and object_getClass send no message, so asking doesn't run +initialize.
+static Method BattyContactStoreInitialize(void) {
+    Class store = objc_getClass("CNContactStore");
+    if (store == Nil) {
+        return NULL;
+    }
+    unsigned int count = 0;
+    Method *methods = class_copyMethodList(object_getClass(store), &count);
+    Method found = NULL;
+    for (unsigned int index = 0; index < count; index++) {
+        if (method_getName(methods[index]) == @selector(initialize)) {
+            found = methods[index];
+            break;
+        }
+    }
+    free(methods);
+    return found;
+}
+
+// To find the tests, XCTest makes the runtime set up every class of every loaded framework.
+// One in Apple's ContactsUICore uses CNContactStore, whose +initialize opens the user's address
+// book, and macOS could ask the user to allow that. Without the class or the method there is
+// nothing to replace.
+static void BattyReplaceContactStoreSetUp(void) {
+    Method method = BattyContactStoreInitialize();
+    if (method != NULL) {
+        method_setImplementation(method, (IMP)BattySkipContactStoreSetUp);
+    }
+}
+
+const char *BattyContactsGuardProblem(void) {
+    // Which system frameworks load Contacts differs between versions of macOS. Its public class
+    // can't be renamed, so without it there is no contact store that could be set up.
+    if (objc_getClass("CNContactStore") == Nil) {
+        return NULL;
+    }
+    Method method = BattyContactStoreInitialize();
+    if (method == NULL) {
+        return "CNContactStore has no +initialize of its own on this macOS, so nothing was replaced: "
+               "check whether a test run still opens the address book another way";
+    }
+    if (method_getImplementation(method) != (IMP)BattySkipContactStoreSetUp) {
+        return "+[CNContactStore initialize] isn't the replacement: the class was loaded after "
+               "BattyTestBootstrap, or something else replaced it";
+    }
+    return NULL;
+}
+
 // testBundleWillStart: fires on the main thread before XCTest or Swift Testing starts any
 // test, which is the only process-wide setup point both share under xcodebuild. The hook
 // itself lives in Swift in the test target, found by symbol so this target doesn't depend on it.
@@ -65,9 +117,11 @@ static void BattyReplaceGeneralPasteboard(void) {
 
 @implementation BattyTestBundleObserver
 
-// +load runs under dyld's loader lock, so it only swaps a method and registers; the real work
-// waits for the hook. The swap can't wait: under `swift test` the observer never fires.
+// +load runs under dyld's loader lock, so it only swaps methods and registers; the real work
+// waits for the hook. The swaps can't wait: under `swift test` the observer never fires, and
+// XCTest sets up every class before it calls the observer.
 + (void)load {
+    BattyReplaceContactStoreSetUp();
     BattyReplaceGeneralPasteboard();
     [[XCTestObservationCenter sharedTestObservationCenter] addTestObserver:[BattyTestBundleObserver new]];
 }
