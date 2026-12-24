@@ -435,6 +435,135 @@ nonisolated struct HostClientReconnectTests {
         }
     }
 
+    // MARK: A helper that takes the connection and never answers (#1110)
+
+    private struct SilentRig {
+        let clock = TestClock()
+        let attemptClock = TestClock()
+        let opener = SilentOpener()
+        let client: HostClient
+
+        init(recovery: FakeRecovery) {
+            client = HostClient(opener: opener, clock: clock, attemptClock: attemptClock, helloTimeout: 5, protocolVersion: HostProtocolVersion.current, retry: .standard, recovery: recovery)
+        }
+
+        func connect() async throws -> TestFrameClient {
+            guard let helper = await opener.opens.next()?.connect(), case .hello? = await helper.next() else { throw Missing(what: "open") }
+            helper.send(HostClientReconnectTests.ack)
+            return helper
+        }
+
+        /// Connected, with one attached Terminal Session, then lost.
+        func lose(_ id: UUID, _ events: AsyncMailbox<TransportEvent>) async throws -> HostSocketTransport {
+            client.start()
+            let helper = try await connect()
+            let transport = HostSocketTransport(client: client)
+            transport.attach(sessionID: id) { events.put($0) }
+            #expect(await helper.next() == .attach(sessionID: id))
+            helper.send(.attached(HostClientReconnectTests.info(id)))
+            #expect(await events.next() == .attached)
+            helper.close()
+            #expect(await events.next() == .reattaching)
+            return transport
+        }
+
+        /// The open attempt gets no answer. Leaves the retry delay and the
+        /// limit asleep.
+        func timeOut() async {
+            #expect(await opener.opens.next() != nil)
+            #expect(await attemptClock.waitForSleepers(1))
+            #expect(await clock.waitForSleepers(1))
+            await clock.advance(by: .seconds(5))
+            #expect(await attemptClock.advance(by: .seconds(5)) == 1)
+            #expect(await clock.waitForSleepers(2))
+        }
+
+        var lastKind: HostConnectFailure.Kind? { client.queue.sync { client.lastCycleFailure?.kind } }
+    }
+
+    @Test func aSilentOpenInAReconnectIsTriedAgainWithinTheCycle() async throws {
+        let rig = SilentRig(recovery: FakeRecovery())
+        let id = UUID()
+        let events = AsyncMailbox<TransportEvent>()
+        let transport = try await rig.lose(id, events)
+        await rig.timeOut()
+        await rig.clock.advance(by: .milliseconds(250))
+        let second = try await rig.connect()
+        #expect(await second.next() == .attach(sessionID: id))
+        second.send(.attached(Self.info(id)))
+        #expect(await events.next() == .attached)
+        #expect(rig.opener.openCount == 3)
+        withExtendedLifetime(transport) {}
+        second.close()
+    }
+
+    /// Whatever the last error was: that helper had the programs in use.
+    @Test(arguments: [true, false])
+    func aSilentReconnectIsReportedAsUnresponsive(refusedAtTheEnd: Bool) async throws {
+        let recovery = FakeRecovery(atOnce: true)
+        let rig = SilentRig(recovery: recovery)
+        let events = AsyncMailbox<TransportEvent>()
+        let transport = try await rig.lose(UUID(), events)
+        for delay in [Duration.milliseconds(250), .milliseconds(500), .seconds(1)] {
+            await rig.timeOut()
+            await rig.clock.advance(by: delay)
+        }
+        // 16.75 s are gone; the fourth attempt can't be followed by another.
+        guard let last = await rig.opener.opens.next() else { throw Missing(what: "fourth open") }
+        if refusedAtTheEnd {
+            last.reject(peer: 82523)
+            #expect(await rig.clock.waitForSleepers(2))
+        }
+        await rig.clock.advance(by: .milliseconds(3250))
+        #expect(await events.next() == .failed("Lost the terminal helper."))
+        #expect(rig.lastKind == .unresponsive)
+        #expect(recovery.callCount == 0)
+        withExtendedLifetime(transport) {}
+    }
+
+    /// They have a screen; a Tab opened meanwhile has none.
+    @Test func attachedTabsShowNoWaitingLineAndANewTabDoes() async throws {
+        let rig = SilentRig(recovery: FakeRecovery())
+        func bridge(_ sink: FakeSurfaceSink, _ told: AsyncMailbox<Bool>) -> HostTerminalBridge {
+            let id = UUID()
+            let bridge = HostTerminalBridge(tabID: id, inputs: HostClientTests.inputs, transport: HostSocketTransport(client: rig.client), fallback: { FakeTransport() })
+            bridge.setSink(sink)
+            rig.client.whenDelayed(id) { [weak bridge] in
+                bridge?.showWaiting()
+                told.put(true)
+            }
+            bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+            return bridge
+        }
+        let (attachedSink, newSink) = (FakeSurfaceSink(), FakeSurfaceSink())
+        let (attachedTold, newTold) = (AsyncMailbox<Bool>(), AsyncMailbox<Bool>())
+        rig.client.start()
+        let attached = bridge(attachedSink, attachedTold)
+        let first = try await rig.connect()
+        guard case .create? = await first.next() else { throw Missing(what: "create") }
+        first.send(.created(sessionID: attached.tabID, pid: 9))
+        first.send(.output(sessionID: attached.tabID, Data("$ ".utf8)))
+        // Answered after the output was handled.
+        let lists = AsyncMailbox<Bool>()
+        rig.client.listSessions { _ in lists.put(true) }
+        guard case .listSessions? = await first.next(where: { $0 == .listSessions }) else { throw Missing(what: "list") }
+        first.send(.sessions([]))
+        #expect(await lists.next() == true)
+        first.close()
+
+        // The open of the reconnect: from now on the client is connecting.
+        guard await rig.opener.opens.next() != nil else { throw Missing(what: "second open") }
+        let new = bridge(newSink, newTold)
+        rig.client.queue.sync {}
+        #expect(await rig.attemptClock.waitForSleepers(1))
+        #expect(await rig.attemptClock.advance(by: .seconds(5)) == 1)
+        #expect(await newTold.next() == true)
+        #expect(newSink.calls == [.receive(HostTerminalBridge.dimmedLine(HostTerminalBridge.waitingMessage))])
+        #expect(attachedSink.calls == [.receive(Data("$ ".utf8))])
+        #expect(attachedTold.buffered.isEmpty)
+        withExtendedLifetime((attached, new)) {}
+    }
+
     @Test func aTabClosedMeanwhileIsClosedInTheHelper() async throws {
         let rig = rig([.connect, .unreachable, .connect])
         let first = try await rig.connectedHelper()

@@ -148,10 +148,7 @@ public final class SessionNameCache {
             logger.error("resolvedDirectoryName: bundle identifier \(bundleIdentifier ?? "<nil>", privacy: .public) does not match any known Batty variant — defaulting to Prod's cache directory")
             return defaultDirectoryName
         }
-        switch variant {
-        case .prod: return defaultDirectoryName
-        case .beta: return "Batty Beta"
-        }
+        return ServiceNames.applicationSupportDirectoryName(for: variant)
     }
 
     public static func canonicalFileURL(

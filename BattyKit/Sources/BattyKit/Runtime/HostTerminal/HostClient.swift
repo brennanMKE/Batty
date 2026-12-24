@@ -17,6 +17,36 @@ nonisolated protocol HostChannelOpening: Sendable {
     /// Like `open`, but a failure says whether a helper answered and was
     /// rejected, and which process it was.
     func openReportingPeer(completion: @escaping @Sendable (_ fd: Int32?, _ failure: HostChannelOpenFailure?) -> Void)
+    /// Like `openReportingPeer(completion:)`, for a caller that may give the
+    /// open up. After a cancel the completion may still come, or never.
+    func openReportingPeer(cancellation: ChannelOpenCancellation, completion: @escaping @Sendable (_ fd: Int32?, _ failure: HostChannelOpenFailure?) -> Void)
+}
+
+/// Lets a client that stopped waiting for a helper's answer free what the
+/// open still holds. NSXPC has no time limit of its own.
+nonisolated final class ChannelOpenCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var handler: (@Sendable () -> Void)?
+
+    /// Runs `handler` once, on the thread that cancels, or now if that has
+    /// happened.
+    func onCancel(_ handler: @escaping @Sendable () -> Void) {
+        let runNow = lock.withLock {
+            if !cancelled { self.handler = handler }
+            return cancelled
+        }
+        if runNow { handler() }
+    }
+
+    func cancel() {
+        let handler = lock.withLock {
+            defer { self.handler = nil }
+            cancelled = true
+            return self.handler
+        }
+        handler?()
+    }
 }
 
 nonisolated extension HostChannelOpening {
@@ -24,6 +54,10 @@ nonisolated extension HostChannelOpening {
         open { fd, reason in
             completion(fd, fd == nil ? HostChannelOpenFailure(reason: reason ?? HostChannelOpenFailure.defaultReason) : nil)
         }
+    }
+
+    func openReportingPeer(cancellation: ChannelOpenCancellation, completion: @escaping @Sendable (Int32?, HostChannelOpenFailure?) -> Void) {
+        openReportingPeer(completion: completion)
     }
 }
 
@@ -39,6 +73,8 @@ nonisolated struct HostChannelOpenFailure: Sendable, Equatable {
     var peerPID: pid_t = 0
     /// A helper answered and failed this app's code-signing requirement.
     var rejected = false
+    /// Nothing answered within the attempt's time limit.
+    var silent = false
 }
 
 /// Logs an XPC failure with what `localizedDescription` hides: every
@@ -124,6 +160,10 @@ nonisolated struct XPCHostChannelOpener: HostChannelOpening {
     }
 
     func openReportingPeer(completion: @escaping @Sendable (Int32?, HostChannelOpenFailure?) -> Void) {
+        openReportingPeer(cancellation: ChannelOpenCancellation(), completion: completion)
+    }
+
+    func openReportingPeer(cancellation: ChannelOpenCancellation, completion: @escaping @Sendable (Int32?, HostChannelOpenFailure?) -> Void) {
         nonisolated(unsafe) let connection = NSXPCConnection(machServiceName: machServiceName)
         connection.remoteObjectInterface = XPCInterfaces.hostBootstrap
         OutgoingCodeSigningEnforcement.apply(to: connection, context: "HostClient")
@@ -138,6 +178,7 @@ nonisolated struct XPCHostChannelOpener: HostChannelOpening {
             logger.notice("helper channel interrupted: \(HostChannelFailure.describe(nil, site: "interruption", peerPID: connection.processIdentifier), privacy: .public)")
         }
         connection.resume()
+        cancellation.onCancel { connection.invalidate() }
         let proxy = connection.remoteObjectProxyWithErrorHandler { error in
             let pid = connection.processIdentifier
             let detail = HostChannelFailure.describe(error, site: "error", peerPID: pid)
@@ -200,6 +241,9 @@ nonisolated struct HostConnectFailure: Sendable, Equatable {
         /// never asks to replace it: that helper is team-signed, and the
         /// helper's own replacement monitor handles an update.
         case versionMismatch
+        /// A helper took the connection and never answered. It may still
+        /// hold every program, so it is never ended for this.
+        case unresponsive
     }
 
     var kind: Kind
@@ -217,6 +261,9 @@ nonisolated protocol HostConnectRecovering: Sendable {
     /// For a rejection: true when it is final now, false when the helper
     /// may still fix itself within the retry budget (a #0716 re-exec).
     func replacesAtOnce(_ failure: HostConnectFailure) -> Bool
+    /// How much longer than the retry budget to wait for a helper that is
+    /// likely to pass the check soon. Asked once, when the budget is used up.
+    func patience(for failure: HostConnectFailure) -> TimeInterval
     /// The rejecting process as it is now, recorded at each rejection.
     func identify(_ pid: pid_t) -> HostPeerRecord?
     /// The helper that rejected us when XPC didn't say (4102 reports pid
@@ -229,6 +276,7 @@ nonisolated protocol HostConnectRecovering: Sendable {
 }
 
 nonisolated extension HostConnectRecovering {
+    func patience(for failure: HostConnectFailure) -> TimeInterval { 0 }
     func identify(_ pid: pid_t) -> HostPeerRecord? { nil }
     func locateRejectingHelper() -> pid_t? { nil }
 }
@@ -259,6 +307,7 @@ nonisolated struct HostConnectAttemptLog: Sendable, Equatable {
     private(set) var rejectedPeers: Set<pid_t> = []
     private(set) var rejectedIdentities: [pid_t: HostPeerRecord] = [:]
     private(set) var sawRejection = false
+    private(set) var sawSilence = false
     private(set) var lastReason: String?
 
     /// Returns the rejecting peer when it is new to this cycle.
@@ -267,6 +316,7 @@ nonisolated struct HostConnectAttemptLog: Sendable, Equatable {
         attempts += 1
         reasonCounts[failure.reason, default: 0] += 1
         lastReason = failure.reason
+        if failure.silent { sawSilence = true }
         guard failure.rejected else { return nil }
         sawRejection = true
         guard failure.peerPID > 0 else { return nil }
@@ -281,7 +331,7 @@ nonisolated struct HostConnectAttemptLog: Sendable, Equatable {
 
     func failure(kind: HostConnectFailure.Kind? = nil) -> HostConnectFailure {
         HostConnectFailure(
-            kind: kind ?? (sawRejection ? .rejected : .unreachable),
+            kind: kind ?? (sawRejection ? .rejected : sawSilence ? .unresponsive : .unreachable),
             rejectedPeers: rejectedPeers,
             rejectedIdentities: rejectedIdentities,
             lastReason: lastReason ?? HostChannelOpenFailure.defaultReason,
@@ -414,6 +464,9 @@ nonisolated final class HostClient: @unchecked Sendable {
     let queue = DispatchQueue(label: "co.sstools.Batty.HostClient")
     private let opener: any HostChannelOpening
     private let clock: any SchedulingClock
+    /// For the time limit of one attempt. Separate, so that a test can move
+    /// it without releasing a retry or a heartbeat.
+    private let attemptClock: any SchedulingClock
     private let heartbeatInterval: TimeInterval
     private let helloTimeout: TimeInterval
     private let protocolVersion: Int
@@ -458,23 +511,40 @@ nonisolated final class HostClient: @unchecked Sendable {
     private let ready: any HostReadySignaling
     private var readyObservation: (any HostReadyObservation)?
     private var attemptInFlight = false
+    private var attemptLimit: Task<Void, Never>?
+    private var openCancellation: ChannelOpenCancellation?
+    /// A cycle ended without an answer from the helper, and none has
+    /// connected since: a new Tab shouldn't wait out the whole budget again.
+    private var singleAttempt = false
+    /// Tabs that wait for their first output, told once when this cycle takes
+    /// longer than usual.
+    private var delayedHandlers: [UUID: @Sendable () -> Void] = [:]
+    private var isDelayed = false
     private var readySeen = false
     private let recovery: (any HostConnectRecovering)?
     /// Once per process: later `start()` calls retry but never replace again.
     private var recoveryUsed = false
     private var recovering = false
+    /// Once per process: added to the bound of the cycle that asked.
+    private var patienceAsked = false
+    private var patience: TimeInterval = 0
     private var recoveryCancellation: HostRecoveryCancellation?
     private var attemptLog = HostConnectAttemptLog()
+    /// How the last cycle without a connection ended. On `queue`.
+    private(set) var lastCycleFailure: HostConnectFailure?
     /// Looked up once per cycle; `.some(nil)` means looked up, not found.
     private var locatedRejectingPeer: pid_t??
 
-    init(opener: any HostChannelOpening, clock: any SchedulingClock = SystemClock(), heartbeatInterval: TimeInterval = 5, helloTimeout: TimeInterval = 5, protocolVersion: Int? = nil, retry: HostConnectRetryPolicy = .none, nudge: @escaping @Sendable () -> Void = {}, ready: any HostReadySignaling = NoHostReadySignal(), recovery: (any HostConnectRecovering)? = nil) {
+    /// `helloTimeout` is one attempt's limit, from asking for the socket to
+    /// the helper's `helloAck`.
+    init(opener: any HostChannelOpening, clock: any SchedulingClock = SystemClock(), attemptClock: any SchedulingClock = SystemClock(), heartbeatInterval: TimeInterval = 5, helloTimeout: TimeInterval = 5, protocolVersion: Int? = nil, retry: HostConnectRetryPolicy = .none, nudge: @escaping @Sendable () -> Void = {}, ready: any HostReadySignaling = NoHostReadySignal(), recovery: (any HostConnectRecovering)? = nil) {
         self.opener = opener
         self.recovery = recovery
         self.retry = retry
         self.nudge = nudge
         self.ready = ready
         self.clock = clock
+        self.attemptClock = attemptClock
         self.heartbeatInterval = heartbeatInterval
         self.helloTimeout = helloTimeout
         let override = UserDefaults.standard.integer(forKey: Self.protocolOverrideKey)
@@ -526,6 +596,8 @@ nonisolated final class HostClient: @unchecked Sendable {
         attempts = 0
         readySeen = false
         attemptLog = HostConnectAttemptLog()
+        isDelayed = false
+        patience = 0
         locatedRejectingPeer = nil
         if readyObservation == nil, !retry.delays.isEmpty {
             readyObservation = ready.observe(on: queue) { [weak self] in self?.helperReady() }
@@ -556,7 +628,10 @@ nonisolated final class HostClient: @unchecked Sendable {
         attemptInFlight = true
         generation += 1
         let current = generation
-        opener.openReportingPeer { [weak self] fd, failure in
+        startAttemptLimit(generation: current)
+        let cancellation = ChannelOpenCancellation()
+        openCancellation = cancellation
+        opener.openReportingPeer(cancellation: cancellation) { [weak self] fd, failure in
                 guard let self else {
                     if let fd { Darwin.close(fd) }
                     return
@@ -573,6 +648,53 @@ nonisolated final class HostClient: @unchecked Sendable {
                     self.adopt(fd: fd)
                 }
             }
+    }
+
+    /// The helper can take the open and never answer it, or hand over its
+    /// socket and never answer the hello.
+    private func startAttemptLimit(generation current: Int) {
+        let clock = attemptClock
+        let limit = Duration.seconds(helloTimeout)
+        attemptLimit = Task { [weak self] in
+            await clock.sleep(uptime: limit)
+            guard let self, !Task.isCancelled else { return }
+            self.queue.async { self.attemptTimedOut(generation: current) }
+        }
+    }
+
+    private func attemptTimedOut(generation current: Int) {
+        guard current == generation, attemptInFlight, case .connecting = status else { return }
+        // A socket that still arrives belongs to no attempt and is closed,
+        // also after the last one.
+        generation += 1
+        attemptFailed(HostChannelOpenFailure(reason: "The terminal helper didn't answer.", silent: true))
+    }
+
+    private func endAttempt() {
+        attemptLimit?.cancel()
+        attemptLimit = nil
+        openCancellation?.cancel()
+        openCancellation = nil
+    }
+
+    /// Runs `handler` on `queue`, at most once, when the connection cycle
+    /// this Tab waits for has had an attempt without an answer and goes on.
+    /// Never once connected or given up.
+    func whenDelayed(_ tabID: UUID, _ handler: @escaping @Sendable () -> Void) {
+        queue.async { [self] in
+            switch status {
+            case .connecting where isDelayed: handler()
+            case .connecting, .disabled: delayedHandlers[tabID] = handler
+            default: break
+            }
+        }
+    }
+
+    private func reportDelay() {
+        isDelayed = true
+        let handlers = delayedHandlers.values
+        delayedHandlers.removeAll()
+        handlers.forEach { $0() }
     }
 
     /// Runs synchronously on `queue`, bounded by the lookup's timeout. That
@@ -618,12 +740,14 @@ nonisolated final class HostClient: @unchecked Sendable {
         readySeen = false
         let delay = retryNow ? 0 : retry.delay(afterAttempt: attempts)
         attempts += 1
-        guard !retry.delays.isEmpty, elapsed + delay <= retry.bound else {
+        if !retry.delays.isEmpty, elapsed + delay > retry.bound { askForPatience() }
+        guard !retry.delays.isEmpty, elapsed + delay <= retry.bound + patience, retryNow || !singleAttempt else {
             logger.notice("terminal helper: \(self.attemptLog.summary(elapsed: elapsed), privacy: .public)")
-            if beginRecovery(attemptLog.failure()) { return }
+            if beginRecovery(cycleFailure()) { return }
             fail(.unavailable(reason))
             return
         }
+        if failure.silent, !isDelayed { reportDelay() }
         if retryNow {
             logger.notice("terminal helper attempt \(self.attempts, privacy: .public) failed (\(reason, privacy: .public)); it posted ready, retrying now")
             attempt()
@@ -641,6 +765,24 @@ nonisolated final class HostClient: @unchecked Sendable {
                 self.attempt()
             }
         }
+    }
+
+    /// After a lost connection the last error says little: whatever it was,
+    /// the lost helper may still hold the programs in use.
+    private func cycleFailure() -> HostConnectFailure {
+        let failure = attemptLog.failure(kind: mayNotReplace ? .unresponsive : nil)
+        lastCycleFailure = failure
+        logger.notice("terminal helper: the cycle ended \(failure.kind.rawValue, privacy: .public)")
+        return failure
+    }
+
+    private func askForPatience() {
+        guard let recovery, !recoveryUsed, !patienceAsked, !mayNotReplace, attemptLog.sawRejection else { return }
+        patienceAsked = true
+        patience = recovery.patience(for: attemptLog.failure())
+        guard patience > 0 else { return }
+        logger.notice("terminal helper: waiting \(self.patience, privacy: .public)s more for it to switch to this version")
+        if !isDelayed { reportDelay() }
     }
 
     /// Hands the failure to the recovery once per process. The status stays
@@ -770,22 +912,19 @@ nonisolated final class HostClient: @unchecked Sendable {
         waitingForConnection = (lists + held).map { ($0, nil) } + waiting
     }
 
-    /// The limit for a reconnect: an open that is never answered has none
-    /// of its own.
+    /// The limit for a whole reconnect, inside which each attempt has its own.
     private func limitReconnect() {
         guard let since = reconnectingSince else { return }
         let bound = Duration.seconds(retry.bound)
         let left = bound - (clock.uptime - since)
         let clock = clock
         reconnectLimitTask = Task { [weak self] in
-            await clock.sleep(for: left)
+            await clock.sleep(uptime: left)
             guard let self, !Task.isCancelled else { return }
             self.queue.async {
-                guard self.reconnectingSince == since else { return }
-                // The Mac slept through a part of it.
-                guard self.clock.uptime - since >= bound else { return self.limitReconnect() }
-                guard case .connecting = self.status else { return }
+                guard self.reconnectingSince == since, case .connecting = self.status else { return }
                 self.generation += 1
+                _ = self.cycleFailure()
                 self.fail(.unavailable("The terminal helper didn't answer."))
             }
         }
@@ -931,11 +1070,6 @@ nonisolated final class HostClient: @unchecked Sendable {
         readSource = source
         source.resume()
         write(.hello(HostHello(protocolVersion: protocolVersion, clientKind: "app")))
-        let current = generation
-        queue.asyncAfter(deadline: .now() + helloTimeout) { [weak self] in
-            guard let self, current == generation, case .connecting = status, fd >= 0 else { return }
-            attemptFailed("The terminal helper didn't answer.")
-        }
     }
 
     private func readAvailable() {
@@ -976,6 +1110,8 @@ nonisolated final class HostClient: @unchecked Sendable {
         case .helloAck(let ack):
             guard case .connecting = status else { return }
             attemptInFlight = false
+            endAttempt()
+            singleAttempt = false
             statusLock.withLock { publishedKeepsAllInput = ack.keepsAllInput ?? false }
             logger.info("connected to helper pid=\(ack.helperPID, privacy: .public) version=\(ack.helperVersion, privacy: .public)")
             setStatus(.connected(helperPID: ack.helperPID, helperVersion: ack.helperVersion, protocolVersion: ack.protocolVersion))
@@ -1106,6 +1242,7 @@ nonisolated final class HostClient: @unchecked Sendable {
     }
 
     private func closeSocket() {
+        endAttempt()
         writeSource?.cancel()
         writeSource = nil
         readSource?.cancel()
@@ -1120,7 +1257,9 @@ nonisolated final class HostClient: @unchecked Sendable {
 
     private func fail(_ newStatus: Status, closeNow: Bool = true) {
         logger.notice("terminal helper connection: \(String(describing: newStatus), privacy: .public)")
+        endAttempt()
         if closeNow { closeSocket() }
+        if case .connecting = status, attemptLog.sawSilence { singleAttempt = true }
         retryTask?.cancel()
         retryTask = nil
         endReconnect()
@@ -1144,6 +1283,7 @@ nonisolated final class HostClient: @unchecked Sendable {
             readyObservation = nil
             attemptInFlight = false
             readySeen = false
+            delayedHandlers.removeAll()
         }
         statusLock.withLock {
             publishedStatus = newStatus

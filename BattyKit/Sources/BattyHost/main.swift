@@ -26,7 +26,8 @@ let fdControl = LiveHostFDControl()
 // what crossed exec.
 var handoff: HostHandoffEnvelope.Outcome?
 if case .resume(let fd) = launch {
-    let data = HostReexec.readHandoff(fd: fd)
+    let data = HostHandoffFile.read(fd)
+    close(fd)
     let outcome = HostHandoffEnvelope.read(data, expectedHelperPID: getpid())
     let expected: Set<Int32> = switch outcome {
     case .state(let state): Set(state.liveMasterFDs)
@@ -46,6 +47,9 @@ if case .resume(let fd) = launch {
 // Recorded before anything can replace the file (see HostExecutableIdentity).
 let identity = HostExecutableIdentity.current()
 
+// Also resolved before this helper's app can go away.
+let endedRecord = HostPaths.applicationSupport.map { HostEndedRecord(applicationSupport: $0, variant: ServiceNames.current) }
+
 // A client that vanishes mid-write must not kill the helper and every shell
 // it holds. The PTY shim resets this to the default in each child.
 signal(SIGPIPE, SIG_IGN)
@@ -60,7 +64,11 @@ case .state(let state)?:
     supervisor.sync { supervisor.resume(from: state, fdControl: fdControl) }
 case .salvage(let entries, let reason)?:
     logger.error("handoff rejected (\(reason, privacy: .public)); salvaging")
-    supervisor.sync { supervisor.salvage(entries, fdControl: fdControl) }
+    supervisor.sync {
+        _ = supervisor.salvage(entries, fdControl: fdControl) { count in
+            endedRecord?.append(.init(date: Date(), reason: .lostInUpdate, terminals: count))
+        }
+    }
 case nil:
     break
 }
@@ -90,8 +98,17 @@ let monitor = HostReplacementMonitor(
             if !supervisor.exitForReplacement() {
                 monitorBox.monitor?.reconsider()
             }
-        case .shutdownIncompatible(let old, let new):
-            logger.error("replacement can't take this host's state (writes \(old, privacy: .public), it reads \(new.map { "\($0)" } ?? "nothing", privacy: .public)): shutting every Terminal Session down")
+        case .endTerminals(let reason):
+            let recorded: HostEndedRecord.Entry.Reason
+            switch reason {
+            case .appRemoved:
+                logger.error("Batty's app is gone: shutting every Terminal Session down")
+                recorded = .appRemoved
+            case .incompatible(let old, let new):
+                logger.error("replacement can't take this host's state (writes \(old, privacy: .public), it reads \(new, privacy: .public)): shutting every Terminal Session down")
+                recorded = .incompatible
+            }
+            endedRecord?.append(.init(date: Date(), reason: recorded, terminals: supervisor.runningCount))
             supervisor.shutdownOnQueue()
         case .keepRunning(let reason):
             logger.info("keep running: \(String(describing: reason), privacy: .public)")

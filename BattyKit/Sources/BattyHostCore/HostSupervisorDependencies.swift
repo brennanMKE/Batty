@@ -102,6 +102,8 @@ public nonisolated struct HostSupervisorDependencies: Sendable {
     /// `tcgetpgrp` on a master: the terminal's foreground process group, or
     /// -1.
     public var foregroundGroup: @Sendable (_ fd: Int32) -> pid_t
+    /// `TIOCGWINSZ` on a master, or nil when it has no size.
+    public var getSize: @Sendable (_ fd: Int32) -> (cols: UInt16, rows: UInt16)?
 
     public init(
         spawner: any PTYSpawner,
@@ -110,7 +112,8 @@ public nonisolated struct HostSupervisorDependencies: Sendable {
         signalGroup: @escaping @Sendable (pid_t, Int32) -> Int32,
         setSize: @escaping @Sendable (Int32, UInt16, UInt16, UInt16, UInt16) -> Int32,
         exitProcess: @escaping @Sendable () -> Void,
-        foregroundGroup: @escaping @Sendable (Int32) -> pid_t = { _ in -1 }
+        foregroundGroup: @escaping @Sendable (Int32) -> pid_t = { _ in -1 },
+        getSize: @escaping @Sendable (Int32) -> (cols: UInt16, rows: UInt16)? = { _ in nil }
     ) {
         self.spawner = spawner
         self.scheduler = scheduler
@@ -119,6 +122,7 @@ public nonisolated struct HostSupervisorDependencies: Sendable {
         self.setSize = setSize
         self.exitProcess = exitProcess
         self.foregroundGroup = foregroundGroup
+        self.getSize = getSize
     }
 
     public static func live(exitProcess: @escaping @Sendable () -> Void) -> HostSupervisorDependencies {
@@ -133,7 +137,14 @@ public nonisolated struct HostSupervisorDependencies: Sendable {
             },
             setSize: { fd, cols, rows, xpixel, ypixel in batty_pty_set_size(fd, cols, rows, xpixel, ypixel) },
             exitProcess: exitProcess,
-            foregroundGroup: { fd in tcgetpgrp(fd) }
+            foregroundGroup: { fd in tcgetpgrp(fd) },
+            getSize: liveSize
         )
+    }
+
+    @Sendable public static func liveSize(_ fd: Int32) -> (cols: UInt16, rows: UInt16)? {
+        var size = winsize()
+        guard ioctl(fd, TIOCGWINSZ, &size) == 0, size.ws_col > 0, size.ws_row > 0 else { return nil }
+        return (size.ws_col, size.ws_row)
     }
 }

@@ -35,16 +35,25 @@ public nonisolated struct HostExecutableIdentity: Sendable, Equatable {
         let path = URL(fileURLWithPath: raw).standardizedFileURL.resolvingSymlinksInPath().path
         let file = HostExecutableFileInfo.read(path: path)
         let signing = HostStaticCodeSigningInfo.read(path: path)
-        var bundle: String?
+        return HostExecutableIdentity(path: path, bundlePath: bundlePath(of: path), device: file?.device ?? 0, inode: file?.inode ?? 0, cdhash: signing?.cdhash, teamIdentifier: signing?.teamIdentifier, signingIdentifier: signing?.identifier)
+    }
+
+    /// The `.app` around the executable at `path`, if any.
+    static func bundlePath(of path: String) -> String? {
         var url = URL(fileURLWithPath: path)
         while url.path != "/" {
             url.deleteLastPathComponent()
-            if url.pathExtension == "app" {
-                bundle = url.path
-                break
-            }
+            if url.pathExtension == "app" { return url.path }
         }
-        return HostExecutableIdentity(path: path, bundlePath: bundle, device: file?.device ?? 0, inode: file?.inode ?? 0, cdhash: signing?.cdhash, teamIdentifier: signing?.teamIdentifier, signingIdentifier: signing?.identifier)
+        return nil
+    }
+
+    /// The same running image, whose file is at `path` now.
+    func moved(to path: String) -> HostExecutableIdentity {
+        var copy = self
+        copy.path = path
+        copy.bundlePath = Self.bundlePath(of: path)
+        return copy
     }
 
     /// The requirement a replacement must satisfy before the helper execs
@@ -66,6 +75,25 @@ public nonisolated struct HostExecutableFileInfo: Sendable, Equatable {
         var info = stat()
         guard stat(path, &info) == 0 else { return nil }
         return HostExecutableFileInfo(device: UInt64(info.st_dev), inode: UInt64(info.st_ino))
+    }
+}
+
+/// Where a running process's own file is, also after its app was moved.
+public nonisolated enum HostExecutableLocation {
+    /// Nil when the file was deleted, or when another file is at the place
+    /// the kernel names.
+    public static func current(pid: pid_t, device: UInt64, inode: UInt64) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return nil }
+        let path = String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        guard HostExecutableFileInfo.read(path: path) == HostExecutableFileInfo(device: device, inode: inode) else { return nil }
+        return path
+    }
+
+    /// The user is about to delete it, so it isn't a place to follow.
+    static func isInTrash(_ path: String) -> Bool {
+        (path as NSString).pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
     }
 }
 
@@ -112,6 +140,8 @@ public nonisolated enum HostStaticCodeRequirementCheck {
 /// them on whatever the paths resolve to now.
 public nonisolated final class HostVnodeWatcher: @unchecked Sendable {
     private let identity: HostExecutableIdentity
+    /// Where the app went, watched as well.
+    private var followed: HostExecutableIdentity?
     private let queue: DispatchQueue
     private var sources: [DispatchSourceFileSystemObject] = []
     private var onEvent: (@Sendable () -> Void)?
@@ -128,15 +158,24 @@ public nonisolated final class HostVnodeWatcher: @unchecked Sendable {
     }
 
     /// Call on `queue`.
+    public func follow(path: String) {
+        followed = identity.moved(to: path)
+        rearm()
+    }
+
+    /// Call on `queue`.
     public func rearm() {
         stop()
         guard let onEvent else { return }
-        var watches: [(String, DispatchSource.FileSystemEvent)] = [(identity.path, [.delete, .rename, .revoke, .write, .attrib])]
-        if let bundle = identity.bundlePath {
-            watches.append((bundle, [.delete, .rename, .revoke]))
-            watches.append(((bundle as NSString).deletingLastPathComponent, [.write]))
-        } else {
-            watches.append(((identity.path as NSString).deletingLastPathComponent, [.write]))
+        var watches: [(String, DispatchSource.FileSystemEvent)] = []
+        for place in [identity, followed].compactMap(\.self) {
+            watches.append((place.path, [.delete, .rename, .revoke, .write, .attrib]))
+            if let bundle = place.bundlePath {
+                watches.append((bundle, [.delete, .rename, .revoke]))
+                watches.append(((bundle as NSString).deletingLastPathComponent, [.write]))
+            } else {
+                watches.append(((place.path as NSString).deletingLastPathComponent, [.write]))
+            }
         }
         for (path, mask) in watches {
             let fd = open(path, O_EVTONLY | O_CLOEXEC)

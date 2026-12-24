@@ -15,6 +15,15 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// socket pair in tests, with the test playing the gateway.
 nonisolated protocol GatewayChannelOpening: Sendable {
     func open(completion: @escaping @Sendable (_ fd: Int32?, _ reason: String?) -> Void)
+    /// Like `open(completion:)`, for a caller that may give the open up.
+    /// After a cancel the completion may still come, or never.
+    func open(cancellation: ChannelOpenCancellation, completion: @escaping @Sendable (_ fd: Int32?, _ reason: String?) -> Void)
+}
+
+nonisolated extension GatewayChannelOpening {
+    func open(cancellation: ChannelOpenCancellation, completion: @escaping @Sendable (Int32?, String?) -> Void) {
+        open(completion: completion)
+    }
 }
 
 /// Looks up BattyGateway's Mach service (launchd starts it on demand), checks
@@ -23,6 +32,10 @@ nonisolated struct XPCGatewayChannelOpener: GatewayChannelOpening {
     let machServiceName: String
 
     func open(completion: @escaping @Sendable (Int32?, String?) -> Void) {
+        open(cancellation: ChannelOpenCancellation(), completion: completion)
+    }
+
+    func open(cancellation: ChannelOpenCancellation, completion: @escaping @Sendable (Int32?, String?) -> Void) {
         nonisolated(unsafe) let connection = NSXPCConnection(machServiceName: machServiceName)
         connection.remoteObjectInterface = XPCInterfaces.gatewayBootstrap
         OutgoingCodeSigningEnforcement.apply(to: connection, context: "GatewayClient")
@@ -31,6 +44,7 @@ nonisolated struct XPCGatewayChannelOpener: GatewayChannelOpening {
             if once.claim() { completion(nil, "The Remote Terminals helper isn't available.") }
         }
         connection.resume()
+        cancellation.onCancel { connection.invalidate() }
         let proxy = connection.remoteObjectProxyWithErrorHandler { error in
             if once.claim() { completion(nil, error.localizedDescription) }
             connection.invalidate()
@@ -160,6 +174,9 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     let queue = DispatchQueue(label: "co.sstools.Batty.GatewayClient")
     private let opener: any GatewayChannelOpening
     private let clock: any SchedulingClock
+    /// For the time limit of one attempt. Separate, so that a test can move
+    /// it without releasing a retry.
+    private let attemptClock: any SchedulingClock
     private let helloTimeout: Duration
     private let protocolVersion: Int
     private var status: Status = .disabled
@@ -168,6 +185,7 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     private var decoder = GatewayFrameDecoder()
     private var generation = 0
     private var timeoutTask: Task<Void, Never>?
+    private var openCancellation: ChannelOpenCancellation?
     private var statusObservers: [@Sendable (Status) -> Void] = []
     private var discoveryObservers: [@Sendable (GatewayDiscoveryEvent) -> Void] = []
     private var pending: [UInt64: CheckedContinuation<GatewayResult, Never>] = [:]
@@ -215,9 +233,12 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         func next() -> UInt64 { lock.withLock { last += 1; return last } }
     }
 
-    init(opener: any GatewayChannelOpening, clock: any SchedulingClock = SystemClock(), helloTimeout: Duration = .seconds(5), protocolVersion: Int = GatewayProtocolVersion.current) {
+    /// `helloTimeout` is one attempt's limit, from asking for the socket to
+    /// the helper's `helloAck`. `attemptClock` is `clock` unless given.
+    init(opener: any GatewayChannelOpening, clock: any SchedulingClock = SystemClock(), attemptClock: (any SchedulingClock)? = nil, helloTimeout: Duration = .seconds(5), protocolVersion: Int = GatewayProtocolVersion.current) {
         self.opener = opener
         self.clock = clock
+        self.attemptClock = attemptClock ?? clock
         self.helloTimeout = helloTimeout
         self.protocolVersion = protocolVersion
     }
@@ -270,7 +291,10 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         generation += 1
         let current = generation
         logger.notice("connecting to the Remote Terminals helper")
-        opener.open { [weak self] fd, reason in
+        startAttemptLimit(generation: current)
+        let cancellation = ChannelOpenCancellation()
+        openCancellation = cancellation
+        opener.open(cancellation: cancellation) { [weak self] fd, reason in
             guard let self else {
                 if let fd { Darwin.close(fd) }
                 return
@@ -287,6 +311,28 @@ nonisolated final class GatewayClient: @unchecked Sendable {
                 self.adopt(fd: fd)
             }
         }
+    }
+
+    /// The helper can take the open and never answer it, or hand over its
+    /// socket and never answer the hello.
+    private func startAttemptLimit(generation current: Int) {
+        let clock = attemptClock
+        let limit = helloTimeout
+        timeoutTask = Task { [weak self] in
+            await clock.sleep(uptime: limit)
+            guard let self, !Task.isCancelled else { return }
+            self.queue.async {
+                guard current == self.generation, case .connecting = self.status else { return }
+                self.fail(.unavailable("The Remote Terminals helper didn't answer."))
+            }
+        }
+    }
+
+    private func endAttempt() {
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        openCancellation?.cancel()
+        openCancellation = nil
     }
 
     func stop() {
@@ -533,16 +579,6 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         readSource = source
         source.resume()
         write(.hello(GatewayHello(protocolVersion: protocolVersion, clientKind: "app", providesTokens: true)))
-        let clock = clock
-        let timeout = helloTimeout
-        timeoutTask = Task { [weak self] in
-            await clock.sleep(for: timeout)
-            guard let self, !Task.isCancelled else { return }
-            self.queue.async {
-                guard current == self.generation, case .connecting = self.status else { return }
-                self.fail(.unavailable("The Remote Terminals helper didn't answer."))
-            }
-        }
     }
 
     private func readAvailable() {
@@ -579,8 +615,7 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         case .helloAck(let ack):
             guard case .connecting = status else { return }
             logger.notice("connected to the Remote Terminals helper pid=\(ack.pid, privacy: .public) key ready=\(ack.key.isReady, privacy: .public)")
-            timeoutTask?.cancel()
-            timeoutTask = nil
+            endAttempt()
             connectedAt = clock.now
             setStatus(.connected(ack))
         case .status(let key):
@@ -589,8 +624,7 @@ nonisolated final class GatewayClient: @unchecked Sendable {
             setStatus(.connected(ack))
         case .error(let error) where error.code == .protocolMismatch:
             logger.error("Remote Terminals helper protocol mismatch: \(error.message, privacy: .public)")
-            timeoutTask?.cancel()
-            timeoutTask = nil
+            endAttempt()
             setStatus(.versionMismatch(gateway: nil, app: protocolVersion))
         case .response(let response):
             guard let continuation = pending.removeValue(forKey: response.id) else {
@@ -648,8 +682,7 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     }
 
     private func closeSocket() {
-        timeoutTask?.cancel()
-        timeoutTask = nil
+        endAttempt()
         writer?.cancel()
         writer = nil
         readSource?.cancel()

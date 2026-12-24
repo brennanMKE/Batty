@@ -2,11 +2,16 @@
 
 import BattyHostCore
 import Foundation
+import HostProtocol
 import Testing
 
 nonisolated final class FakeReplacement: ReplacementInspecting, CandidateRequirementChecking, HandoffProbing, ReplacementWatching, @unchecked Sendable {
     private let lock = NSLock()
     var inspection: ReplacementInspection = .unchanged
+    /// For one place only, before `inspection`.
+    var inspectionsByPath: [String: ReplacementInspection] = [:]
+    /// Where the helper's own file is now.
+    var currentPath: String?
     var requirementStatus: OSStatus = 0
     /// Answers for the next checks, in order, before `requirementStatus`.
     var requirementSequence: [OSStatus] = []
@@ -14,14 +19,25 @@ nonisolated final class FakeReplacement: ReplacementInspecting, CandidateRequire
     private(set) var inspections = 0
     private(set) var checks = 0
     private(set) var probes: [@Sendable (HandoffProbeResult) -> Void] = []
+    private(set) var probedPaths: [String] = []
+    private(set) var probeTimeouts: [TimeInterval] = []
     private(set) var rearms = 0
+    private(set) var follows: [String] = []
     private var onEvent: (@Sendable () -> Void)?
 
     func inspect(_ identity: HostExecutableIdentity) -> ReplacementInspection {
         lock.withLock {
             inspections += 1
-            return inspection
+            return inspectionsByPath[identity.path] ?? inspection
         }
+    }
+
+    func currentPath(_ identity: HostExecutableIdentity) -> String? {
+        lock.withLock { currentPath }
+    }
+
+    func follow(path: String) {
+        lock.withLock { follows.append(path) }
     }
 
     func check(path: String, requirement: String) -> OSStatus {
@@ -32,7 +48,11 @@ nonisolated final class FakeReplacement: ReplacementInspecting, CandidateRequire
     }
 
     func probe(path: String, timeout: TimeInterval, completion: @escaping @Sendable (HandoffProbeResult) -> Void) {
-        lock.withLock { probes.append(completion) }
+        lock.withLock {
+            probes.append(completion)
+            probedPaths.append(path)
+            probeTimeouts.append(timeout)
+        }
     }
 
     func start(onEvent: @escaping @Sendable () -> Void) {
@@ -59,6 +79,8 @@ nonisolated final class FakeReplacement: ReplacementInspecting, CandidateRequire
 
 nonisolated struct HostReplacementMonitorTests {
     static let compatible = HandoffProbeResult.reply(HostHandoffProbeReply(handoffReadable: [HostHandoffVersion.current], handoffCurrent: HostHandoffVersion.current, protocolVersion: 1, helperVersion: "next"))
+
+    static let incompatible = HandoffProbeResult.reply(HostHandoffProbeReply(handoffReadable: [HostHandoffVersion.current + 1], handoffCurrent: HostHandoffVersion.current + 1, protocolVersion: 1, helperVersion: "x"))
 
     final class Rig: @unchecked Sendable {
         let fake = FakeReplacement()
@@ -279,16 +301,76 @@ nonisolated struct HostReplacementMonitorTests {
         let rig = Rig()
         rig.fake.inspection = .replaced(cdhash: Data([2]))
         rig.check()
-        rig.fake.answerProbe(.reply(HostHandoffProbeReply(handoffReadable: [HostHandoffVersion.current + 1], handoffCurrent: HostHandoffVersion.current + 1, protocolVersion: 1, helperVersion: "x")))
-        #expect(await rig.decisions.next() == .shutdownIncompatible(old: HostHandoffVersion.current, new: [HostHandoffVersion.current + 1]))
+        rig.fake.answerProbe(Self.incompatible)
+        #expect(await rig.decisions.next() == .endTerminals(.incompatible(old: HostHandoffVersion.current, new: [HostHandoffVersion.current + 1])))
     }
 
-    @Test func signedCandidateWithNoProbeAnswerShutsDown() async {
+    /// Going back to an older version: that ends every terminal, but never
+    /// while they are in use.
+    @Test func anIncompatibleCandidateWaitsForTheClientToLeave() {
+        let rig = Rig()
+        rig.fake.inspection = .replaced(cdhash: Data([2]))
+        rig.fake.readiness = .init(helloClients: true, isEmpty: false)
+        rig.check()
+        rig.fake.answerProbe(Self.incompatible)
+        rig.flush()
+        #expect(rig.decisions.buffered.isEmpty)
+        #expect(rig.scheduler.pendingCount == 0)
+        rig.fake.readiness = .init(helloClients: false, isEmpty: false)
+        rig.queue.sync { rig.monitor.clientClosed() }
+        rig.scheduler.advance(by: 0)
+        rig.flush()
+        #expect(rig.fake.probeCount == 2)
+        rig.fake.answerProbe(Self.incompatible)
+        rig.flush()
+        #expect(rig.decisions.buffered == [.endTerminals(.incompatible(old: HostHandoffVersion.current, new: [HostHandoffVersion.current + 1]))])
+    }
+
+    @Test func aCandidateThatDoesNotAnswerIsAskedAgainWithMoreTime() async {
+        let rig = Rig()
+        rig.fake.inspection = .replaced(cdhash: Data([2]))
+        rig.check()
+        for (asked, delay) in [1.0, 5, 30, 60].enumerated() {
+            #expect(rig.fake.probeCount == asked + 1)
+            rig.fake.answerProbe(.noAnswer("timed out"))
+            rig.flush()
+            rig.scheduler.advance(by: delay - 0.5)
+            rig.flush()
+            #expect(rig.fake.probeCount == asked + 1)
+            rig.scheduler.advance(by: 0.5)
+            rig.flush()
+        }
+        #expect(rig.fake.probeTimeouts == [5, 15, 30, 60, 60])
+        rig.fake.answerProbe(Self.compatible)
+        #expect(await rig.decisions.next() == .exec(path: Self.hostPath))
+    }
+
+    @Test func anotherCandidateIsAskedWithTheFirstTimeout() {
         let rig = Rig()
         rig.fake.inspection = .replaced(cdhash: Data([2]))
         rig.check()
         rig.fake.answerProbe(.noAnswer("timed out"))
-        #expect(await rig.decisions.next() == .shutdownIncompatible(old: HostHandoffVersion.current, new: nil))
+        rig.flush()
+        rig.fake.inspection = .replaced(cdhash: Data([3]))
+        rig.check()
+        #expect(rig.fake.probeTimeouts == [5, 5])
+    }
+
+    /// Connected or not, for as long as it takes.
+    @Test(arguments: [true, false])
+    func noAnswerNeverEndsATerminal(helloClients: Bool) {
+        let rig = Rig()
+        rig.fake.inspection = .replaced(cdhash: Data([2]))
+        rig.fake.readiness = .init(helloClients: helloClients, isEmpty: false)
+        rig.check()
+        for asked in 1...100 {
+            #expect(rig.fake.probeCount == asked)
+            rig.fake.answerProbe(.noAnswer("unparseable output (0 bytes)"))
+            rig.flush()
+            rig.scheduler.advance(by: 60)
+            rig.flush()
+        }
+        #expect(rig.decisions.buffered.isEmpty)
     }
 
     @Test func probeSpawnFailureRetriesNextDebounce() async {
@@ -304,18 +386,122 @@ nonisolated struct HostReplacementMonitorTests {
         #expect(await rig.decisions.next() == .exec(path: "/Applications/Batty Beta.app/Contents/Resources/bin/BattyHost"))
     }
 
-    @Test func missingExecutableShutsDownAfterGrace() async {
+    /// After the look that `check` makes, the app is missing for an hour:
+    /// once a second at first, then every 30 s.
+    @Test func aRemovedAppEndsTheTerminalsAfterAnHour() {
         let rig = Rig()
         rig.fake.inspection = .missing
         rig.check()
-        for _ in 0..<29 {
-            rig.scheduler.advance(by: 1)
-            rig.flush()
-        }
+        look(rig, times: 30)
+        lookSlowly(rig, times: 118)
         #expect(rig.decisions.buffered.isEmpty)
-        rig.scheduler.advance(by: 1)
+        lookSlowly(rig, times: 1)
+        #expect(rig.decisions.buffered == [.endTerminals(.appRemoved)])
+        #expect(rig.scheduler.uptime == .seconds(3601))
+        #expect(rig.scheduler.pendingCount == 0)
+    }
+
+    @Test func aMissingAppEndsNothingWhileAClientIsConnected() {
+        let rig = Rig()
+        rig.fake.inspection = .missing
+        rig.fake.readiness = .init(helloClients: true, isEmpty: false)
+        rig.check()
+        look(rig, times: 30)
+        lookSlowly(rig, times: 500)
+        #expect(rig.decisions.buffered.isEmpty)
+        #expect(rig.scheduler.pendingCount == 1)
+    }
+
+    @Test func theHourStartsWhenTheClientLeaves() {
+        let rig = Rig()
+        rig.fake.inspection = .missing
+        rig.fake.readiness = .init(helloClients: true, isEmpty: false)
+        rig.check()
+        look(rig, times: 30)
+        lookSlowly(rig, times: 200)
+        rig.scheduler.advance(by: 29)
+        rig.fake.readiness = .init(helloClients: false, isEmpty: false)
+        rig.queue.sync { rig.monitor.clientClosed() }
+        rig.scheduler.advance(by: 0)
         rig.flush()
-        #expect(await rig.decisions.next() == .shutdownIncompatible(old: HostHandoffVersion.current, new: nil))
+        lookSlowly(rig, times: 119)
+        #expect(rig.decisions.buffered.isEmpty)
+        lookSlowly(rig, times: 1)
+        #expect(rig.decisions.buffered == [.endTerminals(.appRemoved)])
+    }
+
+    private static let movedPath = "/Users/me/Apps/Batty Beta.app/Contents/Resources/bin/BattyHost"
+
+    /// The app was moved while the helper ran, and the helper noticed.
+    private func movedRig() async -> Rig {
+        let rig = Rig()
+        rig.fake.inspectionsByPath = [Self.hostPath: .missing, Self.movedPath: .unchanged]
+        rig.fake.currentPath = Self.movedPath
+        rig.check()
+        look(rig, times: 29)
+        #expect(rig.fake.follows.isEmpty)
+        look(rig, times: 1)
+        #expect(rig.fake.follows == [Self.movedPath])
+        #expect(await rig.decisions.next() == .keepRunning(.unchanged))
+        return rig
+    }
+
+    @Test func aMovedAppIsFollowed() async {
+        let rig = await movedRig()
+        #expect(rig.scheduler.pendingCount == 0)
+        rig.check()
+        #expect(await rig.decisions.next() == .keepRunning(.unchanged))
+        #expect(rig.scheduler.pendingCount == 0)
+        #expect(rig.fake.probeCount == 0)
+    }
+
+    @Test func anUpdateInTheNewPlaceIsTakenOver() async {
+        let rig = await movedRig()
+        rig.fake.inspectionsByPath[Self.movedPath] = .replaced(cdhash: Data([2]))
+        rig.check()
+        #expect(rig.fake.probedPaths == [Self.movedPath])
+        rig.fake.answerProbe(Self.compatible)
+        #expect(await rig.decisions.next() == .exec(path: Self.movedPath))
+    }
+
+    @Test func anAppBackAtItsOldPathComesFirst() async {
+        let rig = await movedRig()
+        rig.fake.inspectionsByPath = [Self.hostPath: .replaced(cdhash: Data([3])), Self.movedPath: .replaced(cdhash: Data([2]))]
+        rig.check()
+        #expect(rig.fake.probedPaths == [Self.hostPath])
+        rig.fake.answerProbe(Self.compatible)
+        #expect(await rig.decisions.next() == .exec(path: Self.hostPath))
+    }
+
+    @Test(arguments: ["/Users/me/.Trash/Batty Beta.app/Contents/Resources/bin/BattyHost", "/Volumes/Disk/.Trashes/501/Batty Beta.app/Contents/Resources/bin/BattyHost"])
+    func anAppInTheTrashCountsAsRemoved(path: String) {
+        let rig = Rig()
+        rig.fake.inspection = .missing
+        rig.fake.currentPath = path
+        rig.check()
+        look(rig, times: 30)
+        lookSlowly(rig, times: 119)
+        #expect(rig.fake.follows.isEmpty)
+        #expect(rig.decisions.buffered == [.endTerminals(.appRemoved)])
+    }
+
+    @Test func anAppTakenOutOfTheTrashIsKept() async {
+        let rig = Rig()
+        rig.fake.inspection = .missing
+        rig.fake.currentPath = "/Users/me/.Trash/Batty Beta.app/Contents/Resources/bin/BattyHost"
+        rig.check()
+        look(rig, times: 30)
+        lookSlowly(rig, times: 100)
+        rig.fake.inspection = .unchanged
+        lookSlowly(rig, times: 1)
+        #expect(await rig.decisions.next() == .keepRunning(.unchanged))
+        #expect(rig.scheduler.pendingCount == 0)
+        // Gone again: a new hour.
+        rig.fake.inspection = .missing
+        rig.check()
+        look(rig, times: 30)
+        lookSlowly(rig, times: 118)
+        #expect(rig.decisions.buffered.isEmpty)
     }
 
     @Test func executableBackWithinGraceProceeds() async {
@@ -339,21 +525,29 @@ nonisolated struct HostReplacementMonitorTests {
         }
     }
 
+    private func lookSlowly(_ rig: Rig, times: Int) {
+        for _ in 0..<times {
+            rig.scheduler.advance(by: 30)
+            rig.flush()
+        }
+    }
+
     /// The app is missing for 5 s, then `disturb` runs: the grace still ends
-    /// after 30 s awake, no sooner and no later.
+    /// after an hour awake, no sooner and no later.
     private func expectFullGrace(_ disturb: (ManualHostScheduler) -> Void) {
         let rig = Rig()
         rig.fake.inspection = .missing
         rig.check()
         look(rig, times: 5)
         disturb(rig.scheduler)
-        look(rig, times: 24)
+        look(rig, times: 25)
+        lookSlowly(rig, times: 118)
         #expect(rig.decisions.buffered.isEmpty)
-        look(rig, times: 1)
-        #expect(rig.decisions.buffered == [.shutdownIncompatible(old: HostHandoffVersion.current, new: nil)])
+        lookSlowly(rig, times: 1)
+        #expect(rig.decisions.buffered == [.endTerminals(.appRemoved)])
     }
 
-    @Test func sleepWhileTheAppIsMissingDoesNotUseUpTheGrace() {
+    @Test func sleepDoesNotUseUpTheHour() {
         expectFullGrace { $0.sleepMac(for: 3600) }
     }
 
@@ -508,5 +702,56 @@ nonisolated struct HostReplacementMonitorTests {
         #expect(!rig.fake.isWatching)
         rig.check(.nudge)
         #expect(rig.fake.inspectionCount == 0)
+    }
+}
+
+nonisolated struct LiveReplacementInspectorTests {
+    /// In a child process: the test runner's own file can't be moved.
+    @Test func currentPathFollowsARenamedFile() async throws {
+        let dir = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appending(path: "moved-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let original = dir.appending(path: "tool")
+        let fixture = ChildProcessFixture()
+        defer { fixture.killAndReapAll() }
+        // macOS refuses to run a copy that still has Apple's signature.
+        try FileManager.default.copyItem(atPath: "/bin/cat", toPath: original.path)
+        let signing = Process()
+        signing.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        signing.arguments = ["--force", "--sign", "-", original.path]
+        signing.standardError = FileHandle.nullDevice
+        let signed = ChildProcessFixture.exitEvent(of: signing)
+        try fixture.run(signing)
+        #expect(await signed())
+        try #require(signing.terminationStatus == 0)
+
+        let child = Process()
+        child.executableURL = original
+        // Ends the child, too, when this process goes away.
+        let input = Pipe()
+        let output = Pipe()
+        child.standardInput = input
+        child.standardOutput = output
+        try fixture.run(child)
+        // macOS kills a program whose file moves while it still starts, so
+        // wait until this one answers. A helper runs long before its app moves.
+        try input.fileHandleForWriting.write(contentsOf: Data("x".utf8))
+        try #require(await ChildProcessReadiness.waitForData(on: output))
+        let file = try #require(HostExecutableFileInfo.read(path: original.path))
+        func current() -> String? {
+            HostExecutableLocation.current(pid: child.processIdentifier, device: file.device, inode: file.inode).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+        }
+        #expect(current() == original.path)
+
+        let folder = dir.appending(path: "elsewhere")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let moved = folder.appending(path: "tool")
+        try FileManager.default.moveItem(at: original, to: moved)
+        #expect(current() == moved.path)
+        // Another file at the old place changes nothing.
+        try Data("x".utf8).write(to: original)
+        #expect(current() == moved.path)
+        try FileManager.default.removeItem(at: moved)
+        #expect(current() == nil)
     }
 }

@@ -711,6 +711,7 @@ def stale_host_ok(root):
             x.unlink()
     (root / "stale-host.txt").write_text(f"pid={STALE}\npath=/Users/admin/sparkle/stale/BattyHost\n")
     (root / "stale-time.txt").write_text("2026-11-21 10:00:01\n")
+    (root / "after" / "counter-final.txt").unlink()
     add_stream(root, [
         f"2026-11-21 10:00:20.000 E  Batty Beta[800:1] rejected helper pid={STALE} path=/Users/admin/sparkle/stale/BattyHost team=none cdhash=cc",
         f"2026-11-21 10:00:20.010 N  Batty Beta[800:1] replacing the terminal helper (rejected; peers {STALE}; x x1)",

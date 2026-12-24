@@ -71,12 +71,15 @@ nonisolated struct ReconnectHarness {
 
     let opener: ScriptedGatewayOpener
     let clock = TestClock()
+    /// One attempt's time limit. Stands still unless a test moves it, and
+    /// stays out of `clock`'s sleeper count.
+    let attemptClock = TestClock()
     let client: GatewayClient
     let statuses = AsyncMailbox<GatewayClient.Status>()
 
     init(_ mode: ScriptedGatewayOpener.Mode = .connect) {
         opener = ScriptedGatewayOpener(mode)
-        client = GatewayClient(opener: opener, clock: clock)
+        client = GatewayClient(opener: opener, clock: clock, attemptClock: attemptClock)
         client.observeStatus { [statuses] in statuses.put($0) }
     }
 

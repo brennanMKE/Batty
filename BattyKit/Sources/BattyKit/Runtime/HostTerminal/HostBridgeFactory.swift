@@ -50,7 +50,9 @@ public struct HostBridgeFactory {
             case .versionMismatch:
                 return nil
             }
-            return HostTerminalBridge.makeLive(tabID: tabID, inputs: inputs, transport: HostSocketTransport(client: client), fallback: inProcessFallback)
+            let made = HostTerminalBridge.makeLive(tabID: tabID, inputs: inputs, transport: HostSocketTransport(client: client), fallback: inProcessFallback)
+            showWaiting(made.0, whenDelayed: client)
+            return made
         }
     }
 
@@ -58,8 +60,16 @@ public struct HostBridgeFactory {
     /// restore pass to say whether to attach, show an exit, or start fresh.
     static func restoring(_ client: HostClient) -> HostBridgeFactory {
         HostBridgeFactory { tabID, inputs in
-            HostTerminalBridge.makeLive(tabID: tabID, inputs: inputs, transport: HostSocketTransport(client: client, restoredSessionID: tabID), mode: .restore, fallback: inProcessFallback)
+            let made = HostTerminalBridge.makeLive(tabID: tabID, inputs: inputs, transport: HostSocketTransport(client: client, restoredSessionID: tabID), mode: .restore, fallback: inProcessFallback)
+            showWaiting(made.0, whenDelayed: client)
+            return made
         }
+    }
+
+    /// Not through the transport: a restored Tab isn't bound to one until the
+    /// restore pass has an answer.
+    private static func showWaiting(_ bridge: HostTerminalBridge, whenDelayed client: HostClient) {
+        client.whenDelayed(bridge.tabID) { [weak bridge] in bridge?.showWaiting() }
     }
 
     /// If the helper can't be reached before a Tab's shell runs, the Tab gets

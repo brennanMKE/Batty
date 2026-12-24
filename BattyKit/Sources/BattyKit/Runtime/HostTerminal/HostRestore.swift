@@ -117,15 +117,28 @@ final class HostRestoreCoordinator {
     }
 
     /// `layoutWasDamaged`: the launch read of the layout failed or lost
-    /// something, which the Bell Feed says once.
-    func run(client: HostClient, store: AppStateStore, layoutWasDamaged: Bool) {
+    /// something, which the Bell Feed says once. So it does for terminals in
+    /// `endedRecord`, which were ended without the user's asking.
+    func run(client: HostClient, store: AppStateStore, layoutWasDamaged: Bool, endedRecord: HostEndedRecord? = nil) {
         guard !hasRun else { return }
         hasRun = true
         client.listSessions { [weak self] list in
+            let ended = endedRecord?.take() ?? []
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self?.apply(list, client: client, store: store, layoutWasDamaged: layoutWasDamaged)
+                    store.recordEndedTerminals(ended)
                 }
+            }
+        }
+        guard let endedRecord else { return }
+        // A later connection can be to a helper that has just had to end some.
+        client.observeStatus { [weak store] status in
+            guard case .connected = status else { return }
+            let ended = endedRecord.take()
+            guard !ended.isEmpty else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { store?.recordEndedTerminals(ended) }
             }
         }
     }

@@ -191,6 +191,16 @@
                 <li><strong>A command that ends with its own notification reports its exit.</strong>
                 <code>pane wait</code> ran to its time limit, <code>pane state</code> said "running" for ever, and
                 <code>--notify</code> added no "exited 3". (#1158)</li>
+                <li><strong>A terminal helper that hangs no longer leaves you without a shell.</strong> With Keep terminals
+                running on, Tabs stayed blank for good if the helper took Batty's connection and never answered. A Tab now says
+                after 5 seconds that it waits, and after about 20 it gets a shell inside Batty and says so. The programs in the
+                helper are left alone. Once it answers again, they are back the next time Batty opens. Remote Terminals got the same limit. (#1110)</li>
+                <li><strong>Batty no longer ends running programs just because its helper changes.</strong> With Keep terminals
+                running on, moving or renaming the app, replacing it by hand, or a new version that was slow to start could end
+                every terminal. They now keep running. If the app is in the Trash or deleted while Batty is closed, they end
+                after an hour. When Batty really has to end some, a row in the Bell Feed says how many and why.
+                <strong>Kill Helper…</strong> also works when the helper doesn't answer. The helper that is running does most of
+                this, so the update to 1.6.7 itself isn't protected yet; later ones are. (#1122)</li>
                 <li><strong>A mouse's wheel or side button no longer pastes.</strong> Pressing one put the whole clipboard into
                 the terminal, without the question that ⌘V asks for several lines. Now nothing is pasted. A program that
                 uses the mouse still gets the click. (#1176)</li>

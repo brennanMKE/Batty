@@ -3,6 +3,7 @@
 @testable import BattyKit
 import Darwin
 import Foundation
+import HostProtocol
 import Testing
 
 nonisolated final class FakeTerminator: HostProcessTerminating, @unchecked Sendable {
@@ -47,14 +48,33 @@ nonisolated final class HeldTerminator: HostProcessTerminating, @unchecked Senda
     }
 }
 
+/// Hands each request to the test, which asks and completes it.
+nonisolated final class CapturingTerminator: HostProcessTerminating, @unchecked Sendable {
+    struct Request: Sendable {
+        let stillTarget: @Sendable () -> Bool
+        let completion: @Sendable () -> Void
+    }
+
+    let requests = AsyncMailbox<Request>()
+
+    func terminate(pid: pid_t, stillTarget: @escaping @Sendable () -> Bool, completion: @escaping @Sendable () -> Void) {
+        requests.put(Request(stillTarget: stillTarget, completion: completion))
+    }
+}
+
 /// Processes the test can change while a replacement runs.
 nonisolated final class FakePeerCheck: HostPeerChecking, @unchecked Sendable {
     private let lock = NSLock()
     private var paths: [pid_t: String]
     private var starts: [pid_t: UInt64] = [:]
     private var passing: Set<pid_t>
+    /// Signed by this app's team, as the kernel sees the running image.
+    private let ours: Set<pid_t>
+    private let children: [pid_t: Int]
 
-    init(paths: [pid_t: String] = [:], passing: Set<pid_t> = []) {
+    init(paths: [pid_t: String] = [:], passing: Set<pid_t> = [], ours: Set<pid_t> = [], children: [pid_t: Int] = [:]) {
+        self.ours = ours
+        self.children = children
         self.paths = paths
         self.passing = passing
     }
@@ -64,6 +84,9 @@ nonisolated final class FakePeerCheck: HostPeerChecking, @unchecked Sendable {
     func passesRequirement(pid: pid_t) -> Bool { lock.withLock { passing.contains(pid) } }
     func pids(runningAt path: String) -> [pid_t] { lock.withLock { paths.filter { $0.value == path }.map(\.key).sorted() } }
 
+    func isOurs(pid: pid_t) -> Bool { ours.contains(pid) }
+    func childCount(pid: pid_t) -> Int? { children[pid, default: 0] }
+
     func setPasses(_ pid: pid_t) { lock.withLock { _ = passing.insert(pid) } }
     /// Another process now has this pid.
     func reuse(_ pid: pid_t) { lock.withLock { starts[pid, default: 1] += 1 } }
@@ -72,11 +95,11 @@ nonisolated final class FakePeerCheck: HostPeerChecking, @unchecked Sendable {
 
 @MainActor
 struct HostHelperReplacementTests {
-    static let own = "/Applications/Batty Beta.app/Contents/Resources/bin/BattyHost"
-    static let stale = "/Users/someone/old/Batty Beta.app/Contents/Resources/bin/BattyHost"
+    nonisolated static let own = "/Applications/Batty Beta.app/Contents/Resources/bin/BattyHost"
+    nonisolated static let stale = "/Users/someone/old/Batty Beta.app/Contents/Resources/bin/BattyHost"
 
-    private func replacement(agent: FakeHostAgent, terminator: any HostProcessTerminating = FakeTerminator(), peers: FakePeerCheck = FakePeerCheck(paths: [82523: stale]), launchProblem: String? = nil) -> HostHelperReplacement {
-        HostHelperReplacement(makeAgent: { agent }, terminator: terminator, peers: peers, ownHelperPath: Self.own, launchProblem: { launchProblem })
+    private func replacement(agent: FakeHostAgent, terminator: any HostProcessTerminating = FakeTerminator(), peers: FakePeerCheck = FakePeerCheck(paths: [82523: stale]), launchProblem: String? = nil, job: LaunchdJob.State = .notRunning, anotherCopyRuns: Bool = false, endedRecord: HostEndedRecord? = nil) -> HostHelperReplacement {
+        HostHelperReplacement(makeAgent: { agent }, terminator: terminator, peers: peers, ownHelperPath: Self.own, launchProblem: { launchProblem }, job: { job }, anotherCopyRuns: { anotherCopyRuns }, endedRecord: endedRecord)
     }
 
     /// Records each rejecting pid's identity through the replacement, as the
@@ -261,6 +284,184 @@ struct HostHelperReplacementTests {
         #expect(agent.registerCount == 1)
     }
 
+    /// It may still hold every program (#1110). Not being able to ask
+    /// launchd isn't a reason to end them either.
+    @Test(arguments: [LaunchdJob.State.running(82523), .unknown])
+    func anUnresponsiveRunningHelperIsNeitherBootedOutNorSignalled(job: LaunchdJob.State) async {
+        let agent = enabledAgent()
+        let terminator = FakeTerminator()
+        // Its file was replaced by an update, so it fails the check too.
+        let peers = FakePeerCheck(paths: [82523: Self.own])
+        #expect(await recover(replacement(agent: agent, terminator: terminator, peers: peers, job: job), kind: .unresponsive, peers: []) == false)
+        #expect(agent.unregisterCount == 0)
+        #expect(agent.registerCount == 0)
+        #expect(terminator.terminated.isEmpty)
+        #expect(terminator.notSignalled.isEmpty)
+    }
+
+    @Test func aHelperRunningOutsideItsJobIsNotReplacedForSilence() async {
+        let agent = enabledAgent()
+        let peers = FakePeerCheck(paths: [82523: Self.own])
+        #expect(await recover(replacement(agent: agent, peers: peers, job: .notRunning), kind: .unresponsive, peers: []) == false)
+        #expect(agent.unregisterCount == 0)
+    }
+
+    @Test func anUnresponsiveServiceWithNoProcessIsRegisteredAgain() async {
+        let agent = enabledAgent()
+        let terminator = FakeTerminator()
+        #expect(await recover(replacement(agent: agent, terminator: terminator, peers: FakePeerCheck(), job: .notRunning), kind: .unresponsive, peers: []) == true)
+        #expect(agent.registerCount == 1)
+        #expect(terminator.terminated.isEmpty)
+    }
+
+    // MARK: - Batty's own helper with programs in it (#1122)
+
+    @Test(arguments: [Self.own, Self.stale])
+    func ourHelperWithProgramsIsNeverEnded(path: String) async {
+        let agent = enabledAgent()
+        let terminator = FakeTerminator()
+        let peers = FakePeerCheck(paths: [82523: path], ours: [82523], children: [82523: 3])
+        let r = replacement(agent: agent, terminator: terminator, peers: peers, job: .running(82523))
+        #expect(await recover(r) == false)
+        #expect(agent.unregisterCount == 0)
+        #expect(agent.registerCount == 0)
+        #expect(terminator.terminated.isEmpty)
+        #expect(terminator.notSignalled.isEmpty)
+        #expect(!r.replacesAtOnce(HostConnectFailure(kind: .rejected, rejectedPeers: [82523], lastReason: "x")))
+    }
+
+    /// A build without a team can't tell its own by the signature, but there
+    /// every helper passes.
+    @Test func aPassingJobWithProgramsIsNotBootedOut() async {
+        let agent = enabledAgent()
+        let peers = FakePeerCheck(paths: [90000: "/elsewhere/BattyHost"], passing: [90000], children: [90000: 2])
+        #expect(await recover(replacement(agent: agent, peers: peers, job: .running(90000)), kind: .unreachable, peers: []) == false)
+        #expect(agent.unregisterCount == 0)
+    }
+
+    @Test func ourHelperWithoutProgramsIsReplaced() async {
+        let agent = enabledAgent()
+        let terminator = FakeTerminator()
+        let peers = FakePeerCheck(paths: [82523: Self.stale], ours: [82523])
+        let r = replacement(agent: agent, terminator: terminator, peers: peers, job: .running(82523))
+        #expect(r.replacesAtOnce(HostConnectFailure(kind: .rejected, rejectedPeers: [82523], lastReason: "x")))
+        #expect(await recover(r) == true)
+        #expect(terminator.terminated == [82523])
+        #expect(agent.registerCount == 1)
+    }
+
+    @Test func aForeignHelperWithProgramsIsEndedAndRecorded() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "ended-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let record = HostEndedRecord(directory: folder)
+        let agent = enabledAgent()
+        let recordedFirst = AsyncMailbox<Bool>()
+        agent.onUnregister = { recordedFirst.put(FileManager.default.fileExists(atPath: record.url.path)) }
+        let terminator = FakeTerminator()
+        let peers = FakePeerCheck(paths: [82523: Self.stale], children: [82523: 3])
+        #expect(await recover(replacement(agent: agent, terminator: terminator, peers: peers, job: .running(82523), endedRecord: record)) == true)
+        #expect(terminator.terminated == [82523])
+        #expect(await recordedFirst.next() == true)
+        let entries = record.take()
+        #expect(entries.map(\.reason) == [.untrusted])
+        #expect(entries.map(\.terminals) == [3])
+    }
+
+    /// Unregistering ends the running job as well, whoever was rejected.
+    @Test func theRunningJobIsNotBootedOutWhileItHoldsPrograms() async {
+        let agent = enabledAgent()
+        let terminator = FakeTerminator()
+        let peers = FakePeerCheck(paths: [82523: Self.stale, 90000: "/moved/BattyHost"], ours: [90000], children: [90000: 1])
+        let r = replacement(agent: agent, terminator: terminator, peers: peers, job: .running(90000))
+        #expect(await recover(r) == false)
+        #expect(await recover(r, kind: .unreachable, peers: []) == false)
+        #expect(agent.unregisterCount == 0)
+        #expect(terminator.terminated.isEmpty)
+    }
+
+    @Test func aJobThatCannotBeLookedUpIsNotBootedOut() async {
+        let agent = enabledAgent()
+        #expect(await recover(replacement(agent: agent, job: .unknown)) == false)
+        #expect(agent.unregisterCount == 0)
+    }
+
+    private func patience(peers: FakePeerCheck, kind: HostConnectFailure.Kind = .rejected, anotherCopyRuns: Bool = false, launchProblem: String? = nil) -> TimeInterval {
+        replacement(agent: enabledAgent(), peers: peers, launchProblem: launchProblem, anotherCopyRuns: anotherCopyRuns)
+            .patience(for: HostConnectFailure(kind: kind, rejectedPeers: [82523], lastReason: "x"))
+    }
+
+    private static let waitingToSwitch = FakePeerCheck(paths: [82523: own], ours: [82523], children: [82523: 1])
+
+    @Test func ourHelperWithProgramsGetsExtraPatience() {
+        #expect(patience(peers: Self.waitingToSwitch) == 40)
+        #expect(patience(peers: Self.waitingToSwitch, kind: .unresponsive) == 0)
+        #expect(patience(peers: FakePeerCheck(paths: [82523: Self.own], ours: [82523])) == 0)
+        #expect(patience(peers: FakePeerCheck(paths: [82523: Self.own], children: [82523: 1])) == 0)
+    }
+
+    @Test func noExtraPatienceWithAnotherCopyOpen() {
+        #expect(patience(peers: Self.waitingToSwitch, anotherCopyRuns: true) == 0)
+    }
+
+    @Test func noExtraPatienceWhenOurHelperCannotStart() {
+        #expect(patience(peers: Self.waitingToSwitch, launchProblem: "missing") == 0)
+    }
+
+    private func endForUser(_ replacement: HostHelperReplacement) async {
+        let done = AsyncMailbox<Bool>()
+        replacement.endForUser { done.put(true) }
+        #expect(await done.next() == true)
+    }
+
+    /// Also Batty's own, with programs in it: the user has just said so.
+    @Test func endForUserSignalsOnlyTheJob() async {
+        let agent = enabledAgent()
+        let terminator = FakeTerminator()
+        let peers = FakePeerCheck(paths: [82523: Self.stale, 90000: Self.own], ours: [90000], children: [90000: 5])
+        await endForUser(replacement(agent: agent, terminator: terminator, peers: peers, job: .running(90000)))
+        #expect(terminator.terminated == [90000])
+        #expect(agent.registerCount == 1)
+        #expect(agent.unregisterCount == 0)
+        let others = FakeTerminator()
+        await endForUser(replacement(agent: agent, terminator: others, peers: FakePeerCheck(paths: [90000: "/usr/bin/other"]), job: .running(90000)))
+        await endForUser(replacement(agent: agent, terminator: others, peers: peers, job: .unknown))
+        #expect(others.terminated.isEmpty)
+        #expect(others.notSignalled.isEmpty)
+    }
+
+    @Test func endForUserSkipsAReusedPid() async throws {
+        let agent = enabledAgent()
+        let terminator = CapturingTerminator()
+        let peers = FakePeerCheck(paths: [90000: Self.own])
+        let done = AsyncMailbox<Bool>()
+        replacement(agent: agent, terminator: terminator, peers: peers, job: .running(90000)).endForUser { done.put(true) }
+        let request = try #require(await terminator.requests.next())
+        #expect(request.stillTarget())
+        peers.reuse(90000)
+        #expect(!request.stillTarget())
+        request.completion()
+        #expect(await done.next() == true)
+    }
+
+    /// This process isn't Batty, so the live one must not find the helper
+    /// that the user's terminals run in.
+    @Test func aTestRunnerNeverFindsARealHelper() {
+        #expect(HostHelperReplacement.live().locateRejectingHelper() == nil)
+        #expect(HostHelperReplacement.live().jobHoldsPrograms())
+        #expect(HostHelperReplacement.live().runningJob == .unknown)
+    }
+
+    @Test func programsInTheJobAreSeenFromOutside() {
+        let agent = enabledAgent()
+        let peers = FakePeerCheck(paths: [1: Self.own, 2: Self.own], children: [1: 1])
+        func holds(_ job: LaunchdJob.State) -> Bool { replacement(agent: agent, peers: peers, job: job).jobHoldsPrograms() }
+        #expect(holds(.running(1)))
+        #expect(!holds(.running(2)))
+        #expect(!holds(.notRunning))
+        #expect(holds(.unknown))
+    }
+
     @Test func needsApprovalDoesNotReplace() async {
         let agent = FakeHostAgent()
         agent.state = .requiresApproval
@@ -314,7 +515,7 @@ struct HostHelperReplacementTests {
         let agent = enabledAgent()
         let peers = FakePeerCheck(paths: [1: Self.stale, 2: "/usr/bin/other", 3: Self.own], passing: [3])
         func locate(_ pid: pid_t?) -> pid_t? {
-            HostHelperReplacement(makeAgent: { agent }, terminator: FakeTerminator(), peers: peers, ownHelperPath: Self.own, launchProblem: { nil }, jobPID: { pid }).locateRejectingHelper()
+            HostHelperReplacement(makeAgent: { agent }, terminator: FakeTerminator(), peers: peers, ownHelperPath: Self.own, launchProblem: { nil }, job: { pid.map { .running($0) } ?? .notRunning }).locateRejectingHelper()
         }
         #expect(locate(1) == 1)
         #expect(locate(2) == nil)
@@ -346,6 +547,45 @@ nonisolated struct HostPeerIdentityTests {
         #expect(check.record(pid: getpid()) == record)
         let running = check.pids(runningAt: record?.path ?? "/nonexistent")
         #expect(running.contains(getpid()))
+    }
+
+    @Test func liveCheckCountsChildren() throws {
+        let fixture = ChildProcessFixture()
+        defer { fixture.killAndReapAll() }
+        let check = LiveHostPeerCheck(requirement: nil)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/cat")
+        ChildLifetime.hold(process)
+        try fixture.run(process)
+        #expect(check.childCount(pid: process.processIdentifier) == 0)
+        #expect(!check.holdsPrograms(pid: process.processIdentifier))
+        #expect(check.holdsPrograms(pid: getpid()))
+    }
+
+    /// A helper whose children can't be listed may hold programs.
+    @Test func aFailedChildListCountsAsHoldingPrograms() {
+        let failing = LiveHostPeerCheck(requirement: nil) { _, _, _ in
+            errno = ENOMEM
+            return 0
+        }
+        #expect(failing.childCount(pid: getpid()) == nil)
+        #expect(failing.isProtected(pid: getpid()))
+        // What libproc itself does with a buffer it can't fill.
+        let tooSmall = LiveHostPeerCheck(requirement: nil) { pid, buffer, _ in proc_listchildpids(pid, buffer, 2) }
+        #expect(tooSmall.childCount(pid: getpid()) == nil)
+    }
+
+    /// Apple's own programs have no team.
+    @Test func aProgramWithoutATeamIsNotOurs() throws {
+        let fixture = ChildProcessFixture()
+        defer { fixture.killAndReapAll() }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/cat")
+        ChildLifetime.hold(process)
+        try fixture.run(process)
+        for team in ["TEAM123456", "", nil] {
+            #expect(!LiveHostPeerCheck(requirement: nil, team: team).isOurs(pid: process.processIdentifier))
+        }
     }
 }
 
@@ -477,6 +717,16 @@ nonisolated struct LaunchdJobTests {
 
     @Test func ignoresIndentedPidLines() {
         #expect(LaunchdJob.pid(fromPrint: "job = {\n\t\tpid = 5\n\t\t\tpid = 6\n}\n") == nil)
+    }
+
+    @Test func notRunningOnlyWhenLaunchdSaysSo() {
+        #expect(LaunchdJob.state(fromPrint: Self.running, exitStatus: 0) == .running(82523))
+        let stopped = Self.running.replacingOccurrences(of: "\tpid = 82523\n", with: "").replacingOccurrences(of: "state = running", with: "state = not running")
+        #expect(LaunchdJob.state(fromPrint: stopped, exitStatus: 0) == .notRunning)
+        #expect(LaunchdJob.state(fromPrint: "", exitStatus: 113) == .notRunning)
+        #expect(LaunchdJob.state(fromPrint: "", exitStatus: 0) == .unknown)
+        #expect(LaunchdJob.state(fromPrint: "", exitStatus: 1) == .unknown)
+        #expect(LaunchdJob.state(fromPrint: stopped, exitStatus: 15) == .unknown)
     }
 
     @Test func nilForEmptyOrErrorOutput() {

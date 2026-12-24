@@ -240,11 +240,95 @@ nonisolated struct HostSupervisorHandoffTests {
         #expect(b.signals.signals(to: 807) == [SIGKILL])
     }
 
-    @Test func badStateTerminatesEveryInheritedShell() async {
+    @Test func salvageKeepsAShellWithAValidMaster() async throws {
+        let (master, shellEnd) = Self.socketPair()
+        defer { close(shellEnd) }
+        let b = SupervisorHarness(sizeOfAMaster: (cols: 132, rows: 43))
+        let fdControl = RecordingFDControl()
+        fdControl.children = [700]
+        var warned: [Int] = []
+        let result = b.supervisor.sync {
+            // An ended shell's master is listed too, and is of no use.
+            b.supervisor.salvage([.init(pid: 700, masterFD: master), .init(pid: 702, masterFD: 9_999)], fdControl: fdControl) { warned.append($0) }
+        }
+        #expect(result == .init(kept: 1, ended: 0))
+        #expect(warned.isEmpty)
+        #expect(fdControl.closedFDs == [9_999])
+        #expect(fdControl.cloexecCalls == ["\(master)=true"])
+        let kept = try #require(b.supervisor.sessionInfos.first)
+        #expect(b.supervisor.sessionInfos.count == 1)
+        #expect(kept.pid == 700)
+        #expect(kept.state == .running)
+        #expect(kept.cols == 132)
+        #expect(kept.rows == 43)
+        #expect(kept.clientMetadata == nil)
+
+        let client = try #require(await b.connectedClient())
+        client.send(.attach(sessionID: kept.id))
+        #expect(await client.next(where: { if case .attached = $0 { true } else { false } }) != nil)
+        client.send(.input(sessionID: kept.id, Data("echo hi\n".utf8)))
+        #expect(await FakeShellReader.read(fd: shellEnd, until: "echo hi")?.contains("echo hi") == true)
+        b.scheduler.advance(by: 3600)
+        b.supervisor.sync {}
+        #expect(b.signals.sent.isEmpty)
+        client.close()
+    }
+
+    @Test func aMasterListedTwiceStaysOpenForTheShellThatIsKept() {
+        let (master, shellEnd) = Self.socketPair()
+        defer { close(shellEnd) }
+        let b = SupervisorHarness()
+        let fdControl = RecordingFDControl()
+        fdControl.children = [700, 701]
+        let result = b.supervisor.sync {
+            b.supervisor.salvage([.init(pid: 700, masterFD: master), .init(pid: 700, masterFD: master), .init(pid: 701, masterFD: master)], fdControl: fdControl)
+        }
+        #expect(result == .init(kept: 1, ended: 1))
+        #expect(fdControl.closedFDs.isEmpty)
+        #expect(b.supervisor.sessionInfos.filter { $0.state == .running }.map(\.pid) == [700])
+        #expect(b.signals.signals(to: 701) == [SIGHUP])
+    }
+
+    @Test func salvageWithoutAListEndsEveryChild() async {
+        let b = SupervisorHarness()
+        let fdControl = RecordingFDControl()
+        fdControl.children = [700, 701]
+        var warned: [Int] = []
+        let result = b.supervisor.sync {
+            b.supervisor.salvage(nil, fdControl: fdControl) { count in
+                #expect(b.signals.sent.isEmpty, "the record comes first")
+                warned.append(count)
+            }
+        }
+        #expect(result == .init(kept: 0, ended: 2))
+        #expect(warned == [2])
+        #expect(b.signals.signals(to: 700) == [SIGHUP])
+        #expect(b.signals.signals(to: 701) == [SIGHUP])
+    }
+
+    @Test func aDamagedHandoffFileIsNoticedBeforeTheSwitch() throws {
+        let state = Self.state([Self.session(pid: 801, masterFD: 7), Self.session(pid: 802, masterFD: -1, exitStatus: 0, unclaimed: Date())])
+        let data = try HostHandoffEnvelope.encode(state, helperPID: 5)
+        let fd = try #require(HostHandoffFile.write(data))
+        defer { close(fd) }
+        #expect(HostHandoffFile.holds(state, helperPID: 5, in: fd))
+        // The next image still finds the whole file.
+        #expect(HostHandoffFile.read(fd) == data)
+        #expect(!HostHandoffFile.holds(state, helperPID: 6, in: fd))
+        #expect(!HostHandoffFile.holds(Self.state([]), helperPID: 5, in: fd))
+        var byte: UInt8 = 0xFF
+        #expect(pwrite(fd, &byte, 1, off_t(data.count - 1)) == 1)
+        #expect(!HostHandoffFile.holds(state, helperPID: 5, in: fd))
+        #expect(ftruncate(fd, off_t(data.count / 2)) == 0)
+        #expect(!HostHandoffFile.holds(state, helperPID: 5, in: fd))
+    }
+
+    @Test func salvageEndsAShellWithoutOne() async {
         let b = SupervisorHarness()
         let fdControl = RecordingFDControl()
         fdControl.children = [700, 701, 9999]
-        b.supervisor.sync {
+        fdControl.valid = false
+        _ = b.supervisor.sync {
             b.supervisor.salvage([.init(pid: 700, masterFD: 20), .init(pid: 701, masterFD: 21), .init(pid: 702, masterFD: 22)], fdControl: fdControl)
         }
         #expect(Set(fdControl.closedFDs) == [20, 21, 22])

@@ -929,18 +929,27 @@ nonisolated final class FakeRecovery: HostConnectRecovering, @unchecked Sendable
     private var calls = 0
     private var locates = 0
     private let atOnce: Bool
+    private let extraPatience: TimeInterval
+    private var patienceCount = 0
     private let located: pid_t?
     private let foreign: Set<pid_t>
 
     /// `located` is what launchd reports for a pid-0 rejection; a rejection
     /// whose peers are all in `foreign` is replaced at once.
-    init(atOnce: Bool = false, located: pid_t? = nil, foreign: Set<pid_t> = []) {
+    init(atOnce: Bool = false, located: pid_t? = nil, foreign: Set<pid_t> = [], patience: TimeInterval = 0) {
+        self.extraPatience = patience
         self.atOnce = atOnce
         self.located = located
         self.foreign = foreign
     }
 
     var locateCalls: Int { lock.withLock { locates } }
+    var patienceCalls: Int { lock.withLock { patienceCount } }
+
+    func patience(for failure: HostConnectFailure) -> TimeInterval {
+        lock.withLock { patienceCount += 1 }
+        return extraPatience
+    }
 
     func locateRejectingHelper() -> pid_t? {
         lock.withLock { locates += 1 }
@@ -1174,6 +1183,56 @@ nonisolated struct HostClientRecoveryTests {
         #expect(opener.openCount == 11)
         recovery.complete(true)
         await connectAfterRecovery(opener, lists: lists, failed: failed, client: client)
+    }
+
+    /// Batty's own helper that has yet to switch gets 40 s more, once per
+    /// launch; the Tabs say that they wait.
+    @Test func extraPatienceIsAddedOnce() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener([.reject(peer: 82523)])
+        let recovery = FakeRecovery(patience: 40)
+        let client = client(opener, clock: clock, recovery: recovery)
+        let status = statuses(client)
+        let delayed = AsyncMailbox<Bool>()
+        client.whenDelayed(UUID()) { delayed.put(true) }
+        client.start()
+        await runOutTheBudget(clock)
+        #expect(await delayed.next() == true)
+        #expect(recovery.callCount == 0)
+        for _ in 0..<20 {
+            #expect(await clock.waitForSleepers(1))
+            #expect(await clock.advance(by: .seconds(2)) == 1)
+        }
+        #expect(await recovery.failures.next()?.kind == .rejected)
+        #expect(clock.uptime == .seconds(60))
+        #expect(opener.openCount == 31)
+        recovery.complete(false)
+        #expect(await status.next { if case .unavailable = $0 { true } else { false } } != nil)
+
+        client.start()
+        await runOutTheBudget(clock)
+        #expect(await status.next { if case .unavailable = $0 { true } else { false } } != nil)
+        #expect(opener.openCount == 42)
+        #expect(recovery.patienceCalls == 1)
+    }
+
+    @Test func aHelperThatSwitchesDuringThePatienceIsUsed() async {
+        let clock = TestClock()
+        let opener = ScriptedOpener(Array(repeating: .reject(peer: 82523), count: 15) + [.connect])
+        let recovery = FakeRecovery(patience: 40)
+        let client = client(opener, clock: clock, recovery: recovery)
+        let lists = AsyncMailbox<[HostSessionInfo]?>()
+        let failed = AsyncMailbox<Bool>()
+        client.start()
+        client.listSessions { lists.put($0) }
+        client.send(.heartbeat) { failed.put(true) }
+        await runOutTheBudget(clock)
+        for _ in 0..<5 {
+            #expect(await clock.waitForSleepers(1))
+            #expect(await clock.advance(by: .seconds(2)) == 1)
+        }
+        await connectAfterRecovery(opener, lists: lists, failed: failed, client: client)
+        #expect(recovery.callCount == 0)
     }
 
     @Test func replacementFailsThenFallsBackOncePerLaunch() async {

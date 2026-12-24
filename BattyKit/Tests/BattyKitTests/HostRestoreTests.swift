@@ -163,6 +163,44 @@ struct HostRestoreCoordinatorTests {
         }
     }
 
+    /// The programs may still run in the helper, so it hears nothing that
+    /// could end one, also once it answers again.
+    @Test func aSilentHelperGivesEveryRestoredTabAShellAndReportsNothing() async throws {
+        let opener = SilentOpener()
+        let attemptClock = TestClock()
+        let client = HostClient(opener: opener, clock: TestClock(), attemptClock: attemptClock, helloTimeout: 5, protocolVersion: HostProtocolVersion.current)
+        let started = AsyncMailbox<UUID>()
+        let factory = HostBridgeFactory { id, inputs in
+            HostTerminalBridge.makeLive(tabID: id, inputs: inputs, transport: HostSocketTransport(client: client, restoredSessionID: id), mode: .restore) {
+                let local = FakeTransport()
+                local.duringStart = { started.put(id) }
+                return local
+            }
+        }
+        let coordinator = HostRestoreCoordinator()
+        let tabs = (0..<2).map { _ in coordinator.makeTab(HostLayoutSnapshot.Tab(id: UUID()), factory: factory) }
+        for tab in tabs { tab.hostBridge?.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0) }
+        client.start()
+        coordinator.run(client: client, store: AppStateStore(), layoutWasDamaged: false)
+        _ = await opener.opens.next()
+        #expect(await attemptClock.waitForSleepers(1))
+        #expect(await attemptClock.advance(by: .seconds(5)) == 1)
+        var shells: Set<UUID> = []
+        for _ in tabs { if let id = await started.next() { shells.insert(id) } }
+        #expect(shells == Set(tabs.map(\.id)))
+
+        client.start()
+        let helper = try #require(await opener.opens.next()?.connect())
+        helper.send(.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: "test", helperPID: 4242)))
+        client.send(.listSessions)
+        guard case .hello? = await helper.next() else {
+            Issue.record("no hello")
+            return
+        }
+        #expect(await helper.next() == .listSessions)
+        helper.close()
+    }
+
     @Test func unlistedSessionIsAddedToItsPaneWithoutTakingFocus() throws {
         let coordinator = HostRestoreCoordinator()
         let store = AppStateStore()
@@ -285,6 +323,72 @@ struct HostRestoreCoordinatorTests {
         #expect(second.windows[0].sessions.count == 3)
         #expect(tabs.count == 3)
         #expect(Set(tabs).isSuperset(of: terminals.map(\.id)))
+    }
+
+    private func finished(_ store: AppStateStore, record: HostEndedRecord?) async {
+        let client = HostClient(opener: FailingOpener(), protocolVersion: HostProtocolVersion.current)
+        let coordinator = HostRestoreCoordinator()
+        coordinator.run(client: client, store: store, layoutWasDamaged: false, endedRecord: record)
+        // Asked later, so its answer reaches main later.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            client.listSessions { _ in DispatchQueue.main.async { continuation.resume() } }
+        }
+        withExtendedLifetime(coordinator) {}
+    }
+
+    @Test func endedTerminalsAddOneRowOnce() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "ended-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let record = HostEndedRecord(directory: folder)
+        record.append(.init(date: Date(), reason: .appRemoved, terminals: 3))
+        let notifier = CountingNotifier()
+        let store = AppStateStore(notifier: notifier)
+        await finished(store, record: record)
+        let entry = try #require(store.bellFeed.entries.first)
+        #expect(store.bellFeed.entries.count == 1)
+        #expect(entry.source == .system)
+        #expect(entry.message == "Batty's app was gone for an hour, so 3 terminals were ended.")
+        #expect(notifier.posts == 0)
+
+        let nextLaunch = AppStateStore()
+        await finished(nextLaunch, record: record)
+        #expect(nextLaunch.bellFeed.entries.isEmpty)
+    }
+
+    /// The helper had to end some while it switched, after the restore pass.
+    @Test func terminalsEndedLaterAreReportedAtTheNextConnection() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "ended-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let record = HostEndedRecord(directory: folder)
+        let opener = SilentOpener()
+        let client = HostClient(opener: opener, clock: TestClock(), attemptClock: TestClock(), protocolVersion: HostProtocolVersion.current)
+        let store = AppStateStore()
+        await finished(store, record: nil)
+        HostRestoreCoordinator().run(client: client, store: store, layoutWasDamaged: false, endedRecord: record)
+        client.start()
+        await opener.opens.next()?.fail()
+        client.queue.sync {}
+        record.append(.init(date: Date(), reason: .lostInUpdate, terminals: 1))
+        client.start()
+        let helper = try #require(await opener.opens.next()?.connect())
+        helper.send(.helloAck(HostHelloAck(protocolVersion: HostProtocolVersion.current, helperVersion: "t", helperPID: 1)))
+        let status = AsyncMailbox<HostClient.Status>()
+        client.observeStatus { status.put($0) }
+        _ = await status.next { if case .connected = $0 { true } else { false } }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            client.queue.async { DispatchQueue.main.async { continuation.resume() } }
+        }
+        #expect(store.bellFeed.entries.count == 1)
+        helper.close()
+    }
+
+    @Test func noRecordNoRow() async {
+        let store = AppStateStore()
+        await finished(store, record: nil)
+        await finished(store, record: HostEndedRecord(directory: FileManager.default.temporaryDirectory.appending(path: "none-\(UUID())")))
+        #expect(store.bellFeed.entries.isEmpty)
     }
 
     @Test func layoutProblemAddsOneRowAndNoBanner() throws {

@@ -54,7 +54,7 @@ public nonisolated enum HostTerminalLifecycle {
             HostClientStatusModel.shared.observe()
             HostClient.shared.start()
             HostSessionPersistence.shared.startPersisting(store: store)
-            store.hostRestore.run(client: .shared, store: store, layoutWasDamaged: HostSessionPersistence.shared.launchReadWasDamaged)
+            store.hostRestore.run(client: .shared, store: store, layoutWasDamaged: HostSessionPersistence.shared.launchReadWasDamaged, endedRecord: .app())
         }
     }
 
@@ -234,6 +234,11 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
 
     private var fallbackUsed = false
 
+    /// The helper, or the fallback, has reported anything. The waiting line
+    /// is only for a Tab that shows nothing else.
+    private var hasEvents = false
+    private var showsWaiting = false
+
     func handleWrite(_ data: Data) {
         lock.withLock {
             guard !closed else { return }
@@ -370,6 +375,28 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         }
     }
 
+    /// The helper takes longer than usual to answer. Not output: the Tab can
+    /// still fall back, with the input it holds.
+    func showWaiting() {
+        let sink: (any HostSurfaceSink)? = lock.withLock {
+            guard !closed, !hasEvents, !fallbackUsed, !showsWaiting, let sink = self.sink else { return nil }
+            showsWaiting = true
+            return sink
+        }
+        sink?.receive(Self.dimmedLine(Self.waitingMessage))
+    }
+
+    /// Before anything else reaches the surface, so a replay still starts at
+    /// the top of an empty screen.
+    private func clearWaiting(sink: any HostSurfaceSink) {
+        let shown = lock.withLock {
+            defer { showsWaiting = false }
+            hasEvents = true
+            return showsWaiting
+        }
+        if shown { sink.receive(Data("\u{1B}[H\u{1B}[J".utf8)) }
+    }
+
     func handle(_ event: TransportEvent) {
         handle(event, generation: lock.withLock { generation })
     }
@@ -377,6 +404,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     private func handle(_ event: TransportEvent, generation eventGeneration: Int) {
         let sink: (any HostSurfaceSink)? = lock.withLock { closed || eventGeneration != generation ? nil : self.sink }
         guard let sink else { return }
+        clearWaiting(sink: sink)
         switch event {
         case .snapshot(let data):
             lock.withLock {
@@ -473,7 +501,12 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         "[Process exited (code \(status)) while Batty was closed. New shell started.]"
     }
 
+    static let waitingMessage = "[Waiting for the terminal helper…]"
+
     static let fallbackMessage = "[The terminal helper isn't available. This tab runs inside Batty and ends when Batty quits.]"
+
+    /// For a Tab restored from the last launch.
+    static let restoredFallbackMessage = "[The terminal helper isn't answering. A program that was running in this tab may still be running there. This tab now runs inside Batty and ends when Batty quits. See Settings › Advanced › Terminals.]"
 
     /// U4: the shell ended while Batty was gone. Its replay is on screen;
     /// say so once, drop the helper's record, and start a new shell in the
@@ -529,7 +562,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         lock.unlock()
         previous.detach()
         logger.notice("helper unavailable (\(reason, privacy: .public)); tab=\(self.tabID, privacy: .public) mode=\(String(describing: mode), privacy: .public) falls back to an in-process PTY")
-        sink.receive(Self.dimmedLine(Self.fallbackMessage))
+        sink.receive(Self.dimmedLine(mode == .restore ? Self.restoredFallbackMessage : Self.fallbackMessage))
         begin()
         return true
     }

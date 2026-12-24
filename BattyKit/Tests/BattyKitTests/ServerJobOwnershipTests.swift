@@ -281,6 +281,28 @@ struct ServerJobOwnershipTests {
         #expect(ServerJobResolver.locateTabShell(tabID: tabID, spawnedAfter: nil, snapshot: table.snapshot(), table: table, reportedShellPID: Self.hostShell) == nil)
     }
 
+    /// After Batty gave up on a silent helper, or never reached it, no pid is
+    /// recorded; its programs still run (#1122).
+    @Test func aHelperWithoutAConnectionIsProtectedByItsName() {
+        let table = tableWithHostShell(environment: [])
+        table.records[Self.host]?.name = "BattyHost"
+        let snapshot = table.snapshot()
+        let tree = StopPlan(target: .processTree(Self.host), anchor: snapshot.records[Self.host]?.stamp)
+        guard case .refuse = ServerJobResolver.check(tree, snapshot: snapshot, selfPid: table.selfPid) else {
+            Issue.record("BattyHost must never be stopped")
+            return
+        }
+        #expect(ServerJobResolver.protectedGroups(selfPid: table.selfPid, snapshot: snapshot).contains(snapshot.records[Self.host]?.pgid ?? 0))
+    }
+
+    @Test func theLiveTableKnowsProcessNames() throws {
+        let table = SystemProcessTable()
+        let own = try #require(table.record(of: getpid()))
+        #expect(!own.name.isEmpty)
+        #expect(ProcessInfo.processInfo.processName.hasPrefix(own.name))
+        #expect(table.snapshot().records[getpid()]?.name == own.name)
+    }
+
     @Test func helperPidIsProtected() {
         let table = tableWithHostShell(environment: [])
         let previous = HostProcessIdentity.helperPID

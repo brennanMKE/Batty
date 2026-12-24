@@ -4,6 +4,7 @@ import AppKit
 import BattyXPCCore
 import Foundation
 import GatewayProtocol
+import HostProtocol
 import Observation
 import OSLog
 
@@ -3184,6 +3185,38 @@ public final class AppStateStore {
             seen: false,
             source: .system
         ))
+    }
+
+    /// One Bell Feed row each, with no banner or sound, for terminals that
+    /// were ended without the user's asking (#1122).
+    func recordEndedTerminals(_ entries: [HostEndedRecord.Entry]) {
+        for entry in entries {
+            bellFeed.record(BellFeedEntry(
+                timestamp: entry.date,
+                windowID: BellFeedEntry.systemID,
+                sessionID: BellFeedEntry.systemID,
+                paneID: BellFeedEntry.systemID,
+                tabID: BellFeedEntry.systemID,
+                surfaceID: BellFeedEntry.systemID,
+                message: Self.endedTerminalsMessage(entry),
+                seen: false,
+                source: .system
+            ))
+        }
+    }
+
+    static func endedTerminalsMessage(_ entry: HostEndedRecord.Entry, bundle: Bundle = .main, locale: Locale = .autoupdatingCurrent) -> String {
+        let count = entry.terminals
+        return switch entry.reason {
+        case .appRemoved:
+            String(localized: "Batty's app was gone for an hour, so \(count) terminals were ended.", bundle: bundle, locale: locale)
+        case .incompatible:
+            String(localized: "This version of Batty can't take over terminals from the other one, so \(count) terminals were ended.", bundle: bundle, locale: locale)
+        case .lostInUpdate:
+            String(localized: "\(count) terminals couldn't be carried over in an update and were ended.", bundle: bundle, locale: locale)
+        case .untrusted:
+            String(localized: "The terminal helper wasn't signed by Batty's developer. It was replaced, and \(count) terminals were ended.", bundle: bundle, locale: locale)
+        }
     }
 
     static func layoutProblemMessage(recoveredCount: Int, bundle: Bundle = .main, locale: Locale = .autoupdatingCurrent) -> String {

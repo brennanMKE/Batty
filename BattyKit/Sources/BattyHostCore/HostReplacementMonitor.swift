@@ -2,6 +2,7 @@
 
 import Darwin
 import Foundation
+import HostProtocol
 import os
 
 nonisolated private let logger = Logger(subsystem: HostLogging.subsystem, category: "HostReplacementMonitor")
@@ -15,6 +16,8 @@ public nonisolated enum ReplacementInspection: Equatable, Sendable {
 /// Looks at the file the helper was started from.
 public nonisolated protocol ReplacementInspecting: Sendable {
     func inspect(_ identity: HostExecutableIdentity) -> ReplacementInspection
+    /// Where this process's own file is now, or nil when it was deleted.
+    func currentPath(_ identity: HostExecutableIdentity) -> String?
 }
 
 /// Validates a candidate against a requirement; `errSecSuccess` (0) or the
@@ -26,7 +29,8 @@ public nonisolated protocol CandidateRequirementChecking: Sendable {
 public nonisolated enum HandoffProbeResult: Equatable, Sendable {
     case reply(HostHandoffProbeReply)
     /// It ran but gave no usable answer: timed out or printed something
-    /// else. A pre-#0716 BattyHost does this.
+    /// else. Every public BattyHost answers, so it is most likely slow: a
+    /// busy Mac, or macOS checking a new app for the first time.
     case noAnswer(String)
     /// It couldn't be started (the install may still be in progress).
     case spawnFailed(Int32)
@@ -44,6 +48,8 @@ public nonisolated protocol ReplacementWatching: Sendable {
     func start(onEvent: @escaping @Sendable () -> Void)
     /// Reopen the watches on what the paths resolve to now.
     func rearm()
+    /// Watch the executable at `path` as well, from now on.
+    func follow(path: String)
 }
 
 extension HostVnodeWatcher: ReplacementWatching {}
@@ -57,6 +63,10 @@ public nonisolated struct LiveReplacementInspector: ReplacementInspecting {
         let cdhash = HostStaticCodeSigningInfo.read(path: identity.path)?.cdhash
         if let cdhash, cdhash == identity.cdhash { return .unchanged }
         return .replaced(cdhash: cdhash)
+    }
+
+    public func currentPath(_ identity: HostExecutableIdentity) -> String? {
+        HostExecutableLocation.current(pid: getpid(), device: identity.device, inode: identity.inode)
     }
 }
 
@@ -73,8 +83,18 @@ public nonisolated struct HostReplacementPolicy: Sendable {
     /// Delay for `.clientConnected` and `.nudge`: they come from a running
     /// app, so the install that launched it is already complete.
     public var promptDelay: TimeInterval = 0
+    /// How long the app must be missing before the helper looks where it
+    /// went, and how long it looks once per `debounce` for it to come back.
     public var missingGrace: TimeInterval = 30
-    public var probeTimeout: TimeInterval = 5
+    /// The pace of looking after that.
+    public var missingInterval: TimeInterval = 30
+    /// How long a removed app keeps its terminals with no client connected,
+    /// so that trashing one version and downloading another loses nothing.
+    public var removedGrace: TimeInterval = 3600
+    /// For the first question and the ones after it; the last one repeats.
+    public var probeTimeouts: [TimeInterval] = [5, 15, 30, 60]
+    /// Between a question that got no answer and the next one.
+    public var probeDelays: [TimeInterval] = [1, 5, 30, 60]
     public var execAttempts = 3
     /// After the monitor has finished without replacing this process, an
     /// app trigger this long after it checks once more (#0965).
@@ -102,7 +122,8 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
     public enum Decision: Equatable, Sendable {
         case exec(path: String)
         case exitNow
-        case shutdownIncompatible(old: Int, new: [Int]?)
+        /// Nothing else is possible: end every terminal, and tell the user.
+        case endTerminals(HostEndReason)
         case keepRunning(KeepReason)
     }
 
@@ -121,8 +142,21 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
     /// This and the other times here are the scheduler's `uptime`.
     private var pendingDeadline: Duration?
     private var probing = false
-    private var missingSince: Duration?
-    private var execPendingPath: String?
+    /// Where the app went, once it was missing from its own place.
+    private var followed: HostExecutableIdentity?
+    /// The last look that found no app, and how long it has been gone in all.
+    private var missingAt: Duration?
+    private var missingFor: Duration = .zero
+    /// The same, for the time with no client connected.
+    private var aloneAt: Duration?
+    private var aloneFor: Duration = .zero
+    /// A look counts for at most this much, whatever the clock says.
+    private static let longestLook: Duration = .seconds(60)
+    private var execPending: HostExecutableIdentity?
+    /// The next step ends terminals and waits until no client is connected.
+    private var waitsForClient = false
+    /// Questions in a row that the candidate didn't answer.
+    private var unanswered = 0
     private var probedCDHash: Data?
     private var execFailures = 0
     private var finished = false
@@ -192,9 +226,13 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
 
     /// Call on `queue` when a client closes.
     public func clientClosed() {
-        guard let path = execPendingPath, !finished, !readiness().helloClients else { return }
-        execPendingPath = nil
-        decideExec(path: path)
+        guard !finished, !readiness().helloClients else { return }
+        if let candidate = execPending {
+            execPending = nil
+            decideExec(candidate)
+        } else if waitsForClient || missingAt != nil {
+            scheduleCheck(in: policy.promptDelay)
+        }
     }
 
     /// Call on `queue` when an `.exitNow` decision didn't exit because
@@ -259,31 +297,76 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
         }
         // A deferred exec is only good for the candidate it probed; this
         // check decides again from what is on disk now.
-        execPendingPath = nil
-        switch inspector.inspect(identity) {
+        execPending = nil
+        waitsForClient = false
+        let (place, inspection) = look()
+        switch inspection {
         case .unchanged:
-            missingSince = nil
-            watcher?.rearm()
+            found()
+            unanswered = 0
             onDecision(.keepRunning(.unchanged))
         case .missing:
-            let since = missingSince ?? scheduler.uptime
-            missingSince = since
-            if scheduler.uptime - since >= .seconds(policy.missingGrace) {
-                logger.error("executable missing for \(self.policy.missingGrace, privacy: .public)s")
-                giveUp(new: nil)
-            } else {
-                scheduleCheck(in: policy.debounce)
-            }
+            unanswered = 0
+            missing()
         case .replaced(let cdhash):
-            missingSince = nil
-            watcher?.rearm()
-            replaced(cdhash: cdhash)
+            found()
+            if cdhash != probedCDHash { unanswered = 0 }
+            replaced(by: place, cdhash: cdhash)
         }
     }
 
-    private func replaced(cdhash: Data?) {
+    /// The app's own place comes first, then the one it was moved to.
+    private func look() -> (place: HostExecutableIdentity, inspection: ReplacementInspection) {
+        let inspection = inspector.inspect(identity)
+        guard inspection == .missing, let followed else { return (identity, inspection) }
+        return (followed, inspector.inspect(followed))
+    }
+
+    private func found() {
+        missingAt = nil
+        missingFor = .zero
+        aloneAt = nil
+        aloneFor = .zero
+        watcher?.rearm()
+    }
+
+    /// The user moved or removed the app, or is in the middle of replacing
+    /// it. Nothing ends while a client is connected or while the app is
+    /// somewhere else on this Mac.
+    private func missing() {
+        let now = scheduler.uptime
+        if let missingAt { missingFor += min(Self.longestLook, now - missingAt) }
+        missingAt = now
+        if readiness().helloClients {
+            aloneAt = nil
+            aloneFor = .zero
+        } else {
+            if let aloneAt { aloneFor += min(Self.longestLook, now - aloneAt) }
+            aloneAt = now
+        }
+        guard missingFor >= .seconds(policy.missingGrace) else {
+            scheduleCheck(in: policy.debounce)
+            return
+        }
+        if let path = inspector.currentPath(identity), !HostExecutableLocation.isInTrash(path) {
+            logger.notice("the app moved; following it to \(path, privacy: .public)")
+            followed = identity.moved(to: path)
+            watcher?.follow(path: path)
+            found()
+            onDecision(.keepRunning(.unchanged))
+            return
+        }
+        if aloneFor >= .seconds(policy.removedGrace) {
+            logger.error("executable missing for \(self.policy.removedGrace, privacy: .public)s with no client")
+            end(.appRemoved)
+            return
+        }
+        scheduleCheck(in: policy.missingInterval)
+    }
+
+    private func replaced(by place: HostExecutableIdentity, cdhash: Data?) {
         let requirement = identity.candidateRequirement ?? ""
-        let status = checker.check(path: identity.path, requirement: requirement)
+        let status = checker.check(path: place.path, requirement: requirement)
         guard status == 0 else {
             logger.error("replacement fails the code-signing requirement (OSStatus \(status, privacy: .public)); not exec'ing")
             onDecision(.keepRunning(.requirementFailed(status)))
@@ -292,14 +375,18 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
         logger.notice("replacement detected cdhash=\(cdhash?.map { String(format: "%02x", $0) }.joined() ?? "?", privacy: .public); probing")
         probing = true
         probedCDHash = cdhash
-        let path = identity.path
-        prober.probe(path: path, timeout: policy.probeTimeout) { [weak self] result in
+        let timeout = Self.step(unanswered, of: policy.probeTimeouts)
+        prober.probe(path: place.path, timeout: timeout) { [weak self] result in
             guard let self else { return }
-            queue.async { self.probed(result, path: path) }
+            queue.async { self.probed(result, candidate: place) }
         }
     }
 
-    private func probed(_ result: HandoffProbeResult, path: String) {
+    private static func step(_ index: Int, of values: [TimeInterval]) -> TimeInterval {
+        values.isEmpty ? 5 : values[min(index, values.count - 1)]
+    }
+
+    private func probed(_ result: HandoffProbeResult, candidate: HostExecutableIdentity) {
         probing = false
         guard !finished else { return }
         switch result {
@@ -307,21 +394,24 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
             logger.notice("probe couldn't start (errno \(code, privacy: .public)); retrying")
             scheduleCheck(in: policy.debounce)
         case .noAnswer(let why):
-            logger.error("replacement gave no handoff versions (\(why, privacy: .public)): treated as incompatible")
-            giveUp(new: nil)
+            let delay = Self.step(unanswered, of: policy.probeDelays)
+            unanswered += 1
+            logger.error("replacement gave no handoff versions (\(why, privacy: .public)); terminals keep running, asking again in \(delay, privacy: .public)s")
+            scheduleCheck(in: delay)
         case .reply(let reply):
+            unanswered = 0
             guard reply.isCompatible(current: HostHandoffVersion.current) else {
                 logger.error("replacement reads handoff \(reply.handoffReadable, privacy: .public), this host writes \(HostHandoffVersion.current, privacy: .public): incompatible")
-                giveUp(new: reply.handoffReadable)
+                end(.incompatible(old: HostHandoffVersion.current, new: reply.handoffReadable))
                 return
             }
             if readiness().isEmpty {
                 finish(.exitNow)
             } else if readiness().helloClients {
                 logger.notice("exec deferred until the connected app leaves")
-                execPendingPath = path
+                execPending = candidate
             } else {
-                decideExec(path: path)
+                decideExec(candidate)
             }
         }
     }
@@ -329,27 +419,37 @@ public nonisolated final class HostReplacementMonitor: @unchecked Sendable {
     /// The requirement was checked before the probe, but the file can be
     /// replaced again while probing or while the exec is deferred, so it is
     /// checked once more right before the masters are handed to it.
-    private func decideExec(path: String) {
+    private func decideExec(_ candidate: HostExecutableIdentity) {
         if readiness().isEmpty {
             finish(.exitNow)
             return
         }
-        guard case .replaced(let cdhash) = inspector.inspect(identity), cdhash == probedCDHash else {
+        guard case .replaced(let cdhash) = inspector.inspect(candidate), cdhash == probedCDHash else {
             logger.notice("executable changed since the probe; checking again")
             scheduleCheck(in: policy.debounce)
             return
         }
-        let status = checker.check(path: path, requirement: identity.candidateRequirement ?? "")
+        let status = checker.check(path: candidate.path, requirement: identity.candidateRequirement ?? "")
         guard status == 0 else {
             logger.error("replacement fails the code-signing requirement at exec (OSStatus \(status, privacy: .public)); not exec'ing")
             onDecision(.keepRunning(.requirementFailed(status)))
             return
         }
-        finish(.exec(path: path))
+        finish(.exec(path: candidate.path))
     }
 
-    private func giveUp(new: [Int]?) {
-        finish(readiness().isEmpty ? .exitNow : .shutdownIncompatible(old: HostHandoffVersion.current, new: new))
+    /// The last resort. Never while Batty is connected, with the terminals
+    /// in use; it checks again once the client has left.
+    private func end(_ reason: HostEndReason) {
+        let ready = readiness()
+        if ready.isEmpty {
+            finish(.exitNow)
+        } else if ready.helloClients {
+            logger.notice("terminals keep running until the connected app leaves")
+            waitsForClient = true
+        } else {
+            finish(.endTerminals(reason))
+        }
     }
 
     private func markFinished(_ decision: Decision) {

@@ -33,8 +33,10 @@ public nonisolated struct ProcessRecord: Equatable, Sendable {
     public var tpgid: pid_t
     /// The controlling terminal's device number; -1 without one.
     public var terminalDevice: dev_t
+    /// The executable's name, cut to 16 bytes by the kernel.
+    public var name: String
 
-    public init(pid: pid_t, ppid: pid_t, pgid: pid_t, uid: uid_t = getuid(), startSeconds: UInt64 = 0, startMicroseconds: UInt64 = 0, isZombie: Bool = false, tpgid: pid_t = 0, terminalDevice: dev_t = -1) {
+    public init(pid: pid_t, ppid: pid_t, pgid: pid_t, uid: uid_t = getuid(), startSeconds: UInt64 = 0, startMicroseconds: UInt64 = 0, isZombie: Bool = false, tpgid: pid_t = 0, terminalDevice: dev_t = -1, name: String = "") {
         self.pid = pid
         self.ppid = ppid
         self.pgid = pgid
@@ -44,6 +46,7 @@ public nonisolated struct ProcessRecord: Equatable, Sendable {
         self.isZombie = isZombie
         self.tpgid = tpgid
         self.terminalDevice = terminalDevice
+        self.name = name
     }
 
     public var stamp: ProcessStamp {
@@ -250,6 +253,8 @@ public nonisolated enum ServerJobResolver {
         return shellOwningListener(listener, tabEntry: entry, candidates: shells, fresh: fresh, tentative: tentative, snapshot: snapshot, table: table)
     }
 
+    static let helperName = "BattyHost"
+
     static func tabIDEntries(_ environment: [String]) -> [String] {
         environment.filter { $0.hasPrefix("BATTY_TAB_ID=") }
     }
@@ -278,10 +283,14 @@ public nonisolated enum ServerJobResolver {
         return nil
     }
 
-    /// Batty and every ancestor of Batty.
+    /// Batty, every ancestor of Batty, and the terminal helper. The helper
+    /// goes by its name as well: it holds the user's programs also when Batty
+    /// has given up on it, or never reached it (#1122). That covers Prod's and
+    /// Beta's alike.
     static func protectedPids(selfPid: pid_t, snapshot: ProcessSnapshot) -> Set<pid_t> {
         var pids = Set([selfPid] + snapshot.ancestors(of: selfPid))
         if let helper = HostProcessIdentity.protectedHelperPID ?? HostProcessIdentity.helperPID { pids.insert(helper) }
+        for record in snapshot.records.values where record.name == helperName && record.uid == getuid() { pids.insert(record.pid) }
         return pids
     }
 
@@ -447,6 +456,7 @@ public nonisolated final class SystemProcessTable: ProcessTableReading {
 
     private static func record(_ info: kinfo_proc) -> ProcessRecord {
         let start = info.kp_proc.p_un.__p_starttime
+        let name = withUnsafeBytes(of: info.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         return ProcessRecord(
             pid: info.kp_proc.p_pid,
             ppid: info.kp_eproc.e_ppid,
@@ -456,7 +466,8 @@ public nonisolated final class SystemProcessTable: ProcessTableReading {
             startMicroseconds: UInt64(max(0, Int64(start.tv_usec))),
             isZombie: info.kp_proc.p_stat == CChar(SZOMB),
             tpgid: info.kp_eproc.e_tpgid,
-            terminalDevice: info.kp_eproc.e_tdev
+            terminalDevice: info.kp_eproc.e_tdev,
+            name: name
         )
     }
 

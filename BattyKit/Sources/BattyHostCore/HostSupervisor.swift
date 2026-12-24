@@ -543,21 +543,58 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
         updateIdleTimer()
     }
 
-    /// A handoff that can't be used: every listed shell that really is our
-    /// child goes through the termination routine, and the listed masters
-    /// are closed. With no readable table, every child. Call on `queue`.
-    public func salvage(_ entries: [HostHandoffSalvageEntry]?, fdControl: any HostFDControl) {
-        dispatchPrecondition(condition: .onQueue(queue))
-        let children = Set(fdControl.childPIDs())
-        for entry in entries ?? [] where entry.masterFD > 2 {
-            fdControl.close(entry.masterFD)
+    public struct SalvageResult: Equatable, Sendable {
+        public var kept: Int
+        public var ended: Int
+
+        public init(kept: Int, ended: Int) {
+            self.kept = kept
+            self.ended = ended
         }
-        let pids = entries.map { Set($0.map(\.pid)).intersection(children) } ?? children
-        logger.error("handoff unusable: terminating \(pids.count, privacy: .public) inherited shells")
-        for pid in pids.sorted() where pid > 1 {
+    }
+
+    /// A handoff that can't be used. A listed shell that really is our child
+    /// and whose master is still a terminal keeps running, as a Terminal
+    /// Session with a new id and no history: the app shows it as a recovered
+    /// one. Without a master nothing could ever reach the shell again, so it
+    /// goes through the termination routine; with no readable table that is
+    /// every child. `beforeEnding` gets their number first. Call on `queue`.
+    @discardableResult
+    public func salvage(_ entries: [HostHandoffSalvageEntry]?, fdControl: any HostFDControl, beforeEnding: (Int) -> Void = { _ in }) -> SalvageResult {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let children = Set(fdControl.childPIDs()).filter { $0 > 1 }
+        var kept: Set<pid_t> = []
+        var keptMasters: Set<Int32> = []
+        // A damaged list can name one master twice; closing it for the second
+        // entry would hang up the shell kept for the first.
+        for entry in entries ?? [] where entry.masterFD > 2 && !keptMasters.contains(entry.masterFD) {
+            guard children.contains(entry.pid), !kept.contains(entry.pid), fdControl.isValidTerminal(entry.masterFD) else {
+                fdControl.close(entry.masterFD)
+                continue
+            }
+            kept.insert(entry.pid)
+            keptMasters.insert(entry.masterFD)
+            keep(pid: entry.pid, masterFD: entry.masterFD, fdControl: fdControl)
+        }
+        let ended = (entries.map { Set($0.map(\.pid)).intersection(children) } ?? children).subtracting(kept)
+        logger.error("handoff unusable: keeping \(kept.count, privacy: .public) inherited shells, terminating \(ended.count, privacy: .public)")
+        if !ended.isEmpty { beforeEnding(ended.count) }
+        for pid in ended.sorted() {
             adoptForTermination(pid: pid)
         }
         updateIdleTimer()
+        return SalvageResult(kept: kept.count, ended: ended.count)
+    }
+
+    private func keep(pid: pid_t, masterFD: Int32, fdControl: any HostFDControl) {
+        fdControl.setCloseOnExec(masterFD, true)
+        let size = dependencies.getSize(masterFD) ?? (cols: 80, rows: 24)
+        let session = PTYSession(id: UUID(), child: SpawnedChild(masterFD: masterFD, pid: pid), cols: size.cols, rows: size.rows, createdAt: dependencies.scheduler.now, ringCapacity: configuration.ringCapacity, clientMetadata: nil, queue: queue)
+        session.onOutput = { [weak self] session, chunk in self?.forward(chunk, from: session) }
+        sessions[session.id] = session
+        session.start()
+        watchChild(session)
+        logger.notice("salvaged pid=\(pid, privacy: .public) as session=\(session.id, privacy: .public)")
     }
 
     /// Takes on a child it has no record for, only to terminate and reap
@@ -575,6 +612,12 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
             guard let self, let session else { return }
             self.childExited(session, status: status)
         }
+    }
+
+    /// Terminal Sessions whose program still runs. Call on `queue`.
+    public var runningCount: Int {
+        dispatchPrecondition(condition: .onQueue(queue))
+        return sessions.values.filter { !$0.isExited && !$0.closing }.count
     }
 
     /// Every Terminal Session through the termination routine, then exit.

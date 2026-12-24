@@ -30,6 +30,11 @@ If Batty can't read all of its saved layout, it brings back what it can. A termi
 - Closing its Tab, Pane or Session.
 - Closing a Window other than the last one.
 - **Kill Helper…** in Helper details (see below).
+- Removing Batty. Moving the app to another folder is fine, and so is renaming or replacing it. But if Batty is closed and its app is in the Trash or deleted, the terminals end after an hour with the Mac awake.
+- Going back to an older version of Batty that can't take the terminals over. They end once Batty is closed.
+- A helper that isn't from Batty's developer. Batty replaces it at the next launch.
+
+For the last three, a row in the Bell Feed says how many terminals were ended, and why.
 
 **Logging out and restarting your Mac:** not yet tested. Until this page says otherwise, expect your terminals to end when you log out or restart, and Batty to reopen your layout with new shells.
 
@@ -40,6 +45,10 @@ The quit question counts only the terminals that will close: "N terminals will c
 ## If the helper isn't available
 
 If Batty can't reach the helper, a new Tab shows "[The terminal helper isn't available. This tab runs inside Batty and ends when Batty quits.]" and works like any other Tab.
+
+If the helper doesn't answer at all, a Tab first shows "[Waiting for the terminal helper…]". After about 20 seconds Batty stops waiting. The Tab then runs inside Batty, and a Tab from the last time says that its program may still be running in the helper. Batty doesn't end those programs. Once the helper answers again, they are back the next time Batty opens (**File → Restart**).
+
+After an update, the helper may need a moment to switch to the new version, or it can't while another copy of Batty is open. Batty then waits up to a minute with the same line, and never ends the programs in it. To get out of this, quit the other copy and choose **File → Restart**. To give the programs up instead, use **Kill Helper…**, which also works when the helper doesn't answer.
 
 If Batty loses its connection to a helper that is still running, it connects again within 20 seconds and your open terminals go on, with their recent output. Only if that fails does a Tab say "Lost the terminal helper." If something you typed or pasted got lost on the way, Batty tells you.
 

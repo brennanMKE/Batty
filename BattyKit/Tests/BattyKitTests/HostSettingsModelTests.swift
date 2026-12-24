@@ -16,7 +16,14 @@ final class FakeHostAgent: HostAgentControlling {
     private(set) var unregisterCount = 0
     var onUnregister: (() -> Void)?
 
-    func refresh() {}
+    /// Runs once, at the next refresh.
+    var onRefresh: (() -> Void)?
+
+    func refresh() {
+        let once = onRefresh
+        onRefresh = nil
+        once?()
+    }
 
     func register() {
         registerCount += 1
@@ -37,8 +44,11 @@ struct HostSettingsModelTests {
     private let testDefaults = TestDefaults()
     private var defaults: UserDefaults { testDefaults.defaults }
 
-    private func model(agent: FakeHostAgent, client: HostClient = HostClient(opener: FailingOpener(), helloTimeout: TestBounds.hangGuard), variant: ServiceNames.Variant = .beta, connects: (() -> Void)? = nil) -> HostSettingsModel {
-        HostSettingsModel(agent: agent, statusModel: HostClientStatusModel(client: client), defaults: defaults, quitGuard: HostQuitGuard(control: RecordingSuddenTermination()), variant: variant, connect: { connects?() })
+    private func model(agent: FakeHostAgent, client: HostClient = HostClient(opener: FailingOpener(), helloTimeout: TestBounds.hangGuard), variant: ServiceNames.Variant = .beta, connects: (() -> Void)? = nil, helperHoldsPrograms: @escaping @Sendable () -> Bool = { false }, endsHelper: (() -> Void)? = nil) -> HostSettingsModel {
+        HostSettingsModel(agent: agent, statusModel: HostClientStatusModel(client: client), defaults: defaults, quitGuard: HostQuitGuard(control: RecordingSuddenTermination()), variant: variant, helperHoldsPrograms: helperHoldsPrograms, endHelper: { completion in
+            endsHelper?()
+            completion()
+        }, connect: { connects?() })
     }
 
     @Test func hostSettingsModelShowsOnWhenTheKeyWasNeverSet() {
@@ -131,6 +141,65 @@ struct HostSettingsModelTests {
             Task { _ = await opener.helper.next(); opener.helper.send(.sessions([])) }
         }
         #expect(agent.unregisterCount == 0)
+        opener.helper.close()
+    }
+
+    private func nextRefresh(of agent: FakeHostAgent) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            agent.onRefresh = { continuation.resume() }
+        }
+    }
+
+    /// The list never comes, and its programs keep running, as Settings says.
+    @Test func turningOffWithASilentHelperThatHoldsProgramsDoesNotUnregister() async {
+        let agent = FakeHostAgent()
+        agent.state = .enabled
+        let asked = AsyncMailbox<Bool>()
+        let model = model(agent: agent, helperHoldsPrograms: {
+            asked.put(true)
+            return true
+        })
+        model.setEnabled(false)
+        await nextRefresh(of: agent)
+        #expect(await asked.next() == true)
+        #expect(agent.unregisterCount == 0)
+        #expect(!model.isOn)
+    }
+
+    @Test func turnedOnAgainBeforeTheAnswerIsNotUnregistered() async {
+        let agent = FakeHostAgent()
+        agent.state = .enabled
+        let model = model(agent: agent)
+        model.setEnabled(false)
+        model.setEnabled(true)
+        await nextRefresh(of: agent)
+        #expect(agent.unregisterCount == 0)
+        #expect(model.isOn)
+    }
+
+    @Test func killHelperWorksWithoutAConnection() async {
+        var ended = 0
+        let client = HostClient(opener: FailingOpener(), helloTimeout: TestBounds.hangGuard)
+        let status = AsyncMailbox<HostClient.Status>()
+        client.observeStatus { status.put($0) }
+        client.start()
+        _ = await status.next { if case .unavailable = $0 { true } else { false } }
+        model(agent: FakeHostAgent(), client: client, endsHelper: { ended += 1 }).killHelper()
+        #expect(ended == 1)
+    }
+
+    @Test func killHelperAsksAConnectedHelperToShutDown() async {
+        let opener = SocketPairOpener()
+        let client = HostClient(opener: opener, clock: TestClock(), helloTimeout: TestBounds.hangGuard, protocolVersion: HostProtocolVersion.current)
+        let status = AsyncMailbox<HostClient.Status>()
+        client.observeStatus { status.put($0) }
+        opener.helper.send(.helloAck(.init(protocolVersion: HostProtocolVersion.current, helperVersion: "t", helperPID: 1)))
+        client.start()
+        _ = await status.next { if case .connected = $0 { true } else { false } }
+        var ended = 0
+        model(agent: FakeHostAgent(), client: client, endsHelper: { ended += 1 }).killHelper()
+        #expect(await opener.helper.next(where: { $0 == .shutdown }) != nil)
+        #expect(ended == 0)
         opener.helper.close()
     }
 

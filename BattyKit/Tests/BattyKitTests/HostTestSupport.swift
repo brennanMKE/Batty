@@ -380,7 +380,7 @@ nonisolated final class SupervisorHarness: @unchecked Sendable {
     let sizes = AsyncMailbox<(cols: UInt16, rows: UInt16)>()
     let supervisor: HostSupervisor
 
-    init(configure: (inout HostSupervisor.Configuration) -> Void = { _ in }, foregroundGroup: @escaping @Sendable (Int32) -> pid_t = { _ in -1 }) {
+    init(configure: (inout HostSupervisor.Configuration) -> Void = { _ in }, foregroundGroup: @escaping @Sendable (Int32) -> pid_t = { _ in -1 }, sizeOfAMaster: (cols: UInt16, rows: UInt16)? = nil) {
         var configuration = HostSupervisor.Configuration()
         configuration.helperPID = 4242
         configure(&configuration)
@@ -400,7 +400,8 @@ nonisolated final class SupervisorHarness: @unchecked Sendable {
                     return 0
                 },
                 exitProcess: { exits.put(()) },
-                foregroundGroup: foregroundGroup
+                foregroundGroup: foregroundGroup,
+                getSize: { _ in sizeOfAMaster }
             ),
             observer: { events.put($0) }
         )

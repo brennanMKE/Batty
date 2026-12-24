@@ -10,6 +10,7 @@ nonisolated enum UserDataFoldersAudit {
     static let allowlist: [String: String] = [
         "UserDataFolders.swift": "the resolver",
         "GatewayPaths.swift": "only the BattyGateway executable uses it, and that has no bundle identifier",
+        "HostPaths.swift": "only the BattyHost executable uses it, and that has no bundle identifier",
     ]
 
     private static let lookup = try! NSRegularExpression(

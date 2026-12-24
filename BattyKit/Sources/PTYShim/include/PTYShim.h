@@ -32,6 +32,11 @@ int batty_pty_set_size(int master,
 /// terminating signal.
 int batty_wait_status_exit_code(int status);
 
+/// The team that signed the running image of `pid`, as the kernel recorded it
+/// at launch, whatever happened to the file since. Returns 0, or an errno:
+/// also when the image has no team or is no longer valid.
+int batty_code_team(pid_t pid, char *team, size_t size);
+
 /// `select` for one descriptor to write to, of any number, FD_SETSIZE and
 /// higher included. Returns what `select` returns: 1 when there is room, 0 at
 /// the timeout, -1 with `errno`.

@@ -20,6 +20,10 @@ final class HostSettingsModel {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let connect: @MainActor () -> Void
     @ObservationIgnored private let quitGuard: HostQuitGuard
+    /// Both for a helper that has no connection. The first can block, so it
+    /// runs off the main thread.
+    @ObservationIgnored private let helperHoldsPrograms: @Sendable () -> Bool
+    @ObservationIgnored private let endHelper: @MainActor (@escaping @MainActor @Sendable () -> Void) -> Void
     @ObservationIgnored let variant: ServiceNames.Variant
 
     init(
@@ -28,6 +32,8 @@ final class HostSettingsModel {
         defaults: UserDefaults = .standard,
         quitGuard: HostQuitGuard = .shared,
         variant: ServiceNames.Variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod,
+        helperHoldsPrograms: @escaping @Sendable () -> Bool = { HostHelperReplacement.live().jobHoldsPrograms() },
+        endHelper: @escaping @MainActor (@escaping @MainActor @Sendable () -> Void) -> Void = { HostHelperReplacement.live().endForUser(completion: $0) },
         connect: @escaping @MainActor () -> Void = {
             HostClient.shared.start()
             HostSessionPersistence.shared.startPersisting(store: .shared)
@@ -38,6 +44,8 @@ final class HostSettingsModel {
         self.defaults = defaults
         self.connect = connect
         self.quitGuard = quitGuard
+        self.helperHoldsPrograms = helperHoldsPrograms
+        self.endHelper = endHelper
         self.variant = variant
         self.isOn = SettingsPreference.keepTerminalsRunning(defaults: defaults)
         self.agentState = agent.state
@@ -68,13 +76,20 @@ final class HostSettingsModel {
             connect()
         } else {
             // Tabs already in the helper keep running until closed, so only
-            // an empty helper is unregistered (that stops it).
+            // an empty helper is unregistered (that stops it). One that can't
+            // be asked is looked at from outside.
+            let helperHoldsPrograms = helperHoldsPrograms
             statusModel.client.listSessions { [weak self] list in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        guard let self else { return }
-                        if list?.isEmpty ?? true { self.agent.unregister() }
-                        self.refreshAgent()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let isEmpty = list?.isEmpty ?? !helperHoldsPrograms()
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self else { return }
+                            // The answer can take a while, and the user may
+                            // have turned it on again.
+                            if isEmpty, !self.isOn { self.agent.unregister() }
+                            self.refreshAgent()
+                        }
                     }
                 }
             }
@@ -92,7 +107,11 @@ final class HostSettingsModel {
     }
 
     func killHelper() {
-        statusModel.client.shutdownHelper()
+        if case .connected = statusModel.client.currentStatus {
+            statusModel.client.shutdownHelper()
+        } else {
+            endHelper { [weak self] in self?.refreshAgent() }
+        }
     }
 
     func reRegister() {

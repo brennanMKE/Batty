@@ -368,6 +368,23 @@ nonisolated struct TestClockTests {
         #expect(clock.pendingCount == 0, "every iteration's sleeper must have resumed one way or another, never left parked")
     }
 
+    @Test func anUptimeSleepGoesOnAfterTheMacWakes() async {
+        let clock = TestClock()
+        let ended = AsyncMailbox<Duration>()
+        Task {
+            await clock.sleep(uptime: .seconds(5))
+            ended.put(clock.uptime)
+        }
+        #expect(await clock.waitForSleepers(1))
+        await clock.advance(by: .seconds(2))
+        #expect(await clock.sleepMac(for: .seconds(3600)) == 1)
+        #expect(await clock.waitForSleepers(1))
+        #expect(ended.buffered.isEmpty)
+        #expect(await clock.advance(by: .seconds(3)) == 1)
+        #expect(await ended.next() == .seconds(5))
+        #expect(clock.pendingCount == 0)
+    }
+
     // MARK: The strict sleep of the real clock
 
     /// Bounded: a sleep that ignores the cancellation would last an hour.

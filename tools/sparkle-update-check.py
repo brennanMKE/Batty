@@ -15,7 +15,7 @@ and BattyHost cdhash as --expect-build and --b-host-cdhash.
 
 Each snapshot folder is what tools/vm-guest-sparkle.sh `snapshot` writes:
 terminal-layout.json, ps.txt, host.txt, app.txt, pids/<label>, counter.txt,
-and in `after` also counter-final.txt.
+and in `after` also counter-final.txt (not in stale-host, which ends the counter).
 
 Prints one line per check (`PASS <name>` or `FAIL <name>: <detail>`), writes
 the same lines to <out>/checks.txt and a list to <out>/checks.json. The checks
@@ -687,7 +687,8 @@ def host_crash_checks(a):
 def stale_host_checks(a):
     base = Snap(a.baseline)
     g = Path(a.guest) if a.guest else Path(a.baseline).parent
-    after = Snap(a.after, final=True)
+    # No counter-final.txt: the counter ended with the host the step booted out.
+    after = Snap(a.after)
     stale = read_kv(g / "stale-host.txt")
     stale_pid = int(stale.get("pid", "0") or 0)
     if not stale_pid:

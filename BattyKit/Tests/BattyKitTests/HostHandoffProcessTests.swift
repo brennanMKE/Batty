@@ -29,7 +29,8 @@ nonisolated struct HostHandoffProcessTests {
                         signal == 0 ? (killpg(pgid, 0) == 0 ? 0 : errno) : ProcessSignal.send(signal, toGroup: pgid)
                     },
                     setSize: { fd, cols, rows, x, y in batty_pty_set_size(fd, cols, rows, x, y) },
-                    exitProcess: {}
+                    exitProcess: {},
+                    getSize: HostSupervisorDependencies.liveSize
                 ),
                 observer: { events.put($0) }
             )
@@ -148,21 +149,46 @@ nonisolated struct HostHandoffProcessTests {
         return (try HostHandoffEnvelope.decode(data, expectedHelperPID: 1), id, pid)
     }
 
-    @Test func salvageReapsARealShell() async throws {
-        let (state, _, pid) = try await exported("echo ready; exec cat")
+    @Test func salvageKeepsARealShellAnswering() async throws {
+        let (state, _, pid) = try await exported("stty cols 97 rows 31; echo ready; read x; echo got-$x; read y; exit 7")
         let b = Rig(watcher: ProcessChildWatcher())
-        let fdControl = RecordingFDControl()
-        fdControl.children = [pid]
-        b.supervisor.sync { b.supervisor.salvage([HostHandoffSalvageEntry(pid: pid, masterFD: state.sessions[0].masterFD)], fdControl: fdControl) }
-        close(state.sessions[0].masterFD)
-        guard case .reaped(_, let status)? = await b.events.next(where: { if case .reaped = $0 { true } else { false } }) else {
-            Issue.record("not reaped")
+        let fdControl = SalvageFDControl(children: [pid])
+        let master = state.sessions[0].masterFD
+        #expect(b.supervisor.sync { b.supervisor.salvage([HostHandoffSalvageEntry(pid: pid, masterFD: master)], fdControl: fdControl) } == .init(kept: 1, ended: 0))
+        let kept = try #require(b.supervisor.sessionInfos.first)
+        #expect(kept.cols == 97)
+        #expect(kept.rows == 31)
+        let client = try #require(await b.client())
+        client.send(.attach(sessionID: kept.id))
+        client.send(.input(sessionID: kept.id, Data("hello\n".utf8)))
+        #expect(await client.output(of: kept.id, containing: "got-hello") != nil)
+        client.send(.input(sessionID: kept.id, Data("bye\n".utf8)))
+        guard case .exited(let exited)? = await client.next(where: { if case .exited = $0 { true } else { false } }) else {
+            Issue.record("no exit")
             return
         }
-        #expect(status == 128 + SIGHUP || status == 128 + SIGKILL)
+        #expect(exited.status == 7)
         SpawnedProcessRegistry.markReaped(pid)
         #expect(waitpid(pid, nil, WNOHANG) == -1 && errno == ECHILD)
+        client.close()
     }
+}
+
+/// The live one, except that only the test's own shell counts as a child: the
+/// test runner has others, which a salvage must never see.
+nonisolated private struct SalvageFDControl: HostFDControl {
+    let children: [pid_t]
+    private let live = LiveHostFDControl()
+
+    init(children: [pid_t]) {
+        self.children = children
+    }
+
+    func listFDs() -> [Int32] { live.listFDs() }
+    func setCloseOnExec(_ fd: Int32, _ on: Bool) -> Bool { live.setCloseOnExec(fd, on) }
+    func isValidTerminal(_ fd: Int32) -> Bool { live.isValidTerminal(fd) }
+    func close(_ fd: Int32) { live.close(fd) }
+    func childPIDs() -> [pid_t] { children }
 }
 
 nonisolated struct HostHandoffProbeProcessTests {

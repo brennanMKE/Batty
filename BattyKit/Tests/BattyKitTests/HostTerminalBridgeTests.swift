@@ -581,6 +581,61 @@ nonisolated struct HostTerminalBridgeTests {
         #expect(sink.calls.last == .finish(127, 0))
     }
 
+    // MARK: - The waiting line (#1110)
+
+    private static let waitingLine = FakeSurfaceSink.Call.receive(HostTerminalBridge.dimmedLine(HostTerminalBridge.waitingMessage))
+    private static let clearedScreen = FakeSurfaceSink.Call.receive(Data("\u{1B}[H\u{1B}[J".utf8))
+
+    @Test func theWaitingLineIsClearedBeforeAReplay() {
+        let (bridge, helper, _, sink) = makeFallbackBridge(mode: .restore)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.showWaiting()
+        bridge.showWaiting()
+        #expect(sink.calls == [Self.waitingLine])
+        bridge.resolveRestore(.attach)
+        helper.emit(.snapshot(Data("screen".utf8)))
+        helper.emit(.attached)
+        helper.emit(.output(Data("o".utf8)))
+        #expect(sink.calls == [Self.waitingLine, Self.clearedScreen, .replay(Data("screen".utf8)), .receive(Data("o".utf8))])
+    }
+
+    /// The line isn't output: what was typed still reaches the new shell.
+    @Test func theWaitingLineIsClearedBeforeTheFallback() {
+        let (bridge, helper, local, sink) = makeFallbackBridge()
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.handleWrite(Data("typed".utf8))
+        bridge.showWaiting()
+        helper.emit(.unavailable("no answer"))
+        #expect(bridge.isOnFallback)
+        #expect(inputs(of: local) == Data("typed".utf8))
+        #expect(sink.calls == [Self.waitingLine, Self.clearedScreen, .receive(HostTerminalBridge.dimmedLine(HostTerminalBridge.fallbackMessage))])
+        bridge.showWaiting()
+        #expect(sink.calls.count == 3)
+    }
+
+    @Test func noWaitingLineOnceOutputArrived() {
+        for event in [TransportEvent.output(Data("$ ".utf8)), .snapshot(Data("s".utf8)), .attached] {
+            let (bridge, helper, _, sink) = makeFallbackBridge()
+            bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+            helper.emit(event)
+            let before = sink.calls
+            bridge.showWaiting()
+            #expect(sink.calls == before)
+        }
+        let (closed, _, _, sink) = makeFallbackBridge()
+        closed.close()
+        closed.showWaiting()
+        #expect(sink.calls.isEmpty)
+    }
+
+    @Test func aRestoredTabsFallbackSaysItsProgramMayStillRun() {
+        let (bridge, helper, _, sink) = makeFallbackBridge(mode: .restore)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.resolveRestore(.fresh)
+        helper.emit(.unavailable("no answer"))
+        #expect(sink.calls == [.receive(HostTerminalBridge.dimmedLine(HostTerminalBridge.restoredFallbackMessage))])
+    }
+
     @Test func inputSentToAnUnreachableHelperGoesToTheFallback() {
         let (bridge, helper, local, _) = makeFallbackBridge()
         bridge.handleWrite(Data("held,".utf8))

@@ -182,6 +182,14 @@ public nonisolated enum ServiceNames {
     /// `hostReadyNotification(for:)` for `current`, what BattyHost posts.
     public static var hostReadyNotification: String { hostReadyNotification(for: current) }
 
+    /// `variant`'s folder in Application Support, for the app and BattyHost.
+    public static func applicationSupportDirectoryName(for variant: Variant) -> String {
+        switch variant {
+        case .prod: "Batty"
+        case .beta: "Batty Beta"
+        }
+    }
+
     // MARK: - BattyGateway (#0827, #0838, Remote Terminals)
     //
     // The same four-string rule as the host. Each variant embeds its own

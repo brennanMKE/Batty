@@ -1,6 +1,7 @@
 // FootprintMonitorIntegrationTests.swift
 
 import Foundation
+import HostProtocol
 import Testing
 @testable import BattyKit
 
@@ -215,6 +216,28 @@ nonisolated struct FootprintWarningMessageLocalizationTests {
             problem,
             problem + " 1 terminal kept running and is in the Sidebar.",
             problem + " 2 terminals kept running and are in the Sidebar.",
+        ])
+    }
+
+    @Test(arguments: ["en", "fr", "de", "ru"])
+    func endedTerminalsRowsPluralizeTheirNumber(languageID: String) async throws {
+        let outputDirectory = TestTemporaryDirectory.directory("BattyKitTests-xcstrings")
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+        let bundle = try Self.compileCatalogBundle(languages: ["en", "fr", "de", "ru"], into: outputDirectory)
+        let messages = await MainActor.run {
+            [HostEndedRecord.Entry.Reason.appRemoved, .incompatible, .lostInUpdate, .untrusted].flatMap { reason in
+                [1, 2].map { AppStateStore.endedTerminalsMessage(.init(date: .now, reason: reason, terminals: $0), bundle: bundle, locale: Locale(identifier: languageID)) }
+            }
+        }
+        #expect(messages == [
+            "Batty's app was gone for an hour, so 1 terminal was ended.",
+            "Batty's app was gone for an hour, so 2 terminals were ended.",
+            "This version of Batty can't take over terminals from the other one, so 1 terminal was ended.",
+            "This version of Batty can't take over terminals from the other one, so 2 terminals were ended.",
+            "1 terminal couldn't be carried over in an update and was ended.",
+            "2 terminals couldn't be carried over in an update and were ended.",
+            "The terminal helper wasn't signed by Batty's developer. It was replaced, and 1 terminal was ended.",
+            "The terminal helper wasn't signed by Batty's developer. It was replaced, and 2 terminals were ended.",
         ])
     }
 

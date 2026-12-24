@@ -52,6 +52,20 @@ public protocol SchedulingClock: AnyObject, Sendable {
     nonisolated func sleepStrictly(for duration: Duration) async
 }
 
+public nonisolated extension SchedulingClock {
+    /// Like `sleep(for:)`, but time the Mac spends asleep doesn't count:
+    /// `sleep(for:)` ends right after waking, and this then waits for the
+    /// rest. Returns early only when the task is cancelled.
+    func sleep(uptime duration: Duration) async {
+        let end = uptime + duration
+        var left = duration
+        while left > .zero, !Task.isCancelled {
+            await sleep(for: left)
+            left = end - uptime
+        }
+    }
+}
+
 /// The real clock. Every production construction site that takes a
 /// `clock:` parameter defaults it to `SystemClock()` and does not override it
 /// in a normal run (the one exception is `AppStateStore.init`, which swaps in

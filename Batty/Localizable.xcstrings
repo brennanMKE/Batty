@@ -1153,6 +1153,282 @@
         }
       }
     },
+    "%lld terminals couldn't be carried over in an update and were ended." : {
+      "comment" : "A Bell Feed row (#1122): terminals Batty or its helper had to end without being asked. Pluralized on the number of terminals.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "es-419" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminal couldn't be carried over in an update and was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "%lld terminals couldn't be carried over in an update and were ended."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld terminals kept running and are in the Sidebar." : {
       "comment" : "Follows \"Batty couldn't read all of its saved layout.\" in the same Bell Feed row (#1099). Pluralized on the number of terminals.",
       "extractionState" : "manual",
@@ -2370,6 +2646,282 @@
                 "stringUnit" : {
                   "state" : "needs_review",
                   "value" : "Batty is using %@ across %lld Terminal Sessions. Close some to free memory."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Batty's app was gone for an hour, so %lld terminals were ended." : {
+      "comment" : "A Bell Feed row (#1122): terminals Batty or its helper had to end without being asked. Pluralized on the number of terminals.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "es-419" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "Batty's app was gone for an hour, so %lld terminals were ended."
                 }
               }
             }
@@ -4306,6 +4858,282 @@
         }
       }
     },
+    "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended." : {
+      "comment" : "A Bell Feed row (#1122): terminals Batty or its helper had to end without being asked. Pluralized on the number of terminals.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "es-419" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "The terminal helper wasn't signed by Batty's developer. It was replaced, and %lld terminals were ended."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Themes" : {
       "comment" : "Title of a help section that discusses how to change the app's theme.",
       "extractionState" : "stale",
@@ -4684,6 +5512,282 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "有 %lld 個終端機已開啟。"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "This version of Batty can't take over terminals from the other one, so %lld terminals were ended." : {
+      "comment" : "A Bell Feed row (#1122): terminals Batty or its helper had to end without being asked. Pluralized on the number of terminals.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "es-419" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminal was ended."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "needs_review",
+                  "value" : "This version of Batty can't take over terminals from the other one, so %lld terminals were ended."
                 }
               }
             }

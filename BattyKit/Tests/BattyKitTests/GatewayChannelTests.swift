@@ -283,7 +283,7 @@ nonisolated struct GatewayChannelTests {
         let opener = GatewaySocketPairOpener()
         let peer = RawGatewayPeer(fd: opener.peerFD)
         let clock = TestClock()
-        let client = GatewayClient(opener: opener, clock: clock, helloTimeout: .seconds(5))
+        let client = GatewayClient(opener: opener, clock: TestClock(), attemptClock: clock, helloTimeout: .seconds(5))
         let box = statuses(client)
         client.start()
         guard case .hello? = await peer.messages.next() else {
@@ -295,6 +295,70 @@ nonisolated struct GatewayChannelTests {
         let status = await box.next { if case .unavailable = $0 { true } else { false } }
         #expect(status == .unavailable("The Remote Terminals helper didn't answer."))
         #expect(await peer.closed.next() == true)
+    }
+
+    /// A client whose helper takes the open and never replies (#1110).
+    private func silentClient() -> (ScriptedGatewayOpener, TestClock, GatewayClient) {
+        let opener = ScriptedGatewayOpener(.hold)
+        let attemptClock = TestClock()
+        return (opener, attemptClock, GatewayClient(opener: opener, clock: TestClock(), attemptClock: attemptClock, helloTimeout: .seconds(5)))
+    }
+
+    @Test func aHelperThatNeverAnswersTheOpenIsUnavailable() async {
+        let (opener, attemptClock, client) = silentClient()
+        let box = statuses(client)
+        client.start()
+        #expect(await opener.attempts.next() == 1)
+        #expect(await attemptClock.waitForSleepers(1))
+        #expect(await attemptClock.advance(by: .seconds(5)) == 1)
+        #expect(await box.next { if case .unavailable = $0 { true } else { false } } == .unavailable("The Remote Terminals helper didn't answer."))
+    }
+
+    @Test func everyWaiterIsAnsweredWhenTheOpenTimesOut() async {
+        let (opener, attemptClock, client) = silentClient()
+        let answers = AsyncMailbox<GatewayClient.Status>()
+        for _ in 0..<3 { Task { answers.put(await client.awaitConnected()) } }
+        // Every attempt times out: a waiter that asks late starts another.
+        let driver = Task {
+            while !Task.isCancelled, await attemptClock.waitForSleepers(1) {
+                await attemptClock.advance(by: .seconds(5))
+            }
+        }
+        for _ in 0..<3 {
+            #expect(await answers.next() == .unavailable("The Remote Terminals helper didn't answer."))
+        }
+        driver.cancel()
+        withExtendedLifetime(opener) {}
+    }
+
+    @Test func aLateGatewaySocketIsClosed() async {
+        let (opener, attemptClock, client) = silentClient()
+        let box = statuses(client)
+        client.start()
+        #expect(await opener.attempts.next() == 1)
+        #expect(await attemptClock.waitForSleepers(1))
+        await attemptClock.advance(by: .seconds(5))
+        #expect(await box.next { if case .unavailable = $0 { true } else { false } } != nil)
+        opener.releaseHeld()
+        guard let fd = await opener.peers.next() else { return }
+        let peer = RawGatewayPeer(fd: fd)
+        #expect(await peer.closed.next() == true)
+        #expect(peer.messages.buffered.isEmpty)
+        withExtendedLifetime(client) {}
+    }
+
+    @Test func sleepDoesNotUseUpTheGatewayLimit() async {
+        let (opener, attemptClock, client) = silentClient()
+        let box = statuses(client)
+        client.start()
+        #expect(await opener.attempts.next() == 1)
+        #expect(await attemptClock.waitForSleepers(1))
+        #expect(await attemptClock.sleepMac(for: .seconds(3600)) == 1)
+        #expect(await attemptClock.waitForSleepers(1))
+        client.queue.sync {}
+        #expect(!box.buffered.contains { if case .unavailable = $0 { true } else { false } })
+        #expect(await attemptClock.advance(by: .seconds(5)) == 1)
+        #expect(await box.next { if case .unavailable = $0 { true } else { false } } != nil)
     }
 
     @Test func stopDisablesAndClosesTheSocket() async {

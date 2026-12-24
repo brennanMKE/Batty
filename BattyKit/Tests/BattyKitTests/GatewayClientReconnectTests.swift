@@ -74,6 +74,23 @@ nonisolated struct GatewayClientReconnectTests {
         harness.client.stop()
     }
 
+    @Test func aSilentOpenIsRetriedWhileAViewNeedsIt() async throws {
+        let harness = ReconnectHarness(.hold)
+        let subscribed = subscribe(harness)
+        #expect(await harness.attempted(1))
+        #expect(await harness.attemptClock.waitForSleepers(1))
+        #expect(await harness.attemptClock.advance(by: .seconds(5)) == 1)
+        let interrupted = try await subscribed.interrupted()
+        #expect(isUnavailable(interrupted.error))
+        #expect(interrupted.retrying)
+        harness.opener.set(.connect)
+        #expect(await harness.fireRetry(after: 1))
+        let peer = try await harness.acceptedPeer()
+        #expect(try await peer.nextDataOpen() == expected(subscribed))
+        #expect(harness.opener.count == 2)
+        harness.client.stop()
+    }
+
     @Test func openDataWhileUnavailableConnectsThenOpens() async throws {
         let harness = ReconnectHarness()
         await harness.makeUnavailable()
