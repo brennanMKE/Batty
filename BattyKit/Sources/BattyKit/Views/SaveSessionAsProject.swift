@@ -61,7 +61,7 @@ enum SaveSessionAsProject {
                 draft.color = session.sessionColor
                 draft.customColorHex = nil
             }
-            finish(&draft, of: session, stored: project)
+            finish(&draft, of: session, stored: project, store: store)
             return draft
         }
         let (captured, home) = newCapture(of: session, place: place, store: store, links: links, gitDirectory: gitDirectory)
@@ -179,13 +179,16 @@ enum SaveSessionAsProject {
         gitDirectory: (@MainActor (PaneRuntime) -> String?)? = nil
     ) -> ProjectDraft {
         var draft = capturedDraft(for: session, onto: project, sessionRemote: sessionRemote, store: store, links: links, gitDirectory: gitDirectory)
-        finish(&draft, of: session, stored: project)
+        finish(&draft, of: session, stored: project, store: store)
         return draft
     }
 
     /// Last, when the draft has everything the Session shows.
-    private static func finish(_ draft: inout ProjectDraft, of session: SessionRuntime, stored: Project) {
-        if session.projectID == stored.id { draft.compareWithSession(base: session.projectBase(for: stored.id), stored: stored) }
+    private static func finish(_ draft: inout ProjectDraft, of session: SessionRuntime, stored: Project, store: AppStateStore) {
+        if session.projectID == stored.id {
+            draft.lacksHeldTabs = !session.wasSavedWithoutHeldTabs && store.heldRemoteLayout?.holds(sessionID: session.id) == true
+            draft.compareWithSession(base: session.projectBase(for: stored.id), stored: stored)
+        }
         let project = draft.makeProject()
         draft.sessionSource?.captured = project
     }

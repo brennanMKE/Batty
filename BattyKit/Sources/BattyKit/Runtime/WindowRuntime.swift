@@ -537,6 +537,7 @@ public final class WindowRuntime {
         if let slot = project.layout.focusedSlot, panes.indices.contains(slot), !panes[slot].isHidden {
             tree.focusedPaneID = panes[slot].id
         }
+        tree.restartFocusHistory()
         // After the Panes are hidden, because hiding a Pane expands the list.
         session.isPaneListExpanded = project.paneListExpanded
         // Arrange first, select last (see `selectedSessionID`).

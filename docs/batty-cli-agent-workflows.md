@@ -560,7 +560,8 @@ the server's own Batty, add `--on host` (`new`, `project list`, `project open`,
   Mac or in the Project Editor, with a warning ("layout: kept 1 Pane (Git
   Status) and 2 Tabs that were added …"). If the Session's layout was changed
   too and the two can't be combined, or Batty can't tell which is newer and
-  Panes or Tabs would go, it exits `4` and saves nothing: use **Update Project**
+  Panes or Tabs would go, or some of the Session's remote Tabs weren't reopened
+  because Remote Terminals was off when Batty started, it exits `4` and saves nothing: use **Update Project**
   in Batty, which asks, or give the layout with `--layout`. It also refuses
   a `--startup-command` whose Tab isn't the Session's own any more. From any other
   Session it replaces the layout.

@@ -278,6 +278,9 @@ enum ProjectTreeBuilder {
                         return SystemMetricsPaneContent(server: server, data: remoteViews.data)
                     case .logs(let settings):
                         return LogsPaneContent(settings: settings, server: server, data: remoteViews.data, capabilities: remoteViews.capabilities)
+                    case .lmStudioDashboard, .unavailable:
+                        // `remoteSpec(for:)` gives neither.
+                        return nil
                     }
                 }
             }
@@ -381,6 +384,7 @@ enum ProjectTreeBuilder {
         }
 
         tree.focusedPaneID = firstPane.id
+        tree.restartFocusHistory()
         return tree
     }
 }

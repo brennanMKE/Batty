@@ -99,6 +99,11 @@ public final class SessionRuntime: Identifiable {
     /// What an Update of the Project compares this Session with. No view reads
     /// it. Kept over a relaunch only in the terminal layout.
     @ObservationIgnored var projectBase: SessionProjectBase?
+
+    /// The Session's layout was saved to a Project after its remote Tabs were
+    /// held back at launch, so that Project no longer has them unknown to the
+    /// user. Not kept over a relaunch.
+    @ObservationIgnored var wasSavedWithoutHeldTabs = false
     /// The backing Project's symbol, copied at open and refreshed when the
     /// Project is saved. Persisted only with `projectID`; the Sidebar row
     /// reads this rather than looking the Project up from `body`.

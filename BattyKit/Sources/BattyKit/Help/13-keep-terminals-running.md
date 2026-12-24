@@ -1,6 +1,6 @@
 # Keep Terminals Running
 
-This is on by default. New terminals run in a background helper, so quitting, crashing, updating or restarting Batty doesn't end them. When Batty opens again it brings back your Windows, Sessions, splits and Tabs, and your Git Status, Process Status and System Metrics Panes, and reconnects them to the terminals that kept running. An AI agent can still read a Tab it opened itself, once you have looked at that Tab.
+This is on by default. New terminals run in a background helper, so quitting, crashing, updating or restarting Batty doesn't end them. When Batty opens again it brings back your Windows, Sessions, splits and Tabs, and your view Panes such as Git Status, Process Status, System Metrics and LM Studio Dashboard, and reconnects them to the terminals that kept running. An AI agent can still read a Tab it opened itself, once you have looked at that Tab.
 
 ## The macOS notification and Login Items
 

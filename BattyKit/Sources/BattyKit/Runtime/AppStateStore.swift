@@ -2157,7 +2157,8 @@ public final class AppStateStore {
                 }
                 if session.projectSymbol != saved.symbol { session.projectSymbol = saved.symbol }
                 if session.projectSymbolName != saved.customSymbolName { session.projectSymbolName = saved.customSymbolName }
-                if nameChanged {
+                // Before `followProjectBase` moves the base.
+                if nameChanged, userInitiated || previous.map({ showsName(of: $0, in: session) }) ?? true {
                     if session.title != saved.name { session.title = saved.name }
                     if !session.titleOverride { session.titleOverride = true }
                 }
@@ -2166,6 +2167,7 @@ public final class AppStateStore {
                 var placesAreFresh = false
                 if let source, source.sessionID == session.id {
                     placesAreFresh = refreshProjectPlaces(of: session, source: source, saved: saved)
+                    session.wasSavedWithoutHeldTabs = true
                 } else if let previous {
                     updateStartupCommands(of: session, previous: previous.layout, saved: saved.layout)
                 }
@@ -2191,6 +2193,13 @@ public final class AppStateStore {
         if userInitiated, let previous, nameChanged {
             retagRemoteProjectTerminals(projectID: saved.id, from: previous.name, to: saved.name)
         }
+    }
+
+    /// Whether `session` is titled with `project`'s name, or with an older one
+    /// it was given when a rename didn't reach it. Any other title is the
+    /// user's own.
+    private func showsName(of project: Project, in session: SessionRuntime) -> Bool {
+        session.title == project.name || session.title == session.projectBase(for: project.id)?.name
     }
 
     /// Gives an open `session` the Project's background with the same

@@ -242,29 +242,119 @@ struct HostLayoutViewPaneTests {
 
     // MARK: - What isn't restored
 
-    @Test func lmStudioPaneIsNotRestoredAndItsSplitCollapses() throws {
-        let terminal = PaneRuntime(tabs: [tab()])
-        let lmStudio = PaneRuntime(kind: .lmStudioDashboard, contentFactory: { _ in nil })
-        let lmOnly = SessionRuntime(title: "LM", tree: SplitTree(root: .leaf(PaneRuntime(kind: .lmStudioDashboard, contentFactory: { _ in nil }))))
-        let snapshot = try roundTrip([SessionRuntime(title: "Mixed", tree: split(lmStudio, terminal)), lmOnly])
-        #expect(snapshot.windowsWithViews == nil)
-        #expect(snapshot.windows.flatMap(\.sessions).map(\.title) == ["Mixed"])
-        #expect(snapshot.windows.first?.sessions.first?.layout.panes.map(\.id) == [terminal.id])
-        #expect(!HostLayoutSnapshot.keepsSession(lmOnly))
+    private func lmStudio() -> PaneRuntime {
+        PaneRuntime(kind: .lmStudioDashboard, contentFactory: { _ in nil })
     }
 
-    @Test func unavailablePaneIsNotCapturedAndItsSplitCollapses() throws {
+    private func unavailable(isHidden: Bool = false) throws -> PaneRuntime {
         let stored = try #require(try UnknownPaneKindFixture.layout().panes.last)
-        let terminal = PaneRuntime(tabs: [tab()])
-        func unavailable() -> PaneRuntime {
-            PaneRuntime(kind: .unavailable, isSessionSelected: false) { _ in UnavailableViewPaneContent(storedPane: stored) }
+        return PaneRuntime(isHidden: isHidden, kind: .unavailable, isSessionSelected: false) { _ in UnavailableViewPaneContent(storedPane: stored) }
+    }
+
+    /// With the recorder, so no `lms` starts.
+    @Test func anLMStudioDashboardKeepsItsPlace() throws {
+        let terminal = PaneRuntime(tabs: [tab()]), dashboard = lmStudio()
+        let lmOnly = SessionRuntime(title: "LM", tree: SplitTree(root: .leaf(lmStudio())))
+        let snapshot = try roundTrip([SessionRuntime(title: "Mixed", tree: split(dashboard, terminal)), lmOnly])
+        #expect(!HostLayoutSnapshot.keepsSession(lmOnly))
+        #expect(snapshot.restorable.flatMap(\.sessions).map(\.title) == ["Mixed"])
+        let recorder = ViewContentRecorder()
+        let sessions = rebuild(snapshot, recorder: recorder).flatMap(\.sessions)
+        #expect(sessions.map(\.title) == ["Mixed"])
+        let panes = try #require(sessions.first).tree.allPanes
+        #expect(panes.map(\.id) == [dashboard.id, terminal.id])
+        #expect(panes.map(\.kind) == [.lmStudioDashboard, .terminal])
+        #expect(recorder.specs == [.lmStudioDashboard])
+        guard case .split(_, _, let ratio, _, _) = sessions.first?.tree.root else {
+            Issue.record("split not rebuilt")
+            return
         }
-        let unavailableOnly = SessionRuntime(title: "Unknown", tree: SplitTree(root: .leaf(unavailable())))
-        let snapshot = try roundTrip([SessionRuntime(title: "Mixed", tree: split(unavailable(), terminal)), unavailableOnly])
-        #expect(snapshot.windowsWithViews == nil)
-        #expect(snapshot.windows.flatMap(\.sessions).map(\.title) == ["Mixed"])
-        #expect(snapshot.windows.first?.sessions.first?.layout.panes.map(\.id) == [terminal.id])
+        #expect(ratio.value == 0.3)
+    }
+
+    @Test func anUnknownPaneComesBackAsItsPlaceholder() throws {
+        let terminal = PaneRuntime(tabs: [tab()]), placeholder = try unavailable()
+        let stored = try #require(placeholder.content as? UnavailableViewPaneContent)
+        let unavailableOnly = SessionRuntime(title: "Unknown", tree: SplitTree(root: .leaf(try unavailable())))
+        let snapshot = try roundTrip([SessionRuntime(title: "Mixed", tree: split(terminal, placeholder)), unavailableOnly])
         #expect(!HostLayoutSnapshot.keepsSession(unavailableOnly))
+        #expect(snapshot.restorable.flatMap(\.sessions).map(\.title) == ["Mixed"])
+        let session = try #require(HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: true, makeTab: makeTab))
+        let pane = try #require(session.tree.allPanes.last)
+        #expect(pane.id == placeholder.id && pane.kind == .unavailable && !pane.isHidden)
+        let content = try #require(pane.content as? UnavailableViewPaneContent)
+        #expect(content.storedPane == stored.storedPane)
+        #expect(content.storedText == stored.storedText)
+        #expect(UnknownPaneKindFixture.object(try #require(content.storedText)) == UnknownPaneKindFixture.paneObject)
+        #expect(content.lifecyclePhase == .active)
+    }
+
+    /// A known kind this build doesn't offer.
+    @Test func aLogsPaneInABuildWithoutLogsKeepsItsSettings() throws {
+        let logs = ProjectPane(kind: .logs, logPredicate: "process == \"x\"", logLevel: "debug")
+        let placeholder = PaneRuntime(kind: .unavailable, isSessionSelected: false) { _ in UnavailableViewPaneContent(storedPane: logs) }
+        let snapshot = try roundTrip([SessionRuntime(title: "Logs", tree: split(PaneRuntime(tabs: [tab()]), placeholder))])
+        let session = try #require(HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: false, makeTab: makeTab))
+        #expect((session.tree.allPanes.last?.content as? UnavailableViewPaneContent)?.storedPane == logs)
+    }
+
+    @Test func aHiddenPlaceholderStaysHidden() throws {
+        let snapshot = try roundTrip([SessionRuntime(title: "Hidden", tree: split(PaneRuntime(tabs: [tab()]), try unavailable(isHidden: true)))])
+        let session = try #require(HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: true, makeTab: makeTab))
+        #expect(session.tree.allPanes.map(\.isHidden) == [false, true])
+    }
+
+    @Test(arguments: [#""storedPane":7"#, #""storedPane":"{""#, #""storedPane":"[]""#, #""other":"""#])
+    func aDamagedStoredPaneCostsOnlyThatPane(damage: String) throws {
+        let terminal = PaneRuntime(tabs: [tab()])
+        let session = SessionRuntime(title: "Mixed", tree: split(terminal, try unavailable()))
+        let other = SessionRuntime(title: "Other", tree: SplitTree(root: .leaf(PaneRuntime(tabs: [tab()]))))
+        let snapshot = HostLayoutSnapshot.capture(windows: [window([session, other])]) { _ in nil }
+        let json = String(decoding: try snapshot.encoded(), as: UTF8.self)
+        let text = try #require(snapshot.restorable[0].sessions[0].layout.panes.last?.storedPane)
+        let quoted = String(decoding: try JSONEncoder().encode(text), as: UTF8.self)
+        let field = "\"storedPane\":" + quoted
+        #expect(json.contains(field))
+        let damaged = json.replacingOccurrences(of: field, with: damage)
+        guard case .loaded(let decoded, let losses) = HostLayoutSnapshot.load(Data(damaged.utf8)) else {
+            Issue.record("the file must load")
+            return
+        }
+        #expect(losses == 0, "the file isn't set aside")
+        let sessions = rebuild(decoded, recorder: ViewContentRecorder()).flatMap(\.sessions)
+        #expect(sessions.map(\.title) == ["Mixed", "Other"])
+        #expect(sessions.first?.tree.allPanes.map(\.id) == [terminal.id])
+    }
+
+    /// An older Batty reads the other copies, which are as they were before it
+    /// could store these Panes.
+    @Test func anOlderReaderNeverSeesTheStoredPane() throws {
+        let terminal = PaneRuntime(tabs: [tab()]), git = gitStatusPane()
+        defer { git.content?.tearDown() }
+        let full = SplitTree(root: .split(id: UUID(), direction: .vertical, ratio: SplitRatio(0.6),
+                                          left: split(terminal, try unavailable()).root, right: split(git, lmStudio()).root))
+        let snapshot = try roundTrip([SessionRuntime(title: "Mixed", tree: full)])
+        #expect(snapshot.windowsWithAllPanes?.first?.sessions.first?.layout.panes.map(\.kind) == [nil, "unavailable", "git-status", "lm-studio-dashboard"])
+        #expect(snapshot.windowsWithRemote == nil)
+        #expect(snapshot.windowsWithViews?.first?.sessions.first?.layout.panes.map(\.id) == [terminal.id, git.id])
+        #expect(snapshot.windows.first?.sessions.first?.layout.panes.map(\.id) == [terminal.id])
+        var older = snapshot
+        older.windowsWithAllPanes = nil
+        #expect(!String(decoding: try older.encoded(), as: UTF8.self).contains("storedPane"))
+    }
+
+    /// The fullest copy is lost, so the next one is used.
+    @Test func anUnreadableCopyWithAllPanesFallsBack() throws {
+        let terminal = PaneRuntime(tabs: [tab()]), git = gitStatusPane()
+        defer { git.content?.tearDown() }
+        let snapshot = try roundTrip([SessionRuntime(title: "Mixed", tree: SplitTree(root: .split(
+            id: UUID(), direction: .vertical, ratio: SplitRatio(0.6), left: split(terminal, git).root, right: .leaf(lmStudio()))))])
+        let json = String(decoding: try snapshot.encoded(), as: UTF8.self)
+        let broken = json.replacingOccurrences(of: "\"windowsWithAllPanes\":[", with: "\"windowsWithAllPanes\":1,\"x\":[")
+        #expect(broken != json)
+        let decoded = try #require(HostLayoutSnapshot.decode(Data(broken.utf8)))
+        #expect(decoded.windowsWithAllPanes == nil)
+        #expect(decoded.restorable == snapshot.windowsWithViews)
     }
 
     @Test(arguments: [PaneContentKind.gitStatus, .processStatus])

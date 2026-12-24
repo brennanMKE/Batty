@@ -32,6 +32,12 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// the remote copy but not `remoteView` drops such a Pane rather than
 /// rebuilding it as a view of this Mac.
 ///
+/// An LM Studio Dashboard and a Pane of a kind this Batty doesn't know or
+/// offer (#1223) go only in a fourth copy, `windowsWithAllPanes`, written only
+/// when it differs. A build without it drops a Session from the remote copy
+/// when it finds a Pane there that it can neither build nor hold back, and with
+/// it the Session's remote Tabs. So it must never see these.
+///
 /// Every field added after schema 1 is optional, so a file written before it
 /// still decodes, and an older Batty ignores the keys it doesn't know.
 public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
@@ -202,8 +208,33 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// remoteViewKind`. A Pane with this key reads a server, even when
         /// the record can't be read: it is then dropped, never built local.
         var remoteView: RemoteView?
+        /// The `ProjectPane` an `.unavailable` Pane stands for, as JSON text.
+        /// Present only in `windowsWithAllPanes`. As text, a damaged one costs
+        /// only its Pane.
+        var storedPane: String?
 
         var isRemoteView: Bool { remoteView != nil }
+
+        /// False for a Pane that only fills a place: a Session with no other
+        /// Pane is neither captured nor restored. So is one of a kind this
+        /// build can't name, which it never shows.
+        var standsAlone: Bool {
+            guard let kind, !isRemoteView else { return true }
+            return PaneContentKind(rawValue: kind).map(HostLayoutSnapshot.standsAlone) ?? false
+        }
+
+        /// Nil when `storedPane` is missing or can't be read.
+        @MainActor
+        var unavailablePane: ProjectPane? {
+            storedPane.flatMap { try? JSONDecoder().decode(ProjectPane.self, from: Data($0.utf8)) }
+        }
+    }
+
+    static func standsAlone(_ kind: PaneContentKind) -> Bool {
+        switch kind {
+        case .lmStudioDashboard, .unavailable: false
+        case .terminal, .gitStatus, .processStatus, .systemMetrics, .logs: true
+        }
     }
 
     /// The `kind` a view Pane that reads a server is written under.
@@ -438,6 +469,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
     var windows: [Window]
     var windowsWithViews: [Window]?
     var windowsWithRemote: [Window]?
+    var windowsWithAllPanes: [Window]?
     /// `SessionProjectBase.text` by Session id. Here and not in `Session`, so
     /// it is written once and not in each copy of the Windows. As text, a
     /// damaged one fails alone, when it is used.
@@ -445,7 +477,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
 
     /// What a restore builds: the fullest copy there is.
     var restorable: [Window] {
-        windowsWithRemote ?? windowsWithViews ?? windows
+        windowsWithAllPanes ?? windowsWithRemote ?? windowsWithViews ?? windows
     }
 
     var isEmpty: Bool {
@@ -515,9 +547,9 @@ nonisolated extension HostLayoutSnapshot {
 
         // Fullest first; each copy's losses are a range of their own.
         var copies: [(key: CodingKeys, windows: [Window]?, losses: Range<Int>)] = []
-        for key in [CodingKeys.windowsWithRemote, .windowsWithViews, .windows] {
+        for key in [CodingKeys.windowsWithAllPanes, .windowsWithRemote, .windowsWithViews, .windows] {
             let before = losses?.count ?? 0
-            // The two fuller copies are written only when they differ.
+            // The fuller copies are written only when they differ.
             let isPresent = key == .windows || container.contains(key)
             let windows: [Window]? = isPresent ? decoder.lossyArray(container, key) : nil
             copies.append((key, windows, before..<(losses?.count ?? before)))
@@ -537,9 +569,10 @@ nonisolated extension HostLayoutSnapshot {
             decoder.recordLayoutLoss(copies[fullest].key)
             copies[fullest].windows = unique
         }
-        windowsWithRemote = copies[0].windows
-        windowsWithViews = copies[1].windows
-        windows = copies[2].windows ?? []
+        windowsWithAllPanes = copies[0].windows
+        windowsWithRemote = copies[1].windows
+        windowsWithViews = copies[2].windows
+        windows = copies[3].windows ?? []
         projectBases = Self.readableBases(container)
     }
 
@@ -756,18 +789,19 @@ nonisolated extension HostLayoutSnapshot.Tab {
         openedByAgent = (try? container.decodeIfPresent(Bool.self, forKey: .openedByAgent)) == true ? true : nil
     }
 
-    /// Whether an unreadable Tab was, or could have been, remote. Only the
-    /// remote copy has remote Tabs, so elsewhere one with no `remote` key was
+    /// Whether an unreadable Tab was, or could have been, remote. Only the two
+    /// fullest copies have remote Tabs, so elsewhere one with no `remote` key was
     /// local.
     static func mayBeRemote(_ decoder: Decoder) -> Bool {
         if let container = try? decoder.container(keyedBy: CodingKeys.self) { return container.contains(.remote) }
-        return HostLayoutSnapshot.isInRemoteCopy(decoder)
+        return HostLayoutSnapshot.isInCopyWithRemote(decoder)
     }
 }
 
 nonisolated extension HostLayoutSnapshot {
-    fileprivate static func isInRemoteCopy(_ decoder: Decoder) -> Bool {
-        decoder.codingPath.first?.stringValue == CodingKeys.windowsWithRemote.stringValue
+    fileprivate static func isInCopyWithRemote(_ decoder: Decoder) -> Bool {
+        let copy = decoder.codingPath.first?.stringValue
+        return copy == CodingKeys.windowsWithRemote.stringValue || copy == CodingKeys.windowsWithAllPanes.stringValue
     }
 }
 
@@ -802,9 +836,12 @@ nonisolated extension HostLayoutSnapshot.Pane {
         } else {
             remoteView = nil
         }
+        // Not `lossy`: it costs only this Pane, which older files don't have at
+        // all, and no reason to set the whole file aside.
+        storedPane = try? container.decodeIfPresent(String.self, forKey: .storedPane)
         // A terminal Pane that lost every Tab opens a fresh shell, which is
         // wrong where a remote Tab was.
-        if tabs == nil, HostLayoutSnapshot.isInRemoteCopy(decoder) { lostRemoteTab = true }
+        if tabs == nil, HostLayoutSnapshot.isInCopyWithRemote(decoder) { lostRemoteTab = true }
         if kind == nil, remoteView == nil, self.tabs.isEmpty, lostRemoteTab {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "the Pane's remote Tabs are unreadable"))
         }
@@ -834,21 +871,28 @@ extension HostLayoutSnapshot {
     /// `windowsWithViews` also keeps Git Status, Process Status and System
     /// Metrics Panes, and is nil when it would be the same.
     /// `windowsWithRemote` also keeps remote Tabs, and is nil when it would
-    /// be the same as the views copy.
+    /// be the same as the views copy. `windowsWithAllPanes` also keeps the
+    /// Panes that only fill a place (`standsAlone`), and is nil when there are
+    /// none.
     ///
     /// `held` is the launch's remote copy when remote Tabs or remote view
     /// Panes were held back because their gate was closed; its records of
-    /// those kinds are put back into the remote copy (`mergingHeld`).
+    /// those kinds are put back into the two fullest copies (`mergingHeld`).
     @MainActor
     static func capture(windows: [WindowRuntime], frame: (WindowID) -> CGRect?, held: HeldRemote? = nil) -> HostLayoutSnapshot {
         let terminals = capture(windows: windows, frame: frame, include: Include(views: false, remote: false))
         let views = capture(windows: windows, frame: frame, include: Include(views: true, remote: false))
         var remote = capture(windows: windows, frame: frame, include: Include(views: true, remote: true))
-        if let held { remote = mergingHeld(remote, held: held) }
+        var all = capture(windows: windows, frame: frame, include: Include(views: true, remote: true, all: true))
+        if let held {
+            all = mergingHeld(all, held: held)
+            remote = mergingHeld(remote, held: held.standingAlone)
+        }
         var snapshot = HostLayoutSnapshot(
             windows: terminals,
             windowsWithViews: views == terminals ? nil : views,
-            windowsWithRemote: remote == views ? nil : remote
+            windowsWithRemote: remote == views ? nil : remote,
+            windowsWithAllPanes: all == remote ? nil : all
         )
         snapshot.projectBases = projectBases(of: windows, held: held, in: snapshot)
         return snapshot
@@ -871,6 +915,8 @@ extension HostLayoutSnapshot {
     private struct Include {
         var views: Bool
         var remote: Bool
+        /// Also Panes that only fill a place.
+        var all = false
         var startup = false
     }
 
@@ -888,7 +934,8 @@ extension HostLayoutSnapshot {
     private static func capture(session: SessionRuntime, include: Include) -> Session? {
         var include = include
         include.startup = session.projectID != nil
-        guard let layout = capture(node: session.tree.root, include: include) else { return nil }
+        guard let layout = capture(node: session.tree.root, include: include),
+              layout.panes.contains(where: \.standsAlone) else { return nil }
         return Session(
             id: session.id,
             title: session.title,
@@ -946,8 +993,8 @@ extension HostLayoutSnapshot {
     }
 
     /// A view Pane is kept only when its content is the local one of its
-    /// kind, so a placeholder standing in for another kind of content
-    /// isn't restored as a local view. One whose source is a server is kept
+    /// kind, so a placeholder standing in for a server's view isn't restored
+    /// as a local one. The one for an unknown kind keeps the stored Pane. One whose source is a server is kept
     /// only in the remote copy (`remoteViewPane`); one whose content reads a
     /// server under a source of this Mac is never kept.
     @MainActor
@@ -990,8 +1037,13 @@ extension HostLayoutSnapshot {
                 logsPredicate: settings.isPredicateBlank ? nil : settings.predicate,
                 logsLevel: settings.level == .default ? nil : settings.level.rawValue
             )
-        case .lmStudioDashboard, .unavailable:
-            return nil
+        case .lmStudioDashboard:
+            return include.all ? viewPane(pane) : nil
+        case .unavailable:
+            guard include.all, let text = (pane.content as? UnavailableViewPaneContent)?.storedText else { return nil }
+            var kept = viewPane(pane)
+            kept.storedPane = text
+            return kept
         }
     }
 
@@ -1106,6 +1158,9 @@ extension HostLayoutSnapshot {
                 self.init(metricsSort: sort == .default ? nil : MetricsSort(sort))
             case .logs(let settings):
                 self.init(logs: settings)
+            case .lmStudioDashboard, .unavailable:
+                // `RemoteView.kinds` has neither.
+                self.init()
             }
         }
     }
@@ -1148,6 +1203,31 @@ nonisolated extension HostLayoutSnapshot {
         var views: Bool
         /// `HostLayoutSnapshot.projectBases` of that launch.
         var projectBases: [String: String] = [:]
+
+        /// Whether something of Session `id` was held back, which the open
+        /// Session then lacks.
+        func holds(sessionID id: UUID) -> Bool {
+            guard let session = windows.flatMap(\.sessions).first(where: { $0.id == id }) else { return false }
+            return session.layout.panes.contains { pane in
+                (views && pane.remoteView?.record != nil) || (tabs && pane.tabs.contains { $0.remote?.record != nil })
+            }
+        }
+
+        /// Without the Panes that only fill a place, for the remote copy.
+        var standingAlone: HeldRemote {
+            var held = self
+            held.windows = windows.map { window in
+                var window = window
+                window.sessions = window.sessions.compactMap { session in
+                    guard let layout = session.layout.standingAlone else { return nil }
+                    var session = session
+                    session.layout = layout
+                    return session
+                }
+                return window
+            }
+            return held
+        }
     }
 
     /// Puts the remote records of `held` (a launch's remote copy that the
@@ -1167,6 +1247,10 @@ nonisolated extension HostLayoutSnapshot {
     ///
     /// A held remote view Pane goes back by the same rules as an all-remote
     /// Pane. Only records of a kind `held` names are put back.
+    ///
+    /// A Pane that only fills a place (`Pane.standsAlone`) goes back with an
+    /// all-remote Session, which was never shown. In any other Session it was
+    /// shown, so it follows what the user did to it.
     ///
     /// A held record is skipped when `fresh` already has its Tab id or a
     /// remote Tab on the same server and terminal, or its Pane id; a record
@@ -1208,6 +1292,12 @@ nonisolated extension HostLayoutSnapshot {
             }
         }
 
+        /// `isAllHeld` for a whole Session: it was never shown, whatever Panes
+        /// that only fill a place it also has.
+        private func isHeldSession(_ layout: Node) -> Bool {
+            layout.standingAlone.map(isAllHeld) ?? false
+        }
+
         private static func key(_ record: RemoteTab.Record) -> String {
             "\(record.pin)/\(record.terminalID)"
         }
@@ -1227,6 +1317,8 @@ nonisolated extension HostLayoutSnapshot {
                 guard holdsViews, pane.remoteView?.record != nil, !paneIDs.contains(pane.id) else { return nil }
                 paneIDs.insert(pane.id)
                 return .pane(pane)
+            case .pane(let pane) where !pane.standsAlone:
+                return paneIDs.insert(pane.id).inserted ? .pane(pane) : nil
             case .pane(var pane):
                 pane.tabs = pane.tabs.compactMap { take($0) }
                 guard let first = pane.tabs.first else { return nil }
@@ -1243,9 +1335,9 @@ nonisolated extension HostLayoutSnapshot {
         }
 
         mutating func merge(_ session: Session, from window: Window) {
-            if isAllHeld(session.layout) {
+            if isHeldSession(session.layout) {
                 guard !windows.contains(where: { $0.sessions.contains { $0.id == session.id } }) else { return }
-                guard let layout = taken(session.layout) else { return }
+                guard let layout = taken(session.layout), layout.panes.contains(where: \.standsAlone) else { return }
                 var restored = session
                 restored.layout = layout
                 if !layout.panes.contains(where: { $0.id == session.focusedPaneID }) { restored.focusedPaneID = nil }
@@ -1261,7 +1353,10 @@ nonisolated extension HostLayoutSnapshot {
                 return
             }
             var layout = windows[w].sessions[s].layout
-            mergeNode(session.layout, into: &layout)
+            // One that is gone is no sibling to put a held Pane beside.
+            let open = Set(layout.panes.map(\.id))
+            guard let held = session.layout.keeping({ $0.standsAlone || open.contains($0.id) }) else { return }
+            mergeNode(held, into: &layout)
             windows[w].sessions[s].layout = layout
         }
 
@@ -1343,6 +1438,23 @@ nonisolated extension HostLayoutSnapshot.Node {
         switch self {
         case .pane(let pane): pane.id
         case .split(let id, _, _, _, _): id
+        }
+    }
+
+    /// Without the Panes that only fill a place; nil when nothing is left.
+    var standingAlone: Self? { keeping(\.standsAlone) }
+
+    /// Without the Panes that `isKept` refuses; nil when nothing is left.
+    func keeping(_ isKept: (HostLayoutSnapshot.Pane) -> Bool) -> Self? {
+        switch self {
+        case .pane(let pane):
+            return isKept(pane) ? self : nil
+        case .split(let id, let direction, let ratio, let first, let second):
+            switch (first.keeping(isKept), second.keeping(isKept)) {
+            case let (first?, second?): return .split(id: id, direction: direction, ratio: ratio, first: first, second: second)
+            case let (side?, nil), let (nil, side?): return side
+            case (nil, nil): return nil
+            }
         }
     }
 
@@ -1456,6 +1568,9 @@ enum HostLayoutRestorer {
         case processStatus(target: ProcessStatusPaneContent.Target?, pinnedIdentity: ProcessInspector.ListedIdentity?)
         case systemMetrics(sort: ProcessRowSort)
         case logs(LogsStreamSettings)
+        case lmStudioDashboard
+        /// The stored Pane of a kind this build doesn't know or offer.
+        case unavailable(ProjectPane)
     }
 
     static func liveViewContent(_ spec: ViewSpec, tabLookup: @escaping (UUID) -> TabRuntime?) -> (any PaneContentLifecycle)? {
@@ -1471,6 +1586,10 @@ enum HostLayoutRestorer {
             return content
         case .logs(let settings):
             return LogsPaneContent(settings: settings)
+        case .lmStudioDashboard:
+            return PaneRuntime.makeContent(for: .lmStudioDashboard)
+        case .unavailable(let stored):
+            return UnavailableViewPaneContent(storedPane: stored)
         }
     }
 
@@ -1489,7 +1608,7 @@ enum HostLayoutRestorer {
         snapshot.restorable.compactMap { window in
             // The Session that ends up selected, worked out first so only its
             // view Panes are resumed and every other Session's stay suspended.
-            let buildable = window.sessions.filter { $0.layout.panes.contains { isBuildable($0, flags: flags, remote: remote) } }
+            let buildable = window.sessions.filter { $0.layout.panes.contains { $0.standsAlone && isBuildable($0, flags: flags, remote: remote) } }
             let selected = window.selectedSessionID.flatMap { id in buildable.contains { $0.id == id } ? id : nil } ?? buildable.first?.id
             let sessions = window.sessions.compactMap {
                 makeSession($0, isSelected: $0.id == selected, checkBackground: checkBackground, makeViewContent: makeViewContent, flags: flags, remote: remote, makeTab: makeTab)
@@ -1509,7 +1628,7 @@ enum HostLayoutRestorer {
         }
     }
 
-    /// Nil when no Pane of `session` can be built. Every view Pane is made
+    /// Nil when no Pane of `session` that stands alone can be built. Every view Pane is made
     /// suspended; when `isSelected`, the visible ones are resumed once the
     /// Session's tree exists.
     static func makeSession(
@@ -1522,7 +1641,7 @@ enum HostLayoutRestorer {
         makeTab: @escaping MakeTab
     ) -> SessionRuntime? {
         let built = session.layout.panes.filter { isBuildable($0, flags: flags, remote: remote) }
-        guard !built.isEmpty else {
+        guard built.contains(where: \.standsAlone) else {
             logger.notice("not restoring session \(session.id, privacy: .public): no Pane of a kind this build restores")
             return nil
         }
@@ -1541,7 +1660,8 @@ enum HostLayoutRestorer {
             makeTab: makeTab,
             remote: remote
         )
-        guard let root = makeNode(session.layout, context) else { return nil }
+        guard let root = makeNode(session.layout, context),
+              root.allLeafPanes.contains(where: { HostLayoutSnapshot.standsAlone($0.kind) }) else { return nil }
         let colorIndex = SessionColor.allCases.indices.contains(session.colorIndex) ? session.colorIndex : 0
         let runtime = SessionRuntime(
             id: session.id,
@@ -1649,9 +1769,9 @@ enum HostLayoutRestorer {
 
     private static func isRestorable(_ kind: PaneContentKind, flags: FeatureFlags) -> Bool {
         switch kind {
-        case .gitStatus, .processStatus, .systemMetrics: true
+        case .gitStatus, .processStatus, .systemMetrics, .lmStudioDashboard, .unavailable: true
         case .logs: kind.isOffered(flags: flags)
-        case .terminal, .lmStudioDashboard, .unavailable: false
+        case .terminal: false
         }
     }
 
@@ -1660,7 +1780,7 @@ enum HostLayoutRestorer {
             guard remote.viewsOpen, let record = view.record else { return false }
             return isRestorable(record.kind, flags: flags)
         }
-        guard pane.kind == nil else { return viewKind(pane, flags: flags) != nil }
+        guard pane.kind == nil else { return viewKind(pane, flags: flags).flatMap { viewSpec(pane, kind: $0) } != nil }
         return pane.tabs.isEmpty || pane.tabs.contains { remote.builds($0) }
     }
 
@@ -1675,7 +1795,9 @@ enum HostLayoutRestorer {
             predicate: pane.logsPredicate ?? "",
             level: pane.logsLevel.flatMap(LogsQueryLevel.init(rawValue:)) ?? .default
         ))
-        case .terminal, .lmStudioDashboard, .unavailable: nil
+        case .lmStudioDashboard: .lmStudioDashboard
+        case .unavailable: pane.unavailablePane.map { .unavailable($0) }
+        case .terminal: nil
         }
     }
 

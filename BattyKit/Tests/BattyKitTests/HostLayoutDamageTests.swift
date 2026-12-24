@@ -25,7 +25,7 @@ struct HostLayoutDamageTests {
 
     /// Every optional field set somewhere, in the shape `capture` writes.
     private struct Fixture {
-        let full: Layout.Session, remoteOnly: Layout.Session, plain: Layout.Session
+        let full: Layout.Session, remoteOnly: Layout.Session, plain: Layout.Session, placeholder: Layout.Session
         let snapshot: Layout
 
         init() {
@@ -64,6 +64,11 @@ struct HostLayoutDamageTests {
             let plain = session("Plain", .pane(terminal(tabs: [Layout.Tab(id: UUID(), titleOverride: "keep")])))
             let remoteView = Layout.Pane(id: UUID(), isHidden: false, activeTabID: nil, tabs: [], kind: Layout.remoteViewKind, remoteView: Layout.RemoteView(serverPin: "aa11bb22cc33dd44", kind: PaneContentKind.gitStatus.rawValue))
             let remoteOnly = session("Remote", .split(id: UUID(), direction: .horizontal, ratio: 0.5, first: .pane(terminal(tabs: [remoteTab()])), second: .pane(remoteView)))
+            let beside = terminal(tabs: [Layout.Tab(id: UUID())])
+            let unavailable = Layout.Pane(id: UUID(), isHidden: false, activeTabID: nil, tabs: [], kind: PaneContentKind.unavailable.rawValue, storedPane: #"{"kind":"future-view"}"#)
+            let placeholder = session("Placeholder", .split(id: UUID(), direction: .vertical, ratio: 0.4, first: .pane(beside), second: .pane(unavailable)))
+            var withoutPlaceholder = placeholder
+            withoutPlaceholder.layout = .pane(beside)
             let window = UUID(), frame = Layout.Rect(x: 1, y: 2, width: 300, height: 400)
             func windows(_ sessions: [Layout.Session]) -> [Layout.Window] {
                 [Layout.Window(id: window, frame: frame, sessions: sessions, selectedSessionID: plain.id)]
@@ -71,10 +76,12 @@ struct HostLayoutDamageTests {
             self.full = full
             self.plain = plain
             self.remoteOnly = remoteOnly
+            self.placeholder = placeholder
             snapshot = Layout(
-                windows: windows([fullSession(.pane(terminals)), plain]),
-                windowsWithViews: windows([full, plain]),
-                windowsWithRemote: windows([full, remoteOnly, plain]),
+                windows: windows([fullSession(.pane(terminals)), plain, withoutPlaceholder]),
+                windowsWithViews: windows([full, plain, withoutPlaceholder]),
+                windowsWithRemote: windows([full, remoteOnly, plain, withoutPlaceholder]),
+                windowsWithAllPanes: windows([full, remoteOnly, plain, placeholder]),
                 projectBases: [full.id.uuidString: "{}"]
             )
         }
@@ -169,7 +176,7 @@ struct HostLayoutDamageTests {
             return optional.subtracting(set)
         }
         let fixture = Fixture()
-        let windows = try #require(fixture.snapshot.windowsWithRemote)
+        let windows = try #require(fixture.snapshot.windowsWithAllPanes)
         let panes = windows.flatMap(\.sessions).flatMap(\.layout.panes)
         #expect(unset([fixture.snapshot]) == [])
         #expect(unset(windows) == [])
@@ -184,12 +191,12 @@ struct HostLayoutDamageTests {
         let fixture = Fixture()
         let root = try Self.json(fixture.snapshot)
         #expect(try Self.load(root) == .loaded(fixture.snapshot, losses: 0))
-        let original = try #require(fixture.snapshot.windowsWithRemote)
+        let original = try #require(fixture.snapshot.windowsWithAllPanes)
         let panes = original.flatMap(\.sessions).flatMap(\.layout.panes)
         let viewPanes = Set(panes.filter { $0.kind != nil }.map(\.id))
         let remotePanes = Set(panes.filter(\.isAllRemote).map(\.id))
         let remoteTabs = Set(panes.flatMap(\.tabs).filter(\.isRemote).map(\.id))
-        let all = Self.paths(root).filter { $0.first == .key("windowsWithRemote") }
+        let all = Self.paths(root).filter { $0.first == .key("windowsWithAllPanes") }
         #expect(all.count > 100)
 
         for path in all {
@@ -206,7 +213,7 @@ struct HostLayoutDamageTests {
                     #expect(!remotePanes.contains(pane.id) || !pane.tabs.isEmpty, "\(path) = \(new): a remote Pane would open a shell")
                     #expect(pane.tabs.allSatisfy { !remoteTabs.contains($0.id) || $0.isRemote }, "\(path) = \(new): a remote Tab became local")
                 }
-                // windowsWithRemote[0].sessions[n]…
+                // windowsWithAllPanes[0].sessions[n]…
                 guard path.count >= 4, case .index(let hit) = path[3] else { continue }
                 let sessions = read.restorable.flatMap(\.sessions)
                 for (index, session) in original[0].sessions.enumerated() where index != hit {
@@ -279,21 +286,21 @@ struct HostLayoutDamageTests {
     @Test func aSessionLostFromTheFullestCopyComesFromTheNext() throws {
         let fixture = Fixture()
         let root = try Self.json(fixture.snapshot)
-        let damaged = Self.setting(root, at: Self.copy("windowsWithRemote", .index(0), .key("sessions"), .index(0), .key("id"))[...], to: NSNull())
+        let damaged = Self.setting(root, at: Self.copy("windowsWithAllPanes", .index(0), .key("sessions"), .index(0), .key("id"))[...], to: NSNull())
         let read = try #require(Self.snapshot(try Self.load(damaged)))
         #expect(read.restorable.count == 1)
-        #expect(read.restorable[0].sessions == [fixture.full, fixture.remoteOnly, fixture.plain])
+        #expect(read.restorable[0].sessions == [fixture.full, fixture.remoteOnly, fixture.plain, fixture.placeholder])
     }
 
     @Test func fillingFromAnotherCopyNeverRepeatsATab() throws {
         let fixture = Fixture()
         let root = try Self.json(fixture.snapshot)
         // The fullest copy still has the Tab, under another Session id.
-        let damaged = Self.setting(root, at: Self.copy("windowsWithRemote", .index(0), .key("sessions"), .index(0), .key("id"))[...], to: UUID().uuidString)
-        let withLoss = Self.setting(damaged, at: Self.copy("windowsWithRemote", .index(0), .key("sessions"), .index(2), .key("title"))[...], to: NSNull())
+        let damaged = Self.setting(root, at: Self.copy("windowsWithAllPanes", .index(0), .key("sessions"), .index(0), .key("id"))[...], to: UUID().uuidString)
+        let withLoss = Self.setting(damaged, at: Self.copy("windowsWithAllPanes", .index(0), .key("sessions"), .index(2), .key("title"))[...], to: NSNull())
         let read = try #require(Self.snapshot(try Self.load(withLoss)))
         #expect(read.allTabIDs.count == Set(read.allTabIDs).count)
-        #expect(read.restorable[0].sessions.count == 3)
+        #expect(read.restorable[0].sessions.count == 4)
     }
 
     @Test func repeatedIDsKeepTheFirst() throws {
@@ -320,7 +327,7 @@ struct HostLayoutDamageTests {
     @Test func unreadableKindIsNotBuiltAsATerminal() throws {
         let fixture = Fixture()
         let root = try Self.json(fixture.snapshot)
-        let kind = Self.copy("windowsWithRemote", .index(0), .key("sessions"), .index(0), .key("layout"), .key("split"), .key("second"), .key("pane"), .key("_0"), .key("kind"))
+        let kind = Self.copy("windowsWithAllPanes", .index(0), .key("sessions"), .index(0), .key("layout"), .key("split"), .key("second"), .key("pane"), .key("_0"), .key("kind"))
         let read = try #require(Self.snapshot(try Self.load(Self.setting(root, at: kind[...], to: NSNull()))))
         let view = fixture.full.layout.panes[1].id
         let windows = HostLayoutRestorer.makeWindows(read, bellFeed: BellFeedStore(), firedReminders: FiredReminderStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero)) { tab, _ in

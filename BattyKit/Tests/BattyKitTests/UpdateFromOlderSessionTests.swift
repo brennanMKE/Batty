@@ -523,6 +523,211 @@ struct UpdateFromOlderSessionTests {
         #expect(tabs(try #require(model.save())).map(\.title) == ["build", "mine"])
     }
 
+    // MARK: - Panes over a relaunch (#1223)
+
+    private static func layout(with pane: ProjectPane) -> ProjectLayout {
+        ProjectLayout(root: .split(direction: .horizontal, children: [.pane(.terminal(tabs: [build, shell])), .pane(pane)]),
+                      preset: .horizontalSplit, splitFractions: [[0.7, 0.3]])
+    }
+
+    private func unknownPane() throws -> ProjectPane {
+        var pane = try #require(try UnknownPaneKindFixture.layout().panes.last)
+        pane.isHidden = false
+        return pane
+    }
+
+    private func bytes(_ pane: ProjectPane?) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return try encoder.encode(try #require(pane))
+    }
+
+    private func restored(_ w: World) throws -> World {
+        let (store, session) = try relaunch(w)
+        return World(fixture: w.fixture, store: store, backend: w.backend, id: w.id, session: session)
+    }
+
+    @Test func updateAfterARelaunchKeepsAnUnknownPane() throws {
+        let pane = try unknownPane()
+        let w = try restored(world(Self.layout(with: pane)))
+        let before = try w.stored()
+        w.tabs[1].titleOverride = "mine"
+        let saved = try #require(w.update().save())
+        #expect(tabs(saved).map(\.title) == ["build", "mine"])
+        #expect(try bytes(saved.layout.panes.last) == bytes(before.layout.panes.last))
+        #expect(saved.layout.splitFractions == [[0.7, 0.3]])
+    }
+
+    @Test func aPaneThatWasNotRestoredCausesNoQuestion() throws {
+        let pane = try unknownPane()
+        let w = try world(Self.layout(with: pane))
+        try w.receive(applying: false) {
+            $0.layout = ProjectLayout(root: .split(direction: .horizontal, children: [.pane(.terminal(tabs: [Self.build, Self.shell, Self.logs])), .pane(pane)]),
+                                      preset: .horizontalSplit, splitFractions: [[0.7, 0.3]])
+        }
+        let model = try restored(w).update()
+        #expect(model.openConflicts.isEmpty)
+        let saved = try #require(model.save())
+        #expect(tabs(saved) == [Self.build, Self.shell, Self.logs])
+        #expect(saved.layout.panes.map(\.kind) == [.terminal, .unavailable])
+    }
+
+    @Test func closingARestoredPlaceholderRemovesItFromTheProject() throws {
+        let w = try restored(world(Self.layout(with: unknownPane())))
+        let placeholder = try #require(w.session.tree.allPanes.last)
+        #expect(placeholder.kind == .unavailable)
+        #expect(!w.session.tree.removePane(id: placeholder.id), "the tree isn't empty")
+        let model = w.update()
+        #expect(model.openConflicts.isEmpty)
+        #expect(try #require(model.save()).layout.panes.map(\.kind) == [.terminal])
+    }
+
+    /// Restored by hand, without the live content: that would ask `lms`.
+    @Test func updateAfterARelaunchKeepsTheLMStudioDashboard() throws {
+        let w = try world(Self.layout(with: ProjectPane(kind: .lmStudioDashboard)))
+        let snapshot = try #require(HostLayoutSnapshot.decode(try HostLayoutSnapshot.capture(windows: w.store.windows) { _ in nil }.encoded()))
+        let stored = try #require(snapshot.restorable.flatMap(\.sessions).first { $0.id == w.session.id })
+        let session = try #require(HostLayoutRestorer.makeSession(stored, makeViewContent: { _, _ in nil }) { stored, _ in
+            TabRuntime(id: stored.id, titleOverride: stored.titleOverride, workingDirectory: stored.workingDirectory, hostBridgeFactory: .disabled)
+        })
+        session.setProjectBase(w.session.projectBase?.project)
+        let store = AppStateStore(
+            sessions: [session], nameCache: SessionNameCache(fileURL: nil, debounce: .zero), preferences: w.fixture.testDefaults.defaults,
+            projectsFileURL: w.fixture.projectsFile, backgroundGate: .acceptingEveryImage(defaults: w.fixture.testDefaults.defaults))
+        store.projectBackgrounds = w.fixture.library
+        let after = World(fixture: w.fixture, store: store, backend: w.backend, id: w.id, session: session)
+        after.tabs[1].titleOverride = "mine"
+        let saved = try #require(after.update().save())
+        #expect(tabs(saved).map(\.title) == ["build", "mine"])
+        #expect(saved.layout.panes.map(\.kind) == [.terminal, .lmStudioDashboard])
+    }
+
+    // MARK: - Tabs held back while Remote Terminals was off (#1223)
+
+    /// `w` after a relaunch with Remote Terminals off, where the Tabs from
+    /// `first` on were on a server.
+    private func relaunchHoldingTabs(_ w: World, from first: Int = 1) throws -> World {
+        var snapshot = HostLayoutSnapshot.capture(windows: w.store.windows) { _ in nil }
+        #expect(snapshot.windowsWithViews == nil, "test setup: terminals only")
+        var full = snapshot.windows
+        func edit(_ windows: inout [HostLayoutSnapshot.Window], _ change: (inout HostLayoutSnapshot.Pane) -> Void) throws {
+            let index = try #require(windows[0].sessions.firstIndex { $0.id == w.session.id })
+            windows[0].sessions[index].layout.updatePane(id: w.firstPane.id, change)
+        }
+        try edit(&full) { pane in
+            for index in pane.tabs.indices where index >= first {
+                pane.tabs[index].workingDirectory = nil
+                pane.tabs[index].remote = HostLayoutSnapshot.RemoteTab(serverPin: "aa11bb22", terminalID: "t\(index)", role: "controller")
+            }
+        }
+        try edit(&snapshot.windows) { $0.tabs.removeSubrange(first...) }
+        snapshot.windowsWithRemote = full
+        w.fixture.testDefaults.defaults.set(false, forKey: SettingsPreference.remoteTerminalsEnabledKey)
+        let store = AppStateStore(
+            nameCache: SessionNameCache(fileURL: nil, debounce: .zero),
+            preferences: w.fixture.testDefaults.defaults,
+            projectsFileURL: w.fixture.projectsFile,
+            backgroundGate: .acceptingEveryImage(defaults: w.fixture.testDefaults.defaults),
+            layoutSnapshot: HostLayoutSnapshot.decode(try snapshot.encoded()))
+        store.projectBackgrounds = w.fixture.library
+        let session = try #require(store.windows.flatMap(\.sessions).first { $0.projectID == w.id })
+        #expect(session.tree.allPanes[0].tabs.count == first, "test setup: the rest was held back")
+        #expect(session.projectBase != nil)
+        return World(fixture: w.fixture, store: store, backend: w.backend, id: w.id, session: session)
+    }
+
+    @Test func updateWithRemoteTerminalsOffAsksAndUseTheSavedOnesKeepsTheTabs() throws {
+        let w = try relaunchHoldingTabs(world())
+        w.addTab("extra", in: "api")
+        let before = try w.stored()
+        for _ in 0..<2 {
+            let model = w.update()
+            #expect(model.notice == .tabsNotReopened)
+            #expect(model.save() == nil)
+            let conflict = try #require(model.pendingConflict)
+            #expect(conflict.source == .tabsNotReopened && conflict.groups == [.layout])
+            #expect(conflict.layoutLoss == ProjectLayoutLoss(tabs: ["shell"]))
+            let message = ProjectEditorViewModel.message(for: conflict)
+            #expect(message.contains("Remote Terminals was off") && !message.contains("Changed both"))
+            #expect(try w.stored().layout.isSameDefinition(as: before.layout))
+            // Then the next Update asks again.
+            try answer(model, .useSaved)
+            #expect(tabs(try #require(model.save())) == [Self.build, Self.shell])
+        }
+    }
+
+    @Test func keepMineRemovesTheHeldTabsAndIsNotAskedAgain() throws {
+        let w = try relaunchHoldingTabs(world())
+        let model = w.update()
+        model.save()
+        try answer(model, .keepMine)
+        #expect(tabs(try w.stored()) == [Self.build])
+        w.tabs[0].titleOverride = "mine"
+        let again = w.update()
+        #expect(again.notice == nil)
+        #expect(tabs(try #require(again.save())).map(\.title) == ["mine"])
+    }
+
+    /// The Tab was taken out of the Project on another Mac.
+    @Test func updateWithRemoteTerminalsOffAndNothingMissingAsksNothing() throws {
+        let old = try world()
+        try old.receive(applying: false) { $0.layout = Self.layout([Self.build]) }
+        let w = try relaunchHoldingTabs(old)
+        let model = w.update()
+        #expect(model.openConflicts.isEmpty)
+        #expect(tabs(try #require(model.save())) == [Self.build])
+    }
+
+    /// The saved Project has none of the Tabs that were held back, so the
+    /// question isn't about them.
+    @Test func aConflictThatLosesNothingIsNotBlamedOnTheHeldTabs() throws {
+        let old = try world()
+        try old.receive(applying: false) { $0.layout = Self.layout([ProjectTab(title: Self.build.title, workingDirectory: "web", startupCommand: Self.build.startupCommand)]) }
+        let w = try relaunchHoldingTabs(old)
+        let model = w.update()
+        #expect(model.notice == .conflictSinceOpened([.layout]))
+        #expect(model.save() == nil)
+        let conflict = try #require(model.pendingConflict)
+        #expect(conflict.source == .olderSession && conflict.layoutLoss.isEmpty)
+        #expect(ProjectEditorViewModel.message(for: conflict).contains("Changed both"))
+    }
+
+    @Test func aTabOpenedSinceIsNotTakenForAHeldOne() throws {
+        let w = try relaunchHoldingTabs(world(Self.layout([Self.build, ProjectTab(workingDirectory: "web")])))
+        w.firstPane.tabs.append(TabRuntime(workingDirectory: w.fixture.root.appendingPathComponent("api").path, hostBridgeFactory: .disabled))
+        let model = w.update()
+        #expect(model.save() == nil)
+        #expect(model.pendingConflict?.layoutLoss == ProjectLayoutLoss(tabs: ["web"]))
+    }
+
+    @Test func aChangeFromAnotherMacIsKeptWhenTabsWereHeld() throws {
+        let old = try world()
+        try old.receive(applying: false) {
+            $0.color = .orange
+            $0.theme = .both("Dracula")
+        }
+        let w = try relaunchHoldingTabs(old)
+        let model = w.update()
+        model.save()
+        #expect(model.pendingConflict?.groups == [.layout])
+        try answer(model, .keepMine)
+        let saved = try w.stored()
+        #expect(saved.color == .orange && saved.theme == .both("Dracula"))
+        #expect(tabs(saved) == [Self.build])
+    }
+
+    @Test(arguments: [true, false])
+    func fromSessionRefusesWhileTabsAreHeldBack(hasBase: Bool) async throws {
+        let w = try relaunchHoldingTabs(world())
+        if !hasBase { w.session.projectBase = nil }
+        let before = try w.stored()
+        guard case .failure(let message) = await w.store.editProjectForXPC(ProjectWriteRequest(target: "Site", layout: .fromSession(w.session.id))) else {
+            Issue.record("saved"); return
+        }
+        #expect(message.contains("Remote Terminals was off when Batty started; saving would remove 1 Tab from the Project"))
+        #expect(try w.stored() == before)
+    }
+
     // MARK: - After a relaunch
 
     private func relaunch(_ w: World) throws -> (AppStateStore, SessionRuntime) {

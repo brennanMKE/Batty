@@ -7,6 +7,13 @@ import Foundation
 /// writes it back unchanged.
 public final class UnavailableViewPaneContent: PaneContentLifecycle {
     public let storedPane: ProjectPane
+    /// `storedPane` for the terminal layout file, encoded once and not at each
+    /// write of that file. Nil when it can't be encoded.
+    private(set) lazy var storedText: String? = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(storedPane)).map { String(decoding: $0, as: UTF8.self) }
+    }()
     private let controller = PaneLifecycleController()
 
     public init(storedPane: ProjectPane) {

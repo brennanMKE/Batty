@@ -98,6 +98,8 @@ struct ProjectEditorConflict: Equatable {
         case olderSession
         /// An Update from a Session that Batty can't compare with it.
         case unknownSession
+        /// An Update from a Session that lacks Tabs held back at launch.
+        case tabsNotReopened
     }
 
     var projectName: String { saved.name }
@@ -127,6 +129,8 @@ enum ProjectEditorNotice: Equatable {
     case conflictSinceOpened(Set<ProjectRebaseGroup>)
     /// Nothing says whether the Session or the stored Project is newer.
     case unknownSession
+    /// The Session lacks Tabs that were held back when Batty started.
+    case tabsNotReopened
 }
 
 /// What a folder panel was opened for. The Tabs can change places while it is
@@ -917,8 +921,9 @@ final class ProjectEditorViewModel {
         draft?.captureWasShown()
         if tookStored, draft?.comparesWithSession == true { showsStoredChanges = true }
         // Without a base, a Pane or Tab the Session doesn't have may be one the
-        // user closed there, or one that is newer than the Session.
-        if let draft, draft.sessionBaseIsUnknown, let base = draft.base, !base.layout.missing(from: draft.makeProject().layout).isEmpty {
+        // user closed there, or one that is newer than the Session. After a
+        // launch with Remote Terminals off it may be one that wasn't reopened.
+        if let draft, draft.asksAboutLayoutLoss, let base = draft.base, !draft.layoutLoss(from: base).isEmpty {
             conflicts.insert(.layout)
         }
         backgroundImageState = imageState(of: draft?.background)
@@ -1045,6 +1050,7 @@ final class ProjectEditorViewModel {
     }
 
     private func conflictSource(_ draft: ProjectDraft) -> ProjectEditorConflict.Source {
+        if draft.lacksHeldTabs, openConflicts.contains(.layout), let base = draft.base, !draft.layoutLoss(from: base).isEmpty { return .tabsNotReopened }
         if draft.comparesWithSession { return .olderSession }
         return draft.sessionBaseIsUnknown && openConflicts == [.layout] ? .unknownSession : .edits
     }
@@ -1059,6 +1065,7 @@ final class ProjectEditorViewModel {
             case .edits: return .conflict(open)
             case .olderSession: return .conflictSinceOpened(open)
             case .unknownSession: return .unknownSession
+            case .tabsNotReopened: return .tabsNotReopened
             }
         }
         guard showsStoredChanges else { return nil }
@@ -1853,7 +1860,7 @@ final class ProjectEditorViewModel {
             saved: ProjectDraft.normalized(stored), groups: open,
             lostCommands: Self.concernsCommands(open) ? stored.startupCommands(missingFrom: layout).map(\.command) : [],
             navigation: navigation, source: source,
-            layoutLoss: source != .edits && open.contains(.layout) ? stored.layout.missing(from: layout) : ProjectLayoutLoss())
+            layoutLoss: source != .edits && open.contains(.layout) ? draft.layoutLoss(from: stored) : ProjectLayoutLoss())
     }
 
     /// Opens the stored Project through `openProject`. Unavailable while
@@ -2051,6 +2058,8 @@ extension ProjectEditorViewModel {
             String(localized: "This Project was changed after this Session was opened, and differs in: \(names(of: groups).formatted(.list(type: .and))). Saving asks which to keep.", comment: "Project Editor: the line above the header of an Update Project; the argument is a list such as: the name and the color")
         case .unknownSession:
             String(localized: "The saved Project has Panes or Tabs that this Session doesn\u{2019}t have, and Batty can\u{2019}t tell which of them is newer. Saving asks which to keep.", comment: "Project Editor: the line above the header of an Update Project")
+        case .tabsNotReopened:
+            String(localized: "Some of this Session\u{2019}s Tabs weren\u{2019}t reopened, because Remote Terminals was off when Batty started. Saving asks which layout to keep.", comment: "Project Editor: the line above the header of an Update Project")
         }
     }
 
@@ -2062,15 +2071,22 @@ extension ProjectEditorViewModel {
             String(localized: "\u{201C}\(conflict.projectName)\u{201D} has changed since this Session was opened", comment: "Project Editor: title of the question Save asks for an Update Project from a Session older than the Project")
         case .unknownSession:
             String(localized: "\u{201C}\(conflict.projectName)\u{201D} has a different layout than this Session", comment: "Project Editor: title of the question Save asks for an Update Project from a Session that Batty can't compare")
+        case .tabsNotReopened:
+            String(localized: "\u{201C}\(conflict.projectName)\u{201D} has Tabs that weren\u{2019}t reopened in this Session", comment: "Project Editor: title of the question Save asks for an Update Project from a Session whose remote Tabs weren't reopened")
         }
     }
 
     static func message(for conflict: ProjectEditorConflict) -> String {
         var parts: [String] = []
+        var changed = conflict.groups
+        if conflict.source == .tabsNotReopened {
+            parts.append(String(localized: "Some of this Session\u{2019}s Tabs weren\u{2019}t reopened, because Remote Terminals was off when Batty started.", comment: "Project Editor conflict question for an Update Project"))
+            changed.remove(.layout)
+        }
         if conflict.source == .unknownSession {
             parts.append(String(localized: "Batty can\u{2019}t tell whether this Session or the saved Project is newer.", comment: "Project Editor conflict question for an Update Project"))
-        } else {
-            parts.append(String(localized: "Changed both here and in the saved Project: \(names(of: conflict.groups).formatted(.list(type: .and))).", comment: "Project Editor conflict question; the argument is a list such as: the name and the color"))
+        } else if !changed.isEmpty {
+            parts.append(String(localized: "Changed both here and in the saved Project: \(names(of: changed).formatted(.list(type: .and))).", comment: "Project Editor conflict question; the argument is a list such as: the name and the color"))
         }
         if !conflict.layoutLoss.isEmpty {
             let what = conflict.layoutLoss.localizedSummary

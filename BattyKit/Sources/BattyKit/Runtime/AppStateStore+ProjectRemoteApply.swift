@@ -7,7 +7,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 
 extension AppStateStore {
     /// Applies Shared Project changes synced from another Mac to the open
-    /// Sessions of those Projects, by the same rules as a local Save. Not a
+    /// Sessions of those Projects, by the same rules as a local Save, but a
+    /// Session's own title stays. Not a
     /// user action, so it never reaches the shared image folder.
     func applyRemoteProjectChanges(_ changes: [ProjectRemoteChange]) {
         applyRemoteProjectChanges(changes, isDark: NSApp?.effectiveAppearance.isDark ?? true)

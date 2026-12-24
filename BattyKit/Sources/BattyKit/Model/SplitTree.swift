@@ -169,6 +169,12 @@ public final class SplitTree {
         }
     }
 
+    /// Forgets the focus changes that building the tree made, so only Panes
+    /// the user goes to count as last used. The focused Pane stays.
+    func restartFocusHistory() {
+        focusHistory = [focusedPaneID]
+    }
+
     /// The owning session, set once by `SessionRuntime.init` via
     /// ``attachToSession(_:)``. Every pane created afterward through
     /// ``splitFocusedPane(direction:ratio:inheritingFrom:)`` or

@@ -304,7 +304,15 @@ extension AppStateStore {
     private static func settleSessionLayout(_ draft: inout ProjectDraft, stored: Project, placed: Project) -> CLIOutcome<String?> {
         let captured = draft.makeProject().layout
         let hint = settleHint
+        // Those of the Session's own Tabs that weren't reopened at launch.
+        func heldTabsRefusal() -> CLIOutcome<String?>? {
+            guard draft.lacksHeldTabs else { return nil }
+            let loss = draft.layoutLoss(from: ProjectDraft.normalized(stored))
+            guard !loss.isEmpty else { return nil }
+            return .failure("layout: some of this Session's Tabs weren't reopened, because Remote Terminals was off when Batty started; saving would remove \(loss.summary) from the Project, so nothing was saved. \(hint)")
+        }
         if draft.sessionBaseIsUnknown {
+            if let refusal = heldTabsRefusal() { return refusal }
             let loss = ProjectDraft.normalized(stored).layout.missing(from: captured)
             guard !loss.isEmpty else { return .success(nil) }
             return .failure("layout: saving would remove \(loss.summary) from the Project, and Batty can't tell whether the Project or this Session is newer, so nothing was saved. \(hint)")
@@ -312,6 +320,7 @@ extension AppStateStore {
         guard draft.comparesWithSession else { return .success(nil) }
         // The rest of the Project isn't taken from the Session.
         let conflicts = draft.rebase(onto: placed).filter { $0.isInLayout || $0 == .layout }
+        if let refusal = heldTabsRefusal() { return refusal }
         let layout = draft.makeProject().layout
         guard conflicts.isEmpty else {
             let loss = ProjectDraft.normalized(stored).layout.missing(from: layout)

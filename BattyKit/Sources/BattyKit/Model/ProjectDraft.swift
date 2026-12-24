@@ -82,6 +82,10 @@ struct ProjectDraft: Equatable {
     /// The captured Session is one of the stored Project's, but nothing says
     /// which version of it. Not part of the Project.
     private(set) var sessionBaseIsUnknown = false
+    /// Some of the captured Session's Tabs or views weren't reopened, because
+    /// Remote Terminals was off when Batty started. Without them its layout
+    /// says nothing about them. Not part of the Project.
+    var lacksHeldTabs = false
     /// Captured and not shown yet, so nothing in it is an edit.
     private var isFreshCapture = false
 
@@ -276,6 +280,19 @@ struct ProjectDraft: Equatable {
         isFreshCapture = true
     }
 
+    /// Whether a Pane or Tab that `layoutLoss(from:)` finds may be one the user
+    /// didn't remove, so a save has to ask.
+    var asksAboutLayoutLoss: Bool { sessionBaseIsUnknown || lacksHeldTabs }
+
+    /// The Panes and Tabs of `stored` that a save of this draft would remove.
+    /// After Tabs were held back, one that the user opened since isn't taken
+    /// for a stored one with another name and folder.
+    func layoutLoss(from stored: Project) -> ProjectLayoutLoss {
+        let own = makeProject().layout
+        let loss = stored.layout.missing(from: own)
+        return lacksHeldTabs && loss.isEmpty ? stored.layout.missing(from: own, matchingNamesOnly: true) : loss
+    }
+
     /// Takes only the layout of `captured`, an Update draft of the same Project,
     /// and compares only that with its Session. `older` is what the rest of the
     /// Session is still compared with after a save.
@@ -288,6 +305,7 @@ struct ProjectDraft: Equatable {
         capturedFolders = captured.capturedFolders
         leftOutViews = captured.leftOutViews
         sessionBaseIsUnknown = captured.sessionBaseIsUnknown
+        lacksHeldTabs = captured.lacksHeldTabs
         guard captured.comparesWithSession, let layout = captured.base?.layout else { return }
         base?.layout = layout
         sessionBase = base

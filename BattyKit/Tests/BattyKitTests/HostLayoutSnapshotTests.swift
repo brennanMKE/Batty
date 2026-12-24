@@ -137,13 +137,13 @@ struct HostLayoutSnapshotTests {
         return try #require(rebuild(decoded).first)
     }
 
-    /// The LM Studio Pane, which had the focus, is never saved.
+    /// The view Pane with no content, which had the focus, isn't saved.
     @Test func aRestoredSessionNeverFocusesAHiddenPane() throws {
         let window = AppStateStore().windows[0]
         let tree = try #require(window.selectedSession).tree
         let hidden = tree.focusedPane
         let visible = tree.splitFocusedPane(direction: .horizontal, inheritingFrom: hidden)
-        let unsaved = window.createPane(kind: .lmStudioDashboard, contentFactory: { _ in nil })
+        let unsaved = window.createPane(kind: .gitStatus, contentFactory: { _ in nil })
         window.hidePane(id: hidden.id)
         #expect(tree.focusedPaneID == unsaved?.id)
 

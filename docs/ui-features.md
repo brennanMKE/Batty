@@ -1080,7 +1080,9 @@ with no content window.
   mute. Revert and Discard
   Changes apply nothing (#0653).
 - A change to a Shared Project synced from another Mac applies to open
-  Sessions the same way.
+  Sessions the same way, except for the name: a Session whose title the user
+  changed keeps it. A rename on this Mac replaces it, as #0653 decided. The end
+  of a name clash ("Clash 2" is "Clash" again) counts as synced (#1218).
 - The open editor follows the stored Project, whoever changed it: another Mac,
   the CLI, the picker's Shared checkbox or an arriving image
   (`ProjectStoreObserver`, called from the event that made the change). An
@@ -1109,8 +1111,10 @@ with no content window.
   within 2% or a folder that couldn't be measured. The base moves with each save
   from that Session. Use the Saved Ones doesn't move it, so the next Update asks
   again. A Session without a base, from before 1.6.7, asks when the saved
-  Project has Panes or Tabs that it doesn't have. `batty project edit
-  --from-session` can't ask: it keeps the changes with a warning, and refuses
+  Project has Panes or Tabs that it doesn't have. So does one whose remote Tabs
+  or server views were held back, because Remote Terminals was off when Batty
+  started (`HeldRemote.holds(sessionID:)`), until it is saved once (#1223).
+  `batty project edit --from-session` can't ask: it keeps the changes with a warning, and refuses
   where Save would ask.
 - Fields inside the layout are combined only when every Tab is certainly the
   same one on both sides (`hasCertainlySameTabs`): not with two untitled Tabs in

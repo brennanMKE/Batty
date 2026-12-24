@@ -61,8 +61,9 @@ extension ProjectLayout {
     /// The Panes and Tabs of this layout that `other` doesn't have. Panes are
     /// counted by kind. A Tab is matched by title and folder, then by title,
     /// then by folder, then with another untitled one, so a Tab that was only
-    /// renamed or changed folder isn't missing.
-    func missing(from other: ProjectLayout) -> ProjectLayoutLoss {
+    /// renamed or changed folder isn't missing. `matchingNamesOnly` leaves out
+    /// the last two.
+    func missing(from other: ProjectLayout, matchingNamesOnly: Bool = false) -> ProjectLayoutLoss {
         var loss = ProjectLayoutLoss()
         var kinds = other.panes.map(\.kind)
         for kind in panes.map(\.kind) {
@@ -76,7 +77,7 @@ extension ProjectLayout {
             { $0.workingDirectory == $1.workingDirectory },
             { $0.titleText == nil && $1.titleText == nil },
         ]
-        for isMatch in matches {
+        for isMatch in matchingNamesOnly ? Array(matches.prefix(2)) : matches {
             left = left.filter { tab in
                 guard let index = pool.firstIndex(where: { isMatch(tab, $0) }) else { return true }
                 pool.remove(at: index)

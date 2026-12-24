@@ -186,6 +186,67 @@ struct HostLayoutHeldRemoteTests {
         #expect(Snapshot.capture(windows: [], frame: { _ in nil }).isEmpty)
     }
 
+    // MARK: - Panes that only fill a place (#1223)
+
+    private static func placeholder(_ id: UUID = UUID()) -> Snapshot.Pane {
+        Snapshot.Pane(id: id, isHidden: false, activeTabID: nil, tabs: [], kind: "unavailable", storedPane: #"{"kind":"future-view"}"#)
+    }
+
+    /// Nothing of the Session was shown, so nothing of it was closed.
+    @Test func aHeldSessionWithAnUnknownPaneKeepsItsRemoteTabs() throws {
+        defer { testDefaults.tearDown() }
+        let windowID = UUID()
+        let localSession = Self.session(.pane(Self.pane([Self.local()])))
+        let remotePane = Self.pane([Self.remote()])
+        let remoteSession = Self.session(.split(id: UUID(), direction: .vertical, ratio: 0.3, first: .pane(Self.placeholder()), second: .pane(remotePane)))
+        var remoteAlone = remoteSession
+        remoteAlone.layout = .pane(remotePane)
+        let store = makeStore(Snapshot(
+            windows: [Self.window(windowID, [localSession])],
+            windowsWithRemote: [Self.window(windowID, [localSession, remoteAlone])],
+            windowsWithAllPanes: [Self.window(windowID, [localSession, remoteSession])]
+        ), remoteOn: false)
+        #expect(store.windows.flatMap(\.sessions).map(\.id) == [localSession.id], "a placeholder alone isn't restored")
+        let file = tempFile()
+        defer { file.remove() }
+        #expect(HostSessionPersistence(file: file, gate: { true }).persist(store: store))
+        let written = try #require(file.read())
+        #expect(onlyLayout(written.restorable, session: remoteSession.id) == remoteSession.layout)
+        // What an older Batty reads is as it was: with the placeholder in it,
+        // that Batty would drop the remote Tab.
+        #expect(onlyLayout(written.windowsWithRemote ?? [], session: remoteSession.id) == .pane(remotePane))
+
+        let open = makeStore(written, remoteOn: true)
+        #expect(open.remoteTabs().map(\.id) == remotePane.tabs.map(\.id))
+        #expect(open.session(id: remoteSession.id)?.tree.allPanes.map(\.kind) == [.unavailable, .terminal])
+    }
+
+    /// A kind written by a newer Batty, which this one can't even name.
+    @Test(arguments: ["future-view", "unreadable"])
+    func aHeldSessionWithAPaneOfANewerBattyKeepsItsRemoteTabs(kind: String) {
+        let remotePane = Self.pane([Self.remote()])
+        let newer = Snapshot.Pane(id: UUID(), isHidden: false, activeTabID: nil, tabs: [], kind: kind)
+        let session = Self.session(.split(id: UUID(), direction: .vertical, ratio: 0.3, first: .pane(newer), second: .pane(remotePane)))
+        let held = Self.tabsHeld([Self.window([session])])
+        #expect(onlyLayout(Snapshot.mergingHeld([], held: held), session: session.id) == session.layout)
+        #expect(onlyLayout(Snapshot.mergingHeld([], held: held.standingAlone), session: session.id) == .pane(remotePane))
+    }
+
+    /// It was on screen, so its absence is the user's doing.
+    @Test func aClosedPlaceholderIsNotPutBackWithHeldTabs() {
+        let sessionID = UUID(), splitID = UUID()
+        let localPane = Self.pane([Self.local()]), remotePane = Self.pane([Self.remote()]), placeholder = Self.placeholder()
+        let inner = Snapshot.Node.split(id: UUID(), direction: .vertical, ratio: 0.4, first: .pane(remotePane), second: .pane(placeholder))
+        let held = [Self.window([Self.session(sessionID, .split(id: splitID, direction: .horizontal, ratio: 0.7, first: .pane(localPane), second: inner))])]
+        let closed = Snapshot.mergingHeld([Self.window([Self.session(sessionID, .pane(localPane))])], held: Self.tabsHeld(held))
+        // The Tab goes back where it was, as in the copy without placeholders.
+        #expect(onlyLayout(closed, session: sessionID) == .split(id: splitID, direction: .horizontal, ratio: 0.7, first: .pane(localPane), second: .pane(remotePane)))
+        // Still open: the Tab goes back beside it, in its place.
+        let open = Snapshot.Node.split(id: splitID, direction: .horizontal, ratio: 0.7, first: .pane(localPane), second: .pane(placeholder))
+        let merged = Snapshot.mergingHeld([Self.window([Self.session(sessionID, open)])], held: Self.tabsHeld(held))
+        #expect(onlyLayout(merged, session: sessionID) == held[0].sessions[0].layout)
+    }
+
     // MARK: - Remote view Panes
 
     private static func remoteView(_ id: UUID = UUID(), kind: String = "system-metrics") -> Snapshot.Pane {

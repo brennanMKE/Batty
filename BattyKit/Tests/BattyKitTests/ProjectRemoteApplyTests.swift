@@ -183,6 +183,118 @@ struct ProjectRemoteApplyTests {
         #expect(second.title == "Renamed")
     }
 
+    // MARK: - A title the user gave (#1218)
+
+    private func window(_ store: AppStateStore, of session: SessionRuntime) throws -> WindowRuntime {
+        try #require(store.windows.first { $0.sessions.contains { $0 === session } })
+    }
+
+    @Test func aRenameOnAnotherMacKeepsATitleTheUserGave() throws {
+        let fixture = try ProjectBackgroundFixture()
+        let backend = LocalOnlyProjectSyncBackend(isAvailable: true)
+        let store = store(fixture, backend: backend)
+        let project = try add(store, shared(fixture))
+        let session = try open(store, project)
+        try window(store, of: session).renameSession(id: session.id, to: "My own title")
+
+        receive(store, backend, project) {
+            $0.name = "Renamed Elsewhere"
+            $0.color = .orange
+        }
+
+        #expect(store.projectStore.project(id: project.id)?.name == "Renamed Elsewhere")
+        #expect(session.title == "My own title" && session.titleOverride)
+        #expect(session.colorIndex == SessionColor.orange.rawValue, "the rest still follows")
+        // A rename on this Mac still reaches it (#0653).
+        let before = try #require(store.projectStore.project(id: project.id))
+        var renamed = before
+        renamed.name = "Renamed Here"
+        try store.projectStore.upsert(renamed)
+        store.applyProjectSave(previous: before, saved: renamed)
+        #expect(session.title == "Renamed Here")
+    }
+
+    /// A Project "Clash" from another Mac that shows as "Clash 2" here, and
+    /// this Mac's own "Clash".
+    private func clash(_ fixture: ProjectBackgroundFixture, _ store: AppStateStore, _ backend: LocalOnlyProjectSyncBackend) throws -> (own: Project, synced: Project) {
+        var own = fixture.project(name: "Clash", background: projectBackgroundValue(path: nil))
+        own.isShared = false
+        own = try add(store, own)
+        var theirs = shared(fixture, name: "Clash")
+        theirs.modifiedAt = .now
+        receive(store, backend, theirs) { _ in }
+        let synced = try #require(store.projectStore.project(id: theirs.id))
+        #expect(synced.name == "Clash 2", "test setup")
+        return (own, synced)
+    }
+
+    @Test(arguments: [true, false])
+    func theEndOfAClashKeepsOnlyATitleTheUserGave(titled: Bool) throws {
+        let fixture = try ProjectBackgroundFixture()
+        let backend = LocalOnlyProjectSyncBackend(isAvailable: true)
+        let store = store(fixture, backend: backend)
+        let (own, synced) = try clash(fixture, store, backend)
+        let session = try open(store, synced)
+        #expect(session.title == "Clash 2")
+        if titled { try window(store, of: session).renameSession(id: session.id, to: "My own title") }
+
+        try store.projectStore.delete(id: own.id)
+        store.projectStore.mergeRemote()
+
+        #expect(store.projectStore.project(id: synced.id)?.name == "Clash")
+        #expect(session.title == (titled ? "My own title" : "Clash"))
+    }
+
+    @Test func onlyTheSessionWithoutItsOwnTitleFollowsTheRename() throws {
+        let fixture = try ProjectBackgroundFixture()
+        let backend = LocalOnlyProjectSyncBackend(isAvailable: true)
+        let store = store(fixture, backend: backend)
+        let project = try add(store, shared(fixture))
+        let titled = try open(store, project), plain = try open(store, project)
+        try window(store, of: titled).renameSession(id: titled.id, to: "My own title")
+
+        receive(store, backend, project) { $0.name = "Renamed Elsewhere" }
+
+        #expect(titled.title == "My own title")
+        #expect(plain.title == "Renamed Elsewhere")
+    }
+
+    /// As one restored after a rename that was merged while it wasn't open.
+    @Test func aSessionThatMissedARenameFollowsTheNextOne() throws {
+        let fixture = try ProjectBackgroundFixture()
+        let backend = LocalOnlyProjectSyncBackend(isAvailable: true)
+        let store = store(fixture, backend: backend)
+        let project = try add(store, shared(fixture))
+        let session = try open(store, project)
+        let apply = store.projectStore.onRemoteMerge
+        store.projectStore.onRemoteMerge = nil
+        receive(store, backend, project) { $0.name = "Second" }
+        store.projectStore.onRemoteMerge = apply
+        #expect(session.title == "Stored" && session.projectBase?.project.name == "Stored")
+
+        let second = try #require(store.projectStore.project(id: project.id))
+        #expect(second.name == "Second")
+        receive(store, backend, second) { $0.name = "Third" }
+        #expect(session.title == "Third")
+    }
+
+    /// The title is the user's edit of the newest name, as it was before.
+    @Test func aKeptTitleCausesNoQuestionInTheNextUpdate() throws {
+        let fixture = try ProjectBackgroundFixture()
+        let backend = LocalOnlyProjectSyncBackend(isAvailable: true)
+        let store = store(fixture, backend: backend)
+        let project = try add(store, shared(fixture))
+        let session = try open(store, project)
+        try window(store, of: session).renameSession(id: session.id, to: "My own title")
+        receive(store, backend, project) { $0.name = "Renamed Elsewhere" }
+
+        #expect(session.projectBase?.project.name == "Renamed Elsewhere")
+        let model = ProjectEditorViewModel(store: store.projectStore, folders: .allPresent(), backgrounds: store.projectBackgrounds)
+        model.requestNavigation(.newDraft(SaveSessionAsProject.draft(for: session, destination: .update(project.id), store: store)))
+        #expect(model.openConflicts.isEmpty)
+        #expect(model.draft?.name == "My own title")
+    }
+
     @Test func anOlderRemoteRecordChangesNoOpenSession() throws {
         let fixture = try ProjectBackgroundFixture()
         let backend = LocalOnlyProjectSyncBackend(isAvailable: true)
