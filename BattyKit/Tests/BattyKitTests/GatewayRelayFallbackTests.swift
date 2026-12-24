@@ -323,15 +323,6 @@ nonisolated extension GatewayRelayTests {
         }
         #expect(servers.attempts == [Self.lan.host, Self.tail.host])
     }
-
-    @Test func reconnectAttemptsWalkTheSameList() throws {
-        let folder = PairedServerFolder()
-        let servers = AddressedServers()
-        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail], live: [Self.bonjour])
-        let target = GatewayServerTarget(pin: Self.pin.hex)
-        let hosts = try (0..<4).map { try relay.resolve(target, attempt: $0).get().address.host }
-        #expect(hosts == [Self.lan.host, Self.tail.host, Self.bonjour.host, Self.lan.host])
-    }
 }
 
 /// A server whose first address gets no answer, as a home address does from elsewhere (#1121).

@@ -72,26 +72,18 @@ public nonisolated struct GatewayRelay: Sendable {
 
     /// Shared by calls and streams.
     public func resolve(_ target: GatewayServerTarget) -> Result<Resolved, GatewayCallError> {
-        resolve(target, attempt: 0)
+        addresses(for: target).flatMap { pin, list in resolved(pin: pin, address: list[0]) }
     }
 
-    /// For a reconnect loop: attempt `n` uses the `n`th address of the same
-    /// list a call walks, wrapping around.
-    public func resolve(_ target: GatewayServerTarget, attempt: Int) -> Result<Resolved, GatewayCallError> {
-        switch addresses(for: target) {
-        case .failure(let error):
-            return .failure(error)
-        case .success(let (pin, list)):
-            let address = list[max(attempt, 0) % list.count]
-            guard let baseURL = address.baseURL else { return .failure(.noAddress(pin: pin.hex)) }
-            return .success(Resolved(client: client(baseURL, pin), pin: pin, address: address))
-        }
+    func resolved(pin: KeyPin, address: GatewayServerAddress) -> Result<Resolved, GatewayCallError> {
+        guard let baseURL = address.baseURL else { return .failure(.noAddress(pin: pin.hex)) }
+        return .success(Resolved(client: client(baseURL, pin), pin: pin, address: address))
     }
 
     /// The recorded addresses, then live ones not already among them, but
     /// first the one that answered a moment ago. A target with its own address
-    /// gets that address only.
-    func addresses(for target: GatewayServerTarget) -> Result<(pin: KeyPin, addresses: [GatewayServerAddress]), GatewayCallError> {
+    /// gets that address only. Those in `last` go to the end, in that order.
+    func addresses(for target: GatewayServerTarget, last: [GatewayServerAddress] = []) -> Result<(pin: KeyPin, addresses: [GatewayServerAddress]), GatewayCallError> {
         store.candidates(target).map { pin, recorded in
             guard target.address == nil else { return (pin, recorded) }
             var list = recorded
@@ -99,13 +91,14 @@ public nonisolated struct GatewayRelay: Sendable {
             if let recent = reachability.recent(pin: pin), let index = list.firstIndex(of: recent) {
                 list.insert(list.remove(at: index), at: 0)
             }
-            return (pin, list)
+            let late = last.filter(list.contains)
+            return (pin, list.filter { !late.contains($0) } + late)
         }
     }
 
     /// Whether `locate` has to ask the server before it can say where to go.
-    func needsSearch(_ target: GatewayServerTarget) -> Bool {
-        guard case .success(let (pin, addresses)) = addresses(for: target) else { return false }
+    func needsSearch(_ target: GatewayServerTarget, last: [GatewayServerAddress] = []) -> Bool {
+        guard case .success(let (pin, addresses)) = addresses(for: target, last: last) else { return false }
         return needsSearch(pin: pin, addresses: addresses)
     }
 
@@ -116,10 +109,10 @@ public nonisolated struct GatewayRelay: Sendable {
     /// Like `addresses(for:)`, with an address that answers first, for what is sent to one address
     /// at a time: there, a silent address would cost a minute. Asks for the server's `info`, which
     /// changes nothing on it. A failure means that no address answered.
-    func locate(_ target: GatewayServerTarget) async -> Result<(pin: KeyPin, addresses: [GatewayServerAddress]), GatewayCallError> {
+    func locate(_ target: GatewayServerTarget, last: [GatewayServerAddress] = []) async -> Result<(pin: KeyPin, addresses: [GatewayServerAddress]), GatewayCallError> {
         let pin: KeyPin
         var list: [GatewayServerAddress]
-        switch addresses(for: target) {
+        switch addresses(for: target, last: last) {
         case .failure(let error): return .failure(error)
         case .success(let value): (pin, list) = value
         }

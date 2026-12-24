@@ -51,8 +51,10 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
 
     /// Names `info` for `gate`.
     static let infoGate = "info"
+    /// Names the opening of a data connection for `gate`.
+    static let dataLinkGate = "dataLink"
 
-    /// Holds terminate/forget of `id`, `info`, or with `silence` every call, until `release(id)`.
+    /// Holds terminate/forget of `id`, `info`, a data connection, or with `silence` every call, until `release(id)`.
     func gate(_ id: String) {
         lock.withLock { gates[id] = AsyncMailbox<Bool>() }
     }
@@ -170,6 +172,7 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
 
     private var scriptedLinks: [ScriptedLink] = []
     private var linkOpenCount = 0
+    private var heldLink: TestTeardownReapGate?
     /// The running count of data connections opened, failures included.
     let dataLinkOpens = AsyncMailbox<Int>()
     /// Each data connection handed out, in order.
@@ -187,12 +190,25 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         lock.withLock { scriptedLinks.append(.fail(error)) }
     }
 
+    /// The next data connection opens only once `gate` does, even if its task was cancelled.
+    func holdNextLink(at gate: TestTeardownReapGate) {
+        lock.withLock { heldLink = gate }
+    }
+
     func openDataLink() async throws -> any BelfryDataLinking {
         let (count, next) = lock.withLock { () -> (Int, ScriptedLink?) in
             linkOpenCount += 1
             return (linkOpenCount, scriptedLinks.isEmpty ? nil : scriptedLinks.removeFirst())
         }
         dataLinkOpens.put(count)
+        await wait(Self.silence)
+        await wait(Self.dataLinkGate)
+        try Task.checkCancellation()
+        let held = lock.withLock { () -> TestTeardownReapGate? in
+            defer { heldLink = nil }
+            return heldLink
+        }
+        await held?.waitUntilOpen()
         switch next {
         case .fail(let error)?:
             throw error
@@ -329,6 +345,7 @@ nonisolated final class RelayHarness: @unchecked Sendable {
         dataBudget: Int = 256 * 1024,
         maxEventBatches: Int = 64,
         onDataPulled: (@Sendable (UInt64) -> Void)? = nil,
+        makeClient: BelfryClientFactory? = nil,
         browse: @escaping GatewayDiscovery.Browse = { AsyncThrowingStream { _ in } }
     ) throws {
         self.dataClock = dataClock
@@ -351,7 +368,7 @@ nonisolated final class RelayHarness: @unchecked Sendable {
         service = GatewayService(
             loadKey: { key },
             openStore: { folder.open() },
-            makeClient: factory.factory(fake),
+            makeClient: makeClient ?? factory.factory(fake),
             now: { Self.now },
             maxResponseLength: maxResponseLength,
             writerHighWater: writerHighWater,

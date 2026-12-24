@@ -2,6 +2,7 @@
 
 import BattyXPCCore
 import BelfryClient
+import BelfryIdentity
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
@@ -19,6 +20,9 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// going keeps backing off; only one that delivered data and stayed up
 /// `GatewayDataBackoff.healthyAfter` starts again at 1 s. A permissions change
 /// (4001) reconnects once at once, and again only after the link is healthy.
+/// A connection is opened at one address, after a search for one that answers
+/// (`GatewayRelay.locate`), and never beside another to the same server. A
+/// search that finds none is one failed attempt.
 /// A policy close (1008) ends every subscriber only for a reason that is final
 /// (`BelfryPolicyClose`); any other, such as Belfry 0.3.0 still counting this
 /// Mac's dead connections, backs off like a lost connection.
@@ -127,6 +131,8 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
 
     private enum LinkState {
         case idle
+        /// Looking for an address that answers; nothing is opened yet. Some subscriber is unpaused.
+        case searching(Task<Void, Never>)
         case connecting(Task<Void, Never>)
         case live(any BelfryDataLinking, watch: Task<Void, Never>)
         case waiting(Task<Void, Never>)
@@ -150,6 +156,11 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         /// Bumped by each linger, so a timer from an earlier one never closes the link.
         var lingerToken = 0
         var state: LinkState = .idle
+        /// Where the newest connection was opened, or tried.
+        var place: (pin: KeyPin, address: GatewayServerAddress)?
+        /// Where no connection could be opened since the last one that opened, the newest last.
+        /// They are tried after every other address: one can answer the search and open nothing.
+        var unopened: [GatewayServerAddress] = []
         /// Shares waiting for the server's operation budget, in turn. Each has an unpaused
         /// subscriber. The first stays here while it is being opened.
         var queue: [Share] = []
@@ -196,6 +207,9 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     private let linger: Duration
     private let onDataPulled: (@Sendable (UInt64) -> Void)?
     private var links: [String: Link] = [:]
+    /// The newest opening to each server. It ends once the hub has taken or closed its connection,
+    /// and the next one waits for that, also when its link is a new one.
+    private var openings: [String: Task<Void, Never>] = [:]
     private var subscribers: [SubscriberKey: Subscriber] = [:]
     /// The app said the Mac has no network (or is asleep): a failed link
     /// waits for `networkChanged(online: true)` instead of backing off.
@@ -211,6 +225,16 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     /// Runs `body` on `queue` with the hub, from a task.
     private func hop(_ body: @escaping @Sendable (GatewayDataHub) -> Void) {
         queue.async { [self] in body(self) }
+    }
+
+    /// Like `hop`, and returns once `body` has run.
+    private func hopAndWait(_ body: @escaping @Sendable (GatewayDataHub) -> Void) async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                body(self)
+                continuation.resume()
+            }
+        }
     }
 
     // MARK: - App side
@@ -278,7 +302,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             case .waitingForSlot(let refusal, _):
                 subscriber.outbox.send(waitingInterruption(refusal, attempt: share.slotRefusals, for: subscriber))
             }
-        case .connecting:
+        case .searching, .connecting:
             break
         case .waiting:
             if let error = link.lastError {
@@ -317,7 +341,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             switch link.state {
             case .live: openOrQueue(share, on: link)
             case .idle: connect(link)
-            case .connecting, .waiting, .lingering: break
+            case .searching, .connecting, .waiting, .lingering: break
             }
         }
     }
@@ -345,10 +369,11 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         finish(link, .failed(.notPaired(pin: pin)))
     }
 
-    /// The app's network signal. Offline: every waiting retry stops and its
-    /// subscribers hear the link isn't retrying. Online: every link that
-    /// failed and has an unpaused subscriber reconnects now, its backoff
-    /// started over. A live link asks again now for its first waiting share and
+    /// The app's network signal. Offline: every waiting retry and every search
+    /// stops, and its subscribers hear the link isn't retrying. Online: every
+    /// link that failed or isn't connected yet starts over now, its backoff too,
+    /// if it has an unpaused subscriber; a try begun on the old network may wait
+    /// at an address that is gone. A live link asks again now for its first waiting share and
     /// for each that waits for a place, their waits started over too. Other live
     /// and lingering links are left alone.
     public func networkChanged(online: Bool) {
@@ -357,8 +382,16 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         if !online {
             var parked = 0
             for link in links.values {
-                guard case .waiting(let task) = link.state else { continue }
-                task.cancel()
+                switch link.state {
+                case .waiting(let task):
+                    task.cancel()
+                case .searching(let task):
+                    task.cancel()
+                    link.attempt = max(link.attempt, 1)
+                    link.lastError = link.lastError ?? GatewayCallError(URLError(.notConnectedToInternet))
+                default:
+                    continue
+                }
                 link.generation += 1
                 link.state = .idle
                 parked += 1
@@ -368,7 +401,17 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             return
         }
         var reconnecting = 0
-        for link in links.values where hasUnpaused(link) {
+        for link in links.values {
+            link.unopened = []
+            guard hasUnpaused(link) else {
+                // A resume then connects, instead of waiting for this try.
+                if case .connecting(let task) = link.state {
+                    task.cancel()
+                    link.generation += 1
+                    link.state = .idle
+                }
+                continue
+            }
             switch link.state {
             case .live:
                 if !link.queue.isEmpty {
@@ -381,7 +424,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
                     openOrQueue(share, on: link)
                 }
                 continue
-            case .waiting(let task):
+            case .waiting(let task), .searching(let task), .connecting(let task):
                 task.cancel()
                 link.generation += 1
             case .idle where link.lastError != nil:
@@ -460,8 +503,9 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         } else {
             pauseBelfryIfIdle(share, on: link)
             stopWaitingIfIdle(share, on: link)
-            stopRetryIfIdle(link)
         }
+        // The views left on the link may all be hidden.
+        stopRetryIfIdle(link)
     }
 
     private func join(_ subscriber: Subscriber, share: Share, link: Link, subscription: any BelfryDataSubscribing) {
@@ -489,10 +533,13 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         link.enqueue { await subscription.pause() }
     }
 
-    /// With every subscriber paused, a waiting retry is cancelled; a resume connects.
+    /// With every subscriber paused, a waiting retry or a search is cancelled; a resume connects.
     private func stopRetryIfIdle(_ link: Link) {
-        guard case .waiting(let task) = link.state, !hasUnpaused(link) else { return }
-        task.cancel()
+        guard !hasUnpaused(link) else { return }
+        switch link.state {
+        case .waiting(let task), .searching(let task): task.cancel()
+        default: return
+        }
         link.generation += 1
         link.state = .idle
         logger.info("data connection to \(link.prefix, privacy: .public): every subscriber is paused, so the retry waits for a resume")
@@ -805,7 +852,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             }
             link.state = .lingering(connection, watch: watch, timer: timer)
             logger.info("data connection to \(link.prefix, privacy: .public) idle; closing in \(self.linger.components.seconds, privacy: .public) s")
-        case .connecting(let task), .waiting(let task):
+        case .searching(let task), .connecting(let task), .waiting(let task):
             task.cancel()
             remove(link)
         case .idle:
@@ -834,7 +881,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             timer.cancel()
             watch.cancel()
             connection.close()
-        case .connecting(let task), .waiting(let task):
+        case .searching(let task), .connecting(let task), .waiting(let task):
             task.cancel()
         case .idle:
             break
@@ -843,9 +890,38 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         if links[link.pin] === link { links[link.pin] = nil }
     }
 
+    /// Opens a connection at an address that answers, looking for one first if needed.
     private func connect(_ link: Link) {
+        let relay = link.relay
+        let target = link.target
+        let last = link.unopened
+        guard relay.needsSearch(target, last: last) else {
+            openConnection(link, at: relay.addresses(for: target, last: last))
+            return
+        }
+        link.generation += 1
+        let generation = link.generation
+        link.state = .searching(Task { [weak self] in
+            let found = await relay.locate(target, last: last)
+            self?.hop { $0.searchEnded(link, generation: generation, found: found) }
+        })
+        logger.info("data connection to \(link.prefix, privacy: .public): looking for an address that answers, attempt \(link.attempt + 1, privacy: .public)")
+    }
+
+    private func searchEnded(_ link: Link, generation: Int, found: Result<(pin: KeyPin, addresses: [GatewayServerAddress]), GatewayCallError>) {
+        guard links[link.pin] === link, link.generation == generation, case .searching = link.state else { return }
+        link.state = .idle
+        if case .failure(let error) = found {
+            handle(Self.classify(error), on: link)
+        } else {
+            openConnection(link, at: found)
+        }
+    }
+
+    /// Opens one connection at the first of the addresses, once an earlier opening has ended.
+    private func openConnection(_ link: Link, at found: Result<(pin: KeyPin, addresses: [GatewayServerAddress]), GatewayCallError>) {
         let resolved: GatewayRelay.Resolved
-        switch link.relay.resolve(link.target, attempt: link.attempt) {
+        switch found.flatMap({ link.relay.resolved(pin: $0.pin, address: $0.addresses[0]) }) {
         case .failure(let error):
             finish(link, .failed(error))
             return
@@ -855,20 +931,36 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         link.generation += 1
         let generation = link.generation
         let client = resolved.client
+        let previous = openings[link.pin]
         let task = Task { [weak self] in
+            await previous?.value
+            guard !Task.isCancelled else { return }
             do {
                 let connection = try await client.openDataLink()
                 guard let self else {
                     connection.close()
                     return
                 }
-                hop { $0.connected(link, generation: generation, connection: connection, resolved: resolved) }
+                await hopAndWait { $0.connected(link, generation: generation, connection: connection, resolved: resolved) }
             } catch {
-                self?.hop { $0.connectFailed(link, generation: generation, error: error) }
+                await self?.hopAndWait { $0.connectFailed(link, generation: generation, error: error) }
             }
         }
+        link.place = (resolved.pin, resolved.address)
+        openings[link.pin] = task
         link.state = .connecting(task)
         logger.info("connecting a data connection to \(link.prefix, privacy: .public) at \(resolved.address.host, privacy: .public), attempt \(link.attempt + 1, privacy: .public)")
+    }
+
+    /// Keeps what the end of a connection, or of an attempt to open one, says about its address.
+    /// A server that refuses for now has answered, so the next try goes there again.
+    private func note(_ link: Link, serverAnswered: Bool) {
+        guard let place = link.place else { return }
+        if serverAnswered {
+            link.relay.reachability.answered(place.address, pin: place.pin)
+        } else {
+            link.relay.reachability.failed(place.address, pin: place.pin)
+        }
     }
 
     private func connected(_ link: Link, generation: Int, connection: any BelfryDataLinking, resolved: GatewayRelay.Resolved) {
@@ -876,6 +968,8 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             connection.close()
             return
         }
+        note(link, serverAnswered: true)
+        link.unopened = []
         do {
             try link.relay.store.recordSuccess(pin: resolved.pin, address: resolved.address, at: link.relay.now())
         } catch {
@@ -907,6 +1001,11 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         if case BelfryDataError.disconnected(let end) = error {
             logger.notice("data connection to \(link.prefix, privacy: .public) refused: \(String(describing: end), privacy: .public)")
         }
+        if let place = link.place, let answered = Self.serverAnswered(error) {
+            note(link, serverAnswered: answered)
+            link.unopened.removeAll { $0 == place.address }
+            if !answered { link.unopened.append(place.address) }
+        }
         handle(Self.classify(error), on: link)
     }
 
@@ -915,6 +1014,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         let wasLingering = if case .lingering = link.state { true } else { false }
         logger.notice("data connection to \(link.prefix, privacy: .public) ended: \(String(describing: end), privacy: .public)")
         if case .lingering(_, _, let timer) = link.state { timer.cancel() }
+        note(link, serverAnswered: Self.serverAnswered(end))
         link.state = .idle
         clearQueue(link)
         for share in link.shares.values {
@@ -1021,6 +1121,21 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     // MARK: - Classification
 
     private static let endDomain = BelfryPolicyClose.dataConnectionDomain
+
+    /// Whether the server said why; a lost or impossible connection has no close code.
+    private static func serverAnswered(_ end: BelfryDataConnectionEnd) -> Bool {
+        if case .failed(code: nil, _) = end { false } else { true }
+    }
+
+    /// Nil when `error` says nothing about the address, such as a sign-in the app has to do.
+    private static func serverAnswered(_ error: any Error) -> Bool? {
+        if case BelfryDataError.disconnected(let end) = error { return serverAnswered(end) }
+        switch GatewayCallError(error) {
+        case .transport: return false
+        case .belfry: return true
+        default: return nil
+        }
+    }
 
     private static func classify(_ end: BelfryDataConnectionEnd) -> Outcome {
         switch end {
