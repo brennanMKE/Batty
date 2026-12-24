@@ -5,21 +5,25 @@ import Observation
 
 /// The one thing the menu bar observes. `snapshot` never changes while a menu
 /// is open: SwiftUI rebuilds the whole menu bar when it does, which closes the
-/// submenu the user is in.
+/// submenu the user is in. The rows stay as they are too.
 ///
-/// `snapshot` is derived from the store and has this one writer. Nothing reads
-/// it back into the model, so writing it a main-queue turn after the change
+/// All three are derived from the store and have this one writer. Nothing reads
+/// them back into the model, so writing them a main-queue turn after the change
 /// that caused it is not the deferred write
 /// `docs/swiftui-observation-rules.md` forbids.
 @MainActor
 @Observable
 public final class MenuBarModel {
-    public static let shared = MenuBarModel(make: { MenuBarSnapshot.make(store: .shared) }, tracking: .shared)
+    public static let shared = MenuBarModel(make: { MenuBarContent.make(store: .shared) }, tracking: .shared)
 
     /// Every item disabled until `start()`.
     private(set) var snapshot = MenuBarSnapshot()
+    /// The titled items. Read only in `SessionMenuItem` and `TabMenuItem`: one
+    /// read in `BattyCommands.body` runs all of it for every new title.
+    private(set) var sessionRows: [MenuBarContent.Row] = []
+    private(set) var tabRows: [MenuBarContent.Row] = []
 
-    @ObservationIgnored private let make: @MainActor () -> MenuBarSnapshot
+    @ObservationIgnored private let make: @MainActor () -> MenuBarContent
     @ObservationIgnored let tracking: MenuTracking
     @ObservationIgnored private let center: NotificationCenter
     @ObservationIgnored private let schedule: @MainActor (@escaping @MainActor () -> Void) -> Void
@@ -36,7 +40,7 @@ public final class MenuBarModel {
     @ObservationIgnored private(set) var isPending = false
 
     init(
-        make: @escaping @MainActor () -> MenuBarSnapshot,
+        make: @escaping @MainActor () -> MenuBarContent,
         tracking: MenuTracking,
         center: NotificationCenter = .default,
         schedule: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { work in
@@ -79,7 +83,9 @@ public final class MenuBarModel {
         } onChange: { [weak self] in
             self?.sourceChanged(observation: number)
         }
-        if next != snapshot { snapshot = next }
+        if next.snapshot != snapshot { snapshot = next.snapshot }
+        if next.sessionRows != sessionRows { sessionRows = next.sessionRows }
+        if next.tabRows != tabRows { tabRows = next.tabRows }
     }
 
     /// Defaults changes are posted on whichever thread made them.

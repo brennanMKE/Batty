@@ -52,19 +52,23 @@ struct MenuBarModelTests {
         #expect(f.window.selectedSession?.focusedTerminalPane?.tabs.contains { $0.id == tab.id } == false)
 
         let makes = f.makes
+        var rowsNotified = false
         let notified = f.notifies {
-            for title in ["two", "three"] {
-                remote.apply(Self.titled(title))
-                f.turns.runOne()
+            rowsNotified = f.notifiesRows {
+                for title in ["two", "three"] {
+                    remote.apply(Self.titled(title))
+                    f.turns.runOne()
+                }
             }
         }
         #expect(f.makes == makes + 2, "each title was read")
         #expect(!notified)
+        #expect(!rowsNotified)
     }
 
     /// What `RemoteTitleMenuTests` relies on: a title in the focused remote terminal's own
-    /// output (OSC 2) changes the snapshot, so only the freeze keeps an open menu as it is.
-    @Test func focusedRemoteTitleChangesTheSnapshotOnlyWithNoMenuOpen() throws {
+    /// output (OSC 2) changes its item, so only the freeze keeps an open menu as it is.
+    @Test func focusedRemoteTitleChangesItsRowOnlyWithNoMenuOpen() throws {
         let f = MenuBarFixture()
         defer { f.tearDown() }
         let tab = try #require(f.remote.tab(f.store.createRemoteTerminal(in: f.window)))
@@ -72,24 +76,24 @@ struct MenuBarModelTests {
         f.turns.runOne()
         let setTitle = try #require(tab.terminalDelegate.onTitleChange)
 
-        let whileClosed = f.notifies {
+        let whileClosed = f.notifiesRows {
             setTitle("remote-title-1")
             f.turns.runOne()
         }
         #expect(whileClosed)
-        #expect(f.model.snapshot.tabRows.last?.title == "remote-title-1")
+        #expect(f.model.tabRows.last?.title == "remote-title-1")
 
         f.menus.begin(f.menus.main)
-        let whileOpen = f.notifies {
+        let whileOpen = f.notifiesRows {
             setTitle("remote-title-2")
             f.turns.runOne()
         }
         #expect(!whileOpen)
-        #expect(f.model.snapshot.tabRows.last?.title == "remote-title-1")
+        #expect(f.model.tabRows.last?.title == "remote-title-1")
 
         f.menus.end(f.menus.main)
         f.turns.runOne()
-        #expect(f.model.snapshot.tabRows.last?.title == "remote-title-2")
+        #expect(f.model.tabRows.last?.title == "remote-title-2")
     }
 
     @Test func registryRefreshDoesNotNotify() async {
@@ -118,7 +122,7 @@ struct MenuBarModelTests {
         defer { f.tearDown() }
         let tab = f.remote.firstPane.tabs[0]
         let makes = f.makes
-        let notified = f.notifies {
+        let notified = f.notifiesRows {
             tab.receiveTitleChange("one")
             tab.receiveTitleChange("two")
             tab.receiveTitleChange("three")
@@ -127,7 +131,7 @@ struct MenuBarModelTests {
         }
         #expect(notified)
         #expect(f.makes == makes + 1)
-        #expect(f.model.snapshot.tabRows.first?.title == "three")
+        #expect(f.model.tabRows.first?.title == "three")
         #expect(f.turns.isEmpty)
     }
 
@@ -136,23 +140,29 @@ struct MenuBarModelTests {
         defer { f.tearDown() }
         let tab = f.remote.firstPane.tabs[0]
         let before = f.model.snapshot
+        let rowsBefore = [f.model.sessionRows, f.model.tabRows]
         f.menus.begin(f.menus.main)
         let makes = f.makes
+        var rowsNotified = false
         let notified = f.notifies {
-            tab.receiveTitleChange("one")
-            f.turns.runOne()
-            f.store.bellFeed.record(Self.bell())
-            f.turns.runOne()
-            f.window.addSession()
-            f.turns.runOne()
-            f.store.remoteServerDirectory.noteCreateRefused(pin: "aa11")
-            f.turns.runOne()
-            f.menus.center.post(name: UserDefaults.didChangeNotification, object: nil)
-            f.turns.runOne()
+            rowsNotified = f.notifiesRows {
+                tab.receiveTitleChange("one")
+                f.turns.runOne()
+                f.store.bellFeed.record(Self.bell())
+                f.turns.runOne()
+                f.window.addSession()
+                f.turns.runOne()
+                f.store.remoteServerDirectory.noteCreateRefused(pin: "aa11")
+                f.turns.runOne()
+                f.menus.center.post(name: UserDefaults.didChangeNotification, object: nil)
+                f.turns.runOne()
+            }
         }
         #expect(f.makes == makes)
         #expect(!notified)
+        #expect(!rowsNotified)
         #expect(f.model.snapshot == before)
+        #expect([f.model.sessionRows, f.model.tabRows] == rowsBefore)
         #expect(f.model.isPending)
     }
 
@@ -165,16 +175,16 @@ struct MenuBarModelTests {
         f.turns.runOne()
         tab.receiveTitleChange("two")
         let makes = f.makes
-        let duringEnd = f.notifies { f.menus.end(f.menus.main) }
+        let duringEnd = f.notifiesRows { f.menus.end(f.menus.main) }
         #expect(!duringEnd)
         #expect(f.makes == makes, "not inside the notification")
-        let nextTurn = f.notifies { f.turns.runOne() }
+        let nextTurn = f.notifiesRows { f.turns.runOne() }
         #expect(nextTurn)
         #expect(!f.model.isPending)
-        #expect(f.model.snapshot.tabRows.first?.title == "two")
+        #expect(f.model.tabRows.first?.title == "two")
         tab.receiveTitleChange("three")
         f.turns.runOne()
-        #expect(f.model.snapshot.tabRows.first?.title == "three", "observed again")
+        #expect(f.model.tabRows.first?.title == "three", "observed again")
     }
 
     /// The chosen item's action runs between the end and the next turn.
@@ -189,7 +199,7 @@ struct MenuBarModelTests {
         f.store.removeWindow(id: f.window.id)
         f.turns.runOne()
         #expect(!f.model.snapshot.hasWindow)
-        #expect(f.model.snapshot.sessionRows.isEmpty)
+        #expect(f.model.sessionRows.isEmpty)
         #expect(!f.model.isPending)
     }
 
@@ -201,12 +211,12 @@ struct MenuBarModelTests {
         f.turns.runOne()
         f.menus.end(f.menus.main)
         f.menus.begin(f.menus.main)
-        let notified = f.notifies { f.turns.runOne() }
+        let notified = f.notifiesRows { f.turns.runOne() }
         #expect(!notified)
         #expect(f.model.isPending)
         f.menus.end(f.menus.main)
         f.turns.runOne()
-        #expect(f.model.snapshot.tabRows.first?.title == "one")
+        #expect(f.model.tabRows.first?.title == "one")
     }
 
     @Test func missedTrackingEndDoesNotFreezeTheMenus() {
@@ -219,7 +229,7 @@ struct MenuBarModelTests {
         f.menus.idle.runOne()
         f.turns.runOne()
         #expect(!f.model.isPending)
-        #expect(f.model.snapshot.tabRows.first?.title == "one")
+        #expect(f.model.tabRows.first?.title == "one")
     }
 
     @Test func defaultsKeyWindowAndAppearanceChangesRefresh() {
@@ -265,5 +275,93 @@ struct MenuBarModelTests {
         f.shortcuts.setBinding(binding, for: .newTab)
         f.turns.runOne()
         #expect(f.model.snapshot.bindings[.newTab] == binding)
+    }
+
+    // MARK: - Titles
+
+    @Test func aTabTitleChangesOnlyTheTabRows() {
+        let f = MenuBarFixture()
+        defer { f.tearDown() }
+        let tab = f.remote.firstPane.tabs[0]
+        var tabs = false
+        var sessions = false
+        let snapshot = f.notifies {
+            sessions = f.notifies(reading: { _ = $0.sessionRows }) {
+                tabs = f.notifies(reading: { _ = $0.tabRows }) {
+                    tab.receiveTitleChange("working")
+                    f.turns.runOne()
+                }
+            }
+        }
+        #expect(f.model.tabRows.first == MenuBarContent.Row(id: tab.id, title: "working"))
+        #expect(tabs)
+        #expect(!sessions)
+        #expect(!snapshot)
+    }
+
+    @Test func aSessionTitleChangesOnlyTheSessionRows() {
+        let f = MenuBarFixture()
+        defer { f.tearDown() }
+        let session = f.window.sessions[0]
+        var tabs = false
+        var sessions = false
+        let snapshot = f.notifies {
+            tabs = f.notifies(reading: { _ = $0.tabRows }) {
+                sessions = f.notifies(reading: { _ = $0.sessionRows }) {
+                    f.store.renameSession(id: session.id, to: "Mine")
+                    f.turns.runOne()
+                }
+            }
+        }
+        #expect(f.model.sessionRows.first == MenuBarContent.Row(id: session.id, title: "Mine"))
+        #expect(sessions)
+        #expect(!tabs)
+        #expect(!snapshot)
+    }
+
+    @Test func rowsStayWhileAMenuIsOpen() {
+        let f = MenuBarFixture()
+        defer { f.tearDown() }
+        let before = [f.model.sessionRows, f.model.tabRows]
+        #expect(before.allSatisfy { !$0.isEmpty })
+        f.menus.begin(f.menus.main)
+        let notified = f.notifiesRows {
+            f.remote.firstPane.tabs[0].receiveTitleChange("working")
+            f.turns.runOne()
+            f.store.renameSession(id: f.window.sessions[0].id, to: "Mine")
+            f.turns.runOne()
+        }
+        #expect(!notified)
+        #expect([f.model.sessionRows, f.model.tabRows] == before)
+        #expect(f.model.isPending)
+    }
+
+    @Test func rowsFollowWhenTheMenuCloses() {
+        let f = MenuBarFixture()
+        defer { f.tearDown() }
+        f.menus.begin(f.menus.main)
+        f.remote.firstPane.tabs[0].receiveTitleChange("working")
+        f.store.renameSession(id: f.window.sessions[0].id, to: "Mine")
+        f.turns.runOne()
+        f.menus.end(f.menus.main)
+        f.turns.runOne()
+        #expect(f.model.tabRows.first?.title == "working")
+        #expect(f.model.sessionRows.first?.title == "Mine")
+    }
+
+    @Test func equalRowsDoNotNotify() {
+        let f = MenuBarFixture()
+        defer { f.tearDown() }
+        let makes = f.makes
+        var snapshot = false
+        let rows = f.notifiesRows {
+            snapshot = f.notifies {
+                f.store.bellFeed.record(Self.bell())
+                f.turns.runOne()
+            }
+        }
+        #expect(f.makes == makes + 1)
+        #expect(snapshot, "the bell was read")
+        #expect(!rows)
     }
 }

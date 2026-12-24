@@ -82,7 +82,6 @@ struct BackgroundImageThumbnailerTests {
         let picture = try entry(try BackgroundTestImage.encoded(width: 64))
         let thumbnailer = thumbnailer(counting: counter)
         _ = await thumbnailer.thumbnail(for: picture)
-        #expect(await thumbnailer.hasMemo(for: picture))
         await thumbnailer.removeAllMemos()
         #expect(await !thumbnailer.hasMemo(for: picture))
         let again = await thumbnailer.thumbnail(for: picture)

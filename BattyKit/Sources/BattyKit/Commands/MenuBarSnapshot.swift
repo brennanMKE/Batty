@@ -4,17 +4,41 @@ import AppKit
 import BattyXPCCore
 import SwiftUI
 
-/// Every value the menu bar shows. `make` is the only place that reads them;
-/// `BattyCommands` reads nothing else, so an equal snapshot changes no menu.
-/// The defaults describe an app with no Window.
-struct MenuBarSnapshot: Equatable {
-    /// A Session or Tab item. It acts on `id`, so a snapshot older than the
-    /// order it came from never selects another one.
+/// Everything the menu bar shows. `make` is the only place that reads the
+/// store for it. The titles are apart from the snapshot, because a program can
+/// change its title several times a second: a new one updates the item that
+/// shows it and not the whole menu bar (#1205).
+struct MenuBarContent: Equatable {
+    /// A Session or Tab item. It acts on `id`, so rows older than the order
+    /// they came from never select another one.
     struct Row: Equatable {
         let id: UUID
         let title: String
     }
 
+    static let rowCount = 9
+
+    var snapshot = MenuBarSnapshot()
+    var sessionRows: [Row] = []
+    var tabRows: [Row] = []
+
+    static func make(store: AppStateStore, shortcuts: ShortcutsStore = .shared, isDark: Bool? = nil) -> MenuBarContent {
+        let window = store.keyContentWindow
+        let tabs = window?.selectedSession?.focusedTerminalPane?.tabs ?? []
+        return MenuBarContent(
+            snapshot: .make(store: store, shortcuts: shortcuts, isDark: isDark),
+            sessionRows: (window?.sessions ?? []).prefix(rowCount).map { Row(id: $0.id, title: $0.title) },
+            tabRows: tabs.prefix(rowCount).enumerated().map { index, tab in
+                Row(id: tab.id, title: TabTitleFormatter.chipTitle(for: tab, fallback: String(localized: "Tab \(index + 1)")))
+            })
+    }
+}
+
+/// Every value the menu bar shows, except the titles in `MenuBarContent`'s
+/// rows. `BattyCommands` reads nothing else, so an equal snapshot changes no
+/// menu. Nothing that follows a title belongs here. The defaults describe an
+/// app with no Window.
+struct MenuBarSnapshot: Equatable {
     /// A Project in File › Open Project on Remote.
     struct ServerProject: Equatable, Identifiable {
         let id: UUID
@@ -38,8 +62,6 @@ struct MenuBarSnapshot: Equatable {
         var canReconnectLast = false
     }
 
-    static let rowCount = 9
-
     /// What the items were shown for. An item chosen in an open menu acts only
     /// while these are still the focused ones (`BattyCommands.tabIsCurrent`).
     var focusedTabID: UUID?
@@ -58,8 +80,6 @@ struct MenuBarSnapshot: Equatable {
     var backgroundImagesEnabled = false
     var showsNewLocalTab = false
     var hasReminder = false
-    var sessionRows: [Row] = []
-    var tabRows: [Row] = []
     var projectItems: [ProjectFileMenuModel.Item] = ProjectFileMenuModel.make(projects: [], openProjectIDs: []).items
     var saveSession = SaveSessionAsProjectMenuModel.make(hasSession: false, backingProject: nil)
     /// Nil unless the flag, the opt-in and a paired server are all there.
@@ -107,7 +127,7 @@ struct MenuBarSnapshot: Equatable {
     /// `BattyCommands.actionWindow`. Background Images… is the exception. It
     /// also reads whether an auxiliary window is key, which isn't observed, so
     /// `MenuBarModel` refreshes when a window becomes key.
-    static func make(store: AppStateStore, shortcuts: ShortcutsStore = .shared, isDark: Bool? = nil) -> MenuBarSnapshot {
+    fileprivate static func make(store: AppStateStore, shortcuts: ShortcutsStore, isDark: Bool?) -> MenuBarSnapshot {
         let window = store.keyContentWindow
         let session = window?.selectedSession
         let pane = session?.focusedTerminalPane
@@ -132,10 +152,6 @@ struct MenuBarSnapshot: Equatable {
         snapshot.backgroundImagesEnabled = pane != nil && !store.auxiliaryWindowIsKey && !store.projectEditorIsKey
         snapshot.showsNewLocalTab = session?.remoteHome != nil
         snapshot.hasReminder = session?.reminder != nil
-        snapshot.sessionRows = (window?.sessions ?? []).prefix(rowCount).map { Row(id: $0.id, title: $0.title) }
-        snapshot.tabRows = (pane?.tabs ?? []).prefix(rowCount).enumerated().map { index, tab in
-            Row(id: tab.id, title: TabTitleFormatter.chipTitle(for: tab, fallback: String(localized: "Tab \(index + 1)")))
-        }
         snapshot.projectItems = ProjectFileMenuModel.make(projects: projects, openProjectIDs: openProjectIDs).items
         snapshot.saveSession = SaveSessionAsProject.menuModel(store: store, session: session)
         snapshot.remote = remote(store: store, tab: tab, projects: projects, openProjectIDs: openProjectIDs)

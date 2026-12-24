@@ -62,7 +62,7 @@ struct ListCommand: ParsableCommand {
             fputs("batty: \(message)\n", stderr)
             throw ExitCode(XPCExitCode.appBundleUnresolved)
         case .success(let endpoint):
-            switch AppServiceClient.list(endpoint: endpoint, includeDimensions: includeDimensions, timeout: 3.0) {
+            switch AppServiceClient.list(endpoint: endpoint, request: ListRequest(includeDimensions: includeDimensions), timeout: 3.0) {
             case .success(let fullPayload):
                 var payload = fullPayload
                 if let sessionID {

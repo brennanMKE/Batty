@@ -338,8 +338,14 @@ public nonisolated struct ListRequest: Codable, Sendable, Equatable {
     /// When true, each pane includes `frame` and `visibleRect` fields.
     public let includeDimensions: Bool
 
-    public init(includeDimensions: Bool = false) {
+    /// When true, the app answers at once with the Tab titles it has, and
+    /// doesn't wait for a folder that is slow to answer. Optional, so that a
+    /// request from an older `batty` still decodes.
+    public let skipsTitleWait: Bool?
+
+    public init(includeDimensions: Bool = false, skipsTitleWait: Bool? = nil) {
         self.includeDimensions = includeDimensions
+        self.skipsTitleWait = skipsTitleWait
     }
 }
 

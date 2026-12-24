@@ -20,6 +20,7 @@ import Foundation
 ///   `TestTeardownReapGateTests`: negative tests that expect the wait to
 ///   expire and assert `false` — routing them through this constant would
 ///   make each of those tests take the full 60s to *pass*, not fail.
+/// - The `0.05s` limit in `ModalAlertTests`' held-queue test: negative too.
 /// - `PendingTeardownReapRegistry.register(process:label:bound:)`'s
 ///   production reap bound: real production behavior, not a test wait.
 ///

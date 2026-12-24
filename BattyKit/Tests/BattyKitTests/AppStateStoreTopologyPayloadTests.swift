@@ -344,4 +344,41 @@ struct AppStateStoreTopologyPayloadTests {
         await store.settleFolderTitles()
         #expect(held.clock.pendingCount == 0)
     }
+
+    /// `batty new` polls with a request that gives up as soon as the title
+    /// wait does (#1213).
+    @Test func aListThatNeedsNoTitlesIsAnsweredWhileAFolderIsHeld() async throws {
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        held.disk.hold("/Volumes/Dead")
+        let store = AppStateStore(localFolders: held.folders, preferences: defaults.defaults)
+        let dead = try #require(store.addSession(title: "Dead", workingDirectory: "/Volumes/Dead/app"))
+        // A plain list is waiting for the folder, and stays waiting.
+        let plain = Task { await store.topology(for: ListRequest()) }
+        #expect(await held.disk.started.next() == "/Volumes/Dead/app")
+        let answered = await awaitBoundedValue { await store.topology(for: ListRequest(skipsTitleWait: true)) }
+        #expect(answered?.windows.flatMap(\.sessions).contains { $0.id == dead.id && $0.path == "/Volumes/Dead/app" } == true)
+        #expect(await held.clock.waitForSleepers(1))
+        await held.clock.advance(by: .seconds(1))
+        _ = await plain.value
+    }
+
+    @Test(arguments: [nil, ListRequest(includeDimensions: true)])
+    func aPlainListStillWaits(_ request: ListRequest?) async throws {
+        let defaults = TestDefaults()
+        defer { defaults.tearDown() }
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        held.disk.addProject("/Users/test/slow", named: "slow-name")
+        held.disk.hold("/Users/test/slow")
+        let store = AppStateStore(localFolders: held.folders, preferences: defaults.defaults)
+        let slow = try #require(store.addSession(title: "Slow", workingDirectory: "/Users/test/slow"))
+        let list = Task { await store.topology(for: request) }
+        #expect(await held.disk.started.next() == "/Users/test/slow")
+        held.disk.releaseAll()
+        let session = await list.value.windows.flatMap(\.sessions).first { $0.id == slow.id }
+        #expect(session?.root.allPanes.first?.tabs.first?.title == "slow-name", "the title was waited for")
+    }
 }

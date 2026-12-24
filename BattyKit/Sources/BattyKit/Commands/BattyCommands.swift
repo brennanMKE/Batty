@@ -31,10 +31,53 @@ private struct RemoteRemedyButton: View {
     }
 }
 
+/// One of the nine Session items. It reads its row in its own `body`, so a new
+/// title updates the items and not `BattyCommands` (#1205).
+struct SessionMenuItem: View {
+    let model: MenuBarModel
+    let index: Int
+    let modifiers: EventModifiers
+    let select: @MainActor (UUID?) -> Void
+
+    var body: some View {
+        RowMenuItem(row: BattyCommands.row(at: index, in: model.sessionRows), fallback: String(localized: "Session \(index + 1)"), index: index, modifiers: modifiers, select: select)
+    }
+}
+
+/// One of the nine Tab items, as `SessionMenuItem`.
+struct TabMenuItem: View {
+    let model: MenuBarModel
+    let index: Int
+    let modifiers: EventModifiers
+    let select: @MainActor (UUID?) -> Void
+
+    var body: some View {
+        RowMenuItem(row: BattyCommands.row(at: index, in: model.tabRows), fallback: String(localized: "Tab \(index + 1)"), index: index, modifiers: modifiers, select: select)
+    }
+}
+
+private struct RowMenuItem: View {
+    let row: MenuBarContent.Row?
+    let fallback: String
+    let index: Int
+    let modifiers: EventModifiers
+    let select: @MainActor (UUID?) -> Void
+
+    var body: some View {
+        Button {
+            select(row?.id)
+        } label: {
+            Text(row?.title ?? fallback)
+        }
+        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: modifiers)
+        .disabled(row == nil)
+    }
+}
+
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "BattyCommands")
 
-/// `body` and its helpers read only `snapshot`, never the store, a setting or
-/// the environment: anything else they read would rebuild the menu bar while a
+/// `body` and its helpers read only `snapshot`, never the rows, the store, a
+/// setting or the environment: anything else they read would rebuild the menu bar while a
 /// menu is open. A value a new item needs goes in `MenuBarSnapshot`. Actions
 /// act on the current state, not on the snapshot.
 public struct BattyCommands: Commands {
@@ -377,17 +420,10 @@ public struct BattyCommands: Commands {
             Divider()
 
             ForEach(0..<9) { index in
-                let row = Self.row(at: index, in: snapshot.sessionRows)
-                Button {
-                    Self.selectSession(row?.id, in: actionWindow)
-                } label: {
-                    Text(row?.title ?? String(localized: "Session \(index + 1)"))
-                }
-                .keyboardShortcut(
-                    KeyEquivalent(Character("\(index + 1)")),
-                    modifiers: snapshot.cmdNumberSwitchesSessions ? .command : [.command, .option]
-                )
-                .disabled(row == nil)
+                SessionMenuItem(
+                    model: model, index: index,
+                    modifiers: snapshot.cmdNumberSwitchesSessions ? .command : [.command, .option],
+                    select: { Self.selectSession($0, in: actionWindow) })
             }
         }
 
@@ -927,17 +963,10 @@ public struct BattyCommands: Commands {
             Divider()
 
             ForEach(0..<9) { index in
-                let row = Self.row(at: index, in: snapshot.tabRows)
-                Button {
-                    Self.selectTab(row?.id, in: actionWindow)
-                } label: {
-                    Text(row?.title ?? String(localized: "Tab \(index + 1)"))
-                }
-                .keyboardShortcut(
-                    KeyEquivalent(Character("\(index + 1)")),
-                    modifiers: snapshot.cmdNumberSwitchesSessions ? [.command, .option] : .command
-                )
-                .disabled(row == nil)
+                TabMenuItem(
+                    model: model, index: index,
+                    modifiers: snapshot.cmdNumberSwitchesSessions ? [.command, .option] : .command,
+                    select: { Self.selectTab($0, in: actionWindow) })
             }
         }
     }
@@ -993,7 +1022,7 @@ public struct BattyCommands: Commands {
         window.requestCloseFocusedTab()
     }
 
-    private static func row(at index: Int, in rows: [MenuBarSnapshot.Row]) -> MenuBarSnapshot.Row? {
+    fileprivate static func row(at index: Int, in rows: [MenuBarContent.Row]) -> MenuBarContent.Row? {
         rows.indices.contains(index) ? rows[index] : nil
     }
 

@@ -98,12 +98,8 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
 
     case XPCVerb.list:
             Task { @MainActor [pendingRequests, storeProvider] in
-                let includeDimensions = decoded.payload
-                    .flatMap { try? JSONDecoder().decode(ListRequest.self, from: $0) }?
-                    .includeDimensions ?? false
-                let store = storeProvider()
-                await store.settleFolderTitles()
-                let payload = store.topologyPayload(includeDimensions: includeDimensions)
+                let request = decoded.payload.flatMap { try? JSONDecoder().decode(ListRequest.self, from: $0) }
+                let payload = await storeProvider().topology(for: request)
                 guard let payloadData = try? JSONEncoder().encode(payload) else {
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(ok: false, error: "failed to encode topology payload")))
                     return

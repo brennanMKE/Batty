@@ -31,6 +31,54 @@ struct BattyCommandsObservationTests {
         #expect(flag.fired, "a new snapshot updates the menu bar")
     }
 
+    /// An agent sets a title several times a second (#1205). `body` holds every
+    /// menu, the Theme items included.
+    @Test func aTitleDoesNotRunTheBody() {
+        let f = MenuBarFixture()
+        defer { f.tearDown() }
+        let commands = BattyCommands(model: f.model, store: f.store)
+        let flag = MenuChangeFlag()
+        withObservationTracking { _ = commands.body } onChange: { flag.fired = true }
+
+        f.remote.firstPane.tabs[0].receiveTitleChange("working")
+        f.turns.runOne()
+        #expect(f.model.tabRows.first?.title == "working")
+        #expect(!flag.fired)
+
+        f.store.renameSession(id: f.window.sessions[0].id, to: "Mine")
+        f.turns.runOne()
+        #expect(f.model.sessionRows.first?.title == "Mine")
+        #expect(!flag.fired)
+
+        f.store.bellFeed.record(Self.bell())
+        f.turns.runOne()
+        #expect(flag.fired, "a bell enables items, so it runs the body")
+    }
+
+    @Test func aTabItemFollowsItsTitle() {
+        let f = MenuBarFixture()
+        defer { f.tearDown() }
+        let item = TabMenuItem(model: f.model, index: 0, modifiers: .command, select: { _ in })
+        let flag = MenuChangeFlag()
+        withObservationTracking { _ = item.body } onChange: { flag.fired = true }
+        f.remote.firstPane.tabs[0].receiveTitleChange("working")
+        #expect(!flag.fired)
+        f.turns.runOne()
+        #expect(flag.fired)
+    }
+
+    @Test func aSessionItemFollowsItsTitle() {
+        let f = MenuBarFixture()
+        defer { f.tearDown() }
+        let item = SessionMenuItem(model: f.model, index: 0, modifiers: .command, select: { _ in })
+        let flag = MenuChangeFlag()
+        withObservationTracking { _ = item.body } onChange: { flag.fired = true }
+        f.store.renameSession(id: f.window.sessions[0].id, to: "Mine")
+        #expect(!flag.fired)
+        f.turns.runOne()
+        #expect(flag.fired)
+    }
+
     /// File opened over a remote Tab, then the focus moved to another one.
     @Test func endChosenInAnOpenMenuDoesNothingToAnotherTab() async throws {
         let f = MenuBarFixture()

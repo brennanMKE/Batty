@@ -7,7 +7,11 @@ import Testing
 @MainActor
 struct MenuBarSnapshotTests {
     private func snapshot(_ f: RemoteCreateFixture) -> MenuBarSnapshot {
-        MenuBarSnapshot.make(store: f.store, shortcuts: ShortcutsStore(userDefaults: f.defaults), isDark: true)
+        content(f).snapshot
+    }
+
+    private func content(_ f: RemoteCreateFixture) -> MenuBarContent {
+        MenuBarContent.make(store: f.store, shortcuts: ShortcutsStore(userDefaults: f.defaults), isDark: true)
     }
 
     @Test func noWindowGivesDisabledItems() {
@@ -21,8 +25,8 @@ struct MenuBarSnapshotTests {
         #expect(!made.hasTerminalPane)
         #expect(!made.newItemEnabled)
         #expect(!made.canFocusAdjacentPane)
-        #expect(made.sessionRows.isEmpty)
-        #expect(made.tabRows.isEmpty)
+        #expect(content(f).sessionRows.isEmpty)
+        #expect(content(f).tabRows.isEmpty)
         #expect(!made.saveSession.isEnabled)
         #expect(made.closeEnabled, "Close still closes the Project Editor")
     }
@@ -34,9 +38,10 @@ struct MenuBarSnapshotTests {
         f.window.selectSession(at: 0)
         f.firstPane.addTab()
         let made = snapshot(f)
-        #expect(made.sessionRows.map(\.id) == f.window.sessions.map(\.id))
-        #expect(made.sessionRows.map(\.title) == f.window.sessions.map(\.title))
-        #expect(made.tabRows.map(\.id) == f.firstPane.tabs.map(\.id))
+        let rows = content(f)
+        #expect(rows.sessionRows.map(\.id) == f.window.sessions.map(\.id))
+        #expect(rows.sessionRows.map(\.title) == f.window.sessions.map(\.title))
+        #expect(rows.tabRows.map(\.id) == f.firstPane.tabs.map(\.id))
         #expect(made.hasSeveralTabs)
         #expect(made.focusedTabID == f.firstPane.activeTabID)
         #expect(made.selectedSessionID == f.window.selectedSessionID)
@@ -46,7 +51,7 @@ struct MenuBarSnapshotTests {
         let f = RemoteCreateFixture()
         defer { f.tearDown() }
         for _ in 0..<10 { f.window.addSession() }
-        #expect(snapshot(f).sessionRows.count == 9)
+        #expect(content(f).sessionRows.count == 9)
     }
 
     @Test func remoteItemsFollowGateServersAndDenied() throws {

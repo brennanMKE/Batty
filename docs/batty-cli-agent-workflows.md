@@ -935,6 +935,9 @@ the app rejected the request — retrying re-dispatches `batty new` and creates
 a second Session. Refresh topology and look for the one that was (very
 likely) already created instead.
 
+**The same holds for its exit `3`:** Batty may have made the Session and only
+been too busy to say so. Look for it with `list --json` before you retry.
+
 Never parse human-readable `list sessions`, `list panes`, or `list tabs`
 output in automation. Use `list --json` (full tree) or `list <scope> --json`
 (flat, with parent ids; add `--self` or `--session <id>` for one Session); the

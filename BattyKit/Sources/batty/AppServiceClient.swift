@@ -42,10 +42,10 @@ nonisolated enum AppServiceClient {
     }
 
 
-    /// #0274. No request payload — `list` always reports the full topology;
-    /// the CLI's `--json`/plain-text filtering happens client-side.
-    static func list(endpoint: NSXPCListenerEndpoint, includeDimensions: Bool, timeout: TimeInterval) -> Outcome<TopologyPayload> {
-        let requestPayload = try? JSONEncoder().encode(ListRequest(includeDimensions: includeDimensions))
+    /// #0274. `list` always reports the full topology; the CLI's
+    /// `--json`/plain-text filtering happens client-side.
+    static func list(endpoint: NSXPCListenerEndpoint, request: ListRequest, timeout: TimeInterval) -> Outcome<TopologyPayload> {
+        let requestPayload = try? JSONEncoder().encode(request)
         let outcome: Outcome<TopologyPayload> = perform(verb: XPCVerb.list, requestPayload: requestPayload, endpoint: endpoint, timeout: timeout, logLabel: "list")
         // Counts only, never paths/titles — matches #0271's reviewed
         // "no user paths" logging discipline; topology payloads carry cwds

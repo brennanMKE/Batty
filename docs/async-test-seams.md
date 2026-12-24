@@ -534,7 +534,9 @@ The app reads the user's folders only through `LocalFolders`, which runs `Folder
 
 ## 11. No real alert, sheet or panel (#1109, #1167)
 
-`ModalAlert.run` and `ProjectConflictAlert` show nothing in a test process and record an issue in the running test, so a test that reaches one by accident fails instead of covering the user's screen. `ModalAlert` finds the function that records it by name (`Support/ModalAlertGuard.swift`), so this also holds under `swift test`. Other code that shows a sheet or panel asks `ModalAlert.mayShow` first, as `ProjectOpenPresenter.folderPanel` and `ProjectConflictAlert.ask` do. A test passes `runModal` to stand in for the loop, and `ModalLoopProbe` tells whether the main queue runs meanwhile. Await `store.projectOpenTask` before a test removes its folders, or its open fails and ends here.
+`ModalAlert.run` and `ProjectConflictAlert` show nothing in a test process and record an issue in the running test, so a test that reaches one by accident fails instead of covering the user's screen. `ModalAlert` finds the function that records it by name (`Support/ModalAlertGuard.swift`), so this also holds under `swift test`. Other code that shows a sheet or panel asks `ModalAlert.mayShow` first, as `ProjectOpenPresenter.folderPanel` and `ProjectConflictAlert.ask` do. A test passes `runModal` to stand in for the loop, and `ModalLoopProbe.outcome` tells whether the main queue runs meanwhile. An alert handed to the run loop also comes up when another test runs the main run loop from its own main-queue block (`ModalLoopProbe.runBlocks`, `RunLoop.main.run`, `Process.waitUntilExit()` on the main actor). The probe answers `.nested` there, and `outcome` asks again. Await `store.projectOpenTask` before a test removes its folders, or its open fails and ends here.
+
+Don't expect something to still be in an `NSCache`: macOS may empty one at any time. Count what the code does when it is gone, as `HostedThumbnailLoaderTests` counts decodes.
 
 ## 12. No program of the user's (#1275)
 

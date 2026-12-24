@@ -27,18 +27,24 @@ struct HostedThumbnailLoaderTests {
         #expect(f.fetcher.count(image.thumbnail) == 1)
     }
 
+    /// Never asks whether a memo is there: they are in an `NSCache`, which
+    /// macOS may empty at any time. The decodes are counted instead.
     @Test func removingMemosRedecodesFromTheDiskCacheAfterRevalidation() async throws {
+        let decodes = DecodeCounter()
         let image = try thumbnailImage(thumbnail: try BackgroundTestImage.encoded(width: 64, height: 40))
-        let loader = loader()
+        let loader = HostedThumbnailLoader(fetcher: f.fetcher, cache: f.cache, decode: { url in
+            decodes.increment()
+            return BackgroundImageThumbnailer.downsample(url)
+        })
         _ = await loader.thumbnail(for: image, catalogURL: f.catalogURL)
-        #expect(await loader.hasMemo(for: image, catalogURL: f.catalogURL))
+        #expect(decodes.value == 1)
         await loader.removeAllMemos()
         #expect(await !loader.hasMemo(for: image, catalogURL: f.catalogURL))
         f.fetcher.set(.notModified, for: image.thumbnail)
         let again = await loader.thumbnail(for: image, catalogURL: f.catalogURL)
         #expect(again.state == .usable)
         #expect(again.image?.width == 64)
-        #expect(await loader.hasMemo(for: image, catalogURL: f.catalogURL))
+        #expect(decodes.value == 2)
     }
 
     @Test func aChangedPictureAtTheSameURLIsPickedUpOnRevalidation() async throws {

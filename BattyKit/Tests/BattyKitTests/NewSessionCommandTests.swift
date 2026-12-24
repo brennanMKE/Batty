@@ -261,4 +261,65 @@ struct NewSessionCommandTests {
         #expect(match.sessionID == defaultSessionID)
         #expect(match.paneID == defaultPaneID)
     }
+
+    // MARK: - Replies that don't come
+
+    /// Runs the poll over `replies`, then over `.success` without a match.
+    private static func poll(_ replies: [AppServiceClient.Outcome<TopologyPayload>], calls: inout Int) -> NewSessionCommand.PollOutcome {
+        let endpoint = fakeEndpoint()
+        var asked = 0
+        defer { calls = asked }
+        return NewSessionCommand.pollForNewSession(
+            path: samplePath,
+            snapshot: emptySnapshot(),
+            maxAttempts: 6,
+            interval: 0,
+            resolveEndpoint: { endpoint },
+            fetchTopology: { _ in
+                defer { asked += 1 }
+                return replies.indices.contains(asked) ? replies[asked] : .success(emptySnapshot())
+            }
+        )
+    }
+
+    @Test func thePollAsksWithoutWaitingForTitles() {
+        #expect(NewSessionCommand.pollListRequest.skipsTitleWait == true)
+        #expect(!NewSessionCommand.pollListRequest.includeDimensions)
+    }
+
+    @Test func oneLateReplyDoesNotEndThePoll() {
+        let id = UUID()
+        let found = Self.payload(sessions: [Self.leafSession(id: id, path: Self.samplePath)])
+        var calls = 0
+        let outcome = Self.poll([.unreachable, .unreachable, .success(Self.emptySnapshot()), .unreachable, .unreachable, .success(found)], calls: &calls)
+        guard case .found(let match) = outcome else {
+            Issue.record("expected .found, got \(outcome)")
+            return
+        }
+        #expect(match.sessionID == id)
+        #expect(calls == 6)
+    }
+
+    @Test func threeUnreachableRepliesInARowEndIt() {
+        var calls = 0
+        let outcome = Self.poll([.unreachable, .unreachable, .unreachable], calls: &calls)
+        guard case .failure(let code, _) = outcome else {
+            Issue.record("expected .failure, got \(outcome)")
+            return
+        }
+        #expect(code == XPCExitCode.appUnavailable)
+        #expect(code == 3)
+        #expect(calls == 3)
+    }
+
+    @Test func aTerminatedAppEndsItAtOnce() {
+        var calls = 0
+        let outcome = Self.poll([.appTerminated], calls: &calls)
+        guard case .failure(let code, _) = outcome else {
+            Issue.record("expected .failure, got \(outcome)")
+            return
+        }
+        #expect(code == XPCExitCode.sessionTerminated)
+        #expect(calls == 1)
+    }
 }

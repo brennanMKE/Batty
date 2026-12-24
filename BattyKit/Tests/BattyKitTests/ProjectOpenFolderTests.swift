@@ -136,15 +136,15 @@ final class ProjectOpenFolderTests {
     /// The alert's place is taken by a loop like its own, in the modal mode.
     @Test func theErrorAlertLeavesTheMainQueueRunning() async throws {
         let project = try seed(root: "/Users/test/gone")
-        let ran: Bool = await withCheckedContinuation { continuation in
+        let outcome = await ModalLoopProbe.outcome { report in
             ProjectOpenPresenter.open(id: project.id, mode: .focusExistingOrOpen, in: store, showError: { error in
                 ProjectOpenPresenter.showErrorAlert(error, runModal: { _ in
-                    continuation.resume(returning: ModalLoopProbe.mainQueueRuns())
+                    report(ModalLoopProbe.mainQueueRuns())
                     return .alertFirstButtonReturn
                 })
             })
         }
-        #expect(ran, "the main queue is held while the alert is up")
+        #expect(outcome == .ran, "the main queue is held while the alert is up")
     }
 
     @Test func noRealAlertOrPanelInATestProcess() async throws {

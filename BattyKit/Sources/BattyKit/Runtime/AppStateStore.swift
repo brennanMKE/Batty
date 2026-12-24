@@ -894,6 +894,14 @@ public final class AppStateStore {
         )
     }
 
+    /// The answer to the `list` verb. Titles are settled first unless the
+    /// request doesn't need them; nil, as from a caller without a payload,
+    /// means the defaults.
+    func topology(for request: ListRequest?) async -> TopologyPayload {
+        if request?.skipsTitleWait != true { await settleFolderTitles() }
+        return topologyPayload(includeDimensions: request?.includeDimensions ?? false)
+    }
+
 
 
 

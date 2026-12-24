@@ -422,4 +422,19 @@ struct TopologyPayloadTests {
         let muted = TopologySessionPayload(id: UUID(), name: "S", path: nil, isActive: true, focusedPaneID: pane.id, root: .leaf(pane: pane), muted: true)
         #expect(try JSONDecoder().decode(TopologySessionPayload.self, from: JSONEncoder().encode(muted)).muted == true)
     }
+
+    // MARK: - ListRequest
+
+    /// What an older `batty` sends.
+    @Test func aListRequestWithoutTheFieldKeepsIncludeDimensions() throws {
+        let decoded = try JSONDecoder().decode(ListRequest.self, from: Data(#"{"includeDimensions":true}"#.utf8))
+        #expect(decoded.includeDimensions)
+        #expect(decoded.skipsTitleWait == nil)
+    }
+
+    @Test func aPlainListRequestIsWrittenAsBefore() throws {
+        #expect(String(decoding: try JSONEncoder().encode(ListRequest(includeDimensions: true)), as: UTF8.self) == #"{"includeDimensions":true}"#)
+        let skipping = try JSONEncoder().encode(ListRequest(skipsTitleWait: true))
+        #expect(try JSONDecoder().decode(ListRequest.self, from: skipping).skipsTitleWait == true)
+    }
 }

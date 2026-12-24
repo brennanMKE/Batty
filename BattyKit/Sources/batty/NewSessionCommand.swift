@@ -79,10 +79,11 @@ struct NewSessionCommand: ParsableCommand {
     /// `AppConnectDance.resolveEndpoint`'s doc comment already makes
     /// explicit for its own poll. Reading `pollMaxAttempts * pollInterval`
     /// alone suggests ~5 s, but each attempt is itself a round trip bounded
-    /// by `pollRequestTimeout`, so the true worst case against a `list` call
-    /// that hangs (rather than merely finding nothing yet) is
-    /// `pollMaxAttempts * pollRequestTimeout + (pollMaxAttempts - 1) *
-    /// pollInterval` — with these defaults, 50 * 1.0 + 49 * 0.1 ≈ 54.9 s.
+    /// by `pollRequestTimeout`, so an app that never replies ends the poll
+    /// after `pollMaxUnreachableReplies` of them, about 3.2 s. Only one that
+    /// always replies just in time reaches `pollMaxAttempts *
+    /// pollRequestTimeout + (pollMaxAttempts - 1) * pollInterval`, 50 * 1.0 +
+    /// 49 * 0.1 ≈ 54.9 s.
     private static let pollMaxAttempts = 50
     private static let pollInterval: TimeInterval = 0.1
     /// Not `private`, unlike its siblings here: `ColdLaunchEndpointResolverTests`
@@ -90,6 +91,15 @@ struct NewSessionCommand: ParsableCommand {
     /// against this by name, so the test pins that the default actually
     /// tracks production rather than merely matching it by coincidence.
     static let pollRequestTimeout: TimeInterval = 1.0
+
+    /// The poll compares ids and folders only, and the app may wait as long
+    /// for a slow folder's Tab title as one request here has.
+    static let pollListRequest = ListRequest(skipsTitleWait: true)
+
+    /// `list` calls without a reply, in a row, that end the poll. One can be
+    /// an app that is busy for a second, and the Session may exist, so giving
+    /// up then would make a caller create a second one.
+    static let pollMaxUnreachableReplies = 3
 
     /// Cold-launch budget: #0380 round 1 review found the warm budget above never
     /// gets exercised for the most common agent case (first `batty new`
@@ -315,7 +325,7 @@ struct NewSessionCommand: ParsableCommand {
         resolveAppBundle: () -> Swift.Result<URL, AppBundleLocator.Failure> = { AppBundleLocator.resolveTarget() },
         isAppRunning: (URL) -> Bool = { RunningAppChecker.isRunning(atBundleURL: $0) },
         fetchTopology: (NSXPCListenerEndpoint) -> AppServiceClient.Outcome<TopologyPayload> = {
-            AppServiceClient.list(endpoint: $0, includeDimensions: false, timeout: snapshotTimeout)
+            AppServiceClient.list(endpoint: $0, request: ListRequest(), timeout: snapshotTimeout)
         }
     ) -> PreDispatchState {
         switch fetchEndpoint(snapshotTimeout) {
@@ -435,12 +445,12 @@ struct NewSessionCommand: ParsableCommand {
     /// (`resolveEndpoint` re-fetches, non-launching, every attempt, and
     /// returns `nil` while the app is still launching/registering) cases.
     ///
-    /// Any `list` failure *after* an endpoint was obtained aborts
-    /// immediately with that failure's own exit code — mirroring the shell
-    /// workaround's `batty list --json || exit $?` inside its retry loop,
-    /// which never tolerated a failed call as "keep trying." Only "no
-    /// endpoint yet", "no matching session yet", and "more than one
-    /// matching session" (see below) are reasons to keep polling.
+    /// A failed or terminated `list` call aborts immediately with that
+    /// failure's own exit code, mirroring the shell workaround's `batty list
+    /// --json || exit $?` inside its retry loop. A call without a reply ends
+    /// the poll only the `pollMaxUnreachableReplies`th time in a row; if Batty
+    /// is gone, those fail at once. "No endpoint yet", "no matching session
+    /// yet" and "more than one matching session" (see below) keep it polling.
     ///
     /// `resolveEndpoint` is not `@escaping`: `BoundedPoll.poll`'s `fetch`
     /// parameter is itself non-escaping, and `resolveEndpoint` is only ever
@@ -473,11 +483,12 @@ struct NewSessionCommand: ParsableCommand {
         interval: TimeInterval,
         resolveEndpoint: () -> NSXPCListenerEndpoint?,
         fetchTopology: (NSXPCListenerEndpoint) -> AppServiceClient.Outcome<TopologyPayload> = {
-            AppServiceClient.list(endpoint: $0, includeDimensions: false, timeout: pollRequestTimeout)
+            AppServiceClient.list(endpoint: $0, request: pollListRequest, timeout: pollRequestTimeout)
         }
     ) -> PollOutcome {
         var endpointEverSeen = false
         var sawAmbiguousMatch = false
+        var unreachableInARow = 0
         let signal = BoundedPoll.poll(maxAttempts: maxAttempts, interval: interval) { () -> PollOutcome? in
             guard let endpoint = resolveEndpoint() else {
                 return nil
@@ -485,6 +496,7 @@ struct NewSessionCommand: ParsableCommand {
             endpointEverSeen = true
             switch fetchTopology(endpoint) {
             case .success(let payload):
+                unreachableInARow = 0
                 let matches = NewSessionResolver.findNewSessions(before: snapshot, after: payload, path: path)
                 switch matches.count {
                 case 0:
@@ -504,6 +516,8 @@ struct NewSessionCommand: ParsableCommand {
                     return nil
                 }
             case .unreachable:
+                unreachableInARow += 1
+                guard unreachableInARow >= pollMaxUnreachableReplies else { return nil }
                 return .failure(XPCExitCode.appUnavailable, "app unavailable")
             case .requestFailed(let message):
                 return .failure(XPCExitCode.requestFailed, "request failed — \(message)")

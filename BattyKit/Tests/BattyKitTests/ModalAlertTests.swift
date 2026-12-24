@@ -15,22 +15,75 @@ struct ModalAlertTests {
         ProjectEditorConflict(saved: Project(name: "Theirs", rootPath: "/tmp/p"), groups: [.name], lostCommands: [], navigation: navigation)
     }
 
-    /// A test runs in a main-queue block, as a button's action may. Asked again
-    /// if the main queue was held, since `AtlasOwnershipExperimentTests` runs
-    /// the run loop from such a block too.
+    /// A test runs in a main-queue block, as a button's action may.
     @Test func theMainQueueGoesOnWhileTheQuitsQuestionIsUp() async {
-        var ran = false
-        let question = ProjectConflictAlert { _ in
-            ran = ModalLoopProbe.mainQueueRuns()
-            return .alertFirstButtonReturn
-        }
-        for _ in 0..<2 where !ran {
-            let choice: ProjectEditorConflictChoice = await withCheckedContinuation { continuation in
-                question.ask(conflict(.terminate), on: nil) { continuation.resume(returning: $0) }
+        var choices: [ProjectEditorConflictChoice] = []
+        let outcome = await ModalLoopProbe.outcome { report in
+            var seen = ModalLoopProbe.Outcome.held
+            let question = ProjectConflictAlert { _ in
+                seen = ModalLoopProbe.mainQueueRuns()
+                return .alertFirstButtonReturn
             }
-            #expect(choice == .keepMine)
+            question.ask(conflict(.terminate), on: nil) {
+                choices.append($0)
+                report(seen)
+            }
         }
-        #expect(ran, "the main queue is held while the question is up")
+        #expect(outcome == .ran, "the main queue is held while the question is up")
+        #expect(choices.last == .keepMine)
+    }
+
+    // MARK: - The probe
+
+    /// Asks for an alert like the app's, whose loop reports to `report`.
+    private func askForAlert(_ report: @escaping @MainActor (ModalLoopProbe.Outcome) -> Void) {
+        ModalAlert.run("a test's alert", inModes: [.default], runModal: { _ in
+            report(ModalLoopProbe.mainQueueRuns())
+            return .alertFirstButtonReturn
+        }, alert: { NSAlert() })
+    }
+
+    @Test func aNestedProbeSaysSoWithoutWaiting() {
+        var outcomes: [ModalLoopProbe.Outcome] = []
+        askForAlert { outcomes.append($0) }
+        ModalLoopProbe.runBlocks(in: .default)
+        #expect(outcomes == [.nested])
+    }
+
+    /// What made the two tests fail: another test ran their alert.
+    @Test func anAlertRunByAnotherTestIsAskedForAgain() async {
+        var outcomes: [ModalLoopProbe.Outcome] = []
+        let outcome = await ModalLoopProbe.outcome { report in
+            let isFirst = outcomes.isEmpty
+            askForAlert {
+                outcomes.append($0)
+                report($0)
+            }
+            if isFirst { ModalLoopProbe.runBlocks(in: .default) }
+        }
+        #expect(outcomes.first == .nested)
+        #expect(outcome == .ran)
+    }
+
+    /// `Process.waitUntilExit()` runs the main run loop in the default mode,
+    /// so a test that calls it on the main actor runs waiting alerts as well.
+    @Test func aRunLoopThatNobodyMarkedIsNestedToo() {
+        var outcomes: [ModalLoopProbe.Outcome] = []
+        askForAlert { outcomes.append($0) }
+        RunLoop.main.run(mode: .default, before: .distantPast)
+        #expect(outcomes == [.nested])
+    }
+
+    /// The probe can still fail: this is an alert shown from a main-queue
+    /// block. The limit has to run out, so it is short.
+    @Test func anAlertShownFromAMainQueueBlockHoldsTheQueue() async {
+        var stops = 0
+        #expect(ModalLoopProbe.mainQueueRuns(limit: 0.05, stopLoop: { stops += 1 }) == .held)
+        // The main queue is FIFO: the probe's own block has run by then.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        #expect(stops == 0, "the probe's late block stopped a run loop that isn't its own")
     }
 
     /// AppKit waits in the modal mode after `.terminateLater`.

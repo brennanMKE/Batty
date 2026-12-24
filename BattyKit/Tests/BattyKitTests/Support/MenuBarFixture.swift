@@ -105,7 +105,7 @@ final class MenuBarFixture {
         model = MenuBarModel(
             make: { [store = remote.store] in
                 counter.makes += 1
-                return MenuBarSnapshot.make(store: store, shortcuts: shortcuts, isDark: true)
+                return MenuBarContent.make(store: store, shortcuts: shortcuts, isDark: true)
             },
             tracking: menus.tracking,
             center: menus.center,
@@ -126,8 +126,17 @@ final class MenuBarFixture {
 
     /// Whether an observer of `snapshot` is told while `body` runs.
     func notifies(_ body: () throws -> Void) rethrows -> Bool {
+        try notifies(reading: { _ = $0.snapshot }, body)
+    }
+
+    /// Whether an observer of the Session or Tab rows is.
+    func notifiesRows(_ body: () throws -> Void) rethrows -> Bool {
+        try notifies(reading: { _ = ($0.sessionRows, $0.tabRows) }, body)
+    }
+
+    func notifies(reading read: (MenuBarModel) -> Void, _ body: () throws -> Void) rethrows -> Bool {
         let flag = MenuChangeFlag()
-        withObservationTracking { _ = model.snapshot } onChange: { flag.fired = true }
+        withObservationTracking { read(model) } onChange: { flag.fired = true }
         try body()
         return flag.fired
     }
