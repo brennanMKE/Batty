@@ -60,7 +60,6 @@ struct RemoteRequestOffersTests {
             case .outcome(.ok): "ok"
             case .outcome(.failed): "failed"
             case .outcome(.declined): "declined"
-            case .waiting: "waiting"
             case .busy: "busy"
             case .off: "off"
             }
@@ -84,22 +83,12 @@ struct RemoteRequestOffersTests {
         return offers.offer?.id
     }
 
-    private func pass100Seconds() async {
-        let task = offers.answerTask
-        #expect(await clock.waitForSleepers(1))
-        #expect(await clock.advance(by: .seconds(99)) == 0)
-        #expect(target.replies.isEmpty)
-        #expect(await clock.advance(by: .seconds(1)) == 1)
-        await task?.value
-    }
-
     private func expectEnded(_ replies: [String], performed: Int, sourceLocation: SourceLocation = #_sourceLocation) {
         #expect(target.replies == replies, sourceLocation: sourceLocation)
         #expect(target.performed == performed, sourceLocation: sourceLocation)
         #expect(offers.offer == nil, sourceLocation: sourceLocation)
         #expect(!offers.isQuestionOpen, sourceLocation: sourceLocation)
         #expect(target.ended == 1, sourceLocation: sourceLocation)
-        #expect(clock.pendingCount == 0, sourceLocation: sourceLocation)
     }
 
     // MARK: Answers
@@ -200,47 +189,68 @@ struct RemoteRequestOffersTests {
         #expect(target.ended == 0)
     }
 
-    // MARK: After 100 seconds
+    // MARK: The server gave up
 
-    @Test func noDecisionAt100SecondsAnswersWaitingAndStaysOpen() async throws {
-        let id = try ask()
+    @Test func aForgottenProgramLeavesTheOffer() throws {
+        let request = UUID()
+        let id = try #require(try ask(request))
         offers.openQuestion()
-        await pass100Seconds()
-        #expect(target.replies == ["waiting"])
-        #expect(offers.offer?.id == id)
-        #expect(offers.isQuestionOpen)
+        offers.forgetProgram(requestID: UUID())
+        offers.forgetProgram(requestID: request)
+        #expect(offers.offer?.id == id && offers.isQuestionOpen && offers.isBusy)
         #expect(target.ended == 0)
-    }
-
-    @Test func allowAfterWaitingPerformsOnceAndSendsNothing() async throws {
-        let id = try #require(try ask())
-        await pass100Seconds()
+        #expect(offers.pauseSeconds == nil)
         offers.allow(id)
         offers.allow(id)
         #expect(target.name == "Help Desk")
-        expectEnded(["waiting"], performed: 1)
+        expectEnded([], performed: 1)
     }
 
-    @Test func dontAllowAfterWaitingSendsNothing() async throws {
+    @Test func anotherRequestsEndDoesNotForgetThisOne() throws {
         let id = try #require(try ask())
-        await pass100Seconds()
+        offers.forgetProgram(requestID: UUID())
+        offers.allow(id)
+        expectEnded(["ok"], performed: 1)
+    }
+
+    @Test func dontAllowForAForgottenProgramSendsNothing() throws {
+        let request = UUID()
+        let id = try #require(try ask(request))
+        offers.forgetProgram(requestID: request)
         offers.decline(id)
         #expect(target.name == "Client work")
-        expectEnded(["waiting"], performed: 0)
+        expectEnded([], performed: 0)
+    }
+
+    @Test func aForgottenProgramLeavesTheEditor() throws {
+        let request = UUID()
+        offers.allow(try #require(try ask(request, action: .review)))
+        offers.forgetProgram(requestID: request)
+        #expect(offers.isBusy)
+        #expect(target.ended == 0)
+        target.finishEditing?(.ok(nil, message: nil))
+        expectEnded([], performed: 1)
+    }
+
+    @Test func noTimeEndsAQuestion() async throws {
+        let id = try ask()
+        #expect(clock.pendingCount == 0)
+        await clock.advance(by: .seconds(86_400))
+        #expect(offers.offer?.id == id)
+        #expect(target.replies.isEmpty)
     }
 
     // MARK: One at a time
 
-    @Test func aSecondRequestIsBusy() async throws {
-        let id = try ask()
-        #expect(await clock.waitForSleepers(1))
+    @Test func aSecondRequestIsBusy() throws {
+        let request = UUID()
+        let id = try ask(request)
         try ask()
         #expect(target.replies == ["busy"])
         #expect(offers.offer?.id == id)
-        await clock.advance(by: .seconds(100))
-        await offers.answerTask?.value
+        offers.forgetProgram(requestID: request)
         try ask()
-        #expect(target.replies == ["busy", "waiting", "busy"])
+        #expect(target.replies == ["busy", "busy"])
         #expect(offers.offer?.id == id)
         #expect(target.ended == 0)
     }
@@ -256,21 +266,22 @@ struct RemoteRequestOffersTests {
 
     // MARK: Ended by something else
 
-    @Test func withdrawSendsNothing() async throws {
+    @Test func withdrawSendsNothing() throws {
         try ask()
         offers.openQuestion()
         offers.withdraw()
         expectEnded([], performed: 0)
 
-        try ask()
-        await pass100Seconds()
+        let request = UUID()
+        try ask(request)
+        offers.forgetProgram(requestID: request)
         offers.withdraw()
-        #expect(target.replies == ["waiting"])
+        #expect(target.replies.isEmpty)
         #expect(offers.offer == nil)
         #expect(target.ended == 2)
     }
 
-    @Test func cancelWithdrawsOnlyItsOwnUnansweredRequest() async throws {
+    @Test func cancelWithdrawsOnlyItsOwnUnansweredRequest() throws {
         let request = UUID()
         let id = try ask(request)
         offers.cancel(requestID: UUID())
@@ -279,13 +290,13 @@ struct RemoteRequestOffersTests {
         expectEnded([], performed: 0)
 
         let again = try ask(request)
-        await pass100Seconds()
+        offers.forgetProgram(requestID: request)
         offers.cancel(requestID: request)
         #expect(offers.offer?.id == again)
-        #expect(target.replies == ["waiting"])
+        #expect(target.replies.isEmpty)
     }
 
-    @Test func neverAnswersOffOnceAndWithdraws() async throws {
+    @Test func neverAnswersOffOnceAndWithdraws() throws {
         try ask()
         offers.openQuestion()
         offers.turnOff()
@@ -293,10 +304,11 @@ struct RemoteRequestOffersTests {
         expectEnded(["off"], performed: 0)
 
         target.replies = []
-        try ask()
-        await pass100Seconds()
+        let request = UUID()
+        try ask(request)
+        offers.forgetProgram(requestID: request)
         offers.turnOff()
-        #expect(target.replies == ["waiting"])
+        #expect(target.replies.isEmpty)
         #expect(offers.offer == nil)
     }
 
@@ -331,7 +343,7 @@ struct RemoteRequestOffersTests {
         #expect(!offers.isQuestionOpen)
     }
 
-    @Test func allowDoesNothingWhenTheChangeIsNoLongerWhatWasShown() async throws {
+    @Test func allowDoesNothingWhenTheChangeIsNoLongerWhatWasShown() throws {
         let first = try #require(try ask())
         offers.openQuestion()
         target.name = "Renamed by the user"
@@ -344,10 +356,9 @@ struct RemoteRequestOffersTests {
         #expect(second.id != first)
         #expect(second.question.rows.map(\.before) == ["Renamed by the user"])
 
-        await pass100Seconds()
         offers.allow(second.id)
         #expect(target.name == "Help Desk")
-        expectEnded(["waiting"], performed: 1)
+        expectEnded(["ok"], performed: 1)
     }
 
     // MARK: Review…
@@ -375,15 +386,6 @@ struct RemoteRequestOffersTests {
         #expect(target.replies == ["busy"])
         target.finishEditing?(.ok(nil, message: nil))
         expectEnded(["busy"], performed: 1)
-    }
-
-    @Test func reviewAnswersWaitingAt100Seconds() async throws {
-        offers.allow(try #require(try ask(action: .review)))
-        await pass100Seconds()
-        #expect(target.replies == ["waiting"])
-        #expect(target.ended == 0)
-        target.finishEditing?(.ok(nil, message: nil))
-        expectEnded(["waiting"], performed: 1)
     }
 
     @Test func neverDuringReviewAnswersOffAndLeavesTheEditor() throws {
@@ -471,16 +473,13 @@ struct RemoteRequestOffersTests {
         #expect(offers.offer != nil)
     }
 
-    @Test func theTimeUntilWaitingCountsTheLookup() async throws {
-        let reservation = try #require(reserve())
-        let timer = offers.answerTask
-        #expect(await clock.waitForSleepers(1))
-        await clock.advance(by: .seconds(8))
-        try ask(reservation)
-        #expect(await clock.advance(by: .seconds(91)) == 0)
-        #expect(await clock.advance(by: .seconds(1)) == 1)
-        await timer?.value
-        #expect(target.replies == ["waiting"])
-        #expect(offers.offer != nil)
+    @Test func aProgramForgottenDuringTheLookupStillGetsItsQuestionAsked() throws {
+        let request = UUID()
+        let reservation = try #require(reserve(request))
+        offers.forgetProgram(requestID: request)
+        #expect(offers.isBusy && offers.pauseSeconds == nil)
+        #expect(try ask(reservation))
+        offers.allow(try #require(offers.offer).id)
+        expectEnded([], performed: 1)
     }
 }

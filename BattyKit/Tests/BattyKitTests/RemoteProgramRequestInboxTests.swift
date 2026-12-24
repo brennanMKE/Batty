@@ -9,19 +9,20 @@ nonisolated struct RemoteProgramRequestInboxTests {
     /// `#expect` can't call a mutating method on a property.
     private final class Box {
         private var inbox = RemoteProgramRequestInbox()
-        func add(id: String, body: String, requester: String?, uptime: Duration) -> Bool { inbox.add(id: id, body: body, requester: requester, uptime: uptime) }
-        func proceed(id: String) -> (key: UUID, body: String, requester: String?)? { inbox.proceed(id: id) }
+        func add(id: String, body: String, requester: String?, wait: Int?, uptime: Duration) -> Bool { inbox.add(id: id, body: body, requester: requester, wait: wait, uptime: uptime) }
+        func proceed(id: String) -> (key: UUID, body: String, requester: String?, answerBy: Duration?)? { inbox.proceed(id: id) }
         func claim(_ key: UUID) -> Bool { inbox.claim(key) }
         func cancel(id: String) -> UUID? { inbox.cancel(id: id) }
         func answer(_ key: UUID) -> String? { inbox.answer(key) }
+        func expire(_ key: UUID) -> RemoteProgramRequestInbox.Expired? { inbox.expire(key) }
         func loseControl() -> Bool { inbox.loseControl() }
         func endStream() -> Bool { inbox.endStream() }
     }
 
     private let inbox = Box()
 
-    private func add(_ id: String, body: String = "{}", at seconds: Int = 0) -> Bool {
-        inbox.add(id: id, body: body, requester: "claude", uptime: .seconds(seconds))
+    private func add(_ id: String, body: String = "{}", wait: Int? = 120, at seconds: Int = 0) -> Bool {
+        inbox.add(id: id, body: body, requester: "claude", wait: wait, uptime: .seconds(seconds))
     }
 
     /// Received, told to proceed and claimed.
@@ -129,6 +130,56 @@ nonisolated struct RemoteProgramRequestInboxTests {
         #expect(inbox.answer(key) == "b")
         #expect(inbox.loseControl())
         #expect(!inbox.endStream())
+    }
+
+    // MARK: The time until an answer
+
+    @Test func aClaimedRequestExpiresAsWaiting() throws {
+        let key = try claimed("a")
+        #expect(inbox.expire(key) == .waiting(id: "a"))
+        #expect(inbox.answer(key) == nil)
+        #expect(inbox.cancel(id: "a") == nil)
+        // Its question is still open there.
+        #expect(inbox.loseControl())
+    }
+
+    @Test func aRequestNobodyClaimedExpiresAsFailedAndCantBeClaimed() throws {
+        #expect(add("a"))
+        let key = try #require(inbox.proceed(id: "a")).key
+        #expect(inbox.expire(key) == .unclaimed(id: "a"))
+        #expect(!inbox.claim(key))
+        #expect(inbox.answer(key) == nil)
+        #expect(!inbox.loseControl())
+    }
+
+    @Test func anAnsweredRequestDoesNotExpire() throws {
+        let answered = try claimed("a")
+        #expect(inbox.answer(answered) == "a")
+        #expect(inbox.expire(answered) == nil)
+        let cancelled = try claimed("b")
+        #expect(inbox.cancel(id: "b") == cancelled)
+        #expect(inbox.expire(cancelled) == nil)
+    }
+
+    @Test func expiringHappensOnce() throws {
+        let key = try claimed("a")
+        #expect(inbox.expire(key) != nil)
+        #expect(inbox.expire(key) == nil)
+    }
+
+    @Test func theServersWaitOnlyShortensTheTime() throws {
+        let times = [Int.max, 120, 110, 109, 60, 30].map { RemoteProgramRequestInbox.answerTime(wait: $0) }
+        #expect(times == [.seconds(100), .seconds(100), .seconds(100), .seconds(99), .seconds(50), .seconds(20)])
+        #expect(RemoteProgramRequestInbox.answerTime(wait: nil) == .seconds(100))
+        // From `received`, on the clock's uptime.
+        #expect(add("a", wait: 60, at: 7))
+        #expect(try #require(inbox.proceed(id: "a")).answerBy == .seconds(57))
+    }
+
+    @Test(arguments: [29, 10, 1, 0, -1, Int.min])
+    func aShortWaitGetsNoTimer(wait: Int) throws {
+        #expect(add("a", wait: wait))
+        #expect(try #require(inbox.proceed(id: "a")).answerBy == nil)
     }
 
     @Test func aDemotionKeepsTheEndedIDs() {

@@ -10,9 +10,9 @@ import Testing
 nonisolated struct RemoteTerminalBridgeProgramRequestTests {
     /// The frames of Belfry 0187.
     enum Frames {
-        static func request(_ id: String, _ body: String = #"{"v":1,"id":"5F0C2D61-7A3B-4C55-9E0B-1B2D3C4E5F60","verb":"id"}"#, requester: String = "claude") -> StreamFrame {
+        static func request(_ id: String, _ body: String = #"{"v":1,"id":"5F0C2D61-7A3B-4C55-9E0B-1B2D3C4E5F60","verb":"id"}"#, requester: String = "claude", wait: Int? = 120) -> StreamFrame {
             .clientRequest(ClientRequest(id: id, token: ChannelLimits.token, body: body,
-                                         requester: ClientRequester(pid: 4242, name: requester, secret: .status), wait: 110))
+                                         requester: ClientRequester(pid: 4242, name: requester, secret: .status), wait: wait))
         }
 
         static func proceed(_ id: String) -> StreamFrame {
@@ -25,7 +25,7 @@ nonisolated struct RemoteTerminalBridgeProgramRequestTests {
     }
 
     private enum Heard: Equatable {
-        case ready, cancelled(byProgram: Bool), withdrawn
+        case ready, cancelled(RemoteProgramRequestWithdrawal), withdrawn
     }
 
     private final class Harness: @unchecked Sendable {
@@ -61,7 +61,7 @@ nonisolated struct RemoteTerminalBridgeProgramRequestTests {
             events.buffered.map { event in
                 switch event {
                 case .ready: .ready
-                case .cancelled(_, let byProgram): .cancelled(byProgram: byProgram)
+                case .cancelled(_, let reason): .cancelled(reason)
                 case .withdrawn: .withdrawn
                 }
             }
@@ -192,7 +192,7 @@ nonisolated struct RemoteTerminalBridgeProgramRequestTests {
         open.events(.frame(.role(.observer)))
         open.events(.frame(Frames.proceed("r2")))
         harness.bridge.answerProgramRequest(key, Data("{}".utf8))
-        #expect(harness.heard == [.ready, .cancelled(byProgram: false), .withdrawn])
+        #expect(harness.heard == [.ready, .cancelled(.controlMoved), .withdrawn])
         #expect(replies(open).map(\.answer) == [.received, .received])
     }
 
@@ -214,14 +214,15 @@ nonisolated struct RemoteTerminalBridgeProgramRequestTests {
         #expect(harness.heard == [.ready, .withdrawn])
     }
 
-    @Test(arguments: [ClientRequestCancelReason.callerGone, .timedOut, .unknown("later"), nil])
-    func anUnknownCancelReasonIsACancel(reason: ClientRequestCancelReason?) async throws {
+    @Test(arguments: [(ClientRequestCancelReason.callerGone, RemoteProgramRequestWithdrawal.byProgram), (.timedOut, .timedOut),
+                      (.unknown("later"), .byProgram), (nil, .byProgram)] as [(ClientRequestCancelReason?, RemoteProgramRequestWithdrawal)])
+    func eachCancelSaysWhoseItIs(reason: ClientRequestCancelReason?, heard: RemoteProgramRequestWithdrawal) async throws {
         let harness = Harness()
         let open = try await harness.live()
         let key = try harness.claimed("r1", on: open)
         open.events(.frame(Frames.cancelled("r1", reason)))
         harness.bridge.answerProgramRequest(key, Data("{}".utf8))
-        #expect(harness.heard == [.ready, .cancelled(byProgram: true)])
+        #expect(harness.heard == [.ready, .cancelled(heard)])
         #expect(replies(open).map(\.answer) == [.received])
     }
 
@@ -237,6 +238,137 @@ nonisolated struct RemoteTerminalBridgeProgramRequestTests {
             #expect(harness.heard == [.ready, .withdrawn])
             #expect(replies(open).map(\.answer) == [.received])
         }
+    }
+
+    // MARK: The answer that comes by itself
+
+    /// The next answer with a body, after those already looked at.
+    private func nextAnswer(_ open: FakeRemoteChannel.Open) async throws -> (id: String, answer: ChannelAnswer) {
+        while let frame = await open.handle.sent.next() {
+            if case .clientReply(let reply) = frame, reply.answer == .done {
+                return (reply.id, try ChannelAnswer.decode(Data(try #require(reply.body).utf8)))
+            }
+        }
+        throw Harness.Missing()
+    }
+
+    private static let limit = RemoteProgramRequestInbox.answerLimit
+
+    @Test func waitingIsSentWithoutTheMainActor() async throws {
+        let harness = Harness()
+        let open = try await harness.live()
+        let key = try harness.claimed("r1", on: open)
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: Self.limit - .seconds(1)) == 0)
+        #expect(replies(open).map(\.answer) == [.received])
+        await harness.clock.advance(by: .seconds(1))
+        let (id, answer) = try await nextAnswer(open)
+        #expect(id == "r1")
+        #expect(answer.id == UUID(uuidString: "5F0C2D61-7A3B-4C55-9E0B-1B2D3C4E5F60"))
+        #expect(answer.status == .waiting)
+        #expect(answer.app == RemoteTerminalBridge.appName)
+        #expect(open.handle.sentOnMain.buffered.last == false)
+        // Only one answer, whatever comes later.
+        harness.bridge.answerProgramRequest(key, Data("{}".utf8))
+        open.events(.frame(Frames.cancelled("r1", .timedOut)))
+        #expect(open.handle.sent.buffered.isEmpty)
+        #expect(harness.heard == [.ready])
+    }
+
+    /// The server's own time runs from there too, however late the main actor is.
+    @Test func theTimeCountsFromReceived() async throws {
+        let harness = Harness()
+        let open = try await harness.live()
+        open.events(.frame(Frames.request("r1")))
+        await harness.clock.advance(by: .seconds(5))
+        open.events(.frame(Frames.proceed("r1")))
+        #expect(await harness.clock.waitForSleepers(1))
+        await harness.clock.advance(by: .seconds(55))
+        guard case .ready(let request)? = harness.events.buffered.last else { throw Harness.Missing() }
+        #expect(harness.bridge.claimProgramRequest(request.key))
+        #expect(await harness.clock.advance(by: .seconds(39)) == 0)
+        try #require(await harness.clock.advance(by: .seconds(1)) == 1)
+        #expect(try await nextAnswer(open).answer.status == .waiting)
+    }
+
+    @Test func whatNobodyClaimedIsFailedAndCantBeClaimed() async throws {
+        let harness = Harness()
+        let open = try await harness.live()
+        open.events(.frame(Frames.request("r1", #"{"v":1,"id":"5F0C2D61-7A3B-4C55-9E0B-1B2D3C4E5F60","verb":"id","args":{"later":1}}"#)))
+        open.events(.frame(Frames.proceed("r1")))
+        guard case .ready(let request)? = harness.events.buffered.last else { throw Harness.Missing() }
+        #expect(await harness.clock.waitForSleepers(1))
+        await harness.clock.advance(by: Self.limit)
+        let answer = try await nextAnswer(open).answer
+        #expect(answer.status == .failed)
+        #expect(answer.message == "Batty was too busy to ask, so nothing was done; try again")
+        #expect(answer.ignored == ["later"])
+        // The setting wasn't looked at, and Never doesn't give the name.
+        #expect(answer.mac == nil)
+        #expect(!harness.bridge.claimProgramRequest(request.key))
+        harness.bridge.answerProgramRequest(request.key, Data("{}".utf8))
+        #expect(open.handle.sent.buffered.isEmpty)
+    }
+
+    @Test func anAnswerEndsTheTimer() async throws {
+        let harness = Harness()
+        let open = try await harness.live()
+        let key = try harness.claimed("r1", on: open)
+        #expect(await harness.clock.waitForSleepers(1))
+        harness.bridge.answerProgramRequest(key, Data("{}".utf8))
+        #expect(harness.clock.pendingCount == 0)
+    }
+
+    @Test(arguments: [ClientRequestCancelReason.callerGone, .timedOut, .controlMoved])
+    func aCancelEndsTheTimer(reason: ClientRequestCancelReason) async throws {
+        let harness = Harness()
+        let open = try await harness.live()
+        _ = try harness.claimed("r1", on: open)
+        #expect(await harness.clock.waitForSleepers(1))
+        open.events(.frame(Frames.cancelled("r1", reason)))
+        #expect(harness.clock.pendingCount == 0)
+    }
+
+    @Test func closingEndsTheTimer() async throws {
+        let endings: [(RemoteTerminalBridge, FakeRemoteChannel.Open) -> Void] = [
+            { bridge, _ in bridge.close() }, { bridge, _ in bridge.detach() }, { bridge, _ in bridge.yieldControl() },
+            { _, open in open.events(.frame(.role(.observer))) },
+        ]
+        for end in endings {
+            let harness = Harness()
+            let open = try await harness.live()
+            _ = try harness.claimed("r1", on: open)
+            #expect(await harness.clock.waitForSleepers(1))
+            end(harness.bridge, open)
+            #expect(harness.clock.pendingCount == 0)
+        }
+    }
+
+    @Test func anotherRequestsTimerRunsOn() async throws {
+        let harness = Harness()
+        let open = try await harness.live()
+        let first = try harness.claimed("r1", on: open)
+        #expect(await harness.clock.waitForSleepers(1))
+        await harness.clock.advance(by: .seconds(10))
+        _ = try harness.claimed("r2", on: open)
+        #expect(await harness.clock.waitForSleepers(2))
+        harness.bridge.answerProgramRequest(first, Data(#"{"status":"ok"}"#.utf8))
+        #expect(harness.clock.pendingCount == 1)
+        #expect(try await nextAnswer(open).id == "r1")
+        await harness.clock.advance(by: Self.limit)
+        let (id, answer) = try await nextAnswer(open)
+        #expect(id == "r2" && answer.status == .waiting)
+    }
+
+    @Test func aVerbThatOnlyTellsGetsNoTimer() async throws {
+        let harness = Harness()
+        let open = try await harness.live()
+        open.events(.frame(Frames.request("tell", wait: 10)))
+        open.events(.frame(Frames.proceed("tell")))
+        _ = try harness.claimed("ask", on: open)
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: Self.limit) == 1)
+        #expect(try await nextAnswer(open).id == "ask")
     }
 
     @Test func aFloodIsDroppedBeforeTheMainActor() async throws {

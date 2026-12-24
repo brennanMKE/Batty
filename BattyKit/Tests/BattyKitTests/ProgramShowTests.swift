@@ -304,7 +304,7 @@ struct ProgramShowTests {
         let gate = f.calls.gate("terminals")
         try f.send()
         #expect(f.offers.isBusy)
-        #expect(await f.clock.waitForSleepers(2))
+        #expect(await f.clock.waitForSleepers(1))
         #expect(await f.clock.advance(by: .seconds(7)) == 0)
         #expect(f.answers.isEmpty)
         let timer = f.offers.latestLookup?.timer
@@ -441,7 +441,7 @@ struct ProgramShowTests {
         let gate = f.calls.gate("terminals")
         f.offers.allow(try #require(f.offers.offer).id)
         let timer = f.offers.latestLookup?.timer
-        #expect(await f.clock.waitForSleepers(2))
+        #expect(await f.clock.waitForSleepers(1))
         await f.clock.advance(by: RemoteTerminalLookup.limit)
         await timer?.value
         expectNotOpened("couldn't ask the server about it")

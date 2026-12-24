@@ -138,15 +138,127 @@ struct RemoteProgramRequestDeliveryTests {
         let live = try await live()
         live.frame(try live.request("a", .sessionRename, ["name": .string("Help Desk")]), Frames.proceed("a"))
         await mainTurn()
-        let timer = live.offers.answerTask
-        #expect(await fixture.clock.waitForSleepers(1))
-        #expect(await fixture.clock.advance(by: RemoteRequestOffers.answerLimit) >= 1)
-        await timer?.value
-        #expect(try live.answer("a")?.status == .waiting)
+        #expect(try await timeUp(live).status == .waiting)
         #expect(live.offers.offer != nil)
         try await live.reconnect()
         await mainTurn()
         #expect(live.offers.offer == nil)
+    }
+
+    private struct NoAnswer: Error {}
+
+    /// 100 s after `received`: the answer the bridge sends by itself.
+    private func timeUp(_ live: Live) async throws -> ChannelAnswer {
+        #expect(await fixture.clock.waitForSleepers(1))
+        try #require(await fixture.clock.advance(by: RemoteProgramRequestInbox.answerLimit) >= 1)
+        while let frame = await live.open.handle.sent.next() {
+            if case .clientReply(let reply) = frame, reply.answer == .done {
+                return try ChannelAnswer.decode(Data(try #require(reply.body).utf8))
+            }
+        }
+        throw NoAnswer()
+    }
+
+    private func rename(_ id: String, to name: String = "Help Desk", on live: Live) async throws {
+        live.frame(try live.request(id, .sessionRename, ["name": .string(name)]), Frames.proceed(id))
+        await mainTurn()
+    }
+
+    @Test func allowAfterWaitingPerformsOnceAndSendsNothing() async throws {
+        let live = try await live()
+        try await rename("a", on: live)
+        #expect(try await timeUp(live).status == .waiting)
+        let id = try #require(live.offers.offer).id
+        live.frame(Frames.cancelled("a", .timedOut))
+        await mainTurn()
+        live.offers.allow(id)
+        live.offers.allow(id)
+        #expect(live.session.title == "Help Desk")
+        #expect(live.open.handle.sent.buffered.isEmpty)
+        #expect(!live.offers.isBusy)
+    }
+
+    /// The main actor is too late for the server: nothing may be shown or done any more.
+    @Test func aRequestTheMainActorNeverGotToIsNeverShown() async throws {
+        let live = try await live()
+        let held = AsyncMailbox<RemoteProgramRequestEvent>()
+        live.tab.remote?.onProgramRequest = { held.put($0) }
+        try await rename("a", on: live)
+        let event = try #require(await held.next())
+        #expect(try await timeUp(live).status == .failed)
+        live.store.programRequestChanged(event, on: live.tab)
+        #expect(live.offers.offer == nil && !live.offers.isBusy)
+        #expect(live.session.title == "Client work")
+        #expect(live.open.handle.sent.buffered.isEmpty)
+    }
+
+    @Test func waitingNamesThisMacLikeEveryOtherAnswer() async throws {
+        let live = try await live()
+        live.frame(try live.request("n", .id), Frames.proceed("n"))
+        await mainTurn()
+        let told = try #require(try live.answer("n"))
+        _ = await live.open.handle.sent.next { if case .clientReply(let reply) = $0 { reply.answer == .done } else { false } }
+        try await rename("a", on: live)
+        let waiting = try await timeUp(live)
+        #expect(waiting.status == .waiting)
+        #expect(waiting.mac == told.mac && waiting.mac != nil)
+        #expect(waiting.app == told.app)
+    }
+
+    // MARK: The server gives up first
+
+    @Test func aTimedOutRequestLeavesTheQuestion() async throws {
+        let live = try await live()
+        try await rename("a", on: live)
+        let offer = try #require(live.offers.offer)
+        live.offers.openQuestion()
+        live.frame(Frames.cancelled("a", .timedOut))
+        await mainTurn()
+        #expect(live.offers.offer == offer && live.offers.isQuestionOpen)
+        try await rename("b", to: "Other name", on: live)
+        #expect(try live.answer("b")?.status == .busy)
+        #expect(live.offers.offer == offer)
+    }
+
+    @Test func allowAfterATimeoutPerformsOnceAndSendsNothing() async throws {
+        let live = try await live()
+        try await rename("a", on: live)
+        live.frame(Frames.cancelled("a", .timedOut))
+        await mainTurn()
+        let id = try #require(live.offers.offer).id
+        live.offers.allow(id)
+        live.offers.allow(id)
+        #expect(live.session.title == "Help Desk")
+        #expect(try live.answer("a") == nil)
+    }
+
+    @Test func aTimeoutCostsNoPause() async throws {
+        let live = try await live()
+        try await rename("a", on: live)
+        live.frame(Frames.cancelled("a", .timedOut))
+        await mainTurn()
+        #expect(live.offers.pauseSeconds == nil)
+        live.offers.decline(try #require(live.offers.offer).id)
+        try await rename("b", on: live)
+        #expect(live.offers.offer != nil)
+    }
+
+    @Test func aTimeoutBeforeTheClaimShowsNothing() async throws {
+        let live = try await live()
+        live.frame(try live.request("a", .sessionRename, ["name": .string("Help Desk")]), Frames.proceed("a"), Frames.cancelled("a", .timedOut))
+        await mainTurn()
+        #expect(live.offers.offer == nil && !live.offers.isBusy)
+        #expect(try live.answer("a") == nil)
+    }
+
+    @Test(arguments: [ClientRequestCancelReason.callerGone, .unknown("later"), nil])
+    func aProgramThatWithdrawsTakesItsQuestionAway(reason: ClientRequestCancelReason?) async throws {
+        let live = try await live()
+        try await rename("a", on: live)
+        live.frame(Frames.cancelled("a", reason))
+        await mainTurn()
+        #expect(live.offers.offer == nil)
+        #expect(live.offers.pauseSeconds == 30)
     }
 
     @Test func theSettingIsReadForEachRequest() async throws {

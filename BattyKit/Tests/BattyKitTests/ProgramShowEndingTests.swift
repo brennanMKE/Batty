@@ -207,27 +207,87 @@ struct ProgramShowEndingTests {
         expectOver([.off])
     }
 
+    // MARK: - The time until an answer
+
+    /// The answer the bridge sends by itself, of a request that is on its way.
+    private func timerAnswer(on open: FakeRemoteChannel.Open) async throws -> ChannelAnswer {
+        let reply = await open.handle.sent.next { if case .clientReply(let reply) = $0 { reply.answer == .done } else { false } }
+        guard case .clientReply(let reply)? = reply else { throw CancellationError() }
+        return try ChannelAnswer.decode(Data(try #require(reply.body).utf8))
+    }
+
+    /// A main actor that gets to the request only when the test says so.
+    private func lateLive() async throws -> (stream: FakeRemoteChannel.Open, held: AsyncMailbox<RemoteProgramRequestEvent>) {
+        let stream = try await live()
+        let held = AsyncMailbox<RemoteProgramRequestEvent>()
+        f.tab.remote?.onProgramRequest = { held.put($0) }
+        let body = try ChannelRequest(verb: ChannelVerb.terminalShow.rawValue, args: ["id": .string("theirs")]).encoded()
+        stream.events(.frame(Frames.request("a", String(decoding: body, as: UTF8.self))))
+        stream.events(.frame(Frames.proceed("a")))
+        #expect(await f.clock.waitForSleepers(1))
+        return (stream, held)
+    }
+
     /// The time the lookup took counts too, and Allow still works afterwards.
     @Test func afterAHundredSecondsItIsWaitingAndAllowStillOpens() async throws {
+        let stream = try await live()
         let gate = f.calls.gate("terminals")
-        try f.send()
-        let timer = f.offers.answerTask
+        try await ask("a", on: stream)
         #expect(await f.clock.waitForSleepers(2))
         await f.clock.advance(by: .seconds(6))
-        gate.put(.success(.terminals([Fixture.terminal()])))
-        await f.lookedUp()
+        await open(gate)
         #expect(f.question != nil)
-        await f.clock.advance(by: .seconds(94))
-        await timer?.value
-        #expect(f.statuses == [.waiting])
+        #expect(await f.clock.advance(by: .seconds(93)) == 0)
+        try #require(await f.clock.advance(by: .seconds(1)) == 1)
+        #expect(try await timerAnswer(on: stream).status == .waiting)
+        stream.events(.frame(Frames.cancelled("a", .timedOut)))
+        await mainTurn()
         f.offers.allow(try #require(f.offers.offer).id)
-        gate.put(.success(.terminals([Fixture.terminal()])))
-        await f.lookedUp()
-        #expect(f.statuses == [.waiting])
+        await open(gate)
         #expect(f.opened.count == 1)
-        try f.send()
-        #expect(f.statuses == [.waiting, .ok])
-        #expect(try !f.shown(1).changed)
+        #expect(try answer("a", on: stream) == nil)
+        #expect(!f.offers.isBusy)
+    }
+
+    @Test func aLookupThatEndsAfterWaitingStillAsks() async throws {
+        let (stream, held) = try await lateLive()
+        let gate = f.calls.gate("terminals")
+        await f.clock.advance(by: .seconds(95))
+        f.store.programRequestChanged(try #require(await held.next()), on: f.tab, verbs: Fixture.verbs)
+        #expect(await f.clock.waitForSleepers(2))
+        try #require(await f.clock.advance(by: .seconds(5)) == 1)
+        #expect(try await timerAnswer(on: stream).status == .waiting)
+        #expect(f.question == nil && f.offers.isBusy)
+        await open(gate)
+        #expect(f.question?.kind == .show(terminalID: "theirs"))
+        f.offers.allow(try #require(f.offers.offer).id)
+        await open(gate)
+        #expect(f.opened.count == 1)
+        #expect(try answer("a", on: stream) == nil)
+    }
+
+    @Test func aTimeoutDuringTheLookupStillAsks() async throws {
+        let stream = try await live()
+        let gate = f.calls.gate("terminals")
+        try await ask("a", on: stream)
+        stream.events(.frame(Frames.cancelled("a", .timedOut)))
+        await mainTurn()
+        #expect(f.offers.isBusy && f.offers.pauseSeconds == nil)
+        await open(gate)
+        #expect(f.question?.kind == .show(terminalID: "theirs"))
+        #expect(try answer("a", on: stream) == nil)
+    }
+
+    @Test func aRequestTheMainActorNeverGotToAsksAndOpensNothing() async throws {
+        let (stream, held) = try await lateLive()
+        let lookups = f.lookups
+        try #require(await f.clock.advance(by: .seconds(100)) == 1)
+        #expect(try await timerAnswer(on: stream).status == .failed)
+        f.store.programRequestChanged(try #require(await held.next()), on: f.tab, verbs: Fixture.verbs)
+        #expect(f.lookups == lookups)
+        expectOver([])
+        #expect(f.store.bellFeed.entries.isEmpty)
+        #expect(try answer("a", on: stream) == nil)
     }
 
     // MARK: - After Allow

@@ -114,6 +114,10 @@ nonisolated final class TestClock: SchedulingClock, @unchecked Sendable {
         }
     }
 
+    func sleepStrictly(for duration: Duration) async {
+        await sleep(for: duration)
+    }
+
     /// Registering and cancelling both take `lock`, and this checks
     /// `Task.isCancelled` while holding it — so however `sleep(for:)`'s
     /// cancellation handler and this registration interleave, exactly one

@@ -172,6 +172,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         return "Batty/\(version ?? "0")"
     }
+    /// This Mac's name as every answer gives it to a program, or nil when nothing is left of it.
+    static func shownMacName(_ mac: String = ServerShortName.thisMacName()) -> String? {
+        let name = ChannelText.clean(mac)
+        return name.isEmpty ? nil : name
+    }
     private let controls: RemoteControlRegistry?
     /// The line this Tab waits in for a new terminal.
     private let creates: RemoteCreateQueue
@@ -416,6 +421,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
 
     deinit {
         network?.unregister(id: ObjectIdentifier(self))
+        _ = programRequests.endStream()
         controlLookup?.cancel()
         retryTask?.cancel()
         streamHandle?.close()
@@ -1983,17 +1989,23 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         if request.cancelled == true {
             lock.withLock {
                 guard isCurrentLocked(generation), let key = programRequests.cancel(id: request.id) else { return }
-                onProgramRequest(.cancelled(key: key, byProgram: request.reason != .controlMoved))
+                let reason: RemoteProgramRequestWithdrawal = switch request.reason {
+                case .controlMoved: .controlMoved
+                case .timedOut: .timedOut
+                default: .byProgram
+                }
+                onProgramRequest(.cancelled(key: key, reason: reason))
             }
         } else if request.proceed == true {
             let ready = lock.withLock { controlsLiveStreamLocked(generation) ? programRequests.proceed(id: request.id) : nil }
             guard let ready else { return }
             let message = Result { () throws(ChannelRefusal) in try ChannelRequest.validate(Data(ready.body.utf8)) }
+            if let limit = ready.answerBy { startProgramRequestTimer(ready.key, message, answerBy: limit) }
             onProgramRequest(.ready(RemoteProgramRequest(key: ready.key, message: message, requester: ready.requester)))
         } else if let body = request.body {
             let handle = lock.withLock { () -> (any RemoteStreamHandle)? in
                 guard controlsLiveStreamLocked(generation),
-                      programRequests.add(id: request.id, body: body, requester: request.requester?.name, uptime: clock.uptime)
+                      programRequests.add(id: request.id, body: body, requester: request.requester?.name, wait: request.wait, uptime: clock.uptime)
                 else { return nil }
                 return streamHandle
             }
@@ -2005,6 +2017,57 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
+    /// Answers the request at `answerBy` if nothing else has. Runs off the main actor, which may be
+    /// late with everything: the server gives up at its own time and tells the program that it may
+    /// have been done.
+    private func startProgramRequestTimer(_ key: UUID, _ message: Result<ValidatedChannelRequest, ChannelRefusal>, answerBy: Duration) {
+        let (id, ignored): (UUID?, [String]) = switch message {
+        case .success(let request): (request.id, request.ignored)
+        case .failure(let refusal): (refusal.id, [])
+        }
+        let mac = Self.shownMacName()
+        let clock = clock
+        let timer = Task(priority: .userInitiated) { [weak self] in
+            let left = answerBy - clock.uptime
+            if left > .zero { await clock.sleepStrictly(for: left) }
+            guard !Task.isCancelled else { return }
+            self?.expireProgramRequest(key, id: id, ignored: ignored, mac: mac)
+        }
+        lock.withLock { programRequests.setTimer(timer, for: key) }
+    }
+
+    private func expireProgramRequest(_ key: UUID, id: UUID?, ignored: [String], mac: String?) {
+        let taken = lock.withLock { () -> (any RemoteStreamHandle, RemoteProgramRequestInbox.Expired, Duration?)? in
+            guard controlsLiveStreamLocked(nil), let handle = streamHandle else { return nil }
+            let age = programRequests.age(of: key, uptime: clock.uptime)
+            return programRequests.expire(key).map { (handle, $0, age) }
+        }
+        guard let (handle, expired, age) = taken else { return }
+        let requestID: String
+        var answer: ChannelAnswer
+        switch expired {
+        case .waiting(let id): requestID = id
+            answer = ChannelAnswer(id: nil, status: .waiting, mac: mac)
+        case .unclaimed(let id): requestID = id
+            // Not even the setting was looked at, and a server set to Never isn't told this Mac's name.
+            answer = ChannelAnswer(id: nil, status: .failed, message: "Batty was too busy to ask, so nothing was done; try again")
+        }
+        answer.id = id
+        answer.ignored = ignored.isEmpty ? nil : ignored
+        answer.app = Self.appName
+        var body = try? answer.encoded()
+        if body == nil {
+            answer.ignored = nil
+            body = try? answer.encoded()
+        }
+        logger.notice("\(self.logLabel, privacy: .public) program request answered \(answer.status.rawValue, privacy: .public) by the timer, \(Self.seconds(age), privacy: .public) s after received")
+        handle.send(.clientReply(ClientRequestReply(id: requestID, answer: .done, body: body.map { String(decoding: $0, as: UTF8.self) })))
+    }
+
+    private static func seconds(_ duration: Duration?) -> String {
+        duration.map { String(format: "%.1f", $0 / .seconds(1)) } ?? "?"
+    }
+
     /// Under the lock: this Tab controls its terminal on stream `generation`, and the replay is done.
     private func controlsLiveStreamLocked(_ generation: Int?) -> Bool {
         isCurrentLocked(generation) && role == .controller && replayDone && connection == .live(.controller) && streamHandle != nil
@@ -2013,17 +2076,28 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// True once, for a request that is ready and still on the current stream. Nothing may be
     /// done, looked up or shown for a request before this says yes.
     func claimProgramRequest(_ key: UUID) -> Bool {
-        lock.withLock { controlsLiveStreamLocked(nil) && programRequests.claim(key) }
+        let (isClaimed, age) = lock.withLock {
+            (controlsLiveStreamLocked(nil) && programRequests.claim(key), programRequests.age(of: key, uptime: clock.uptime))
+        }
+        if isClaimed {
+            logger.notice("\(self.logLabel, privacy: .public) program request claimed \(Self.seconds(age), privacy: .public) s after received")
+        }
+        return isClaimed
     }
 
-    /// Sends the one answer to a claimed request; nothing once its stream is gone or Belfry
-    /// withdrew it.
+    /// Sends the one answer to a claimed request; nothing once its stream is gone, Belfry withdrew
+    /// it or its time was up.
     func answerProgramRequest(_ key: UUID, _ body: Data) {
-        let taken = lock.withLock { () -> (any RemoteStreamHandle, String)? in
+        let taken = lock.withLock { () -> (any RemoteStreamHandle, String, Duration?)? in
+            let age = programRequests.age(of: key, uptime: clock.uptime)
             guard controlsLiveStreamLocked(nil), let handle = streamHandle, let id = programRequests.answer(key) else { return nil }
-            return (handle, id)
+            return (handle, id, age)
         }
-        guard let (handle, id) = taken else { return }
+        guard let (handle, id, age) = taken else {
+            logger.notice("\(self.logLabel, privacy: .public) program request had its answer already or was withdrawn; nothing sent")
+            return
+        }
+        logger.notice("\(self.logLabel, privacy: .public) program request answered \(Self.seconds(age), privacy: .public) s after received")
         handle.send(.clientReply(ClientRequestReply(id: id, answer: .done, body: String(decoding: body, as: UTF8.self))))
     }
 

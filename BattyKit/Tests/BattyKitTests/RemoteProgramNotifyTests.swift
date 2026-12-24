@@ -235,6 +235,7 @@ struct RemoteProgramNotifyTests {
         var uptime: Duration { .zero }
         init(_ now: Date) { self.now = now }
         func sleep(for duration: Duration) async {}
+        func sleepStrictly(for duration: Duration) async {}
     }
 
     @Test func aClockSetBackDoesNotBlock() throws {

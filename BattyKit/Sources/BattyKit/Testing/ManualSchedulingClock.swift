@@ -63,6 +63,10 @@ public nonisolated final class ManualSchedulingClock: SchedulingClock, @unchecke
         }
     }
 
+    public func sleepStrictly(for duration: Duration) async {
+        await sleep(for: duration)
+    }
+
     /// Moves time forward and resumes every sleeper whose deadline has been
     /// reached, earliest first.
     public func advance(by seconds: TimeInterval) {

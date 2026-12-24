@@ -4,6 +4,7 @@ import ArgumentParser
 import BattyChannelCore
 import BattyCLICore
 import BattyXPCCore
+import BelfryProtocol
 import Foundation
 import os
 import Testing
@@ -287,6 +288,10 @@ struct RemoteChannelClientTests {
         }
     }
 
+    @Test func anAskingVerbAllowsTheLongestWaitBelfryTakes() {
+        #expect(RemoteChannelClient.askLimit == .seconds(ClientKindRequests.maxWaitSeconds))
+    }
+
     @Test func tellAndAskingVerbsHaveTheirLimits() throws {
         let tell = ScriptedChannelTransport(.noClient)
         _ = try ChannelDispatch(["list"], channel: tell)
@@ -294,8 +299,8 @@ struct RemoteChannelClientTests {
         #expect(tell.sent.map(\.total) == [.seconds(25)])
         let asking = ScriptedChannelTransport(.noClient)
         _ = try ask(asking)
-        #expect(asking.sent.map(\.limit) == [.seconds(110)])
-        #expect(asking.sent.map(\.total) == [.seconds(125)])
+        #expect(asking.sent.map(\.limit) == [.seconds(120)])
+        #expect(asking.sent.map(\.total) == [.seconds(135)])
     }
 
     /// A timer fired by hand, and the lines it wrote.

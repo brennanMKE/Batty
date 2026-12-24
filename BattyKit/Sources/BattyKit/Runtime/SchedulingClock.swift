@@ -44,6 +44,12 @@ public protocol SchedulingClock: AnyObject, Sendable {
     /// `TestClock.sleep(for:)` suspends until a test's `advance(by:)`
     /// reaches this call's deadline.
     nonisolated func sleep(for duration: Duration) async
+
+    /// `sleep(for:)` for a limit that another process counts too. `Task.sleep`
+    /// may end late by a tenth of the duration; this one ends at most about
+    /// 0.1 s late on an idle Mac. No default: a clock that forgot it would
+    /// silently be the late one.
+    nonisolated func sleepStrictly(for duration: Duration) async
 }
 
 /// The real clock. Every production construction site that takes a
@@ -81,5 +87,21 @@ public nonisolated final class SystemClock: SchedulingClock, Sendable {
 
     public func sleep(for duration: Duration) async {
         try? await Task.sleep(for: duration)
+    }
+
+    public func sleepStrictly(for duration: Duration) async {
+        let queue = DispatchQueue(label: "co.sstools.batty.strict-timer", qos: .userInitiated)
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                timer.setEventHandler { timer.cancel() }
+                // Runs once, also for a timer that was cancelled before it was activated.
+                timer.setCancelHandler { continuation.resume() }
+                timer.schedule(deadline: .now() + .nanoseconds(Int(duration / .nanoseconds(1))), leeway: .milliseconds(100))
+                timer.activate()
+            }
+        } onCancel: {
+            timer.cancel()
+        }
     }
 }

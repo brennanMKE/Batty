@@ -11,7 +11,13 @@ nonisolated final class FakeRemoteHandle: RemoteStreamHandle, @unchecked Sendabl
     let sent = AsyncMailbox<StreamFrame>()
     let closed = AsyncMailbox<Bool>()
 
-    func send(_ frame: StreamFrame) { sent.put(frame) }
+    /// Whether each frame was sent on the main thread.
+    let sentOnMain = AsyncMailbox<Bool>()
+
+    func send(_ frame: StreamFrame) {
+        sentOnMain.put(Thread.isMainThread)
+        sent.put(frame)
+    }
     func close() { closed.put(true) }
 }
 

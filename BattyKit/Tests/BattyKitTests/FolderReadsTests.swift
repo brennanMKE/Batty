@@ -152,6 +152,7 @@ struct FolderReadsTests {
         func passWhileBusy(_ duration: Duration) { lock.withLock { busy += duration } }
         var uptime: Duration { base.uptime + lock.withLock { busy } }
         func sleep(for duration: Duration) async { await base.sleep(for: duration) }
+        func sleepStrictly(for duration: Duration) async { await base.sleepStrictly(for: duration) }
     }
 
     @Test func aClockSetBackStillMakesAReadOverdue() async {

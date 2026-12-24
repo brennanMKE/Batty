@@ -86,6 +86,10 @@ nonisolated final class WakeableClock: SchedulingClock, @unchecked Sendable {
         await timers.sleep(for: duration)
     }
 
+    func sleepStrictly(for duration: Duration) async {
+        await timers.sleepStrictly(for: duration)
+    }
+
     func jump(by seconds: TimeInterval) {
         lock.lock()
         jumped += seconds

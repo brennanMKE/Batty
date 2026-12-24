@@ -17,6 +17,7 @@ public protocol SchedulingClock: AnyObject, Sendable {
     nonisolated var now: Date { get }
     nonisolated var uptime: Duration { get }   // doesn't count time asleep
     nonisolated func sleep(for duration: Duration) async
+    nonisolated func sleepStrictly(for duration: Duration) async   // not late; a limit another process counts too
 }
 
 public final class SystemClock: SchedulingClock { ... } // the real clock

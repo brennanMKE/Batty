@@ -45,15 +45,14 @@ struct ProgramShowPauseTests {
         #expect(f.question != nil)
     }
 
-    /// Also a Don't Allow after the program was told `waiting`, which has no answer any more.
+    /// Also a Don't Allow that nobody hears of any more.
     @Test func aLateDeclineCostsTheSame() async throws {
-        try await f.ask()
-        let timer = f.offers.answerTask
-        await f.clock.advance(by: RemoteRequestOffers.answerLimit)
-        await timer?.value
+        let request = try f.send()
+        await f.lookedUp()
+        f.store.cancelProgramRequest(id: request, from: f.tab.id, reason: .timedOut)
         try f.decline()
         try f.send(["id": .string("another")])
-        #expect(f.statuses == [.waiting, .declined])
+        #expect(f.statuses == [.declined])
     }
 
     @Test func thePauseSurvivesAReconnect() async throws {

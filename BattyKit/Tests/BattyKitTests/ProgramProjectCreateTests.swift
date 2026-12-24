@@ -81,19 +81,15 @@ struct ProgramProjectCreateTests {
         #expect(try !p.f.offers(p.tab).isBusy)
     }
 
-    @Test func stillEditingAt100SecondsAnswersWaitingAndSaveStillWorks() async throws {
+    @Test func savingWorksAfterTheServerGaveUp() async throws {
         let p = try ProgramProjectFixture()
         try p.send(.projectCreate, Self.look)
-        let timer = try p.f.offers(p.tab).answerTask
-        #expect(await p.f.clock.waitForSleepers(1))
         try await p.review()
-        await p.f.clock.advance(by: RemoteRequestOffers.answerLimit)
-        await timer?.value
-        #expect(try p.answer().status == .waiting)
+        try p.f.giveUp(on: p.tab, in: p.store)
         #expect(p.model.draft?.name == "FamilyHelpDesk")
         #expect(p.model.save() != nil)
         #expect(p.mine.title == "FamilyHelpDesk")
-        #expect(p.f.answers.count == 1)
+        #expect(p.f.answers.isEmpty)
         #expect(try !p.f.offers(p.tab).isBusy)
     }
 

@@ -15,10 +15,18 @@ nonisolated struct RemoteProgramRequest: Sendable {
 
 nonisolated enum RemoteProgramRequestEvent: Sendable {
     case ready(RemoteProgramRequest)
-    /// Belfry withdrew a claimed request. `byProgram` is false when control moved.
-    case cancelled(key: UUID, byProgram: Bool)
+    /// Belfry withdrew a claimed request that has no answer yet.
+    case cancelled(key: UUID, reason: RemoteProgramRequestWithdrawal)
     /// The stream ended or lost control: whatever came on it can't be answered any more.
     case withdrawn
+}
+
+nonisolated enum RemoteProgramRequestWithdrawal: Sendable {
+    /// Its caller went away. Also every reason that this Batty doesn't know.
+    case byProgram
+    case controlMoved
+    /// The server gave up waiting. The program was told that it may have been done.
+    case timedOut
 }
 
 /// The `batty/1` requests of one remote Tab's current stream, by Belfry's id. The bridge keeps it
@@ -31,6 +39,14 @@ nonisolated struct RemoteProgramRequestInbox {
     /// Belfry allows 20 a minute, so only a server that ignores its own limit meets this one.
     static let rateLimit = 30
     static let rateWindow: Duration = .seconds(60)
+    /// How long after `received` the bridge answers a request that has no answer yet: inside the
+    /// 120 s that Belfry waits at most.
+    static let answerLimit: Duration = .seconds(100)
+    /// The least time left between that answer and the end of the server's `wait`.
+    static let answerMargin: Duration = .seconds(10)
+    /// A request whose server waits less than this gets no such answer. A verb that only tells has
+    /// 10 s and is answered in the turn that claims it.
+    static let minTimedWait = 30
 
     private enum Stage {
         case awaitingProceed(body: String)
@@ -41,7 +57,18 @@ nonisolated struct RemoteProgramRequestInbox {
         let id: String
         let key: UUID
         let requester: String?
+        /// Uptimes. Counted from `received`, because the server counts from there too.
+        let received: Duration
+        let answerBy: Duration?
         var stage: Stage
+        var timer: Task<Void, Never>?
+    }
+
+    enum Expired: Equatable {
+        /// The main actor has the request, so it is being asked about, looked up or performed.
+        case waiting(id: String)
+        /// The main actor never got to it, and now can't claim it any more.
+        case unclaimed(id: String)
     }
 
     private var entries: [Entry] = []
@@ -53,24 +80,33 @@ nonisolated struct RemoteProgramRequestInbox {
     /// but its question is still open there.
     private var reachedMain = false
 
+    /// The server's `wait` can only make the time shorter.
+    static func answerTime(wait: Int?) -> Duration? {
+        guard let wait else { return answerLimit }
+        guard wait >= minTimedWait else { return nil }
+        return min(answerLimit, .seconds(wait) - answerMargin)
+    }
+
     /// Whether the request is kept. Only then may `received` be sent.
-    mutating func add(id: String, body: String, requester: String?, uptime: Duration) -> Bool {
+    mutating func add(id: String, body: String, requester: String?, wait: Int?, uptime: Duration) -> Bool {
         guard !id.isEmpty, id.utf8.count <= Self.maxIDBytes, body.utf8.count <= ChannelLimits.maxBytes,
               entries.count < Self.maxOpen, !entries.contains(where: { $0.id == id }), !ended.contains(id)
         else { return false }
         recent.removeAll { uptime - $0 >= Self.rateWindow }
         guard recent.count < Self.rateLimit else { return false }
         recent.append(uptime)
-        entries.append(Entry(id: id, key: UUID(), requester: requester, stage: .awaitingProceed(body: body)))
+        entries.append(Entry(id: id, key: UUID(), requester: requester, received: uptime,
+                             answerBy: Self.answerTime(wait: wait).map { uptime + $0 }, stage: .awaitingProceed(body: body)))
         return true
     }
 
-    /// The body, once, for a request that was received and not cancelled.
-    mutating func proceed(id: String) -> (key: UUID, body: String, requester: String?)? {
+    /// The body, once, for a request that was received and not cancelled. `answerBy` is the uptime
+    /// at which `expire` is due, if ever.
+    mutating func proceed(id: String) -> (key: UUID, body: String, requester: String?, answerBy: Duration?)? {
         guard let index = entries.firstIndex(where: { $0.id == id }),
               case .awaitingProceed(let body) = entries[index].stage else { return nil }
         entries[index].stage = .ready
-        return (entries[index].key, body, entries[index].requester)
+        return (entries[index].key, body, entries[index].requester, entries[index].answerBy)
     }
 
     /// True once, for a request that is ready.
@@ -81,11 +117,32 @@ nonisolated struct RemoteProgramRequestInbox {
         return true
     }
 
+    /// Keeps the task that will call `expire`, and cancels it when the request ends first.
+    mutating func setTimer(_ timer: Task<Void, Never>, for key: UUID) {
+        guard let index = entries.firstIndex(where: { $0.key == key }) else { return timer.cancel() }
+        entries[index].timer = timer
+    }
+
+    /// Ends a request whose time is up and says, once, what to answer. One that Belfry hasn't said
+    /// to proceed with stays: Belfry has its own limit for that.
+    mutating func expire(_ key: UUID) -> Expired? {
+        guard let index = entries.firstIndex(where: { $0.key == key }) else { return nil }
+        switch entries[index].stage {
+        case .awaitingProceed: return nil
+        case .ready: return .unclaimed(id: remove(at: index).id)
+        case .claimed: return .waiting(id: remove(at: index).id)
+        }
+    }
+
+    /// Time since `received`, for a request without an answer.
+    func age(of key: UUID, uptime: Duration) -> Duration? {
+        entries.first { $0.key == key }.map { uptime - $0.received }
+    }
+
     /// The key when the main actor has the request and must be told.
     mutating func cancel(id: String) -> UUID? {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return nil }
-        let entry = entries.remove(at: index)
-        remember(id)
+        let entry = remove(at: index)
         if case .claimed = entry.stage { return entry.key }
         return nil
     }
@@ -93,14 +150,15 @@ nonisolated struct RemoteProgramRequestInbox {
     /// Belfry's id, once, for a claimed request.
     mutating func answer(_ key: UUID) -> String? {
         guard let index = entries.firstIndex(where: { $0.key == key }), case .claimed = entries[index].stage else { return nil }
-        let id = entries.remove(at: index).id
-        remember(id)
-        return id
+        return remove(at: index).id
     }
 
     /// Drops everything, on a demotion. True when the main actor must be told.
     mutating func loseControl() -> Bool {
-        for entry in entries { remember(entry.id) }
+        for entry in entries {
+            entry.timer?.cancel()
+            remember(entry.id)
+        }
         entries = []
         defer { reachedMain = false }
         return reachedMain
@@ -111,6 +169,13 @@ nonisolated struct RemoteProgramRequestInbox {
         let tellsMain = loseControl()
         ended = []
         return tellsMain
+    }
+
+    private mutating func remove(at index: Int) -> Entry {
+        let entry = entries.remove(at: index)
+        entry.timer?.cancel()
+        remember(entry.id)
+        return entry
     }
 
     private mutating func remember(_ id: String) {

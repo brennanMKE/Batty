@@ -23,6 +23,7 @@ final class ProgramChangeFixture {
     private(set) var answers: [ChannelAnswer] = []
     private(set) var bytes: [Data] = []
     private var tabs: [UUID] = []
+    private var lastRequestID: UUID?
     /// Every answer as it arrives, for a change that ends on a later turn.
     private let arrivals = AsyncMailbox<ChannelAnswer>()
 
@@ -87,6 +88,7 @@ final class ProgramChangeFixture {
     /// The bytes of a request, as they arrive on `tab`'s stream.
     func receive(_ body: Data, from tab: TabRuntime, to store: AppStateStore, requester: String? = "claude") throws {
         let request = try ChannelRequest.validate(body)
+        lastRequestID = request.id
         store.receiveProgramRequest(.success(request), from: tab.id, policy: .ask, requester: requester, mac: "Test MacBook") { [weak self] data in
             guard let answer = try? ChannelAnswer.decode(data) else {
                 Issue.record("unreadable answer")
@@ -96,6 +98,11 @@ final class ProgramChangeFixture {
             self?.answers.append(answer)
             self?.arrivals.put(answer)
         }
+    }
+
+    /// The server gives up on the request sent last: nobody can be answered any more.
+    func giveUp(on tab: TabRuntime, in store: AppStateStore) throws {
+        store.cancelProgramRequest(id: try #require(lastRequestID), from: tab.id, reason: .timedOut)
     }
 
     func offers(_ tab: TabRuntime) throws -> RemoteRequestOffers { try #require(tab.remote).requestOffers }

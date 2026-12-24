@@ -65,7 +65,7 @@ extension AppStateStore {
             answer = ChannelAnswer(id: id, status: .off)
         } else {
             answer = programAnswer(to: request, at: location, server: remote.server,
-                                   mac: Self.shownMacName(mac), policy: policy)
+                                   mac: RemoteTerminalBridge.shownMacName(mac), policy: policy)
         }
         return Self.encodedProgramAnswer(answer, verb: verb, tabID: tabID)
     }
@@ -86,8 +86,8 @@ extension AppStateStore {
                 policy: RemoteHostRequestPolicyStore.programPolicy(pin: pin, defaults: preferences),
                 requester: request.requester, verbs: verbs
             ) { [weak bridge] data in bridge?.answerProgramRequest(request.key, data) }
-        case .cancelled(let key, let byProgram):
-            cancelProgramRequest(id: key, from: tab.id, byProgram: byProgram)
+        case .cancelled(let key, let reason):
+            cancelProgramRequest(id: key, from: tab.id, reason: reason)
         case .withdrawn:
             tab.remote?.requestOffers.withdraw()
         }
@@ -95,7 +95,8 @@ extension AppStateStore {
 
     /// Takes a request that arrived on `tabID`'s stream. A verb that this Batty can perform but
     /// only with the user's agreement is offered on that Tab; everything else is answered at once.
-    /// `answer` runs at most once, and never when nothing may be sent. `key` is what
+    /// `answer` runs at most once, and never when nothing may be sent; the bridge may have answered
+    /// by then. `key` is what
     /// `cancelProgramRequest` names it by; without one, the request's own id. Event-origin only.
     func receiveProgramRequest(
         _ request: Result<ValidatedChannelRequest, ChannelRefusal>,
@@ -118,7 +119,7 @@ extension AppStateStore {
         }
 
         let verb = validated.action.verb
-        let macName = Self.shownMacName(mac)
+        let macName = RemoteTerminalBridge.shownMacName(mac)
         func send(_ status: ChannelStatus, field: String? = nil, result: ChannelJSON? = nil, message: String? = nil) {
             let reply = status == .off
                 ? ChannelAnswer(id: validated.id, status: .off)
@@ -133,7 +134,6 @@ extension AppStateStore {
             case .outcome(.ok(let result, let message)): send(.ok, result: result, message: message)
             case .outcome(.failed(let why)): send(.failed, message: why)
             case .outcome(.declined): send(.declined)
-            case .waiting: send(.waiting)
             case .busy: send(.busy)
             case .off: send(.off)
             }
@@ -164,7 +164,7 @@ extension AppStateStore {
         case .change(let prepared): change = prepared
         }
 
-        // Every way of closing a Tab releases its terminal view, so no timer or answer outlives it.
+        // Every way of closing a Tab releases its terminal view, so no answer outlives it.
         let offers = remote.requestOffers
         let release = TerminalHostStore.shared.addReleaseObserver(forTabID: tabID) { [weak offers] in
             offers?.withdraw()
@@ -195,10 +195,14 @@ extension AppStateStore {
         remote.requestArrived(isShowing: isShowing(location))
     }
 
-    /// The request was withdrawn before it had an answer: its caller went away or stopped waiting,
-    /// or, with `byProgram` false, control of the terminal moved.
-    func cancelProgramRequest(id: UUID, from tabID: UUID, byProgram: Bool = true) {
-        windows.lazy.compactMap { $0.locate(tabID: tabID) }.first?.tab.remote?.requestOffers.cancel(requestID: id, byProgram: byProgram)
+    /// The request was withdrawn before it had an answer.
+    func cancelProgramRequest(id: UUID, from tabID: UUID, reason: RemoteProgramRequestWithdrawal = .byProgram) {
+        let offers = windows.lazy.compactMap { $0.locate(tabID: tabID) }.first?.tab.remote?.requestOffers
+        switch reason {
+        case .byProgram: offers?.cancel(requestID: id)
+        case .controlMoved: offers?.cancel(requestID: id, byProgram: false)
+        case .timedOut: offers?.forgetProgram(requestID: id)
+        }
     }
 
     /// Call when the setting changes. An offer already on screen ends when it becomes Never.
@@ -233,11 +237,6 @@ extension AppStateStore {
     func isShowing(_ location: WindowRuntime.BellLocation) -> Bool {
         location.pane.activeTabID == location.tab.id && !location.pane.isHidden
             && windows.contains { $0.selectedSessionID == location.session.id }
-    }
-
-    private static func shownMacName(_ mac: String) -> String? {
-        let name = ChannelText.clean(mac)
-        return name.isEmpty ? nil : name
     }
 
     private func programAnswer(
@@ -306,7 +305,7 @@ extension AppStateStore {
             answer.result = nil
             data = try? answer.encoded()
         }
-        logger.info("program request: verb=\(verb?.rawValue ?? "none", privacy: .public) tab=\(tabID, privacy: .public) status=\(answer.status.rawValue, privacy: .public)")
+        logger.info("program request: verb=\(verb?.rawValue ?? "none", privacy: .public) tab=\(tabID, privacy: .public) outcome=\(answer.status.rawValue, privacy: .public)")
         return data
     }
 

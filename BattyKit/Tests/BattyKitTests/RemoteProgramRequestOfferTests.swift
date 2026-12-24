@@ -210,7 +210,7 @@ struct RemoteProgramRequestOfferTests {
         #expect(sent.answers.isEmpty)
     }
 
-    @Test func closingTheTabWithdraws() async throws {
+    @Test func closingTheTabWithdraws() throws {
         let tab = remoteTab()
         let pane = PaneRuntime(tabs: [localTab(), tab])
         let store = makeStore([SessionRuntime(title: "Client work", tree: SplitTree(root: .leaf(pane)), titleOverride: true)])
@@ -218,13 +218,8 @@ struct RemoteProgramRequestOfferTests {
         receive(try request(), store, tab)
         let offers = try offers(tab)
         #expect(offers.offer != nil)
-        #expect(await clock.waitForSleepers(1))
-        let timer = offers.answerTask
         pane.removeTab(id: tab.id)
         #expect(offers.offer == nil)
-        // Required first: a timer that wasn't cancelled would be awaited for ever.
-        try #require(timer?.isCancelled == true)
-        await timer?.value
         #expect(sent.answers.isEmpty)
     }
 
@@ -347,8 +342,7 @@ struct RemoteProgramRequestOfferTests {
         #expect(sent.announced == [notice])
         #expect(tab.remote?.chipQuestion == nil)
 
-        // The 100 s timer and the notice's.
-        #expect(await clock.waitForSleepers(2))
+        #expect(await clock.waitForSleepers(1))
         #expect(await clock.advance(by: .seconds(8)) == 1)
         await tab.remote?.noticeTask?.value
         #expect(tab.remote?.notice == nil)

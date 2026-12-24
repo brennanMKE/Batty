@@ -43,17 +43,6 @@ KNOWN = {
     "half-open/noticed": "#0921",
 }
 
-# On a very busy Mac Batty answers an open question too late (#1256), and only these
-# answers are that fault. Below this load, or with any other answer, the check fails;
-# unlike a line in KNOWN, it passes once the answer is right.
-BUSY_LOAD = 60
-UNDER_LOAD = {
-    "ask-unanswered/question-exit-code": ("#1256", 5),
-    "ask-unanswered/question-status": ("#1256", "pending"),
-    "ask-unanswered/question-on-server": ("#1256", ["expired", "pending", "timedOut"]),
-    "ask-unanswered/third-status": ("#1256", "failed"),
-}
-
 LATER = [(name, "needs a click: #1251 part E, in the VM") for name in ("background", "declined", "project", "show", "never")]
 
 
@@ -76,7 +65,6 @@ class Scenario:
     def __init__(self, root, name, overrides):
         self.root, self.name, self.overrides = root, name, overrides
         self.checks = []
-        self.busy = False
 
     def text(self, file):
         path = self.root / self.name / file
@@ -116,8 +104,6 @@ class Scenario:
             entry["status"] = "failed" if ok else "known"
             if ok:
                 entry["expected"] = f"a failure ({KNOWN[ident]}); if that is fixed, remove the check from KNOWN"
-        elif not ok and self.busy and ident in UNDER_LOAD and ident not in self.overrides and UNDER_LOAD[ident][1] == actual:
-            entry["known"], entry["status"] = f"{UNDER_LOAD[ident][0]}, on a busy Mac", "known"
         self.checks.append(entry)
         if needed and not ok:
             raise Stop
@@ -136,14 +122,6 @@ class Scenario:
         data = self.load(stem + ".json")
         error = data.get("error")
         return error.get("kind", MISSING) if isinstance(error, dict) else "no error"
-
-
-def very_busy(load):
-    """`sysctl -n vm.loadavg` at the scenario's end: the last minute's comes first."""
-    try:
-        return float(load.strip("{} ").split()[0]) >= BUSY_LOAD
-    except (AttributeError, IndexError, ValueError):
-        return False
 
 
 def rows(value):
@@ -698,7 +676,6 @@ def judge(root, name, overrides, step_error, pid):
             if meta.get("done") is not True:
                 raise Unreadable(f"{name} didn't finish")
             seconds = meta.get("seconds")
-            s.busy = very_busy(meta.get("load"))
             before, after = meta.get("pidBefore"), meta.get("pidAfter")
             if name in RESTARTS:
                 s.check("app-before", before, pid)

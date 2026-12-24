@@ -415,23 +415,9 @@ expect("done without the user", change("ask-unanswered/question.json", ran({"cre
 expect("given up early", change("ask-unanswered/question.json", no("waiting", 12, 9)), 1, "ask-unanswered/asked-for-100-s")
 expect("a question that went away", change("ask-unanswered/third.json", no("waiting", 12, 100)), 1, "ask-unanswered/third-exit-code")
 expect("an old question left behind", change("ask-unanswered/fresh-open.json", {"open": False}), 1, "ask-unanswered/fresh-question-is-open")
-
-
-def late(load, **changed):
-    """#1256: Belfry gave up before Batty's answer came."""
-    files = {**good(), "ask-unanswered/question.json": no("pending", 5, 113), "ask-unanswered/third.json": no("failed", 4),
-             "ask-unanswered/question-server.json": on_belfry(("expired", "pending", "timedOut"), DONE)}
-    files["ask-unanswered/meta.json"] = {**files["ask-unanswered/meta.json"], "load": load}
-    return {**files, **{f"ask-unanswered/{name}.json": content for name, content in changed.items()}}
-
-
-result = expect("too late on a busy Mac", late("{ 101.46 116.55 96.67 }"), 0, "PASSED (20 scenarios; 5 known failures")
-assert [k["issue"] for k in result["knownFailures"]].count("#1256, on a busy Mac") == 4
-expect("too late on an idle Mac", late("{ 25.88 116.55 96.67 }"), 1, "ask-unanswered/question-exit-code: expected 12, got 5")
-expect("too late, and nothing says how busy", late(None), 1, "ask-unanswered/question-exit-code")
-expect("another answer on a busy Mac", late("{ 101 90 90 }", question=no("declined", 4, 113)), 1, "ask-unanswered/question-exit-code: expected 12, got 4")
-expect("a Project saved on a busy Mac", {**late("{ 101 90 90 }"), "ask-unanswered/projects-after.json": saved}, 1, "ask-unanswered/projects: ")
-expect("in time on a busy Mac", {**good(), "ask-unanswered/meta.json": late("{ 101 90 90 }")["ask-unanswered/meta.json"]}, 0, "PASSED (20 scenarios; 1 known failure,")
+expect("Belfry gave up before Batty's answer came", change("ask-unanswered/question.json", no("pending", 5, 113)), 1, "ask-unanswered/question-exit-code: expected 12, got 5")
+expect("a server that gave up", change("ask-unanswered/question-server.json", on_belfry(("expired", "pending", "timedOut"), DONE)), 1, "ask-unanswered/question-on-server")
+expect("a question that counts as withdrawn", change("ask-unanswered/third.json", no("failed", 4)), 1, "ask-unanswered/third-status")
 expect("a program that never got its answer", change("ask-unanswered/question.json", None), 2, "ask-unanswered/question.json is missing")
 expect("an observer that answers", change("no-client/observed.json", good()["requests/id.json"]), 1, "no-client/observed-exit-code: expected 3, got 0")
 expect("a wrong sentence", change("no-client/unshown.json", no("noClient", 3)), 1, "no-client/unshown-message")

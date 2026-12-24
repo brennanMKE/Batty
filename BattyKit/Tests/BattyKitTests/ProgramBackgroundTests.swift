@@ -455,17 +455,13 @@ struct ProgramBackgroundTests {
     @Test func aDownloadThatOutlastsTheAnswerStillSetsThePicture() async throws {
         try await loadCatalog(downloading: [])
         try await allowAndHoldTheDownload()
-        let timer = try f.offers(tab).answerTask
-        #expect(await f.clock.waitForSleepers(1))
-        await f.clock.advance(by: RemoteRequestOffers.answerLimit)
-        await timer?.value
-        #expect(f.answers.map(\.status) == [.waiting])
+        try f.giveUp(on: tab, in: store)
         #expect(mine.backgroundOverride == nil)
         let changes = nextBackground(of: mine)
         world.catalogFetcher.release(Self.redURL)
         #expect(await changes.next() != nil)
         #expect(mine.backgroundOverride?.imagePath != nil)
-        #expect(f.answers.map(\.status) == [.waiting])
+        #expect(f.answers.isEmpty)
     }
 
     @Test func aCopyThatArrivesWhileAskingAsksAgain() async throws {
@@ -538,14 +534,7 @@ struct ProgramBackgroundTests {
             try decline()
             heard.append(try lastBytes())
             heard.append(try { _ = try f.answer(.backgroundApply, Self.picture("Sea", title), from: tab, to: store); return try lastBytes() }())
-            try f.send(.backgroundApply, args, from: tab, to: store)
-            let timer = try f.offers(tab).answerTask
-            #expect(await f.clock.waitForSleepers(1))
-            await f.clock.advance(by: RemoteRequestOffers.answerLimit)
-            await timer?.value
-            heard.append(try lastBytes())
-            #expect(f.answers.dropFirst(first).map(\.status) == [.busy, .ok, .declined, .invalid, .waiting])
-            try f.offers(tab).withdraw()
+            #expect(f.answers.dropFirst(first).map(\.status) == [.busy, .ok, .declined, .invalid])
             return heard
         }
         let downloaded = try await heard("Blue Waves")

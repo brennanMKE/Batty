@@ -85,8 +85,9 @@ nonisolated enum RemoteChannelClient {
     }
 
     static let tellLimit = Duration.seconds(10)
-    /// Longer than the 100 s after which Batty itself answers `waiting`.
-    static let askLimit = Duration.seconds(110)
+    /// The most Belfry waits (`ClientKindRequests.maxWaitSeconds`). Batty itself answers `waiting`
+    /// after 100 s; the rest is for a Mac that is late.
+    static let askLimit = Duration.seconds(120)
     /// Beside the limit: the 10 s Belfry gives a client to receive the request, and 5 s for Belfry.
     static let receiveTime = Duration.seconds(15)
 

@@ -928,11 +928,6 @@ run. The VM runner never runs it here. `result.json` has its commit under `belfr
 Such a check doesn't fail the run, but the CHECK line counts it. When it passes, the run is FAILED until the
 line is removed, so a fix can't go unnoticed.
 
-`UNDER_LOAD` is for a fault that only shows on a very busy Mac: today #1256, a question whose answer comes too
-late. Its checks count as a known failure only with exactly that fault's answers and a load of 60 or more at the
-scenario's end. They pass when the answer is right, and fail the run in every other case. Such a run has not
-shown that a question can stay open for 100 s, so repeat it on a quieter Mac.
-
 Each scenario can run alone; together they always run in this order. Every scenario also checks that the
 app's pid is the same before and after (`off`, `relaunch` and `view-only`: that it changed), and the exit
 code of each call; the run checks that no crash report was written.

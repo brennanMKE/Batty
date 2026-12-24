@@ -151,7 +151,7 @@ struct GatewayBelfryRequestEndToEndTests {
             }
             let outcomes = AsyncMailbox<RemoteChannelOutcome>()
             Thread.detachNewThread {
-                outcomes.put(transport.send(body, for: BelfryTerminalContext(terminalID: "t1", host: "loopback"), limit: .seconds(110), total: .seconds(120)))
+                outcomes.put(transport.send(body, for: BelfryTerminalContext(terminalID: "t1", host: "loopback"), limit: .seconds(120), total: .seconds(135)))
             }
             return outcomes
         }

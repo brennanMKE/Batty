@@ -368,6 +368,41 @@ nonisolated struct TestClockTests {
         #expect(clock.pendingCount == 0, "every iteration's sleeper must have resumed one way or another, never left parked")
     }
 
+    // MARK: The strict sleep of the real clock
+
+    /// Bounded: a sleep that ignores the cancellation would last an hour.
+    private func ends(_ sleep: Task<Void, Never>) async -> Bool {
+        await awaitBounded { await sleep.value }
+    }
+
+    @Test func cancellingAStrictSleepEndsIt() async {
+        for _ in 0..<50 {
+            let started = AsyncMailbox<Bool>()
+            let sleep = Task {
+                started.put(true)
+                await SystemClock().sleepStrictly(for: .seconds(3600))
+            }
+            _ = await started.next()
+            sleep.cancel()
+            #expect(await ends(sleep))
+        }
+    }
+
+    @Test func aStrictSleepInACancelledTaskEndsAtOnce() async {
+        let gate = AsyncMailbox<Bool>()
+        let sleep = Task {
+            _ = await gate.next()
+            await SystemClock().sleepStrictly(for: .seconds(3600))
+        }
+        sleep.cancel()
+        gate.put(true)
+        #expect(await ends(sleep))
+    }
+
+    @Test func aStrictSleepEndsByItself() async {
+        #expect(await ends(Task { await SystemClock().sleepStrictly(for: .milliseconds(1)) }))
+    }
+
     @Test func sleepingMovesNowAndNotUptime() async {
         let clock = TestClock()
         await clock.advance(by: .seconds(5))

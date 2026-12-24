@@ -80,9 +80,10 @@ enum RemoteRequestOutcome {
     case failed(String?)
 }
 
-/// What the program is told. Each request gets at most one.
+/// What the program is told. Each request gets at most one. `waiting` isn't here: the bridge sends
+/// it, and this can come too late then.
 enum RemoteRequestReply {
-    case outcome(RemoteRequestOutcome), waiting, busy, off
+    case outcome(RemoteRequestOutcome), busy, off
 }
 
 struct PreparedProgramChange {
@@ -110,12 +111,10 @@ struct RemoteRequestOffer: Equatable, Identifiable {
 }
 
 /// The one request from a remote Tab's program that waits for the user. Every write comes from a
-/// request's arrival, a click, the timer, a connection change or the Settings picker.
+/// request's arrival, a click, a connection change or the Settings picker, never from a clock.
 @MainActor
 @Observable
 final class RemoteRequestOffers {
-    /// The program is told `waiting` after this long: inside Belfry's 120 s.
-    static let answerLimit: Duration = .seconds(100)
     static let requesterLimit = 40
     /// How long the next question waits after the program withdrew one the user hadn't answered.
     /// Without it a program could try value after value and learn which one is set.
@@ -164,8 +163,6 @@ final class RemoteRequestOffers {
     @ObservationIgnored let clock: any SchedulingClock
     /// The last one started for a question or an Allow; tests await it.
     @ObservationIgnored var latestLookup: RemoteTerminalLookup?
-    /// Answers `waiting`; tests await it.
-    @ObservationIgnored private(set) var answerTask: Task<Void, Never>?
 
     /// Whether a request is looked up, open or being performed, so that another one would be `busy`.
     var isBusy: Bool { pending != nil }
@@ -199,19 +196,13 @@ final class RemoteRequestOffers {
 
     /// Takes the Tab's one place for a request whose question needs something from the server
     /// first, or nil while it is taken. Everything that ends a question ends this too, so what was
-    /// looked up is worth nothing once `ask` says no. The time until `waiting` starts here.
+    /// looked up is worth nothing once `ask` says no.
     func reserve(
         requestID: UUID, onEnd: @escaping @MainActor () -> Void = {}, answer: @escaping @MainActor (RemoteRequestReply) -> Void
     ) -> Reservation? {
         guard pending == nil else { return nil }
         let pending = Pending(requestID: requestID, answer: answer, onEnd: onEnd)
         self.pending = pending
-        let clock = clock
-        answerTask = Task { [weak self, weak pending] in
-            await clock.sleep(for: Self.answerLimit)
-            guard !Task.isCancelled, let self, let pending, self.pending === pending else { return }
-            reply(.waiting, to: pending)
-        }
         return Reservation(pending: pending)
     }
 
@@ -303,7 +294,7 @@ final class RemoteRequestOffers {
     func withdraw() {
         guard let pending else { return }
         if pending.isPerforming {
-            forgetAnswer(of: pending)
+            pending.answer = nil
         } else {
             end(pending, reply: nil)
         }
@@ -316,6 +307,13 @@ final class RemoteRequestOffers {
         // Without a question there was nothing to learn.
         if byProgram, !pending.isPerforming, pending.change != nil { pausedUntil = clock.uptime + Self.withdrawalPause }
         withdraw()
+    }
+
+    /// The server gave up on the request, not the program or the user. The question stays, or
+    /// still comes when the server was being asked, with nobody to answer.
+    func forgetProgram(requestID: UUID) {
+        guard let pending, pending.requestID == requestID else { return }
+        pending.answer = nil
     }
 
     /// The server's setting became Never.
@@ -336,18 +334,13 @@ final class RemoteRequestOffers {
         if let reply {
             self.reply(reply, to: pending)
         } else {
-            forgetAnswer(of: pending)
+            pending.answer = nil
         }
     }
 
     private func reply(_ reply: RemoteRequestReply, to pending: Pending) {
         let answer = pending.answer
-        forgetAnswer(of: pending)
-        answer?(reply)
-    }
-
-    private func forgetAnswer(of pending: Pending) {
         pending.answer = nil
-        answerTask?.cancel()
+        answer?(reply)
     }
 }
