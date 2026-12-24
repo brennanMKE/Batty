@@ -1862,6 +1862,7 @@ public final class AppStateStore {
                 var spec = remoteRestoreSpec(server, .restore(terminalID: record.terminalID, savedRole: record.role))
                 if spec.controls == nil { spec.controls = remoteControl }
                 spec.savedModes = stored.remote?.modes
+                spec.isAgreed = stored.remote?.agreed == true
                 return TabRuntime(id: stored.id, titleOverride: stored.titleOverride, sessionThemeOverride: theme, remote: spec)
             }
             return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, localFolders: localFolders, checkBackground: check.callAsFunction, flags: featureFlags, remote: remote) {

@@ -113,6 +113,24 @@ struct HostLayoutRemoteTabTests {
         #expect(onlyPane(snapshot.windowsWithRemote)?.tabs.first?.remote?.modes == modes)
     }
 
+    @Test func theAgreementIsSavedAndRestored() throws {
+        var agreed = attachSpec("t7")
+        agreed.isAgreed = true
+        let pane = remoteOnlyPane([agreed, attachSpec("t8")])
+        let snapshot = try roundTrip([window([SessionRuntime(tree: SplitTree(root: .leaf(pane)))])])
+        #expect(onlyPane(snapshot.windowsWithRemote)?.tabs.map { $0.remote?.agreed } == [true, nil])
+        let json = try #require(String(data: try snapshot.encoded(), encoding: .utf8))
+        #expect(json.components(separatedBy: "\"agreed\"").count == 2)
+    }
+
+    @Test(arguments: ["", #","agreed":"yes""#])
+    func aLayoutWithoutItStillLoads(agreed: String) throws {
+        let json = Data(#"{"serverPin":"\#(Self.pin)","terminalID":"t7","role":"controller"\#(agreed)}"#.utf8)
+        let tab = try JSONDecoder().decode(HostLayoutSnapshot.RemoteTab.self, from: json)
+        #expect(tab.agreed == nil)
+        #expect(tab.record == .init(pin: Self.pin, terminalID: "t7", role: .controller))
+    }
+
     @Test func unreadableModesKeepTheTab() throws {
         let json = Data(#"{"serverPin":"\#(Self.pin)","terminalID":"t7","role":"controller","modes":{"modes":"?"}}"#.utf8)
         let tab = try JSONDecoder().decode(HostLayoutSnapshot.RemoteTab.self, from: json)

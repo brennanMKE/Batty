@@ -835,6 +835,24 @@ struct RemoteTerminalDropWarningTests {
         registry.stop()
     }
 
+    /// Another program of this Mac's key, also with a Project's labels copied.
+    @Test(arguments: [[:], [ProjectSlotRequest.projectLabel: "p", ProjectSlotRequest.slotLabel: "0.0"]])
+    func anotherClientsTerminalNeverTurnsTheIconOrange(labels: [String: String]) async throws {
+        let f = F()
+        defer { f.tearDown() }
+        // The own one makes the server be asked again after 30 seconds.
+        let registry = await refreshed(f, [F.terminal("t1"), F.terminal("t2", client: "belfry", labels: labels)])
+        #expect(registry.summary().disconnected == 1)
+        try await passThirtySeconds(f, registry)
+        #expect(registry.dropped == ["aa11": ["t1"]])
+        f.terminals([F.terminal("t2", client: "belfry", labels: labels)])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary().tint == .plain)
+        #expect(registry.summary().disconnected == 0)
+        #expect(registry.dropTasks.isEmpty)
+        registry.stop()
+    }
+
     @Test func launchShowsNoWarningBeforeTheServerAnswers() async throws {
         let f = F()
         defer { f.tearDown() }

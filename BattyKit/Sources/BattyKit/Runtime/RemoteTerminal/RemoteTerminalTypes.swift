@@ -158,6 +158,15 @@ nonisolated enum RemoteTerminalOwnership {
         }
     }
 
+    /// Whether this Mac may control it: this app's own, or one that this
+    /// Mac's key made through another program, in a Tab the user allowed for
+    /// it (`RemoteTabSpec.isAgreed`). Never makes a terminal own.
+    static func mayControl(_ info: TerminalInfo, myKeyHash: String?, myClient: String, agreed: Bool) -> Bool {
+        if isOwn(info, myKeyHash: myKeyHash, myClient: myClient) { return true }
+        guard agreed, let myKeyHash, case .device(_, let keyHash) = info.creator else { return false }
+        return keyHash == myKeyHash
+    }
+
     /// No client controls it, or only this Mac's own key does (a stale
     /// stream from before a quit, as `RemoteAttachRole.Control.mine`).
     static func isDisconnected(_ info: TerminalInfo, myKeyHash: String?) -> Bool {

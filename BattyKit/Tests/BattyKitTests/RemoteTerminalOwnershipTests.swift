@@ -56,6 +56,36 @@ nonisolated struct RemoteTerminalOwnershipTests {
         #expect(!isOwn(info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty"), myKeyHash: nil))
     }
 
+    // MARK: - Agreed (#1234)
+
+    private func mayControl(_ info: TerminalInfo, myKeyHash: String? = myKey, agreed: Bool) -> Bool {
+        RemoteTerminalOwnership.mayControl(info, myKeyHash: myKeyHash, myClient: "batty", agreed: agreed)
+    }
+
+    @Test func anAgreedTerminalOfThisKeyMayBeControlledButIsNotOwn() {
+        let others = info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "belfry")
+        #expect(mayControl(others, agreed: true))
+        #expect(!mayControl(others, agreed: false))
+        #expect(!isOwn(others))
+        let own = info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty")
+        #expect(mayControl(own, agreed: false))
+        #expect(mayControl(own, agreed: true))
+    }
+
+    @Test func agreeingDoesNotReachAnotherKeysTerminal() {
+        #expect(!mayControl(info(creator: .device(name: "Mac", keyHash: Self.otherKey), client: "batty"), agreed: true))
+        #expect(!mayControl(info(creator: .local(client: "belfry"), client: "belfry"), agreed: true))
+        #expect(!mayControl(info(creator: nil, client: "batty"), agreed: true))
+        #expect(!mayControl(info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "belfry"), myKeyHash: nil, agreed: true))
+    }
+
+    @Test func anAgreedTerminalIsNeverListedAsDisconnected() {
+        let others = candidate(client: "belfry")
+        #expect(mayControl(others, agreed: true))
+        #expect(!listsAsDisconnected(others))
+        #expect(!RemoteTerminalOwnership.isReconnectable(others, myKeyHash: Self.myKey, myClient: "batty"))
+    }
+
     @Test func disconnectedWhenNoControllerOrControlledByOwnKey() {
         let free = info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty")
         #expect(RemoteTerminalOwnership.isDisconnected(free, myKeyHash: Self.myKey))

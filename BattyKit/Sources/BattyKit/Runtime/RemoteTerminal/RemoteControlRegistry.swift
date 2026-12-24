@@ -6,7 +6,8 @@ import Foundation
 nonisolated struct RemoteControlClaim: Sendable, Equatable {
     var pin: String
     var terminalID: String
-    /// Still probing a restore, before its first replay.
+    /// Still probing, before its first replay: a restore, or the first attach
+    /// of a Tab the user allowed for another program's terminal.
     var restoring: Bool
 }
 

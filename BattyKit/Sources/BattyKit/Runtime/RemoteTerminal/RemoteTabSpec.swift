@@ -20,6 +20,10 @@ public struct RemoteTabSpec {
     var knownDescription: String? = nil
     /// The modes a restored Tab's terminal had when Batty last saw it.
     var savedModes: SavedTerminalModes? = nil
+    /// The user allowed this Tab to show and control the terminal that its
+    /// attach or restore names, which another program may have started. Never
+    /// says anything about another Tab, terminal or server.
+    var isAgreed: Bool = false
     /// Whether the server is told that programs may send this Tab requests.
     var acceptsProgramRequests = RemoteTerminalBridge.takesProgramRequests
     var localNetworkHint: @MainActor (String) -> RemoteLocalNetworkHint? = { RemoteLocalNetworkHint.forServer(pin: $0) }

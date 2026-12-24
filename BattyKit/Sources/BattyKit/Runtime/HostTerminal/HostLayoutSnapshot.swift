@@ -378,12 +378,17 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// The modes the program had set; nil when none are known. Without
         /// them the server's buffer alone decides, as before.
         var modes: SavedTerminalModes?
+        /// The user allowed the Tab for a terminal that another program may
+        /// have started (`RemoteTabSpec.isAgreed`). Written only when true. An
+        /// older Batty ignores it and stops such a Tab as not its own.
+        var agreed: Bool?
 
-        init(serverPin: String?, terminalID: String?, role: String?, modes: SavedTerminalModes? = nil) {
+        init(serverPin: String?, terminalID: String?, role: String?, modes: SavedTerminalModes? = nil, agreed: Bool? = nil) {
             self.serverPin = serverPin
             self.terminalID = terminalID
             self.role = role
             self.modes = modes
+            self.agreed = agreed
         }
 
         init(from decoder: Decoder) throws {
@@ -392,6 +397,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             terminalID = try? container.decodeIfPresent(String.self, forKey: .terminalID)
             role = try? container.decodeIfPresent(String.self, forKey: .role)
             modes = try? container.decodeIfPresent(SavedTerminalModes.self, forKey: .modes)
+            agreed = try? container.decodeIfPresent(Bool.self, forKey: .agreed)
         }
 
         struct Record: Sendable, Equatable {
@@ -950,7 +956,7 @@ extension HostLayoutSnapshot {
             workingDirectory: nil,
             background: tab.backgroundOverride,
             projectSeed: tab.projectBackgroundSeed.map(Seed.init),
-            remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue, modes: bridge.persistedModes),
+            remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue, modes: bridge.persistedModes, agreed: record.agreed ? true : nil),
             startup: startup
         )
     }

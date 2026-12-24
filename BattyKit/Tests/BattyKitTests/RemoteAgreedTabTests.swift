@@ -1,0 +1,278 @@
+// RemoteAgreedTabTests.swift
+
+@testable import BattyKit
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Testing
+
+/// A Tab the user allowed for a terminal that another program made with this
+/// Mac's key (#1234).
+nonisolated struct RemoteAgreedTabTests {
+    typealias Base = RemoteTerminalBridgeTests
+    typealias Harness = Base.Harness
+
+    static func theirs(_ id: String = "t1", creatorKey: String = Base.myKey, controller: String? = nil, labels: [String: String] = [:],
+                       state: TerminalState = .running) -> TerminalInfo {
+        Base.slotInfo(id, creatorKey: creatorKey, client: "belfry", controller: controller, state: state, labels: labels)
+    }
+
+    /// Controlled with this Mac's key, which `belfry` on this Mac shares.
+    static var controlledWithThisKey: TerminalInfo {
+        var info = theirs(controller: "Mac")
+        info.controlledBy = .device(name: "Mac", keyHash: Base.myKey)
+        return info
+    }
+
+    static func harness(
+        _ request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), _ list: [TerminalInfo] = [theirs()],
+        offered: Bool = true, controls: RemoteControlRegistry? = nil, isAgreed: Bool = true
+    ) -> Harness {
+        let harness = Harness(request: request, controls: controls, isAgreed: isAgreed)
+        harness.channel.reply(Base.serving(list, capabilities: offered ? Base.offered : []))
+        return harness
+    }
+
+    static func offer(_ harness: Harness) -> RemoteTabControl.Action? {
+        let snapshot = harness.bridge.snapshot
+        return RemoteTabControl.available(connection: snapshot.connection, observedSlot: snapshot.observedSlot, control: snapshot.control,
+                                          gateOpen: true, canControlOnServer: true)
+    }
+
+    /// Live as controller.
+    private func controlling(_ harness: Harness) async throws -> FakeRemoteChannel.Open {
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        #expect(open.ifUncontrolled)
+        open.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        return open
+    }
+
+    private func reopenAfterDrop(_ harness: Harness, _ open: FakeRemoteChannel.Open) async throws -> FakeRemoteChannel.Open {
+        open.events(.ended(Base.lost, terminal: nil))
+        try #require(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        return try await harness.nextOpen()
+    }
+
+    // MARK: - The first attach
+
+    @Test func theFirstAttachNeverTakesControlFromAnother() async throws {
+        let harness = Self.harness(.attach(terminalID: "t1", role: .controller), [Self.theirs(controller: "MacBook Pro")])
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        open.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    /// The server counts control by the same key as free, so
+    /// `ifUncontrolled` alone would take it.
+    @Test func theFirstAttachLeavesControlToAnotherProgramOfThisMac() async throws {
+        let harness = Self.harness(.attach(terminalID: "t1", role: .controller), [Self.controlledWithThisKey])
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        open.events(.frame(.replayEnd))
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+        #expect(Self.offer(harness) == .takeControl)
+    }
+
+    /// The server still counts the dropped stream of this Tab.
+    @Test(arguments: [true, false])
+    func aStaleStreamOfThisTabDoesNotKeepItWatching(wasLive: Bool) async throws {
+        let harness = Self.harness()
+        let first = try await harness.start()
+        #expect(first.role == .controller)
+        if wasLive { first.events(.frame(.replayEnd)) }
+        harness.channel.reply(Base.serving([Self.controlledWithThisKey], capabilities: Base.offered))
+        #expect(try await reopenAfterDrop(harness, first).role == .controller)
+    }
+
+    @Test func aStaleStreamFromBeforeARelaunchDoesNotKeepItWatching() async throws {
+        let harness = Self.harness(.restore(terminalID: "t1", savedRole: .controller), [Self.controlledWithThisKey])
+        _ = try await controlling(harness)
+    }
+
+    /// Somebody takes control between the list and the attach.
+    @Test func aFirstAttachRefusedAsControlledWatches() async throws {
+        let harness = Self.harness()
+        let first = try await harness.start()
+        #expect(first.role == .controller)
+        #expect(first.ifUncontrolled)
+        first.events(.ended(.controlled, terminal: nil))
+        let second = try await harness.nextOpen()
+        #expect(second.role == .observer)
+        second.events(.frame(.replayEnd))
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+    }
+
+    @Test func withoutIfUncontrolledItWatches() async throws {
+        let harness = Self.harness(offered: false)
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        open.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.observer))
+    }
+
+    @Test func heldByAnotherTabHereItWatches() async throws {
+        let controls = RemoteControlRegistry()
+        let tabHere = FakeControlHolder(Base.claim("t1"))
+        controls.register(tabHere)
+        let harness = Self.harness(controls: controls)
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        #expect(tabHere.yieldCount == 0)
+        withExtendedLifetime(tabHere) {}
+    }
+
+    /// The new Tab still waits for its first attach while the Tab that had
+    /// control reconnects.
+    @Test func aTabHereThatReconnectsKeepsItsControl() async throws {
+        let controls = RemoteControlRegistry()
+        let earlier = Self.harness(controls: controls)
+        let live = try await controlling(earlier)
+        #expect(earlier.bridge.controlClaim == Base.claim("t1"))
+        let later = Self.harness(controls: controls)
+        later.channel.setStatus(.unavailable("no helper"))
+        later.bridge.start()
+        later.bridge.handleResize(Base.grid)
+        #expect(await later.state { $0 == .reconnecting(attempt: 1) } != nil)
+        #expect(later.bridge.controlClaim == Base.claim("t1", restoring: true))
+        #expect(try await reopenAfterDrop(earlier, live).role == .controller)
+    }
+
+    @Test func anotherKeysTerminalIsOnlyWatched() async throws {
+        let harness = Self.harness(.attach(terminalID: "t1", role: .controller), [Self.theirs(creatorKey: "ffee")])
+        let open = try await harness.start()
+        #expect(open.role == .observer)
+        open.events(.frame(.replayEnd))
+        await harness.bridge.pendingControlLookup?.value
+        #expect(Self.offer(harness) == nil)
+    }
+
+    /// Not a Tab from a request: the user's own click takes control at once.
+    @Test func withoutTheAgreementTheFirstAttachIsAsBefore() async throws {
+        let harness = Self.harness(isAgreed: false)
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        #expect(!open.ifUncontrolled)
+        #expect(harness.channel.calls.buffered.isEmpty)
+    }
+
+    // MARK: - Drops and relaunches
+
+    @Test func controlComesBackAfterADrop() async throws {
+        let harness = Self.harness()
+        let second = try await reopenAfterDrop(harness, try await controlling(harness))
+        #expect(second.role == .controller)
+        #expect(second.ifUncontrolled)
+    }
+
+    @Test func afterSomebodyTookControlADropLeavesItWatching() async throws {
+        let harness = Self.harness()
+        let first = try await controlling(harness)
+        harness.channel.reply(Base.serving([Self.theirs(controller: "MacBook Pro")], capabilities: Base.offered))
+        let second = try await reopenAfterDrop(harness, first)
+        #expect(second.role == .observer)
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+    }
+
+    @Test func controlComesBackAfterARelaunch() async throws {
+        let before = Self.harness()
+        _ = try await controlling(before)
+        let record = try #require(before.bridge.persistedRecord)
+        let harness = Self.harness(.restore(terminalID: record.terminalID, savedRole: record.role), isAgreed: record.agreed)
+        _ = try await controlling(harness)
+        #expect(harness.bridge.persistedRecord?.agreed == true)
+    }
+
+    @Test func withoutTheAgreementARelaunchStopsIt() async throws {
+        let harness = Self.harness(.restore(terminalID: "t1", savedRole: .controller), isAgreed: false)
+        harness.bridge.start()
+        harness.bridge.handleResize(Base.grid)
+        #expect(await harness.state { $0 == .stopped(.notOwn(.device(name: "Mac"))) } != nil)
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    // MARK: - What the Tab offers
+
+    /// Also with a Project's labels copied, which would offer Start My Own.
+    @Test(arguments: [TerminalRole.controller, .observer])
+    func takeControlIsOfferedInAnAgreedTab(opened: TerminalRole) async throws {
+        let held = Self.theirs(controller: "MacBook Pro", labels: Base.slot.labels)
+        let harness = Self.harness(.attach(terminalID: "t1", role: opened), [held])
+        let first = try await harness.start()
+        #expect(first.role == .observer)
+        first.events(.frame(.replayEnd))
+        await harness.bridge.pendingControlLookup?.value
+        #expect(harness.bridge.snapshot.control?.creatorIsMine == false)
+        #expect(Self.offer(harness) == .takeControl)
+        harness.bridge.takeControl()
+        let second = try await harness.nextOpen()
+        #expect(second.role == .controller)
+        #expect(!second.ifUncontrolled)
+        second.events(.frame(.replayEnd))
+        #expect(Self.offer(harness) == .observeOnly)
+    }
+
+    @Test func takeControlIsNotOfferedWithoutTheAgreement() async throws {
+        let harness = Self.harness(.attach(terminalID: "t1", role: .observer), isAgreed: false)
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        await harness.bridge.pendingControlLookup?.value
+        #expect(Self.offer(harness) == nil)
+    }
+
+    @Test func aTerminalOnlyItsCreatorControlsOffersNoTakeControl() {
+        var control = RemoteControlInfo.of(Self.theirs(), myKeyHash: Base.myKey, myClient: "batty", agreed: true)
+        #expect(control.mayControl == true)
+        control.creatorOnlyByOther = true
+        #expect(RemoteTabControl.available(connection: .live(.observer), observedSlot: nil, control: control, gateOpen: true, canControlOnServer: true) == nil)
+    }
+
+    // MARK: - One Tab, one terminal
+
+    @Test(arguments: [true, false])
+    func anotherTerminalIDClearsTheAgreement(created: Bool) async throws {
+        let theirs = Self.theirs(creatorKey: "ffee", labels: Base.slot.labels)
+        let harness = Self.harness(.restore(terminalID: "t1", savedRole: .observer), [theirs])
+        let first = try await harness.start()
+        first.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.observedSlot != nil)
+        #expect(harness.bridge.persistedRecord?.agreed == true)
+        harness.channel.reply { call in
+            switch call {
+            case .create: created ? .success(.created(Self.theirs("t2"), usage: nil)) : .failure(.belfry(.http(status: 403, message: "no")))
+            case .terminals: .success(.terminals([theirs, Self.theirs("t2")]))
+            default: .success(.done)
+            }
+        }
+        harness.bridge.startOwn(Base.slot, onCreated: { _ in })
+        let second = try await harness.nextOpen()
+        #expect(second.terminalID == (created ? "t2" : "t1"))
+        #expect(harness.bridge.persistedRecord?.agreed == false)
+        guard created else { return }
+        second.events(.frame(.replayEnd))
+        #expect(try await reopenAfterDrop(harness, second).role == .observer)
+    }
+
+    /// The program that made it can still read its record.
+    @Test func closingAnEndedTabLeavesTheRecordToItsProgram() async throws {
+        let harness = Self.harness()
+        let open = try await controlling(harness)
+        open.events(.frame(.exited(code: 0, runtimeMilliseconds: 9)))
+        harness.bridge.close()
+        #expect(harness.bridge.closeForget == nil)
+    }
+
+    @Test func closingAnEndedTabForgetsThisAppsOwn() async throws {
+        let harness = Self.harness(.attach(terminalID: "t1", role: .controller), [Base.info()])
+        let open = try await controlling(harness)
+        open.events(.frame(.exited(code: 0, runtimeMilliseconds: 9)))
+        harness.bridge.close()
+        let forget = try #require(harness.bridge.closeForget)
+        await forget.value
+    }
+}

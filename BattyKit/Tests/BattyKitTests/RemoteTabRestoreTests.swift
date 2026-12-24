@@ -74,6 +74,21 @@ struct RemoteTabRestoreTests {
         #expect(log.channel.calls.buffered.isEmpty)
     }
 
+    @Test func aSavedAgreementReachesOnlyItsOwnTab() throws {
+        defer { testDefaults.tearDown() }
+        let fixture = Fixture()
+        var snapshot = fixture.snapshot
+        guard case .pane(var pane)? = snapshot.windowsWithRemote?[0].sessions[0].layout else {
+            Issue.record("expected a Pane")
+            return
+        }
+        pane.tabs[1].remote?.agreed = true
+        snapshot.windowsWithRemote?[0].sessions[0].layout = .pane(pane)
+        let store = makeStore(snapshot, log: SpecLog())
+        let tabs = try #require(store.windows.first?.sessions.first?.tree.allPanes.first?.tabs)
+        #expect(tabs.map { $0.remoteBridge?.persistedRecord?.agreed } == [false, true])
+    }
+
     @Test func restoredRemoteTabKnowsItsTerminalIDBeforeItAttaches() throws {
         defer { testDefaults.tearDown() }
         let fixture = Fixture()

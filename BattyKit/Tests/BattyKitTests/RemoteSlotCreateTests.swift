@@ -485,4 +485,18 @@ nonisolated struct RemoteSlotCreateTests {
         #expect(open.role == .observer)
         #expect(harness.bridge.snapshot.slotResolution == .observing)
     }
+
+    /// Another program of this Mac's key copied the slot's labels: observed,
+    /// so the slot's command is never typed there.
+    @Test func anotherClientsTerminalWithTheSlotsLabelsGetsNoStartupCommand() async throws {
+        let harness = Harness()
+        defer { harness.bridge.close() }
+        try await harness.loseCreate(Self.noAnswer)
+        harness.serve([Fixtures.slotInfo("theirs", client: "belfry")])
+        await harness.clock.advance(by: .seconds(1))
+        let open = try #require(await harness.openedOrStopped())
+        #expect(open.terminalID == "theirs")
+        #expect(open.role == .observer)
+        #expect(harness.bridge.snapshot.slotResolution == .observing)
+    }
 }
