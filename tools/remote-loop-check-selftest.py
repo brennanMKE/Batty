@@ -23,7 +23,9 @@ spec = importlib.util.spec_from_file_location("remote_loop_check", target)
 rlc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rlc)
 
-ALL = "servers,list,refused,attach,observe,detach,off"
+STAND_IN = "servers,list,refused,attach,observe,detach,off"
+REAL = "create,drop,half-open,relaunch,child,ended,server-gone,view-only"
+ALL = f"{STAND_IN},{REAL}"
 D, E = "uitest-disconnected", "uitest-controlled-elsewhere"
 cases = 0
 
@@ -54,6 +56,74 @@ def refusal(kind, message="off"):
 
 
 HELD = {"controlled": True, "controlledHere": True, "disconnected": None}
+
+
+def mine(tab="T1", id="r1", **fields):
+    """`remote list` with one terminal of a real server."""
+    return {"terminals": [{"id": id, "state": "running", "controlledHere": True, "own": True, "openTabID": tab, **fields}], "errors": []}
+
+
+def belfry_list(*ids):
+    return json.dumps([{"id": i} for i in ids])
+
+
+def drawn(lines, controller=True):
+    """What a Tab shows after `lines` lines, and what its client answers."""
+    files = {"said.json": {"lines": lines}, "screen.json": {"tabID": "T1", "lines": [f"loop-{n}" for n in range(1, lines + 1)] + [""]}}
+    if controller:
+        files |= {"cursor.json": {"row": lines + 1, "column": 1, "rows": 40, "columns": 120}, "stray.json": {"text": ""}}
+    return files
+
+
+def log(category, text):
+    return f"2026-12-23 23:11:21.565 Df Batty[1:2] [co.sstools.Batty.beta:{category}] x terminal r1 {text}\n"
+
+
+UNREACHABLE = {"terminals": [], "errors": [{"server": "test-loop-loop", "error": {"kind": "unreachable"}}]}
+
+
+def real():
+    two = tree(["T0", "T1"])
+    three = tree(["T0", "T1", "T2"])
+    opened = {"server": "test-loop-loop", "terminalID": "r1", "sessionID": "S1", "paneID": "P1", "tabID": "T1", "role": "controller"}
+    seen = {**opened, "terminalID": "r2", "tabID": "T2", "role": "observer"}
+    watched = {"id": "r2", "state": "running", "controlledHere": False, "openTabID": "T2"}
+    unwatched = {**watched, "openTabID": None}
+    one = mine()["terminals"][0]
+    folders = {
+        "create": {"open.json": opened, "info.json": {"pid": 9, "terminal": "r1", "folder": "/x/terminals/first/work"}, "on-server.json": belfry_list("r1"),
+                   "remote.json": mine(), "after.json": two, "output.json": {"text": "loop-1\nloop-2\nloop-3\n"},
+                   "events.txt": log("GatewayStreamRelay", "opening as controller at 127.0.0.1"), **drawn(3)},
+        "drop": {"events.txt": log("RemoteTerminalBridge", "dropped; reconnect 1") + log("RemoteTerminalBridge", "live as controller (append(skip: 0))"),
+                 "away.json": UNREACHABLE, "before.json": two, "after.json": two, "remote.json": mine(),
+                 "server-before.json": belfry_list("r1"), "server-after.json": belfry_list("r1"), **drawn(7)},
+        "half-open": {"noticed.json": {"noticed": False}, "ping.rc": "0\n", "before.json": two, "after.json": two, "remote.json": mine(), **drawn(10)},
+        "relaunch": {"before.json": two, "after.json": two, "remote.json": mine(), "info.json": {"terminal": "r1"}, "shell.json": {"alive": True},
+                     "server-before.json": belfry_list("r1"), "server-after.json": belfry_list("r1"), "output.json": {"text": "loop-1\nloop-2\n"}, **drawn(2)},
+        "child": {"ids.json": {"parent": "r1", "child": "r2"}, "created.json": {"exit": 0}, "on-server.json": {"id": "r2", "parent": "r1"},
+                  "listed.json": {"terminals": [one, unwatched], "errors": []}, "controller.json": refusal("not-own-terminal"), "attach.json": seen,
+                  "remote.json": {"terminals": [one, watched], "errors": []}, "after.json": three, "terminate.json": {"closedTabID": "T2"},
+                  "left.json": mine(), "left-tabs.json": two, **drawn(3, controller=False)},
+        "ended": {"before.json": two, "after.json": two, "remote.json": mine(state="exited", exitCode=7, controlledHere=False),
+                  "server-before.json": belfry_list("r1"), "server-after.json": belfry_list("r1"), "close.json": {"tabID": "T1"}, "forgotten.json": belfry_list()},
+        "server-gone": {"ping.rc": "0\n", "remote.json": UNREACHABLE, "before.json": two, "after.json": two, "left.json": {"home": False, "shell": False}},
+        "view-only": {"ready.json": {"permissions": ["observeOthers", "observeLocal"]}, "created.json": {"id": "r2"},
+                      "listed.json": {"terminals": [unwatched], "errors": []}, "open.json": refusal("cant-create"), "controller.json": refusal("not-own-terminal"),
+                      "attach.json": seen, "remote.json": {"terminals": [watched], "errors": []}, "after.json": three, "on-server.json": belfry_list("r2"),
+                      "servers.json": {"servers": [{"name": "test-loop-view", "createDenied": True}]}, **drawn(3, controller=False)},
+    }
+    files = {f"{folder}/{name}": content for folder, inside in folders.items() for name, content in inside.items()}
+    for file in [f for f in files if f.endswith(".json")]:
+        files.setdefault(file.removesuffix(".json") + ".rc", "4\n" if "error" in files[file] else "0\n")
+    files["ended/waited.rc"] = "0\n"
+    files["server/app.json"] = {"pid": "300"}
+    files["server/ready.json"] = {"instance": "test-loop-loop"}
+    pid = 300
+    for name in REAL.split(","):
+        after = pid + 1 if name in ("relaunch", "view-only") else pid
+        files[f"{name}/meta.json"] = {"pidBefore": str(pid), "pidAfter": str(after), "seconds": 9, "done": True}
+        pid = after
+    return files
 
 
 def good():
@@ -90,9 +160,9 @@ def good():
         files[f"off/{stem}.err"] = "batty: Remote Terminals is off\n"
     for file in [f for f in files if f.endswith(".json") and f.split("/")[0] not in ("launch", "collect")]:
         files.setdefault(file.removesuffix(".json") + ".rc", "4\n" if file.startswith("off/") else "0\n")
-    for name in ALL.split(","):
+    for name in STAND_IN.split(","):
         files[f"{name}/meta.json"] = {"pidBefore": "100", "pidAfter": "200" if name == "off" else "100", "seconds": 3, "done": True}
-    return files
+    return {**files, **real()}
 
 
 def run(files, *args, scenarios=ALL):
@@ -127,10 +197,11 @@ def change(name, content):
     return files
 
 
-result = expect("a good run", good(), 0, "CHECK REMOTE: PASSED (7 scenarios; 13 not run)")
+result = expect("a good run", good(), 0, "CHECK REMOTE: PASSED (15 scenarios; 2 known failures, 7 not run)")
 assert [s["name"] for s in result["scenarios"]] == ALL.split(",") and all(s["checks"] for s in result["scenarios"])
-assert result["schema"] == 1 and {"name": "create", "why": "needs #1251 part C"} in result["notRun"]
-result = expect("one scenario", good(), 0, "PASSED (1 scenario; 19 not run)", scenarios="detach")
+assert result["knownFailures"] == [{"check": c, "issue": rlc.KNOWN[c]} for c in ("create/takes-requests", "half-open/noticed")]
+assert result["schema"] == 1 and {"name": "notify", "why": "needs #1251 part E"} in result["notRun"]
+result = expect("one scenario", good(), 0, "PASSED (1 scenario; 21 not run)", scenarios="detach")
 assert {"name": "attach", "why": "not asked for"} in result["notRun"]
 
 # Broken expectations are FAILED.
@@ -162,6 +233,36 @@ expect("the app restarted", change("observe/meta.json", {"pidBefore": "100", "pi
 expect("the app is gone", {**good(), "attach/meta.json": {"pidBefore": "100", "pidAfter": "", "seconds": 1, "done": True}, "attach/attach.json": ""}, 1, "attach/same-app")
 expect("a crash report", change("collect/crashes.txt", "Batty Beta-1.ips\n"), 1, "collect/no-crash-report")
 
+# The scenarios with a real server.
+expect("only them", {k: v for k, v in good().items() if not k.startswith("launch/")}, 0, "PASSED (8 scenarios; 2 known failures, 14 not run)", scenarios=REAL)
+expect("a known failure that is gone", change("half-open/noticed.json", {"noticed": True}), 1, "half-open/noticed: expected \"a failure (#0921)")
+expect("a Tab that was drawn again", change("drop/events.txt", log("RemoteTerminalBridge", "live as controller (rebuild)")), 1, "drop/second-join")
+expect("another shell", change("create/info.json", {"terminal": "r9", "folder": "/x/terminals/first/work"}), 1, "create/same-id-in-shell")
+expect("not on the server", change("create/on-server.json", belfry_list()), 1, "create/on-server")
+doubled = {**drawn(7)["screen.json"], "lines": ["loop-1", "loop-2"] + drawn(7)["screen.json"]["lines"]}
+expect("doubled output", change("drop/screen.json", doubled), 1, "drop/screen")
+expect("lost output", change("drop/screen.json", drawn(6)["screen.json"]), 1, "drop/screen")
+expect("doubled output after a relaunch", change("relaunch/cursor.json", {"row": 5}), 1, "relaunch/cursor-row: expected 3, got 5")
+expect("nobody answers", change("relaunch/cursor.json", {"row": None}), 1, "relaunch/cursor-row: expected 3, got null")
+expect("an old question answered again", change("relaunch/stray.json", {"text": "\x1b[3;1R"}), 1, "relaunch/sent-nothing-unasked")
+expect("a Tab that came back twice", change("relaunch/after.json", tree(["T0", "T1", "T1"])), 1, "relaunch/tabs")
+expect("a second terminal", change("drop/server-after.json", belfry_list("r1", "r2")), 1, "drop/on-server")
+expect("two Tabs with terminals", change("drop/remote.json", {"terminals": mine()["terminals"] + mine("T2", "r2")["terminals"], "errors": []}), 1, "drop/terminals-in-tabs")
+expect("no control", change("drop/remote.json", mine(controlledHere=False)), 1, "drop/controlled-here")
+expect("a dead shell", change("relaunch/shell.json", {"alive": False}), 1, "relaunch/shell-alive")
+expect("a refusal that exits 0 here too", change("child/controller.rc", "0\n"), 1, "child/controller-fails")
+expect("Belfry's list failed", change("create/on-server.rc", "1\n"), 1, "create/on-server-exit-code")
+expect("a child taken over", change("child/controller.json", reply("r2", "T2", "controller")), 1, "child/controller-kind")
+expect("a child without its parent", change("child/on-server.json", {"id": "r2"}), 1, 'child/parent: expected "r1", got null')
+expect("another exit code", change("ended/remote.json", mine(state="exited", exitCode=0)), 1, "ended/exit-code: expected 7, got 0")
+expect("a new terminal for an ended one", change("ended/server-after.json", belfry_list("r1", "r2")), 1, "ended/no-new-terminal")
+expect("a closed Tab when the server went", change("server-gone/after.json", tree(["T0"])), 1, "server-gone/tabs")
+expect("a server that left its home", change("server-gone/left.json", {"home": True, "shell": False}), 1, "server-gone/server-left")
+expect("a create without permission", change("view-only/on-server.json", belfry_list("r2", "r3")), 1, "view-only/nothing-made")
+result = expect("no server", good(), 2, "ERROR (pairing failed; 15 not run)", "--step-error", "server=pairing failed")
+assert [s["name"] for s in result["scenarios"]] == STAND_IN.split(",") and {"name": "drop", "why": "the step before it stopped: server"} in result["notRun"]
+expect("no server, and a failure before it", {**good(), "servers/servers.json": extra}, 1, "servers/count", "--step-error", "server=pairing failed")
+
 # What can't be judged is ERROR.
 expect("cut-off JSON", change("attach/remote.json", '{"terminals": [{"id": "uitest'), 2, "ERROR (attach: attach/remote.json isn't complete JSON")
 expect("an empty file", change("servers/servers.json", ""), 2, "ERROR (servers: servers/servers.json is empty")
@@ -172,7 +273,7 @@ expect("not finished", change("observe/meta.json", {"done": False}), 2, "observe
 expect("no launch", change("launch/app.json", None), 2, "launch/app.json is missing")
 expect("no crash list", change("collect/crashes.txt", None), 2, "collect/crashes.txt is missing")
 expect("a step that stopped", good(), 2, "ERROR (attach: timeout: x has a controller", "--step-error", "attach=timeout: x has a controller")
-result = expect("a run that stopped", {}, 2, "ERROR (setup build: exit 65; 20 not run)", "--error", "setup build: exit 65")
+result = expect("a run that stopped", {}, 2, "ERROR (setup build: exit 65; 22 not run)", "--error", "setup build: exit 65")
 assert result["scenarios"] == [] and result["errors"] == ["setup build: exit 65"]
 expect("FAILED outranks ERROR", {**change("servers/servers.json", extra), "list/list.json": ""}, 1, "error in \"list: ")
 

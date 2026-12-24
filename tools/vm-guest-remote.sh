@@ -6,8 +6,10 @@
 #   setup build       the UI runner's build-for-testing
 #   setup broker      bootstrap the built app's broker (vm-guest-broker.sh)
 #   launch            open Batty Beta with the stand-in Paired Server
+#   server            start a throwaway Belfry server, pair with it, and open
+#                     Batty Beta with BattyGateway and BattyHost
 #   scenario <name>   run one scenario's `batty` calls and save their output
-#   collect           crash reports, app log, defaults
+#   collect           crash reports, logs, defaults
 #
 # This script only records; tools/remote-loop-check.py judges on the host.
 # Each `batty` call writes <name>.json (stdout), <name>.err and <name>.rc into
@@ -16,6 +18,7 @@
 # `GUEST-ERROR: <detail>` line, which the host turns into its ERROR.
 
 set -u
+zmodload zsh/datetime
 
 [[ "$(/usr/sbin/sysctl -n kern.hv_vmm_present 2>/dev/null)" == "1" ]] || { print -r -- "GUEST-ERROR: refusing: not a VM guest"; exit 1; }
 
@@ -31,60 +34,19 @@ OPT_IN_KEY="co.sstools.Batty.remoteTerminalsEnabled"
 AGENT_CONTROL_KEY="co.sstools.Batty.remoteAgentControl"
 KEEP_KEY="co.sstools.Batty.keepTerminalsRunningWhenBattyQuits"
 
-tmo() { local s=$1; shift; /usr/bin/perl -e 'alarm shift; exec @ARGV' -- "$s" "$@"; }
+HELPER="$TOOLS/remote-loop-helper.py"
+BELFRY="$HOME/remote-loop/belfry/belfry-beta"
+AGENT_DIR="$HOME/Library/Application Support/BattyUITests/agents"
+# What the scenarios with a real server share. Never copied to the results: the
+# server's ready line has the pairing code, and the client folder a key.
+STATE="$HOME/remote-loop/state"
+STREAM="$R/server/stream.log"
+RELAY_PORT=47912
+uid="$(/usr/bin/id -u)"
+source "${0:A:h}/remote-loop-scenarios.zsh"
+
 app_pid() { /usr/bin/pgrep -x "Batty Beta" | /usr/bin/head -1; }
 shot() { tmo 20 /usr/sbin/screencapture -x "$D/screen.png" >/dev/null 2>&1; return 0; }
-err() {
-  print -r -- "GUEST-ERROR: $*"
-  [[ -n "${D:-}" ]] && shot
-  exit 3
-}
-
-# record <name> <batty args...>: one call, its output saved. A refusal is an
-# answer, not an error; only a call that never returns stops the step.
-record() {
-  local name=$1 rc; shift
-  tmo 45 "$CLI" "$@" > "$D/$name.json" 2> "$D/$name.err" < /dev/null
-  rc=$?
-  print -r -- "$rc" > "$D/$name.rc"
-  (( rc != 142 )) || err "timeout: batty ${*[1,2]} gave no answer in 45 s ($name)"
-  return 0
-}
-
-# test_json <name> <expression>: whether the Python expression over the saved
-# document `d` is true. `t(id)` is that terminal in a `remote list` reply,
-# `tabs()` the Tabs in a `list` reply, `want` the variable WANT: a value the app
-# gave goes in there, never into the expression.
-test_json() {
-  /usr/bin/python3 -I -c '
-import json, sys
-try:
-    d = json.load(open(sys.argv[1]))
-    t = lambda i: next((x for x in d.get("terminals", []) if x.get("id") == i), {})
-    def tabs(n):
-        if isinstance(n, dict): return (n.get("tabs") or []) + [x for k, v in n.items() if k != "tabs" for x in tabs(v)]
-        return [x for v in n for x in tabs(v)] if isinstance(n, list) else []
-    ok = bool(eval(sys.argv[2], {"d": d, "t": t, "tabs": lambda: tabs(d), "want": sys.argv[3]}))
-except Exception:
-    ok = False
-sys.exit(0 if ok else 1)' "$D/$1.json" "$2" "${WANT:-}"
-}
-
-# wait_json <secs> <state in words> <name> <expression> <batty args...>:
-# repeat the call until the expression holds. The last answer stays saved.
-wait_json() {
-  local deadline=$(( SECONDS + $1 )) state=$2 name=$3 expr=$4; shift 4
-  while :; do
-    record "$name" "$@"
-    test_json "$name" "$expr" && return 0
-    (( SECONDS < deadline )) || err "timeout: $state"
-    sleep 1
-  done
-}
-
-field() { /usr/bin/python3 -I -c 'import json,sys
-try: print(json.load(open(sys.argv[1])).get(sys.argv[2]) or "")
-except Exception: print("")' "$D/$1.json" "$2"; }
 
 # open_app <YES|NO>: the stand-in gateway, with the opt-in set for this launch.
 open_app() {
@@ -110,8 +72,6 @@ quit_app() {
 
 DISCONNECTED=uitest-disconnected
 ELSEWHERE=uitest-controlled-elsewhere
-
-allow_agents() { /usr/bin/defaults write "$BUNDLE_ID" "$AGENT_CONTROL_KEY" -bool YES || err "defaults write"; }
 
 # attach_when_allowed <name> <args...>: the running app sees the setting a
 # moment after it is written; a refusal changes nothing, so asking again is safe.
@@ -180,8 +140,68 @@ print(next((x.get("openTabID") or "" for x in json.load(open(sys.argv[1]))["term
     record servers remote servers --json
     record list remote list --json
     record attach remote attach "$DISCONNECTED" --observe --json ;;
-  *) print -r -- "GUEST-ERROR: unknown scenario '$1'"; exit 2 ;;
+  *) real_scenario "$1" ;;
   esac
+}
+
+# --- A real Belfry server: what remote-loop-scenarios.zsh asks for ---
+
+agent_gone() { ! tmo 20 /bin/launchctl print "gui/$uid/$1" >/dev/null 2>&1 < /dev/null; }
+stop_agent() {  # stop_agent <label>: ends it and waits until launchd has let it go
+  local deadline=$(( SECONDS + 20 ))
+  tmo 20 /bin/launchctl bootout "gui/$uid/$1" </dev/null >/dev/null 2>&1
+  until agent_gone "$1"; do (( SECONDS < deadline )) || err "timeout: launchd lets go of $1"; sleep 0.2; done
+}
+start_agent() {  # start_agent <label> <extra xml> <program> <args...>
+  local label=$1 extra=$2 args="" a plist="$AGENT_DIR/$1.plist"; shift 2
+  for a in "$@"; do args+="<string>${a//&/&amp;}</string>"; done
+  /bin/mkdir -p "$AGENT_DIR"
+  print -r -- "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\"><dict>
+<key>Label</key><string>$label</string>
+<key>ProgramArguments</key><array>$args</array>
+<key>ProcessType</key><string>Interactive</string>
+$extra
+</dict></plist>" > "$plist"
+  stop_agent "$label"
+  tmo 20 /bin/launchctl bootstrap "gui/$uid" "$plist" </dev/null || err "launchd refused $label"
+}
+
+L=co.sstools.remote-loop
+relay_down() { stop_agent $L.relay; /bin/rm -f "$STATE/relay-ready"; }
+relay_up() {
+  start_agent $L.relay "<key>RunAtLoad</key><true/>" /usr/bin/python3 -I "$HELPER" relay $RELAY_PORT "$(state port)" "$STATE/relay-ready"
+  wait_for 20 "the relay listens" test -s "$STATE/relay-ready"
+}
+
+batty_agent() {  # batty_agent <host|gateway> <extra xml>: the embedded agent with an absolute path
+  local src=( "$APP"/Contents/Library/LaunchAgents/*.$1.plist(N) ) label services
+  (( ${#src} )) || err "no embedded $1 plist"
+  label=$(/usr/libexec/PlistBuddy -c 'Print :Label' "$src[1]")
+  services=$(/usr/bin/plutil -extract MachServices xml1 -o - "$src[1]" | /usr/bin/sed -n '/<dict>/,/<\/dict>/p')
+  start_agent "$label" "<key>MachServices</key>$services$2" "$APP/Contents/Resources/bin/Batty${(C)1}"
+}
+
+server_stop() { stop_agent $L.server; }
+server_start() {  # server_start <test-server arguments...>
+  start_agent $L.server "<key>RunAtLoad</key><true/><key>StandardOutPath</key><string>$STATE/ready.json</string><key>StandardErrorPath</key><string>$STATE/server.err</string>" \
+    "$BELFRY" test-server "$@"
+}
+server_allowed() { :; }
+opened() { :; }
+helpers_start() {
+  batty_agent host "<key>AbandonProcessGroup</key><true/>"
+  batty_agent gateway "<key>EnvironmentVariables</key><dict><key>BELFRY_CLIENT_HOME</key><string>$STATE/client</string></dict>"
+}
+
+# As a user opens it: no test mode, no stand-in, Keep terminals running at its default.
+open_real() {
+  /usr/bin/defaults delete "$BUNDLE_ID" "$KEEP_KEY" 2>/dev/null
+  /usr/bin/defaults write "$BUNDLE_ID" "$OPT_IN_KEY" -bool YES || err "defaults write"
+  tmo 30 /usr/bin/open -a "$APP" || err "open failed"
+  wait_for 60 "batty ping answers after launch" tmo 10 "$CLI" ping
+  wait_json 30 "the app lists its first Tab" first-tab 'tabs()' list --json
 }
 
 step="${1:-}"; shift || true
@@ -195,7 +215,7 @@ setup)
   case "$what" in
   resolve)
     : > "$R/setup/started"
-    /bin/cp "$SHARE"/tools/*.sh "$TOOLS/" || err "copy tools"
+    /bin/cp "$SHARE"/tools/* "$TOOLS/" || err "copy tools"
     /usr/bin/tar -xf "$SHARE/batty.tar" -C "$SRC/Batty" || err "extract Batty"
     /usr/bin/tar -xf "$SHARE/slidingtabs.tar" -C "$SRC/SlidingTabs" || err "extract SlidingTabs"
     print -r -- '#include "Beta.xcconfig"' > Configuration/Active.xcconfig
@@ -223,6 +243,16 @@ launch)
   print -r -- "{\"pid\": \"$(app_pid)\"}" > "$D/app.json"
   ;;
 
+server)
+  D="$R/server"; /bin/mkdir -p "$D"
+  [[ -x "$HOME/remote-loop/belfry/belfry-beta" ]] || /bin/cp -R "$SHARE/belfry" "$HOME/remote-loop/" || err "copy belfry-beta"
+  start_agent $L.log "<key>RunAtLoad</key><true/><key>StandardOutPath</key><string>$STREAM</string>" \
+    /usr/bin/log stream --level info --style compact --predicate 'subsystem BEGINSWITH "co.sstools.Batty"'
+  wait_for 30 "the log is recorded" test -s "$STREAM"
+  real_server loop
+  print -r -- "{\"pid\": \"$(app_pid)\"}" > "$D/app.json"
+  ;;
+
 scenario)
   name="${1:?name}"
   D="$R/$name"; /bin/mkdir -p "$D"
@@ -236,9 +266,12 @@ collect)
   D=""; C="$R/collect"; /bin/mkdir -p "$C/crashes"
   [[ -f "$R/setup/started" ]] || err "nothing says when the run started"
   # The list comes from what was found, so a report that can't be copied counts too.
-  /usr/bin/find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name '[Bb]atty*.ips' -newer "$R/setup/started" \
+  /usr/bin/find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports \( -name '[Bb]atty*.ips' -o -name 'belfry*.ips' \) -newer "$R/setup/started" \
     -exec /usr/bin/basename {} \; -exec /bin/cp {} "$C/crashes/" \; > "$C/crashes.txt" 2> "$C/crashes.err"
   tmo 90 /usr/bin/log show --last 30m --info --style compact --predicate 'subsystem BEGINSWITH "co.sstools.Batty"' > "$C/app.log" 2>&1
+  # Belfry prints no code there; its ready line, which has one, stays in the guest.
+  [[ -f "$STATE/server.err" ]] && /bin/cp "$STATE/server.err" "$C/belfry-server.err"
+  tmo 90 /usr/bin/log show --last 30m --info --style compact --predicate 'subsystem BEGINSWITH "co.sstools.Belfry"' > "$C/belfry.log" 2>&1
   tmo 20 /usr/bin/defaults read "$BUNDLE_ID" > "$C/defaults.txt" 2>&1
   print -r -- '{"done": true}' > "$C/meta.json"
   ;;

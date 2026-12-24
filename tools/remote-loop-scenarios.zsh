@@ -1,0 +1,353 @@
+# remote-loop-scenarios.zsh — the remote loop's scenarios with a real Belfry
+# server (#1251), shared by tools/vm-guest-remote.sh, which runs them in the Tart
+# guest, and tools/run-remote-loop-beta.sh, which runs them on this Mac. Sourced,
+# never run. It only records; tools/remote-loop-check.py judges.
+#
+# The caller sets D (the scenario's results folder), STATE (what the scenarios
+# share; it holds the pairing code and a client key, so it is never a result),
+# STREAM (the app's log, as `log stream --style compact` writes it), CLI, BELFRY,
+# HELPER, BUNDLE_ID, AGENT_CONTROL_KEY and RELAY_PORT, and defines:
+#   shot               a screenshot into $D, or nothing
+#   app_pid, quit_app, open_real   the app, opened as a user would
+#   server_start <test-server arguments...>, server_stop
+#                      its ready line goes to $STATE/ready.json, stderr to server.err
+#   server_allowed     after the ready line is read: err unless it may be used
+#   relay_up, relay_down
+#   helpers_start      BattyGateway with BELFRY_CLIENT_HOME=$STATE/client
+#   opened <tab>       a Tab that the scenarios opened
+
+tmo() { local s=$1; shift; /usr/bin/perl -e 'alarm shift; exec @ARGV' -- "$s" "$@"; }
+err() {
+  print -r -- "GUEST-ERROR: $*"
+  [[ -n "${D:-}" ]] && shot
+  exit 3
+}
+
+# record <name> <batty args...>: one call, its output saved. A refusal is an
+# answer, not an error; only a call that never returns stops the step.
+record() {
+  local name=$1 rc; shift
+  save "$name" "$CLI" "$@"; rc=$?
+  (( rc != 142 )) || err "timeout: batty ${*[1,2]} gave no answer in 45 s ($name)"
+  return 0
+}
+
+# save <name> <command...>: its output and exit code, for anything but `batty`.
+save() {
+  local name=$1 rc; shift
+  tmo 45 "$@" > "$D/$name.json" 2> "$D/$name.err" < /dev/null
+  rc=$?
+  print -r -- "$rc" > "$D/$name.rc"
+  return $rc
+}
+
+# test_json <name> <expression>: whether the Python expression over the saved
+# document `d` is true. `t(id)` is that terminal in a `remote list` reply,
+# `tabs()` the Tabs in a `list` reply, `want` the variable WANT: a value the app
+# gave goes in there, never into the expression.
+# A JSON array is `d` as it is.
+test_json() {
+  /usr/bin/python3 -I -c '
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    t = lambda i: next((x for x in (d if isinstance(d, list) else d.get("terminals", [])) if x.get("id") == i), {})
+    def tabs(n):
+        if isinstance(n, dict): return (n.get("tabs") or []) + [x for k, v in n.items() if k != "tabs" for x in tabs(v)]
+        return [x for v in n for x in tabs(v)] if isinstance(n, list) else []
+    ok = bool(eval(sys.argv[2], {"d": d, "t": t, "tabs": lambda: tabs(d), "want": sys.argv[3]}))
+except Exception:
+    ok = False
+sys.exit(0 if ok else 1)' "$D/$1.json" "$2" "${WANT:-}"
+}
+
+# wait_json <secs> <state in words> <name> <expression> <batty args...>:
+# repeat the call until the expression holds. The last answer stays saved.
+wait_json() {
+  local deadline=$(( SECONDS + $1 )) state=$2 name=$3 expr=$4; shift 4
+  while :; do
+    record "$name" "$@"
+    test_json "$name" "$expr" && return 0
+    (( SECONDS < deadline )) || err "timeout: $state"
+    sleep 1
+  done
+}
+
+field() { /usr/bin/python3 -I -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get(sys.argv[2]) or "")
+except Exception: print("")' "$D/$1.json" "$2"; }
+
+allow_agents() { /usr/bin/defaults write "$BUNDLE_ID" "$AGENT_CONTROL_KEY" -bool YES || err "defaults write"; }
+
+
+record_belfry() { local name=$1; shift; BELFRY_SOCKET="$(state socket)" save "$name" "$BELFRY" "$@"; return 0; }
+state() { /bin/cat "$STATE/$1" 2>/dev/null; }
+keep() { print -r -- "$2" > "$STATE/$1"; }
+
+wait_for() {  # wait_for <secs> <state in words> <command...>
+  local deadline=$(( SECONDS + $1 )) what=$2; shift 2
+  until "$@" >/dev/null 2>&1; do (( SECONDS < deadline )) || err "timeout: $what"; sleep 0.5; done
+}
+
+# real_server <kind> [<test-server arguments>...]: a new server in a home of its
+# own, paired through the relay into a new client folder, and Batty Beta open with it.
+real_server() {
+  local kind=$1 home; shift
+  quit_app
+  relay_down
+  server_stop
+  /bin/rm -rf "$STATE"
+  /bin/mkdir -m 700 -p "$STATE" "$STATE/client" "$STATE/terminals"
+  server_start --json --instance "test-loop-$kind" "$@"
+  wait_for 30 "the test server is ready" /usr/bin/grep -q '}$' "$STATE/ready.json"
+  for f in address port pin socket pid home pairingCode; do
+    keep $f "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$STATE/ready.json" $f)"
+  done
+  /usr/bin/python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1])); d.pop("pairingCode"); print(json.dumps(d))' "$STATE/ready.json" > "$D/ready.json"
+  server_allowed
+  relay_up
+  print -r -- "$(state pairingCode)" | BELFRY_CLIENT_HOME="$STATE/client" tmo 40 "$BELFRY" hosts pair "127.0.0.1:$RELAY_PORT" --pin - --key-pin "$(state pin)" --json \
+    > "$D/pair.json" 2> "$D/pair.err" || err "pairing with the test server failed: $(/usr/bin/tail -1 "$D/pair.err")"
+  helpers_start
+  allow_agents
+  open_real
+  wait_json 40 "Batty Beta lists the test server" servers "d.get('servers')" remote servers --json
+  WANT="$(state pin)" test_json servers "[s['pin'] for s in d['servers']] == [want]" || err "Batty Beta knows another server than the one this run started"
+  keep kind "$kind"
+}
+
+# --- The terminal program (remote-loop-helper.py) ----------------------------
+
+tell() {  # tell <name> <folder> <command> [args...]: its answer is saved as <name>.json
+  local name=$1 folder=$2; shift 2
+  tmo 60 /usr/bin/python3 -I "$HELPER" tell "$folder" 50 "$@" > "$D/$name.json" 2> "$D/$name.err" || err "$(/usr/bin/tail -1 "$D/$name.err")"
+}
+said() { state "said-${1:t}"; }
+say() {  # say <folder> <how many>: prints the next numbered lines
+  local first=$(( $(said "$1") + 1 )) last=$(( $(said "$1") + $2 ))
+  tell say "$1" lines $first $last
+  keep "said-${1:t}" $last
+}
+# The Tab's own screen, read from the app.
+wait_screen() {  # wait_screen <name> <tab> <folder>
+  wait_json 60 "the Tab shows line $(said "$3")" "$1" "'loop-$(said "$3")' in d.get('lines', [])" pane output --tab "$2" --json
+}
+probe() {  # probe <folder>: what the client in control answers and what it sent unasked
+  tell cursor "$1" cursor
+  tell stray "$1" stray
+  print -r -- "{\"lines\": $(said "$1")}" > "$D/said.json"
+}
+
+# What the app says about one terminal, from its log. `since` is where the scenario began.
+mark() { since=$(/usr/bin/stat -f %z "$STREAM" 2>/dev/null || print 0); }
+events() { /usr/bin/tail -c "+$(( since + 1 ))" "$STREAM" 2>/dev/null | /usr/bin/grep -aF "terminal $1 "; }
+event_seen() { events "$1" | /usr/bin/grep -aqE "$2"; }
+wait_event() { wait_for "$1" "$2" event_seen "$3" "$4"; }
+terminal_ended() { ! kill -0 "$1" 2>/dev/null; }
+
+# new_terminal <name>: `remote open` with the terminal program. Sets term, tab and dir.
+new_terminal() {
+  local deadline=$(( SECONDS + 90 ))
+  dir="$STATE/terminals/$1"
+  /bin/mkdir -p "$dir/in" "$dir/work"
+  # A limit refuses before anything is made, so only that is asked again.
+  while record open remote open --cwd "$dir/work" --json -- /usr/bin/python3 -I "$HELPER" terminal "$dir"
+        test_json open 'd["error"]["category"] == "limitReached"'; do
+    (( SECONDS < deadline )) || err "timeout: the server's limits allow a new terminal"
+    sleep 2
+  done
+  term=$(field open terminalID); tab=$(field open tabID)
+  [[ -n "$term" && -n "$tab" ]] || return 1
+  opened "$tab"
+  wait_for 30 "the program in the remote terminal runs" test -s "$dir/info.json"
+  keep "said-$1" 0
+}
+
+# Alone, a scenario makes its own terminal; after another one it goes on in that one.
+main_terminal() {
+  term=$(state term); tab=$(state tab); dir=$(state dir)
+  if [[ -n "$term" ]]; then
+    record open-before remote list --json
+    WANT="$term $tab" test_json open-before "[t(want.split()[0]).get(k) for k in ('controlledHere', 'openTabID', 'state')] == [True, want.split()[1], 'running']" && return 0
+  fi
+  new_terminal "main-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  say "$dir" 2
+  wait_screen started "$tab" "$dir"
+  keep term "$term"; keep tab "$tab"; keep dir "$dir"
+}
+
+wait_mine() {  # wait_mine <secs> <name>: the Tab controls the terminal again
+  WANT=$term wait_json $1 "the Tab controls its terminal again" "$2" "t(want).get('controlledHere') is True and t(want).get('openTabID')" remote list --json
+}
+
+real_scenario() {
+  local term tab dir since pid child child_tab child_dir limit seen
+  mark
+  case "$1" in
+  create)
+    new_terminal first || return 0
+    tell title "$dir" title loop-ready
+    say "$dir" 3
+    wait_screen screen "$tab" "$dir"
+    wait_mine 20 remote
+    WANT=$tab wait_json 20 "the Tab has the terminal's title" after "any(x['id'] == want and x['title'] == 'loop-ready' for x in tabs())" list --json
+    record output remote output "$term" --json
+    record_belfry on-server list --json
+    /bin/cp "$dir/info.json" "$D/info.json"
+    probe "$dir"
+    events "$term" > "$D/events.txt"
+    keep term "$term"; keep tab "$tab"; keep dir "$dir" ;;
+  drop)
+    main_terminal
+    record before list --json
+    record_belfry server-before list --json
+    mark
+    relay_down
+    wait_event 30 "the Tab notices the dropped connection" "$term" 'dropped; reconnect'
+    say "$dir" 3
+    record away remote list --json
+    relay_up
+    wait_event 60 "the Tab is live again" "$term" 'live as '
+    wait_mine 20 remote
+    say "$dir" 1
+    wait_screen first-screen "$tab" "$dir"
+    # Once more: now the Tab has an offset to go on from, and need not draw again.
+    mark
+    relay_down
+    wait_event 30 "the Tab notices the second dropped connection" "$term" 'dropped; reconnect'
+    say "$dir" 2
+    relay_up
+    wait_event 60 "the Tab is live after the second drop" "$term" 'live as '
+    wait_mine 20 remote
+    say "$dir" 1
+    wait_screen screen "$tab" "$dir"
+    events "$term" > "$D/events.txt"
+    probe "$dir"
+    record after list --json
+    record_belfry server-after list --json ;;
+  half-open)
+    main_terminal
+    record before list --json
+    pid=$(state pid)
+    mark
+    trap "kill -CONT $pid" EXIT
+    kill -STOP "$pid" || err "SIGSTOP"
+    say "$dir" 2
+    # The connection is open and nothing answers. How long the app takes to
+    # notice is the result, so running out of time is an answer here.
+    limit=$(( SECONDS + 45 )); seen=false
+    while (( SECONDS < limit )); do event_seen "$term" 'dropped; reconnect' && { seen=true; break; }; sleep 1; done
+    print -r -- "{\"noticed\": $seen}" > "$D/noticed.json"
+    record ping ping
+    kill -CONT "$pid"; trap - EXIT
+    say "$dir" 1
+    wait_screen screen "$tab" "$dir"
+    wait_mine 60 remote
+    probe "$dir"
+    record after list --json ;;
+  relaunch)
+    main_terminal
+    record before list --json
+    record_belfry server-before list --json
+    /bin/cp "$dir/info.json" "$D/info.json"
+    quit_app
+    say "$dir" 2
+    mark
+    open_real
+    wait_mine 60 remote
+    say "$dir" 1
+    wait_json 30 "the server has the last line" output "'loop-$(said "$dir")' in d.get('text', '')" remote output "$term" --json
+    probe "$dir"
+    kill -0 "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$dir/info.json")" && print -r -- '{"alive": true}' > "$D/shell.json"
+    record after list --json
+    record_belfry server-after list --json ;;
+  child)
+    main_terminal
+    child_dir="$STATE/terminals/child-$EPOCHSECONDS"
+    /bin/mkdir -p "$child_dir/in" "$child_dir/work"
+    tell created "$dir" run "$BELFRY" create --as-parent --json --cwd "$child_dir/work" -- /usr/bin/python3 -I "$HELPER" terminal "$child_dir"
+    child=$(/usr/bin/python3 -I -c 'import json,sys
+try: print(json.loads(json.load(open(sys.argv[1]))["stdout"])["id"])
+except Exception: print("")' "$D/created.json")
+    print -r -- "{\"parent\": \"$term\", \"child\": \"$child\"}" > "$D/ids.json"
+    [[ -n "$child" ]] || return 0
+    wait_for 30 "the program in the new terminal runs" test -s "$child_dir/info.json"
+    keep "said-${child_dir:t}" 0
+    say "$child_dir" 3
+    record_belfry on-server info "$child" --json
+    WANT=$child wait_json 30 "Batty Beta lists the new terminal" listed "t(want)" remote list --json
+    record controller remote attach "$child" --json
+    record attach remote attach "$child" --observe --json
+    child_tab=$(field attach tabID)
+    [[ -n "$child_tab" ]] || return 0
+    opened "$child_tab"
+    wait_screen screen "$child_tab" "$child_dir"
+    print -r -- "{\"lines\": $(said "$child_dir")}" > "$D/said.json"
+    record remote remote list --json
+    record after list --json
+    record terminate remote terminate "$child" --json
+    wait_for 20 "the new terminal's program has ended" terminal_ended "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$child_dir/info.json")"
+    record left remote list --json
+    record left-tabs list --json ;;
+  ended)
+    main_terminal
+    record before list --json
+    record_belfry server-before list --json
+    mark
+    relay_down
+    wait_event 30 "the Tab notices the dropped connection" "$term" 'dropped; reconnect'
+    tell exit "$dir" exit 7
+    record_belfry waited wait "$term" --exit --timeout 20 --json
+    relay_up
+    wait_event 60 "the Tab says that its terminal ended" "$term" 'ended while away|exited code='
+    events "$term" > "$D/events.txt"
+    record remote remote list --json
+    record after list --json
+    record_belfry server-after list --json
+    record close tab close --tab "$tab" --json
+    limit=$(( SECONDS + 20 ))
+    while record_belfry forgotten list --json; do WANT=$term test_json forgotten "not t(want)" && break; (( SECONDS < limit )) || break; sleep 1; done
+    keep term "" ;;
+  server-gone)
+    main_terminal
+    record before list --json
+    pid=$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$dir/info.json")
+    mark
+    server_stop
+    relay_down
+    wait_event 30 "the Tab notices that the server is gone" "$term" 'dropped; reconnect|exited code=|ended while away'
+    wait_event 110 "the Tab stops trying" "$term" 'unreachable; waiting for a network change|exited code='
+    events "$term" > "$D/events.txt"
+    record ping ping
+    record remote remote list --json
+    record after list --json
+    print -r -- "{\"home\": $([[ -e "$(state home)" ]] && print true || print false), \"shell\": $(terminal_ended "$pid" && print false || print true)}" > "$D/left.json"
+    keep kind "" ; keep term "" ;;
+  view-only)
+    real_server view --permissions observeOthers,observeLocal
+    dir="$STATE/terminals/local"
+    /bin/mkdir -p "$dir/in" "$dir/work"
+    record_belfry created create --json --cwd "$dir/work" -- /usr/bin/python3 -I "$HELPER" terminal "$dir"
+    term=$(field created id)
+    [[ -n "$term" ]] || err "belfry-beta create made no terminal"
+    wait_for 30 "the program in the terminal runs" test -s "$dir/info.json"
+    keep said-local 0
+    say "$dir" 3
+    WANT=$term wait_json 30 "Batty Beta lists the terminal" listed "t(want)" remote list --json
+    record open remote open --server test-loop-view --cwd "$dir/work" --json -- /usr/bin/true
+    record controller remote attach "$term" --json
+    record attach remote attach "$term" --observe --json
+    tab=$(field attach tabID)
+    [[ -n "$tab" ]] || return 0
+    opened "$tab"
+    wait_screen screen "$tab" "$dir"
+    print -r -- "{\"lines\": 3}" > "$D/said.json"
+    record remote remote list --json
+    record servers remote servers --json
+    record after list --json
+    record_belfry on-server list --json ;;
+  *) print -r -- "GUEST-ERROR: unknown scenario '$1'"; exit 2 ;;
+  esac
+}
+

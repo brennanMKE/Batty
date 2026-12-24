@@ -1,0 +1,473 @@
+#!/bin/zsh
+# run-remote-loop-beta.sh — the remote terminal loop on this Mac (#1251): the
+# installed Batty Beta against a throwaway `belfry-beta test-server`, with nobody
+# asked. The same scenarios and checker as tools/run-remote-loop-vm.sh, in a few
+# minutes and without a VM.
+#
+# It uses the Betas only. It stops before it touches anything when what it is
+# about to talk to is Batty, Belfry, or a server that this run didn't start; when
+# a program runs in one of Batty Beta's terminals; when another copy of Batty Beta
+# runs; or when Batty Beta has a gateway of its own, since then the user has paired
+# servers in it.
+#
+# Per run:
+#   1. Start again in an empty environment: a terminal of a Belfry server has
+#      BELFRY_* variables that lead to that server.
+#   2. Clean up after a run that was killed, take the lock, check the above.
+#   3. Build Belfry's main, or take the build kept for its commit; with --app,
+#      install that Batty Beta and keep the one it replaces.
+#   4. Start the server and pair with it in a client folder of the run's own.
+#      Bootstrap Batty Beta's own BattyGateway with that folder. Turn on Remote
+#      Terminals and agent control. Restart Batty Beta in the background.
+#   5. Run the scenarios. Nothing is clicked and no picture of the screen is taken.
+#   6. Always, also after a failure or a signal: close the run's Tabs, stop the
+#      server and the gateway, put Batty Beta's settings and its gateway's files
+#      about remote servers back, restart Batty Beta or leave it closed, as it was.
+#
+# Usage:
+#   tools/run-remote-loop-beta.sh [--scenario <list>] [--app <Batty Beta.app>] \
+#       [--belfry <commit-ish>] [--expect <check-id>=<json>]... [--dry-run]
+#   tools/run-remote-loop-beta.sh --restore-app     # back to the app that --app replaced
+#
+# Scenarios: create, drop, half-open, relaunch, child, ended, server-gone,
+# view-only. The last line is CHECK REMOTE-BETA: PASSED|FAILED|ERROR (detail).
+# Exit 0, 1 or 2, 129/130/143 interrupted. Results: build/remote-loop/beta-<run-id>/.
+# See docs/ui-testing-vm.md, "The loop on this Mac".
+
+if [[ "${REMOTE_LOOP_CLEAN:-}" != 1 ]]; then
+  exec /usr/bin/env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" TMPDIR="$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)" \
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 REMOTE_LOOP_CLEAN=1 /bin/zsh -f "${0:A}" "$@"
+fi
+unset REMOTE_LOOP_CLEAN
+
+set -u
+zmodload zsh/datetime
+
+REPO="${0:A:h:h}"
+APP="/Applications/Batty Beta.app"
+CLI="$APP/Contents/Resources/bin/batty"
+BUNDLE_ID="co.sstools.Batty.beta"
+GATEWAY_LABEL="$BUNDLE_ID.gateway"
+OPT_IN_KEY="co.sstools.Batty.remoteTerminalsEnabled"
+AGENT_CONTROL_KEY="co.sstools.Batty.remoteAgentControl"
+KEEP_KEY="co.sstools.Batty.keepTerminalsRunningWhenBattyQuits"
+TEAM=XV8BAAVZ6V
+HELPER="$REPO/tools/remote-loop-helper.py"
+LOOP_DIR="$REPO/build/remote-loop"
+# Per user too: a worktree is removed once its branch is merged.
+KEPT="$HOME/Library/Application Support/Batty Remote Loop"
+# The gateway writes these whatever BELFRY_CLIENT_HOME says.
+GATEWAY_DIR="$HOME/Library/Application Support/$BUNDLE_ID/Belfry"
+GATEWAY_FILES=("$GATEWAY_DIR/paired-server-addresses.json" "$GATEWAY_DIR/shared-store-import.json")
+# Per user, not per worktree. What a killed run left to undo is in here.
+PRIVATE="${TMPDIR:A}/batty-remote-loop-beta"
+LOCK="$PRIVATE.lock"
+STATE="$PRIVATE/state"
+REAL=(create drop half-open relaunch child ended server-gone view-only)
+STEP_SECS=300
+uid=$(/usr/bin/id -u)
+
+CHECK_LINE=""; INTERRUPTED=0; LOCKED=0; TOUCHED=0; RESULTS_DIR=""; D=""; BELFRY_SHA=""; APP_VERSION=""
+log() { print -r -- "==> $*"; [[ -n "$RESULTS_DIR" ]] && print -r -- "==> $*" >> "$RESULTS_DIR/summary.txt"; return 0; }
+fail() { print -r -- "!! $*" >&2; CHECK_LINE="CHECK REMOTE-BETA: ERROR ($*)"; exit 2; }
+
+source "$REPO/tools/remote-loop-scenarios.zsh"
+
+# --- What the scenarios ask for ---------------------------------------------------
+
+shot() { :; }
+opened() { print -r -- "$1" >> "$PRIVATE/tabs"; }
+
+# -a: without it pgrep leaves out what this runner itself runs in.
+# -ww: without it ps cuts the line at a terminal's width.
+app_pid() {
+  local p
+  for p in $(/usr/bin/pgrep -ax "Batty Beta"); do
+    [[ "$(/bin/ps -wwo comm= -p $p)" == "$APP/Contents/MacOS/Batty Beta" ]] && { print $p; return 0; }
+  done
+  return 0
+}
+# A copy from Xcode shares the settings, the files and the CLI's way to the app.
+other_copy() {
+  local p c
+  for p in $(/usr/bin/pgrep -ax "Batty Beta"); do
+    c=$(/bin/ps -wwo comm= -p $p)
+    [[ -z "$c" || "$c" == "$APP/Contents/MacOS/Batty Beta" ]] || { print -r -- "$c"; return 0; }
+  done
+  return 0
+}
+# A signal, since asking the app to quit with an Apple event needs a permission.
+# Batty Beta saves its Tabs every 2 s and not at a signal, so this waits until the
+# saved ones are those it has now.
+LAYOUT="$HOME/Library/Application Support/Batty Beta/terminal-layout.json"
+layout_saved() {
+  tmo 20 "$CLI" list --json < /dev/null 2>/dev/null | /usr/bin/python3 -I -c '
+import json, sys
+def tabs(n):
+    if isinstance(n, dict): return [t["id"] for t in n.get("tabs") or []] + [x for k, v in n.items() if k != "tabs" for x in tabs(v)]
+    return [x for v in n for x in tabs(v)] if isinstance(n, list) else []
+now, saved = set(tabs(json.load(sys.stdin))), open(sys.argv[1]).read()
+opened = set(open(sys.argv[2]).read().split())
+sys.exit(0 if all(t in saved for t in now) and not any(t in saved for t in opened - now) else 1)' "$LAYOUT" "$PRIVATE/tabs" 2>/dev/null
+}
+quit_app() {
+  local pid=$(app_pid) deadline=$(( SECONDS + 30 ))
+  [[ -n "$pid" ]] || return 0
+  [[ ! -s "$PRIVATE/tabs" ]] || wait_for 20 "Batty Beta has saved its Tabs" layout_saved
+  kill -TERM "$pid" 2>/dev/null
+  while kill -0 "$pid" 2>/dev/null; do
+    (( SECONDS < deadline )) || err "timeout: Batty Beta exits after SIGTERM"
+    sleep 0.5
+  done
+}
+open_background() { tmo 30 /usr/bin/open -g -a "$APP" || err "open failed"; wait_for 60 "batty ping answers after launch" tmo 10 "$CLI" ping; }
+open_real() {
+  /usr/bin/defaults write "$BUNDLE_ID" "$OPT_IN_KEY" -bool YES || err "defaults write"
+  open_background
+  wait_json 30 "the app lists its first Tab" first-tab 'tabs()' list --json
+}
+
+proc_start() {  # proc_start <name> <stdout> <stderr> <command...>: lives no longer than this runner
+  local name=$1 out=$2 errors=$3; shift 3
+  /usr/bin/python3 -I "$HELPER" guard "$$" "$@" > "$out" 2> "$errors" < /dev/null &!
+  print -r -- $! > "$PRIVATE/$name.pid"
+}
+proc_stop() {
+  local pid=$(/bin/cat "$PRIVATE/$1.pid" 2>/dev/null) deadline=$(( SECONDS + 25 ))
+  /bin/rm -f "$PRIVATE/$1.pid"
+  [[ -n "$pid" && "$(/bin/ps -wwo command= -p $pid)" == *"remote-loop-helper.py guard "* ]] || return 0
+  kill -TERM "$pid" 2>/dev/null
+  while kill -0 "$pid" 2>/dev/null; do (( SECONDS < deadline )) || { /usr/bin/pkill -KILL -P "$pid"; kill -KILL "$pid"; return 0; }; sleep 0.2; done
+}
+
+server_start() { proc_start server "$STATE/ready.json" "$STATE/server.err" "$BELFRY" test-server "$@"; }
+server_stop() {
+  local pid=$(state pid)
+  # A frozen server can't end.
+  [[ -n "$pid" ]] && is_test_server "$pid" && kill -CONT "$pid"
+  proc_stop server
+}
+is_test_server() { [[ "$(/bin/ps -wwo command= -p "$1")" == *" test-server --json --instance test-loop-"* ]]; }
+# Nothing is paired, stopped or sent a signal before this says that the server is ours.
+server_allowed() {
+  local home=$(state home) problem
+  problem=$(/usr/bin/python3 -I -c '
+import json, os, sys
+d = json.load(open(sys.argv[1]))
+ok = {
+    "variant": d.get("variant") == "beta",
+    "instance": str(d.get("instance")).startswith("test-loop-"),
+    "port": d.get("port") not in range(7600, 7700) and d.get("address") == "127.0.0.1:%s" % d.get("port"),
+    "home": os.path.basename(str(d.get("home"))).startswith("belfry-test-") and "/Library/Application Support/" not in str(d.get("home")),
+    "socket": str(d.get("socket")).startswith(str(d.get("home")) + "/"),
+}
+print(", ".join(k for k, v in ok.items() if not v))' "$STATE/ready.json") || problem="ready line"
+  [[ -z "$problem" ]] || err "refusing: the server isn't a throwaway one ($problem)"
+  is_test_server "$(state pid)" || err "refusing: the server's pid isn't a test server's"
+}
+relay_down() { proc_stop relay; /bin/rm -f "$STATE/relay-ready"; }
+relay_up() {
+  proc_start relay /dev/null "$PRIVATE/relay.err" /usr/bin/python3 -I "$HELPER" relay $RELAY_PORT "$(state port)" "$STATE/relay-ready"
+  wait_for 20 "the relay listens" test -s "$STATE/relay-ready"
+}
+
+gateway_registered() { tmo 20 /bin/launchctl print "gui/$uid/$GATEWAY_LABEL" < /dev/null 2>/dev/null; }
+# launchctl says 113 for a job it doesn't have. Anything else, a timeout too, isn't that.
+gateway_gone() { gateway_registered >/dev/null; (( $? == 113 )); }
+gateway_is_ours() { gateway_registered | /usr/bin/grep -qF "path = $PRIVATE/gateway.plist"; }
+gateway_stop() {
+  local deadline=$(( SECONDS + 20 ))
+  gateway_is_ours || { gateway_gone; return; }
+  tmo 20 /bin/launchctl bootout "gui/$uid/$GATEWAY_LABEL" < /dev/null >/dev/null 2>&1
+  until gateway_gone; do (( SECONDS < deadline )) || return 1; sleep 0.2; done
+}
+helpers_start() {
+  gateway_stop || err "refusing: Batty Beta has a gateway of its own, or launchd doesn't let go of this run's"
+  /usr/bin/python3 -I -c '
+import plistlib, sys
+label, program, client, out = sys.argv[1:]
+with open(out, "wb") as f:
+    plistlib.dump({"Label": label, "Program": program, "ProgramArguments": [program], "MachServices": {label + ".xpc": True},
+                   "ProcessType": "Interactive", "EnvironmentVariables": {"BELFRY_CLIENT_HOME": client}}, f)' \
+    "$GATEWAY_LABEL" "$APP/Contents/Resources/bin/BattyGateway" "$STATE/client" "$PRIVATE/gateway.plist" || err "gateway plist"
+  tmo 20 /bin/launchctl bootstrap "gui/$uid" "$PRIVATE/gateway.plist" < /dev/null || err "launchd refused the gateway"
+}
+
+# --- Leaving Batty Beta as it was ---------------------------------------------------
+
+setting() { /usr/bin/defaults read "$BUNDLE_ID" "$1" 2>/dev/null || print absent; }
+helper() { /usr/bin/python3 -I "$HELPER" "$@"; }
+# A scenario outlives a runner that is killed, so its pid is kept too.
+step_stop() {
+  local pid=$(/bin/cat "$PRIVATE/step.pid" 2>/dev/null)
+  [[ -n "$pid" && "$(/bin/ps -wwo command= -p $pid)" == *"run-remote-loop-beta.sh"* ]] || return 0
+  kill -STOP "$pid"
+  /usr/bin/pkill -TERM -P "$pid"; kill -KILL "$pid"
+  return 0
+}
+# Undoes a run, this one or one that was killed. Each part is tried whatever
+# happened to the others; what couldn't be undone is printed, and then what it
+# needs is kept, so the next run tries again.
+undo() { local left; left=$(undo_parts 2>> "$PRIVATE/undo.err"); [[ -n "$left" ]] && print -r -- "$left" || /bin/rm -rf "$PRIVATE"; }
+undo_parts() {
+  local tab was
+  [[ -f "$PRIVATE/before" ]] || return 0
+  D="$PRIVATE/undo"; /bin/mkdir -p "$D"
+  step_stop
+  # Its Tabs can only be closed in the open app.
+  [[ -n "$(app_pid)" || ! -s "$PRIVATE/tabs" ]] || ( open_background; wait_json 30 "the app lists its first Tab" first-tab 'tabs()' list --json ) || print -r -- "Batty Beta didn't open to close the run's Tabs"
+  if [[ -n "$(app_pid)" ]]; then
+    for tab in $(/bin/cat "$PRIVATE/tabs" 2>/dev/null); do tmo 20 "$CLI" tab close --tab "$tab" --json < /dev/null >/dev/null 2>&1; done
+    tmo 20 "$CLI" list --json < /dev/null > "$D/list.json" 2>/dev/null
+    for tab in $(/bin/cat "$PRIVATE/tabs" 2>/dev/null); do /usr/bin/grep -qF "\"$tab\"" "$D/list.json" && print -r -- "Tab $tab is still open"; done
+    [[ ! -s "$PRIVATE/tabs" || -s "$D/list.json" ]] || print -r -- "Batty Beta doesn't say whether the run's Tabs are closed"
+  fi
+  ( quit_app ) || print -r -- "Batty Beta didn't quit"
+  if gateway_stop; then
+    helper files back "$PRIVATE/files" "${GATEWAY_FILES[@]}" || print -r -- "the gateway's files in $GATEWAY_DIR aren't restored"
+  else
+    print -r -- "a gateway is still registered as $GATEWAY_LABEL, so its files aren't restored either"
+  fi
+  relay_down; server_stop; proc_stop log
+  read -r was < "$PRIVATE/before"
+  helper settings back "$BUNDLE_ID" "$PRIVATE/settings.plist" || print -r -- "Batty Beta's settings for remote terminals aren't restored"
+  [[ "$was" == running ]] && { ( open_background ) || print -r -- "Batty Beta didn't start again"; }
+  return 0
+}
+
+cleanup() {
+  local rc=$? left line
+  [[ "$ZSH_SUBSHELL" == 0 ]] || return $rc
+  trap - EXIT; trap '' INT TERM HUP
+  if (( TOUCHED )); then
+    log "Putting Batty Beta back as it was"
+    left=$(undo 2>&1)
+    if [[ -n "$left" ]]; then
+      for line in "${(@f)left}"; do log "NOT UNDONE: $line"; done
+      if (( rc == 0 )); then
+        rc=2; CHECK_LINE="CHECK REMOTE-BETA: ERROR (Batty Beta isn't as it was: ${${(f)left}[1]})"
+        judge "${STEP_ERRORS[@]}" --step-error "collect=Batty Beta isn't as it was: ${${(f)left}[1]}" >/dev/null 2>&1
+      fi
+    fi
+  fi
+  (( LOCKED )) && /bin/rm -f "$LOCK"
+  if [[ -z "$CHECK_LINE" ]]; then
+    if (( INTERRUPTED )); then CHECK_LINE="CHECK REMOTE-BETA: ERROR (interrupted)"; else CHECK_LINE="CHECK REMOTE-BETA: ERROR (aborted, exit $rc)"; rc=2; fi
+  fi
+  if [[ -n "$RESULTS_DIR" ]]; then
+    [[ -s "$RESULTS_DIR/result.json" ]] || judge --error "${${CHECK_LINE#*ERROR \(}%\)}" >/dev/null 2>&1
+    print -r -- "$CHECK_LINE" >> "$RESULTS_DIR/summary.txt"
+  fi
+  print -r -- "$CHECK_LINE"
+  exit $rc
+}
+trap cleanup EXIT
+trap_signals() {
+  trap 'INTERRUPTED=1; exit 129' HUP
+  trap 'INTERRUPTED=1; exit 130' INT
+  trap 'INTERRUPTED=1; exit 143' TERM
+}
+trap_signals
+
+# --- Arguments and checks --------------------------------------------------------------
+
+SCENARIO_ARG=""; BELFRY_REF=main; NEW_APP=""; RESTORE=0; DRY=0; EXPECTS=()
+while (( $# )); do
+  case "$1" in
+    --scenario) SCENARIO_ARG="${2:?--scenario needs a value}"; shift 2 ;;
+    --app) NEW_APP="${${2:?--app needs a path}:A}"; shift 2 ;;
+    --restore-app) RESTORE=1; shift ;;
+    --belfry) BELFRY_REF="${2:?--belfry needs a value}"; shift 2 ;;
+    --expect) [[ "${2:-}" == */*=* ]] || fail "--expect needs <scenario>/<check>=<json>"; EXPECTS+=(--expect "$2"); shift 2 ;;
+    --dry-run) DRY=1; shift ;;
+    -h|--help) /usr/bin/sed -n '2,/^$/p' "$0" | /usr/bin/sed 's/^# \{0,1\}//'; trap - EXIT; exit 0 ;;
+    *) fail "unknown argument: $1" ;;
+  esac
+done
+asked=( ${(s:,:)SCENARIO_ARG} ); SCENARIOS=()
+for sc in "${asked[@]}"; do (( ${REAL[(Ie)$sc]} )) || fail "unknown scenario: $sc (known: ${REAL[*]})"; done
+for sc in "${REAL[@]}"; do (( ${#asked} == 0 || ${asked[(Ie)$sc]} )) && SCENARIOS+=("$sc"); done
+
+[[ -z "$(/usr/bin/env | /usr/bin/grep -E '^(BELFRY|BATTY)_')" ]] || fail "refusing: BELFRY_* or BATTY_* variables are set"
+/usr/bin/shlock -f "$LOCK" -p $$ || fail "another run on this Mac holds the lock (pid $(/bin/cat "$LOCK" 2>/dev/null))"
+LOCKED=1
+
+PREVIOUS="$KEPT/Batty Beta.app"
+bundle_id() { /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null; }
+version_of() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' "$1/Contents/Info.plist" 2>/dev/null | /usr/bin/paste -sd ' ' -; }
+team_of() { /usr/bin/codesign -dv "$1" 2>&1 | /usr/bin/sed -n 's/^TeamIdentifier=//p'; }
+[[ -d "$APP" || ! -d "$PREVIOUS" ]] || { log "Batty Beta is missing; putting back the one a stopped run kept"; /bin/mv "$PREVIOUS" "$APP"; }
+[[ "$(bundle_id "$APP")" == "$BUNDLE_ID" ]] || fail "refusing: $APP isn't Batty Beta"
+
+# launchd starts it by a path relative to the app, so its name alone doesn't say
+# whose it is; launchd does. One that replaced itself has the whole path.
+host_pids() {
+  local out rc
+  out=$(tmo 20 /bin/launchctl print "gui/$uid/$BUNDLE_ID.host" < /dev/null 2>/dev/null); rc=$?
+  (( rc == 0 || rc == 113 )) || return 1
+  { print -r -- "$out" | /usr/bin/sed -n 's/^[[:space:]]*pid = \([0-9]*\)$/\1/p'; /usr/bin/pgrep -af "^$APP/Contents/Resources/bin/BattyHost"; } | /usr/bin/sort -u
+}
+in_use() {
+  local names hosts other=$(other_copy)
+  [[ -z "$other" ]] || { print -r -- "another copy runs, $other"; return 0; }
+  hosts=$(host_pids) || return 1
+  names=$(helper busy "$(app_pid)" "${(j:,:)${(f)hosts}}") || return 1
+  [[ -z "$names" ]] || print -r -- "${(j: :)${(fu)names}} in its terminals"
+}
+# Before a killed run is undone too: that restarts Batty Beta.
+programs=$(in_use) || fail "can't tell whether Batty Beta is in use"
+[[ -z "$programs" ]] || fail "Batty Beta is in use: ${programs[1,120]}"
+[[ "$(setting "$KEEP_KEY")" != 0 ]] || fail "refusing: Keep terminals running is off, so a restart would end the terminals in Batty Beta"
+if [[ -f "$PRIVATE/before" ]]; then
+  log "Undoing what a killed run left"
+  left=$(undo); [[ -z "$left" ]] || fail "an earlier run isn't undone: ${${(f)left}[1]}"
+fi
+
+gateway_gone || fail "refusing: Batty Beta has a gateway of its own, so Remote Terminals is in use there"
+# The gateway would move the user's key and servers into this run's folder, once.
+[[ ! -e "$GATEWAY_DIR/device.key" || -e "${GATEWAY_FILES[2]}" ]] || fail "refusing: Batty Beta has servers from an earlier version that it hasn't taken over yet"
+
+# Batty Beta's parts take calls only from their own team, and launchd starts its
+# registered helpers only with the signature they were registered with.
+app_problem() {
+  local part
+  [[ "$(bundle_id "$1")" == "$BUNDLE_ID" ]] || { print -r -- "it isn't Batty Beta"; return; }
+  for part in "" /Contents/Resources/bin/{batty,BattyBroker,BattyHost,BattyGateway}; do
+    [[ "$(team_of "$1$part")" == "$TEAM" ]] || { print -r -- "${${part:t}:-the app} isn't signed by team $TEAM; build it with \`./build.sh package --sign\`"; return; }
+  done
+  /usr/bin/codesign --verify --deep --strict "$1" 2>/dev/null || print -r -- "its signature doesn't verify"
+}
+if [[ -n "$NEW_APP" ]]; then
+  problem=$(app_problem "$NEW_APP"); [[ -z "$problem" ]] || fail "--app: $problem"
+fi
+(( ! RESTORE )) || [[ -d "$PREVIOUS" ]] || fail "--restore-app: no app is kept"
+if (( DRY )); then
+  for f in run-remote-loop-beta.sh remote-loop-scenarios.zsh remote-loop-belfry.sh; do /bin/zsh -n "$REPO/tools/$f" || fail "zsh -n $f"; done
+  /usr/bin/python3 -I "$REPO/tools/remote-loop-check-selftest.py" >/dev/null || fail "remote-loop-check selftest"
+  /usr/bin/python3 -I "$REPO/tools/remote-loop-helper-selftest.py" >/dev/null || fail "remote-loop-helper selftest"
+  log "Batty Beta $(version_of "$APP") is free to use"
+  fail "dry run: nothing tested"
+fi
+
+# --- The app to test ---------------------------------------------------------------------
+
+# swap <app>: puts it in place and keeps the one it replaces. No signal stops it
+# between closing the old app and opening the new one; each part has a bound.
+swap() {
+  local staged="$KEPT/new.app" was=$(app_pid)
+  /bin/mkdir -p "${staged:h}"; /bin/rm -rf "$staged"
+  /usr/bin/ditto "$1" "$staged" || fail "copying $1"
+  trap '' INT TERM HUP
+  ( quit_app ) || fail "Batty Beta didn't quit"
+  /bin/rm -rf "$PREVIOUS" || fail "removing the app kept before"
+  # Stopped between the two, the next run puts the kept one back.
+  /bin/mv "$APP" "$PREVIOUS" && /bin/mv "$staged" "$APP" || { [[ -d "$APP" ]] || /bin/mv "$PREVIOUS" "$APP"; fail "installing $1"; }
+  if ( D=""; open_background ); then
+    [[ -n "$was" ]] || ( quit_app )
+    log "Installed Batty Beta $(version_of "$APP"); kept $(version_of "$PREVIOUS")"
+    trap_signals
+    return 0
+  fi
+  ( quit_app ); /bin/rm -rf "$staged"
+  /bin/mv "$APP" "$staged" && /bin/mv "$PREVIOUS" "$APP" || fail "the new Batty Beta doesn't answer batty ping, and the old one couldn't go back; it is $PREVIOUS"
+  /bin/rm -rf "$staged"
+  [[ -n "$was" ]] && ( open_background )
+  fail "the new Batty Beta doesn't answer batty ping; the old one is back"
+}
+if (( RESTORE )); then
+  swap "$PREVIOUS"
+  CHECK_LINE="CHECK REMOTE-BETA: ERROR (app restored: nothing tested)"
+  exit 2
+fi
+[[ -z "$NEW_APP" ]] || swap "$NEW_APP"
+
+# --- The run -------------------------------------------------------------------------------
+
+RUN_ID="beta-$(/bin/date +%Y%m%d-%H%M%S)-$$"
+RESULTS_DIR="$LOOP_DIR/$RUN_ID"; R="$RESULTS_DIR"; STREAM="$R/server/stream.log"
+STARTED_AT="$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)"
+/bin/mkdir -p "$R/host" "$R/server"; : > "$R/summary.txt"; : > "$R/host/started"
+SECONDS=0
+APP_VERSION="$(version_of "$APP")"
+judge() {
+  /usr/bin/python3 -I "$REPO/tools/remote-loop-check.py" --level beta --results "$R" --out "$R/result.json" --scenarios "${(j:,:)SCENARIOS}" \
+    --app "$APP_VERSION" ${BELFRY_SHA:+--belfry} ${BELFRY_SHA:+$BELFRY_SHA} --started-at "$STARTED_AT" --seconds "$SECONDS" "${EXPECTS[@]}" "$@"
+}
+
+built="$("$REPO/tools/remote-loop-belfry.sh" "$BELFRY_REF" 2> "$R/host/belfry.err")" || fail "Belfry $BELFRY_REF: $(/usr/bin/tail -1 "$R/host/belfry.err")"
+BELFRY="${built##*$'\n'}/belfry-beta"; BELFRY_SHA="${${BELFRY:h}##*-}"
+log "Testing Batty Beta $APP_VERSION with Belfry ${BELFRY_SHA[1,10]}, scenarios ${SCENARIOS[*]}"
+
+/bin/rm -rf "$PRIVATE"; /bin/mkdir -m 700 -p "$PRIVATE" || fail "mkdir $PRIVATE"
+RELAY_PORT=$(/usr/bin/python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+helper settings save "$BUNDLE_ID" "$PRIVATE/settings.plist" || fail "saving Batty Beta's settings"
+helper files save "$PRIVATE/files" "${GATEWAY_FILES[@]}" || fail "saving the gateway's files"
+# Last, and whole or not at all: with it, everything above is there to undo from.
+{ [[ -n "$(app_pid)" ]] && print running || print closed; } > "$PRIVATE/before.part" && /bin/mv "$PRIVATE/before.part" "$PRIVATE/before" || fail "saving Batty Beta's state"
+TOUCHED=1
+
+# step <name> <command...>: in a process of its own, so `err` ends only that step.
+detail=""
+step() {
+  local name=$1 out="$R/host/step-$1.out" began=$SECONDS rc=0; shift
+  ( trap - EXIT INT TERM HUP; "$@" ) > "$out" 2>&1 &
+  STEP_PID=$!
+  print -r -- $STEP_PID > "$PRIVATE/step.pid"
+  while kill -0 $STEP_PID 2>/dev/null && (( SECONDS - began < STEP_SECS )); do sleep 0.5; done
+  detail=""
+  if kill -0 $STEP_PID 2>/dev/null; then
+    step_stop
+    detail="timeout: $name took more than ${STEP_SECS}s"
+  fi
+  wait $STEP_PID || rc=$?
+  /bin/rm -f "$PRIVATE/step.pid"
+  if (( rc != 0 )) && [[ -z "$detail" ]]; then
+    detail="$(/usr/bin/grep '^GUEST-ERROR: ' "$out" | /usr/bin/tail -1 | /usr/bin/cut -c 14-300)"
+    [[ -n "$detail" ]] || detail="$name: exit $rc"
+  fi
+  log "$name — $(( SECONDS - began )) s${detail:+, stopped: ${(qqqq)detail}}"
+  [[ -z "$detail" ]]
+}
+start_server() {
+  D="$R/server"
+  proc_start log "$STREAM" "$R/host/log.err" /usr/bin/log stream --level info --style compact --predicate "subsystem == \"$BUNDLE_ID\""
+  wait_for 30 "the log is recorded" test -s "$STREAM"
+  real_server loop
+  print -r -- "{\"pid\": \"$(app_pid)\"}" > "$D/app.json"
+}
+run_scenario() {
+  D="$R/$1"; /bin/mkdir -p "$D"
+  local before=$(app_pid) began=$EPOCHSECONDS
+  real_scenario "$1"
+  print -r -- "{\"pidBefore\": \"$before\", \"pidAfter\": \"$(app_pid)\", \"seconds\": $(( EPOCHSECONDS - began )), \"done\": true}" > "$D/meta.json"
+}
+collect() {
+  D=""; local c="$R/collect" f; /bin/mkdir -p "$c/crashes"; : > "$c/crashes.txt"
+  # Batty's helpers have the same names as Batty Beta's: the path tells them apart.
+  for f in ~/Library/Logs/DiagnosticReports/(Batty|belfry)*.ips(N); do
+    [[ "$f" -nt "$R/host/started" ]] && /usr/bin/grep -qE "Batty Beta\.app|belfry-(host-)?beta" "$f" || continue
+    print -r -- "${f:t}" >> "$c/crashes.txt"; /bin/cp "$f" "$c/crashes/"
+  done
+  /bin/cp "$STATE/server.err" "$c/belfry-server.err" 2>/dev/null
+  print -r -- '{"done": true}' > "$c/meta.json"
+}
+
+STEP_ERRORS=()
+if step server start_server; then
+  for sc in "${SCENARIOS[@]}"; do
+    programs=$(in_use) || fail "can't tell whether Batty Beta is in use"
+    [[ -z "$programs" ]] || fail "stopped: somebody uses Batty Beta (${programs[1,120]})"
+    step "$sc" run_scenario "$sc" || STEP_ERRORS+=(--step-error "$sc=$detail")
+  done
+else
+  STEP_ERRORS+=(--step-error "server=$detail")
+fi
+step collect collect || STEP_ERRORS+=(--step-error "collect=$detail")
+
+judged="$(judge "${STEP_ERRORS[@]}")"; rc=$?
+lines=( "${(@f)judged}" )
+[[ "${lines[-1]}" == "CHECK REMOTE-BETA: "* ]] || fail "remote-loop-check.py gave no verdict (exit $rc)"
+for l in "${(@)lines[1,-2]}"; do log "$l"; done
+CHECK_LINE="${lines[-1]}"
+log "Results: $R"
+exit $rc

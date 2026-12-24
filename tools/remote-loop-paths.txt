@@ -5,6 +5,9 @@
 # The loop itself
 tools/run-remote-loop-vm.sh
 tools/vm-guest-remote.sh
+tools/remote-loop-helper.py
+tools/remote-loop-scenarios.zsh
+tools/remote-loop-belfry.sh
 tools/vm-guest-broker.sh
 tools/vm-guest-cli-relay.sh
 tools/vm-lib.zsh
@@ -35,6 +38,9 @@ BattyKit/Sources/BattyGatewayCore
 BattyKit/Sources/GatewayProtocol
 BattyKit/Sources/HostProtocol
 Configuration/co.sstools.Batty.beta.gateway.plist
+
+# BattyHost: a remote Tab comes back after a relaunch only with it
+BattyKit/Sources/BattyKit/Runtime/HostTerminal
 
 # Remote terminals in the app
 BattyKit/Sources/BattyKit/Runtime/Gateway

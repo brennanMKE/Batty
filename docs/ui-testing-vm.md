@@ -843,20 +843,24 @@ the builds while iterating on guest steps.
 
 ## Remote loop runner (#1251)
 
+**Run the loop on this Mac first** ("The loop on this Mac", below). This runner is for the VM.
+
 `tools/run-remote-loop-vm.sh` tests Batty Beta's remote terminals with no person: it builds the app in a
 disposable clone, drives the embedded CLI there and ends in one `result.json` and one `CHECK REMOTE:` line.
 It shares the golden, the `batty-uitest-<YYYYMMDD-HHMMSS>-<pid>` clone shape, the lease label `batty` and
 the memory protocol with the two runners above, through `tools/vm-lib.zsh`. `AGENTS.md`, "Remote loop
 runner", says what it may do. It uses no XCUITest so far.
 
-Part A, described here, runs against the stand-in Paired Server (#0952), scenario `mixed`. A real Belfry
-server comes with part C, requests and clicks with part E.
+The first group of scenarios runs against the stand-in Paired Server (#0952), scenario `mixed`. The second
+runs against a throwaway Belfry server in the guest, with BattyGateway, BattyHost and real shells. Requests
+and clicks come with part E.
 
 ```bash
 tools/run-remote-loop-vm.sh                      # all scenarios against HEAD
 tools/run-remote-loop-vm.sh --if-needed          # after a merge; ends at once when nothing on the remote path changed
 tools/run-remote-loop-vm.sh --scenario detach    # one scenario, alone
 tools/run-remote-loop-vm.sh --ref <commit>       # another commit
+tools/run-remote-loop-vm.sh --belfry <commit>    # another Belfry than its main
 tools/run-remote-loop-vm.sh --dry-run            # plan, syntax and self-test; always ERROR, nothing is tested
 ```
 
@@ -879,9 +883,49 @@ setting "Let agents open remote terminals as controller" is written with `defaul
 | `detach` | `tab close`, then `remote attach --last` | Listed as disconnected in between, then back in a new Tab |
 | `off` | Quits, reopens with the opt-in off | `feature-off` from `servers`, `list` and `attach --observe`, and no server named in any output |
 
+**With a real server.** `server` starts `belfry-beta test-server --json` (`AGENTS.md`: only a server that the
+run started itself), pairs with it through a TCP relay on loopback, starts BattyHost's and BattyGateway's
+agents, and opens the app as a user would: no test mode, Keep terminals running at its default. Only the
+gateway's plist differs from the embedded one: `BELFRY_CLIENT_HOME` points it at the run's own paired-hosts
+folder. `remote servers` has to show the ready line's pin and nothing else, or the run is an ERROR. Stopping
+the relay is a dropped connection that leaves the server and its shells alone.
+
+In the remote terminal runs `remote-loop-helper.py terminal`. It prints `loop-1`, `loop-2`, … one at a
+time, on request, so a scenario knows exactly what a screen should show. It can also ask the terminal where
+its cursor is. Only the client in control answers that, so the row shows missing or doubled output also after
+a relaunch, when `pane output` refuses the Tab. Anything else that arrives on its input is a finding too.
+
+| Scenario | Does | Checks |
+|---|---|---|
+| `create` | `remote open --cwd <folder> -- <program>` | Role; the same id in the shell, in `belfry-beta list` and in `remote list`; the folder; the program's lines in `remote output` and on the Tab's screen; the title; that the Tab takes requests (**known failure**, below) |
+| `drop` | Stops the relay, prints three lines, starts it | `remote list` says `unreachable` meanwhile; then the same Tabs, control again, every line once, no new terminal. A second drop is joined to the screen without drawing it again |
+| `half-open` | `SIGSTOP` for the server for 45 s, then `SIGCONT` | The Tab notices (**known failure**, #0921); `ping` answers; then as `drop` |
+| `relaunch` | Quits, prints two lines, opens | The same Tabs with the same ids, once; control; the shell is alive; every line once |
+| `child` | In the terminal, `belfry-beta create --as-parent` | Listed with its parent, not as Batty's own; `remote attach` is refused as controller and works with `--observe`; `remote terminate` closes that Tab and leaves the parent |
+| `ended` | The program exits 7 while the relay is stopped | The Tab stays, `remote list` has exit code 7, no new terminal; closing the Tab removes the record |
+| `server-gone` | Ends the server for good | After its last try the Tab stays and says so; `ping` answers; `unreachable`; the server left no folder and no shell |
+| `view-only` | A new server with `--permissions observeOthers,observeLocal` | `remote open` is refused with `cant-create` and makes nothing; `createDenied`; a terminal made on the server can be observed, not controlled |
+
+What a Tab says about its connection isn't in the CLI's JSON yet (part B), so waits for "dropped" and "live"
+read the app's log stream (`server/stream.log`), by terminal id.
+
+**Belfry** is built on this Mac by `tools/remote-loop-belfry.sh`, from a `git archive` of its `main`, and kept
+by commit in `build/remote-loop/work/`: a build in the guest would cost minutes of the clone's time in every
+run. The VM runner never runs it here. `result.json` has its commit under `belfry`, and under `belfryPin` what Batty pins.
+
+**Known failures.** `KNOWN` in `remote-loop-check.py` names each check that fails because of an open issue.
+Such a check doesn't fail the run, but the CHECK line counts it. When it passes, the run is FAILED until the
+line is removed, so a fix can't go unnoticed. `create/takes-requests`: Batty reads what a server offers only
+at some later call, so after `belfry hosts pair` the first Tab attaches without saying that it takes requests
+or where its output ends. Its first reconnect repairs both.
+
 Each scenario can run alone; together they always run in this order. Every scenario also checks that the
-app's pid is the same before and after (`off`: that it changed), and the exit code of each call; the run
-checks that no crash report was written.
+app's pid is the same before and after (`off`, `relaunch` and `view-only`: that it changed), and the exit
+code of each call; the run checks that no crash report was written.
+
+**Time.** Each step has a bound for the case that it hangs. Together the bounds are longer than the 38 minutes
+a clone may live, so the runner also cuts a step at the clone's own limit, less the time to collect the
+results. A scenario that no longer fits is an ERROR, never left out silently.
 
 **The verdict** is made on the host by `tools/remote-loop-check.py`, from files the guest saved
 (`python3 -I tools/remote-loop-check-selftest.py` tests it without a VM). The guest only records.
@@ -919,3 +963,61 @@ a green commit.
 **One at a time.** The runner holds a lock (`batty-remote-loop.lock` in the user's temporary folder), and waits
 while another `batty-uitest-*` clone of a live run exists or any VM runs. The other two runners don't look for
 it before they clone, so the session that starts runs still puts them in order.
+
+### The loop on this Mac
+
+`tools/run-remote-loop-beta.sh` runs the scenarios with a real server directly on this Mac, against the
+installed Batty Beta. It takes about two minutes instead of ten, so it comes first; the VM is for the UI tests
+of a batch, and for the scenarios with the stand-in. Both runners share `tools/remote-loop-scenarios.zsh` and
+the checker, so a check means the same in both. `AGENTS.md` says who may run it.
+
+```bash
+tools/run-remote-loop-beta.sh                       # all scenarios
+tools/run-remote-loop-beta.sh --scenario drop       # one
+tools/run-remote-loop-beta.sh --app <Batty Beta.app>  # install this build first; the old one is kept
+tools/run-remote-loop-beta.sh --restore-app         # back to the kept one; always ends ERROR, nothing is tested
+tools/run-remote-loop-beta.sh --dry-run             # only the checks before a run; always ends ERROR
+```
+
+It ends in `CHECK REMOTE-BETA: PASSED|FAILED|ERROR (…)` and `build/remote-loop/beta-<run-id>/result.json`,
+whose `app` is the tested version and build.
+
+**Only the Betas.** An agent's shell often runs in a terminal of the Belfry server that people use, whose
+`BELFRY_*` variables lead there. So the runner starts itself again in an empty environment. It pairs with, stops
+and signals only a server whose ready line and process show that it is a `test-loop-` test server with a
+temporary home on a port outside Belfry's own (7600 to 7699). It refuses to start when:
+
+- `/Applications/Batty Beta.app` isn't `co.sstools.Batty.beta`;
+- a program runs in one of Batty Beta's terminals, or another copy of Batty Beta runs, for example from Xcode
+  (both checked again before each scenario);
+- Batty Beta has its own gateway registered, since then Remote Terminals is in use there;
+- Keep terminals running is off, since a restart would end the terminals;
+- Batty Beta still has servers from before Belfry's client store, which the run's gateway would take over.
+
+**What it changes, and puts back** also after a failure or a signal. After a `kill -9`, the next run does it
+first, from `$TMPDIR/batty-remote-loop-beta`:
+
+- the gateway's launchd job, bootstrapped from a plist of the run's own with `BELFRY_CLIENT_HOME`;
+- all of Batty Beta's settings about remote terminals: the two that the run turns on, and what the app notes by
+  itself, such as the default server and its own terminals;
+- the gateway's address file and import marker in `~/Library/Application Support/co.sstools.Batty.beta/Belfry/`.
+  `BELFRY_CLIENT_HOME` doesn't move them;
+- the Tabs it opened. It doesn't touch the others;
+- Batty Beta itself: it is restarted a few times, in the background, and at the end runs or not as before.
+
+If something can't be put back, the run says `NOT UNDONE` and can't end PASSED. It keeps what it needs for that,
+and the next run tries again before anything else.
+
+**Differences from the VM.** No picture of the screen is taken and nothing is clicked: both need permissions.
+Batty Beta is ended with a signal, since an Apple event needs one too. It saves its Tabs every 2 s and not at a
+signal, so the runner waits until they are saved. No commit is recorded as green, because an app doesn't say
+which commit it was built from.
+
+**`--app` needs a build signed by the team** (`./build.sh package --sign`). In an unsigned package the parts
+have ad-hoc signatures, and launchd starts the installed app's registered helpers only with the signature that
+they were registered with. The runner checks the app and its four tools before it replaces anything. If the new
+app doesn't answer `batty ping`, the old one goes back by itself. The replaced app is kept in
+`~/Library/Application Support/Batty Remote Loop/`, one for all worktrees.
+
+**The scenarios are those of the checkout, the app is the installed one.** An app that is older than a fix that
+a check covers fails that check. Install a current build before you file an issue.

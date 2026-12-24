@@ -3,18 +3,23 @@
 # Batty Beta in a disposable Tart VM, drive its `batty remote` verbs there and
 # end in one result.json and one CHECK REMOTE line, with nobody asked.
 #
-# Part A runs against the stand-in Paired Server inside the app (#0952), so it
-# needs no Belfry. Nothing here runs the app, the CLI or `belfry` on this Mac.
+# The first group of scenarios runs against the stand-in Paired Server inside the
+# app (#0952), the second against a throwaway Belfry server that the guest starts
+# and pairs with. This Mac only builds that server; nothing here runs the app, the
+# CLI or `belfry` on it.
 #
 # Per run:
 #   1. Resolve --ref; with --if-needed, stop at once when nothing listed in
 #      tools/remote-loop-paths.txt changed since the last green run.
 #   2. Take the loop's lock, sweep stale clones, wait for a free slot, disk,
 #      memory, lease (tools/vm-lib.zsh, shared with the UI and Sparkle runners).
+#      Before that, build Belfry, or take the build kept for its commit
+#      (tools/remote-loop-belfry.sh).
 #   3. Export the commit and SlidingTabs as tar files; clone and boot.
-#   4. In the guest, tools/vm-guest-remote.sh: build, broker, launch, the
-#      scenarios, collect. Every step has its own bound; a scenario that stops
-#      doesn't stop the ones after it.
+#   4. In the guest, tools/vm-guest-remote.sh: build, broker, then for each group
+#      its launch and its scenarios, collect. Every step has its own bound, and
+#      the clone one for all of them; a scenario that stops doesn't stop the ones
+#      after it.
 #   5. Stop and delete the clone, then tools/remote-loop-check.py judges the
 #      saved JSON. Last line on every path: CHECK REMOTE: PASSED|FAILED|ERROR
 #      (detail). Exit 0 passed, 1 a check failed, 2 could not run, 129/130/143
@@ -22,7 +27,8 @@
 #
 # Usage:
 #   tools/run-remote-loop-vm.sh [--scenario <list>] [--ref <commit-ish>] \
-#       [--if-needed] [--dry-run] [--expect <check-id>=<json>]...
+#       [--belfry <commit-ish>] [--if-needed] [--dry-run] \
+#       [--expect <check-id>=<json>]...
 #
 #   tools/run-remote-loop-vm.sh                       # all scenarios, HEAD
 #   tools/run-remote-loop-vm.sh --if-needed           # after a merge
@@ -30,8 +36,9 @@
 #   tools/run-remote-loop-vm.sh --scenario servers --expect servers/count=2
 #                                                     # prove that it can fail
 #
-# Scenarios: servers, list, refused, attach, observe, detach, off. They always
-# run in that order. Commit first: `git archive` of the ref is what is tested.
+# Scenarios: servers, list, refused, attach, observe, detach, off (stand-in);
+# create, drop, half-open, relaunch, child, ended, server-gone, view-only (real
+# server, --belfry, default its main). They always run in that order. Commit first: `git archive` of the ref is what is tested.
 # Results: build/remote-loop/<run-id>/ (result.json, summary.txt, one folder
 # per scenario). See docs/ui-testing-vm.md, "Remote loop runner (#1251)".
 
@@ -88,15 +95,20 @@ SLIDINGTABS_REPO="${REPO:h}/SlidingTabs"
 LOOP_DIR="$REPO/build/remote-loop"
 LAST_GREEN="$LOOP_DIR/last-green.json"
 GUEST_TOOL="/bin/zsh '/Volumes/My Shared Files/run/tools/vm-guest-remote.sh'"
-ALL_SCENARIOS=(servers list refused attach observe detach off)
+STAND_IN=(servers list refused attach observe detach off)
+REAL=(create drop half-open relaunch child ended server-gone view-only)
+ALL_SCENARIOS=("${STAND_IN[@]}" "${REAL[@]}")
 typeset -A SCENARIO_SECS
-SCENARIO_SECS=(servers 60 list 60 refused 60 attach 100 observe 60 detach 130 off 160)
+SCENARIO_SECS=(servers 60 list 60 refused 60 attach 100 observe 60 detach 130 off 160
+  create 180 drop 240 half-open 300 relaunch 300 child 240 ended 240 server-gone 300 view-only 300)
+COLLECT_SECS=150
 
-REF="HEAD"; IF_NEEDED=0; DRY=0; SCENARIO_ARG=""; EXPECTS=()
+REF="HEAD"; BELFRY_REF="main"; IF_NEEDED=0; DRY=0; SCENARIO_ARG=""; EXPECTS=()
 while (( $# )); do
   case "$1" in
     --scenario) SCENARIO_ARG="${2:?--scenario needs a value}"; shift 2 ;;
     --ref) REF="${2:?--ref needs a value}"; shift 2 ;;
+    --belfry) BELFRY_REF="${2:?--belfry needs a value}"; shift 2 ;;
     --if-needed) IF_NEEDED=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --expect) [[ "${2:-}" == */*=* ]] || fail "--expect needs <scenario>/<check>=<json>"; EXPECTS+=(--expect "$2"); shift 2 ;;
@@ -113,11 +125,17 @@ for sc in "${ALL_SCENARIOS[@]}"; do
   (( ${#asked} == 0 || ${asked[(Ie)$sc]} )) && SCENARIOS+=("$sc")
 done
 
-STEPS=("setup resolve:300" "setup build:1000" "setup broker:100" "launch:120")
-for sc in "${SCENARIOS[@]}"; do STEPS+=("scenario $sc:${SCENARIO_SECS[$sc]}"); done
-STEPS+=("collect:120")
-sum=0; for st in "${STEPS[@]}"; do (( sum += ${st##*:} )); done
-(( sum <= BUDGET_SECS )) || fail "over the per-clone budget: step bounds ${sum}s > ${BUDGET_SECS}s"
+STEPS=("setup resolve:300" "setup build:1000" "setup broker:100")
+WITH_STAND_IN=( ${SCENARIOS:*STAND_IN} ); WITH_BELFRY=( ${SCENARIOS:*REAL} )
+if (( ${#WITH_STAND_IN} )); then
+  STEPS+=("launch:120")
+  for sc in "${WITH_STAND_IN[@]}"; do STEPS+=("scenario $sc:${SCENARIO_SECS[$sc]}"); done
+fi
+if (( ${#WITH_BELFRY} )); then
+  STEPS+=("server:240")
+  for sc in "${WITH_BELFRY[@]}"; do STEPS+=("scenario $sc:${SCENARIO_SECS[$sc]}"); done
+fi
+STEPS+=("collect:$COLLECT_SECS")
 
 SHA="$(git -C "$REPO" rev-parse --verify --quiet "$REF^{commit}")" || fail "cannot resolve --ref $REF"
 
@@ -140,7 +158,7 @@ if (( IF_NEEDED )); then
   fi
 fi
 
-log "Plan for ${SHA[1,10]}: ${(j:, :)STEPS} = ${sum}s ($(( sum / 60 ))m$(( sum % 60 ))s; limit $(( BUDGET_SECS / 60 ))m)"
+log "Plan for ${SHA[1,10]}: ${(j:, :)STEPS}; all steps together at most $(( BUDGET_SECS / 60 ))m"
 
 command -v tart >/dev/null || fail "Tart is not installed"
 command -v tart-golden >/dev/null || fail "tart-golden not found"
@@ -148,7 +166,7 @@ GOLDEN="$(tart-golden require --xcode 27.0)" || fail "tart-golden require --xcod
 [[ -d "$SLIDINGTABS_REPO/.git" ]] || fail "SlidingTabs repo not found at $SLIDINGTABS_REPO"
 
 if (( DRY )); then
-  for f in run-remote-loop-vm.sh vm-guest-remote.sh vm-lib.zsh vm-guest-broker.sh; do zsh -n "$REPO/tools/$f" || fail "zsh -n $f"; done
+  for f in run-remote-loop-vm.sh remote-loop-belfry.sh remote-loop-scenarios.zsh vm-guest-remote.sh vm-lib.zsh vm-guest-broker.sh; do zsh -n "$REPO/tools/$f" || fail "zsh -n $f"; done
   python3 -I "$REPO/tools/remote-loop-check-selftest.py" >/dev/null || fail "remote-loop-check selftest"
   log "Preflight: zsh -n and the checker's self-test OK; golden $GOLDEN"
   CHECK_LINE="CHECK REMOTE: ERROR (dry run: nothing tested)"
@@ -166,12 +184,14 @@ BELFRY_PIN="$(git -C "$REPO" show "$SHA:BattyKit/Package.resolved" 2>/dev/null |
 import json, sys
 s = next(p["state"] for p in json.load(sys.stdin)["pins"] if p["identity"] == "belfry")
 print(" ".join(filter(None, [s.get("version"), s.get("revision")])))' 2>/dev/null || true)"
+BELFRY_SHA=""
 CLONE=""; SHARE=""; LEASE_ID=""; LOCKED=0
 # Per user, not per worktree: every checkout of this repo shares one VM slot.
 LOCK="$(getconf DARWIN_USER_TEMP_DIR)batty-remote-loop.lock"
 
 judge() {
   local pin=(); [[ -n "$BELFRY_PIN" ]] && pin=(--belfry-pin "$BELFRY_PIN")
+  [[ -n "$BELFRY_SHA" ]] && pin+=(--belfry "$BELFRY_SHA")
   python3 -I "$REPO/tools/remote-loop-check.py" --results "$RESULTS_DIR" --out "$RESULTS_DIR/result.json" \
     --scenarios "${(j:,:)SCENARIOS}" --batty "$SHA" --started-at "$STARTED_AT" --seconds "$SECONDS" "${pin[@]}" "${EXPECTS[@]}" "$@"
 }
@@ -208,15 +228,23 @@ trap cleanup EXIT
 shlock -f "$LOCK" -p $$ || fail "another remote loop run holds the lock (pid $(cat "$LOCK" 2>/dev/null))"
 LOCKED=1
 
+if (( ${#WITH_BELFRY} )); then
+  built="$("$REPO/tools/remote-loop-belfry.sh" "$BELFRY_REF" 2> "$RESULTS_DIR/host/belfry.err")" \
+    || fail "Belfry $BELFRY_REF: $(tail -1 "$RESULTS_DIR/host/belfry.err")"
+  BELFRY_DIR="${built##*$'\n'}"; BELFRY_SHA="${BELFRY_DIR##*-}"
+  log "Belfry ${BELFRY_SHA[1,10]} ($BELFRY_REF); Batty pins ${BELFRY_PIN:-?}"
+fi
+
 dirty=""; [[ -z "$(git -C "$REPO" status --porcelain -- tools)" ]] || dirty=" (tools/ has uncommitted changes)"
 # The scripts come from this checkout, not from the tested commit. A green run
 # with other scripts than that commit's says nothing about them.
 own_tools=0
 git -C "$REPO" diff --quiet "$SHA" -- tools/run-remote-loop-vm.sh tools/remote-loop-check.py tools/vm-lib.zsh \
-  tools/vm-guest-{remote,broker,cli-relay}.sh && own_tools=1
+  tools/remote-loop-belfry.sh tools/vm-guest-{remote,broker,cli-relay}.sh tools/remote-loop-{scenarios.zsh,helper.py} && own_tools=1
 {
   print -r -- "ref=$REF"; print -r -- "sha=$SHA"; print -r -- "tools=$(git -C "$REPO" rev-parse HEAD)$dirty"
   print -r -- "slidingtabs=$(git -C "$SLIDINGTABS_REPO" rev-parse HEAD)"
+  print -r -- "belfry=$BELFRY_SHA"
   print -r -- "golden=$GOLDEN"; print -r -- "scenarios=${SCENARIOS[*]}"; print -r -- "expect=${EXPECTS[*]}"
 } > "$RESULTS_DIR/run.txt"
 log "Testing $SHA ($REF), scenarios ${SCENARIOS[*]}"
@@ -248,10 +276,12 @@ mkdir -p "$SHARE/tools"
 # Tar files, not trees: the read-only share doesn't pass symlinks through.
 git -C "$REPO" archive -o "$SHARE/batty.tar" "$SHA"
 git -C "$SLIDINGTABS_REPO" archive -o "$SHARE/slidingtabs.tar" HEAD
-cp "$REPO"/tools/vm-guest-{remote,broker,cli-relay}.sh "$SHARE/tools/"
+cp "$REPO"/tools/vm-guest-{remote,broker,cli-relay}.sh "$REPO"/tools/remote-loop-{scenarios.zsh,helper.py} "$SHARE/tools/"
+(( ${#WITH_BELFRY} )) && cp -R "$BELFRY_DIR" "$SHARE/belfry"
 
 vm_lease_acquire batty
 CLONE="$PREFIX-$RUN_ID"
+clone_deadline=$(( SECONDS + BUDGET_SECS ))
 log "Cloning $GOLDEN → $CLONE"
 tart clone "$GOLDEN" "$CLONE"
 vm_boot "$CLONE" "$SHARE" "$RESULTS_DIR/host/tart-run.log" "$BOOT_TIMEOUT_SECS" || fail "$VM_LIB_ERROR"
@@ -263,16 +293,32 @@ pull() {
   TEST_PID=$!; vm_wait_bounded 90 "result pull"
   (( step_rc == 0 )) || log "Pulling results failed (exit $step_rc)"
   # Only the guest's own folders: `host/` and the runner's files stay the host's.
-  tar -x -C "$RESULTS_DIR" -f "$tarball" ./setup ./launch ./collect ./${^ALL_SCENARIOS} 2>/dev/null
+  tar -x -C "$RESULTS_DIR" -f "$tarball" ./setup ./launch ./server ./collect ./${^ALL_SCENARIOS} 2>/dev/null
   find "$RESULTS_DIR" -type l -delete
   rm -f "$tarball"
   step_rc=$saved
 }
 
-STEP_ERRORS=(); stopped=""
+STEP_ERRORS=(); stopped=""; server_error=""
 set +e
 for st in "${STEPS[@]}"; do
   cmd="${st%:*}"; secs="${st##*:}"; began=$SECONDS
+  if [[ -n "$server_error" && "$cmd" == scenario\ * ]]; then continue; fi
+  # The bounds are for a step that hangs, and add up to more than a clone may
+  # live. So the clone's own limit cuts them, with time kept to collect.
+  left=$(( clone_deadline - SECONDS ))
+  [[ "$cmd" == collect ]] || (( left -= COLLECT_SECS ))
+  (( left < secs )) && secs=$left
+  if (( secs < 10 )); then
+    log "guest: $cmd — not started, the clone's time is up"
+    detail="$cmd: not started, the clone's $(( BUDGET_SECS / 60 )) minutes were up"
+    case "$cmd" in
+      scenario\ *) STEP_ERRORS+=(--step-error "${cmd#scenario }=$detail") ;;
+      launch|server|collect) STEP_ERRORS+=(--step-error "$cmd=$detail"); server_error=1 ;;
+      *) stopped="$detail"; break ;;
+    esac
+    continue
+  fi
   out="$RESULTS_DIR/host/step-${cmd// /-}.out"
   tart exec "$CLONE" /bin/zsh -lc "$GUEST_TOOL $cmd" > "$out" 2>&1 &
   TEST_PID=$!; vm_wait_bounded "$secs" "$cmd"
@@ -288,13 +334,15 @@ for st in "${STEPS[@]}"; do
   case "$cmd" in
     scenario\ *) STEP_ERRORS+=(--step-error "${cmd#scenario }=$detail") ;;
     collect) STEP_ERRORS+=(--step-error "collect=$detail") ;;
+    # Everything after it needs the server; what ran before it still counts.
+    server) STEP_ERRORS+=(--step-error "server=$detail"); server_error=1 ;;
     *) stopped="$cmd: $detail"; break ;;
   esac
 done
 if [[ -n "$stopped" && "$stopped" == launch:* ]]; then
   # The app's log and crash reports say why it didn't start.
   tart exec "$CLONE" /bin/zsh -lc "$GUEST_TOOL collect" > "$RESULTS_DIR/host/step-collect.out" 2>&1 &
-  TEST_PID=$!; vm_wait_bounded 120 collect
+  TEST_PID=$!; vm_wait_bounded $COLLECT_SECS collect
   pull
 fi
 stop_vm

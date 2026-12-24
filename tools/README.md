@@ -30,6 +30,12 @@ paths under `build/` (`scripts/release-cleanup.sh`, #0721).
 `notary-auth-selftest.py` checks the shared notary login (`scripts/notary-auth.sh`, #1078)
 with a fake `xcrun`, so it never contacts Apple.
 
+## run-remote-loop-beta.sh (#1251)
+
+Tests remote terminals on this Mac in about two minutes: the installed Batty Beta against a throwaway
+Belfry test server, never the user's servers or Prod. Ends in `CHECK REMOTE-BETA: PASSED|FAILED|ERROR`.
+See `docs/ui-testing-vm.md`, "The loop on this Mac", and `AGENTS.md` for who may run it.
+
 ## run-remote-loop-vm.sh (#1251)
 
 Tests Batty Beta's remote terminals in a disposable Tart VM with no person: builds the app,
@@ -42,8 +48,11 @@ tools/run-remote-loop-vm.sh --if-needed          # after a merge
 tools/run-remote-loop-vm.sh --scenario detach    # one scenario, alone
 ```
 
-Helpers: `vm-lib.zsh`, `vm-guest-remote.sh` (guest steps), `remote-loop-check.py` (the
-verdict; `remote-loop-check-selftest.py`) and `remote-loop-paths.txt` (what makes a run due).
+Helpers: `vm-lib.zsh`, `vm-guest-remote.sh` (guest steps), `remote-loop-scenarios.zsh` (the
+scenarios with a real server, shared by both runners), `remote-loop-helper.py` (the relay and the
+program in the remote terminals), `remote-loop-belfry.sh` (builds the Belfry server that runs in the guest,
+kept by commit in `build/remote-loop/work/`), `remote-loop-check.py` (the
+verdict; `remote-loop-check-selftest.py`, and `remote-loop-helper-selftest.py` for the helper) and `remote-loop-paths.txt` (what makes a run due).
 
 ## run-ui-tests-vm.sh
 
