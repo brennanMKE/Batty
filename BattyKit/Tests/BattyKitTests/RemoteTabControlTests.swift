@@ -29,6 +29,46 @@ nonisolated struct RemoteTabControlTests {
         #expect(action(state) == nil)
     }
 
+    // MARK: - A create the server refused (#1233)
+
+    private func offers(refused error: GatewayCallError) -> RemoteTabOffers {
+        RemoteTabControl.offers(connection: .stopped(.createFailed(error)), terminalID: nil, observedSlot: nil, control: nil,
+                                serverName: "gordon", gateOpen: true, canControlOnServer: true)
+    }
+
+    private static func unauthorized(_ error: String?, maxAge: Int? = nil) -> GatewayCallError {
+        .belfry(.unauthorized(GatewayAuthChallenge(error: error, description: nil, maxAge: maxAge)))
+    }
+
+    private static func signInNeeded(recent: Bool) -> GatewayCallError {
+        .signInRequired(GatewaySignInNeeded(account: FakeOIDCServer.account, serverName: "gordon", recent: recent, appUnavailable: false))
+    }
+
+    @Test(arguments: [unauthorized("insufficient_user_authentication", maxAge: 600), signInNeeded(recent: true)])
+    func aCreateRefusedForAnOldSignInOffersSignIn(_ error: GatewayCallError) {
+        #expect(offers(refused: error).remedy == .signIn)
+        #expect(offers(refused: error).tryAgain)
+    }
+
+    @Test(arguments: [unauthorized(nil), unauthorized("invalid_token"), signInNeeded(recent: false)])
+    func aCreateRefusedForNoSignInOffersSignIn(_ error: GatewayCallError) {
+        #expect(offers(refused: error).remedy == .signIn)
+        #expect(offers(refused: error).tryAgain)
+    }
+
+    @Test(arguments: [RemoteCreateWaitTests.tooMany, RemoteCreateWaitTests.atCapacity])
+    func aLimitOffersNoRemedyBesideTryAgain(_ error: GatewayCallError) {
+        #expect(offers(refused: error).remedy == nil)
+        #expect(offers(refused: error).tryAgain)
+    }
+
+    @Test(arguments: [GatewayCallError.belfry(.http(status: 403, message: "no")), .belfry(.http(status: 400, message: "working directory not found")),
+                      .notPaired(pin: "aa11"), RemoteSlotCreateTests.noAnswer])
+    func anotherRefusalOffersNone(_ error: GatewayCallError) {
+        #expect(offers(refused: error).remedy == nil)
+        #expect(!offers(refused: error).tryAgain)
+    }
+
     @Test func nothingWithTheGateClosed() {
         #expect(action(.live(.observer), gateOpen: false) == nil)
         #expect(action(.live(.controller), gateOpen: false) == nil)

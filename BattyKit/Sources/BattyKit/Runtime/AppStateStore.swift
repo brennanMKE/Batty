@@ -1966,6 +1966,7 @@ public final class AppStateStore {
             self?.tailnet.entryRemoved(port: entry.port)
             self?.serverRemoved(entry)
         }
+        wireLostCreates()
         // At once, not when a Pane first shows: a program can ask from a Tab the user hasn't looked at yet.
         for tab in remoteTabs() {
             wireProgramRequests(tab)

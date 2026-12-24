@@ -355,12 +355,24 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var retryTask: Task<Void, Never>?
     /// A create is on its way. A cancelled one may still have started a
     /// terminal, so network events and Try Again leave `retryTask` alone
-    /// until it is answered. Only `close()` and `detach()` cancel it.
+    /// until it is answered. `close()` cancels it only until it is sent.
     private var creating = false
+    /// A create was sent and isn't answered. Closing the Tab then leaves
+    /// `retryTask` alone, so the answer still tells what the server started,
+    /// and a Project's Tab keeps its turn: the next one could otherwise look
+    /// for the same terminal before it is listed, and make a second.
+    private var createSent = false
+    /// `detach()`: nothing is reported any more. A launch asks every server.
+    private var quitting = false
     /// A create of this Tab may have reached the server, and got no answer.
     /// While `terminalID` is nil, the server may run a terminal that this Tab
     /// doesn't know.
     private var createUnanswered = false
+    /// `createUnanswered` was passed to the registry; false again with the
+    /// next create without an answer.
+    private var unansweredReported = false
+    /// The slot's terminal was made for a Tab that closed before the answer.
+    private var foundUnseen = false
     private var createWait: RemoteCreateWait?
     /// The Tab was told that it waits for a restart to end, so its server may
     /// not listen for a moment.
@@ -622,7 +634,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             switch await create() {
             case .made(let usage):
                 outcome = .created(usage)
-                return true
+                return lock.withLock { !closed }
             case .hold(let hold):
                 outcome = .refusedForNow(hold)
                 refusedBefore = true
@@ -738,6 +750,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
                 creating = false
                 guard !closed else { return nil }
+                createSent = false
                 createUnanswered = false
                 if slot != nil { slotResolution = .created }
                 terminalObtainedLocked()
@@ -753,7 +766,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 sendPendingDescriptionLocked()
                 return snapshotLocked()
             }
-            guard let snapshot else { return .made(usage) }
+            guard let snapshot else {
+                createAnsweredTooLate(terminal.id)
+                return .made(usage)
+            }
+            controls?.createEnded(tabID: tabID, pin: server.pin, terminalID: terminal.id)
             creates.leave(pin: server.pin, tabID: tabID)
             logger.notice("\(self.logLabel, privacy: .public) created")
             onStateChange(snapshot)
@@ -783,6 +800,29 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             }
             return .over
         }
+    }
+
+    /// The create's terminal is there, but the Tab closed meanwhile or, for
+    /// Start My Own, shows something else. It runs on, as after closing any
+    /// remote Tab, and the registry hears of it.
+    private func createAnsweredTooLate(_ terminalID: String) {
+        let (quits, unanswered) = lock.withLock { () -> (Bool, Bool) in
+            createSent = false
+            // An earlier create of this Tab may have made another one.
+            return (quitting, closed && takeUnansweredReportLocked())
+        }
+        if !quits { logger.notice("\(self.logLabel, privacy: .public) created \(terminalID, privacy: .public) after the tab closed") }
+        controls?.createEnded(tabID: tabID, pin: server.pin, terminalID: terminalID, isUnseen: !quits)
+        if unanswered { controls?.createStaysUnanswered(pin: server.pin) }
+    }
+
+    /// Under the lock, once the Tab stopped or closed: whether the server may
+    /// run a terminal of this Tab that nobody here knows. True once; not
+    /// while the answer that decides it is still to come.
+    private func takeUnansweredReportLocked() -> Bool {
+        guard createUnanswered, !unansweredReported, terminalID == nil, !createSent, !quitting else { return false }
+        unansweredReported = true
+        return true
     }
 
     /// The server sent no answer. It may have acted on the call, unless the
@@ -838,7 +878,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         return true
     }
 
-    private func requestCreate(workingDirectory: String?, command: String?, labels: [String: String], tags: [String], terminalDescription: String?) async -> Result<(TerminalInfo, TerminalUsage?), GatewayCallError> {
+    /// Every create is sent here, Start My Own's included, and only while the
+    /// Tab still wants it; `generation` is Start My Own's. The caller tells
+    /// the registry of a terminal it got.
+    private func requestCreate(generation: Int? = nil, workingDirectory: String?, command: String?, labels: [String: String], tags: [String], terminalDescription: String?) async -> Result<(TerminalInfo, TerminalUsage?), GatewayCallError> {
         // A rename committed before now goes in the create; one committed
         // while it is in flight is sent once the reply names the terminal.
         let (viewport, pending) = lock.withLock { () -> (TerminalGrid?, String??) in
@@ -855,9 +898,15 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let result: Result<GatewayReply, GatewayCallError>
         var sent = false
         if case .connected = await channel.awaitConnected() {
-            sent = true
+            sent = lock.withLock {
+                guard isCurrentLocked(generation), !Task.isCancelled else { return false }
+                createSent = true
+                return true
+            }
+        }
+        if sent {
             // Before the server can list what it starts.
-            controls?.createStarted(tabID: tabID, pin: server.pin, labels: labels)
+            controls?.createStarted(tabID: tabID, pin: server.pin, labels: labels, folder: workingDirectory)
             do throws(GatewayCallError) {
                 result = .success(try await channel.call(.create(server.target, body)))
             } catch {
@@ -866,29 +915,25 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         } else {
             result = .failure(.gatewayUnavailable(reason: "The Remote Terminals helper isn't connected."))
         }
-        if case .failure(let error) = result, Self.isUnanswered(error) {
-            let mayHaveStarted = sent && !error.provesNothingWasSent
-            let startedNone = lock.withLock { () -> Bool in
-                guard creating else { return !mayHaveStarted }
-                if mayHaveStarted { createUnanswered = true }
-                // For the terminal a slot's next lookup finds or creates.
-                if pendingDescription == nil { pendingDescription = pending }
-                return !createUnanswered
+        if case .success(.created(let terminal, let usage)) = result { return .success((terminal, usage)) }
+        // A refusal started nothing, but a create before it may have.
+        let mayHaveStarted = if case .failure(let error) = result { sent && Self.isUnanswered(error) && !error.provesNothingWasSent } else { false }
+        let (startedNone, reports) = lock.withLock { () -> (Bool, Bool) in
+            createSent = false
+            // Start My Own goes back to observing, whatever became of it.
+            guard creating else { return (!mayHaveStarted, mayHaveStarted && !quitting) }
+            if mayHaveStarted {
+                createUnanswered = true
+                unansweredReported = false
             }
-            if startedNone { controls?.createEnded(tabID: tabID, pin: server.pin, terminalID: nil) }
-        } else if case .success(.created(let terminal, _)) = result {
-            controls?.createEnded(tabID: tabID, pin: server.pin, terminalID: terminal.id)
-        } else {
-            // This one started nothing, but one before it may have.
-            let startedNone = lock.withLock { () -> Bool in
-                guard creating else { return true }
-                if pendingDescription == nil { pendingDescription = pending }
-                return !createUnanswered
-            }
-            if startedNone { controls?.createEnded(tabID: tabID, pin: server.pin, terminalID: nil) }
+            // For the terminal a slot's next lookup finds or creates.
+            if pendingDescription == nil { pendingDescription = pending }
+            // An open Tab looks again, or says so when it stops.
+            return (!createUnanswered, closed && takeUnansweredReportLocked())
         }
+        if startedNone { controls?.createEnded(tabID: tabID, pin: server.pin, terminalID: nil) }
+        if reports { controls?.createStaysUnanswered(pin: server.pin) }
         switch result {
-        case .success(.created(let terminal, let usage)): return .success((terminal, usage))
         case .success: return .failure(.other("The server answered a create with something else."))
         case .failure(let error): return .failure(error)
         }
@@ -956,17 +1001,19 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let found = mine ?? running.first
         if let (id, role, resolution) = outcome {
             let untouched = found.map { Self.isUntouched($0, myKeyHash: myKeyHash, myClient: clientName) } ?? false
-            let commit = { (heldHere: Bool, othersMade: Bool) -> (RemoteTerminalSnapshot, Bool)? in
+            let commit = { (heldHere: Bool, othersMade: Bool, unseen: Bool) -> (RemoteTerminalSnapshot, Bool)? in
                 self.lock.withLock { () -> (RemoteTerminalSnapshot, Bool)? in
                     guard !self.closed else { return nil }
                     self.terminalID = id
                     self.role = heldHere ? .observer : role
                     // `.created` has the slot's command typed. So only for a
-                    // terminal that this Tab's unanswered create must have
-                    // started: the lookup before the create didn't list it,
-                    // no other Tab here can have made it, and nobody has used
-                    // it. When in doubt nothing is typed.
-                    let started = self.createUnanswered && resolution == .reconnected && !othersMade && untouched
+                    // terminal nobody has used, and that this Tab's unanswered
+                    // create must have started (the lookup before the create
+                    // didn't list it, and no other Tab here can have made it),
+                    // or that was made in the same folder for a Tab that
+                    // closed too soon to type there. When in doubt nothing is typed.
+                    let started = (self.createUnanswered || unseen) && resolution == .reconnected && !othersMade && untouched
+                    self.foundUnseen = unseen
                     self.slotResolution = heldHere ? .observing : started ? .created : resolution
                     self.observedSlot = observed
                     self.control = controlInfo
@@ -979,11 +1026,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             // The check and the commit are one step, so of two slots resolving
             // the same terminal at once, the second sees the first's claim.
             let committed = if let controls {
-                controls.decidingFound(pin: server.pin, terminalID: id, labels: slot.labels, tabID: tabID, for: self) { heldHere, othersMade in
-                    commit(mayBeHeldHere && heldHere, othersMade)
+                controls.decidingFound(pin: server.pin, terminalID: id, labels: slot.labels, folder: slot.workingDirectory, tabID: tabID, for: self) { heldHere, othersMade, unseen in
+                    commit(mayBeHeldHere && heldHere, othersMade, unseen)
                 }
             } else {
-                commit(false, true)
+                commit(false, true, false)
             }
             guard let (snapshot, heldHere) = committed else { return .over }
             if heldHere {
@@ -1195,7 +1242,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Control and Observe Only never come through here.
     private func connect(role: TerminalRole) async {
         guard !Task.isCancelled else { return }
-        let (isRestoring, firstSlotAttach, probesFirst) = lock.withLock { (restoring, (slotResolution == .reconnected || createUnanswered) && !hasAttached, wasLive || isAgreedLocked) }
+        let (isRestoring, firstSlotAttach, probesFirst) = lock.withLock { (restoring, (slotResolution == .reconnected || createUnanswered || foundUnseen) && !hasAttached, wasLive || isAgreedLocked) }
         guard isRestoring || (role == .controller && probesFirst) else {
             if role == .controller, firstSlotAttach, await offersIfUncontrolled() {
                 guard !Task.isCancelled else { return }
@@ -2441,7 +2488,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// `generation` is the stream that ended; nil when no stream caused it.
     private func stop(_ reason: RemoteStopReason, generation: Int? = nil) {
         if listenFailed(Self.listenOutcome(reason), generation: generation) { return }
-        let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+        let stopped = lock.withLock { () -> (RemoteTerminalSnapshot, Bool)? in
             guard isCurrentLocked(generation) else { return nil }
             creating = false
             waitsOutRestart = false
@@ -2455,10 +2502,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             replayDone = false
             dropHeldLocked()
             connection = .stopped(reason)
-            return snapshotLocked()
+            return (snapshotLocked(), takeUnansweredReportLocked())
         }
-        guard let snapshot else { return }
+        guard let (snapshot, unanswered) = stopped else { return }
         creates.leave(pin: server.pin, tabID: tabID)
+        if unanswered { controls?.createStaysUnanswered(pin: server.pin) }
         logger.notice("\(self.logLabel, privacy: .public) stopped: \(String(describing: reason), privacy: .public)")
         onStateChange(snapshot)
     }
@@ -2585,6 +2633,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             bytesSinceWait = 0
             role = .controller
             slotResolution = .created
+            createUnanswered = false
+            foundUnseen = false
             connection = .connecting
             return (snapshotLocked(), handle, observedID, observed, generation)
         }
@@ -2598,10 +2648,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let scheduled = lock.withLock { () -> Bool in
             guard !closed, generation == started.generation else { return false }
             retryTask = Task { [self] in
-                switch await requestCreate(workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels, tags: slot.tags, terminalDescription: slot.terminalDescription) {
+                switch await requestCreate(generation: started.generation, workingDirectory: slot.workingDirectory, command: nil, labels: slot.labels, tags: slot.tags, terminalDescription: slot.terminalDescription) {
                 case .success((let terminal, _)):
                     let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
                         guard !closed, generation == started.generation else { return nil }
+                        createSent = false
                         terminalID = terminal.id
                         seedFromInfoLocked(terminal, overwrite: true)
                         sendPendingDescriptionLocked()
@@ -2609,9 +2660,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                         return snapshotLocked()
                     }
                     guard let snapshot else {
+                        createAnsweredTooLate(terminal.id)
                         onCreated(nil)
                         return
                     }
+                    controls?.createEnded(tabID: tabID, pin: server.pin, terminalID: terminal.id)
                     logger.notice("\(self.logLabel, privacy: .public) created")
                     onStateChange(snapshot)
                     onCreated(terminal.id)
@@ -2953,15 +3006,18 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// controlled the terminal, and saw it end or drew what it printed until
     /// then, unless Forget already did. The record of another program's
     /// terminal stays for that program to read, though this Tab controlled it.
-    /// Idempotent.
+    /// Idempotent. A create that was sent is still waited for, so its terminal
+    /// isn't lost; nothing attaches to it.
     func close() {
         let channel = channel
         let target = server.target
-        let taken = lock.withLock { () -> (handle: (any RemoteStreamHandle)?, forgets: Bool)? in
+        let taken = lock.withLock { () -> (handle: (any RemoteStreamHandle)?, forgets: Bool, unanswered: Bool)? in
             guard !closed else { return nil }
             closed = true
-            retryTask?.cancel()
-            retryTask = nil
+            if !createSent {
+                retryTask?.cancel()
+                retryTask = nil
+            }
             controlLookup?.cancel()
             descriptionTask?.cancel()
             dropHeldLocked()
@@ -2973,12 +3029,16 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             if exitedAsController && !forgotten && !isOthers, let id = terminalID {
                 closeForgetTask = Task { _ = try? await channel.call(.forget(target, id: id)) }
             }
-            return (streamHandle, closeForgetTask != nil)
+            return (streamHandle, closeForgetTask != nil, takeUnansweredReportLocked())
         }
         guard let taken else { return }
         creates.forget(pin: server.pin, tabID: tabID)
+        // No other Tab looks for this one's terminal, so none has to wait for
+        // the answer, which can take a minute.
+        if projectSlot == nil { creates.endTurn(pin: server.pin, tabID: tabID) }
         if isRestored { controls?.listens.leave(pin: server.pin, tabID: tabID) }
         network?.unregister(self)
+        if taken.unanswered { controls?.createStaysUnanswered(pin: server.pin) }
         taken.handle?.close()
         logger.notice("\(self.logLabel, privacy: .public) detached")
         if taken.forgets {
@@ -2990,6 +3050,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     func detach() {
         let handle = lock.withLock { () -> (any RemoteStreamHandle)? in
             closed = true
+            quitting = true
             endProgramRequestsLocked()
             retryTask?.cancel()
             retryTask = nil

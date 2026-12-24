@@ -173,6 +173,13 @@ nonisolated final class RemoteCreateQueue: @unchecked Sendable {
         })
     }
 
+    /// Ends the turn that this Tab holds, if any, while its create may still be
+    /// on its way. `finish` then does nothing for that turn.
+    func endTurn(pin: String, tabID: UUID) {
+        guard let turn = lock.withLock({ lines[pin]?.holder }), turn.tabID == tabID else { return }
+        finish(turn, .other)
+    }
+
     /// The Tab needs no new terminal any more: it has one, stopped or closed.
     /// A turn it holds still has to be finished.
     func leave(pin: String, tabID: UUID) {

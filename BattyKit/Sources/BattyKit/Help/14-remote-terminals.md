@@ -179,7 +179,8 @@ A server can be bound to its owner's account, so that only someone signed in to 
 - In **Settings › Remote Terminals**, a bound server's row says *Sign-in required*. Choose **Sign In…** from its Actions menu and sign in on your account's page. The row then says *Signed in as* your name, and **Sign Out** is in the same menu. Paired servers bound to the same account share one sign-in.
 - Pair this Mac with a server before the server is set up to require its owner's account. Batty never sends your sign-in while pairing, so a server that already requires one refuses to pair.
 - Creating a terminal, Take Control, End and Forget need a recent sign-in, usually within the last 10 minutes. When yours is older, Batty shows the sign-in page first, then does what you asked.
-- `batty remote` commands and AI agents never show a sign-in page. When a sign-in is needed, they fail with an error that says so, and the Tab or the Remote Terminals popover offers **Sign In…**, which signs in and tries again.
+- The same when you open a Project on such a server: first the sign-in page, then the question about startup commands, then the terminals. If you cancel, nothing opens.
+- `batty` commands, such as `batty remote` and `batty project open`, and AI agents never show a sign-in page. When a sign-in is needed, they fail with an error that says so, and the Tab or the Remote Terminals popover offers **Sign In…**, which signs in and tries again. One sign-in helps all Tabs that wait for the same account.
 - Batty keeps the sign-in in memory only: after Batty quits, sign in again. Batty and Batty Beta sign in separately.
 
 ## From the command line and AI agents

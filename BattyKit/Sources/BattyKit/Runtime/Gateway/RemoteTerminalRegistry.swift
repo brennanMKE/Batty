@@ -78,6 +78,9 @@ final class RemoteTerminalRegistry {
     /// Pin → the wait before asking that server again whether its terminals
     /// are still without a Tab, for tests to await.
     @ObservationIgnored private(set) var dropTasks: [String: Task<Void, Never>] = [:]
+    /// Pin → the uptime at which a create there last got no answer, while the
+    /// server may run a terminal of ours that isn't in `own`.
+    @ObservationIgnored private var unanswered: [String: TimeInterval] = [:]
     @ObservationIgnored private var endErrorSequence = 0
     @ObservationIgnored private var endErrorSetAt: [String: Int] = [:]
 
@@ -113,6 +116,9 @@ final class RemoteTerminalRegistry {
 
     static let pollInterval: Duration = .seconds(60)
     static let openInterval: Duration = .seconds(15)
+    /// How long a server may take to make a terminal after the create's caller
+    /// gave up, in seconds. A list asked for sooner can come too early to name it.
+    static let createSettles: TimeInterval = 30
 
     init(
         calls: @escaping @MainActor () -> any GatewayCalling,
@@ -150,6 +156,7 @@ final class RemoteTerminalRegistry {
     func start() {
         guard gateOpen() else { return }
         loadOwnIfNeeded()
+        forgetUnpairedCreates()
         if wakeToken == nil, let wakeCenter {
             wakeToken = wakeCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.noteWake() }
@@ -172,6 +179,7 @@ final class RemoteTerminalRegistry {
                     self.pollTask = nil
                     return
                 }
+                self.forgetUnpairedCreates()
                 let pins = self.pollablePins()
                 if !pins.isEmpty { await self.refresh(pins: pins) }
                 guard !Task.isCancelled else { return }
@@ -194,6 +202,7 @@ final class RemoteTerminalRegistry {
         eventTask = nil
         if let wakeToken { wakeCenter?.removeObserver(wakeToken) }
         wakeToken = nil
+        unanswered = [:]
         clearDrops()
         if !snapshots.isEmpty { snapshots = [:] }
         endErrorSetAt = [:]
@@ -207,14 +216,14 @@ final class RemoteTerminalRegistry {
         eventTask = Task { [weak self] in await self?.refresh(pins: pins) }
     }
 
-    /// Servers with an open remote Tab here, a running terminal of ours, or
-    /// one that may ask for the user (`promotesAttention`): nothing else would
-    /// notice that it asks, or that it no longer does. Any other server is
-    /// never polled.
+    /// Servers with an open remote Tab here, a running terminal of ours, one
+    /// that may ask for the user (`promotesAttention`): nothing else would
+    /// notice that it asks, or that it no longer does, or a create without an
+    /// answer. Any other server is never polled.
     func pollablePins() -> [String] {
         let tabbed = Set(openTabs().map(\.pin))
         return servers().map(\.pin).filter { pin in
-            tabbed.contains(pin) || own[pin, default: []].contains(where: \.wasRunning) || mayAsk(pin: pin)
+            tabbed.contains(pin) || own[pin, default: []].contains(where: \.wasRunning) || mayAsk(pin: pin) || unanswered[pin] != nil
         }
     }
 
@@ -254,6 +263,33 @@ final class RemoteTerminalRegistry {
         }
         startPollIfNeeded()
         noteChanged(pin: pin)
+    }
+
+    /// A create on `pin` got no answer, and nothing here waits for its
+    /// terminal. The server is asked now and by the poll, until it gave a list
+    /// that would name a terminal of ours (`createSettles`): from then on it
+    /// is remembered, or there was none. In memory only, since a launch asks
+    /// every server.
+    func noteCreateUnanswered(pin: String) {
+        guard gateOpen() else { return }
+        logger.notice("a create got no answer on \(pin.prefix(8), privacy: .public)")
+        unanswered[pin] = uptime()
+        startPollIfNeeded()
+        noteChanged(pin: pin)
+    }
+
+    private func forgetUnpairedCreates() {
+        guard !unanswered.isEmpty else { return }
+        let paired = Set(servers().map(\.pin))
+        unanswered = unanswered.filter { paired.contains($0.key) }
+    }
+
+    /// `askedAt` is the uptime when the list was asked for. Without this Mac's
+    /// key nothing tells which of its terminals are ours.
+    private func settleCreate(pin: String, askedAt: TimeInterval) {
+        guard let failedAt = unanswered[pin], askedAt >= failedAt + Self.createSettles,
+              let snapshot = snapshots[pin], snapshot.status == .connected, snapshot.access?.deviceKeyHash != nil else { return }
+        unanswered[pin] = nil
     }
 
     /// A Tab showing one of this Mac's terminals closed in `paneID`. Only
@@ -362,6 +398,8 @@ final class RemoteTerminalRegistry {
     private func refresh(pins: [String], endErrorsThrough startedAt: Int) async {
         guard !pins.isEmpty, gateOpen() else { return }
         loadOwnIfNeeded()
+        forgetUnpairedCreates()
+        let askedAt = uptime()
         let calls = calls()
         var results = await withTaskGroup(of: Loaded.self) { group in
             for pin in pins {
@@ -411,6 +449,7 @@ final class RemoteTerminalRegistry {
         let open = openTabs()
         for result in results {
             apply(result, serverName: names[result.pin] ?? "", open: open)
+            settleCreate(pin: result.pin, askedAt: askedAt)
             if let setAt = endErrorSetAt[result.pin], setAt <= startedAt { clearEndError(pin: result.pin) }
         }
         noteDrops(answered: results.map(\.pin))

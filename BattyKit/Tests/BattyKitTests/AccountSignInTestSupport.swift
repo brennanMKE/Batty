@@ -78,6 +78,10 @@ final class FakeWebAuthPresenter: WebAuthenticationPresenting {
     var urls: [URL] = []
     var schemes: [String] = []
     var cancels = false
+    /// Holds the page open until it is resumed.
+    var holds = false
+    let shown = AsyncMailbox<URL>()
+    let release = AsyncMailbox<Bool>()
     let server: FakeOIDCServer
 
     init(server: FakeOIDCServer) {
@@ -87,6 +91,8 @@ final class FakeWebAuthPresenter: WebAuthenticationPresenting {
     func authenticate(url: URL, callbackScheme: String) async throws -> URL {
         urls.append(url)
         schemes.append(callbackScheme)
+        shown.put(url)
+        if holds { _ = await release.next() }
         if cancels { throw OIDCError.cancelled }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let state = items.first { $0.name == "state" }?.value ?? ""
@@ -95,7 +101,9 @@ final class FakeWebAuthPresenter: WebAuthenticationPresenting {
     }
 
     func query(_ name: String, at index: Int = 0) -> String? {
-        URLComponents(url: urls[index], resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == name }?.value
+        // A page that never showed fails its test, not the whole process.
+        guard urls.indices.contains(index) else { return nil }
+        return URLComponents(url: urls[index], resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == name }?.value
     }
 }
 

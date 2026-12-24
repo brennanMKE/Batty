@@ -295,5 +295,14 @@
                 <li><strong>What you type before a new shell has started is no longer lost.</strong> When a Tab got a new shell while
                 its old one was still closing, keys and pastes went to the old shell and disappeared. They now wait for the
                 new one. (#1123)</li>
+                <li><strong>A remote terminal is no longer lost when the network drops while it starts.</strong> The server could
+                have started it although no answer came, and nothing in Batty showed it. The same happened if you closed the
+                Tab at once. Batty now asks the server again, and lists the terminal under <strong>Disconnected</strong>. If
+                you closed a Project meanwhile and open it again, it uses that terminal instead of starting a second one.
+                (#1204)</li>
+                <li><strong>Projects open on a server that wants a recent sign-in.</strong> If you had signed in more than 10
+                minutes ago, each Tab that needed a new terminal stopped, and Try Again didn't help. Batty now shows the sign-in
+                page before it opens the Project. A Tab that stops for it anyway offers <strong>Sign In…</strong>, which starts
+                all Tabs that wait for that account. (#1233)</li>
             </ul>
         </article>

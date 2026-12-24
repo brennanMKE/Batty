@@ -42,6 +42,12 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
         var tabID: UUID
         var pin: String
         var labels: [String: String]
+        /// As the Tab asked for it.
+        var folder: String?
+    }
+
+    private struct UnseenTerminal {
+        var folder: String?
     }
 
     /// The line of Tabs that need a new terminal. It has a lock of its own.
@@ -52,12 +58,34 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
     /// Never emptied: a closed Tab's terminal runs on.
     private var known: Set<TerminalKey> = []
     private var openCreates: [OpenCreate] = []
+    /// Made for a Tab that closed before the answer came, and shown by none
+    /// since: nobody has typed there, nor will that Tab.
+    private var unseen: [TerminalKey: UnseenTerminal] = [:]
+    private var unseenTerminal: (@Sendable (_ pin: String, _ terminalID: String) -> Void)?
+    private var unansweredCreate: (@Sendable (_ pin: String) -> Void)?
     private var entries: [Entry] = []
     private var afterDecide: (@Sendable () -> Void)?
 
     init(clock: any SchedulingClock = SystemClock()) {
         creates = RemoteCreateQueue(clock: clock)
         listens = RemoteListenQueue(clock: clock)
+    }
+
+    /// Who hears of a terminal that no Tab here shows, though one asked for
+    /// it: `onUnseenTerminal` of one that was made after its Tab closed,
+    /// `onUnansweredCreate` of a create that may have made one without saying
+    /// so. Called on any thread, with no lock held.
+    func reportLostCreates(onUnseenTerminal: @escaping @Sendable (_ pin: String, _ terminalID: String) -> Void, onUnansweredCreate: @escaping @Sendable (_ pin: String) -> Void) {
+        lock.withLock {
+            unseenTerminal = onUnseenTerminal
+            unansweredCreate = onUnansweredCreate
+        }
+    }
+
+    /// A Tab gave up, or closed, without knowing whether its create started a
+    /// terminal.
+    func createStaysUnanswered(pin: String) {
+        lock.withLock { unansweredCreate }?(pin)
     }
 
     func register(_ holder: any RemoteControlHolder) {
@@ -82,12 +110,18 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
     /// `deciding` for a Tab that found `terminalID` by its slot's `labels`.
     /// `othersMade` says that a Tab here made or had that terminal before, or
     /// that another Tab's create for the same labels may have started it.
-    func decidingFound<T>(pin: String, terminalID: String, labels: [String: String], tabID: UUID, for holder: any RemoteControlHolder, _ decide: (_ heldHere: Bool, _ othersMade: Bool) -> T) -> T {
+    /// `unseen` says that a Tab had it made in `folder` and closed before the
+    /// answer: true once, for the first Tab that finds it. The Project may
+    /// name another folder for the slot by now, where its command belongs.
+    func decidingFound<T>(pin: String, terminalID: String, labels: [String: String], folder: String?, tabID: UUID, for holder: any RemoteControlHolder, _ decide: (_ heldHere: Bool, _ othersMade: Bool, _ unseen: Bool) -> T) -> T {
         lock.withLock {
-            let othersMade = known.contains(TerminalKey(pin: pin, terminalID: terminalID))
-                || openCreates.contains { $0.tabID != tabID && $0.pin == pin && $0.labels == labels }
-            let decision = decide(heldHereLocked(pin: pin, terminalID: terminalID, for: holder), othersMade)
-            known.insert(TerminalKey(pin: pin, terminalID: terminalID))
+            let key = TerminalKey(pin: pin, terminalID: terminalID)
+            let mark = unseen.removeValue(forKey: key)
+            let wasUnseen = mark != nil && mark?.folder == folder
+            let othersMade = !wasUnseen && (mark != nil || known.contains(key)
+                || openCreates.contains { $0.tabID != tabID && $0.pin == pin && $0.labels == labels })
+            let decision = decide(heldHereLocked(pin: pin, terminalID: terminalID, for: holder), othersMade, wasUnseen)
+            known.insert(key)
             if !othersMade { openCreates.removeAll { $0.tabID == tabID } }
             afterDecide?()
             return decision
@@ -107,25 +141,40 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
 
     /// A Tab here has this terminal.
     func noteTerminal(pin: String, terminalID: String) {
-        lock.withLock { _ = known.insert(TerminalKey(pin: pin, terminalID: terminalID)) }
+        let key = TerminalKey(pin: pin, terminalID: terminalID)
+        lock.withLock {
+            known.insert(key)
+            unseen[key] = nil
+        }
     }
 
     /// Before a Tab's create is sent.
-    func createStarted(tabID: UUID, pin: String, labels: [String: String]) {
+    func createStarted(tabID: UUID, pin: String, labels: [String: String], folder: String? = nil) {
         lock.withLock {
             openCreates.removeAll { $0.tabID == tabID }
-            openCreates.append(OpenCreate(tabID: tabID, pin: pin, labels: labels))
+            openCreates.append(OpenCreate(tabID: tabID, pin: pin, labels: labels, folder: folder))
         }
     }
 
     /// The Tab's create made `terminalID`, or nothing. Not called for one
     /// that may have started a terminal without saying so: that stays open,
     /// also after the Tab closes, until the Tab finds or makes its terminal.
-    func createEnded(tabID: UUID, pin: String, terminalID: String?) {
-        lock.withLock {
-            if let terminalID { known.insert(TerminalKey(pin: pin, terminalID: terminalID)) }
+    /// `isUnseen`: the Tab doesn't take it, since it closed before the answer.
+    func createEnded(tabID: UUID, pin: String, terminalID: String?, isUnseen: Bool = false) {
+        let tell = lock.withLock { () -> (@Sendable (_ pin: String, _ terminalID: String) -> Void)? in
+            let folder = openCreates.first { $0.tabID == tabID }?.folder
             openCreates.removeAll { $0.tabID == tabID }
+            guard let terminalID else { return nil }
+            let key = TerminalKey(pin: pin, terminalID: terminalID)
+            guard isUnseen else {
+                known.insert(key)
+                return nil
+            }
+            // Another Tab may have found it before this answer.
+            if !known.contains(key) { unseen[key] = UnseenTerminal(folder: folder) }
+            return unseenTerminal
         }
+        if let terminalID { tell?(pin, terminalID) }
     }
 
     /// Take Control: every other holder here claiming `terminalID` on `pin`

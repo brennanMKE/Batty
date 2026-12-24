@@ -263,7 +263,9 @@ public final class RemoteServerDirectory {
         _ = await Self.answer(within: limit, clock: clock) { [weak self] in await self?.refreshLocalServerKeys() }
     }
 
-    private static func answer<Value: Sendable>(
+    /// The answer to `question`, or nil after `limit`. The question may go on,
+    /// but nobody waits for it.
+    static func answer<Value: Sendable>(
         within limit: Duration, clock: any SchedulingClock, to question: @escaping @Sendable () async -> Value?
     ) async -> Value? {
         let (answers, answer) = AsyncStream<Value?>.makeStream()
@@ -305,6 +307,11 @@ public final class RemoteServerDirectory {
     /// The account a bound server names; nil for one that isn't bound, or not known yet.
     func account(pin: String) -> AccountRequirements? {
         accounts[pin]
+    }
+
+    /// What the server just said in its details; nil when it isn't bound any more.
+    func noteAccount(pin: String, _ account: AccountRequirements?) {
+        accounts[pin] = account
     }
 
     func noteAccess(pin: String, access: RemoteServerAccess) {

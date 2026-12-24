@@ -137,6 +137,23 @@ nonisolated struct GatewayBelfryAccountEndToEndTests {
         await harness.shutdown()
     }
 
+    /// Why a Project's Tab finds no terminal and then can't make one (#1233).
+    @Test func anOldSignInListsButDoesNotCreate() async throws {
+        let issuer = TestOIDCIssuer()
+        let harness = try await bound(issuer, answer: Self.app(issuer, authAgo: 900))
+        _ = await harness.call(.info(harness.target))
+        #expect(await harness.call(.terminals(harness.target, labels: [:])) == .success(.terminals([])))
+        guard case .failure(let error) = await harness.call(.create(harness.target, CreateTerminalRequest())) else {
+            Issue.record("expected a refusal")
+            await harness.shutdown()
+            return
+        }
+        #expect(RemoteCreateFailure.of(error) == .retryable)
+        #expect(RemoteStopReason.createFailed(error).remedy(serverName: "gordon") == .signIn)
+        #expect(await harness.provider.terminals().isEmpty)
+        await harness.shutdown()
+    }
+
     @Test func serverRefusesAnOldSignInEvenWhenTheAppClaimsItIsRecent() async throws {
         let issuer = TestOIDCIssuer()
         let harness = try await bound(issuer, answer: Self.app(issuer, authAgo: 900, claimedAuthAgo: 0))

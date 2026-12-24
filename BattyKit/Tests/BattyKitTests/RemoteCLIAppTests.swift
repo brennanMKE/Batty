@@ -80,6 +80,24 @@ struct RemoteCLIAppTests {
         ]
     }
 
+    /// #1204: the server may run an agent's terminal that nobody knows.
+    @Test func anOpenWithoutAnAnswerIsAskedAbout() async {
+        let f = RemoteCLIFixture(agentControl: true)
+        defer { f.tearDown() }
+        let registry = f.store.remoteTerminalRegistry
+        defer { registry.stop() }
+        let request = RemoteOpenRequest(server: "gordon", paneID: f.pane.id)
+        for error in [GatewayCallError.belfry(.http(status: 403, message: "no")), RemoteSlotCreateTests.refusedConnection] {
+            f.calls.answer("create", pin: RemoteCLIFixture.gordon.pin, with: .failure(error))
+            #expect(await f.store.remoteOpenForCLI(request).failure != nil)
+            #expect(registry.pollablePins().isEmpty)
+        }
+        f.calls.answer("create", pin: RemoteCLIFixture.gordon.pin, with: .failure(RemoteSlotCreateTests.noAnswer))
+        #expect(await f.store.remoteOpenForCLI(request).failure != nil)
+        #expect(registry.pollablePins() == [RemoteCLIFixture.gordon.pin])
+        #expect(f.calls.calls.filter { $0.kind == "create" }.count == 3)
+    }
+
     @Test func everyVerbRefusedWithOptInOff() async {
         let f = RemoteCLIFixture(optIn: false, agentControl: true)
         defer { f.tearDown() }

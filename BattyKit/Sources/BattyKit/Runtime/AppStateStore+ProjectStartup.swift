@@ -1,6 +1,8 @@
 // AppStateStore+ProjectStartup.swift
 
+import BelfryProtocol
 import Foundation
+import GatewayProtocol
 import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "ProjectStartup")
@@ -102,8 +104,12 @@ struct PendingStartupOpen {
     var answer: Answer?
     /// The answer of the Belfry with this key; one from another key says nothing.
     var ownBelfry: (serverKeyHash: String, state: OwnBelfry)?
+    /// The server was asked, and the user signed in if it needs that. Once for
+    /// each open: a page that gives no recent sign-in doesn't come back.
+    var isPastSignIn = false
     /// A sheet waits to know where the Project opens, or the open waits to
-    /// know, or to hear from the user, about a Project that already runs here.
+    /// know, or to hear from the user, about a Project that already runs here,
+    /// or for the sign-in.
     var isWaitingForItsSheet = false
     /// Set once nobody waits for another answer: called in place of showing a
     /// sheet, and the open then ends.
@@ -125,6 +131,8 @@ private enum ProjectOpenStep {
     case askOwnBelfry(serverKeyHash: String)
     /// Its sheet needs the paired servers first.
     case awaitServers(for: Project)
+    /// It opens on this server, which may need a recent sign-in.
+    case signInFirst(RemoteServerRef)
     /// No question before all the folders of the Project have answered.
     case open(Project)
 }
@@ -143,6 +151,10 @@ extension AppStateStore {
     /// opens here because this Mac is its server, and already runs in this
     /// Mac's Belfry, opens only as a separate copy that the user asked for; a
     /// `batty` call asks for it with `.openNew`, and fails otherwise.
+    ///
+    /// A Project that the user opens in the app on a server bound to an account
+    /// has them sign in first, when their sign-in there isn't recent; if they
+    /// cancel, nothing opens. A `batty` call never shows that page.
     ///
     /// Call from an event handler (menu, palette, sheet button, XPC
     /// request), never from `body`/`onAppear`: it appends to
@@ -170,7 +182,7 @@ extension AppStateStore {
             contentFactory: contentFactory, completion: completion)
         let step = nextStep(of: openID)
         switch step {
-        case .askFolder, .askOwnBelfry:
+        case .askFolder, .askOwnBelfry, .signInFirst:
             if let waiting = joinWaitingOpen(openID) { return waiting }
         default: break
         }
@@ -352,6 +364,7 @@ extension AppStateStore {
                 return .none
             case .success(let target):
                 guard ProjectStartupTrust.decide(effective, place: startupPlace(of: effective, at: target), ignoringApproval: isSeparateCopy) == .prompt else { return .open(effective) }
+                if let server = serverToSignIn(to: openID, project: effective, target: target) { return .signInFirst(server) }
                 ask(openID, about: effective, target: target)
                 return .none
             }
@@ -368,11 +381,48 @@ extension AppStateStore {
         let presence = { (path: String) in folders[path] ?? .missing }
         if !waitedForServers, projectNeedsServerList(effective, presence: presence) { return .awaitServers(for: effective) }
         do {
-            ask(openID, about: effective, target: try projectOpenTarget(for: effective, presence: presence))
+            let target = try projectOpenTarget(for: effective, presence: presence)
+            if let server = serverToSignIn(to: openID, project: effective, target: target) { return .signInFirst(server) }
+            ask(openID, about: effective, target: target)
         } catch {
             endOpen(openID, with: .failure(error))
         }
         return .none
+    }
+
+    /// The server to ask for a sign-in before the Project opens there, or nil
+    /// when that isn't needed or was done. Only for the user's own open, and
+    /// only when it starts terminals.
+    private func serverToSignIn(to openID: UUID, project: Project, target: ProjectOpenTarget) -> RemoteServerRef? {
+        guard let open = pendingStartupOpens[openID], !open.fromCli, !open.isPastSignIn, case .remote(let server, _, _) = target,
+              project.layout.panes.contains(where: { $0.kind == .terminal }), remoteSignInNeeded(pin: server.pin) != nil else { return nil }
+        return server
+    }
+
+    /// Has the user sign in to `server`, unless it says that it isn't bound to
+    /// an account any more, or says nothing: then the page would be for
+    /// nothing. False when the open is over. It decides nothing else: what the
+    /// open knew before may be out of date after it.
+    private func signInFirst(_ openID: UUID, to server: RemoteServerRef) async -> Bool {
+        pendingStartupOpens[openID]?.isWaitingForItsSheet = true
+        logger.notice("requestOpenProject: \(server.logLabel, privacy: .public) needs a recent sign-in; asking it first")
+        let calls = remoteCalls
+        let info = await RemoteServerDirectory.answer(within: Self.serverListWaitLimit, clock: remoteListWaitClock) { () -> ServerInfo? in
+            guard case .info(let info)? = try? await calls.call(.info(server.target)) else { return nil }
+            return info
+        }
+        guard pendingStartupOpens[openID] != nil else { return false }
+        if let info {
+            remoteServerDirectory.noteAccount(pin: server.pin, info.account)
+            guard await ensureRecentSignIn(server: server) else {
+                endOpen(openID, with: .failure(ProjectOpenError.cancelled))
+                return false
+            }
+        }
+        pendingStartupOpens[openID]?.isPastSignIn = true
+        // The page may have been up for long; another Mac may have started it.
+        if pendingStartupOpens[openID]?.ownBelfry?.state == .notRunning { pendingStartupOpens[openID]?.ownBelfry = nil }
+        return pendingStartupOpens[openID] != nil
     }
 
     private func askAboutRunning(_ openID: UUID, project: Project) {
@@ -454,7 +504,7 @@ extension AppStateStore {
     private func carryOn(_ openID: UUID, from step: ProjectOpenStep) {
         if case .none = step { return }
         switch step {
-        case .askFolder, .askOwnBelfry: pendingStartupOpens[openID]?.isWaitingForItsSheet = true
+        case .askFolder, .askOwnBelfry, .signInFirst: pendingStartupOpens[openID]?.isWaitingForItsSheet = true
         default: break
         }
         projectOpenTask = Task { await gatherAndOpen(openID) }
@@ -486,6 +536,10 @@ extension AppStateStore {
                 continue
             case .awaitServers(let project):
                 if serverList == nil { serverList = askForServers(deciding: project) }
+            case .signInFirst(let server):
+                // From the start again after it: anything may have changed.
+                if joinWaitingOpen(openID) == nil, await signInFirst(openID, to: server) { await gatherAndOpen(openID) }
+                return
             case .open(let project):
                 if serverList == nil { serverList = askForServers(deciding: project) }
                 // More than once only when the Project or the servers changed.
@@ -497,7 +551,8 @@ extension AppStateStore {
                 }
                 if waitedForServers || !projectNeedsServerList(project, presence: { folders[$0] ?? .noAnswer }) {
                     serverList?.cancel()
-                    openOrAsk(openID, project: project, folders: folders)
+                    guard let server = openOrAsk(openID, project: project, folders: folders) else { return }
+                    if joinWaitingOpen(openID) == nil, await signInFirst(openID, to: server) { await gatherAndOpen(openID) }
                     return
                 }
             }
@@ -534,19 +589,21 @@ extension AppStateStore {
     /// The last look at the place, in the same turn as the Session is made: the
     /// commands run only where they were allowed, by an answer or by a stored
     /// approval. Anywhere else the open asks, and stores and opens nothing.
-    private func openOrAsk(_ openID: UUID, project: Project, folders: [String: FolderPresence]) {
-        guard let open = pendingStartupOpens[openID] else { return }
+    /// Nor does it when it returns a server, which needs a sign-in first.
+    private func openOrAsk(_ openID: UUID, project: Project, folders: [String: FolderPresence]) -> RemoteServerRef? {
+        guard let open = pendingStartupOpens[openID] else { return nil }
         let target: ProjectOpenTarget
         do {
             target = try projectOpenTarget(for: project, presence: { folders[$0] ?? .noAnswer })
         } catch {
             endOpen(openID, with: .failure(error))
-            return
+            return nil
         }
+        if let server = serverToSignIn(to: openID, project: project, target: target) { return server }
         let place = startupPlace(of: project, at: target)
         if let answer = open.answer, answer.choice == .openWithoutRunning || target.isSamePlace(as: answer.target) {
             complete(openID, project: project, folders: folders, outcome: outcome(for: answer, of: open, project: project, target: target))
-            return
+            return nil
         }
         switch ProjectStartupTrust.decide(project, place: place, ignoringApproval: open.isSeparateCopy(of: project)) {
         case .skip:
@@ -557,6 +614,7 @@ extension AppStateStore {
             logger.notice("requestOpenProject: the commands aren't approved for where the Project opens now; asking")
             ask(openID, about: project, target: target)
         }
+        return nil
     }
 
     private func outcome(

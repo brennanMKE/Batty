@@ -431,7 +431,8 @@ nonisolated struct RemoteSlotCreateTests {
         try #require(await otherChannel.createStarted.next() == 1)
         let create = try #require(other.pendingAttach)
         other.close()
-        await create.value
+        otherChannel.answer(.failure(Self.noAnswer))
+        try #require(await awaitBounded { await create.value })
         harness.serve([Fixtures.slotInfo("new2")])
         try await harness.expectReconnected(to: "new2")
     }

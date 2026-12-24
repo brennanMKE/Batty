@@ -24,6 +24,8 @@ final class RemoteRegistryFixture {
     var openTabs: [OpenRemoteTab] = []
     var access: [String] = []
     var capabilities: [String: [String]] = [:]
+    /// Asked in place of `calls`.
+    var heldCalls: (any GatewayCalling)?
 
     init(servers: [RemoteServerRef] = [gordon], defaults: TestDefaults = TestDefaults()) {
         self.servers = servers
@@ -34,7 +36,7 @@ final class RemoteRegistryFixture {
 
     func registry() -> RemoteTerminalRegistry {
         RemoteTerminalRegistry(
-            calls: { [calls] in calls },
+            calls: { [unowned self] in heldCalls ?? calls },
             clock: clock,
             defaults: defaults,
             gateOpen: { [unowned self] in gate },
@@ -1071,19 +1073,46 @@ struct RemoteTerminalDropWarningTests {
         registry.stop()
     }
 
-    @Test func aCreateThatFailedRefreshesItsServer() async throws {
+    /// The bridges' reports reach the registry.
+    @Test func aCreateWithoutAnAnswerRefreshesItsServer() async throws {
         let (f, calls) = await RemoteRelaunch.fixture(listing: [])
         defer { f.tearDown() }
         let registry = f.store.remoteTerminalRegistry
         #expect(registry.pollablePins().isEmpty)
-        let tab = try #require(f.tab(f.store.createRemoteTerminal(in: f.window)))
         calls.answer("terminals", pin: "aa11", with: .success(.terminals([RemoteRelaunch.own("t1")])))
-        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: nil, connection: .stopped(.createFailed(.noAddress(pin: "aa11")))))
+        f.store.remoteControl.createStaysUnanswered(pin: "aa11")
+        await awaitTerminalStatePublish { registry.eventTask != nil }
         await awaitTaskBounded(registry.eventTask)
         #expect(registry.own["aa11"]?.map(\.id) == ["t1"])
-        f.store.closeTab(id: tab.id)
         #expect(registry.pollablePins() == ["aa11"], "remembered, so it is polled")
         #expect(registry.dropTasks["aa11"] != nil)
+        registry.stop()
+    }
+
+    @Test func aTerminalMadeAfterItsTabClosedIsRemembered() async throws {
+        let (f, calls) = await RemoteRelaunch.fixture(listing: [])
+        defer { f.tearDown() }
+        let registry = f.store.remoteTerminalRegistry
+        calls.answer("terminals", pin: "aa11", with: .success(.terminals([RemoteRelaunch.own("t1")])))
+        f.store.remoteControl.createEnded(tabID: UUID(), pin: "aa11", terminalID: "t1", isUnseen: true)
+        await awaitTerminalStatePublish { registry.eventTask != nil }
+        #expect(registry.own["aa11"]?.map(\.id) == ["t1"])
+        await awaitTaskBounded(registry.eventTask)
+        #expect(registry.summary().disconnected == 1)
+        registry.stop()
+    }
+
+    @Test func aRefusedCreateStartsNoPoll() async throws {
+        let (f, calls) = await RemoteRelaunch.fixture(listing: [])
+        defer { f.tearDown() }
+        let registry = f.store.remoteTerminalRegistry
+        let before = calls.calls.count
+        let tab = try #require(f.tab(f.store.createRemoteTerminal(in: f.window)))
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: nil, connection: .stopped(.createFailed(.belfry(.http(status: 403, message: "no"))))))
+        #expect(registry.eventTask == nil)
+        #expect(registry.pollTask == nil)
+        #expect(registry.pollablePins().isEmpty)
+        #expect(calls.calls.count == before)
         registry.stop()
     }
 
@@ -1118,6 +1147,191 @@ struct RemoteTerminalDropWarningTests {
         #expect(registry.dropped.isEmpty)
         #expect(f.clock.pendingCount == 0)
         #expect(registry.summary().tint == .plain)
+    }
+}
+
+/// Holds the first list until the test releases it.
+private nonisolated final class HeldListCalls: GatewayCalling, @unchecked Sendable {
+    let inner: FakeTargetedGatewayCalls
+    let asked = AsyncMailbox<Bool>()
+    let release = AsyncMailbox<Bool>()
+    private let lock = NSLock()
+    private var held = false
+
+    init(_ inner: FakeTargetedGatewayCalls) { self.inner = inner }
+
+    func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply {
+        let holds = call.kind == "terminals" && lock.withLock {
+            defer { held = true }
+            return !held
+        }
+        if holds {
+            asked.put(true)
+            _ = await release.next()
+        }
+        return try await inner.call(call)
+    }
+}
+
+/// A create that got no answer while nothing here waits for its terminal (#1204).
+@MainActor
+struct RemoteUnansweredCreateTests {
+    private typealias F = RemoteRegistryFixture
+
+    /// The server can't be reached right after the failure either.
+    private func afterFailure(_ f: F, knowsKey: Bool = true) async -> RemoteTerminalRegistry {
+        if knowsKey { f.device() } else { f.calls.answer("device", pin: "aa11", with: .failure(RemoteSlotCreateTests.noAnswer)) }
+        f.calls.answer("terminals", pin: "aa11", with: .failure(RemoteSlotCreateTests.noAnswer))
+        let registry = f.registry()
+        registry.noteCreateUnanswered(pin: "aa11")
+        await awaitTaskBounded(registry.eventTask)
+        #expect(f.terminalCalls() == 1)
+        #expect(await f.clock.waitForSleepers(1))
+        return registry
+    }
+
+    /// Lets the poll ask, and waits until it sleeps again.
+    private func poll(_ f: F, sleepers: Int = 1) async {
+        await f.clock.advance(by: .seconds(60))
+        #expect(await f.clock.waitForSleepers(sleepers))
+    }
+
+    @Test func anUnansweredCreateIsAskedAboutUntilTheServerAnswers() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await afterFailure(f)
+        for asked in 2...4 {
+            await poll(f)
+            #expect(f.terminalCalls() == asked)
+            #expect(registry.pollablePins() == ["aa11"])
+        }
+        f.terminals([F.terminal("t1")])
+        await poll(f, sleepers: 2)
+        #expect(registry.own["aa11"]?.map(\.id) == ["t1"])
+        #expect(registry.summary().disconnected == 1)
+        registry.stop()
+    }
+
+    @Test func theTerminalItFindsTurnsTheIconOrange() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await afterFailure(f)
+        f.terminals([F.terminal("t1")])
+        await poll(f, sleepers: 2)
+        #expect(registry.summary().tint == .plain)
+        let wait = try #require(registry.dropTasks["aa11"])
+        await f.clock.advance(by: .seconds(30))
+        #expect(await awaitTaskBounded(wait))
+        #expect(registry.summary().tint == .warning)
+        registry.stop()
+    }
+
+    @Test func anUnansweredCreateThatStartedNothingEndsThePoll() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await afterFailure(f)
+        f.terminals([])
+        let task = try #require(registry.pollTask)
+        await f.clock.advance(by: .seconds(60))
+        #expect(await awaitTaskBounded(task))
+        #expect(f.terminalCalls() == 2)
+        #expect(registry.pollTask == nil)
+        #expect(registry.pollablePins().isEmpty)
+        #expect(f.clock.pendingCount == 0)
+        registry.stop()
+    }
+
+    /// A busy server may answer it before it has made the terminal.
+    @Test func aListRightAfterTheFailureDoesNotEndTheWait() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await afterFailure(f)
+        f.terminals([])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.pollablePins() == ["aa11"])
+        await f.clock.advance(by: .seconds(29))
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.pollablePins() == ["aa11"])
+        await f.clock.advance(by: .seconds(1))
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.pollablePins().isEmpty)
+        registry.stop()
+    }
+
+    @Test func aLaterFailureStartsTheTimeOver() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await afterFailure(f)
+        f.terminals([])
+        await f.clock.advance(by: .seconds(20))
+        registry.noteCreateUnanswered(pin: "aa11")
+        await awaitTaskBounded(registry.eventTask)
+        await f.clock.advance(by: .seconds(20))
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.pollablePins() == ["aa11"])
+        registry.stop()
+    }
+
+    /// However late it arrives.
+    @Test func aListAskedForBeforeTheFailureDoesNotCount() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([])
+        let held = HeldListCalls(f.calls)
+        f.heldCalls = held
+        let registry = f.registry()
+        let early = Task { await registry.refresh(pins: ["aa11"]) }
+        try #require(await held.asked.next() != nil)
+        registry.noteCreateUnanswered(pin: "aa11")
+        await awaitTaskBounded(registry.eventTask)
+        await f.clock.advance(by: .seconds(40))
+        held.release.put(true)
+        #expect(await awaitTaskBounded(early))
+        #expect(registry.pollablePins() == ["aa11"])
+        registry.stop()
+    }
+
+    /// Nothing tells then which of its terminals are ours.
+    @Test func aListWithoutThisMacsKeyDoesNotEndTheWait() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await afterFailure(f, knowsKey: false)
+        f.terminals([F.terminal("t1")])
+        await poll(f)
+        #expect(registry.own["aa11"] == nil)
+        #expect(registry.pollablePins() == ["aa11"])
+        f.device()
+        await poll(f, sleepers: 2)
+        #expect(registry.own["aa11"]?.map(\.id) == ["t1"])
+        registry.stop()
+    }
+
+    @Test func unpairingForgetsAnUnansweredCreate() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await afterFailure(f)
+        let task = try #require(registry.pollTask)
+        f.servers = []
+        await f.clock.advance(by: .seconds(60))
+        #expect(await awaitTaskBounded(task))
+        #expect(f.terminalCalls() == 1)
+        f.servers = [F.gordon]
+        #expect(registry.pollablePins().isEmpty)
+        registry.stop()
+    }
+
+    @Test func turningRemoteTerminalsOffForgetsIt() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await afterFailure(f)
+        f.gate = false
+        registry.stop()
+        registry.noteCreateUnanswered(pin: "aa11")
+        #expect(f.clock.pendingCount == 0)
+        f.gate = true
+        #expect(registry.pollablePins().isEmpty)
+        #expect(f.terminalCalls() == 1)
     }
 }
 

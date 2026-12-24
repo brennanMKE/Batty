@@ -28,6 +28,10 @@ nonisolated final class ScriptedCreateServer: RemoteGatewayChannel, @unchecked S
     private var createTotal = 0
     private var holdsNextLookup = false
     private let releasedLookup = AsyncMailbox<Bool>()
+    /// `awaitConnected` was called and is held.
+    let connectHeld = AsyncMailbox<Bool>()
+    private var holdsNextConnect = false
+    private let releasedConnect = AsyncMailbox<Bool>()
     private let held: AsyncStream<Answer>
     private let holding: AsyncStream<Answer>.Continuation
 
@@ -43,9 +47,22 @@ nonisolated final class ScriptedCreateServer: RemoteGatewayChannel, @unchecked S
     /// `releaseLookup`.
     func holdNextLookup() { lock.withLock { holdsNextLookup = true } }
     func releaseLookup() { releasedLookup.put(true) }
+    /// The next `awaitConnected` answers only after `releaseConnect`.
+    func holdNextConnect() { lock.withLock { holdsNextConnect = true } }
+    func releaseConnect() { releasedConnect.put(true) }
     func answerHeld(_ answer: Answer) { holding.yield(answer) }
 
-    func awaitConnected() async -> GatewayClient.Status { await inner.awaitConnected() }
+    func awaitConnected() async -> GatewayClient.Status {
+        let isHeld = lock.withLock {
+            defer { holdsNextConnect = false }
+            return holdsNextConnect
+        }
+        if isHeld {
+            connectHeld.put(true)
+            _ = await releasedConnect.next()
+        }
+        return await inner.awaitConnected()
+    }
 
     func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, since: UInt64?, advertisement: ClientAdvertisement?, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
         inner.openRemoteStream(target: target, terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, since: since, advertisement: advertisement, events: events)
@@ -684,7 +701,10 @@ nonisolated struct RemoteCreateWaitTests {
         #expect(slots == ["9.0", "1.0"])
     }
 
-    @Test func closingTheTabWhoseTurnItIsLetsTheNextOneGo() async throws {
+    /// Not at once: the next Tab may be for the same slot, whose terminal
+    /// the server doesn't list yet.
+    @Test(arguments: [false, true])
+    func closingTheTabWhoseTurnItIsLetsTheNextOneGoOnceItIsAnswered(answered: Bool) async throws {
         let server = ScriptedCreateServer([.hold])
         let harness = Harness(server)
         let first = harness.tab(Harness.slot(0))
@@ -693,10 +713,35 @@ nonisolated struct RemoteCreateWaitTests {
         defer { second.bridge.close() }
         let create = try #require(first.bridge.pendingAttach)
         first.bridge.close()
-        await create.value
+        #expect(!create.isCancelled)
+        #expect(harness.controls.creates.holderForTesting(pin: harness.server.pin) == first.id)
+        server.answerHeld(answered ? .make(nil) : .refuse(Self.noAnswer))
+        try #require(await awaitBounded { await create.value })
         try #require(harness.controls.creates.holderForTesting(pin: harness.server.pin) != first.id)
         #expect(await second.obtained()?.slotResolution == .created)
         #expect(server.createCount == 2)
+    }
+
+    /// Nothing else looks for the terminal of a New Remote Terminal, so a
+    /// create that hangs holds up nobody once its Tab is closed.
+    @Test func closingANewRemoteTerminalDuringItsCreateLetsTheNextOneGoAtOnce() async throws {
+        let server = ScriptedCreateServer([.hold])
+        let harness = Harness(server)
+        let first = harness.tab(Harness.byHand)
+        _ = try #require(await server.creates.next())
+        let create = try #require(first.bridge.pendingAttach)
+        let second = harness.tab(Harness.byHand)
+        defer { second.bridge.close() }
+        first.bridge.close()
+        #expect(await second.obtained()?.terminalID != nil)
+        #expect(server.createCount == 2)
+        // The late answer ends no other Tab's turn.
+        let third = harness.tab(Harness.byHand)
+        defer { third.bridge.close() }
+        server.answerHeld(.refuse(Self.noAnswer))
+        try #require(await awaitBounded { await create.value })
+        #expect(await third.obtained()?.terminalID != nil)
+        #expect(server.createCount == 3)
     }
 
     @Test func aRefusalAfterALostCreateKeepsTheLostOneInMind() async throws {
@@ -710,7 +755,7 @@ nonisolated struct RemoteCreateWaitTests {
         let told = await tab.waiting()
         try #require(told == wait(10))
         // For another Tab, a terminal with these labels may still be this one's.
-        let mayBeThisTabs = harness.controls.decidingFound(pin: harness.server.pin, terminalID: "another", labels: Fixtures.slot.labels, tabID: UUID(), for: tab.bridge) { $1 }
+        let mayBeThisTabs = harness.controls.decidingFound(pin: harness.server.pin, terminalID: "another", labels: Fixtures.slot.labels, folder: nil, tabID: UUID(), for: tab.bridge) { _, othersMade, _ in othersMade }
         #expect(mayBeThisTabs)
         server.serve([Fixtures.slotInfo("lost")])
         try await harness.pass(10)
@@ -827,6 +872,29 @@ struct RemoteCreateWaitStartupTests {
         #expect(await sink.events.next() == "return")
         #expect(sink.events.buffered.isEmpty)
         #expect(server.createCount == 2)
+    }
+
+    /// The Project was closed during its create and opened again: its command
+    /// ran nowhere yet (#1204).
+    @Test func theTerminalOfAClosedTabGetsItsCommandOnce() async throws {
+        let f = try RemoteProjectFixture(startupCommand: "make")
+        defer { f.tearDown() }
+        let server = ScriptedCreateServer([.hold])
+        let harness = RemoteCreateWaitHarness(server)
+        let closed = harness.tab()
+        _ = try #require(await server.creates.next())
+        closed.bridge.close()
+        let tab = harness.tab()
+        defer { tab.bridge.close() }
+        let (remote, sink) = try open(f, tab)
+        server.answerHeld(.make(nil))
+        let found = try await apply(tab, to: remote) { $0.terminalID != nil || $0.connection.isStopped }
+        #expect(found.terminalID == "new1")
+        try await goLive(tab, server, remote)
+        #expect(await sink.events.next() == "make")
+        #expect(await sink.events.next() == "return")
+        #expect(sink.events.buffered.isEmpty)
+        #expect(server.createCount == 1)
     }
 
     /// Another Tab, or this Mac before, started it: its program runs.

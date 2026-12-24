@@ -79,8 +79,8 @@ struct RemoteSignInPreflightTests {
 
     /// A controller Tab on gordon whose stream the gateway ended with `reason`, so the bridge
     /// has stopped, and the Tab shows it.
-    private func stoppedTab(_ f: RemoteCreateFixture, channel: FakeRemoteChannel, reason: GatewayStreamEnded.Reason) async throws -> TabRuntime {
-        let spec = RemoteTabSpec(server: Self.gordon, request: .attach(terminalID: "t1", role: .controller), channel: channel, clock: TestClock())
+    private func stoppedTab(_ f: RemoteCreateFixture, channel: FakeRemoteChannel, role: TerminalRole = .controller, server: RemoteServerRef = gordon, reason: GatewayStreamEnded.Reason) async throws -> TabRuntime {
+        let spec = RemoteTabSpec(server: server, request: .attach(terminalID: "t1", role: role), channel: channel, clock: TestClock())
         let tab = try #require(f.store.openRemoteTerminal(spec, inPaneID: f.firstPane.id))
         let bridge = try #require(tab.remoteBridge)
         bridge.handleResize(TerminalGrid(columns: 80, rows: 24))
@@ -127,7 +127,7 @@ struct RemoteSignInPreflightTests {
         #expect(performed)
         let task = try #require(f.store.remoteSignInTask)
         #expect(await task.value == false)
-        #expect(kit.presenter.query("max_age", at: 1) == nil)
+        #expect(kit.presenter.query("max_age", at: 1) == "300", "the Tab goes on to take control")
         // Try Again moves a stopped bridge to reconnecting before it reopens, so a bridge still
         // stopped once the task has returned was never asked to reopen.
         guard case .stopped? = tab.remoteBridge?.snapshot.connection else {
@@ -135,6 +135,160 @@ struct RemoteSignInPreflightTests {
             return
         }
         #expect(channel.opens.buffered.isEmpty)
+    }
+
+    // MARK: - Creates and lookups that were refused (#1233)
+
+    private static func needed(recent: Bool, account: AccountRequirements = FakeOIDCServer.account) -> GatewayCallError {
+        .signInRequired(GatewaySignInNeeded(account: account, serverName: "gordon", recent: recent, appUnavailable: false))
+    }
+
+    /// Waits for what the Tab does now, then shows its state.
+    private func settle(_ tab: TabRuntime) async throws {
+        let bridge = try #require(tab.remoteBridge)
+        if let attach = bridge.pendingAttach { try #require(await awaitBounded { await attach.value }) }
+        tab.remote?.apply(bridge.snapshot)
+    }
+
+    /// A Project's Tab on `server`, stopped at its first call.
+    private func stoppedSlotTab(_ f: RemoteCreateFixture, _ server: ScriptedCreateServer, pane: Int = 0) async throws -> TabRuntime {
+        let spec = RemoteTabSpec(server: Self.gordon, request: RemoteCreateWaitHarness.slot(pane), channel: server, clock: TestClock())
+        let tab = try #require(f.store.openRemoteTerminal(spec, inPaneID: f.firstPane.id))
+        tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
+        try await settle(tab)
+        guard case .stopped = tab.remote?.connection else {
+            Issue.record("the Tab didn't stop: \(String(describing: tab.remote?.connection))")
+            throw CancellationError()
+        }
+        #expect(f.store.remoteTabOffers(for: tab).remedy == .signIn)
+        return tab
+    }
+
+    /// Sign In… on the Tab; whether the user signed in, nil when it isn't offered.
+    private func chooseSignIn(_ tabID: UUID, in store: AppStateStore) async -> Bool? {
+        guard store.performRemoteRemedy(tabID: tabID, openSettings: {}) else { return nil }
+        return await store.remoteSignInTask?.value
+    }
+
+    private final class Sink: TerminalInputSink {
+        let events = AsyncMailbox<String>()
+
+        func paste(text: String) -> Bool {
+            events.put(text)
+            return true
+        }
+
+        func pressReturn() -> Bool {
+            events.put("return")
+            return true
+        }
+    }
+
+    @Test func signingInCreatesTheTerminalAndTypesTheStartupCommandOnce() async throws {
+        let f = try RemoteProjectFixture(startupCommand: "make", panes: [.terminal(tabs: [ProjectTab(workingDirectory: ".", startupCommand: "make")])],
+                                         servers: [Self.boundGordon])
+        defer { f.tearDown() }
+        let kit = SignInKit()
+        f.store.accountSignIn = kit.store
+        let sink = Sink()
+        f.store.startupInputSinkFactory = { _ in sink }
+        f.store.startupReadinessClock = TestClock()
+        let server = ScriptedCreateServer([.refuse(RemoteCreateWaitTests.recentSignIn)])
+        f.store.remoteTabSpecFactory = { RemoteTabSpec(server: $0, request: $1, channel: server, clock: TestClock()) }
+        let session = try f.open()
+        f.store.armStartupCommands(of: f.project, in: session)
+        let tab = try #require(session.tree.allPanes.first?.tabs.first)
+        defer { tab.remoteBridge?.close() }
+        tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
+        try await settle(tab)
+        try #require(tab.remote?.connection == .stopped(.createFailed(RemoteCreateWaitTests.recentSignIn)))
+        #expect(kit.presenter.urls.isEmpty)
+        #expect(await chooseSignIn(tab.id, in: f.store) == true)
+        #expect(kit.presenter.urls.count == 1)
+        #expect(kit.presenter.query("max_age") == "300")
+        try await settle(tab)
+        #expect(tab.remote?.terminalID == "new2")
+        #expect(sink.events.buffered.isEmpty)
+        let open = try #require(await server.inner.opens.next())
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.metadata(TerminalMetadata(workingDirectory: "/srv/repo"))))
+        try await settle(tab)
+        #expect(await sink.events.next() == "make")
+        #expect(await sink.events.next() == "return")
+        #expect(server.createCount == 2)
+        // Another sign-in on the running Tab types nothing.
+        f.store.retryRemoteTab(tabID: tab.id)
+        try await settle(tab)
+        #expect(sink.events.buffered.isEmpty)
+    }
+
+    @Test func signingInOnOneTabGoesOnWithAllOfThatAccount() async throws {
+        let (f, kit) = await fixture()
+        defer { f.tearDown() }
+        let server = ScriptedCreateServer(Array(repeating: .refuse(Self.needed(recent: true)), count: 3))
+        var tabs: [TabRuntime] = []
+        for pane in 0..<3 { tabs.append(try await stoppedSlotTab(f, server, pane: pane)) }
+        defer { tabs.forEach { $0.remoteBridge?.close() } }
+        #expect(await chooseSignIn(tabs[1].id, in: f.store) == true)
+        #expect(kit.presenter.urls.count == 2)
+        for tab in tabs {
+            try await settle(tab)
+            #expect(tab.remote?.terminalID != nil)
+        }
+        #expect(server.createCount == 6)
+        #expect(Set(tabs.compactMap { $0.remote?.terminalID }).count == 3)
+    }
+
+    @Test func tabsOfAnotherAccountStayAsTheyAre() async throws {
+        let (f, _) = await fixture()
+        defer { f.tearDown() }
+        let other = AccountRequirements(issuer: "https://other.example.test", audience: "belfry", recentSignInSeconds: 600)
+        let elsewhere = try await stoppedTab(f, channel: FakeRemoteChannel(), server: RemoteServerRef(pin: "bb22", name: "joe"),
+                                             reason: .failed(Self.needed(recent: true, account: other)))
+        let tab = try await stoppedSlotTab(f, ScriptedCreateServer([.refuse(Self.needed(recent: true))]))
+        defer { tab.remoteBridge?.close() }
+        #expect(await chooseSignIn(tab.id, in: f.store) == true)
+        try await settle(tab)
+        #expect(tab.remote?.terminalID != nil)
+        #expect(elsewhere.remoteBridge?.snapshot.connection == .stopped(.unavailable(Self.needed(recent: true, account: other))))
+    }
+
+    /// The lookup needs only a valid one, but the create after it a recent one.
+    @Test func aLookupWithoutASignInAsksForARecentOne() async throws {
+        let (f, kit) = await fixture()
+        defer { f.tearDown() }
+        let server = ScriptedCreateServer()
+        server.failLookups(Self.needed(recent: false))
+        let tab = try await stoppedSlotTab(f, server)
+        defer { tab.remoteBridge?.close() }
+        server.failLookups(nil)
+        #expect(await chooseSignIn(tab.id, in: f.store) == true)
+        #expect(kit.presenter.query("max_age", at: 1) == "300")
+        try await settle(tab)
+        #expect(tab.remote?.slotResolution == .created)
+        #expect(server.createCount == 1)
+    }
+
+    @Test func anObserverAsksForAnySignIn() async throws {
+        let (f, kit) = await fixture()
+        defer { f.tearDown() }
+        let tab = try await stoppedTab(f, channel: FakeRemoteChannel(), role: .observer, reason: .failed(Self.needed(recent: false)))
+        #expect(await chooseSignIn(tab.id, in: f.store) == true)
+        #expect(kit.presenter.urls.count == 2)
+        #expect(kit.presenter.query("max_age", at: 1) == nil)
+    }
+
+    @Test func aCancelledSignInLeavesTheTabAsItWas() async throws {
+        let (f, kit) = await fixture()
+        defer { f.tearDown() }
+        kit.presenter.cancels = true
+        let error = Self.needed(recent: true)
+        let server = ScriptedCreateServer([.refuse(error)])
+        let tab = try await stoppedSlotTab(f, server)
+        #expect(await chooseSignIn(tab.id, in: f.store) == false)
+        #expect(tab.remoteBridge?.snapshot.connection == .stopped(.createFailed(error)))
+        #expect(f.store.remoteTabOffers(for: tab).remedy == .signIn)
+        #expect(server.createCount == 1)
     }
 
     // MARK: - A restored Tab whose server had no saved name

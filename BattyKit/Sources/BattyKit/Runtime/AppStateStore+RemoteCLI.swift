@@ -321,6 +321,7 @@ extension AppStateStore {
             usage = after
         } catch {
             if case .belfry(.http(409, _)) = error { remoteServerDirectory.noteCreateRefused(pin: server.pin) }
+            if RemoteTerminalBridge.isUnanswered(error), !error.provesNothingWasSent { remoteTerminalRegistry.noteCreateUnanswered(pin: server.pin) }
             return .failure(RemoteErrorPayload(RemoteTerminalError(error, operation: .create, serverName: server.name, workingDirectory: request.workingDirectory)))
         }
         logger.notice("remote open: created \(created.id, privacy: .public) on \(server.logLabel, privacy: .public) for an agent, agent terminal \(agentLabels != nil, privacy: .public)")

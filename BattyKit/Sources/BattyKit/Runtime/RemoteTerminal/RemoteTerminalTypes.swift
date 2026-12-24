@@ -310,7 +310,9 @@ public nonisolated enum RemoteStopReason: Sendable, Equatable {
         case .notPaired: .openSettings
         case .unavailable(let error):
             RemoteTerminalError(error, operation: .info, serverName: serverName).remedy
-        case .refused, .gone, .createFailed, .notOwn, .released, .displaced: .none
+        case .createFailed(let error):
+            RemoteTerminalError(error, operation: .create, serverName: serverName).remedy
+        case .refused, .gone, .notOwn, .released, .displaced: .none
         }
     }
 }
