@@ -120,7 +120,9 @@ extension BackgroundListCommand: ChannelCommand {
     }
 
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] {
-        guard !json, case .object(let result)? = answer.result, case .int(let omitted)? = result["omitted"], omitted > 0 else { return [] }
+        guard !json, case .object(let result)? = answer.result else { return [] }
+        if case .array(let images)? = result["images"], images.isEmpty, case .string(let note)? = result["note"] { return [note] }
+        guard case .int(let omitted)? = result["omitted"], omitted > 0 else { return [] }
         return ["the answer was too long, so \(omitted) \(omitted == 1 ? "image was" : "images were") left out"]
     }
 }

@@ -325,17 +325,37 @@ extension AppStateStore {
 
     // MARK: - Background
 
-    /// Batty's own pictures that the user has downloaded: no id, address, path or digest, and
-    /// nothing of My Images or of catalogs the user added. Descriptions come only with a `set`.
+    /// Batty's own pictures: no id, address, path or digest, not which ones are downloaded, and
+    /// nothing of My Images or of catalogs the user added. Descriptions come only with a `set`. No
+    /// network.
     func programBackgroundList(set: String?) -> ChannelBackgroundList {
+        backgroundImages.hosted.loadBuiltInFromDisk()
+        guard let pictures = backgroundImages.hosted.builtInPictures() else {
+            return ChannelBackgroundList(images: [], note: ChannelBackgroundList.notLoadedNote)
+        }
         let wanted = set.map { BackgroundCatalogParser.plainText($0).lowercased() }
-        let images = backgroundImages.hosted.builtInImagesOnThisMac().filter { wanted == nil || $0.set.lowercased() == wanted }
+        let images = pictures.filter { wanted == nil || $0.set.lowercased() == wanted }
         let hasDescriptions = images.contains { $0.image.description != nil }
         return ChannelBackgroundList(
             images: images.map { .init(set: $0.set, title: $0.image.title, description: wanted == nil ? nil : $0.image.description) },
             note: !hasDescriptions ? nil : wanted == nil ? ChannelBackgroundList.nameASetNote : BackgroundListReply.authorsNote
         ).fitted()
     }
+
+    private static var downloadsPictureNote: String {
+        String(localized: "Batty doesn't have this background image on this Mac yet. If you click Allow, it downloads the image from batty.sstools.co and then sets it.")
+    }
+
+    static let pictureNotSet = "The image couldn't be downloaded or copied on the user's Mac, so the background is unchanged."
+
+    /// The picture a program asked for. `digest` is nil when it has no copy on this Mac.
+    private struct ProgramPicture {
+        let set: String
+        let image: HostedBackgroundImage
+        let digest: String?
+    }
+
+    private enum PictureResult { case set, notLoaded, changedMeanwhile }
 
     private func backgroundHolder(session: UUID?, tab: UUID?) -> (any ProgramBackgroundTarget)? {
         if let tab { return tabRuntime(id: tab) }
@@ -347,12 +367,17 @@ extension AppStateStore {
         guard let holder = backgroundHolder(session: sessionID, tab: apply.tab), let id = sessionID ?? apply.tab else { return .invalid("tab") }
         let current = holder.backgroundOverride
 
-        var found: HostedBackgroundsModel.ImageOnThisMac?
+        var found: ProgramPicture?
         if case .named(let name)? = apply.picture {
-            switch backgroundImages.hosted.builtInImageOnThisMac(set: name.set, title: name.image) {
+            let hosted = backgroundImages.hosted
+            hosted.loadBuiltInFromDisk()
+            switch hosted.lookUpBuiltIn(set: name.set, title: name.image) {
+            case .notLoaded: return .failed(ChannelBackgroundList.notLoadedNote)
             case .unknownSet: return .invalid("background-set")
             case .unknownImage: return .invalid("background-image")
-            case .found(let image): found = image
+            case .found(let picture):
+                let copy = hosted.builtInImagesOnThisMac().first { $0.image == picture.image }
+                found = ProgramPicture(set: picture.set, image: picture.image, digest: copy?.digest)
             }
         }
         guard apply.opacity == nil || found != nil || current?.imagePath != nil else { return .invalid("opacity") }
@@ -368,14 +393,15 @@ extension AppStateStore {
         }
 
         // The copy a level uses is in a folder named for the picture's digest, as the store's is.
-        let newPicture = found.flatMap { image in
-            current?.imagePath.flatMap(TerminalBackgroundImageImporter.digest(ofPath:)) == image.digest ? nil : image
+        // Without a copy to compare, a picture is always new.
+        let newPicture = found.flatMap { picture in
+            picture.digest != nil && current?.imagePath.flatMap(TerminalBackgroundImageImporter.digest(ofPath:)) == picture.digest ? nil : picture
         }
         let imagePath: String?? = if apply.picture == .following {
             .some(nil)
         } else if let newPicture {
             // Stands in for the copy, which is made on Allow.
-            .some(backgroundImages.hosted.imageDirectory.appendingPathComponent(newPicture.digest).path)
+            .some(backgroundImages.hosted.imageDirectory.appendingPathComponent(newPicture.digest ?? "new").path)
         } else {
             nil
         }
@@ -406,6 +432,7 @@ extension AppStateStore {
             sessionID: location.session.id, tabID: apply.tab, title: title,
             rows: backgroundRows(from: current, to: planned, picture: newPicture,
                                  namesImageOpacity: opacity != nil, namesTerminalOpacity: terminalOpacity != nil, on: holder),
+            note: newPicture.flatMap { $0.digest == nil ? Self.downloadsPictureNote : nil },
             action: .allow)
         if !isRequestingTab, let tab = apply.tab.flatMap({ tabRuntime(id: $0) }) {
             question.tabTitle = ChannelText.clip(TabTitleFormatter.chipTitle(for: tab), to: ChannelLimits.tabTitle)
@@ -418,25 +445,28 @@ extension AppStateStore {
                 return finish(.ok(answer(changed: true), message: nil))
             }
             Task {
-                let isSet = await self.setProgramPicture(newPicture, planned: planned, shown: current, session: sessionID, tab: apply.tab)
-                finish(isSet ? .ok(answer(changed: true), message: nil) : .failed(nil))
+                switch await self.setProgramPicture(newPicture, planned: planned, shown: current, session: sessionID, tab: apply.tab) {
+                case .set: finish(.ok(answer(changed: true), message: nil))
+                case .notLoaded: finish(.failed(Self.pictureNotSet))
+                case .changedMeanwhile: finish(.failed(nil))
+                }
             }
         }))
     }
 
-    /// Copies the picture as the picker does, from this Mac only, then sets it if the level still
-    /// has the background that the question showed.
+    /// After the user's Allow. Downloads the picture if it isn't here, copies it as the picker does,
+    /// then sets it if the level still has the background that the question showed.
     private func setProgramPicture(
-        _ picture: HostedBackgroundsModel.ImageOnThisMac, planned: TerminalBackgroundSettings?, shown: TerminalBackgroundSettings?,
+        _ picture: ProgramPicture, planned: TerminalBackgroundSettings?, shown: TerminalBackgroundSettings?,
         session: UUID?, tab: UUID?
-    ) async -> Bool {
+    ) async -> PictureResult {
         let images = backgroundImages
-        guard let path = await images.hosted.store.localPath(for: picture.image),
-              let copy = await backgroundImageImporter.adoptImage(path: path, from: images.pickSources),
-              let holder = backgroundHolder(session: session, tab: tab), holder.backgroundOverride == shown
-        else { return false }
+        guard let path = await images.hosted.select(picture.image).value,
+              let copy = await backgroundImageImporter.adoptImage(path: path, from: images.pickSources)
+        else { return .notLoaded }
+        guard let holder = backgroundHolder(session: session, tab: tab), holder.backgroundOverride == shown else { return .changedMeanwhile }
         holder.setBackgroundOverride(planned?.withImagePath(copy))
-        return true
+        return .set
     }
 
     /// What the target shows now against what it will show, whichever level that comes from. A
@@ -444,7 +474,7 @@ extension AppStateStore {
     /// and clearing it can bring one back. A field the program named has a row even when only its
     /// source changes.
     private func backgroundRows(
-        from current: TerminalBackgroundSettings?, to planned: TerminalBackgroundSettings?, picture: HostedBackgroundsModel.ImageOnThisMac?,
+        from current: TerminalBackgroundSettings?, to planned: TerminalBackgroundSettings?, picture: ProgramPicture?,
         namesImageOpacity: Bool, namesTerminalOpacity: Bool, on target: any ProgramBackgroundTarget
     ) -> [RemoteRequestQuestion.Row] {
         let appWide = backgroundGate.settings()
@@ -464,7 +494,7 @@ extension AppStateStore {
         func identity(_ value: TerminalBackgroundSettings) -> String? {
             value.imagePath.map { TerminalBackgroundImageImporter.digest(ofPath: $0) ?? $0 }
         }
-        let isOtherPicture = if let picture { identity(before) != picture.digest } else { identity(before) != identity(after) }
+        let isOtherPicture = if let picture { picture.digest == nil || identity(before) != picture.digest } else { identity(before) != identity(after) }
         if isOtherPicture || picture != nil || clears {
             add(String(localized: "Background"), before.imagePath.map(pictureName(path:)) ?? "",
                 picture.map { "\($0.image.title) (\($0.set))" } ?? after.imagePath.map(pictureName(path:)) ?? "",

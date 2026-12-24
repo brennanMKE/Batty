@@ -291,6 +291,15 @@ private func previewOffer(
         paneID: UUID()) { _ in }
 }
 
+#Preview("Picture that isn't on this Mac") {
+    RemoteRequestQuestionView(
+        offer: previewOffer("A program on cameron wants to change this Session",
+                            [.init(label: "Background", before: "", after: "Blue Waves (Abstract)"),
+                             .init(label: "Image Opacity", before: "", after: "30%")],
+                            note: "Batty doesn't have this background image on this Mac yet. If you click Allow, it downloads the image from batty.sstools.co and then sets it."),
+        paneID: UUID()) { _ in }
+}
+
 #Preview("Review") {
     RemoteRequestQuestionView(
         offer: previewOffer("A program on cameron wants to save this Session as a Project",

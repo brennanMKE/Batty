@@ -206,20 +206,6 @@ final class HostedBackgroundsModel {
         }
     }
 
-    enum ImageOnThisMacLookup: Equatable {
-        case found(ImageOnThisMac), unknownSet, unknownImage
-    }
-
-    /// One of `builtInImagesOnThisMac` by set and title, both case-insensitive. A set with no
-    /// picture here is as unknown as one that doesn't exist.
-    func builtInImageOnThisMac(set: String, title: String) -> ImageOnThisMacLookup {
-        let set = BackgroundCatalogParser.plainText(set), title = BackgroundCatalogParser.plainText(title)
-        let inSet = builtInImagesOnThisMac().filter { $0.set.lowercased() == set.lowercased() }
-        guard !inSet.isEmpty else { return .unknownSet }
-        let matches = inSet.filter { $0.image.title.lowercased() == title.lowercased() }
-        return matches.count == 1 ? .found(matches[0]) : .unknownImage
-    }
-
     struct BuiltInImage: Equatable {
         let set: String
         let image: HostedBackgroundImage
@@ -234,6 +220,33 @@ final class HostedBackgroundsModel {
             set.images.filter { $0.title.lowercased() == title.lowercased() }.map { BuiltInImage(set: set.name, image: $0) }
         }
         return matches.count == 1 ? matches[0] : nil
+    }
+
+    /// The pictures of the loaded built-in catalog that a program may name, in its order, downloaded
+    /// or not. Nil when none is loaded, or before the user's first Browse. Loads nothing. A catalog
+    /// may give a picture an address on another host; those are left out, because the question
+    /// promises a download from Batty's own.
+    func builtInPictures() -> [BuiltInImage]? {
+        guard hasBrowsed, let catalog = catalogs.first(where: \.isBuiltIn)?.catalog else { return nil }
+        return catalog.sets.flatMap { set in
+            set.images.filter { $0.full.host == BackgroundCatalog.builtInURL.host }.map { BuiltInImage(set: set.name, image: $0) }
+        }
+    }
+
+    enum BuiltInLookup: Equatable {
+        case found(BuiltInImage), unknownSet, unknownImage, notLoaded
+    }
+
+    /// One of `builtInPictures` for a program's request, which is told which name is wrong. The
+    /// names are cleaned and matched as in `builtInImage`. It never tells whether the picture is
+    /// downloaded, and a set of a catalog the user added is as unknown as one that doesn't exist.
+    func lookUpBuiltIn(set: String, title: String) -> BuiltInLookup {
+        guard let pictures = builtInPictures() else { return .notLoaded }
+        let set = BackgroundCatalogParser.plainText(set), title = BackgroundCatalogParser.plainText(title)
+        let inSet = pictures.filter { $0.set.lowercased() == set.lowercased() }
+        guard !inSet.isEmpty else { return .unknownSet }
+        let matches = inSet.filter { $0.image.title.lowercased() == title.lowercased() }
+        return matches.count == 1 ? .found(matches[0]) : .unknownImage
     }
 
     /// `builtInImage` with its full copy on this Mac, downloaded if it isn't here yet. For a
@@ -307,6 +320,21 @@ final class HostedBackgroundsModel {
                     $0.failingSince = checks.failingSince
                 }
             }
+        }
+    }
+
+    /// `loadCachedStates` for the built-in catalog only, without an `await`, so that answering a
+    /// program's request is one step. No network, and nothing before the user's first Browse. It
+    /// writes observed state: call it from a request, never from a view.
+    func loadBuiltInFromDisk() {
+        let url = BackgroundCatalog.builtInURL
+        guard hasBrowsed, state(url) == nil else { return }
+        let cached = cache.readCatalog(for: url)
+        let checks = cached?.state ?? cache.readState(for: url)
+        update(url) {
+            $0.catalog = cached?.catalog
+            $0.lastChecked = checks.lastChecked
+            $0.failingSince = checks.failingSince
         }
     }
 

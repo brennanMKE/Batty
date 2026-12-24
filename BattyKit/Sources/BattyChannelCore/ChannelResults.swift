@@ -133,8 +133,9 @@ public nonisolated struct ChannelBackgroundEdit: Codable, Sendable, Equatable {
     }
 }
 
-/// `background.list`: the names of Batty's own pictures that are on this Mac already, with their
-/// descriptions only when the request names a set. All of them would not fit an answer.
+/// `background.list`: the names of all of Batty's own pictures, with their descriptions only when the
+/// request names a set. All of them would not fit an answer. Nothing in it depends on which
+/// pictures are downloaded.
 public nonisolated struct ChannelBackgroundList: Codable, Sendable, Equatable {
     public struct Image: Codable, Sendable, Equatable {
         public let set: String
@@ -148,6 +149,8 @@ public nonisolated struct ChannelBackgroundList: Codable, Sendable, Equatable {
         }
     }
 
+    /// Why there are no pictures, when Batty has no catalog of them.
+    public static let notLoadedNote = "Batty hasn't loaded its Background Sets. They load when the user opens Background Sets in Batty on their Mac."
     public static let nameASetNote = "Name a set to get a description of each of its images too."
 
     public let images: [Image]

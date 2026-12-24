@@ -93,6 +93,26 @@ struct RemoteChannelEditTests {
         #expect(try ChannelDispatch(["background", "list"], channel: newer).json == .object(["shape": .string("newer")]))
     }
 
+    @Test func anEmptyListSaysWhy() throws {
+        let note = ChannelBackgroundList.notLoadedNote
+        let empty = try ChannelJSON(encoding: ChannelBackgroundList(images: [], note: note))
+        let run = try ChannelDispatch(["background", "list"], channel: ScriptedChannelTransport(result: empty))
+        #expect(run.output == ["No background images."] && run.exitCode == 0)
+        #expect(run.reports == ["\(Self.prefix)answered by Batty on MacBook", "\(Self.prefix)\(note)"])
+        let json = try ChannelDispatch(["background", "list", "--json"], channel: ScriptedChannelTransport(result: empty))
+        #expect(json.reports.isEmpty)
+        guard case .object(let fields) = try json.json else {
+            Issue.record("no JSON object")
+            return
+        }
+        #expect(fields["note"] == .string(note))
+
+        // A note about pictures that are there is in the JSON only.
+        let full = ChannelBackgroundList(images: [.init(set: "Sea", title: "Harbor")], note: "Another note.")
+        #expect(try ChannelDispatch(["background", "list"], channel: ScriptedChannelTransport(result: try ChannelJSON(encoding: full))).reports
+            == ["\(Self.prefix)answered by Batty on MacBook"])
+    }
+
     @Test func editsPrintNothing() throws {
         for arguments in Self.edits {
             for result in [ChannelJSON.object(["changed": .bool(true)]), .object(["shape": .string("newer")])] {

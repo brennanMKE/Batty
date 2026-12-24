@@ -186,6 +186,14 @@ struct RemoteRequestQuestionViewTests {
         #expect(!Hosted([.init(label: "Name", before: "a", after: "b")]).texts.contains { $0.text == note })
     }
 
+    @Test func theDownloadNoteIsShownInFull() {
+        let note = "Batty doesn't have this background image on this Mac yet. If you click Allow, it downloads the image from batty.sstools.co and then sets it."
+        let hosted = Hosted([.init(label: "Background", before: "", after: "Blue Waves (Abstract)"),
+                             .init(label: "Image Opacity", before: "", after: "30%")], note: note)
+        #expect(hosted.scrollView == nil)
+        for shown in [note, "Blue Waves (Abstract)", "30%", "Allow", "Don't Allow"] { #expect(hosted.shows(shown), "\(shown)") }
+    }
+
     /// The most text a Reminder can have, old and new.
     @Test(arguments: ["W", "lorem "])
     func theLongestReminderFits(_ word: String) {

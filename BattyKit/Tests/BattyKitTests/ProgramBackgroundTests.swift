@@ -6,8 +6,8 @@ import BattyXPCCore
 import Foundation
 import Testing
 
-/// `background.apply` and `background.list` from a program in a remote terminal. Pictures are
-/// downloaded first, as the user would; a request itself must fetch nothing.
+/// `background.apply` and `background.list` from a program in a remote terminal. A request itself
+/// must fetch nothing and must not tell which pictures are downloaded; only Allow may download.
 @MainActor
 struct ProgramBackgroundTests {
     typealias Row = RemoteRequestQuestion.Row
@@ -49,6 +49,54 @@ struct ProgramBackgroundTests {
         return answer
     }
 
+    private static let redURL = URL(string: "https://batty.sstools.co/backgrounds/red.png")!
+    private static let red = picture("Abstract", "Red Waves")
+    private static let downloadNote = "Batty doesn't have this background image on this Mac yet. If you click Allow, it downloads the image from batty.sstools.co and then sets it."
+
+    /// As after a relaunch, with automatic checks off.
+    private func relaunch() {
+        store.backgroundImages = world.newBackgroundImages(for: store)
+        #expect(hosted.catalogs.isEmpty)
+    }
+
+    /// The last answer's bytes without the id of its request.
+    private func lastBytes() throws -> String {
+        let text = String(decoding: try #require(f.bytes.last), as: UTF8.self)
+        let id = try #require(f.answers.last?.id).uuidString
+        #expect(text.contains(id))
+        return text.replacingOccurrences(of: id, with: "")
+    }
+
+    private func decline() throws {
+        let offers = try f.offers(tab)
+        offers.decline(try #require(offers.offer).id)
+    }
+
+    /// Removes the full copy of a picture, as if it had never been downloaded.
+    private func removeCopy(of title: String) throws {
+        let digest = try #require(hosted.builtInImagesOnThisMac().first { $0.image.title == title }).digest
+        try FileManager.default.removeItem(at: world.hostedFolder.appendingPathComponent(digest))
+    }
+
+    /// A catalog the user added: one set of its own, and one with the name of a built-in set.
+    private func addCatalog() async throws {
+        let added = URL(string: "https://catalogs.example.com/catalog.json")!
+        func set(_ name: String, _ title: String, _ id: String) throws -> [String: Any] {
+            world.catalogFetcher.set(.ok(try BackgroundTestImage.encoded(width: 90)), for: URL(string: "https://catalogs.example.com/\(id).png")!)
+            return ["name": name, "images": [["title": title, "full": "\(id).png", "thumbnail": "\(id)-thumb.png"]]]
+        }
+        let sets = [try set("Private", "Plan", "plan"), try set("Abstract", "Secret", "secret")]
+        world.catalogFetcher.set(.ok(CatalogJSON.data(["sets": sets])), for: added)
+        #expect(await hosted.addCatalog(added.absoluteString) == .success(added))
+        for image in try #require(hosted.catalogs.last?.catalog).allImages { try #require(await hosted.select(image).value != nil) }
+    }
+
+    private func addOwnPicture() async throws -> String {
+        _ = try await world.copy(in: world.appWideFolder, width: 300, named: "HIDDEN-PHOTO.png")
+        await store.backgroundImages.refresh()
+        return try #require(store.backgroundImages.entries.first).name
+    }
+
     // MARK: - The list
 
     private func list(_ set: String? = nil) throws -> ChannelBackgroundList {
@@ -57,22 +105,81 @@ struct ProgramBackgroundTests {
         return try #require(answer.result(as: ChannelBackgroundList.self))
     }
 
-    @Test func onlyDownloadedBuiltInPicturesAreListed() async throws {
+    @Test func everyBuiltInPictureIsListed() async throws {
         try await loadCatalog()
         let fetches = world.catalogFetcher.requests.count
-        let blue = ChannelBackgroundList.Image(set: "Abstract", title: "Blue Waves")
-        #expect(try list() == ChannelBackgroundList(images: [blue, .init(set: "Sea", title: "Harbor")]))
-        #expect(try list("abstract").images == [blue])
-        #expect(try list("No Such Set").images.isEmpty)
+        let abstract = [ChannelBackgroundList.Image(set: "Abstract", title: "Blue Waves"), .init(set: "Abstract", title: "Red Waves")]
+        #expect(try list() == ChannelBackgroundList(
+            images: abstract + [.init(set: "Sea", title: "Harbor"), .init(set: "Deep Space", title: "Orbit at Sunrise")]))
+        #expect(try list("abstract") == ChannelBackgroundList(images: abstract))
+        #expect(try list("No Such Set") == ChannelBackgroundList(images: []))
         #expect(world.catalogFetcher.requests.count == fetches)
+    }
+
+    @Test func theListIsTheSameWhateverIsDownloaded() async throws {
+        var seen: [[String]] = []
+        for titles in [[], ["Red Waves", "Harbor"], ["Blue Waves", "Red Waves", "Harbor", "Orbit at Sunrise"]] {
+            try await loadCatalog(downloading: titles, described: true)
+            #expect(Set(hosted.builtInImagesOnThisMac().map(\.image.title)) == Set(titles))
+            let fetches = world.catalogFetcher.requests.count
+            seen.append(try [nil, "Abstract", "Sea"].map { set in
+                #expect(try !list(set).images.isEmpty)
+                return try lastBytes()
+            })
+            #expect(world.catalogFetcher.requests.count == fetches)
+        }
+        #expect(seen[0] == seen[1] && seen[1] == seen[2])
+    }
+
+    @Test func aCatalogOnDiskIsListedAfterARelaunch() async throws {
+        try await loadCatalog(downloading: [])
+        let before = try list()
+        let fetches = world.catalogFetcher.requests.count
+        relaunch()
+        #expect(try list() == before && before.images.count == 4)
+        #expect(world.catalogFetcher.requests.count == fetches)
+    }
+
+    /// Every name gets one answer, whether or not a catalog is on disk or shown in Settings.
+    @Test func aUserWhoNeverOpenedBackgroundSetsCausesNoRequest() async throws {
+        try await addCatalog()
+        let own = try await addOwnPicture()
+        let fetches = world.catalogFetcher.requests.count
+        var lists: Set<String> = [], refusals: Set<String> = []
+        for isOnDisk in [false, true] {
+            if isOnDisk {
+                let sets = [["name": "Abstract", "images": [["title": "Blue Waves", "full": "blue.png", "thumbnail": "blue-thumb.png"]]]]
+                await hosted.cache.store(body: CatalogJSON.data(["sets": sets]), validators: HostedValidators(), for: BackgroundCatalog.builtInURL, at: world.clock.now)
+                #expect(hosted.cache.readCatalog(for: BackgroundCatalog.builtInURL) != nil)
+                _ = try list()
+                #expect(hosted.catalogs.filter(\.isBuiltIn).isEmpty)
+                await hosted.loadCatalogRows()
+                #expect(hosted.catalogs.first?.catalog != nil && hosted.catalogs.first?.isBuiltIn == true)
+            }
+            for (set, title) in [("Abstract", "Blue Waves"), ("Abstract", "Secret"), ("Private", "Plan"), (AppStateStore.myImagesSetName, own), ("No Such Set", "Nothing")] {
+                for named in [nil, set] {
+                    #expect(try list(named) == ChannelBackgroundList(images: [], note: ChannelBackgroundList.notLoadedNote))
+                    lists.insert(try lastBytes())
+                }
+                let answer = try f.answer(.backgroundApply, Self.picture(set, title), from: tab, to: store)
+                #expect(answer.status == .failed && answer.message == ChannelBackgroundList.notLoadedNote && answer.field == nil)
+                refusals.insert(try lastBytes())
+            }
+        }
+        #expect(lists.count == 1 && refusals.count == 1)
+        #expect(world.catalogFetcher.requests.count == fetches)
+        #expect(!hosted.hasBrowsed && mine.backgroundOverride == nil)
     }
 
     @Test func descriptionsComeOnlyWithASet() async throws {
         try await loadCatalog(described: true)
         #expect(try list() == ChannelBackgroundList(
-            images: [.init(set: "Abstract", title: "Blue Waves"), .init(set: "Sea", title: "Harbor")], note: ChannelBackgroundList.nameASetNote))
+            images: [.init(set: "Abstract", title: "Blue Waves"), .init(set: "Abstract", title: "Red Waves"),
+                     .init(set: "Sea", title: "Harbor"), .init(set: "Deep Space", title: "Orbit at Sunrise")],
+            note: ChannelBackgroundList.nameASetNote))
         #expect(try list("abstract") == ChannelBackgroundList(
-            images: [.init(set: "Abstract", title: "Blue Waves", description: "About Blue Waves")], note: BackgroundListReply.authorsNote))
+            images: [.init(set: "Abstract", title: "Blue Waves", description: "About Blue Waves"),
+                     .init(set: "Abstract", title: "Red Waves", description: "About Red Waves")], note: BackgroundListReply.authorsNote))
         #expect(try list("No Such Set") == ChannelBackgroundList(images: []))
     }
 
@@ -111,7 +218,9 @@ struct ProgramBackgroundTests {
         let text = String(decoding: try ChannelJSON.compactData(result), as: UTF8.self)
         let digests = HostedImageStore.records(in: world.hostedFolder).map(\.digest)
         #expect(digests.count == 2)
-        for marker in digests + ["/", "http", "png", "digest", "download"] { #expect(!text.contains(marker), "\(marker)") }
+        for marker in digests + ["/", "http", "png", "digest", "download"] {
+            #expect(!text.contains(marker) && !ChannelBackgroundList.notLoadedNote.contains(marker), "\(marker)")
+        }
     }
 
     @Test func aLongListIsCut() throws {
@@ -127,31 +236,34 @@ struct ProgramBackgroundTests {
 
     @Test func myImagesAndAddedCatalogsLookUnknown() async throws {
         try await loadCatalog()
-        let added = URL(string: "https://catalogs.example.com/catalog.json")!
-        try HostedCatalogServer(fetcher: world.catalogFetcher).serve(added)
-        #expect(await hosted.addCatalog(added.absoluteString) == .success(added))
-        let theirs = try #require(hosted.catalogs.last?.catalog?.sets.first)
-        try #require(await hosted.select(theirs.images[0]).value != nil)
-        _ = try await world.copy(in: world.appWideFolder, width: 300, named: "HIDDEN-PHOTO.png")
-        await store.backgroundImages.refresh()
-        let own = try #require(store.backgroundImages.entries.first)
+        try await addCatalog()
+        let own = try await addOwnPicture()
 
-        #expect(try list().images.map(\.set) == ["Abstract", "Sea"])
-        var answers: [Data] = []
-        for (set, title) in [(theirs.name, theirs.images[0].title), (AppStateStore.myImagesSetName, own.name), ("No Such Set", "Nothing")] {
-            #expect(try list(set).images.isEmpty)
-            let answer = try f.answer(.backgroundApply, Self.picture(set, title), from: tab, to: store)
-            #expect(answer.status == .invalid && answer.field == "background-set")
-            answers.append(try #require(f.bytes.last))
+        #expect(try list().images.map(\.set) == ["Abstract", "Abstract", "Sea", "Deep Space"])
+        #expect(try list("Abstract").images.map(\.title) == ["Blue Waves", "Red Waves"])
+        func refusals(_ names: [(String, String)], field: String) throws -> Set<String> {
+            Set(try names.map { set, title in
+                let answer = try f.answer(.backgroundApply, Self.picture(set, title), from: tab, to: store)
+                #expect(answer.status == .invalid && answer.field == field, "\(set), \(title)")
+                return try lastBytes()
+            })
         }
-        #expect(answers.allSatisfy { !String(decoding: $0, as: UTF8.self).contains("HIDDEN") })
+        let unknown = [("Private", "Plan"), (AppStateStore.myImagesSetName, own), ("No Such Set", "Nothing")]
+        #expect(try refusals(unknown, field: "background-set").count == 1)
+        #expect(try refusals([("Abstract", "Secret"), ("Abstract", own), ("Abstract", "Nothing")], field: "background-image").count == 1)
+        let lists = try unknown.map { set, _ in
+            #expect(try list(set).images.isEmpty)
+            return try lastBytes()
+        }
+        #expect(Set(lists).count == 1)
+        #expect(f.bytes.allSatisfy { !String(decoding: $0, as: UTF8.self).contains("HIDDEN") })
     }
 
-    @Test func aPictureThatIsNotHereIsInvalidAndNotFetched() async throws {
+    @Test func anUnknownPictureIsInvalidAndNotFetched() async throws {
         try await loadCatalog(downloading: ["Blue Waves"])
         let fetches = world.catalogFetcher.requests.count
-        for (set, title, field) in [("Abstract", "Red Waves", "background-image"), ("Abstract", "Nothing", "background-image"),
-                                    ("Sea", "Harbor", "background-set"), ("Nothing", "Harbor", "background-set")] {
+        for (set, title, field) in [("Abstract", "Nothing", "background-image"), ("Sea", "Nothing", "background-image"),
+                                    ("Sea", "Red Waves", "background-image"), ("Nothing", "Harbor", "background-set")] {
             let answer = try f.answer(.backgroundApply, Self.picture(set, title), from: tab, to: store)
             #expect(answer.status == .invalid && answer.field == field, "\(set), \(title)")
         }
@@ -159,11 +271,287 @@ struct ProgramBackgroundTests {
         #expect(mine.backgroundOverride == nil)
     }
 
-    @Test func anUnloadedCatalogIsNotLoaded() throws {
-        #expect(try list().images.isEmpty)
-        #expect(try f.answer(.backgroundApply, Self.picture("Abstract", "Blue Waves"), from: tab, to: store).field == "background-set")
-        #expect(world.catalogFetcher.requests.isEmpty)
-        #expect(hosted.catalogs.isEmpty && !hosted.hasBrowsed)
+    // MARK: - A picture that isn't on this Mac
+
+    @Test func aPictureThatIsNotHereIsAskedAboutAndSaysSo() async throws {
+        try await loadCatalog(downloading: ["Blue Waves"])
+        let fetches = world.catalogFetcher.requests.count
+        try f.send(.backgroundApply, Self.picture("abstract", "red waves"), from: tab, to: store)
+        let question = try #require(try f.question(tab))
+        #expect(question.rows == [.init(label: "Background", before: "", after: "Red Waves (Abstract)"),
+                                  .init(label: "Image Opacity", before: "", after: "30%")])
+        #expect(question.note == Self.downloadNote && question.action == .allow)
+        #expect(f.answers.isEmpty && mine.backgroundOverride == nil)
+        #expect(world.catalogFetcher.requests.count == fetches)
+    }
+
+    @Test func aDownloadedPictureHasNoNote() async throws {
+        try await loadCatalog()
+        try f.send(.backgroundApply, Self.picture("Abstract", "Blue Waves"), from: tab, to: store)
+        let question = try #require(try f.question(tab))
+        #expect(question.note == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func allowDownloadsOnlyThatPictureThenSetsIt(isRelaunched: Bool) async throws {
+        try await loadCatalog(downloading: ["Blue Waves"])
+        if isRelaunched { relaunch() }
+        // A catalog check would be due.
+        await world.clock.advance(by: .seconds(HostedBackgroundsModel.refreshInterval * 2))
+        let fetches = world.catalogFetcher.requests.count
+        try f.send(.backgroundApply, Self.red.merging(["opacity": .int(45)]) { $1 }, from: tab, to: store)
+        #expect(world.catalogFetcher.requests.count == fetches)
+        let answer = try await allowAndWait()
+        #expect(world.catalogFetcher.requestedURLs.dropFirst(fetches) == [Self.redURL])
+        let path = try #require(mine.backgroundOverride?.imagePath)
+        #expect(path.hasPrefix(world.paneFolder.path) && FileManager.default.fileExists(atPath: path))
+        let served = try BackgroundTestImage.encoded(width: 65)
+        #expect(TerminalBackgroundImageImporter.digest(ofPath: path) == BackgroundTestImage.digest(of: served))
+        #expect(mine.backgroundOverride?.imageOpacity == 0.45)
+        #expect(other.backgroundOverride == nil && tab.backgroundOverride == nil)
+        #expect(answer.status == .ok && answer.message == nil)
+        #expect(answer.result == .object([
+            "level": .string("session"), "id": .string(mine.id.uuidString), "changed": .bool(true), "followsNextLevel": .bool(false),
+            "set": .string("Abstract"), "image": .string("Red Waves"), "imageOpacityPercent": .int(45),
+        ]))
+        #expect(try f.answer(.backgroundApply, Self.red, from: tab, to: store).result(as: ChannelBackgroundEdit.self)?.changed == false)
+    }
+
+    @Test func dontAllowDownloadsNothing() async throws {
+        try await loadCatalog(downloading: [])
+        let fetches = world.catalogFetcher.requests.count
+        try f.send(.backgroundApply, Self.red, from: tab, to: store)
+        try decline()
+        #expect(f.answers.map(\.status) == [.declined])
+        #expect(world.catalogFetcher.requests.count == fetches)
+        #expect(hosted.fetches.isEmpty && mine.backgroundOverride == nil)
+    }
+
+    @Test func aFailedDownloadChangesNothingAndSaysSo() async throws {
+        try await loadCatalog(downloading: [])
+        world.catalogFetcher.set(.failure(.unreachable), for: Self.redURL)
+        mine.setBackgroundOverride(projectBackgroundValue(path: nil))
+        try f.send(.backgroundApply, Self.red, from: tab, to: store)
+        let answer = try await allowAndWait()
+        #expect(answer.status == .failed && answer.message == AppStateStore.pictureNotSet && answer.result == nil)
+        #expect(mine.backgroundOverride == projectBackgroundValue(path: nil))
+        #expect(try f.offers(tab).isBusy == false)
+    }
+
+    /// Allows Red Waves and returns once its download has started; it is held until released.
+    private func allowAndHoldTheDownload(_ more: [String: ChannelJSON] = [:]) async throws {
+        world.catalogFetcher.hold(Self.redURL)
+        let fetches = world.catalogFetcher.requests.count
+        try f.send(.backgroundApply, Self.red.merging(more) { $1 }, from: tab, to: store)
+        try f.allow(tab)
+        #expect(await world.catalogFetcher.waitForRequests(fetches + 1))
+        #expect(try f.offers(tab).isBusy && f.answers.isEmpty)
+    }
+
+    /// The next change of `session`'s background, as an event.
+    private func nextBackground(of session: SessionRuntime) -> AsyncMailbox<Void> {
+        let changes = AsyncMailbox<Void>()
+        withObservationTracking { _ = session.backgroundOverride } onChange: { changes.put(()) }
+        return changes
+    }
+
+    @Test func aChangeWhileDownloadingFailsAndKeepsTheUsersChoice() async throws {
+        try await loadCatalog(downloading: [])
+        try await allowAndHoldTheDownload()
+        mine.setBackgroundOverride(secondBackgroundValue(path: nil))
+        let answer = try await f.answer(after: { world.catalogFetcher.release(Self.redURL) })
+        #expect(answer.status == .failed && answer.message == nil)
+        #expect(mine.backgroundOverride == secondBackgroundValue(path: nil))
+    }
+
+    /// The question names batty.sstools.co, so nothing else may be named or fetched.
+    @Test func aPictureOnAnotherHostIsUnknown() async throws {
+        try await loadCatalog(downloading: [])
+        let sets = [["name": "Abstract", "images": [
+            ["title": "Blue Waves", "full": "blue.png", "thumbnail": "blue-thumb.png"],
+            ["title": "Elsewhere", "full": "https://images.example.com/x.png", "thumbnail": "x-thumb.png"],
+        ]], ["name": "Away", "images": [["title": "Far", "full": "https://images.example.com/far.png", "thumbnail": "far-thumb.png"]]]]
+        await hosted.cache.store(body: CatalogJSON.data(["sets": sets]), validators: HostedValidators(), for: BackgroundCatalog.builtInURL, at: world.clock.now)
+        relaunch()
+        let fetches = world.catalogFetcher.requests.count
+        #expect(try list().images == [.init(set: "Abstract", title: "Blue Waves")])
+        #expect(hosted.catalogs.first?.catalog?.allImages.count == 3)
+        for (set, title, field) in [("Abstract", "Elsewhere", "background-image"), ("Away", "Far", "background-set")] {
+            let answer = try f.answer(.backgroundApply, Self.picture(set, title), from: tab, to: store)
+            #expect(answer.status == .invalid && answer.field == field)
+        }
+        #expect(world.catalogFetcher.requests.count == fetches)
+    }
+
+    @Test func twoTabsAskingForOnePictureShareItsDownload() async throws {
+        try await loadCatalog(downloading: [])
+        let fetches = world.catalogFetcher.requests.count
+        try await allowAndHoldTheDownload()
+        try f.send(.backgroundApply, Self.red.merging(["tab": .string(beside.id.uuidString)]) { $1 }, from: beside, to: store)
+        #expect(try f.question(beside)?.note == Self.downloadNote)
+        try f.allow(beside)
+        _ = try await f.answer(after: { world.catalogFetcher.release(Self.redURL) })
+        if f.answers.count < 2 { _ = try await f.answer(after: {}) }
+        #expect(f.answers.map(\.status) == [.ok, .ok])
+        #expect(world.catalogFetcher.requestedURLs.dropFirst(fetches) == [Self.redURL])
+        #expect(mine.backgroundOverride?.imagePath != nil && mine.backgroundOverride?.imagePath == beside.backgroundOverride?.imagePath)
+    }
+
+    @Test func aCancelledDownloadChangesNothingAndSaysSo() async throws {
+        try await loadCatalog(downloading: [])
+        try await allowAndHoldTheDownload()
+        let answer = try await f.answer(after: {
+            hosted.cancelFetch(HostedImageKey(url: Self.redURL))
+            world.catalogFetcher.release(Self.redURL)
+        })
+        #expect(answer.status == .failed && answer.message == AppStateStore.pictureNotSet)
+        #expect(mine.backgroundOverride == nil)
+    }
+
+    @Test func theTargetClosingWhileDownloadingChangesNothingElse() async throws {
+        try await loadCatalog(downloading: [])
+        try await allowAndHoldTheDownload(["tab": .string(beside.id.uuidString)])
+        store.windows[0].closeTab(id: beside.id)
+        #expect(store.tabRuntime(id: beside.id) == nil)
+        let answer = try await f.answer(after: { world.catalogFetcher.release(Self.redURL) })
+        #expect(answer.status == .failed)
+        #expect(mine.backgroundOverride == nil && tab.backgroundOverride == nil && other.backgroundOverride == nil)
+    }
+
+    /// Asked of the change itself: closing the Session also closes the asking Tab.
+    @Test func theSessionClosingWhileDownloadingChangesNothingElse() async throws {
+        try await loadCatalog(downloading: [])
+        world.catalogFetcher.hold(Self.redURL)
+        let fetches = world.catalogFetcher.requests.count
+        let location = try #require(store.windows[0].locate(tabID: tab.id))
+        let apply = ChannelBackgroundApply(picture: .named(ChannelBackground(set: "Abstract", image: "Red Waves")),
+                                           opacity: nil, terminalOpacity: nil, session: nil, tab: nil)
+        guard case .change(let change) = store.prepareProgramChange(.backgroundApply(apply), at: location) else {
+            Issue.record("not a change")
+            return
+        }
+        let failed = AsyncMailbox<Bool>()
+        change.perform { outcome in
+            if case .failed = outcome { failed.put(true) } else { failed.put(false) }
+        }
+        #expect(await world.catalogFetcher.waitForRequests(fetches + 1))
+        store.windows[0].removeSession(id: mine.id)
+        world.catalogFetcher.release(Self.redURL)
+        #expect(await failed.next() == true)
+        #expect(mine.backgroundOverride == nil && other.backgroundOverride == nil)
+    }
+
+    @Test func theAskingTabClosingWhileDownloadingStillSetsThePicture() async throws {
+        try await loadCatalog(downloading: [])
+        try await allowAndHoldTheDownload()
+        store.windows[0].closeTab(id: tab.id)
+        #expect(store.tabRuntime(id: tab.id) == nil)
+        let changes = nextBackground(of: mine)
+        world.catalogFetcher.release(Self.redURL)
+        #expect(await changes.next() != nil)
+        #expect(mine.backgroundOverride?.imagePath != nil && f.answers.isEmpty)
+    }
+
+    @Test func aDownloadThatOutlastsTheAnswerStillSetsThePicture() async throws {
+        try await loadCatalog(downloading: [])
+        try await allowAndHoldTheDownload()
+        let timer = try f.offers(tab).answerTask
+        #expect(await f.clock.waitForSleepers(1))
+        await f.clock.advance(by: RemoteRequestOffers.answerLimit)
+        await timer?.value
+        #expect(f.answers.map(\.status) == [.waiting])
+        #expect(mine.backgroundOverride == nil)
+        let changes = nextBackground(of: mine)
+        world.catalogFetcher.release(Self.redURL)
+        #expect(await changes.next() != nil)
+        #expect(mine.backgroundOverride?.imagePath != nil)
+        #expect(f.answers.map(\.status) == [.waiting])
+    }
+
+    @Test func aCopyThatArrivesWhileAskingAsksAgain() async throws {
+        try await loadCatalog(downloading: [])
+        try f.send(.backgroundApply, Self.red, from: tab, to: store)
+        let red = try #require(hosted.builtInImage(set: "Abstract", title: "Red Waves"))
+        try #require(await hosted.select(red.image).value != nil)
+        try f.allow(tab)
+        #expect(f.answers.isEmpty && mine.backgroundOverride == nil)
+        var question = try #require(try f.question(tab))
+        #expect(question.note == nil)
+
+        // And when it goes again.
+        let fetches = world.catalogFetcher.requests.count
+        try removeCopy(of: "Red Waves")
+        try f.allow(tab)
+        #expect(f.answers.isEmpty && mine.backgroundOverride == nil)
+        question = try #require(try f.question(tab))
+        #expect(question.note == Self.downloadNote)
+        #expect(world.catalogFetcher.requests.count == fetches)
+        #expect(try await allowAndWait().status == .ok)
+    }
+
+    @Test func aPictureWithoutACopyShowsWhatItReplaces() async throws {
+        try await loadCatalog(downloading: [])
+        let path = try await world.copy(in: world.paneFolder, width: 300, named: "Holiday.png")
+        let name = store.pictureName(path: path)
+        func background(_ args: [String: ChannelJSON]) throws -> Row? {
+            try f.send(.backgroundApply, args, from: tab, to: store)
+            defer { try? f.offers(tab).withdraw() }
+            return try f.question(tab)?.rows.first { $0.label == "Background" }
+        }
+        let after = "Red Waves (Abstract)"
+        #expect(try background(Self.red) == .init(label: "Background", before: "", after: after))
+        mine.setBackgroundOverride(projectBackgroundValue(path: path))
+        #expect(try background(Self.red) == .init(label: "Background", before: name, after: after))
+        #expect(try background(Self.picture("Abstract", "Red Waves", ["tab": .string(tab.id.uuidString)]))
+            == .init(label: "Background", before: "\(name) (automatic)", after: after))
+        mine.setBackgroundOverride(projectBackgroundValue(path: nil))
+        #expect(try background(Self.red) == .init(label: "Background", before: "", after: after))
+    }
+
+    /// Batty compares pictures by the downloaded copy, so without it the same picture is asked about.
+    @Test func aPictureInUseWhoseCopyIsGoneIsAskedAbout() async throws {
+        try await loadCatalog()
+        try f.send(.backgroundApply, Self.picture("Abstract", "Blue Waves"), from: tab, to: store)
+        #expect(try await allowAndWait().status == .ok)
+        let shown = mine.backgroundOverride
+        try removeCopy(of: "Blue Waves")
+        try f.send(.backgroundApply, Self.picture("Abstract", "Blue Waves"), from: tab, to: store)
+        let question = try #require(try f.question(tab))
+        #expect(question.note == Self.downloadNote)
+        #expect(try await allowAndWait().status == .ok)
+        #expect(mine.backgroundOverride == shown)
+    }
+
+    /// Whatever a program can hear before the user allows, for a downloaded picture and a missing one.
+    @Test func noAnswerTellsWhatIsDownloaded() async throws {
+        try await loadCatalog(downloading: ["Blue Waves"])
+        func heard(_ title: String) async throws -> [String] {
+            var heard: [String] = []
+            let args = Self.picture("Abstract", title)
+            let first = f.answers.count
+            try f.send(.backgroundApply, args, from: tab, to: store)
+            #expect(f.answers.count == first)
+            try f.send(.backgroundApply, args, from: tab, to: store)
+            heard.append(try lastBytes())
+            try f.send(.backgroundList, ["set": .string("Abstract")], from: tab, to: store)
+            heard.append(try lastBytes())
+            try decline()
+            heard.append(try lastBytes())
+            heard.append(try { _ = try f.answer(.backgroundApply, Self.picture("Sea", title), from: tab, to: store); return try lastBytes() }())
+            try f.send(.backgroundApply, args, from: tab, to: store)
+            let timer = try f.offers(tab).answerTask
+            #expect(await f.clock.waitForSleepers(1))
+            await f.clock.advance(by: RemoteRequestOffers.answerLimit)
+            await timer?.value
+            heard.append(try lastBytes())
+            #expect(f.answers.dropFirst(first).map(\.status) == [.busy, .ok, .declined, .invalid, .waiting])
+            try f.offers(tab).withdraw()
+            return heard
+        }
+        let downloaded = try await heard("Blue Waves")
+        let missing = try await heard("Red Waves")
+        #expect(downloaded == missing)
+        #expect(mine.backgroundOverride == nil)
     }
 
     // MARK: - Applying
@@ -274,22 +662,20 @@ struct ProgramBackgroundTests {
         #expect(!FileManager.default.fileExists(atPath: world.paneFolder.path))
     }
 
-    @Test func aMissingCopyFailsAndChangesNothing() async throws {
+    /// Only its folder is checked before asking, so nothing says that it is downloaded again.
+    @Test func aDamagedCopyIsDownloadedAgain() async throws {
         try await loadCatalog()
-        mine.setBackgroundOverride(projectBackgroundValue(path: nil))
         let fetches = world.catalogFetcher.requests.count
         try f.send(.backgroundApply, Self.picture("Sea", "Harbor"), from: tab, to: store)
-        // Its folder is still there, so only the check of the file itself finds this.
         let digest = try #require(hosted.builtInImagesOnThisMac().first { $0.image.title == "Harbor" }).digest
         let folder = world.hostedFolder.appendingPathComponent(digest)
         for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
             try Data("damaged".utf8).write(to: folder.appendingPathComponent(name))
         }
-        let answer = try await allowAndWait()
-        #expect(answer.status == .failed && answer.result == nil)
-        #expect(mine.backgroundOverride == projectBackgroundValue(path: nil))
-        #expect(world.catalogFetcher.requests.count == fetches)
-        #expect(try f.offers(tab).isBusy == false)
+        #expect(try await allowAndWait().status == .ok)
+        #expect(world.catalogFetcher.requestedURLs.dropFirst(fetches).map(\.lastPathComponent) == ["harbor.png"])
+        let path = try #require(mine.backgroundOverride?.imagePath)
+        #expect(TerminalBackgroundImageImporter.digest(ofPath: path) == digest)
     }
 
     /// The copying starts on Allow and ends on a later turn, so a change made right after Allow is

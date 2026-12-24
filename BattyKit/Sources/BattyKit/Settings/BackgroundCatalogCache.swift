@@ -59,16 +59,22 @@ actor BackgroundCatalogCache {
         return root.appendingPathComponent(name, isDirectory: true)
     }
 
-    /// A stored copy that no longer parses is ignored.
-    func cachedCatalog(for catalogURL: URL) -> CachedCatalog? {
+    func cachedCatalog(for catalogURL: URL) -> CachedCatalog? { readCatalog(for: catalogURL) }
+
+    func state(for catalogURL: URL) -> BackgroundCatalogCacheState { readState(for: catalogURL) }
+
+    /// Reads on the caller's thread, for the few that can't await. Every file is written
+    /// atomically, so a write at the same time is harmless. A stored copy that no longer parses is
+    /// ignored.
+    nonisolated func readCatalog(for catalogURL: URL) -> CachedCatalog? {
         let folder = folder(for: catalogURL)
         guard let body = try? Data(contentsOf: folder.appendingPathComponent("catalog.json")),
               let catalog = try? BackgroundCatalogParser.parse(body, catalogURL: catalogURL)
         else { return nil }
-        return CachedCatalog(catalog: catalog, state: state(for: catalogURL))
+        return CachedCatalog(catalog: catalog, state: readState(for: catalogURL))
     }
 
-    func state(for catalogURL: URL) -> BackgroundCatalogCacheState {
+    nonisolated func readState(for catalogURL: URL) -> BackgroundCatalogCacheState {
         let file = folder(for: catalogURL).appendingPathComponent("state.json")
         guard let data = try? Data(contentsOf: file),
               let state = try? JSONDecoder().decode(BackgroundCatalogCacheState.self, from: data)

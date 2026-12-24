@@ -48,6 +48,61 @@ struct HostedBackgroundsModelTests {
         try #require(hosted.catalogs.first?.catalog?.allImages.first { $0.full == url("\(id).png") })
     }
 
+    // MARK: - Program requests
+
+    private func relaunched() -> HostedBackgroundsModel { f.newBackgroundImages(for: store).hosted }
+
+    @Test func aLookupTellsAnUnknownSetFromAnUnknownTitle() async throws {
+        try serveCatalog()
+        #expect(hosted.lookUpBuiltIn(set: "Set", title: "Picture one") == .notLoaded && hosted.builtInPictures() == nil)
+        await hosted.browseAppeared()
+        let one = HostedBackgroundsModel.BuiltInImage(set: "Set", image: try image("one"))
+        #expect(hosted.lookUpBuiltIn(set: "SET", title: "picture ONE") == .found(one))
+        // Cleaned as the parser cleans the catalog's own names.
+        #expect(hosted.lookUpBuiltIn(set: " Set\n", title: "Picture\t one\u{200B}") == .found(one))
+        #expect(hosted.lookUpBuiltIn(set: "Set", title: "Nothing") == .unknownImage)
+        #expect(hosted.lookUpBuiltIn(set: "Nothing", title: "Picture one") == .unknownSet)
+        #expect(hosted.builtInPictures()?.map(\.image.title) == ["Picture one", "Picture two"])
+    }
+
+    @Test func loadingFromDiskMakesNoRequestAndKeepsTheCheckState() async throws {
+        try serveCatalog()
+        await hosted.browseAppeared()
+        await f.clock.advance(by: .seconds(60))
+        fetcher.set(.failure(.unreachable), for: catalogURL)
+        await hosted.refresh(catalogURL)
+        let checked = try #require(hosted.catalogs.first)
+        try #require(checked.failingSince != nil && checked.lastChecked != nil)
+        let fetches = fetcher.requests.count
+
+        let model = relaunched()
+        model.loadBuiltInFromDisk()
+        #expect(model.catalogs.map(\.catalog) == [checked.catalog])
+        #expect(model.catalogs.first?.lastChecked == checked.lastChecked && model.catalogs.first?.failingSince == checked.failingSince)
+        #expect(model.contents.map(\.catalog) == [checked.catalog])
+        // The last check still counts, so Browse doesn't check again.
+        await model.browseAppeared()
+        #expect(fetcher.requests.count == fetches)
+    }
+
+    @Test func loadingFromDiskNeedsAFirstBrowse() async throws {
+        let body = try serveCatalog()
+        await hosted.cache.store(body: body, validators: HostedValidators(), for: catalogURL, at: f.clock.now)
+        hosted.loadBuiltInFromDisk()
+        #expect(hosted.catalogs.isEmpty && hosted.builtInPictures() == nil && !hosted.hasBrowsed)
+        #expect(fetcher.requests.isEmpty)
+    }
+
+    @Test func loadingFromDiskLeavesALoadedCatalogAlone() async throws {
+        try serveCatalog()
+        await hosted.browseAppeared()
+        let loaded = hosted.catalogs
+        let other = CatalogJSON.data(["sets": [["name": "Other", "images": [["title": "X", "full": "x.png", "thumbnail": "x-thumb.png"]]]]])
+        await hosted.cache.store(body: other, validators: HostedValidators(), for: catalogURL, at: f.clock.now)
+        hosted.loadBuiltInFromDisk()
+        #expect(hosted.catalogs == loaded)
+    }
+
     @Test func nothingIsFetchedBeforeBrowseAppears() async throws {
         try serveCatalog()
         await store.backgroundImages.refresh()
