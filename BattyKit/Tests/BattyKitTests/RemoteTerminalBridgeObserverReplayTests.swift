@@ -245,6 +245,23 @@ nonisolated struct RemoteTerminalBridgeObserverReplayTests {
         #expect(harness.bridge.snapshot.missedOutput == RemoteMissedOutput(sequence: 1, droppedBytes: 14))
     }
 
+    /// The two waits of a live stream: past the limit of what may wait behind
+    /// a held replay, and after a chunk of ordinary output.
+    @Test func waitingForTheParserHoldsUpNoLayout() async throws {
+        let (harness, open) = try await Self.heldObserver()
+        let layouts = harness.sink.layOutDuringWaits(harness.bridge)
+        let much = Data(repeating: 0x78, count: RemoteTerminalBridge.backpressureChunk)
+        let isOver = AsyncMailbox<Void>()
+        DispatchQueue.global().async {
+            open.events(.frame(.output(much)))
+            open.events(.frame(.output(much)))
+            isOver.put(())
+        }
+        #expect(await isOver.next() != nil)
+        #expect(layouts.buffered == [true, true])
+        #expect(harness.sink.calls == [.discard, .replay(Data("abcd".utf8)), .receive(Data("ef".utf8)), .receive(much), .wait, .receive(much), .wait])
+    }
+
     @Test func outputQueuedBehindAReleaseCountsOnceFed() async throws {
         let (harness, first) = try await Self.heldObserver()
         harness.sink.onReplay = { [sink = harness.sink] _ in

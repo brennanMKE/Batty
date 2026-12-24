@@ -156,7 +156,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     let server: RemoteServerRef
     private let writeLock = NSLock()
     /// Taken before `lock`: keeps a new stream's replay out of a held one
-    /// that another thread is still feeding.
+    /// that another thread is still feeding. Never held while waiting for the
+    /// parser: that can need the main thread, which takes this lock
+    /// (`observerLayoutSettled`).
     private let deliveryLock = NSRecursiveLock()
     private let request: RemoteTerminalRequest
     /// The Project slot this Tab was opened for, if any.
@@ -3325,6 +3327,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The history is there: draws it, then what came after it, and the Tab is
     /// an ordinary live one on the stream it listened on.
     private func historyEnded(showing id: Int) {
+        if drawHistory(showing: id) { lock.withLock { sink }?.waitForPendingOutput() }
+    }
+
+    /// True when it handed over so much that the parser has to be waited for,
+    /// with no lock held.
+    private func drawHistory(showing id: Int) -> Bool {
         deliveryLock.lock()
         defer { deliveryLock.unlock() }
         enum Step { case newStream, draw(generation: Int, waits: Bool, announces: Bool), hold(announces: Bool) }
@@ -3374,8 +3382,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             }
             if let (grid, handle) = resize { handle.send(.resize(grid)) }
             logger.notice("\(self.logLabel, privacy: .public) shown on the stream it listened on")
-            if waits { lock.withLock { self.sink }?.waitForPendingOutput() }
+            return waits
         }
+        return false
     }
 
     /// The history can't be joined to the Tab's stream with certainty, so a new

@@ -499,6 +499,32 @@ nonisolated struct RemoteTerminalBridgeShowTests {
         #expect(harness.sink.calls.last == .wait)
     }
 
+    /// The parser can need the main thread before it is done, and the main
+    /// thread can be laying the Tab out just then (#1277).
+    /// `loses`: another Mac took control, so the Tab has an observer's layout.
+    @Test(arguments: [false, true])
+    func waitingForTheParserHoldsUpNoLayout(loses: Bool) async throws {
+        let harness = Harness()
+        let (own, history) = try await shown("a", harness)
+        if loses {
+            harness.serve([RemoteTerminalBridgeListenTests.elsewhere])
+            own.events(.frame(.role(.observer)))
+            own.events(.frame(.geometry(Base.grid)))
+        }
+        let much = Data(repeating: 0x78, count: RemoteTerminalBridge.backpressureChunk)
+        own.events(.frame(.output(much)))
+        let layouts = harness.sink.layOutDuringWaits(harness.bridge)
+        let isOver = AsyncMailbox<Void>()
+        DispatchQueue.global().async {
+            history.replay("a")
+            isOver.put(())
+        }
+        #expect(await isOver.next() != nil)
+        #expect(layouts.buffered == [true])
+        own.events(output("z"))
+        #expect(harness.sink.calls == [.discard, .replay(Data("a".utf8)), .receive(much), .wait, .receive(Data("z".utf8))])
+    }
+
     // MARK: - What can happen meanwhile
 
     @Test func aDropDuringTheShowingDrawsOnce() async throws {
