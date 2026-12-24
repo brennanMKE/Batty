@@ -373,7 +373,7 @@ private struct RemoteServerRow: View {
                     }
                     .fixedSize()
                     .accessibilityIdentifier("settings.remoteTerminals.server.\(row.pin.prefix(8)).requests")
-                    Text("Programs in terminals on this server can ask Batty to change their Session or save it as a Project. Batty asks you each time. Without asking, they can read their Session's name and layout and send notifications. Never declines everything.")
+                    Text("Programs in terminals on this server can ask Batty to change their Session, save it as a Project, or show another terminal of this server. Batty asks you each time. Without asking, they can read their Session's name and layout and send notifications. Never declines everything.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -383,6 +383,8 @@ private struct RemoteServerRow: View {
                 .fixedSize()
         }
         .contextMenu { actions }
+        // Without a container the identifier replaces those of the controls inside.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settings.remoteTerminals.server.\(row.pin.prefix(8))")
     }
 
