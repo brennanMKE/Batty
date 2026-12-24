@@ -46,6 +46,8 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
 
     /// The line of Tabs that need a new terminal. It has a lock of its own.
     let creates: RemoteCreateQueue
+    /// The restored Tabs that listen before they are shown; also locked by itself.
+    let listens: RemoteListenQueue
     private let lock = NSLock()
     /// Never emptied: a closed Tab's terminal runs on.
     private var known: Set<TerminalKey> = []
@@ -55,6 +57,7 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
 
     init(clock: any SchedulingClock = SystemClock()) {
         creates = RemoteCreateQueue(clock: clock)
+        listens = RemoteListenQueue(clock: clock)
     }
 
     func register(_ holder: any RemoteControlHolder) {

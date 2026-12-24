@@ -417,6 +417,17 @@ each step).
    |    viewDidMoveToWindow fires, but a .zero view has no surface yet
    |    (libghostty: "surface rebuild skipped: invalid view size")
    |
+   |  A restored remote Tab doesn't wait for a view: once the paired
+   |  servers have loaded, its RemoteTerminalBridge listens (#1253). It
+   |  attaches without a size, four Tabs at a time for each server
+   |  (RemoteListenQueue), reads the output for bells and modes, and gives
+   |  nothing to the surface's session. At the first size below, a Tab in
+   |  control keeps that stream, so an open question isn't withdrawn. A
+   |  second, observing stream fetches the history, the two are joined by
+   |  output offset (RemoteShowing), and then the size is sent. Any other
+   |  Tab, or a doubt about the join, opens a new stream that draws
+   |  everything.
+   |
    |  The view gets its first non-zero size, from whichever comes first:
    |    (a) startTerminal's seed size (setFrameSize), in the same action
    |        log: "started terminal for tab <UUID> in window <UUID> seed=WxH shown=<bool>"

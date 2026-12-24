@@ -43,7 +43,20 @@ nonisolated final class FakeRemoteChannel: RemoteGatewayChannel, @unchecked Send
     func setStatus(_ status: GatewayClient.Status) { lock.withLock { currentStatus = status } }
     func reply(_ replies: @escaping (GatewayCall) -> Result<GatewayReply, GatewayCallError>) { lock.withLock { self.replies = replies } }
 
-    func awaitConnected() async -> GatewayClient.Status { lock.withLock { currentStatus } }
+    /// Runs once, in the `count`th wait for the helper from now, before it is answered.
+    func duringWait(_ count: Int, _ body: @escaping @Sendable () -> Void) { lock.withLock { waitHook = (count, body) } }
+    private var waitHook: (left: Int, body: @Sendable () -> Void)?
+
+    func awaitConnected() async -> GatewayClient.Status {
+        let hook = lock.withLock { () -> (@Sendable () -> Void)? in
+            waitHook?.left -= 1
+            guard waitHook?.left == 0 else { return nil }
+            defer { waitHook = nil }
+            return waitHook?.body
+        }
+        hook?()
+        return lock.withLock { currentStatus }
+    }
 
     func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, since: UInt64?, advertisement: ClientAdvertisement?, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
         let handle = FakeRemoteHandle()

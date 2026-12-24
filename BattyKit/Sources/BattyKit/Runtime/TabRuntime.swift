@@ -5,6 +5,7 @@ import BelfryProtocol
 import Combine
 import Foundation
 import GhosttyTerminal
+import HostProtocol
 import Observation
 import os
 
@@ -392,6 +393,8 @@ public final class TabRuntime: Identifiable {
             } onProgramRequest: { [weak model] event in
                 // The same queue as the snapshots, so a request sees the connection it came on.
                 DispatchQueue.main.async { MainActor.assumeIsolated { model?.onProgramRequest?(event) } }
+            } onAlerts: { [weak model] in
+                DispatchQueue.main.async { MainActor.assumeIsolated { model?.onAlerts?() } }
             }
             model.linkBridge = bridge
             self.remote = model
@@ -458,6 +461,7 @@ public final class TabRuntime: Identifiable {
             // With the model gone a link does nothing: the local opener
             // would open the server's path on this Mac.
             terminalDelegate.onOpenURL = { [weak model] text, kind in model?.openLink(text, kind: kind) }
+            model.onAlerts = { [weak self] in self?.receiveListenedAlerts() }
             model.onObservedGridChange = { [weak self] grid in self?.observedGridChanged(grid) }
             model.onDimsScreenChange = { [id] dimmed in TerminalHostStore.shared.setRemoteDimmed(dimmed, forTabID: id) }
             // Published from libghostty's delegate a main-queue turn later,
@@ -916,6 +920,18 @@ public final class TabRuntime: Identifiable {
         guard resolved != workingDirectory else { return false }
         workingDirectory = resolved
         return true
+    }
+
+    /// What the terminal's programs rang with while the Tab hasn't been shown,
+    /// so without a surface that could tell.
+    private func receiveListenedAlerts() {
+        let now = Date()
+        for alert in remoteBridge?.takeAlerts() ?? [] {
+            switch alert {
+            case .bell: receiveRingBell(at: now)
+            case .notification(let title, let body): receiveDesktopNotification(title: title, body: body, at: now)
+            }
+        }
     }
 
     func receiveRingBell(at: Date) {

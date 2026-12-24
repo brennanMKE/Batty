@@ -38,8 +38,9 @@
 #
 # Scenarios: servers, list, refused, attach, observe, detach, off (stand-in);
 # create, drop, half-open, relaunch, requests, ask-dropped, ask-unanswered,
-# no-client, child-request, show-ask, show-unanswered, child, needs-you,
-# needs-you-alone, ended, server-gone, view-only (real server,
+# no-client, child-request, show-ask, show-unanswered, unshown, unshown-elsewhere,
+# unshown-many, unshown-question, child, needs-you, needs-you-alone, ended,
+# server-gone, view-only (real server,
 # --belfry, default its main). They always run in that order. Commit first:
 # `git archive` of the ref is what is tested.
 # Results: build/remote-loop/<run-id>/ (result.json, summary.txt, one folder
@@ -99,11 +100,11 @@ LOOP_DIR="$REPO/build/remote-loop"
 LAST_GREEN="$LOOP_DIR/last-green.json"
 GUEST_TOOL="/bin/zsh '/Volumes/My Shared Files/run/tools/vm-guest-remote.sh'"
 STAND_IN=(servers list refused attach observe detach off)
-REAL=(create drop half-open relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered child needs-you needs-you-alone ended server-gone view-only)
+REAL=(create drop half-open relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered unshown unshown-elsewhere unshown-many unshown-question child needs-you needs-you-alone ended server-gone view-only)
 ALL_SCENARIOS=("${STAND_IN[@]}" "${REAL[@]}")
 typeset -A SCENARIO_SECS
 SCENARIO_SECS=(servers 60 list 60 refused 60 attach 100 observe 60 detach 130 off 160
-  create 180 drop 240 half-open 300 relaunch 300 requests 240 ask-dropped 300 ask-unanswered 300 no-client 240 child-request 240 show-ask 240 show-unanswered 300 child 240 needs-you 240 needs-you-alone 300 ended 240 server-gone 300 view-only 300)
+  create 180 drop 240 half-open 300 relaunch 300 requests 240 ask-dropped 300 ask-unanswered 300 no-client 240 child-request 240 show-ask 240 show-unanswered 300 unshown 300 unshown-elsewhere 300 unshown-many 420 unshown-question 300 child 240 needs-you 240 needs-you-alone 300 ended 240 server-gone 300 view-only 300)
 COLLECT_SECS=150
 
 REF="HEAD"; BELFRY_REF="main"; IF_NEEDED=0; DRY=0; SCENARIO_ARG=""; EXPECTS=()
@@ -243,7 +244,7 @@ dirty=""; [[ -z "$(git -C "$REPO" status --porcelain -- tools)" ]] || dirty=" (t
 # with other scripts than that commit's says nothing about them.
 own_tools=0
 git -C "$REPO" diff --quiet "$SHA" -- tools/run-remote-loop-vm.sh tools/remote-loop-check.py tools/vm-lib.zsh \
-  tools/remote-loop-belfry.sh tools/vm-guest-{remote,broker,cli-relay}.sh tools/remote-loop-{scenarios.zsh,helper.py} && own_tools=1
+  tools/remote-loop-belfry.sh tools/remote-loop-holder tools/vm-guest-{remote,broker,cli-relay}.sh tools/remote-loop-{scenarios.zsh,helper.py} && own_tools=1
 {
   print -r -- "ref=$REF"; print -r -- "sha=$SHA"; print -r -- "tools=$(git -C "$REPO" rev-parse HEAD)$dirty"
   print -r -- "slidingtabs=$(git -C "$SLIDINGTABS_REPO" rev-parse HEAD)"
@@ -302,10 +303,25 @@ pull() {
   step_rc=$saved
 }
 
+# guest_step <seconds> <step>: runs it and sets `detail`, empty when it went well.
+guest_step() {
+  local secs=$1 cmd=$2 began=$SECONDS out="$RESULTS_DIR/host/step-${2// /-}.out"
+  tart exec "$CLONE" /bin/zsh -lc "$GUEST_TOOL $cmd" > "$out" 2>&1 &
+  TEST_PID=$!; vm_wait_bounded "$secs" "$cmd"
+  detail=""
+  if (( step_rc != 0 )); then
+    detail="$(grep '^GUEST-ERROR: ' "$out" | tail -1 | cut -c 14-300)"
+    (( step_rc == 124 )) && detail="timeout: $cmd took more than ${secs}s"
+    [[ -n "$detail" ]] || detail="$cmd: exit $step_rc"
+  fi
+  log "guest: $cmd — $(( SECONDS - began )) s${detail:+, stopped: ${(qqqq)detail}}"
+  pull
+}
+
 STEP_ERRORS=(); stopped=""; server_error=""
 set +e
 for st in "${STEPS[@]}"; do
-  cmd="${st%:*}"; secs="${st##*:}"; began=$SECONDS
+  cmd="${st%:*}"; secs="${st##*:}"
   if [[ -n "$server_error" && "$cmd" == scenario\ * ]]; then continue; fi
   # The bounds are for a step that hangs, and add up to more than a clone may
   # live. So the clone's own limit cuts them, with time kept to collect.
@@ -322,20 +338,20 @@ for st in "${STEPS[@]}"; do
     esac
     continue
   fi
-  out="$RESULTS_DIR/host/step-${cmd// /-}.out"
-  tart exec "$CLONE" /bin/zsh -lc "$GUEST_TOOL $cmd" > "$out" 2>&1 &
-  TEST_PID=$!; vm_wait_bounded "$secs" "$cmd"
-  detail=""
-  if (( step_rc != 0 )); then
-    detail="$(grep '^GUEST-ERROR: ' "$out" | tail -1 | cut -c 14-300)"
-    (( step_rc == 124 )) && detail="timeout: $cmd took more than ${secs}s"
-    [[ -n "$detail" ]] || detail="$cmd: exit $step_rc"
-  fi
-  log "guest: $cmd — $(( SECONDS - began )) s${detail:+, stopped: ${(qqqq)detail}}"
-  pull
+  guest_step "$secs" "$cmd"
   [[ -n "$detail" ]] || continue
   case "$cmd" in
-    scenario\ *) STEP_ERRORS+=(--step-error "${cmd#scenario }=$detail") ;;
+    scenario\ *)
+      sc="${cmd#scenario }"
+      STEP_ERRORS+=(--step-error "$sc=$detail")
+      # Only those with a real server share something that a stop leaves half done.
+      if (( ${WITH_BELFRY[(Ie)$sc]} )) && [[ "$sc" != "${WITH_BELFRY[-1]}" ]] && (( clone_deadline - SECONDS > COLLECT_SECS + 240 )); then
+        guest_step 240 "recover $sc"
+        if [[ -n "$detail" ]]; then
+          for rest in "${(@)WITH_BELFRY[${WITH_BELFRY[(Ie)$sc]}+1,-1]}"; do STEP_ERRORS+=(--step-error "$rest=not started: nothing could be set up again after $sc ($detail)"); done
+          server_error=1
+        fi
+      fi ;;
     collect) STEP_ERRORS+=(--step-error "collect=$detail") ;;
     # Everything after it needs the server; what ran before it still counts.
     server) STEP_ERRORS+=(--step-error "server=$detail"); server_error=1 ;;

@@ -16,8 +16,9 @@
 #   helpers_start      BattyGateway with BELFRY_CLIENT_HOME=$STATE/client
 #   opening <folder>   the name of the folder of a Session about to be opened, so that
 #                      it can be found when the run stops before its Tab is known
-#   opened <tab>       a Tab that the scenarios opened
-# and APP, the app's path.
+#   opened <tab>       a Tab that the scenarios opened; its id goes into the file OPENED
+# and APP, the app's path, R, the run's results folder, and ABORT, the scenario that
+# `--abort` stops half way, or nothing.
 
 tmo() { local s=$1; shift; /usr/bin/perl -e 'alarm shift; exec @ARGV' -- "$s" "$@"; }
 err() {
@@ -107,7 +108,7 @@ real_server() {
     keep $f "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$STATE/ready.json" $f)"
   done
   /usr/bin/python3 -I -c 'import json,sys
-d = json.load(open(sys.argv[1])); d.pop("pairingCode"); print(json.dumps(d))' "$STATE/ready.json" > "$D/ready.json"
+d = json.load(open(sys.argv[1])); d.pop("pairingCode"); d.pop("pairingCodes", None); print(json.dumps(d))' "$STATE/ready.json" > "$D/ready.json"
   server_allowed
   relay_up
   print -r -- "$(state pairingCode)" | BELFRY_CLIENT_HOME="$STATE/client" tmo 40 "$BELFRY" hosts pair "127.0.0.1:$RELAY_PORT" --pin - --key-pin "$(state pin)" --json \
@@ -124,7 +125,7 @@ d = json.load(open(sys.argv[1])); d.pop("pairingCode"); print(json.dumps(d))' "$
 
 tell() {  # tell <name> <folder> <command> [args...]: its answer is saved as <name>.json
   local name=$1 folder=$2; shift 2
-  tmo 60 /usr/bin/python3 -I "$HELPER" tell "$folder" 50 "$@" > "$D/$name.json" 2> "$D/$name.err" || err "$(/usr/bin/tail -1 "$D/$name.err")"
+  tmo 95 /usr/bin/python3 -I "$HELPER" tell "$folder" 85 "$@" > "$D/$name.json" 2> "$D/$name.err" || err "$(/usr/bin/tail -1 "$D/$name.err")"
 }
 said() { state "said-${1:t}"; }
 say() {  # say <folder> <how many>: prints the next numbered lines
@@ -180,6 +181,11 @@ main_terminal() {
   keep term "$term"; keep tab "$tab"; keep dir "$dir"
 }
 
+# The same after a relaunch, when `pane output` refuses the Tab, as every one it
+# didn't open itself since: the app says that it has drawn. Then the terminal's
+# cursor (`probe`) says how many lines there are.
+wait_drawn() { wait_event 60 "the Tab has drawn its terminal" "$term" 'shown on the stream it listened on|live as [a-z]+ \((rebuild|append|gap)'; }
+
 wait_mine() {  # wait_mine <secs> <name>: the Tab controls the terminal again
   WANT=$term wait_json $1 "the Tab controls its terminal again" "$2" "t(want).get('controlledHere') is True and t(want).get('openTabID')" remote list --json
 }
@@ -205,8 +211,9 @@ last_request() { /usr/bin/python3 -I -c 'import json, sys
 try: print(json.load(open(sys.argv[1]))["clientRequests"]["requests"][-1]["id"])
 except Exception: print("")' "$D/$1.json"; }
 
-# ask <name>: a question with every option, left open. Returns once the app has it,
-# or has answered it already, which the checker then says.
+# ask <name> [<batty args...>]: a question, left open; without arguments a Project with
+# every option. Returns once the app has it, or has answered it already, which the
+# checker then says.
 PROJECT="Remote Loop Project"
 ask() {
   ask_for "$1" project create --from-session --name "$PROJECT" --color amber --symbol-name envelope.fill \
@@ -274,6 +281,198 @@ wait_detached() { WANT=$term wait_json 20 "nobody controls the terminal" "$1" "t
 drop_terminal() {
   record terminated remote terminate "$term" --json
   wait_for 20 "the terminal's program has ended" terminal_ended "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$dir/info.json")"
+}
+
+# --- Tabs that nobody has looked at since a relaunch (#1253) ---------------------
+#
+# Belfry's own word counts for who controls a terminal and what grid it has. A state
+# that doesn't come is the result here, so these waits end quietly.
+
+unshown_until() {  # unshown_until <secs> <name> <expression> <record function> <args...>
+  local deadline=$(( SECONDS + $1 )) name=$2 expr=$3 how=$4; shift 4
+  while :; do
+    "$how" "$name" "$@"
+    test_json "$name" "$expr" && return 0
+    (( SECONDS < deadline )) || return 1
+    sleep 1
+  done
+}
+
+# A new Session with a Tab of this Mac in front, so a relaunch shows that one and not
+# the terminal's. `batty new` would bring the app forward; its URL doesn't.
+unshown_front() {
+  local folder="$STATE/terminals/front-$EPOCHSECONDS"
+  /bin/mkdir -p "$folder"
+  opening "${folder:t}"
+  tmo 30 /usr/bin/open -g -a "$APP" "batty://session?path=$(/usr/bin/python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$folder")" || err "open of a second Session failed"
+  WANT=${folder:t} wait_json 30 "a second Session is in front" front \
+    "[s for w in d['windows'] for s in w['sessions'] if s['id'] == w['selectedSessionID'] and s['path'].endswith('/' + want)]" list --json
+  front_tab=$(/usr/bin/python3 -I "$HELPER" session-tab "$D/front.json" "${folder:t}")
+  [[ -n "$front_tab" ]] || err "the second Session has no Tab"
+  opened "$front_tab"
+  /usr/bin/python3 -I -c 'import json, sys
+tree, front, tab, terminal = json.load(open(sys.argv[1])), *sys.argv[2:]
+of = {one: s["id"] for w in tree["windows"] for s in w["sessions"] for one in (front, tab) if one in json.dumps(s["root"])}
+print(json.dumps({"front": of[front], "session": of[tab], "frontTab": front, "terminal": terminal, "tab": tab}))' "$D/front.json" "$front_tab" "$tab" "$term" > "$D/ids.json" \
+    || err "the terminal's Tab and the one in front can't be found"
+}
+
+# Shows the terminal's Tab: closes the Session in front of it.
+unshown_show() {
+  local home=$(field ids session)
+  record close tab close --tab "$front_tab" --json
+  record shown list --json
+  WANT=$home test_json shown "want in [w.get('selectedSessionID') for w in d['windows']]" || record focus session focus "$home"
+}
+
+# What the terminal's program rings with while nobody looks.
+unshown_alerts() {
+  say "$dir" 1
+  tell alert "$dir" alert "loop needs you"
+  WANT=$tab unshown_until 20 bells "[e for e in d['entries'] if e.get('tabID') == want and e.get('source') == 'osc']" record bell list --json
+}
+
+unshown() {
+  local front_tab
+  main_terminal
+  unshown_front
+  record before list --json
+  record_belfry server-before info "$term" --json
+  quit_app
+  mark
+  open_real
+  unshown_until 30 server-after "d.get('controller')" record_belfry info "$term" --json
+  record after list --json
+  record remote remote list --json
+  unshown_alerts
+  inside notify "$dir" notify --title "Remote loop" --body "nobody looked" --json
+  WANT=$tab unshown_until 20 bells "len([e for e in d['entries'] if e.get('tabID') == want and e.get('source') in ('osc', 'cli')]) == 2" record bell list --json
+  record_belfry server-unshown info "$term" --json
+  print -r -- "{\"alive\": $(kill -0 "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$dir/info.json")" 2>/dev/null && print true || print false)}" > "$D/shell.json"
+  unshown_show
+  wait_drawn
+  wait_mine 30 mine
+  say "$dir" 1
+  probe "$dir"
+  record bells-after bell list --json
+  record cleared bell clear --tab "$tab" --json
+  events "$term" > "$D/events.txt"
+}
+
+# Another device takes the terminal while Batty is closed, on a server where both may
+# take control from each other. So nothing but Batty's own rule keeps it from doing it.
+unshown_elsewhere() {
+  local front_tab holder second="$STATE/second-client"
+  # The Tab that the other scenarios share belongs to the server that ends now.
+  [[ -z "$(state tab)" ]] || record left-tab tab close --tab "$(state tab)" --json
+  real_server elsewhere --devices 2 --permissions controlOwn,observeOthers,controlOthers,logs
+  # The codes work in their order; the first was Batty Beta's.
+  /bin/mkdir -m 700 "$second"
+  /usr/bin/python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["pairingCodes"][1])' "$STATE/ready.json" \
+    | BELFRY_CLIENT_HOME="$second" tmo 40 "$BELFRY" hosts pair "127.0.0.1:$RELAY_PORT" --pin - --key-pin "$(state pin)" --json > "$D/second.json" 2> "$D/second.err" \
+    || err "pairing the second device failed: $(/usr/bin/tail -1 "$D/second.err")"
+  main_terminal
+  unshown_front
+  record_belfry server-before info "$term" --json
+  quit_app
+  unshown_until 20 free "not d.get('controller')" record_belfry info "$term" --json || err "Batty Beta is closed and still has control"
+  # `$$` is the runner, also in the process of its own that a scenario has.
+  /usr/bin/python3 -I "$HELPER" guard "$$" "${BELFRY:h}/remote-loop-holder" "$second" "$term" > "$D/holder.txt" 2> "$D/holder.err" < /dev/null &!
+  holder=$!
+  trap "kill -TERM $holder 2>/dev/null" EXIT
+  unshown_until 20 taken "d.get('controller')" record_belfry info "$term" --json || err "the second device didn't take control: $(/usr/bin/tail -1 "$D/holder.txt")"
+  mark
+  open_real
+  unshown_until 30 server-after "d.get('observerCount')" record_belfry info "$term" --json
+  record remote remote list --json
+  record after list --json
+  unshown_alerts
+  # Looking at it takes nothing either.
+  unshown_show
+  wait_drawn
+  record shown-remote remote list --json
+  record_belfry server-end info "$term" --json
+  events "$term" > "$D/events.txt"
+  kill -TERM "$holder"; trap - EXIT
+  record cleared bell clear --tab "$tab" --json
+  record close-tab tab close --tab "$tab" --json
+  real_server loop
+}
+
+unshown_many() {
+  local front_tab n extra=() one
+  local main_term main_tab main_dir
+  main_terminal
+  main_term=$term main_tab=$tab main_dir=$dir
+  for n in {1..11}; do
+    new_terminal "many-$n-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+    extra+=("$term")
+  done
+  term=$main_term tab=$main_tab dir=$main_dir
+  unshown_front
+  quit_app
+  mark
+  open_real
+  unshown_until 60 remote "len([x for x in d['terminals'] if x.get('controlledHere') and x.get('openTabID')]) == 12" record remote list --json
+  record after list --json
+  # Every Tab's lines, in the order of the log.
+  /usr/bin/tail -c "+$(( since + 1 ))" "$STREAM" | /usr/bin/grep -aF ":RemoteTerminalBridge] " > "$D/events.txt"
+  for one in "${extra[@]}"; do record terminate remote terminate "$one" --json; done
+  WANT="${extra[*]}" unshown_until 20 left "not any(t(i).get('state') == 'running' for i in want.split())" record remote list --json || err "timeout: the extra terminals end"
+  unshown_show
+  wait_mine 30 mine
+}
+
+# A question that is open when the Tab is shown for the first time stays open. In a
+# terminal of its own, so that no other scenario meets what the question leaves.
+unshown_question() {
+  local front_tab
+  new_terminal "unseen-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  wait_mine 20 mine
+  say "$dir" 2
+  wait_screen started "$tab" "$dir"
+  unshown_front
+  quit_app
+  mark
+  open_real
+  # Without control nobody would hear a question, and that is the result.
+  unshown_until 30 server-after "d.get('controller')" record_belfry info "$term" --json || { record after list --json; unshown_show; record close tab close --tab "$tab" --json; drop_terminal; return 0; }
+  record after list --json
+  ask_for question session rename Hijacked --json
+  say "$dir" 1
+  inside second "$dir" session rename Hijacked --json
+  record_belfry kept-before info "$term" --json
+  unshown_show
+  wait_drawn
+  record_belfry kept-after info "$term" --json
+  # `busy` is the app's word that the question is still open there too.
+  inside third "$dir" session rename Hijacked --json
+  unanswered question
+  say "$dir" 1
+  probe "$dir"
+  events "$term" > "$D/events.txt"
+  record close tab close --tab "$tab" --json
+  answered 30 question
+  record_belfry question-server info "$term" --json
+  record end list --json
+  drop_terminal
+}
+
+# After a scenario that stopped, wherever that was: closes what the run opened, and the
+# next one starts as the first one did, with a new server and the app open.
+recover() {  # recover <scenario>
+  local one
+  D="$R/$1/recover"; /bin/mkdir -p "$D"
+  [[ -n "$(app_pid)" ]] || open_real
+  # A Session whose Tab the scenario didn't get to know.
+  (( ! $+functions[find_opening] )) || find_opening
+  if [[ -s "$OPENED" ]]; then
+    for one in $(/bin/cat "$OPENED"); do tmo 20 "$CLI" tab close --tab "$one" --json < /dev/null > /dev/null 2>&1; done
+    record left list --json
+    WANT="$(/bin/cat "$OPENED")" test_json left "not {x['id'] for x in tabs()} & set(want.split())" || err "a Tab of the stopped scenario is still open"
+  fi
+  real_server loop
+  print -r -- "{\"pid\": \"$(app_pid)\"}" > "$R/$1/recovered.json"
 }
 
 real_scenario() {
@@ -545,6 +744,10 @@ except Exception: print("")' "$D/created.json")
     record after list --json
     drop_child
     drop_terminal ;;
+  unshown) unshown ;;
+  unshown-elsewhere) unshown_elsewhere ;;
+  unshown-many) unshown_many ;;
+  unshown-question) unshown_question ;;
   child)
     main_terminal
     child_dir="$STATE/terminals/child-$EPOCHSECONDS"

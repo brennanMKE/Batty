@@ -30,10 +30,12 @@ struct RemoteReconnectScreenTests {
         let state: TerminalViewState
         var printed = Data()
 
-        init(role: TerminalRole = .controller, request: RemoteTerminalRequest? = nil, savedModes: SavedTerminalModes? = nil) async throws {
+        init(role: TerminalRole = .controller, request: RemoteTerminalRequest? = nil, savedModes: SavedTerminalModes? = nil, beforeShown: (FakeRemoteChannel, RemoteTerminalBridge) async throws -> Void = { _, _ in }) async throws {
             (bridge, session) = RemoteTerminalBridge.makeLive(
                 tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request ?? .attach(terminalID: "t1", role: role),
                 channel: channel, clock: TestClock(), savedModes: savedModes, onStateChange: { _ in })
+            // The surface sends its size as soon as it is there.
+            try await beforeShown(channel, bridge)
             window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.borderless], backing: .buffered, defer: true)
             window.contentView = NSView(frame: window.contentLayoutRect)
             // The 800 by 600 pixels a new libghostty surface has: any other
@@ -53,6 +55,24 @@ struct RemoteReconnectScreenTests {
             bridge.surfaceAttached()
             bridge.start()
             bridge.handleResize(RemoteTerminalBridgeTests.grid)
+        }
+
+        /// A Tab from before a relaunch that has listened to `heard`, all that was
+        /// printed, and is shown now; and the stream it listened on.
+        static func shown(afterHearing heard: Data) async throws -> (Hosted, FakeRemoteChannel.Open) {
+            var own: FakeRemoteChannel.Open?
+            let hosted = try await Hosted(request: .restore(terminalID: "t1", savedRole: .controller)) { channel, bridge in
+                let mine = RemoteTerminalBridgeTests.info(client: BelfryTerminalTags.currentClientName)
+                channel.reply(RemoteTerminalBridgeTests.serving([mine], capabilities: RemoteTerminalBridgeTests.offered))
+                bridge.start()
+                bridge.listen { _ in }
+                let open = try #require(await channel.opens.next())
+                open.replay("")
+                open.events(.frame(.output(heard)))
+                own = open
+            }
+            hosted.printed = heard
+            return (hosted, try #require(own))
         }
 
         func tearDown() {
@@ -173,6 +193,27 @@ struct RemoteReconnectScreenTests {
         #expect(open.since == 0)
         hosted.reply(open, start: Self.start(of: printed), truncated: true)
         return (hosted, open)
+    }
+
+    /// The first showing of a Tab that listened (#1253), with the end of its
+    /// history anywhere in the output: the screen is what one stream would draw,
+    /// and only questions that nobody has answered are answered.
+    @Test func aTabShownOnTheStreamItListenedOnHasTheWholeScreen() async throws {
+        let text = Data("one é\r\n\u{1B}[32mtwo 世\u{1B}[0m 😀\r\nthree".utf8)
+        for end in stride(from: 0, through: text.count, by: 4) {
+            for arrived in [0, max(0, end - 3), min(text.count, end + 3)] {
+                let (hosted, own) = try await Hosted.shown(afterHearing: Self.modes)
+                defer { hosted.tearDown() }
+                let history = try await hosted.nextOpen()
+                hosted.output(text.prefix(arrived), on: own)
+                hosted.printed = Self.modes + text.prefix(end)
+                hosted.reply(history, start: 0)
+                hosted.output(Data(text.dropFirst(arrived)), on: own)
+                #expect(try hosted.screen().prefix(3) == ["one é", "two 世 😀", "three"], "\(end), \(arrived)")
+                #expect(own.handle.closed.buffered.isEmpty)
+                #expect(await hosted.answers(on: own) == Self.modesOn)
+            }
+        }
     }
 
     @Test func aRestoredTabGetsItsModesBack() async throws {

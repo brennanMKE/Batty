@@ -274,16 +274,6 @@ public struct PaneView: View {
                         // WindowRuntime.requestTerminalFocus. See
                         // docs/swiftui-observation-rules.md.
                         .task(id: tab.id) { [appStore, pane, tab] in
-                            // Stored on tab.terminal, so capturing the Tab would retain it forever.
-                            let tabID = tab.id
-                            tab.terminal.onClose = { [weak appStore, weak pane] processAlive in
-                                logger.info("onClose tab=\(tabID, privacy: .public) processAlive=\(processAlive)")
-                                if let appStore {
-                                    appStore.closeTab(id: tabID)
-                                } else {
-                                    pane?.removeTab(id: tabID)
-                                }
-                            }
                             // Drive auto-naming from libghostty's authoritative pwd
                             // signal, not a SwiftUI .onChange over the Combine-backed
                             // workingDirectory — that fired only on incidental
@@ -297,13 +287,18 @@ public struct PaneView: View {
                             // production callback is exercised directly by a unit test
                             // rather than by a test-local stand-in that could silently
                             // diverge from it (#0436).
-                            appStore?.wireWorkingDirectoryReporting(for: tab)
+                            //
                             // BEL / OSC 9/777 intake runs from the delegate
                             // callback, not an .onChange over the Combine
                             // bellCount (same staleness as #0227, #0561).
                             // Stays wired after this view unmounts, so a
                             // hidden Pane's bells still record.
-                            appStore?.wireBellReporting(for: tab)
+                            if let appStore {
+                                appStore.wireTerminalSignals(for: tab)
+                            } else {
+                                let tabID = tab.id
+                                tab.terminal.onClose = { [weak pane] _ in pane?.removeTab(id: tabID) }
+                            }
                             // Route clipboard confirmations through the read
                             // Setting, then the Session. Requests held before
                             // this runs are routed now. Without a store

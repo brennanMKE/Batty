@@ -10,6 +10,7 @@ import json
 import os
 import plistlib
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path

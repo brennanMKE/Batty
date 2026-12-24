@@ -97,7 +97,7 @@ Typing into a terminal you observe does nothing to it: the Tab's eye symbol puls
 
 ## After a relaunch
 
-If **Keep terminals running when Batty quits** is on in **Settings › Advanced › Terminals**, remote Tabs come back after Batty relaunches, in the same Pane and position, and reconnect in the role they had. If another client took control while Batty was closed, the Tab comes back as an observer. Take Control and Observe Only change the role a Tab comes back in. A terminal that ended or is gone shows that, and a server you removed shows as not paired. With either setting off, remote Tabs aren't reopened; open them again from Show Remote Terminals.
+If **Keep terminals running when Batty quits** is on in **Settings › Advanced › Terminals**, remote Tabs come back after Batty relaunches, in the same Pane and position, and reconnect in the role they had. All of them reconnect, a few at a time, not only those on screen, so bells, notifications and requests from their programs reach you before you open the Tab. A program isn't resized until you do. If another client took control while Batty was closed, the Tab comes back as an observer. Take Control and Observe Only change the role a Tab comes back in. A terminal that ended or is gone shows that, and a server you removed shows as not paired. With either setting off, remote Tabs aren't reopened; open them again from Show Remote Terminals.
 
 ## Remote Projects
 

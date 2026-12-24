@@ -30,10 +30,13 @@
 #   tools/run-remote-loop-beta.sh --restore-app     # back to the app that --app replaced
 #
 # Scenarios: create, drop, half-open, relaunch, requests, ask-dropped,
-# ask-unanswered, show-unanswered and needs-you-alone (two minutes each: only with
-# --full or by name), no-client, child-request, show-ask, child, needs-you, ended,
-# server-gone, view-only. The last line is CHECK REMOTE-BETA: PASSED|FAILED|ERROR (detail).
+# ask-unanswered, show-unanswered, unshown-many and needs-you-alone (two minutes
+# each: only with --full or by name), no-client, child-request, show-ask, unshown,
+# unshown-elsewhere, unshown-question, child, needs-you, ended, server-gone, view-only.
+# The last line is CHECK REMOTE-BETA: PASSED|FAILED|ERROR (detail).
 # Exit 0, 1 or 2, 129/130/143 interrupted. Results: build/remote-loop/beta-<run-id>/.
+# --abort <scenario> stops that scenario half way, to see that the ones after it
+# aren't harmed; such a run always ends ERROR.
 # See docs/ui-testing-vm.md, "The loop on this Mac".
 
 if [[ "${REMOTE_LOOP_CLEAN:-}" != 1 ]]; then
@@ -65,12 +68,14 @@ GATEWAY_FILES=("$GATEWAY_DIR/paired-server-addresses.json" "$GATEWAY_DIR/shared-
 PRIVATE="${TMPDIR:A}/batty-remote-loop-beta"
 LOCK="$PRIVATE.lock"
 STATE="$PRIVATE/state"
-REAL=(create drop half-open relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered child needs-you needs-you-alone ended server-gone view-only)
+OPENED="$PRIVATE/tabs"
+REAL=(create drop half-open relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered unshown unshown-elsewhere unshown-many unshown-question child needs-you needs-you-alone ended server-gone view-only)
 # Batty gives an open question 100 s, and other scenarios restart the app or freeze
 # the server meanwhile, so these can't run beside them. needs-you-alone waits for
-# the app's own poll, twice.
-SLOW=(ask-unanswered show-unanswered needs-you-alone)
-STEP_SECS=300
+# the app's own poll, twice. A server makes only six new terminals a minute, and
+# unshown-many needs eleven.
+SLOW=(ask-unanswered show-unanswered unshown-many needs-you-alone)
+STEP_SECS=420
 uid=$(/usr/bin/id -u)
 
 CHECK_LINE=""; INTERRUPTED=0; LOCKED=0; TOUCHED=0; RESULTS_DIR=""; D=""; BELFRY_SHA=""; APP_VERSION=""
@@ -127,13 +132,17 @@ quit_app() {
     sleep 0.5
   done
 }
-open_background() { tmo 30 /usr/bin/open -g -a "$APP" || err "open failed"; wait_for 60 "batty ping answers after launch" tmo 10 "$CLI" ping; }
+# Just after the app has ended, macOS can still take it for running and refuse (error -600).
+open_background() { wait_for 20 "macOS opens Batty Beta" tmo 30 /usr/bin/open -g -a "$APP"; wait_for 60 "batty ping answers after launch" tmo 10 "$CLI" ping; }
 open_real() {
   /usr/bin/defaults write "$BUNDLE_ID" "$OPT_IN_KEY" -bool YES || err "defaults write"
   open_background
   wait_json 30 "the app lists its first Tab" first-tab 'tabs()' list --json
+  [[ -z "${stops:-}" ]] || err "stopped on purpose (--abort)"
 }
 
+# The children of a process that this runner started itself, never any by name.
+signal_children() { local c; for c in $(/usr/bin/pgrep -P "$2"); do kill -"$1" "$c" 2>/dev/null; done; return 0; }
 proc_start() {  # proc_start <name> <stdout> <stderr> <command...>: lives no longer than this runner
   local name=$1 out=$2 errors=$3; shift 3
   /usr/bin/python3 -I "$HELPER" guard "$$" "$@" > "$out" 2> "$errors" < /dev/null &!
@@ -144,7 +153,7 @@ proc_stop() {
   /bin/rm -f "$PRIVATE/$1.pid"
   [[ -n "$pid" && "$(/bin/ps -wwo command= -p $pid)" == *"remote-loop-helper.py guard "* ]] || return 0
   kill -TERM "$pid" 2>/dev/null
-  while kill -0 "$pid" 2>/dev/null; do (( SECONDS < deadline )) || { /usr/bin/pkill -KILL -P "$pid"; kill -KILL "$pid"; return 0; }; sleep 0.2; done
+  while kill -0 "$pid" 2>/dev/null; do (( SECONDS < deadline )) || { signal_children KILL "$pid"; kill -KILL "$pid"; return 0; }; sleep 0.2; done
 }
 
 server_start() { proc_start server "$STATE/ready.json" "$STATE/server.err" "$BELFRY" test-server "$@"; }
@@ -209,7 +218,7 @@ step_stop() {
   local pid=$(/bin/cat "$PRIVATE/step.pid" 2>/dev/null)
   [[ -n "$pid" && "$(/bin/ps -wwo command= -p $pid)" == *"run-remote-loop-beta.sh"* ]] || return 0
   kill -STOP "$pid"
-  /usr/bin/pkill -TERM -P "$pid"; kill -KILL "$pid"
+  signal_children TERM "$pid"; kill -KILL "$pid"
   return 0
 }
 # Undoes a run, this one or one that was killed. Each part is tried whatever
@@ -293,7 +302,7 @@ trap_signals
 
 # --- Arguments and checks --------------------------------------------------------------
 
-SCENARIO_ARG=""; FULL=0; BELFRY_REF=main; NEW_APP=""; RESTORE=0; DRY=0; EXPECTS=()
+SCENARIO_ARG=""; FULL=0; ABORT=""; BELFRY_REF=main; NEW_APP=""; RESTORE=0; DRY=0; EXPECTS=()
 while (( $# )); do
   case "$1" in
     --scenario) SCENARIO_ARG="${2:?--scenario needs a value}"; shift 2 ;;
@@ -302,6 +311,7 @@ while (( $# )); do
     --restore-app) RESTORE=1; shift ;;
     --belfry) BELFRY_REF="${2:?--belfry needs a value}"; shift 2 ;;
     --expect) [[ "${2:-}" == */*=* ]] || fail "--expect needs <scenario>/<check>=<json>"; EXPECTS+=(--expect "$2"); shift 2 ;;
+    --abort) ABORT="${2:?--abort needs a scenario}"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) /usr/bin/sed -n '2,/^$/p' "$0" | /usr/bin/sed 's/^# \{0,1\}//'; trap - EXIT; exit 0 ;;
     *) fail "unknown argument: $1" ;;
@@ -314,6 +324,7 @@ for sc in "${REAL[@]}"; do
   if (( ${#asked} )); then (( ${asked[(Ie)$sc]} )) || continue; else (( FULL || ! ${SLOW[(Ie)$sc]} )) || continue; fi
   SCENARIOS+=("$sc")
 done
+[[ -z "$ABORT" ]] || (( ${SCENARIOS[(Ie)$ABORT]} )) || fail "--abort names no scenario of this run: $ABORT"
 
 [[ -z "$(/usr/bin/env | /usr/bin/grep -E '^(BELFRY|BATTY)_')" ]] || fail "refusing: BELFRY_* or BATTY_* variables are set"
 /usr/bin/shlock -f "$LOCK" -p $$ || fail "another run on this Mac holds the lock (pid $(/bin/cat "$LOCK" 2>/dev/null))"
@@ -464,8 +475,10 @@ start_server() {
 }
 run_scenario() {
   D="$R/$1"; /bin/mkdir -p "$D"
-  local before=$(app_pid) began=$EPOCHSECONDS
+  local before=$(app_pid) began=$EPOCHSECONDS stops=""
+  [[ "$1" != "$ABORT" ]] || stops=1
   real_scenario "$1"
+  [[ -z "$stops" ]] || err "stopped on purpose (--abort)"
   print -r -- "{\"pidBefore\": \"$before\", \"pidAfter\": \"$(app_pid)\", \"seconds\": $(( EPOCHSECONDS - began )), \"load\": \"$(/usr/sbin/sysctl -n vm.loadavg)\", \"done\": true}" > "$D/meta.json"
 }
 collect() {
@@ -484,7 +497,12 @@ if step server start_server; then
   for sc in "${SCENARIOS[@]}"; do
     programs=$(in_use) || fail "can't tell whether Batty Beta is in use"
     [[ -z "$programs" ]] || fail "stopped: somebody uses Batty Beta (${programs[1,120]})"
-    step "$sc" run_scenario "$sc" || STEP_ERRORS+=(--step-error "$sc=$detail")
+    step "$sc" run_scenario "$sc" && continue
+    STEP_ERRORS+=(--step-error "$sc=$detail")
+    [[ "$sc" != "${SCENARIOS[-1]}" ]] || break
+    step recover recover "$sc" && continue
+    for rest in "${(@)SCENARIOS[${SCENARIOS[(Ie)$sc]}+1,-1]}"; do STEP_ERRORS+=(--step-error "$rest=not started: nothing could be set up again after $sc ($detail)"); done
+    break
   done
 else
   STEP_ERRORS+=(--step-error "server=$detail")

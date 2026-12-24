@@ -8,6 +8,7 @@ tools/vm-guest-remote.sh
 tools/remote-loop-helper.py
 tools/remote-loop-scenarios.zsh
 tools/remote-loop-belfry.sh
+tools/remote-loop-holder
 tools/vm-guest-broker.sh
 tools/vm-guest-cli-relay.sh
 tools/vm-lib.zsh

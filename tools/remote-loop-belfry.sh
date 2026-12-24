@@ -6,8 +6,9 @@
 #
 # Belfry's checkout (next to Batty's main checkout, or $BELFRY_REPO) is only
 # read, through `git archive`. Nothing is run here.
-# The last line printed is the folder with `belfry-beta` and
-# `belfry-host-beta`: build/remote-loop/work/belfry-<commit>/.
+# The last line printed is the folder with `belfry-beta`, `belfry-host-beta` and
+# `remote-loop-holder` (tools/remote-loop-holder, a second device made with Belfry's
+# client library): build/remote-loop/work/belfry-<commit>/.
 # Exit 0, or 1 with one line on stderr that says why.
 
 set -uo pipefail
@@ -15,6 +16,7 @@ setopt extended_glob
 
 REPO="${0:A:h:h}"
 WORK="$REPO/build/remote-loop/work"
+HOLDER="$REPO/tools/remote-loop-holder"
 fail() { print -r -- "$*" >&2; exit 1; }
 
 # A worktree's parent isn't the folder that holds the other repos.
@@ -22,7 +24,7 @@ main_checkout="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-di
 BELFRY_REPO="${BELFRY_REPO:-${main_checkout:h:h}/Belfry}"
 SHA="$(git -C "$BELFRY_REPO" rev-parse --verify --quiet "${1:-main}^{commit}")" || fail "Belfry has no commit ${1:-main} in $BELFRY_REPO"
 OUT="$WORK/belfry-$SHA"
-if [[ -x "$OUT/belfry-beta" && -x "$OUT/belfry-host-beta" ]]; then
+if [[ -x "$OUT/belfry-beta" && -x "$OUT/belfry-host-beta" && -x "$OUT/remote-loop-holder" ]] && cmp -s "$HOLDER/main.swift" "$OUT/holder.swift"; then
   print -r -- "$OUT"
   exit 0
 fi
@@ -43,6 +45,11 @@ print -r -- "==> Building Belfry ${SHA[1,10]} (log: $log)"
 for product in belfry-host-beta belfry-beta; do
   swift build --package-path "$BUILD/src" -c release --product $product >> "$log" 2>&1 || fail "the Belfry build failed ($log)"
 done
+# Its versions are Belfry's own.
+mkdir "$BUILD/holder"
+cp "$HOLDER"/{Package,main}.swift "$BUILD/src/Package.resolved" "$BUILD/holder/" || fail "copying $HOLDER"
+swift build --package-path "$BUILD/holder" -c release >> "$log" 2>&1 || fail "the build of remote-loop-holder failed ($log)"
+cp "$(swift build --package-path "$BUILD/holder" -c release --show-bin-path 2>/dev/null)/remote-loop-holder" "$BUILD/out/" && cp "$HOLDER/main.swift" "$BUILD/out/holder.swift" || fail "the build made no remote-loop-holder ($log)"
 bin="$(swift build --package-path "$BUILD/src" -c release --show-bin-path 2>/dev/null)"
 cp "$bin/belfry-beta" "$bin/belfry-host-beta" "$BUILD/out/" || fail "the Belfry build made no belfry-beta or belfry-host-beta ($log)"
 for b in "$bin"/*.bundle(N); do cp -R "$b" "$BUILD/out/"; done

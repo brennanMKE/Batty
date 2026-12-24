@@ -1945,7 +1945,10 @@ public final class AppStateStore {
             self?.serverRemoved(entry)
         }
         // At once, not when a Pane first shows: a program can ask from a Tab the user hasn't looked at yet.
-        for tab in remoteTabs() { wireProgramRequests(tab) }
+        for tab in remoteTabs() {
+            wireProgramRequests(tab)
+            wireTerminalSignals(for: tab)
+        }
         localFolders.foldersInUse = { [weak self] in self?.remoteHomeFolders() ?? [] }
         localFolders.presenceChanged = { [weak self] path in self?.folderPresenceChanged(path) }
         unlinkDeletedProjects(in: restoredWindows)
@@ -3317,6 +3320,23 @@ public final class AppStateStore {
     /// Whether a sheet or sheet-style dialog is attached to `windowID`'s window.
     public func windowHasAttachedSheet(_ windowID: WindowID) -> Bool {
         nsWindow(for: windowID)?.attachedSheet != nil
+    }
+
+    // MARK: - Terminal signals
+
+    /// Connects what the Tab's terminal tells: its end, its folder and its
+    /// alerts. Can run again without harm. Bells that rang before the first
+    /// time are delivered now, which writes observed state: call it from an
+    /// action, never from a view update.
+    public func wireTerminalSignals(for tab: TabRuntime) {
+        // Stored on `tab.terminal`, so capturing the Tab would retain it forever.
+        let tabID = tab.id
+        tab.terminal.onClose = { [weak self] processAlive in
+            logger.info("onClose tab=\(tabID, privacy: .public) processAlive=\(processAlive)")
+            self?.closeTab(id: tabID)
+        }
+        wireWorkingDirectoryReporting(for: tab)
+        wireBellReporting(for: tab)
     }
 
     // MARK: - Bell intake wiring (#0561)

@@ -1092,8 +1092,9 @@ extension AppStateStore {
         return registry
     }
 
-    /// At launch: the registry starts each time the paired servers load
-    /// and stops when the list is cleared. Nothing runs with the gate closed.
+    /// At launch: the registry starts each time the paired servers load, and
+    /// restored Tabs begin to listen. Both stop when the list is cleared.
+    /// Nothing runs with the gate closed.
     public func startRemoteTerminalRegistry() {
         guard featureFlags.remoteTerminals else { return }
         answerGatewayTokenRequests()
@@ -1101,13 +1102,22 @@ extension AppStateStore {
         directory.onLoaded = { [weak self] in
             self?.remoteTerminalRegistry.start()
             self?.dropStaleListedEnds()
+            self?.listenToRestoredRemoteTabs()
         }
         directory.onCleared = { [weak self] in
             self?.remoteTerminalRegistry.stop()
+            self?.remoteControl.listens.close()
             self?.dropStaleListedEnds()
             NotificationCenter.default.post(name: .battyRemoteTerminalsGateClosed, object: nil)
         }
-        if directory.hasLoaded { remoteTerminalRegistry.start() }
+        if directory.hasLoaded {
+            remoteTerminalRegistry.start()
+            listenToRestoredRemoteTabs()
+        }
+    }
+
+    private func listenToRestoredRemoteTabs() {
+        remoteControl.listens.open(pins: Set(remoteServerDirectory.servers.map(\.pin)))
     }
 }
 

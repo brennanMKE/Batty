@@ -52,6 +52,17 @@ final class ProgramChangeFixture {
         return tab
     }
 
+    /// A Tab restored at a relaunch, on another program's terminal the user allowed it.
+    func restoredTab(_ server: RemoteServerRef, channel: any RemoteGatewayChannel, controls: RemoteControlRegistry) -> TabRuntime {
+        var spec = RemoteTabSpec(server: server, request: .restore(terminalID: "t1", savedRole: .controller), channel: channel, clock: clock)
+        spec.controls = controls
+        spec.isAgreed = true
+        let tab = TabRuntime(hostBridgeFactory: .disabled, remote: spec)
+        tab.remote?.announceNotice = { _ in }
+        tabs.append(tab.id)
+        return tab
+    }
+
     func localTab(folder: String = folder) -> TabRuntime {
         TabRuntime(workingDirectory: folder, hostBridgeFactory: .disabled)
     }

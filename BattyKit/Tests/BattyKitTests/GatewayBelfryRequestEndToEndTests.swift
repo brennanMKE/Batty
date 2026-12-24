@@ -32,8 +32,8 @@ struct GatewayBelfryRequestEndToEndTests {
         /// The Tab holds its store weakly, as in the app.
         private var stores: [AppStateStore] = []
 
-        init(permissions: DevicePermissions = .standard, attachesIfUncontrolled: Bool = false) async throws {
-            harness = try await EndToEndHarness(permissions: permissions, attachesIfUncontrolled: attachesIfUncontrolled)
+        init(permissions: DevicePermissions = .standard, attachesIfUncontrolled: Bool = false, tracksOutputOffsets: Bool = false) async throws {
+            harness = try await EndToEndHarness(permissions: permissions, tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled)
             var template = Array("/tmp/btXXXXXX".utf8CString)
             folder = try #require(mkdtemp(&template).map { String(cString: $0) })
             socket = folder + "/s"
@@ -77,6 +77,18 @@ struct GatewayBelfryRequestEndToEndTests {
             tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
             let remote = try #require(tab.remote)
             try #require(await Self.becomes { remote.connection == .live(.controller) })
+            return (tab, session, store)
+        }
+
+        /// A Tab from before a relaunch, which listens and is never shown.
+        func restoredTab() throws -> (TabRuntime, SessionRuntime, AppStateStore) {
+            let controls = RemoteControlRegistry()
+            let tab = fixture.restoredTab(RemoteServerRef(pin: harness.target.pin, name: "loopback"), channel: harness.client, controls: controls)
+            let session = fixture.session([fixture.localTab(), tab])
+            let store = fixture.store([fixture.session([fixture.localTab()], title: "Other"), session])
+            store.wireProgramRequests(tab)
+            stores.append(store)
+            controls.listens.open(pins: [harness.target.pin])
             return (tab, session, store)
         }
 
@@ -263,6 +275,47 @@ struct GatewayBelfryRequestEndToEndTests {
             #expect(answer.result(as: ChannelIdentity.self)
                 == ChannelIdentity(sessionID: session.id, paneID: session.tree.allPanes[0].id, tabID: tab.id, server: "loopback"))
         }
+        tab.remoteBridge?.close()
+        await world.shutdown()
+    }
+
+    /// After a relaunch: no size, no showing, and the program gets its answer.
+    @Test func aTabThatIsNotShownAnswersARequest() async throws {
+        let world = try await World(attachesIfUncontrolled: true)
+        // What the gateway knows of a server that this Mac asked before.
+        guard case .success = await world.harness.call(.info(world.harness.target)) else { throw EndToEndHarness.SetupError.notConnected }
+        let (tab, session, _) = try world.restoredTab()
+        let remote = try #require(tab.remote)
+        try #require(await World.becomes { remote.connection != .connecting })
+        #expect(remote.connection == .live(.controller))
+        let answer = try answer(await world.send(.id).next())
+        #expect(answer.status == .ok)
+        #expect(answer.result(as: ChannelIdentity.self)?.sessionID == session.id)
+        tab.remoteBridge?.close()
+        await world.shutdown()
+    }
+
+    /// The first showing after a relaunch, with a question open. Belfry withdraws it when another
+    /// stream takes control, also one of the same Tab.
+    @Test func showingATabKeepsItsRequest() async throws {
+        let world = try await World(attachesIfUncontrolled: true, tracksOutputOffsets: true)
+        guard case .success = await world.harness.call(.info(world.harness.target)) else { throw EndToEndHarness.SetupError.notConnected }
+        let (tab, session, _) = try world.restoredTab()
+        let remote = try #require(tab.remote)
+        try #require(await World.becomes { remote.connection == .live(.controller) })
+        let own = try #require(await world.harness.provider.attachments.next())
+        let outcomes = try world.send(.sessionRename, ["name": .string("Help Desk")])
+        let offer = try await world.offer(on: tab)
+        tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
+        #expect(await world.harness.provider.attachments.next()?.role == .observer)
+        // Sent once the history is drawn.
+        #expect(await own.received.next { $0 == .resize(RemoteTerminalBridgeTests.grid) } != nil)
+        #expect(own.role == .controller)
+        #expect(remote.requestOffers.offer?.id == offer.id)
+        #expect(outcomes.buffered.isEmpty)
+        remote.requestOffers.allow(offer.id)
+        #expect(try answer(await outcomes.next()).status == .ok)
+        #expect(session.title == "Help Desk")
         tab.remoteBridge?.close()
         await world.shutdown()
     }

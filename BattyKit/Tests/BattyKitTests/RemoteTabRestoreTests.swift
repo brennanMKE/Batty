@@ -70,7 +70,7 @@ struct RemoteTabRestoreTests {
         #expect(pane.tabs.map { $0.remote?.server.pin } == [Self.pin, Self.pin])
         #expect(log.requests.map { $0.1 } == [.restore(terminalID: "t1", savedRole: .observer), .restore(terminalID: "t2", savedRole: .controller)])
         #expect(store.remoteTabs().count == 2)
-        // Nothing connects until a Tab is shown.
+        // Nothing connects until the paired servers load or a Tab is shown.
         #expect(log.channel.calls.buffered.isEmpty)
     }
 
@@ -192,5 +192,117 @@ struct RemoteTabRestoreTests {
         let bridges = pane.tabs.compactMap(\.remoteBridge)
         #expect(bridges.count == 2)
         #expect(store.remoteControl.holdersForTesting == bridges.map { ObjectIdentifier($0) })
+    }
+
+    // MARK: - Listening before the first showing (#1253)
+
+    /// A launch with a local Session in front and remote Tabs `t1` and `t2`
+    /// behind it, `t2` in a hidden Pane, on a server that is free to control.
+    private func launch(optIn: Bool = true) throws -> (AppStateStore, RemoteServerDirectory, FakeRemoteChannel) {
+        func pane(_ terminal: String, hidden: Bool) -> HostLayoutSnapshot.Node {
+            .pane(HostLayoutSnapshot.Pane(id: UUID(), isHidden: hidden, activeTabID: nil, tabs: [Self.remoteTab(UUID(), terminal: terminal)]))
+        }
+        let front = Self.session(.pane(HostLayoutSnapshot.Pane(id: UUID(), isHidden: false, activeTabID: nil, tabs: [HostLayoutSnapshot.Tab(id: UUID())])))
+        let behind = Self.session(.split(id: UUID(), direction: .horizontal, ratio: 0.5, first: pane("t1", hidden: false), second: pane("t2", hidden: true)))
+        let log = SpecLog()
+        log.channel.reply(RemoteTerminalBridgeTests.serving([RemoteTerminalBridgeTests.info("t1"), RemoteTerminalBridgeTests.info("t2")], capabilities: RemoteTerminalBridgeTests.offered))
+        let snapshot = HostLayoutSnapshot(windows: [], windowsWithRemote: [HostLayoutSnapshot.Window(id: UUID(), sessions: [front, behind], selectedSessionID: front.id)])
+        let store = makeStore(snapshot, optIn: optIn, log: log)
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .unavailable("test") }, gateOn: { true }, localHostName: "Cameron", defaults: TestDefaults().defaults, clock: TestClock())
+        store.remoteServerDirectory = directory
+        store.remoteCalls = FakeGatewayCalls()
+        store.startRemoteTerminalRegistry()
+        return (store, directory, log.channel)
+    }
+
+    private func liveTabs(_ store: AppStateStore, _ channel: FakeRemoteChannel) async throws -> [String: (TabRuntime, FakeRemoteChannel.Open)] {
+        var live: [String: (TabRuntime, FakeRemoteChannel.Open)] = [:]
+        for _ in store.remoteTabs() {
+            let open = try #require(await channel.opens.next())
+            open.replay("$ ")
+            let owner = try #require(store.remoteTabs().first { $0.remote?.terminalID == open.terminalID })
+            live[open.terminalID] = (owner, open)
+        }
+        return live
+    }
+
+    /// The alerts' hop to the main queue was queued before this one.
+    private func mainTurn() async {
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    }
+
+    @Test func listeningMakesNoTerminalView() async throws {
+        defer { testDefaults.tearDown() }
+        let (store, directory, channel) = try launch()
+        defer { store.remoteTerminalRegistry.stop() }
+        #expect(channel.calls.buffered.isEmpty)
+        directory.replace(with: [Self.paired(shortName: "gordon")])
+        let live = try await liveTabs(store, channel)
+        #expect(Set(live.keys) == ["t1", "t2"])
+        for (tab, open) in live.values {
+            #expect(open.role == .controller)
+            #expect(open.handle.sent.buffered.isEmpty)
+            #expect(tab.remoteBridge?.currentConnection == .live(.controller))
+            #expect(!TerminalHostStore.shared.hasTerminalView(forTabID: tab.id))
+        }
+        // A rename in Settings loads the list again.
+        directory.replace(with: [Self.paired(shortName: "mini")])
+        #expect(channel.opens.buffered.isEmpty)
+    }
+
+    @Test func aBellInAnUnshownTabAddsARow() async throws {
+        defer { testDefaults.tearDown() }
+        let (store, directory, channel) = try launch()
+        defer { store.remoteTerminalRegistry.stop() }
+        directory.replace(with: [Self.paired(shortName: "gordon")])
+        let live = try await liveTabs(store, channel)
+        // `t2` is in a hidden Pane, which has no view.
+        for terminal in ["t1", "t2"] {
+            let (tab, open) = try #require(live[terminal])
+            open.events(.frame(.output(Data("\u{07}".utf8))))
+            open.events(.frame(.output(Data("\u{1B}]777;notify;Build;done\u{07}".utf8))))
+            await mainTurn()
+            let rows = store.bellFeed.entries.filter { $0.tabID == tab.id }
+            #expect(rows.count == 2)
+            #expect(rows.contains { $0.source == .osc && $0.message?.contains("done") == true })
+            #expect(rows.allSatisfy { !$0.seen })
+        }
+    }
+
+    @Test func aMutedSessionsBellAddsNone() async throws {
+        defer { testDefaults.tearDown() }
+        let (store, directory, channel) = try launch()
+        defer { store.remoteTerminalRegistry.stop() }
+        try #require(store.windows.first?.sessions.last).notificationsMuted = true
+        directory.replace(with: [Self.paired(shortName: "gordon")])
+        let live = try await liveTabs(store, channel)
+        let (tab, open) = try #require(live["t1"])
+        open.events(.frame(.output(Data("\u{07}".utf8))))
+        await mainTurn()
+        #expect(tab.bellCount == 1)
+        #expect(store.bellFeed.entries.isEmpty)
+    }
+
+    @Test func anUnpairedServersTabIsNotConnected() throws {
+        defer { testDefaults.tearDown() }
+        let (store, directory, channel) = try launch()
+        defer { store.remoteTerminalRegistry.stop() }
+        directory.replace(with: [Self.paired("ffeeddccbbaa9988", shortName: "joe")])
+        #expect(store.remoteControl.listens.waitingForTesting(pin: Self.pin).count == 2)
+        #expect(channel.calls.buffered.isEmpty)
+    }
+
+    @Test func theSettingOffConnectsNothing() throws {
+        defer { testDefaults.tearDown() }
+        let (store, directory, channel) = try launch(optIn: false)
+        defer { store.remoteTerminalRegistry.stop() }
+        directory.replace(with: [Self.paired(shortName: "gordon")])
+        #expect(store.remoteTabs().isEmpty)
+        #expect(channel.calls.buffered.isEmpty)
+        // Turned off while Tabs wait: the cleared list stops them.
+        let (other, list, waiting) = try launch()
+        defer { other.remoteTerminalRegistry.stop() }
+        list.clear()
+        #expect(waiting.calls.buffered.isEmpty)
     }
 }

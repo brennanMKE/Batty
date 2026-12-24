@@ -313,6 +313,11 @@ def cursor(s, lines):
     s.check("sent-nothing-unasked", s.load("stray.json").get("text", MISSING), "")
 
 
+def lines_once(s):
+    """The same after a relaunch, when the app doesn't let anybody read the Tab."""
+    cursor(s, s.load("said.json").get("lines"))
+
+
 def same_tab(s, before, after, remote):
     """Every Tab is where it was, and the one with the terminal controls it."""
     old, new = s.reply(before), s.reply(after)
@@ -453,7 +458,7 @@ def inside(s, stem, code=0):
 
 
 def refused_inside(s, stem, status, code):
-    """The helper gives a command 40 s, far less than the user's 100, so whatever ended
+    """The helper gives a command 75 s, less than the user's 100, so whatever ended
     didn't wait for the user. How fast it was only says how busy the Mac is."""
     answer = inside(s, stem, code)
     s.check(f"{stem}-status", answer.get("status", MISSING), status)
@@ -787,15 +792,110 @@ def needs_you_alone(s):
     s.check("nothing-else", asked_and_stopped(s)[2], [])
 
 
+# --- Tabs that nobody has looked at since a relaunch (#1253) ----------------------
+
+def grid(info):
+    return [info.get("columns"), info.get("rows")]
+
+
+def not_shown(s, ids):
+    front = [w.get("selectedSessionID") for w in rows(s.reply("after").get("windows"))]
+    s.check("not-selected", [ids.get("front") in front, ids.get("session") in front], [True, False])
+
+
+def unshown(s):
+    ids = s.load("ids.json")
+    before, after, later = (s.load(worked(s, f"server-{stem}")) for stem in ("before", "after", "unshown"))
+    s.check("controlled", bool(after.get("controller")), True)
+    row = terminals(s.reply("remote")).get(ids.get("terminal"), {})
+    s.check("controlled-here", [row.get("controlledHere"), row.get("openTabID")], [True, ids.get("tab")])
+    s.check("not-resized", grid(later), grid(before))
+    s.check("same-process", [later.get("pid"), s.load("shell.json").get("alive")], [before.get("pid"), True])
+    not_shown(s, ids)
+    s.check("tabs", tabs(s.reply("after")), tabs(s.reply("before")))
+    told = s.load("notify.json")
+    s.check("answered", told.get("exit", MISSING), 0)
+    found = bells_of(s, "bells", ids.get("tab"))
+    s.check("bell", ["loop needs you" in json.dumps(row) for row in found if row.get("source") == "osc"], [True])
+    s.check("notify", ["nobody looked" in json.dumps(row) for row in found if row.get("source") == "cli"], [True])
+    s.check("listens-without-drawing", len(logged(s, "RemoteTerminalBridge", " live as controller (listening)")), 1)
+    lines_once(s)
+    s.check("quiet", [row.get("id") for row in bells_of(s, "bells-after", ids.get("tab")) if row.get("id") not in [r.get("id") for r in found]], [])
+
+
+def unshown_elsewhere(s):
+    ids = s.load("ids.json")
+    mine = s.load(worked(s, "server-before")).get("controlledBy")
+    taken = s.load(worked(s, "taken")).get("controlledBy")
+    s.check("taken-by-another", bool(mine) and bool(taken) and mine != taken, True, needed=True)
+    for stem in ("server-after", "server-end"):
+        s.check(f"{stem}-keeps-control", s.load(worked(s, stem)).get("controlledBy", MISSING), taken)
+    # That device's own word covers the time in between.
+    s.check("never-lost-control", s.text("holder.txt").split("\n")[:-1], ["controls"])
+    s.check("never-asked-for-control", logged(s, "RemoteTerminalBridge", " opening as controller"), [])
+    s.check("observes", s.load("server-end.json").get("observerCount", MISSING), 1)
+    for stem in ("remote", "shown-remote"):
+        row = terminals(s.reply(stem)).get(ids.get("terminal"), {})
+        s.check(f"{stem}-controlled-here", row.get("controlledHere", MISSING), False)
+        s.check(f"{stem}-open-tab", row.get("openTabID", MISSING), ids.get("tab"))
+    not_shown(s, ids)
+    s.check("bell", ["loop needs you" in json.dumps(row) for row in bells_of(s, "bells", ids.get("tab")) if row.get("source") == "osc"], [True])
+
+
+def most_at_once(lines):
+    """How many Tabs were opening their first stream at the same time."""
+    opening, seen, most = set(), set(), 0
+    for line in lines:
+        words = line.split()
+        tab = words[words.index("tab") + 1] if "tab" in words[:-1] else None
+        if " opening as " in line and tab not in seen:
+            seen.add(tab)
+            opening.add(tab)
+        elif " live as " in line or " isn't listening: " in line:
+            opening.discard(tab)
+        most = max(most, len(opening))
+    return len(seen), most
+
+
+def unshown_many(s):
+    ids = s.load("ids.json")
+    mine = [row for row in rows(s.reply("remote").get("terminals")) if row.get("openTabID")]
+    s.check("terminals-in-tabs", len(mine), 12)
+    s.check("controlled", [row.get("id") for row in mine if row.get("controlledHere") is not True], [])
+    not_shown(s, ids)
+    opened, most = most_at_once(s.text("events.txt").split("\n"))
+    s.check("opened", opened, 12)
+    s.check("four-at-a-time", most <= 4, True)
+
+
+def unshown_question(s):
+    ids = s.load("ids.json")
+    s.check("controlled", bool(s.load(worked(s, "server-after")).get("controller")), True, needed=True)
+    not_shown(s, ids)
+    refused_inside(s, "second", "busy", 4)
+    before, after = (find_request(s, f"kept-{stem}", "question-sent") for stem in ("before", "after"))
+    s.check("asked", outcome(before), ["received", None, None], needed=True)
+    s.check("kept", [after.get("id"), *outcome(after)], [before.get("id"), "received", None, None])
+    refused_inside(s, "third", "busy", 4)
+    s.check("still-waiting", s.load("question-open.json").get("open", MISSING), True)
+    s.check("same-stream", [len(logged(s, "RemoteTerminalBridge", text)) for text in (" opening as controller", " shown on the stream it listened on")], [1, 1])
+    lines_once(s)
+    s.reply("close")
+    detached(s, "question")
+    s.check("not-renamed", "Hijacked" in s.text("end.json"), False)
+    s.reply("terminated")
+
+
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "relaunch": relaunch, "requests": requests,
         "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request,
-        "show-ask": show_ask, "show-unanswered": show_unanswered, "child": child,
+        "show-ask": show_ask, "show-unanswered": show_unanswered,
+        "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
         "server-gone": server_gone, "view-only": view_only}
 SCENARIOS = {**STAND_IN, **REAL}
-SLOW = {"ask-unanswered", "show-unanswered", "needs-you-alone"}
-RESTARTS = {"off", "relaunch", "view-only"}
+SLOW = {"ask-unanswered", "show-unanswered", "unshown-many", "needs-you-alone"}
+RESTARTS = {"off", "relaunch", "unshown", "unshown-elsewhere", "unshown-many", "unshown-question", "view-only"}
 
 
 def judge(root, name, overrides, step_error, pid):
@@ -816,6 +916,8 @@ def judge(root, name, overrides, step_error, pid):
                 pid = after or pid
             else:
                 s.check("same-app", [before, after], [pid, pid])
+        elif (root / name / "recovered.json").is_file():
+            pid = s.load("recovered.json").get("pid") or pid
         SCENARIOS[name](s)
     except Stop:
         pass

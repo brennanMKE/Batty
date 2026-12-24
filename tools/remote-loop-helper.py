@@ -20,6 +20,7 @@ time, on request, so a scenario knows exactly what the terminal has printed:
 
     lines <first> <last>  print "loop-<n>" for each n
     title <text>          set the terminal's title
+    alert <text>          a notification in the output (OSC 9)
     cursor                ask the terminal where its cursor is. Only the client in
                           control answers, so the row counts what its screen shows
     stray                 what arrived on stdin that nothing here asked for
@@ -136,13 +137,16 @@ class Terminal:
         if command == "title":
             self.write(f"\x1b]2;{words[0]}\x07")
             return {}
+        if command == "alert":
+            self.write(f"\x1b]9;{words[0]}\x07")
+            return {}
         if command == "cursor":
             return self.cursor()
         if command == "stray":
             self.drain()
             return {"text": self.unasked.decode("latin-1")}
         if command == "run":
-            return ran(words, 40)
+            return ran(words, 75)
         if command == "start":
             result = self.folder / "started" / f"{words[0]}.json"
             result.parent.mkdir(exist_ok=True)

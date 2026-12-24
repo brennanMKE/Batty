@@ -8,6 +8,7 @@
 #   launch            open Batty Beta with the stand-in Paired Server
 #   server            start a throwaway Belfry server, pair with it, and open
 #                     Batty Beta with BattyGateway and BattyHost
+#   recover <name>    after that scenario stopped: a new server and the app open
 #   scenario <name>   run one scenario's `batty` calls and save their output
 #   collect           crash reports, logs, defaults
 #
@@ -41,6 +42,7 @@ AGENT_DIR="$HOME/Library/Application Support/BattyUITests/agents"
 # server's ready line has the pairing code, and the client folder a key.
 STATE="$HOME/remote-loop/state"
 STREAM="$R/server/stream.log"
+OPENED="$HOME/remote-loop/tabs"
 RELAY_PORT=47912
 uid="$(/usr/bin/id -u)"
 source "${0:A:h}/remote-loop-scenarios.zsh"
@@ -190,7 +192,7 @@ server_start() {  # server_start <test-server arguments...>
 }
 server_allowed() { :; }
 opening() { :; }
-opened() { :; }
+opened() { print -r -- "$1" >> "$OPENED"; }
 helpers_start() {
   batty_agent host "<key>AbandonProcessGroup</key><true/>"
   batty_agent gateway "<key>EnvironmentVariables</key><dict><key>BELFRY_CLIENT_HOME</key><string>$STATE/client</string></dict>"
@@ -252,6 +254,10 @@ server)
   wait_for 30 "the log is recorded" test -s "$STREAM"
   real_server loop
   print -r -- "{\"pid\": \"$(app_pid)\"}" > "$D/app.json"
+  ;;
+
+recover)
+  recover "${1:?name}"
   ;;
 
 scenario)
