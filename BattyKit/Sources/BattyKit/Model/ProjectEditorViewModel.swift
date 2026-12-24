@@ -75,6 +75,55 @@ enum ProjectEditorUnsavedChoice: Sendable {
     case save, discard, cancel
 }
 
+/// The question Save asks when the draft and the stored Project changed the
+/// same thing differently.
+struct ProjectEditorConflict: Equatable {
+    /// The stored Project the question is about.
+    var saved: Project
+    var groups: Set<ProjectRebaseGroup>
+    /// Stored startup commands that no Tab of the draft has.
+    var lostCommands: [String]
+    /// What goes on after Keep Mine.
+    var navigation: ProjectEditorNavigation?
+
+    var projectName: String { saved.name }
+
+    /// Whether an answer to `other` answers this too: the same parts, with the
+    /// same saved values.
+    func isSameQuestion(as other: ProjectEditorConflict) -> Bool {
+        groups == other.groups && lostCommands == other.lostCommands
+            && !saved.taking(groups, from: other.saved).isDifferent(from: saved)
+    }
+}
+
+enum ProjectEditorConflictChoice: Sendable {
+    case keepMine, useSaved, cancel
+}
+
+/// The line above the header, only while an edited draft and the stored
+/// Project went apart.
+enum ProjectEditorNotice: Equatable {
+    /// Changes from elsewhere are shown together with the user's.
+    case changed
+    case conflict(Set<ProjectRebaseGroup>)
+    case deleted
+}
+
+/// What a folder panel was opened for. The Tabs can change places while it is
+/// up, so it holds no index of a Tab.
+struct ProjectEditorFolderTarget {
+    fileprivate enum Place {
+        case tab(UUID)
+        /// A Pane has no identity. Its slot counts only while the arrangement
+        /// (`takenArrangements`) is the same.
+        case repository(slot: Int, arrangement: Int)
+    }
+
+    fileprivate let draftID: UUID
+    fileprivate let identityResets: Int
+    fileprivate let place: Place
+}
+
 enum ProjectCopyOutcome: Equatable {
     case applied
     /// The draft has Tabs, commands or views that the copy would replace.
@@ -152,6 +201,12 @@ final class ProjectEditorViewModel {
     /// when the window cannot show one, for example because a sheet is
     /// already up on it.
     @ObservationIgnored var presentForQuit: @MainActor () -> Bool = { true }
+    /// Shows the question and answers it with `resolveConflict(_:for:)`, also
+    /// after this returns. For a quit it must always answer, unless
+    /// `dismissConflict` came first. Called from the action that led to it.
+    @ObservationIgnored var presentConflict: @MainActor (ProjectEditorConflict) -> Void = { _ in }
+    /// Takes the question off the screen, unanswered.
+    @ObservationIgnored var dismissConflict: @MainActor () -> Void = {}
     @ObservationIgnored private var quitReply: (@MainActor (Bool) -> Void)?
     /// `ProjectEditorWindowController` always passes one. Nil hides the
     /// Background row, and nothing here reads an image.
@@ -203,8 +258,21 @@ final class ProjectEditorViewModel {
     /// it was made from; for an Update those differ.
     private var baseline: Project?
     /// What the draft and the stored Project both changed, differently, since
-    /// the draft loaded. The draft's value is kept.
+    /// the draft loaded. The draft's value is kept. An entry stays when the
+    /// user settles it by editing; `openConflicts` leaves it out.
     private(set) var conflicts: Set<ProjectRebaseGroup> = []
+    private(set) var pendingConflict: ProjectEditorConflict?
+    /// The stored Project changed while this edited draft was open, and the
+    /// draft shows some of it.
+    private var showsStoredChanges = false
+    /// Change when the draft takes a stored background, Theme or arrangement,
+    /// so an open sheet starts over from it and its Cancel can't put the old
+    /// value back.
+    private(set) var takenBackgrounds = 0
+    private(set) var takenThemes = 0
+    private(set) var takenArrangements = 0
+    /// This model is writing the store, and loads what it wrote itself.
+    @ObservationIgnored private var isWritingStore = false
     private(set) var selectedSlot = 0
     private(set) var saveError: String?
     private(set) var pendingNavigation: ProjectEditorNavigation?
@@ -225,6 +293,8 @@ final class ProjectEditorViewModel {
     /// Tabs, so the inspector's rows keep their focus when an earlier Tab is
     /// removed. Missing entries fall back to a deterministic identity.
     @ObservationIgnored private var tabIdentities: [Int: [UUID]] = [:]
+    /// From then on a deterministic identity may name another Tab.
+    @ObservationIgnored private var tabIdentityResets = 0
     /// A draft handed in by another feature (Save as Project) is not in the
     /// store, so closing or switching away from it asks first even before it
     /// is edited.
@@ -281,6 +351,7 @@ final class ProjectEditorViewModel {
             return captureSession(root.hasPrefix("/") ? root : nil).map { SessionCopy(capture: $0) }
         }
         self.closeWindow = closeWindow
+        store.addObserver(self)
         if let project = initialSelection.flatMap({ store.project(id: $0) }) {
             load(project)
         }
@@ -374,7 +445,10 @@ final class ProjectEditorViewModel {
 
     /// One identity per Tab of `slot`, in order.
     func tabIDs(slot: Int) -> [UUID] {
-        let count = panes.indices.contains(slot) ? panes[slot].tabs.count : 0
+        tabIDs(slot: slot, count: panes.indices.contains(slot) ? panes[slot].tabs.count : 0)
+    }
+
+    private func tabIDs(slot: Int, count: Int) -> [UUID] {
         let known = tabIdentities[slot] ?? []
         return (0..<count).map { index in
             index < known.count ? known[index] : Self.fallbackTabID(slot: slot, index: index)
@@ -694,27 +768,33 @@ final class ProjectEditorViewModel {
         return result
     }
 
-    /// For Update Project: the stored commands the Session's capture didn't
-    /// have and the draft still doesn't. One the user clears here was in the
-    /// capture, so it isn't reported. Neither is one a Save takes over from
-    /// the stored Project.
+    /// While the layout is in conflict: every stored command that Keep Mine
+    /// would remove. Otherwise only for Update Project: the stored commands the
+    /// Session's capture didn't have and the draft still doesn't. One the user
+    /// clears here was in the capture, so it isn't reported.
     private func missingCommandsWarning(_ project: Project) -> String? {
-        guard isHandedInDraft, let baseline, let stored = store.project(id: project.id) else { return nil }
-        var (layout, loadedLayout) = (project.layout, baseline.layout)
-        if let base = draft?.base {
-            let target = ProjectDraft.normalized(stored)
-            layout = project.rebased(from: base, onto: target).project.layout
-            loadedLayout = baseline.rebased(from: base, onto: target).project.layout
-        }
-        var stillMissing = stored.startupCommands(missingFrom: layout).map(\.command)
-        let missing = stored.startupCommands(missingFrom: loadedLayout).map(\.command).filter { command in
-            guard let index = stillMissing.firstIndex(of: command) else { return false }
-            stillMissing.remove(at: index)
-            return true
+        guard let baseline, let stored = store.project(id: project.id) else { return nil }
+        var missing = stored.startupCommands(missingFrom: project.layout).map(\.command)
+        if !Self.concernsCommands(openConflicts) {
+            guard isHandedInDraft else { return nil }
+            var stillMissing = missing
+            missing = stored.startupCommands(missingFrom: baseline.layout).map(\.command).filter { command in
+                guard let index = stillMissing.firstIndex(of: command) else { return false }
+                stillMissing.remove(at: index)
+                return true
+            }
         }
         guard !missing.isEmpty else { return nil }
-        let list = missing.map { "\u{201C}\($0.components(separatedBy: .newlines).joined(separator: " "))\u{201D}" }.joined(separator: ", ")
+        let list = Self.quoted(missing)
         return String(localized: "Saving removes startup commands that aren't on any Tab here: \(list). To keep one, type it into its Tab.", comment: "Project Editor warning for Update Project; the argument lists the commands in quotes")
+    }
+
+    private static func concernsCommands(_ groups: Set<ProjectRebaseGroup>) -> Bool {
+        groups.contains { if case .tabFolderAndCommand = $0 { true } else { $0 == .layout } }
+    }
+
+    private static func quoted(_ commands: [String]) -> String {
+        commands.map { "\u{201C}\($0.components(separatedBy: .newlines).joined(separator: " "))\u{201D}" }.joined(separator: ", ")
     }
 
     static func commandProblem(_ command: String) -> String? {
@@ -732,21 +812,25 @@ final class ProjectEditorViewModel {
         selectedSlot = 0
         stash = [:]
         tabIdentities = [:]
+        tabIdentityResets += 1
         isHandedInDraft = false
-        conflicts = []
+        forgetConflicts()
         nameIsAutoSuggested = false
         saveError = nil
         endReview()
+        // Last: it may store a Tab's image path, which comes back through
+        // `projectStoreDidChange()`.
         if !project.tabImages.isEmpty { projectLoaded(project) }
     }
 
     private func load(newDraft: ProjectDraft, handedIn: Bool = false, autoSuggestedName: Bool = false, review: ProjectReview? = nil) {
         draft = newDraft
         baseline = newDraft.makeProject()
-        conflicts = []
+        forgetConflicts()
         selectedSlot = 0
         stash = [:]
         tabIdentities = [:]
+        tabIdentityResets += 1
         isHandedInDraft = handedIn
         nameIsAutoSuggested = autoSuggestedName
         saveError = nil
@@ -768,24 +852,117 @@ final class ProjectEditorViewModel {
         if waiting != nil { pendingNavigation = nil }
         endReview()
         waiting?.end(.closed)
+        dropConflictQuestion()
     }
 
     /// Brings the draft up to date with the stored Project, which may have
     /// changed since the draft was made: by a Save in the unsaved-changes
     /// question, or on another Mac. What the draft changed wins. The baseline
     /// follows, so taking over a stored value is no edit. Called when a draft
-    /// loads and from the save action, never from a view update.
-    private func rebaseOnStored() {
-        guard let current = draft, let base = current.base, let project = store.project(id: current.id) else { return }
+    /// loads, from the save action and when the store reports a change, never
+    /// from a view update. Returns whether the draft now shows something else.
+    @discardableResult
+    private func rebaseOnStored() -> Bool {
+        guard let current = draft, let base = current.base, let project = store.project(id: current.id) else { return false }
         let stored = ProjectDraft.normalized(project)
-        guard stored != base else { return }
+        guard stored != base else { return false }
         var rebased = current
-        conflicts.formUnion(rebased.rebase(onto: stored))
+        var all = conflicts
+        rebased.rebase(onto: stored, conflicts: &all)
+        if all != conflicts { conflicts = all }
         baseline = baseline?.rebased(from: base, onto: stored).project
-        draft = rebased
-        if !rebased.makeProject().layout.hasCertainlySameTabs(as: current.makeProject().layout) { layoutReplaced() }
-        if rebased.background?.imagePath != current.background?.imagePath { backgroundImageState = imageState(of: rebased.background) }
+        return show(rebased, insteadOf: current)
+    }
+
+    /// Replaces the draft with one that took stored values, and keeps what
+    /// belongs to its Tabs only where they are the same.
+    private func show(_ taken: ProjectDraft, insteadOf current: ProjectDraft) -> Bool {
+        let (before, after) = (current.makeProject(), taken.makeProject())
+        draft = taken
+        if !after.layout.keepsTabs(of: before.layout) {
+            let identities = Self.identities(for: after.layout, from: before.layout, known: { tabIDs(slot: $0, count: $1) })
+            stash = [:]
+            tabIdentities = identities
+            takenArrangements += 1
+            let slot = min(selectedSlot, max(slotCount - 1, 0))
+            if slot != selectedSlot { selectedSlot = slot }
+        }
+        if before.theme != after.theme { takenThemes += 1 }
+        let old = [before.background] + before.layout.backgroundEntries.map(\.background)
+        let new = [after.background] + after.layout.backgroundEntries.map(\.background)
+        if old.count != new.count || zip(old, new).contains(where: Self.isAnotherBackground) { takenBackgrounds += 1 }
+        if taken.background?.imagePath != current.background?.imagePath { backgroundImageState = imageState(of: taken.background) }
         refreshTabImageStates()
+        return after.isDifferent(from: before)
+    }
+
+    /// Not when only an image arrived or went away.
+    private static func isAnotherBackground(_ one: TerminalBackgroundSettings?, _ other: TerminalBackgroundSettings?) -> Bool {
+        if one?.withImagePath(nil) != other?.withImagePath(nil) { return true }
+        guard let path = one?.imagePath, let otherPath = other?.imagePath else { return false }
+        return path != otherPath
+    }
+
+    /// A Tab found once in both layouts by its title and folder keeps its
+    /// identity. Every other one gets a new identity, so a sheet that is open
+    /// for a Tab that is gone can't write to the one now in its place.
+    private static func identities(for new: ProjectLayout, from old: ProjectLayout, known: (_ slot: Int, _ count: Int) -> [UUID]) -> [Int: [UUID]] {
+        var kept: [String: UUID] = [:]
+        var ambiguous = Set<String>()
+        for (slot, pane) in old.panes.enumerated() {
+            for (tab, id) in zip(pane.tabs, known(slot, pane.tabs.count)) {
+                if kept.updateValue(id, forKey: tab.placeKey) != nil { ambiguous.insert(tab.placeKey) }
+            }
+        }
+        var seen = Set<String>()
+        for tab in new.panes.flatMap(\.tabs) where !seen.insert(tab.placeKey).inserted { ambiguous.insert(tab.placeKey) }
+        var result: [Int: [UUID]] = [:]
+        for (slot, pane) in new.panes.enumerated() where !pane.tabs.isEmpty {
+            result[slot] = pane.tabs.map { ambiguous.contains($0.placeKey) ? UUID() : kept[$0.placeKey] ?? UUID() }
+        }
+        return result
+    }
+
+    private func forgetConflicts() {
+        conflicts = []
+        dropConflictQuestion()
+        showsStoredChanges = false
+    }
+
+    /// A question that was taken away is never answered, so what waits behind
+    /// it won't happen.
+    private func dropConflictQuestion() {
+        if let navigation = takeConflictQuestion() { giveUp(navigation) }
+    }
+
+    /// Takes the question away and returns what waited behind it.
+    private func takeConflictQuestion() -> ProjectEditorNavigation? {
+        guard let conflict = pendingConflict else { return nil }
+        pendingConflict = nil
+        dismissConflict()
+        return conflict.navigation
+    }
+
+    /// The user rearranged the draft's Tabs or Panes, so a place says nothing.
+    private func conflictsLosePlaces() {
+        guard conflicts.contains(where: \.isInLayout) else { return }
+        conflicts = Set(conflicts.map { $0.isInLayout ? .layout : $0 })
+    }
+
+    /// The conflicts that are still ones: not those the user has settled by
+    /// editing, and none once the stored Project is gone.
+    var openConflicts: Set<ProjectRebaseGroup> {
+        guard !conflicts.isEmpty, let draft, store.project(id: draft.id) != nil else { return [] }
+        return draft.open(conflicts)
+    }
+
+    var notice: ProjectEditorNotice? {
+        guard let draft, draft.base != nil else { return nil }
+        if isNewDraft { return .deleted }
+        guard isDirty else { return nil }
+        let open = openConflicts
+        if !open.isEmpty { return .conflict(open) }
+        return showsStoredChanges ? .changed : nil
     }
 
     /// Runs `navigation` now, or after the user answers the unsaved-changes
@@ -794,10 +971,11 @@ final class ProjectEditorViewModel {
     func requestNavigation(_ navigation: ProjectEditorNavigation) -> Bool {
         if case .select(let id) = navigation, id == draft?.id { return true }
         if isDirty {
-            if pendingNavigation == .terminate, navigation != .terminate { replyToQuit(false) }
-            let replaced = pendingNavigation?.review
+            let dropped = takeConflictQuestion()
+            if pendingNavigation == .terminate || dropped == .terminate, navigation != .terminate { replyToQuit(false) }
+            let replaced = [pendingNavigation?.review, dropped?.review]
             pendingNavigation = navigation
-            if replaced != navigation.review { replaced?.end(.closed) }
+            for review in replaced where review != navigation.review { review?.end(.closed) }
             return false
         }
         perform(navigation)
@@ -817,7 +995,7 @@ final class ProjectEditorViewModel {
             reply(true)
             return
         }
-        if pendingNavigation == .terminate {
+        if pendingNavigation == .terminate || pendingConflict?.navigation == .terminate {
             abandonQuit()
             reply(false)
             return
@@ -834,6 +1012,7 @@ final class ProjectEditorViewModel {
     /// or a model that is replaced while one is up.
     func abandonQuit() {
         if pendingNavigation == .terminate { pendingNavigation = nil }
+        if pendingConflict?.navigation == .terminate { dropConflictQuestion() }
         replyToQuit(false)
     }
 
@@ -847,10 +1026,10 @@ final class ProjectEditorViewModel {
     func requestNewProject() { requestNavigation(.newProject) }
 
     /// New Project from the New Session chord. Ignored while the
-    /// unsaved-changes or delete question is up, so the chord cannot replace
-    /// the question being asked.
+    /// unsaved-changes, conflict or delete question is up, so the chord cannot
+    /// replace the question being asked.
     func requestNewProjectFromShortcut() {
-        guard pendingNavigation == nil, pendingDeletion == nil else { return }
+        guard pendingNavigation == nil, pendingConflict == nil, pendingDeletion == nil else { return }
         requestNewProject()
     }
 
@@ -864,13 +1043,58 @@ final class ProjectEditorViewModel {
             pendingNavigation = nil
             perform(navigation)
         case .save:
-            guard save() != nil else {
-                pendingNavigation = nil
-                giveUp(navigation)
+            let saved = save(then: navigation)
+            pendingNavigation = nil
+            goOn(with: navigation, afterSaving: saved != nil)
+            showConflictQuestion()
+        }
+    }
+
+    /// Last in an action: the answer may come before this returns.
+    private func showConflictQuestion() {
+        if let pendingConflict { presentConflict(pendingConflict) }
+    }
+
+    /// A conflict question holds `navigation` until it is answered.
+    private func goOn(with navigation: ProjectEditorNavigation?, afterSaving saved: Bool) {
+        guard pendingConflict == nil, let navigation else { return }
+        if saved {
+            perform(navigation)
+        } else {
+            giveUp(navigation)
+        }
+    }
+
+    /// `shown` is the question the user answered. If it is another one by now,
+    /// Keep Mine and Use the Saved Ones change nothing and the current one is
+    /// asked, so nothing unseen is overwritten.
+    func resolveConflict(_ choice: ProjectEditorConflictChoice, for shown: ProjectEditorConflict) {
+        guard let conflict = pendingConflict else {
+            if shown.navigation == .terminate { replyToQuit(false) }
+            return
+        }
+        pendingConflict = nil
+        switch choice {
+        case .cancel:
+            if let navigation = conflict.navigation { giveUp(navigation) }
+        case .keepMine:
+            // The conflicts stay until the save is stored, which loads the Project.
+            goOn(with: conflict.navigation, afterSaving: save(then: conflict.navigation, accepting: shown) != nil)
+            showConflictQuestion()
+        case .useSaved:
+            if let current = currentQuestion(navigation: conflict.navigation), !current.isSameQuestion(as: shown) {
+                pendingConflict = current
+                showConflictQuestion()
                 return
             }
-            pendingNavigation = nil
-            perform(navigation)
+            // Shown, not saved, and nothing goes on, so the user sees what was taken.
+            if let current = draft {
+                var taken = current
+                taken.takeStored(openConflicts)
+                conflicts = []
+                _ = show(taken, insteadOf: current)
+            }
+            if let navigation = conflict.navigation { giveUp(navigation) }
         }
     }
 
@@ -1102,11 +1326,13 @@ final class ProjectEditorViewModel {
         var layout = ProjectLayout.preset(preset, kinds: kept.map(\.kind))
         layout.root = layout.root.withPanes(kept)
         self.draft?.layout = layout
+        conflictsLosePlaces()
         self.draft?.sessionSource?.layoutRestructured = true
         self.draft?.captureNotes = [:]
         self.draft?.captureOrigins = CaptureOrigins()
         stash = stash.filter { $0.key < newCount }
         tabIdentities = [:]
+        tabIdentityResets += 1
         selectedSlot = min(selectedSlot, newCount - 1)
         return .applied
     }
@@ -1123,8 +1349,10 @@ final class ProjectEditorViewModel {
     }
 
     private func layoutReplaced() {
+        conflictsLosePlaces()
         stash = [:]
         tabIdentities = [:]
+        tabIdentityResets += 1
         selectedSlot = min(selectedSlot, max(slotCount - 1, 0))
     }
 
@@ -1171,9 +1399,22 @@ final class ProjectEditorViewModel {
         return .applied
     }
 
+    /// The answer to `.needsConfirmation(droppedSlots:)`. Does nothing if other
+    /// Panes would go by now than the question named, or the Panes changed
+    /// places.
+    func confirmPresetChange(to preset: PaneLayout, dropping asked: [Int], arrangement: Int) {
+        guard arrangement == takenArrangements else { return }
+        if case .needsConfirmation(let dropped) = changePreset(to: preset), dropped == asked {
+            changePreset(to: preset, confirmDrop: true)
+        }
+    }
+
     private func updateSelectedPane(_ transform: (inout ProjectPane) -> Void) {
-        guard let current = draft, current.layout.panes.indices.contains(selectedSlot) else { return }
-        let slot = selectedSlot
+        updatePane(selectedSlot, transform)
+    }
+
+    private func updatePane(_ slot: Int, _ transform: (inout ProjectPane) -> Void) {
+        guard let current = draft, current.layout.panes.indices.contains(slot) else { return }
         let root = current.layout.root.mappingPanes { index, pane in
             guard index == slot else { return pane }
             var edited = pane
@@ -1187,13 +1428,16 @@ final class ProjectEditorViewModel {
     /// remembers the Pane it left behind for this slot and kind until Save.
     func setKind(_ kind: PaneContentKind) {
         guard let pane = selectedPane, pane.kind != kind else { return }
+        conflictsLosePlaces()
         let slot = selectedSlot
-        tabIdentities[slot] = nil
         draft?.captureNotes = [:]
         draft?.captureOrigins = CaptureOrigins()
         draft?.sessionSource?.layoutRestructured = true
         stash[slot, default: [:]][pane.kind] = pane
         let replacement = stash[slot]?[kind] ?? (kind == .terminal ? .terminal() : ProjectPane(kind: kind))
+        // Not the ones derived from the place: a Tab that moved to another Pane
+        // may have taken them along.
+        tabIdentities[slot] = replacement.tabs.map { _ in UUID() }
         updateSelectedPane { $0 = replacement }
     }
 
@@ -1207,6 +1451,7 @@ final class ProjectEditorViewModel {
 
     func removeTab(at index: Int) {
         guard let pane = selectedPane, pane.kind == .terminal, pane.tabs.count > 1, pane.tabs.indices.contains(index) else { return }
+        conflictsLosePlaces()
         var ids = selectedTabIDs
         ids.remove(at: index)
         tabIdentities[selectedSlot] = ids
@@ -1217,15 +1462,29 @@ final class ProjectEditorViewModel {
     }
 
     func setTabTitle(_ index: Int, _ title: String) { updateTab(index) { $0.title = title } }
-    func setTabDirectory(_ index: Int, _ path: String) {
-        guard let tabs = selectedPane?.tabs, tabs.indices.contains(index), tabs[index].workingDirectory != path else { return }
-        draft?.captureNotes[.tabDirectory(slot: selectedSlot, tab: index)] = nil
-        updateTab(index) { $0.workingDirectory = path }
+    func setTabDirectory(_ index: Int, _ path: String) { setTabDirectory(slot: selectedSlot, index, path) }
+    private func setTabDirectory(slot: Int, _ index: Int, _ path: String) {
+        guard panes.indices.contains(slot), panes[slot].tabs.indices.contains(index), panes[slot].tabs[index].workingDirectory != path else { return }
+        draft?.captureNotes[.tabDirectory(slot: slot, tab: index)] = nil
+        updateTab(slot: slot, index) { $0.workingDirectory = path }
     }
     func setTabCommand(_ index: Int, _ command: String) { updateTab(index) { $0.startupCommand = command } }
 
-    private func updateTab(_ index: Int, _ transform: (inout ProjectTab) -> Void) {
-        updateSelectedPane { pane in
+    /// For the card of one Tab. A text field can write once more after the Tabs
+    /// changed places or its Tab went away.
+    func editTab(_ id: UUID, _ edit: (_ index: Int) -> Void) {
+        if let index = selectedTabIDs.firstIndex(of: id) { edit(index) }
+    }
+
+    /// The same for a field of the selected Pane, shown for `arrangement`.
+    func editPane(in arrangement: Int, _ edit: () -> Void) {
+        if arrangement == takenArrangements { edit() }
+    }
+
+    private func updateTab(_ index: Int, _ transform: (inout ProjectTab) -> Void) { updateTab(slot: selectedSlot, index, transform) }
+
+    private func updateTab(slot: Int, _ index: Int, _ transform: (inout ProjectTab) -> Void) {
+        updatePane(slot) { pane in
             guard pane.kind == .terminal, pane.tabs.indices.contains(index) else { return }
             transform(&pane.tabs[index])
         }
@@ -1245,10 +1504,11 @@ final class ProjectEditorViewModel {
         }
     }
 
-    func setRepositoryPath(_ path: String) {
-        guard (selectedPane?.repositoryPath ?? "") != path else { return }
-        draft?.captureNotes[.repository(slot: selectedSlot)] = nil
-        updateSelectedPane { pane in
+    func setRepositoryPath(_ path: String) { setRepositoryPath(slot: selectedSlot, path) }
+    private func setRepositoryPath(slot: Int, _ path: String) {
+        guard panes.indices.contains(slot), (panes[slot].repositoryPath ?? "") != path else { return }
+        draft?.captureNotes[.repository(slot: slot)] = nil
+        updatePane(slot) { pane in
             guard pane.kind == .gitStatus else { return }
             pane.repositoryPath = path
         }
@@ -1274,27 +1534,63 @@ final class ProjectEditorViewModel {
         return String(target.dropFirst(prefix.count))
     }
 
+    /// Taken when the panel opens: the Tab at `tab` of the selected Pane, or
+    /// with nil the repository of a Git Status Pane.
+    func folderTarget(tab: Int?) -> ProjectEditorFolderTarget? {
+        guard let draft else { return nil }
+        let place: ProjectEditorFolderTarget.Place
+        if let tab {
+            let ids = selectedTabIDs
+            guard ids.indices.contains(tab) else { return nil }
+            place = .tab(ids[tab])
+        } else {
+            place = .repository(slot: selectedSlot, arrangement: takenArrangements)
+        }
+        return ProjectEditorFolderTarget(draftID: draft.id, identityResets: tabIdentityResets, place: place)
+    }
+
+    /// Where the target is now; nil when it is gone.
+    private func place(of target: ProjectEditorFolderTarget) -> (slot: Int, tab: Int?)? {
+        guard draft?.id == target.draftID, tabIdentityResets == target.identityResets else { return nil }
+        switch target.place {
+        case .tab(let id):
+            for slot in panes.indices {
+                if let index = tabIndex(slot: slot, tabID: id) { return (slot, index) }
+            }
+            return nil
+        case .repository(let slot, let arrangement):
+            guard arrangement == takenArrangements, panes.indices.contains(slot), panes[slot].kind == .gitStatus else { return nil }
+            return (slot, nil)
+        }
+    }
+
     /// The chooser's answer. Tests await `folderChoice`.
-    func chooseDirectory(_ url: URL, tab: Int?) {
-        folderChoice = Task { await applyChosenDirectory(url, tab: tab) }
+    func chooseDirectory(_ url: URL, for target: ProjectEditorFolderTarget) {
+        folderChoice = Task { await applyChosenDirectory(url, for: target) }
     }
 
     /// The folder chooser for a Tab or repository is limited to the root.
     /// Returns false, and says why, for a folder outside it. Does nothing when
-    /// the draft or the selected Pane has changed by the time it is known.
+    /// the root has changed or the target is gone by the time it is known.
     @discardableResult
-    func applyChosenDirectory(_ url: URL, tab: Int?) async -> Bool {
-        let asked = (draft?.id, draft?.rootPath, selectedSlot)
+    func applyChosenDirectory(_ url: URL, for target: ProjectEditorFolderTarget) async -> Bool {
+        guard place(of: target) != nil else { return false }
+        let root = draft?.rootPath
         let relative = await relativePath(of: url)
-        guard asked == (draft?.id, draft?.rootPath, selectedSlot) else { return false }
+        guard draft?.rootPath == root, let place = place(of: target) else { return false }
         guard let relative else {
             saveError = String(localized: "Choose a folder inside the Project's root folder.", comment: "Project Editor: a folder chooser result outside the root")
             return false
         }
         saveError = nil
         // Choosing the same folder is still a choice.
-        draft?.captureNotes[tab.map { .tabDirectory(slot: selectedSlot, tab: $0) } ?? .repository(slot: selectedSlot)] = nil
-        if let tab { setTabDirectory(tab, relative) } else { setRepositoryPath(relative) }
+        if let tab = place.tab {
+            draft?.captureNotes[.tabDirectory(slot: place.slot, tab: tab)] = nil
+            setTabDirectory(slot: place.slot, tab, relative)
+        } else {
+            draft?.captureNotes[.repository(slot: place.slot)] = nil
+            setRepositoryPath(slot: place.slot, relative)
+        }
         return true
     }
 
@@ -1302,15 +1598,31 @@ final class ProjectEditorViewModel {
 
     /// Writes the edited Project to the store, with what was stored since the
     /// draft loaded in every group the draft left alone. Nil, with
-    /// `saveError` or the field messages showing why, when it did not.
+    /// `saveError`, the field messages or `pendingConflict` showing why, when
+    /// it did not.
     @discardableResult
     func save() -> Project? {
-        // Before anything reads the stored Project: what another copy or
-        // program saved is then rebased on, and not overwritten.
+        let saved = save(then: nil)
+        showConflictQuestion()
+        return saved
+    }
+
+    /// `navigation` waits in `pendingConflict` when Save has to ask, which it
+    /// doesn't for the question answered with Keep Mine (`accepted`).
+    /// `isSecondTry` when the Project changed under the first one.
+    private func save(
+        then navigation: ProjectEditorNavigation?, accepting accepted: ProjectEditorConflict? = nil, isSecondTry: Bool = false
+    ) -> Project? {
+        // A question was about a stored Project.
+        let wasStored = accepted != nil || (self.draft.map { store.project(id: $0.id) != nil } ?? false)
+        // Before anything reads the stored Project: what another copy, a
+        // program or another Mac saved is then rebased on, and not overwritten.
         store.retryLoadIfNeeded()
+        store.mergeRemote()
         // Before the checks, since the stored name may be the one that clashes now.
-        rebaseOnStored()
+        if rebaseOnStored() { showsStoredChanges = true }
         guard let draft else { return nil }
+        if wasStored, isNewDraft { return stopForDeletion() }
         // A name that arrives after this would be an edit of the saved Project.
         nameCheck?.cancel()
         nameCheck = nil
@@ -1325,8 +1637,18 @@ final class ProjectEditorViewModel {
         }
         let project = draft.makeProject()
         let previous = store.project(id: draft.id)
+        if let question = currentQuestion(navigation: navigation), accepted.map({ question.isSameQuestion(as: $0) }) != true {
+            saveError = nil
+            pendingConflict = question
+            return nil
+        }
         do {
-            try store.upsert(project)
+            guard try writingStore({ try store.upsert(project, replacing: previous) }) else {
+                if previous != nil, isNewDraft { return stopForDeletion() }
+                guard isSecondTry else { return save(then: navigation, accepting: accepted, isSecondTry: true) }
+                saveError = String(localized: "This Project was changed somewhere else while it was being saved. Save again.", comment: "Project Editor")
+                return nil
+            }
         } catch let error as ProjectStoreError {
             saveError = Self.message(for: error)
             return nil
@@ -1347,6 +1669,38 @@ final class ProjectEditorViewModel {
         if let source { sessionSourceSaved(source, previous, stored) } else { projectSaved(previous, stored) }
         review?.end(.saved(stored))
         return stored
+    }
+
+    /// The stored Project went away under a Save. The draft stays, as one that
+    /// the next Save adds again; `notice` says so.
+    private func stopForDeletion() -> Project? {
+        saveError = nil
+        return nil
+    }
+
+    /// A write, failed or not, may have read what another program saved.
+    private func writingStore<Result>(_ write: () throws -> Result) throws -> Result {
+        isWritingStore = true
+        do {
+            let result = try write()
+            isWritingStore = false
+            projectStoreDidChange()
+            return result
+        } catch {
+            isWritingStore = false
+            projectStoreDidChange()
+            throw error
+        }
+    }
+
+    /// Nil when nothing is in conflict.
+    private func currentQuestion(navigation: ProjectEditorNavigation?) -> ProjectEditorConflict? {
+        let open = openConflicts
+        guard !open.isEmpty, let draft, let stored = store.project(id: draft.id) else { return nil }
+        return ProjectEditorConflict(
+            saved: ProjectDraft.normalized(stored), groups: open,
+            lostCommands: Self.concernsCommands(open) ? stored.startupCommands(missingFrom: draft.makeProject().layout).map(\.command) : [],
+            navigation: navigation)
     }
 
     /// Opens the stored Project through `openProject`. Unavailable while
@@ -1394,7 +1748,7 @@ final class ProjectEditorViewModel {
         let wasSelected = draft?.id == id
         let index = store.projects.firstIndex { $0.id == id }
         do {
-            try store.delete(id: id)
+            try writingStore { try store.delete(id: id) }
         } catch {
             logger.error("project delete failed: \(error.localizedDescription, privacy: .public)")
             saveError = String(localized: "Could not delete the Project: \(error.localizedDescription)", comment: "Project Editor")
@@ -1412,6 +1766,7 @@ final class ProjectEditorViewModel {
     private func discardNewDraft() {
         draft = nil
         baseline = nil
+        forgetConflicts()
         endReview()
     }
 
@@ -1467,7 +1822,87 @@ final class ProjectEditorViewModel {
     }
 }
 
+extension ProjectEditorViewModel: ProjectStoreObserver {
+    /// The stored Project may have changed: on another Mac, by the CLI, in the
+    /// picker, or an image arrived. An unedited draft becomes the stored
+    /// Project; an edited one keeps its edits and shows the rest.
+    func projectStoreDidChange() {
+        guard !isWritingStore else { return }
+        if let id = pendingDeletion, store.project(id: id) == nil { pendingDeletion = nil }
+        guard let id = draft?.id, draft?.base != nil else { return }
+        guard store.project(id: id) != nil else {
+            // Deleted elsewhere. Edits stay, as a Project that isn't stored.
+            if !isDirty { discardNewDraft() }
+            return
+        }
+        let changed = rebaseOnStored()
+        if changed, isDirty { showsStoredChanges = true }
+        // The one on screen stays; an answer to it is checked against this.
+        if let conflict = pendingConflict, let current = currentQuestion(navigation: conflict.navigation), current != conflict {
+            pendingConflict = current
+        }
+    }
+}
+
 extension ProjectEditorViewModel {
+    /// What a question or notice calls the groups, each once, in a fixed order.
+    static func names(of groups: Set<ProjectRebaseGroup>) -> [String] {
+        var parts = Set<Int>()
+        for group in groups {
+            let part = switch group {
+            case .name: 0
+            case .root: 1
+            case .color: 2
+            case .symbol: 3
+            case .remote: 4
+            case .theme: 5
+            case .background: 6
+            case .layout, .paneHidden, .repository, .logs, .unrecognizedPane: 7
+            case .tabTitle: 8
+            case .tabFolderAndCommand: 9
+            case .paneBackground, .tabBackground: 10
+            case .shared, .runStartupCommandsOnOpen, .notificationsMuted, .paneListExpanded: 11
+            }
+            parts.insert(part)
+        }
+        let names = [
+            String(localized: "the name", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
+            String(localized: "the folder", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
+            String(localized: "the color", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
+            String(localized: "the symbol", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
+            String(localized: "the server", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
+            String(localized: "the Theme", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
+            String(localized: "the background", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
+            String(localized: "the layout with its Tabs", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
+            String(localized: "a Tab's title", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
+            String(localized: "a Tab's folder and startup command", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
+            String(localized: "the background of a Pane or Tab", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
+            String(localized: "another setting", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
+        ]
+        return parts.sorted().map { names[$0] }
+    }
+
+    static func message(for notice: ProjectEditorNotice) -> String {
+        switch notice {
+        case .changed:
+            String(localized: "This Project was changed somewhere else. Those changes are shown here together with yours.", comment: "Project Editor: the line above the header of an edited Project")
+        case .conflict(let groups):
+            String(localized: "The saved Project has changed too, and differs in: \(names(of: groups).formatted(.list(type: .and))). Save asks which to keep.", comment: "Project Editor: the line above the header; the argument is a list such as: the name and the color")
+        case .deleted:
+            String(localized: "This Project was deleted somewhere else. Save to add it again.", comment: "Project Editor: the line above the header of an edited Project")
+        }
+    }
+
+    static func title(for conflict: ProjectEditorConflict) -> String {
+        String(localized: "\u{201C}\(conflict.projectName)\u{201D} has changed since you started editing", comment: "Project Editor: title of the question Save asks when the same thing was changed in two places")
+    }
+
+    static func message(for conflict: ProjectEditorConflict) -> String {
+        let differs = String(localized: "Changed both here and in the saved Project: \(names(of: conflict.groups).formatted(.list(type: .and))).", comment: "Project Editor conflict question; the argument is a list such as: the name and the color")
+        guard !conflict.lostCommands.isEmpty else { return differs }
+        return differs + "\n\n" + String(localized: "Keep Mine removes these startup commands of the saved Project: \(quoted(conflict.lostCommands)).", comment: "Project Editor conflict question; the argument lists the commands in quotes")
+    }
+
     /// Reads files, so it runs only when a Project loads or a Tab path changes.
     /// `fresh` reads every path again, as a load must.
     func refreshTabImageStates(fresh: Bool = false) {
@@ -1645,10 +2080,13 @@ final class ProjectTabBackgroundTarget: BackgroundOverrideHolder {
 final class ProjectPaneBackgroundTarget: BackgroundOverrideHolder {
     weak var model: ProjectEditorViewModel?
     let slot: Int
+    /// An image import can end after the Panes changed places.
+    private let arrangement: Int
 
     init(model: ProjectEditorViewModel, slot: Int) {
         self.model = model
         self.slot = slot
+        arrangement = model.takenArrangements
     }
 
     private var pane: ProjectPane? {
@@ -1664,7 +2102,8 @@ final class ProjectPaneBackgroundTarget: BackgroundOverrideHolder {
     }
 
     func setBackgroundOverride(_ newOverride: TerminalBackgroundSettings?) {
-        model?.setPaneBackground(slot: slot, newOverride)
+        guard let model, model.takenArrangements == arrangement else { return }
+        model.setPaneBackground(slot: slot, newOverride)
     }
 
     func effectiveBackground(appWide: TerminalBackgroundSettings) -> EffectiveBackground {

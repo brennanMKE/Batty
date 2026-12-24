@@ -443,6 +443,64 @@ struct ProjectStoreTests {
 }
 
 @MainActor
+private final class CountingObserver: ProjectStoreObserver {
+    private(set) var names: [[String]] = []
+    let store: ProjectStore
+    init(_ store: ProjectStore) {
+        self.store = store
+        store.addObserver(self)
+    }
+    func projectStoreDidChange() { names.append(store.projects.map(\.name)) }
+}
+
+@MainActor
+struct ProjectStoreObserverTests {
+    private func makeURL() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("batty-observer-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("projects.json")
+    }
+
+    @Test func eachChangeTellsObserversOnce() throws {
+        let url = try makeURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let backend = LocalOnlyProjectSyncBackend(isAvailable: true)
+        let store = ProjectStore(fileURL: url, backend: backend, home: "/Users/test")
+        let observer = CountingObserver(store)
+        var project = Project(name: "One", rootPath: "/tmp/one", isShared: true)
+        try store.upsert(project)
+        #expect(observer.names == [["One"]])
+        try store.recordOpen(id: project.id, at: Date(timeIntervalSince1970: 1_000))
+        #expect(observer.names.count == 2)
+        try store.recordOpen(id: project.id, at: Date(timeIntervalSince1970: 1_000))
+        #expect(observer.names.count == 2, "nothing changed")
+
+        project = try #require(store.project(id: project.id))
+        var record = project.syncRecord(home: "/Users/test")
+        record.name = "Two"
+        record.modifiedAt = project.modifiedAt?.addingTimeInterval(60)
+        backend.receive([record.id: .record(record)])
+        store.mergeRemote()
+        #expect(observer.names.last == ["Two"] && observer.names.count == 3)
+        try store.delete(id: project.id)
+        #expect(observer.names.last == [] && observer.names.count == 4)
+    }
+
+    @Test func aRolledBackWriteTellsNobody() throws {
+        let url = try makeURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let files = RecordingFileManager()
+        let store = ProjectStore(fileURL: url, fileManager: files, home: "/Users/test")
+        try store.upsert(Project(name: "One", rootPath: "/tmp/one"))
+        let observer = CountingObserver(store)
+        files.failReplace = true
+        #expect(throws: (any Error).self) { try store.upsert(Project(name: "Two", rootPath: "/tmp/two")) }
+        #expect(observer.names.isEmpty)
+        #expect(store.projects.map(\.name) == ["One"])
+    }
+}
+
+@MainActor
 struct ProjectStoreSharedImageTests {
     private static let stamp = Date(timeIntervalSince1970: 1_750_000_000)
 

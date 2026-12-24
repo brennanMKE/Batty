@@ -59,6 +59,55 @@ nonisolated final class ProjectsEditorQuitTests: ProjectsUITestCase {
         XCTAssertEqual(ProjectFixture.names(in: storeFile), ["Existing"], "Discard wrote the edit to the store")
     }
 
+    /// Save in the quit's question leads to the one about a conflict. Every
+    /// answer to it lets the quit go on or cancels it. While it is up, Batty
+    /// goes on: a CLI command gets its answer.
+    @MainActor
+    func testQuitThenSaveThenTheConflictQuestionAnswersTheQuit() throws {
+        let (app, _) = try launchApp(
+            projects: [try existingProject()],
+            extraEnvironment: ["BATTY_UI_TEST_PROMPT_EDITOR_ON_QUIT": "1"]
+        )
+        defer { app.terminate() }
+        let name = element("project-editor.name", in: app)
+        let keepMine = app.buttons["Keep Mine"].firstMatch
+
+        @MainActor
+        func quitAndSave() {
+            app.typeKey("q", modifierFlags: .command)
+            let sheet = editorSheet(in: app)
+            XCTAssertTrue(sheet.buttons["Discard Changes"].waitForExistence(timeout: 10), "Cmd-Q with unsaved edits did not ask")
+            sheet.buttons["Save"].click()
+            XCTAssertTrue(keepMine.waitForExistence(timeout: 10), "Save did not lead to the question about the conflict")
+        }
+
+        editExistingName(in: app)
+        _ = BattyCLI.runExpectingSuccess(["project", "edit", "Existing", "--name", "Theirs"])
+        XCTAssertTrue(element("project-editor.changed", in: app).waitForExistence(timeout: 10))
+
+        quitAndSave()
+        let topology = BattyCLI.topology()
+        XCTAssertTrue(keepMine.exists, "the question went away before it was answered")
+        XCTAssertEqual(topology?.sessions.count, 1, "a CLI command got no answer while the question was up")
+        app.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(waitFor({ !keepMine.exists }, timeout: 10), "Cancel did not dismiss the question")
+        XCTAssertEqual(app.state, .runningForeground, "Cancel did not cancel the quit")
+        XCTAssertEqual(name.value as? String, "Existing Changed", "Cancel lost the edit")
+
+        quitAndSave()
+        app.buttons["Use the Saved Ones"].firstMatch.click()
+        XCTAssertTrue(waitFor({ (name.value as? String) == "Theirs" }, timeout: 10), "the saved name isn't shown")
+        XCTAssertEqual(app.state, .runningForeground, "Use the Saved Ones did not cancel the quit")
+
+        replaceText(in: "project-editor.name", with: "Mine", app: app)
+        _ = BattyCLI.runExpectingSuccess(["project", "edit", "Theirs", "--name", "Theirs Again"])
+        XCTAssertTrue(element("project-editor.changed", in: app).waitForExistence(timeout: 10))
+        quitAndSave()
+        keepMine.click()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 20), "Keep Mine did not let the quit continue")
+        XCTAssertEqual(ProjectFixture.names(in: storeFile), ["Mine"])
+    }
+
     @MainActor
     func testClosingTheLastContentWindowKeepsTheAppWhileTheEditorHasUnsavedEditsAndCmdWClosesTheEditor() throws {
         let (app, _) = try launchApp(projects: [try existingProject()])

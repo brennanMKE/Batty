@@ -83,6 +83,14 @@ private struct LossyProjectsFile: Decodable {
     }
 }
 
+/// Hears of every change to the list, from any writer: a merge, the CLI, a
+/// checkbox, an arriving image. Called synchronously from the event that made
+/// the change, once it is stored, and never from a view update.
+@MainActor
+protocol ProjectStoreObserver: AnyObject {
+    func projectStoreDidChange()
+}
+
 @MainActor
 @Observable
 public final class ProjectStore {
@@ -136,6 +144,25 @@ public final class ProjectStore {
     /// Runs before `onSharedImagesChanged`, so a Session it marks as waiting
     /// on an image is marked when the image pass runs.
     @ObservationIgnored var onRemoteMerge: (@MainActor ([ProjectRemoteChange]) -> Void)?
+
+    private struct WeakObserver { weak var value: (any ProjectStoreObserver)? }
+    @ObservationIgnored private var observers: [WeakObserver] = []
+
+    /// Held weakly.
+    func addObserver(_ observer: any ProjectStoreObserver) {
+        observers.removeAll { $0.value == nil }
+        observers.append(WeakObserver(value: observer))
+    }
+
+    private func tellObservers() {
+        for observer in observers { observer.value?.projectStoreDidChange() }
+    }
+
+    /// While the file isn't fully loaded, a change stays in memory.
+    private func replaceInMemory(_ updated: [Project]) {
+        projects = updated
+        tellObservers()
+    }
 
     /// Without a `fileURL` nothing is loaded and every write throws
     /// `noFileURL`. The app passes `canonicalFileURL()`.
@@ -323,13 +350,30 @@ public final class ProjectStore {
             if !rebased.conflicts.isEmpty { overruled = [stored] }
             project = rebased.project
         }
+        try put(project, replacing: self.project(id: project.id) ?? edited, overruled: overruled)
+    }
+
+    /// `upsert` for a caller that asks the user about conflicts. `seen` is the
+    /// stored Project it checked against, nil when there was none. When the
+    /// file or iCloud has another version by now, nothing is saved and this
+    /// returns false; the list then has that version.
+    func upsert(_ project: Project, replacing seen: Project?) throws -> Bool {
+        try requireReadableFile()
+        try applyRemote()
+        guard self.project(id: project.id) == seen else { return false }
+        try put(project, replacing: seen, overruled: [])
+        return true
+    }
+
+    /// The save itself. The caller has just read the file and merged.
+    private func put(_ project: Project, replacing replaced: Project?, overruled: [Project]) throws {
+        var project = project
         project.name = project.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !project.name.isEmpty else { throw ProjectStoreError.emptyName }
         let key = Self.nameKey(project.name)
         if projects.contains(where: { $0.id != project.id && Self.nameKey($0.name) == key }) {
             throw ProjectStoreError.duplicateName(project.name)
         }
-        let replaced = self.project(id: project.id) ?? edited
         // Another name is one the user chose, for every Mac.
         project.sharedName = project.isShared && replaced?.name == project.name ? replaced?.sharedName : nil
         project.modifiedAt = nextStamp(after: replaced)
@@ -419,7 +463,7 @@ public final class ProjectStore {
         }
         if shared { try checkShare(updated[index]) }
         if unreadableOriginal != nil {
-            projects = updated
+            replaceInMemory(updated)
             logger.notice("setShared: projects file not fully loaded; keeping the flag in memory only")
         } else {
             try commit(updated)
@@ -563,7 +607,7 @@ public final class ProjectStore {
         var updated = projects
         updated[index].lastOpenedAt = date
         if unreadableOriginal != nil {
-            projects = updated
+            replaceInMemory(updated)
             logger.notice("recordOpen: projects file not fully loaded; keeping lastOpenedAt in memory only")
             return
         }
@@ -582,7 +626,7 @@ public final class ProjectStore {
         case .here(let hash): updated[index].approvedHereHash = hash
         }
         if unreadableOriginal != nil {
-            projects = updated
+            replaceInMemory(updated)
             logger.notice("recordApproval: projects file not fully loaded; keeping the approval in memory only")
             return
         }
@@ -615,7 +659,7 @@ public final class ProjectStore {
         }
         guard changed else { return }
         if unreadableOriginal != nil {
-            projects = updated
+            replaceInMemory(updated)
             logger.notice("clearBackgroundImage: projects file not fully loaded; keeping the change in memory only")
             return
         }
@@ -636,7 +680,7 @@ public final class ProjectStore {
         var updated = projects
         updated[index].background = background.withImagePath(path)
         if unreadableOriginal != nil {
-            projects = updated
+            replaceInMemory(updated)
             logger.notice("setResolvedSharedImage: projects file not fully loaded; keeping the path in memory only")
             return true
         }
@@ -685,7 +729,7 @@ public final class ProjectStore {
 
     private func commitDeviceState(_ updated: [Project], _ caller: String) throws {
         if unreadableOriginal != nil {
-            projects = updated
+            replaceInMemory(updated)
             logger.notice("\(caller, privacy: .public): projects file not fully loaded; keeping the change in memory only")
             return
         }
@@ -702,6 +746,7 @@ public final class ProjectStore {
             logger.error("projects save failed: \(error.localizedDescription, privacy: .public)")
             throw error
         }
+        if previous != updated { tellObservers() }
     }
 
     public func save() throws {
@@ -759,10 +804,12 @@ public final class ProjectStore {
         }
         let updated = isComplete ? parsed.projects : Self.keeping(projects, notIn: parsed.projects)
         logger.notice("projects file read again (\(updated.count) projects, \(replaced.count) replaced)")
-        if projects != updated { projects = updated }
+        let isChanged = projects != updated
+        if isChanged { projects = updated }
         unreadableOriginal = parsed.unreadableOriginal
         seenBytes = data
         setFileState(.loaded)
+        if isChanged { tellObservers() }
         mergeAfterRead()
     }
 

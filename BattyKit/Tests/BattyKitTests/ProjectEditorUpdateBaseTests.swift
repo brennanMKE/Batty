@@ -166,29 +166,60 @@ struct ProjectEditorUpdateBaseTests {
         #expect(w.updateDraft().makeProject().startupCommands.map(\.command) == ["claude"])
     }
 
-    @Test func anUpdateWithAnotherTabWarnsAboutTheCommandSavedInTheQuestion() throws {
+    @Test func anUpdateWithAnotherTabKeepsTheCommandSavedInTheQuestion() throws {
         let w = try world([ProjectTab(title: "one")])
         try #require(w.session.tree.allPanes.first).tabs.append(TabRuntime(hostBridgeFactory: .disabled))
         w.model.setTabCommand(0, "claude")
         try w.askWithUpdate()
         w.model.resolveUnsaved(.save)
 
-        #expect(w.model.draft?.layout.panes[0].tabs.count == 2, "the Session's layout wins")
-        #expect(w.model.conflicts == [.layout])
-        #expect(w.model.validate().warnings[.startupCommands]?.contains("claude") == true)
-        #expect(w.model.canSave)
+        #expect(w.model.conflicts.isEmpty)
+        #expect(w.model.draft?.layout.panes[0].tabs.count == 2)
+        #expect(w.model.draft?.layout.panes[0].tabs[0].startupCommand == "claude")
+        #expect(w.model.draft?.sessionSource != nil)
+        #expect(w.model.save() != nil)
+        #expect(w.tabs.map(\.projectStartupCommand) == ["claude", nil])
+        #expect(w.tabs.allSatisfy { $0.startupCommandRecord == .sure })
     }
 
-    @Test func aCommandSavedInTheQuestionNeverReachesATabThatMovedThere() throws {
+    /// The new Tab looks like the first one, so the command could be either's.
+    @Test func anUpdateWithATwinTabAsksAndNamesTheCommandSavedInTheQuestion() throws {
+        let w = try world([ProjectTab()])
+        try #require(w.session.tree.allPanes.first).tabs.append(TabRuntime(workingDirectory: w.fixture.root.path, hostBridgeFactory: .disabled))
+        w.model.setTabCommand(0, "claude")
+        try w.askWithUpdate()
+        w.model.resolveUnsaved(.save)
+
+        #expect(w.model.openConflicts == [.layout])
+        #expect(w.model.validate().warnings[.startupCommands]?.contains("claude") == true)
+        #expect(w.model.save() == nil)
+        #expect(w.model.pendingConflict?.lostCommands == ["claude"])
+        #expect(try w.stored().startupCommands.map(\.command) == ["claude"], "nothing is stored before the answer")
+        w.model.resolveConflict(.keepMine, for: try #require(w.model.pendingConflict))
+        #expect(try w.stored().layout.panes[0].tabs.count == 2)
+    }
+
+    @Test func aCommandSavedInTheQuestionFollowsItsTabThatMoved() throws {
         let w = try world([ProjectTab(title: "one"), ProjectTab(title: "two")])
         try #require(w.session.tree.allPanes.first).tabs.swapAt(0, 1)
         w.model.setTabCommand(0, "claude")
         try w.askWithUpdate()
         w.model.resolveUnsaved(.save)
 
+        #expect(w.model.conflicts.isEmpty)
         #expect(w.model.draft?.layout.panes[0].tabs.map(\.title) == ["two", "one"])
-        #expect(w.model.draft?.makeProject().startupCommands.isEmpty == true)
-        #expect(w.model.validate().warnings[.startupCommands]?.contains("claude") == true)
+        #expect(w.model.draft?.makeProject().layout.panes[0].tabs.map(\.startupCommand) == [nil, "claude"])
+    }
+
+    /// Look-alike Tabs, but only the sizes and focus were stored meanwhile.
+    @Test func theSessionsTabsStayItsOwnWhenNoTabChanged() throws {
+        let w = try world([ProjectTab(), ProjectTab()])
+        w.model.setSymbol(.hammer)
+        try w.askWithUpdate()
+        try w.receive { $0.layout.focusedSlot = 1 }
+        w.model.resolveUnsaved(.save)
+        #expect(w.model.draft?.symbol == .hammer)
+        #expect(w.model.draft?.sessionSource != nil)
     }
 
     /// The first Tab was removed and another added, so index 0 is now the
@@ -252,7 +283,8 @@ struct ProjectEditorUpdateBaseTests {
     }
 
     /// Another running copy, or a program, changes `projects.json` while the
-    /// Update draft is open. What the draft changed wins, and the rest is kept.
+    /// Update draft is open. What only one side changed is kept, and Save asks
+    /// about the rest.
     @Test func anUpdateIsRebasedOnWhatAnotherCopySavedInTheFile() throws {
         let w = try world()
         w.session.colorIndex = SessionColor.pink.rawValue
@@ -263,7 +295,11 @@ struct ProjectEditorUpdateBaseTests {
         theirs.runStartupCommandsOnOpen.toggle()
         try ProjectStore(fileURL: w.fixture.projectsFile).upsert(theirs)
 
-        let saved = try #require(w.model.save())
+        // Both have another color, which only reading the file shows.
+        #expect(w.model.save() == nil)
+        #expect(w.model.pendingConflict?.groups == [.color])
+        w.model.resolveConflict(.keepMine, for: try #require(w.model.pendingConflict))
+        let saved = try w.stored()
 
         #expect(saved.color == .pink)
         #expect(saved.symbol == .hammer)

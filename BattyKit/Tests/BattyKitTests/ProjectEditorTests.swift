@@ -1809,8 +1809,9 @@ struct ProjectEditorRemoteChangeTests {
         let model = fixture.model(store: store, selecting: project.id)
         receive(store, backend, project) { $0.symbol = .hammer }
         model.setSymbol(.chip)
+        #expect(model.isDirty)
 
-        let saved = try #require(model.save())
+        let saved = try #require(model.save(), "the change was shown before the edit, so nothing is asked")
 
         #expect(saved.symbol == .chip)
     }
@@ -1928,23 +1929,21 @@ struct ProjectEditorRemoteChangeTests {
         #expect(ProjectStartupTrust.decide(saved) == .prompt)
     }
 
-    @Test func aRemoteChangeLeavesAnOpenDraftUnchanged() throws {
+    @Test func aRemoteChangeKeepsTheDraftsEditsAndShowsTheRest() throws {
         let fixture = try EditorFixture()
         let (store, backend, project) = try setUp(fixture)
         let model = fixture.model(store: store, selecting: project.id)
         model.setName("Unsaved Name")
-        let draft = model.draft
-        let dirty = model.isDirty
-        #expect(dirty)
 
         receive(store, backend, project) {
             $0.symbol = .hammer
             $0.name = "Remote Name"
         }
 
-        #expect(store.project(id: project.id)?.symbol == .hammer)
-        #expect(model.draft == draft)
-        #expect(model.isDirty == dirty)
+        #expect(model.draft?.name == "Unsaved Name")
+        #expect(model.draft?.symbol == .hammer)
+        #expect(model.isDirty)
+        #expect(model.notice == .conflict([.name]))
     }
 }
 

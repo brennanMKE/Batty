@@ -35,6 +35,8 @@ struct ProjectDraft: Equatable {
     var background: TerminalBackgroundSettings?
     /// Carried through; the store works out what a Save publishes.
     var sharedImage: ProjectSharedImage?
+    /// Carried through; the store sets it on save.
+    private(set) var sharedName: String?
     /// `nil` follows Settings. Edited by the Theme row's sheet.
     var theme: ThemePair?
     /// Carried through; captured by Update Project, not edited here.
@@ -84,6 +86,7 @@ struct ProjectDraft: Equatable {
         modifiedAt = project.modifiedAt
         background = project.background
         sharedImage = project.sharedImage
+        sharedName = project.sharedName
         theme = project.theme
         notificationsMuted = project.notificationsMuted
         paneListExpanded = project.paneListExpanded
@@ -217,7 +220,8 @@ struct ProjectDraft: Equatable {
             notificationsMuted: notificationsMuted,
             paneListExpanded: paneListExpanded,
             remote: normalizedRemote,
-            opensOn: opensOn
+            opensOn: opensOn,
+            sharedName: sharedName
         )
     }
 
@@ -231,7 +235,35 @@ struct ProjectDraft: Equatable {
         let own = makeProject()
         let (new, conflicts) = own.rebased(from: base, onto: target)
         self.base = target
+        take(new, over: own)
+        return conflicts
+    }
 
+    /// `rebase(onto:)`, where `conflicts` are the ones found so far: they follow
+    /// their Tabs, and the new ones are added.
+    mutating func rebase(onto stored: Project, conflicts: inout Set<ProjectRebaseGroup>) {
+        let before = makeProject().layout
+        let found = rebase(onto: stored)
+        let all = conflicts.following(before, to: makeProject().layout).union(found)
+        if all != conflicts { conflicts = all }
+    }
+
+    /// Those of `conflicts` that are still ones: not what the user has settled
+    /// by editing.
+    func open(_ conflicts: Set<ProjectRebaseGroup>) -> Set<ProjectRebaseGroup> {
+        guard !conflicts.isEmpty, let base else { return [] }
+        return makeProject().groups(conflicts, stillDifferingFrom: base)
+    }
+
+    /// Takes `groups` as they are stored, giving up this draft's values.
+    mutating func takeStored(_ groups: Set<ProjectRebaseGroup>) {
+        guard let base else { return }
+        let own = makeProject()
+        take(own.taking(groups, from: base), over: own)
+    }
+
+    /// `own` is this draft, normalized. Writes only what differs in `new`.
+    private mutating func take(_ new: Project, over own: Project) {
         if new.name != own.name { name = new.name }
         if new.rootPath != own.rootPath {
             rootPath = new.rootPath
@@ -260,14 +292,14 @@ struct ProjectDraft: Equatable {
         approvedHereHash = new.approvedHereHash
         lastOpenedAt = new.lastOpenedAt
         modifiedAt = new.modifiedAt
+        sharedName = new.sharedName
         takeLayout(new.layout, over: own.layout)
-        return conflicts
     }
 
     /// `own` is this draft's layout, normalized.
     private mutating func takeLayout(_ new: ProjectLayout, over own: ProjectLayout) {
         guard new != own else { return }
-        guard new.hasCertainlySameTabs(as: own) else {
+        guard new.keepsTabs(of: own) else {
             // These Tabs may no longer be the captured Session's.
             layout = new
             sessionSource = nil

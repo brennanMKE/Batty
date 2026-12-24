@@ -190,13 +190,14 @@ which is what a file and a record keep.
 6. Idempotent: applying the same remote set twice equals applying it once.
 
 These rules are for the store. A draft open in the Project Editor is brought up
-to date by group when it loads and when it is saved: `Project.rebased(from:onto:)`
-compares it and the stored Project with the one the draft was made from, and
-only what the draft changed wins. `isShared` is one of the groups;
-`approvedCommandsHash`, `lastOpenedAt`, `modifiedAt` and `sharedName` are always
-the stored ones. An image path that arrives is no edit. The layout is one group unless
-every Tab is certainly the same one on both sides, and a Tab's folder and
-startup command always go together.
+to date by group when it loads, when the store changes and when it is saved:
+`Project.rebased(from:onto:)` compares it and the stored Project with the one
+the draft was made from, and only what the draft changed wins. `isShared` is
+one of the groups; `approvedCommandsHash`, `lastOpenedAt`, `modifiedAt` and
+`sharedName` are always the stored ones. An image path that arrives is no edit. The layout is
+one group unless it is certain which Tab is which, and a Tab's folder and
+startup command always go together. What both sides changed differently is asked
+about when the user saves (`docs/ui-features.md`, "Project Editor").
 
 Unsharing and deleting are different events on purpose: withdrawing removes
 the shared entry and other Macs keep their copy as local, while deleting
@@ -218,7 +219,7 @@ step 8.
 |---|---|---|
 | 1. Read | Read the file. Same bytes as last seen: go on. Different: take over its list, and keep what it replaced in the history | #1100 |
 | 2. Merge | For `upsert` and `setShared`: apply iCloud's records and save them. If that save fails, stop with its error | #1102 |
-| 3. Rebase | Fields the caller didn't change take the stored values | #1102, #1104 |
+| 3. Rebase | Fields the caller didn't change take the stored values. The Project Editor has rebased and asked before, so if the stored Project is another one by now, its save starts over instead (`upsert(_:replacing:)`, #1167) | #1102, #1104 |
 | 4. Stamp | Later than now and later than the stored version | #1102 |
 | 5. Check | iCloud's limits. A refusal changes nothing | #1102 |
 | 6. Trace | Write the history entry, if one is due. If that fails, stop | #1102 |

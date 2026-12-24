@@ -102,8 +102,9 @@ enum ProjectEditorPanels {
             message: String(localized: "Choose the Project's root folder", comment: "Project Editor: open panel message"),
             window: window,
             present: present
-        ) { [weak model] url in
-            model?.applyChosenRoot(url)
+        ) { [weak model, id = model.draft?.id] url in
+            guard let model, model.draft?.id == id else { return }
+            model.applyChosenRoot(url)
         }
     }
 
@@ -114,7 +115,7 @@ enum ProjectEditorPanels {
         window: NSWindow? = ProjectEditorWindowController.shared.window,
         present: Presenter = sheetPresenter
     ) {
-        guard let draft = model.draft else { return }
+        guard let draft = model.draft, let target = model.folderTarget(tab: tab) else { return }
         let root = URL(filePath: ProjectDraft.normalizedRoot(draft.rootPath), directoryHint: .isDirectory)
         chooseDirectory(
             startingAt: root,
@@ -122,7 +123,7 @@ enum ProjectEditorPanels {
             window: window,
             present: present
         ) { [weak model] url in
-            model?.chooseDirectory(url, tab: tab)
+            model?.chooseDirectory(url, for: target)
         }
     }
 }
@@ -131,6 +132,8 @@ private struct PendingPresetChange: Identifiable {
     let id = UUID()
     let preset: PaneLayout
     let droppedSlots: [Int]
+    /// `takenArrangements` when it was asked.
+    let arrangement: Int
 }
 
 struct ProjectEditorView: View {
@@ -151,6 +154,11 @@ struct ProjectEditorView: View {
             }
         }
         .frame(minWidth: 960, minHeight: 620)
+        // A question about one Project's layout isn't for another one.
+        .onChange(of: model.selectedID) {
+            pendingPreset = nil
+            pendingCopy = false
+        }
         .confirmationDialog(
             String(localized: "Save changes to this Project?", comment: "Project Editor unsaved-changes question"),
             isPresented: Binding(
@@ -185,7 +193,7 @@ struct ProjectEditorView: View {
             presenting: pendingPreset
         ) { change in
             Button("Remove Panes", role: .destructive) {
-                model.changePreset(to: change.preset, confirmDrop: true)
+                model.confirmPresetChange(to: change.preset, dropping: change.droppedSlots, arrangement: change.arrangement)
                 pendingPreset = nil
             }
             Button("Cancel", role: .cancel) { pendingPreset = nil }
@@ -363,6 +371,17 @@ private struct ProjectEditorMain: View {
     var body: some View {
         let validation = model.validate()
         VStack(spacing: 0) {
+            if let notice = model.notice {
+                Label(ProjectEditorViewModel.message(for: notice), systemImage: "arrow.triangle.2.circlepath")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 10)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("project-editor.changed")
+            }
             ProjectHeaderFields(model: model, validation: validation)
                 .fixedSize(horizontal: false, vertical: true)
             ProjectThemeRow(model: model, validation: validation)
@@ -422,6 +441,7 @@ private struct ProjectThemeRow: View {
         .padding(.bottom, 8)
         .sheet(isPresented: $isEditing) {
             ProjectThemeSheet(isPresented: $isEditing, model: model)
+                .id(model.takenThemes)
         }
     }
 }
@@ -510,6 +530,7 @@ private struct ProjectBackgroundRow: View {
                     importer: library.importer,
                     images: images
                 )
+                .id(model.takenBackgrounds)
             }
         }
     }
@@ -943,7 +964,7 @@ private struct ProjectLayoutSection: View {
                 ForEach(PaneLayout.allCases) { layout in
                     Button {
                         if case .needsConfirmation(let slots) = model.changePreset(to: layout) {
-                            pendingPreset = PendingPresetChange(preset: layout, droppedSlots: slots)
+                            pendingPreset = PendingPresetChange(preset: layout, droppedSlots: slots, arrangement: model.takenArrangements)
                         }
                     } label: {
                         LayoutThumbnailView(
@@ -1153,21 +1174,26 @@ private struct PaneInspector: View {
                     case .terminal:
                         if model.showsBackground {
                             PaneBackgroundRow(model: model, validation: validation, slot: model.selectedSlot)
+                                // Ends the sheet when the slot may hold another Pane.
+                                .id(model.takenArrangements)
                         }
                         TabsEditor(model: model, validation: validation, pane: pane)
                     case .gitStatus:
+                        let arrangement = model.takenArrangements
                         RelativeFolderField(
                             title: String(localized: "Repository folder", comment: "Project Editor: Git Status Pane setting"),
                             placeholder: ".",
-                            text: Binding(get: { model.selectedPane?.repositoryPath ?? "" }, set: { model.setRepositoryPath($0) }),
+                            text: Binding(get: { model.selectedPane?.repositoryPath ?? "" }, set: { path in model.editPane(in: arrangement) { model.setRepositoryPath(path) } }),
                             error: validation.errors[.repository(slot: model.selectedSlot)],
                             warning: validation.warnings[.repository(slot: model.selectedSlot)],
                             identifier: "project-editor.repository",
                             canChoose: model.hasLocalFolder,
                             choose: { chooseFolder(tab: nil) }
                         )
+                        .id(arrangement)
                     case .logs:
-                        LogsPaneSettings(model: model, validation: validation, pane: pane)
+                        LogsPaneSettings(model: model, validation: validation, pane: pane, arrangement: model.takenArrangements)
+                            .id(model.takenArrangements)
                     case .processStatus, .systemMetrics, .lmStudioDashboard:
                         Text("\(kind.projectEditorBlurb) Nothing to set up for this view.")
                             .foregroundStyle(.secondary)
@@ -1224,13 +1250,14 @@ private struct LogsPaneSettings: View {
     let model: ProjectEditorViewModel
     let validation: ProjectEditorValidation
     let pane: ProjectPane
+    let arrangement: Int
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(String(localized: "Predicate", comment: "Project Editor: Logs Pane setting")).font(.caption).foregroundStyle(.secondary)
             TextField(
                 String(localized: "Predicate", comment: "Project Editor: Logs Pane setting"),
-                text: Binding(get: { model.selectedPane?.logPredicate ?? "" }, set: { model.setLogPredicate($0) }),
+                text: Binding(get: { model.selectedPane?.logPredicate ?? "" }, set: { text in model.editPane(in: arrangement) { model.setLogPredicate(text) } }),
                 prompt: Text(verbatim: "subsystem == \"com.example\"")
             )
             .labelsHidden()
@@ -1244,7 +1271,7 @@ private struct LogsPaneSettings: View {
                 String(localized: "Level", comment: "Project Editor: Logs Pane setting"),
                 selection: Binding(
                     get: { pane.logLevel.flatMap(LogsQueryLevel.init(rawValue:)) ?? .default },
-                    set: { model.setLogLevel($0) }
+                    set: { level in model.editPane(in: arrangement) { model.setLogLevel(level) } }
                 )
             ) {
                 ForEach(LogsQueryLevel.allCases, id: \.self) { level in
@@ -1337,6 +1364,7 @@ private struct PaneBackgroundRow: View {
                     importer: library.importer,
                     images: images
                 )
+                .id(model.takenBackgrounds)
             }
         }
     }
@@ -1356,8 +1384,8 @@ private struct TabsEditor: View {
                     .controlSize(.small)
                     .accessibilityIdentifier("project-editor.add-tab")
             }
-            ForEach(Array(model.selectedTabIDs.enumerated()), id: \.element) { index, _ in
-                TabCard(model: model, validation: validation, index: index, canRemove: pane.tabs.count > 1)
+            ForEach(Array(model.selectedTabIDs.enumerated()), id: \.element) { index, id in
+                TabCard(model: model, validation: validation, id: id, index: index, canRemove: pane.tabs.count > 1)
             }
             Text("Each command is typed into its Tab's shell once the shell is ready. When it exits, the Tab stays open at the prompt.")
                 .font(.caption)
@@ -1370,6 +1398,7 @@ private struct TabsEditor: View {
 private struct TabCard: View {
     let model: ProjectEditorViewModel
     let validation: ProjectEditorValidation
+    let id: UUID
     let index: Int
     let canRemove: Bool
 
@@ -1386,14 +1415,14 @@ private struct TabCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("\(number)").font(.caption).foregroundStyle(.secondary).frame(width: 14)
-                TextField("Tab title", text: Binding(get: { tab?.title ?? "" }, set: { model.setTabTitle(index, $0) }), prompt: Text("Tab title (optional)"))
+                TextField("Tab title", text: Binding(get: { tab?.title ?? "" }, set: { text in model.editTab(id) { model.setTabTitle($0, text) } }), prompt: Text("Tab title (optional)"))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .fontWeight(.semibold)
                     .accessibilityIdentifier("project-editor.tab.\(number).title")
                 if canRemove {
                     Button {
-                        model.removeTab(at: index)
+                        model.editTab(id) { model.removeTab(at: $0) }
                     } label: {
                         Image(systemName: "xmark")
                     }
@@ -1404,7 +1433,7 @@ private struct TabCard: View {
             RelativeFolderField(
                 title: String(localized: "Working directory", comment: "Project Editor: Tab setting"),
                 placeholder: ".",
-                text: Binding(get: { tab?.workingDirectory ?? "" }, set: { model.setTabDirectory(index, $0) }),
+                text: Binding(get: { tab?.workingDirectory ?? "" }, set: { text in model.editTab(id) { model.setTabDirectory($0, text) } }),
                 error: validation.errors[.tabDirectory(slot: slot, tab: index)],
                 warning: validation.warnings[.tabDirectory(slot: slot, tab: index)],
                 identifier: "project-editor.tab.\(number).directory",
@@ -1420,7 +1449,7 @@ private struct TabCard: View {
                         .padding(.leading, 8)
                     TextField(
                         "Startup command",
-                        text: Binding(get: { tab?.startupCommand ?? "" }, set: { model.setTabCommand(index, $0) }),
+                        text: Binding(get: { tab?.startupCommand ?? "" }, set: { text in model.editTab(id) { model.setTabCommand($0, text) } }),
                         prompt: Text("none \u{2014} just a shell")
                     )
                     .labelsHidden()
@@ -1451,7 +1480,7 @@ private struct TabCard: View {
     }
 
     private func chooseFolder() {
-        ProjectEditorPanels.chooseFolder(for: model, tab: index)
+        model.editTab(id) { ProjectEditorPanels.chooseFolder(for: model, tab: $0) }
     }
 
     private var backgroundRow: some View {
@@ -1473,16 +1502,16 @@ private struct TabCard: View {
             )
         }
         .sheet(isPresented: $isEditingBackground) {
-            let ids = model.selectedTabIDs
-            if let library = model.backgrounds, let images = model.imageLibrary, ids.indices.contains(index) {
+            if let library = model.backgrounds, let images = model.imageLibrary, model.selectedTabIDs.contains(id) {
                 BackgroundOverrideSettingsView(
                     isPresented: $isEditingBackground,
-                    target: model.projectTabBackgroundTarget(slot: slot, tabID: ids[index]),
+                    target: model.projectTabBackgroundTarget(slot: slot, tabID: id),
                     scope: model.projectTabBackgroundScope(slot: slot),
                     appWide: model.appWideBackgroundValue(),
                     importer: library.importer,
                     images: images
                 )
+                .id(model.takenBackgrounds)
             }
         }
     }

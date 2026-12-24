@@ -109,6 +109,11 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
             NSApp.activate()
             return true
         }
+        let conflictAlert = ProjectConflictAlert()
+        model.presentConflict = { [weak self, weak model] conflict in
+            conflictAlert.ask(conflict, on: self?.window) { model?.resolveConflict($0, for: conflict) }
+        }
+        model.dismissConflict = { conflictAlert.dismiss() }
         self.store = store
 
         self.model = model
@@ -157,6 +162,7 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
         window = nil
         model?.stopAskingFolders()
         model?.abandonQuit()
+        model?.dismissConflict()
         let closed = model
         model = nil
         store?.projectEditorDidClose()

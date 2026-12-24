@@ -1074,20 +1074,52 @@ with no content window.
   mute. Revert and Discard
   Changes apply nothing (#0653).
 - A change to a Shared Project synced from another Mac applies to open
-  Sessions the same way. An open draft is not changed; its Save keeps the
-  synced value of any field the draft didn't edit (#0806).
+  Sessions the same way.
+- The open editor follows the stored Project, whoever changed it: another Mac,
+  the CLI, the picker's Shared checkbox or an arriving image
+  (`ProjectStoreObserver`, called from the event that made the change). An
+  unedited draft becomes the stored Project, without a word. An edited one
+  keeps its edits, takes the rest, and says so in a line above the header
+  (`project-editor.changed`). A Project deleted elsewhere closes if it was
+  unedited; otherwise the line says that Save adds it again (#1167).
+- An answer that comes later is for what it was asked for, since Tabs and Panes
+  can change places meanwhile. The folder panel, the Tab cards and their sheets
+  hold the Tab's identity; what is about a Pane counts only while the
+  arrangement is the same (`takenArrangements`). If the target is gone, nothing
+  happens. The same goes for "Remove panes?" and the root folder's panel when
+  the editor shows another Project by then.
 - A draft knows the stored Project it was made from (`ProjectDraft.base`). When
-  it loads, also after the unsaved-changes question, and when it is saved,
-  every group it left alone takes the stored value (`Project.rebased`). So
-  changes saved in that question stay when an Update follows, and the editor
-  shows them (#1166). Fields inside the layout are combined only when every Tab
-  is certainly the same one on both sides (`hasCertainlySameTabs`): not with two
-  untitled Tabs in one folder, a Tab added, removed or moved, one whose title
-  and folder both changed, or a command that moved to another Tab. Otherwise
-  one layout is taken whole. A Tab's folder and startup command are one group,
-  so a command never runs in a folder it wasn't saved with. A group changed
-  differently on both sides, which can be the whole layout, keeps the draft's
-  value and is listed in `ProjectEditorViewModel.conflicts`.
+  it loads, also after the unsaved-changes question, when the stored Project
+  changes and when it is saved, every group it left alone takes the stored
+  value (`Project.rebased`), so changes saved in that question stay when an
+  Update follows (#1166).
+- Fields inside the layout are combined only when every Tab is certainly the
+  same one on both sides (`hasCertainlySameTabs`): not with two untitled Tabs in
+  one folder, one whose title and folder both changed, or a command that moved
+  to another Tab. If one side added, removed or moved Tabs and the other only
+  edited Tabs in place, each edit follows its Tab, if exactly one Tab there
+  still is what it was. Otherwise one layout is taken whole. A Tab's folder and
+  startup command are one group, so a command never runs in a folder it wasn't
+  saved with.
+- A group changed differently on both sides keeps the draft's value, and Save
+  asks: **Keep Mine**, **Use the Saved Ones** or **Cancel**. The question names
+  the parts and any startup command of the saved Project that Keep Mine
+  removes. Use the Saved Ones shows them and doesn't save. Whatever Save was to
+  go on with (another Project, a waiting Update, closing, quitting) goes on only
+  after Keep Mine. A part the user has since made equal isn't asked about, and
+  sizes, focus and active Tabs never are. A conflict follows its Tab when the
+  Tabs are rearranged, or becomes one about the layout. An answer counts only
+  for the question that was on screen: if the saved values changed meanwhile, it
+  is asked again. The question is an AppKit alert (`ProjectConflictAlert`), a
+  sheet, or modal for a quit, which always has to get its answer. The modal one
+  goes through `ModalAlert`, so terminals and `batty` commands go on while it is
+  up.
+- Save reads the file, brings the draft up to date and asks; then the store
+  reads it once more before it writes. If the Project changed in between,
+  nothing is written and Save starts over, once. If it changes again, Save says
+  so and stops. If any of these reads finds that the Project was deleted
+  elsewhere, Save stops too, and the line above the header says that the next
+  Save adds it again. Either way a waiting quit is cancelled.
 
 - Edits are a draft, and the editor is explicit-save (#0654). Nothing is
   written to `ProjectStore` until Save: the Save button, Return, or ⌘S.

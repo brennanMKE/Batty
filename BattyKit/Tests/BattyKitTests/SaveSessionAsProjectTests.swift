@@ -419,7 +419,10 @@ struct SaveSessionAsProjectEntryTests {
         }
         #expect(projectStore.project(id: stored.id)?.layout.paneCount == 3, "the remote change merged")
 
-        let saved = try #require(model.save())
+        #expect(model.save() == nil)
+        #expect(model.pendingConflict?.groups == [.layout])
+        model.resolveConflict(.keepMine, for: try #require(model.pendingConflict))
+        let saved = try #require(projectStore.project(id: stored.id))
 
         #expect(saved.layout.paneCount == 1)
         #expect(saved.layout.panes[0].tabs.map(\.workingDirectory) == ["src"])

@@ -9,7 +9,6 @@ enum ProjectRebaseGroup: Hashable {
     case shared, runStartupCommandsOnOpen, notificationsMuted, paneListExpanded
     /// The whole layout, when it isn't certain which Tab is which.
     case layout
-    case splitSizes
     case paneHidden(slot: Int)
     case repository(slot: Int)
     case logs(slot: Int)
@@ -19,6 +18,44 @@ enum ProjectRebaseGroup: Hashable {
     /// One group: a command must never run in a folder it wasn't saved with.
     case tabFolderAndCommand(slot: Int, tab: Int)
     case tabBackground(slot: Int, tab: Int)
+
+    /// Whether the group names a place in the layout.
+    var isInLayout: Bool {
+        switch self {
+        case .paneHidden, .repository, .logs, .unrecognizedPane, .paneBackground, .tabTitle, .tabFolderAndCommand, .tabBackground: true
+        case .name, .root, .color, .symbol, .theme, .remote, .background, .shared, .runStartupCommandsOnOpen, .notificationsMuted,
+             .paneListExpanded, .layout: false
+        }
+    }
+}
+
+extension Set<ProjectRebaseGroup> {
+    /// The same conflicts after the layout changed from `old` to `new`. One in a
+    /// Tab follows that Tab if its title and folder name it certainly in both.
+    /// Otherwise, and for one in a Pane, the place says nothing any more, and
+    /// the whole layout is in conflict.
+    func following(_ old: ProjectLayout, to new: ProjectLayout) -> Set<ProjectRebaseGroup> {
+        guard contains(where: \.isInLayout), !new.keepsTabs(of: old) else { return self }
+        func place(of slot: Int, _ index: Int) -> (slot: Int, tab: Int)? {
+            let panes = old.panes
+            guard panes.indices.contains(slot), panes[slot].tabs.indices.contains(index) else { return nil }
+            let key = panes[slot].tabs[index].placeKey
+            guard panes.flatMap(\.tabs).filter({ $0.placeKey == key }).count == 1 else { return nil }
+            var places: [(slot: Int, tab: Int)] = []
+            for (newSlot, pane) in new.panes.enumerated() {
+                for (newIndex, tab) in pane.tabs.enumerated() where tab.placeKey == key { places.append((newSlot, newIndex)) }
+            }
+            return places.count == 1 ? places[0] : nil
+        }
+        return Set(map { group in
+            switch group {
+            case .tabTitle(let slot, let tab): place(of: slot, tab).map { .tabTitle(slot: $0.slot, tab: $0.tab) } ?? .layout
+            case .tabFolderAndCommand(let slot, let tab): place(of: slot, tab).map { .tabFolderAndCommand(slot: $0.slot, tab: $0.tab) } ?? .layout
+            case .tabBackground(let slot, let tab): place(of: slot, tab).map { .tabBackground(slot: $0.slot, tab: $0.tab) } ?? .layout
+            default: group.isInLayout ? .layout : group
+            }
+        })
+    }
 }
 
 extension Project {
@@ -31,7 +68,9 @@ extension Project {
         var result = own
         var choice = RebaseChoice()
 
-        if choice.takesStored(.name, own, base, stored, { $0.name == $1.name }) { result.name = stored.name }
+        // A number that only this Mac put after a shared name is nobody's change.
+        let isRenamed = (stored.sharedName ?? stored.name) != (base.sharedName ?? base.name)
+        if choice.takesStored(isRenamed ? .name : nil, own, base, stored, { $0.name == $1.name }) { result.name = stored.name }
         if choice.takesStored(.root, own, base, stored, { $0.rootPath == $1.rootPath }) { result.rootPath = stored.rootPath }
         if choice.takesStored(.color, own, base, stored, { $0.color == $1.color && $0.customColorHex == $1.customColorHex }) {
             result.color = stored.color
@@ -70,9 +109,101 @@ extension Project {
         return (result, choice.conflicts)
     }
 
+    /// The groups of `groups` in which this Project still differs from
+    /// `stored`. A place in the layout counts only while every Tab is certainly
+    /// the same one; otherwise the question is about the whole layout. Sizes,
+    /// focus and active Tabs are never a difference.
+    func groups(_ groups: Set<ProjectRebaseGroup>, stillDifferingFrom stored: Project) -> Set<ProjectRebaseGroup> {
+        let sameTabs = layout.hasCertainlySameTabs(as: stored.layout)
+        return Set(groups.map { $0.isInLayout && !sameTabs ? .layout : $0 }).filter { taking([$0], from: stored).isDifferent(from: self) }
+    }
+
+    /// Whether anything but device state differs. An image with an identity is
+    /// compared by it, so one that only reached this Mac is no difference.
+    func isDifferent(from other: Project) -> Bool {
+        let imageArrived = isShowingSharedImage && other.isShowingSharedImage && sharedImage == other.sharedImage
+        func definition(_ project: Project) -> Project {
+            var copy = project
+            copy.approvedCommandsHash = nil
+            copy.approvedHereHash = nil
+            copy.lastOpenedAt = nil
+            copy.modifiedAt = nil
+            copy.sharedName = nil
+            copy.layout = ProjectLayout(root: .pane(.terminal()))
+            if imageArrived { copy.background = copy.background?.withImagePath(nil) }
+            return copy
+        }
+        return definition(self) != definition(other) || !layout.isSameDefinition(as: other.layout)
+    }
+
+    /// The stored path is the shared image's own, or that image hasn't arrived.
+    private var isShowingSharedImage: Bool {
+        guard case .named(let digest, _)? = sharedImage else { return false }
+        guard let path = background?.imagePath else { return true }
+        return TerminalBackgroundImageImporter.digest(ofPath: path) == digest
+    }
+
+    /// This Project with `groups` as they are in `stored`.
+    func taking(_ groups: Set<ProjectRebaseGroup>, from stored: Project) -> Project {
+        var result = self
+        var panes = layout.panes
+        let storedPanes = stored.layout.panes
+        func edit(_ slot: Int, _ change: (inout ProjectPane, ProjectPane) -> Void) {
+            guard panes.indices.contains(slot), storedPanes.indices.contains(slot) else { return }
+            change(&panes[slot], storedPanes[slot])
+        }
+        func editTab(_ slot: Int, _ index: Int, _ change: (inout ProjectTab, ProjectTab) -> Void) {
+            edit(slot) { pane, storedPane in
+                guard pane.tabs.indices.contains(index), storedPane.tabs.indices.contains(index) else { return }
+                change(&pane.tabs[index], storedPane.tabs[index])
+            }
+        }
+        for group in groups {
+            switch group {
+            case .name: result.name = stored.name
+            case .root: result.rootPath = stored.rootPath
+            case .color: (result.color, result.customColorHex) = (stored.color, stored.customColorHex)
+            case .symbol: (result.symbol, result.customSymbolName) = (stored.symbol, stored.customSymbolName)
+            case .theme: result.theme = stored.theme
+            case .remote: (result.remote, result.opensOn) = (stored.remote, stored.opensOn)
+            case .background: (result.background, result.sharedImage) = (stored.background, stored.sharedImage)
+            case .shared: result.isShared = stored.isShared
+            case .runStartupCommandsOnOpen: result.runStartupCommandsOnOpen = stored.runStartupCommandsOnOpen
+            case .notificationsMuted: result.notificationsMuted = stored.notificationsMuted
+            case .paneListExpanded: result.paneListExpanded = stored.paneListExpanded
+            case .layout: break
+            case .paneHidden(let slot): edit(slot) { $0.isHidden = $1.isHidden }
+            case .repository(let slot): edit(slot) { $0.repositoryPath = $1.repositoryPath }
+            case .logs(let slot): edit(slot) { ($0.logPredicate, $0.logLevel) = ($1.logPredicate, $1.logLevel) }
+            case .unrecognizedPane(let slot): edit(slot) { $0.unrecognized = $1.unrecognized }
+            case .paneBackground(let slot): edit(slot) { ($0.background, $0.image) = ($1.background, $1.image) }
+            case .tabTitle(let slot, let tab): editTab(slot, tab) { $0.title = $1.title }
+            case .tabFolderAndCommand(let slot, let tab):
+                editTab(slot, tab) { ($0.workingDirectory, $0.startupCommand) = ($1.workingDirectory, $1.startupCommand) }
+            case .tabBackground(let slot, let tab): editTab(slot, tab) { ($0.background, $0.image) = ($1.background, $1.image) }
+            }
+        }
+        result.layout.root = layout.root.withPanes(panes)
+        if groups.contains(.layout) { result.layout = stored.layout }
+        return result
+    }
+
     /// The shared image reaching this Mac changes only the stored path, which
     /// is no edit of the background. A path the draft changed is left alone.
+    /// The same goes for a stored image that alone was replaced or removed:
+    /// the draft's opacity or fit is another matter.
     private func carryingArrivedImage(from base: Project, stored: Project) -> (own: Project, base: Project) {
+        if let before = base.background, before.withImagePath(nil) == stored.background?.withImagePath(nil) {
+            var own = self
+            var carried = base
+            (carried.background, carried.sharedImage) = (stored.background, stored.sharedImage)
+            if let background, sharedImage == base.sharedImage, background.imagePath == before.imagePath {
+                own.background = background.withImagePath(stored.background?.imagePath)
+                own.sharedImage = stored.sharedImage
+                return (own, carried)
+            }
+            if background == nil, stored.background?.imagePath == nil { return (self, carried) }
+        }
         guard case .named(let digest, _)? = stored.sharedImage, base.sharedImage == stored.sharedImage,
               let path = stored.background?.imagePath, TerminalBackgroundImageImporter.digest(ofPath: path) == digest
         else { return (self, base) }
@@ -106,19 +237,25 @@ extension ProjectLayout {
             && !StartupCommandText.anyMoved(from: other.panes.map(\.logPredicate), to: panes.map(\.logPredicate))
     }
 
+    /// Whether a slot and an index mean the same as in `other`, which this
+    /// layout was made from: the Tabs are certainly the same, or nothing about
+    /// a Pane or Tab changed at all.
+    func keepsTabs(of other: ProjectLayout) -> Bool {
+        hasCertainlySameTabs(as: other) || isSameDefinition(as: other)
+    }
+
     fileprivate func hasSameSplits(as other: ProjectLayout) -> Bool {
         SessionProjectCapture.shape(of: root) == SessionProjectCapture.shape(of: other.root)
     }
 
     fileprivate var commandTexts: Set<String> { Set(panes.flatMap(\.tabs).compactMap(\.commandText)) }
 
-    /// Where the user was looking isn't an edit, and neither is an image
-    /// reaching this Mac.
-    fileprivate func isSameDefinition(as other: ProjectLayout, ignoringSizes: Bool) -> Bool {
-        definition(ignoringSizes: ignoringSizes) == other.definition(ignoringSizes: ignoringSizes)
-    }
+    /// Where the user was looking isn't an edit, and neither are the sizes,
+    /// which a Session nearly always has its own of, or an image reaching this
+    /// Mac.
+    func isSameDefinition(as other: ProjectLayout) -> Bool { definition == other.definition }
 
-    private func definition(ignoringSizes: Bool) -> ProjectLayout {
+    private var definition: ProjectLayout {
         var copy = mappingBackgroundEntries { entry in
             guard entry.image != nil else { return entry }
             var entry = entry
@@ -131,10 +268,8 @@ extension ProjectLayout {
             return pane
         }
         copy.focusedSlot = nil
-        if ignoringSizes {
-            copy.splitFractions = nil
-            copy.preset = nil
-        }
+        copy.splitFractions = nil
+        copy.preset = nil
         return copy
     }
 
@@ -170,8 +305,9 @@ private struct RebaseChoice {
     }
 
     /// Parts of two layouts are combined only when every Tab is certainly the
-    /// same one in all three. Otherwise one layout is taken whole, and it is a
-    /// conflict when both sides changed it.
+    /// same one in all three, or when one side edited Tabs in place that are
+    /// certainly still in the other's new arrangement. Otherwise one layout is
+    /// taken whole, and it is a conflict when both sides changed it.
     mutating func layout(_ own: ProjectLayout, base: ProjectLayout, stored: ProjectLayout) -> ProjectLayout {
         if own.hasCertainlySameTabs(as: base), stored.hasCertainlySameTabs(as: base) {
             var parts = self
@@ -185,9 +321,16 @@ private struct RebaseChoice {
             return own.takingKnownImagePaths(from: stored)
         }
         let sameSplits = own.hasSameSplits(as: base) && stored.hasSameSplits(as: base)
-        func same(_ one: ProjectLayout, _ other: ProjectLayout) -> Bool { one.isSameDefinition(as: other, ignoringSizes: sameSplits) }
-        let isStored = takesStored(.layout, own, base, stored, same)
-        guard isStored || same(stored, base) else { return own.takingKnownImagePaths(from: stored) }
+        func same(_ one: ProjectLayout, _ other: ProjectLayout) -> Bool { one.isSameDefinition(as: other) }
+        let isStored = same(own, base) || same(own, stored)
+        guard isStored || same(stored, base) else {
+            if let moved = Self.moving(editsOf: own, from: base, into: stored) ?? Self.moving(editsOf: stored, from: base, into: own),
+               own.commandTexts.intersection(stored.commandTexts).isSubset(of: moved.commandTexts) {
+                return moved.takingKnownImagePaths(from: stored)
+            }
+            conflicts.insert(.layout)
+            return own.takingKnownImagePaths(from: stored)
+        }
         var result = isStored ? stored : own.takingKnownImagePaths(from: stored)
         guard sameSplits else { return result }
         takeView(own, base: base, stored: stored, into: &result)
@@ -202,9 +345,40 @@ private struct RebaseChoice {
         return result
     }
 
+    /// `arrangement` with the Tabs that `edited` changed in place, each put on
+    /// the one Tab there that still is what it was in `base`. Nil when that
+    /// isn't certain for every one of them, or when more than Tabs was edited.
+    private static func moving(editsOf edited: ProjectLayout, from base: ProjectLayout, into arrangement: ProjectLayout) -> ProjectLayout? {
+        guard edited.hasCertainlySameTabs(as: base) else { return nil }
+        func withoutTabs(_ layout: ProjectLayout) -> ProjectLayout { layout.mappingTabs { _ in ProjectTab() } }
+        guard withoutTabs(edited).isSameDefinition(as: withoutTabs(base)) else { return nil }
+        func key(_ tab: ProjectTab) -> ProjectTab {
+            var tab = tab
+            if tab.image != nil { tab.background = tab.background?.withImagePath(nil) }
+            return tab
+        }
+        let places = arrangement.panes.flatMap(\.tabs).map(\.placeKey)
+        var edits: [String: (before: ProjectTab, after: ProjectTab)] = [:]
+        for (before, after) in zip(base.panes.flatMap(\.tabs), edited.panes.flatMap(\.tabs)) where key(before) != key(after) {
+            guard places.filter({ $0 == before.placeKey }).count == 1 else { return nil }
+            edits[before.placeKey] = (before, after)
+        }
+        var isCertain = true
+        let result = arrangement.mappingTabs { tab in
+            guard let edit = edits[tab.placeKey] else { return tab }
+            if key(tab) != key(edit.before) { isCertain = false }
+            return edit.after
+        }
+        let resultPlaces = result.panes.flatMap(\.tabs).map(\.placeKey)
+        // An edited Tab that now looks like another could be taken for it later.
+        guard isCertain, !edits.values.contains(where: { edit in resultPlaces.filter { $0 == edit.after.placeKey }.count > 1 }) else { return nil }
+        return result
+    }
+
     /// The sizes, the focused Pane and the preset, which belong to the Splits.
+    /// They never conflict.
     private mutating func takeView(_ own: ProjectLayout, base: ProjectLayout, stored: ProjectLayout, into result: inout ProjectLayout) {
-        result.splitFractions = takesStored(.splitSizes, own, base, stored, { $0.splitFractions == $1.splitFractions }) ? stored.splitFractions : own.splitFractions
+        result.splitFractions = takesStored(nil, own, base, stored, { $0.splitFractions == $1.splitFractions }) ? stored.splitFractions : own.splitFractions
         result.focusedSlot = takesStored(nil, own, base, stored, { $0.focusedSlot == $1.focusedSlot }) ? stored.focusedSlot : own.focusedSlot
         result.preset = takesStored(nil, own, base, stored, { $0.preset == $1.preset }) ? stored.preset : own.preset
     }

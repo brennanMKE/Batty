@@ -336,6 +336,63 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
     }
 
     @MainActor
+    private func openEditor(onNew name: String) throws -> XCUIApplication {
+        let board = ProjectFixture.project(name: name, root: try makeDirectory("board-root"), layout: ProjectFixture.terminal(), preset: "singlePane", symbol: "terminal")
+        let (app, _) = try launchApp(projects: [board])
+        openEditorFromFileMenu(in: app)
+        selectProjectInEditor(named: name, in: app)
+        dismissBanners(in: app)
+        return app
+    }
+
+    @MainActor
+    func testAChangeFromTheCLIShowsInTheOpenEditor() throws {
+        let app = try openEditor(onNew: "Board")
+        defer { app.terminate() }
+        let name = element("project-editor.name", in: app)
+
+        _ = BattyCLI.runExpectingSuccess(["project", "edit", "Board", "--name", "From the CLI"])
+        XCTAssertTrue(waitFor({ (name.value as? String) == "From the CLI" }, timeout: 10), "the editor shows \(String(describing: name.value))")
+        XCTAssertFalse(element("project-editor.changed", in: app).exists, "an unedited Project shows the line above the header")
+        XCTAssertFalse(element("project-editor.save", in: app).isEnabled, "the change from the CLI counts as an edit")
+
+        click("project-editor.color.teal", in: app)
+        _ = BattyCLI.runExpectingSuccess(["project", "edit", "From the CLI", "--name", "Again"])
+        XCTAssertTrue(waitFor({ (name.value as? String) == "Again" }, timeout: 10))
+        XCTAssertTrue(element("project-editor.changed", in: app).waitForExistence(timeout: 5), "an edited Project doesn't say that it was changed")
+        click("project-editor.save", in: app)
+        XCTAssertTrue(waitFor({ (ProjectFixture.read(self.storeFile)?.first?["color"] as? Int) == 4 }, timeout: 5))
+        XCTAssertEqual(ProjectFixture.names(in: storeFile), ["Again"])
+    }
+
+    /// Also through the unsaved-changes question, whose Save leads to the
+    /// second one.
+    @MainActor
+    func testChangingTheSameNameTwiceAsksBeforeSaving() throws {
+        let app = try openEditor(onNew: "Board")
+        defer { app.terminate() }
+        replaceText(in: "project-editor.name", with: "Mine", app: app)
+        _ = BattyCLI.runExpectingSuccess(["project", "edit", "Board", "--name", "Theirs"])
+        XCTAssertTrue(element("project-editor.changed", in: app).waitForExistence(timeout: 10))
+
+        let sheet = editorWindow(in: app).sheets.firstMatch
+        click("project-editor.save", in: app)
+        XCTAssertTrue(sheet.buttons["Keep Mine"].waitForExistence(timeout: 10), "Save did not ask")
+        XCTAssertTrue(sheet.buttons["Use the Saved Ones"].exists)
+        sheet.buttons["Cancel"].click()
+        XCTAssertTrue(waitFor({ !sheet.exists }, timeout: 10))
+        XCTAssertEqual(ProjectFixture.names(in: storeFile), ["Theirs"], "Cancel saved")
+
+        click("project-editor.new-project", in: app)
+        XCTAssertTrue(sheet.buttons["Discard Changes"].waitForExistence(timeout: 10), "New Project did not ask")
+        sheet.buttons["Save"].click()
+        XCTAssertTrue(sheet.buttons["Keep Mine"].waitForExistence(timeout: 10), "Save in the first question did not lead to the second")
+        sheet.buttons["Keep Mine"].click()
+        XCTAssertTrue(waitFor({ ProjectFixture.names(in: self.storeFile) == ["Mine"] }, timeout: 10), "Keep Mine did not save")
+        XCTAssertTrue(waitFor({ (self.element("project-editor.name", in: app).value as? String) != "Mine" }, timeout: 5), "New Project did not follow")
+    }
+
+    @MainActor
     func testSidebarSaveAsProjectRoundTripsTheSessionShape() throws {
         let (app, _) = try launchApp(script: [
             ["intent": "createSession", "name": "Built"],

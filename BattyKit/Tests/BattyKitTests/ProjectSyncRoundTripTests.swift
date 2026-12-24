@@ -231,9 +231,10 @@ struct ProjectSyncRoundTripTests {
     @Test func aRealClashIsSuffixedHereAndNeverRenamesTheOtherMac() throws {
         let (a, b, id) = try clash()
         b.pass(60)
-        // As the editor and the CLI save: from a value without the shared name.
+        // Also from a value without the shared name, the store keeps it.
         var edited = ProjectDraft.normalized(try #require(b.store.project(id: id)))
-        #expect(edited.sharedName == nil)
+        #expect(edited.sharedName == "Clash", "the editor's draft carries it")
+        edited.sharedName = nil
         edited.color = .teal
         try b.store.upsert(edited)
         #expect(b.store.project(id: id)?.sharedName == "Clash")
@@ -247,6 +248,30 @@ struct ProjectSyncRoundTripTests {
         #expect(b.store.project(id: id)?.name == "Clash 2" && b.store.project(id: id)?.color == .red)
         try b.store.setShared(id: id, false)
         #expect(b.store.project(id: id)?.sharedName == nil)
+    }
+
+    /// A clash's local name isn't published by a save from the editor.
+    @Test func anEditorSaveNeverRenamesTheOtherMac() throws {
+        let a = try SyncedMac(), b = try SyncedMac()
+        try b.store.upsert(SyncedMac.project("Clash", shared: false))
+        let shared = SyncedMac.project("Clash")
+        try a.store.upsert(shared)
+        SyncedMac.sync(a, b)
+        #expect(b.store.project(id: shared.id)?.name == "Clash 2")
+        b.pass(60)
+        let model = ProjectEditorViewModel(store: b.store, initialSelection: shared.id)
+        model.setSymbol(.hammer)
+        #expect(model.save()?.name == "Clash 2")
+        #expect(b.store.project(id: shared.id)?.sharedName == "Clash")
+        SyncedMac.sync(b, a)
+        #expect(a.store.project(id: shared.id)?.name == "Clash")
+        #expect(a.store.project(id: shared.id)?.symbol == .hammer)
+        // A name the user types is for every Mac.
+        b.pass(60)
+        model.setName("Chosen")
+        #expect(model.save() != nil)
+        SyncedMac.sync(b, a)
+        #expect(a.store.project(id: shared.id)?.name == "Chosen")
     }
 
     @Test func theNameComesBackWhenTheClashIsGone() throws {

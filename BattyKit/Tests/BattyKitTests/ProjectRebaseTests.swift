@@ -55,7 +55,6 @@ struct ProjectRebaseTests {
         (.remote, { $0.opensOn = .thisMac }, { $0.remote?.rootPath = "~/there" }),
         (.background, { $0.background = nil }, { $0.background = secondBackgroundValue(path: nil) }),
         (.layout, { $0.layout = .preset(.threeRows) }, { $0.layout = .preset(.twoByTwoGrid) }),
-        (.splitSizes, { $0.layout.splitFractions = [[0.1, 0.3, 0.3, 0.3]] }, { $0.layout.splitFractions = nil }),
         (.repository(slot: 1), pane(1) { $0.repositoryPath = "here" }, pane(1) { $0.repositoryPath = "there" }),
         (.logs(slot: 2), pane(2) { $0.logLevel = "debug" }, pane(2) { $0.logPredicate = "process == \"b\"" }),
         (.unrecognizedPane(slot: 3),
@@ -71,6 +70,7 @@ struct ProjectRebaseTests {
 
     /// Booleans have only one other value, so both sides can't differ.
     private static let toggles: [Edit] = [
+        { $0.layout.splitFractions = [[0.1, 0.3, 0.3, 0.3]] },
         { $0.isShared = false },
         { $0.runStartupCommandsOnOpen = false },
         { $0.notificationsMuted = false },
@@ -143,29 +143,117 @@ struct ProjectRebaseTests {
         #expect(result.project.layout.panes[0].tabs.map(\.workingDirectory) == ["api", "docs"])
     }
 
-    @Test func anotherStructureIsOneGroup() {
+    /// One side added a Tab, the other edited one in place that is still
+    /// there: both are kept, whichever side is the draft's.
+    @Test func anInPlaceEditFollowsItsTabWhenTabsWereAdded() {
         let base = base()
-        let own = edited(base, Self.pane(0) { $0.tabs.append(ProjectTab(title: "three")) })
-        let stored = edited(base, Self.pane(0) { $0.tabs[0].startupCommand = "make test" })
-        let kept = own.rebased(from: base, onto: stored)
-        #expect(kept.project.layout == own.layout)
-        #expect(kept.conflicts == [.layout])
-
-        let taken = stored.rebased(from: base, onto: own)
-        #expect(taken.project.layout == stored.layout)
-        #expect(taken.conflicts == [.layout])
+        let grown = edited(base, Self.pane(0) { $0.tabs.insert(ProjectTab(title: "three", startupCommand: "htop"), at: 0) })
+        let changed = edited(base, Self.pane(0) {
+            $0.tabs[0].title = "here"
+            $0.tabs[1].startupCommand = "npm test"
+        })
+        for (own, stored) in [(grown, changed), (changed, grown)] {
+            let result = own.rebased(from: base, onto: stored)
+            #expect(result.conflicts.isEmpty)
+            #expect(result.project.layout.panes[0].tabs.map(\.title) == ["three", "here", "two"])
+            #expect(result.project.layout.panes[0].tabs.map(\.startupCommand) == ["htop", "make", "npm test"])
+        }
     }
 
-    /// Index 0 is another Tab once two have traded places, so a command must
-    /// not follow the index.
-    @Test func reorderedTabsAreOneGroup() {
+    @Test func anInPlaceEditFollowsItsTabWhenAnEarlierTabWasRemovedOrTheyTradedPlaces() {
         let base = base()
-        let own = edited(base, Self.pane(0) { $0.tabs.swapAt(0, 1) })
-        let stored = edited(base, Self.pane(0) { $0.tabs[0].startupCommand = "make test" })
-        #expect(!own.layout.hasCertainlySameTabs(as: base.layout))
+        let own = edited(base, Self.pane(0) { $0.tabs[1].startupCommand = "npm test" })
+        let removed = own.rebased(from: base, onto: edited(base, Self.pane(0) { $0.tabs.removeFirst() }))
+        #expect(removed.conflicts.isEmpty)
+        #expect(removed.project.layout.panes[0].tabs == [ProjectTab(title: "two", workingDirectory: "web", startupCommand: "npm test")])
+
+        let swapped = own.rebased(from: base, onto: edited(base, Self.pane(0) { $0.tabs.swapAt(0, 1) }))
+        #expect(swapped.conflicts.isEmpty)
+        #expect(swapped.project.layout.panes[0].tabs.map(\.title) == ["two", "one"])
+        #expect(swapped.project.layout.panes[0].tabs.map(\.startupCommand) == ["npm test", "make"])
+    }
+
+    @Test func anEditOfATabThatIsGoneIsAConflict() {
+        let base = base()
+        let own = edited(base, Self.pane(0) { $0.tabs[0].startupCommand = "make test" })
+        let stored = edited(base, Self.pane(0) { $0.tabs.removeFirst() })
         let result = own.rebased(from: base, onto: stored)
         #expect(result.project.layout == own.layout)
         #expect(result.conflicts == [.layout])
+    }
+
+    /// The new Tab has the edited one's title and folder: either could be it.
+    @Test func anEditOfATabThatNowHasATwinIsAConflict() {
+        let base = base()
+        let own = edited(base, Self.pane(0) { $0.tabs[1].startupCommand = "npm test" })
+        let stored = edited(base, Self.pane(0) { $0.tabs.append(ProjectTab(title: "two", workingDirectory: "web")) })
+        let result = own.rebased(from: base, onto: stored)
+        #expect(result.project.layout == own.layout)
+        #expect(result.conflicts == [.layout])
+    }
+
+    /// Only the commands of Tabs are put into another arrangement, not what
+    /// belongs to a Pane.
+    @Test func anEditOfAPaneIsAConflictWithAnotherArrangement() {
+        let base = base()
+        let own = edited(base, Self.pane(1) { $0.repositoryPath = "here" })
+        let stored = edited(base, Self.pane(0) { $0.tabs.append(ProjectTab(title: "three")) })
+        #expect(own.rebased(from: base, onto: stored).conflicts == [.layout])
+    }
+
+    /// A Session nearly always has its own sizes: they are no edit of the
+    /// layout, also when the other side has other Splits.
+    @Test func sizesNeverConflict() {
+        let base = base()
+        let own = edited(base) {
+            $0.layout.splitFractions = [[0.1, 0.3, 0.3, 0.3]]
+            $0.layout.focusedSlot = 2
+        }
+        let sized = own.rebased(from: base, onto: edited(base) { $0.layout.splitFractions = [[0.7, 0.1, 0.1, 0.1]] })
+        #expect(sized.conflicts.isEmpty)
+        #expect(sized.project.layout.splitFractions == [[0.1, 0.3, 0.3, 0.3]])
+
+        let stored = edited(base) { $0.layout = .preset(.threeRows) }
+        let split = own.rebased(from: base, onto: stored)
+        #expect(split.conflicts.isEmpty)
+        #expect(split.project.layout == stored.layout)
+    }
+
+    @Test func aSettledConflictIsNoLongerOne() {
+        let base = base()
+        for (group, one, other) in Self.edits {
+            let own = edited(base, one)
+            let stored = edited(base, other)
+            #expect(own.groups([group], stillDifferingFrom: stored) == [group])
+            #expect(stored.groups([group], stillDifferingFrom: stored).isEmpty)
+            let taken = own.taking([group], from: stored)
+            #expect(taken.groups([group], stillDifferingFrom: stored).isEmpty, "\(group)")
+        }
+    }
+
+    /// The question about one Tab becomes one about the layout when the Tabs
+    /// aren't certainly the same any more.
+    @Test func aConflictInATabThatIsGoneIsAboutTheLayout() {
+        let base = base()
+        let own = edited(base, Self.pane(0) { $0.tabs.removeFirst() })
+        #expect(own.groups([.tabTitle(slot: 0, tab: 0)], stillDifferingFrom: base) == [.layout])
+    }
+
+    /// The image was removed or replaced there, the opacity changed here.
+    @Test func anImageThatAloneChangedIsNoConflictWithTheOpacity() {
+        var base = base()
+        base.background = projectBackgroundValue(path: "/images/old.png")
+        let own = edited(base) { $0.background = $0.background?.withTerminalOpacity(0.9) }
+        for path in [nil, "/images/new.png"] as [String?] {
+            let result = own.rebased(from: base, onto: edited(base) { $0.background = $0.background?.withImagePath(path) })
+            #expect(result.conflicts.isEmpty)
+            #expect(result.project.background == own.background?.withImagePath(path))
+        }
+        // Another image on both sides is one.
+        let picked = edited(base) { $0.background = $0.background?.withImagePath("/images/mine.png") }
+        let result = picked.rebased(from: base, onto: edited(base) { $0.background = $0.background?.withImagePath("/images/new.png") })
+        #expect(result.conflicts == [.background])
+        #expect(result.project.background == picked.background)
     }
 
     // MARK: - Commands stay with their Tab and folder
@@ -351,9 +439,11 @@ struct ProjectRebaseTests {
     }
 
     /// One side only rearranged its Tabs, by a swap or by closing one and adding
-    /// another; the other side only edited one in place. By index the two
-    /// don't name the same Tabs, so one layout must be taken whole.
-    @Test func aRearrangedLayoutIsNeverCombinedWithAnEditedOne() {
+    /// another; the other side only edited one in place. The edit may only go
+    /// to the one Tab that still is exactly what it was, wherever it is now.
+    /// Otherwise one layout is taken whole and it is reported.
+    @Test func anEditReachesOnlyItsOwnTabInARearrangedLayout() {
+        var followed = 0
         var random = SeededGenerator(state: 6_611)
         var failures: [String] = []
         for round in 0..<3_000 {
@@ -376,10 +466,85 @@ struct ProjectRebaseTests {
             let ownIsEdited = Bool.random(using: &random)
             let (own, stored) = ownIsEdited ? (edited, rearranged) : (rearranged, edited)
             let result = rebased(start, own: own, stored: stored)
-            if result.tabs != own, result.tabs != stored { failures.append("round \(round): \(start) own \(own) stored \(stored) result \(result)") }
-            if own != start, stored != start, own != stored, result.conflicts.isEmpty { failures.append("unreported, round \(round): \(start) own \(own) stored \(stored)") }
+            let places = rearranged.indices.filter { rearranged[$0] == start[index] }
+            var expected = rearranged
+            if places.count == 1 { expected[places[0]] = edited[index] }
+            let isFollowed = places.count == 1 && result.tabs == expected && result.conflicts.isEmpty
+            if isFollowed, result.tabs != own, result.tabs != stored { followed += 1 }
+            if !isFollowed, result.tabs != own, result.tabs != stored { failures.append("round \(round): \(start) own \(own) stored \(stored) result \(result)") }
+            if !isFollowed, own != start, stored != start, own != stored, result.conflicts.isEmpty { failures.append("unreported, round \(round): \(start) own \(own) stored \(stored)") }
+        }
+        #expect(followed > 100, "\(followed)")
+        #expect(failures.isEmpty, "\(failures.count) failures, first: \(failures.first ?? "")")
+    }
+
+    /// Two changes of the other side, one after the other, with Tabs added,
+    /// removed, moved and edited. Titles tell the Tabs apart here. What is saved
+    /// without a question never replaces a folder and command that the other
+    /// side had changed too, nor brings back a Tab it had removed.
+    @Test func noLaterChangeMakesAConflictForgotten() {
+        var random = SeededGenerator(state: 1_167)
+        var failures: [String] = []
+        var (survived, silent) = (0, 0)
+        func project(_ tabs: [ProjectTab]) -> Project {
+            var project = self.base()
+            project.layout = ProjectLayout(root: .pane(.terminal(tabs: tabs)))
+            return project
+        }
+        func pair(_ tab: ProjectTab) -> [String] { [tab.workingDirectory, tab.startupCommand ?? ""] }
+        func changedPair(_ tab: inout ProjectTab) {
+            let new = randomTab(&random)
+            if Bool.random(using: &random) { tab.workingDirectory = new.workingDirectory } else { tab.startupCommand = new.startupCommand }
+        }
+        for round in 0..<4_000 {
+            let start = (0..<Int.random(in: 2...4, using: &random)).map { index in
+                var tab = randomTab(&random)
+                tab.title = "t\(index)"
+                return tab
+            }
+            var draft = ProjectDraft(stored: project(start))
+            var own = start
+            for _ in 0..<Int.random(in: 1...2, using: &random) { changedPair(&own[own.indices.randomElement(using: &random)!]) }
+            draft.layout.root = .pane(.terminal(tabs: own))
+
+            var theirs = start
+            var conflicts: Set<ProjectRebaseGroup> = []
+            var hadConflict = false
+            for step in 0..<2 {
+                for change in 0..<Int.random(in: 1...2, using: &random) {
+                    let index = theirs.indices.randomElement(using: &random)!
+                    switch Int.random(in: 0..<6, using: &random) {
+                    case 0, 1, 2: changedPair(&theirs[index])
+                    case 3:
+                        var new = randomTab(&random)
+                        new.title = "new\(step)\(change)"
+                        theirs.insert(new, at: index)
+                    case 4: if theirs.count > 1 { theirs.remove(at: index) }
+                    default: theirs.swapAt(index, theirs.indices.randomElement(using: &random)!)
+                    }
+                }
+                draft.rebase(onto: project(theirs), conflicts: &conflicts)
+                if step == 0 { hadConflict = !draft.open(conflicts).isEmpty }
+            }
+            let open = draft.open(conflicts)
+            if hadConflict, !open.isEmpty { survived += 1 }
+            guard open.isEmpty else { continue }
+            silent += 1
+            let result = draft.makeProject().layout.panes[0].tabs
+            for (index, before) in start.enumerated() {
+                let now = theirs.first { $0.title == before.title }
+                let saved = result.first { $0.title == before.title }
+                let isOverwritten = if let now {
+                    pair(now) != pair(before) && saved.map(pair) != pair(now)
+                } else {
+                    saved != nil
+                }
+                if isOverwritten { failures.append("round \(round), Tab \(index): \(start) own \(own) theirs \(theirs) result \(result) \(conflicts)") }
+            }
         }
         #expect(failures.isEmpty, "\(failures.count) failures, first: \(failures.first ?? "")")
+        #expect(survived > 100, "\(survived)")
+        #expect(silent > 100, "\(silent)")
     }
 
     @Test func anArrivingImagePathIsNoEdit() {

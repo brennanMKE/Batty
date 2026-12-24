@@ -66,6 +66,8 @@ If the Project names a theme this version of Batty doesn't have, the editor mark
 
 The **Shared** checkbox syncs a Project through iCloud to your other Macs signed into the same Apple ID. Its name, folder, color, symbol, layout, startup commands, theme and background settings sync; which Projects you opened last, which startup commands you approved and the background's image stay on each Mac, so choose the image on each Mac. For a Project that opens on your Mac, the folder path must exist on each Mac, or the Project is listed with a "Folder not found" note until it does. If iCloud cannot take the Project (for example it is over iCloud's size limit), Batty says why and leaves the Project unshared. A change made on another Mac also updates Sessions already open from that Project.
 
+If a Project changes somewhere else while it is open in the Projects window, on another Mac or through `batty project edit`, the window shows the change. Your unsaved edits stay. If you both changed the same thing, **Save** asks whether to keep yours or use the saved one.
+
 An agent or script can turn on **Shared** with `batty project create --shared` or `batty project edit <name> --shared`, and `--no-shared` turns it off.
 
 In Batty Beta, a Shared Project's image also travels to your other Macs, through a **Batty Beta** folder in iCloud Drive. Batty copies only the image of a Project set to Shared, when you choose it or share the Project. If you turn off **Shared** or delete the Project, the other Macs keep what they have, and the copy in iCloud Drive is removed after 30 days once no Shared Project names it.
