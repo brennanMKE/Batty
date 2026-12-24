@@ -168,6 +168,29 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(harness.sink.calls.last == .replay(Data("x".utf8)))
     }
 
+    /// Belfry 0192 and 0194: a server's saved modes, how far typing got and who controls the terminal.
+    @Test func newerServersFramesChangeNothing() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayPosition(ReplayPosition(start: 5, end: 6, truncated: false, droppedBytes: 0, restore: "\u{1B}[?2004h"))))
+        open.events(.frame(.replay(Data("x".utf8))))
+        open.events(.frame(.replayEnd))
+        #expect(harness.sink.calls == [.discard, .replay(Data("x".utf8))])
+        // Each reading of the snapshot has its own `sequence`.
+        func now() -> RemoteTerminalSnapshot {
+            var snapshot = harness.bridge.snapshot
+            snapshot.sequence = 0
+            return snapshot
+        }
+        let before = now()
+        open.events(.frame(.inputProgress(InputProgress(written: 7, accepted: 9))))
+        open.events(.frame(.control(TerminalControl(controller: "MacBook", controlledBy: .device(name: "MacBook", keyHash: "ffee")))))
+        open.events(.frame(.control(.uncontrolled)))
+        #expect(now() == before)
+        #expect(before.connection == .live(.controller))
+        #expect(harness.sink.calls.count == 2)
+    }
+
     @Test func reattachReplayStartsWithReset() async throws {
         let harness = Harness()
         let first = try await harness.start()

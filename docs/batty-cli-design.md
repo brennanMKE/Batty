@@ -281,6 +281,11 @@ every paired server (an id on two servers is an error naming them).
 | `remote set <id> [--server S] [--add-tag T]… [--remove-tag T]… [--description D \| --no-description] [--json]` | `remote_set` (`remote` group) | nothing |
 | `remote terminate <id> [--server S] [--json]` | `remote_terminate` (`remote` group) | nothing |
 
+- **`terminal show <id> [--observe] [--split right|down] [--reason <text>] [--json]`** (MCP `terminal_show`, `remote` group, #1234) is the
+  twin of `remote attach` for a program in a remote terminal: it asks the user to open another
+  terminal of the same server beside this one, over the channel (`terminal.show`). Its text output is the new Tab's id. It has no `--server`,
+  `--pane` or `--on host`. Outside a remote terminal it is refused with exit `1`, and MCP lists it only in one. A Batty that doesn't know
+  it also gives exit `1`, where the older channel verbs give `4`. See "Showing another terminal" in `docs/design/remote-parity.md`.
 - **Gate contract.** Listing (`--help`, `capabilities`, MCP `tools/list`,
   `batty_tools`' `enable` enum, exit `11`) follows `FeatureFlags.listsRemoteCLI`
   alone. In a build without it, `batty remote …` exits `1` with `batty: remote

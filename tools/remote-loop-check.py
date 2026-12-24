@@ -657,12 +657,82 @@ def child_request(s):
     s.reply("terminate")
 
 
+LOOP_REASON = "Remote loop reason"
+SHOW_BELL = "asks to show another terminal"
+
+
+def tab_ids(tree):
+    return sorted(str(t.get("id")) for p in panes(tree) for t in rows(p.get("tabs")))
+
+
+def nothing_opened(s, *stems):
+    """No new Tab, and the same Session in front."""
+    before = s.reply("before")
+    front = [w.get("selectedSessionID") for w in rows(before.get("windows"))]
+    for stem in stems:
+        now = s.reply(stem)
+        s.check(f"{stem}-tabs", tab_ids(now), tab_ids(before))
+        s.check(f"{stem}-front", [w.get("selectedSessionID") for w in rows(now.get("windows"))], front)
+
+
+def bells_of(s, stem, tab):
+    return [b for b in rows(s.reply(stem).get("entries")) if b.get("tabID") == tab]
+
+
+def show_ask(s):
+    s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
+    ids = s.load("ids.json")
+    unknown = refused_inside(s, "unknown", "failed", 4)
+    s.check("unknown-says", "there is no such terminal, or this Mac may not see it" in str(unknown.get("message")), True)
+    s.check("unknown-hint", "--as-parent" in json.dumps(s.load("unknown.json")), True)
+    itself = inside(s, "itself")
+    s.check("shown-already", {k: itself.get(k) for k in ("terminalID", "tabID", "role", "changed")},
+            {"terminalID": ids.get("terminal"), "tabID": ids.get("tab"), "role": "controller", "changed": False})
+    nobody(s, "child-itself")
+    s.check("asked-nobody-yet", bells_of(s, "quiet-bells", ids.get("tab")), [])
+
+    refused_inside(s, "second", "busy", 4)
+    refused_inside(s, "second-change", "busy", 4)
+    s.check("asked-is-open", s.load("asked-open.json").get("open", MISSING), True)
+    nothing_opened(s, "during")
+    row = terminals(s.reply("during-remote")).get(ids.get("child"), {})
+    s.check("child-not-open", [row.get("state"), row.get("openTabID"), row.get("own", False)], ["running", None, False])
+    controller = (s.load(worked(s, "child-server")).get("clientRequests") or {}).get("controller") or {}
+    s.check("child-controlled", controller.get("controlled", MISSING), False)
+    rang = bells_of(s, "bells", ids.get("tab"))
+    s.check("rang-once", len(rang), 1)
+    s.check("bell-text", [SHOW_BELL in json.dumps(rang), LOOP_REASON in json.dumps(rang)], [True, False])
+
+    s.reply("close")
+    detached(s, "asked")
+    s.check("after-tabs", tab_ids(s.reply("after")), [t for t in tab_ids(s.reply("before")) if t != ids.get("tab")])
+    s.check("not-renamed", "Hijacked" in s.text("after.json"), False)
+    s.reply("terminated-child")
+    s.reply("terminated")
+
+
+def show_unanswered(s):
+    s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
+    ids = s.load("ids.json")
+    refused_inside(s, "question", "waiting", 12)
+    seconds = s.load("question.json").get("seconds")
+    s.check("asked-for-100-s", isinstance(seconds, (int, float)) and seconds >= 95, True)
+    s.check("question-on-server", outcome(find_request(s, "question-server", "question-sent")), ["answered", "done", None])
+    refused_inside(s, "third", "busy", 4)
+    nothing_opened(s, "during")
+    s.reply("close")
+    s.check("after-tabs", tab_ids(s.reply("after")), [t for t in tab_ids(s.reply("before")) if t != ids.get("tab")])
+    s.reply("terminated-child")
+    s.reply("terminated")
+
+
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "relaunch": relaunch, "requests": requests,
-        "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request, "child": child, "ended": ended,
+        "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request,
+        "show-ask": show_ask, "show-unanswered": show_unanswered, "child": child, "ended": ended,
         "server-gone": server_gone, "view-only": view_only}
 SCENARIOS = {**STAND_IN, **REAL}
-SLOW = {"ask-unanswered"}
+SLOW = {"ask-unanswered", "show-unanswered"}
 RESTARTS = {"off", "relaunch", "view-only"}
 
 

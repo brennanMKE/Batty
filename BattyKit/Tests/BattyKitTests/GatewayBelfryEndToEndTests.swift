@@ -60,7 +60,7 @@ nonisolated final class ScriptedTestAttachment: TerminalAttachment, @unchecked S
 
 /// Terminals in memory, for a `BelfryServer` in a test. Mirrors what the
 /// shell provider answers for the cases the gateway relays.
-nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendable {
+nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Sendable {
     struct Script {
         var replay: Data
         var outputOffset: UInt64
@@ -68,6 +68,9 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
     }
 
     let tracksOutputOffsets: Bool
+    /// Listed as `stream.ifUncontrolled`: an attach then takes only a terminal that nobody controls.
+    /// Without it, every such attach finds another client in control.
+    let attachesIfUncontrolled: Bool
     /// Each attachment made, for a test to await.
     let attachments = AsyncMailbox<ScriptedTestAttachment>()
     private let lock = NSLock()
@@ -78,8 +81,9 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
     private var next = 0
     private var refuseAtCapacity = false
 
-    init(tracksOutputOffsets: Bool = false) {
+    init(tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false) {
         self.tracksOutputOffsets = tracksOutputOffsets
+        self.attachesIfUncontrolled = attachesIfUncontrolled
     }
 
     /// Adds a running terminal with this script without a REST call, so
@@ -136,7 +140,7 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
         }
         if lock.withLock({ refuseAtCapacity }) { throw BelfryLimitRefusal.atCapacity }
         let info = lock.withLock {
-            next += 1
+            repeat { next += 1 } while list.contains { $0.id == "t\(next)" }
             let info = TerminalInfo(
                 id: "t\(next)", title: "zsh", workingDirectory: request.workingDirectory, command: request.command,
                 createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: request.columns, rows: request.rows,
@@ -150,6 +154,25 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
         }
         return CreatedTerminal(terminal: info, secrets: .generate())
     }
+
+    /// As the shell provider: the creator's own client name, and the parent that Belfry found.
+    func createLocal(_ request: LocalCreateRequest, for client: ClientIdentity) async throws -> CreatedTerminal {
+        let info = lock.withLock {
+            repeat { next += 1 } while list.contains { $0.id == "t\(next)" }
+            let info = TerminalInfo(
+                id: "t\(next)", title: "claude", workingDirectory: request.workingDirectory, command: request.displayName, createdAt: Date(),
+                columns: request.columns, rows: request.rows, creator: client.creator, client: client.appName(declared: nil), labels: request.labels,
+                purpose: request.purpose ?? .agent, parent: request.parent)
+            list.append(info)
+            scripts[info.id] = Script(replay: Data("? ".utf8), outputOffset: 2, grid: TerminalGrid(columns: UInt16(request.columns), rows: UInt16(request.rows)))
+            return info
+        }
+        return CreatedTerminal(terminal: info, secrets: .generate())
+    }
+
+    func signal(_ id: String, _ signal: Int32, by client: ClientIdentity) async throws { throw PTYProviderError.notFound(id) }
+    func clientMetadata(for id: String) async throws -> String? { throw PTYProviderError.notFound(id) }
+    func setClientMetadata(_ id: String, _ metadata: String?) async throws { throw PTYProviderError.notFound(id) }
 
     func terminate(_ id: String, by client: ClientIdentity) async throws {
         try lock.withLock {
@@ -183,10 +206,11 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
         return attachment
     }
 
-    /// As if another client controls every terminal. `attachesIfUncontrolled`
-    /// stays false, so the server's capabilities are unchanged.
     func attachIfUncontrolled(_ id: String, for client: ClientIdentity) async throws -> any TerminalAttachment {
-        throw PTYProviderError.controlled("controlled by another client")
+        guard attachesIfUncontrolled, lock.withLock({ controllers[id] == nil }) else {
+            throw PTYProviderError.controlled("controlled by another client")
+        }
+        return try await attach(id, role: .controller, for: client)
     }
 
     func annotate(_ id: String, _ annotation: TerminalAnnotation) async throws {
@@ -210,6 +234,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     static let servedCapabilities = [
         ServerCapability.streamGeometryFirst, ServerCapability.terminalStatus,
         ServerCapability.terminalTags, ServerCapability.terminalClient, ServerCapability.terminalDescription, ServerCapability.openLink, ServerCapability.clientRequests,
+        ServerCapability.terminalsBatch,
     ]
 
     let gateway: DeviceIdentity
@@ -247,10 +272,10 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits(),
          pairing: PairingCoordinator.Limits? = nil, offersPIN: Bool = true, claimedPairingPin: KeyPin? = nil,
          prepaired: Bool = true, dataHub: DataHub? = nil,
-         dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, account: AccountBinding? = nil,
+         dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, account: AccountBinding? = nil,
          limiterNow: (@Sendable () -> Date)? = nil) async throws {
         self.dataClock = dataClock
-        let provider = InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets)
+        let provider = InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled)
         self.provider = provider
         let gateway = try DeviceIdentity.ephemeral(name: "gateway")
         let serverIdentity = try DeviceIdentity.ephemeral(name: "server")

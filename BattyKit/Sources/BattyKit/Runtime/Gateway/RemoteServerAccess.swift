@@ -14,10 +14,13 @@ public nonisolated struct RemoteDevicePermissions: OptionSet, Sendable, Hashable
     public static let observeLocal = RemoteDevicePermissions(rawValue: 1 << 2)
     public static let mcp = RemoteDevicePermissions(rawValue: 1 << 3)
     public static let logs = RemoteDevicePermissions(rawValue: 1 << 4)
+    /// With `controlOwn`: see, control and end terminals that others created (Belfry 0016).
+    public static let controlOthers = RemoteDevicePermissions(rawValue: 1 << 5)
 
     /// Wire names in Belfry's bit order.
     public static let named: [(name: String, permission: RemoteDevicePermissions)] = [
         ("controlOwn", .controlOwn), ("observeOthers", .observeOthers), ("observeLocal", .observeLocal), ("mcp", .mcp), ("logs", .logs),
+        ("controlOthers", .controlOthers),
     ]
 
     /// Names this build doesn't know are ignored.

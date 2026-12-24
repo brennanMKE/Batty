@@ -129,7 +129,7 @@ public nonisolated enum RemoteVerbTable {
         "remote output": .refused(pairedServers("To read a terminal on this server, use `belfry output <id>`.")),
         "remote usage": .refused(pairedServers("For the terminal limits of this server, use `belfry limits`.")),
         "remote open": .refused(pairedServers("To start a terminal on this server, use `belfry create -- <command>`. For one in a Tab: \(askForNewTerminal)")),
-        "remote attach": .refused(pairedServers("To read a terminal on this server, use `belfry output <id>`. To open one in a Tab, ask the user to choose Window > Show Remote Terminals in Batty on their Mac.")),
+        "remote attach": .refused(pairedServers("To read a terminal on this server, use `belfry output <id>`. To open one in a Tab, use `{cli} terminal show <id>`, which asks the user; if that is refused, they can choose Window > Show Remote Terminals in Batty on their Mac.")),
         "remote set": .refused(pairedServers("To change a terminal on this server, use `belfry tag <id> --add <name>` or `belfry describe <id> --set <text>`.")),
         "remote terminate": .refused(pairedServers("To end a terminal on this server, use `belfry close <id>`; without an id it ends this one.")),
     ]

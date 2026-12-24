@@ -187,7 +187,7 @@ extension AppStateStore {
         let question = RemoteRequestQuestion(
             sessionID: location.session.id,
             title: String(localized: "A program on \(remote?.server.name ?? "") wants to show another terminal"),
-            rows: Self.showRows(show, found, access, home: remote?.home),
+            rows: Self.showRows(show, found, access, from: remote?.terminalID, home: remote?.home),
             note: String(localized: "Closing the new Tab doesn't end the terminal. Check what it shows before you type a password or approve anything."),
             action: .allow,
             kind: .show(terminalID: show.terminalID))
@@ -202,7 +202,7 @@ extension AppStateStore {
     /// Every value from the server or the program stands in a row of its own. The program's reason
     /// is last, so that it can't push a fact away.
     static func showRows(
-        _ show: ChannelTerminalShow, _ found: RemoteTerminalLookup.Found, _ access: ShownAccess, home: String?
+        _ show: ChannelTerminalShow, _ found: RemoteTerminalLookup.Found, _ access: ShownAccess, from asking: String?, home: String?
     ) -> [RemoteRequestQuestion.Row] {
         let info = found.terminal
         func row(_ label: String, _ value: String) -> RemoteRequestQuestion.Row { .init(label: label, before: nil, after: value) }
@@ -212,7 +212,16 @@ extension AppStateStore {
         let isBattys = if case .device(_, let creator) = info.creator {
             creator == found.access.deviceKeyHash && info.client == found.access.clientName
         } else { false }
-        let started = info.createdAt.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+        let date = info.createdAt.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+        // `parent` first: such a terminal has this Mac's key too, and Belfry alone sets it.
+        let started = switch info.parent {
+        case let parent? where parent == asking: String(localized: "\(date), from this terminal")
+        case _?: String(localized: "\(date), from another terminal")
+        case nil: isBattys ? String(localized: "\(date), by Batty on this Mac") : String(localized: "\(date), by another program")
+        }
+        // Belfry has the real command only of what a device started itself. On the server the program
+        // that starts a terminal chooses the text (`belfry create --display`).
+        let isCommandKnown = if case .device = info.creator { info.parent == nil } else { false }
         let opens = switch show.placement {
         case .tab: String(localized: "In a new Tab beside this one")
         case .right: String(localized: "In a new Pane to the right")
@@ -229,11 +238,9 @@ extension AppStateStore {
         }
         var rows = [
             row(String(localized: "Terminal"), ChannelText.shortened(ChannelText.clean(RemoteTerminalRegistry.name(of: info)), to: ChannelLimits.tabTitle)),
-            row(String(localized: "Runs"), cut(info.command)),
+            row(isCommandKnown ? String(localized: "Runs") : String(localized: "Says it runs"), cut(info.command)),
             row(String(localized: "Folder"), cut(info.workingDirectory.map { shownFolder($0, home: home) })),
-            row(String(localized: "Started"), isBattys
-                ? String(localized: "\(started), by Batty on this Mac")
-                : String(localized: "\(started), by another program")),
+            row(String(localized: "Started"), started),
             row(String(localized: "Opens"), opens),
             row(String(localized: "You can"), youCan),
         ]
@@ -282,6 +289,7 @@ extension AppStateStore {
     /// What the question said and no program can change on a running terminal. Titles and folders
     /// change by themselves.
     private static func isSameTerminal(_ a: TerminalInfo, _ b: TerminalInfo) -> Bool {
-        a.id == b.id && a.createdAt == b.createdAt && a.creator == b.creator && a.client == b.client && a.command == b.command
+        a.id == b.id && a.createdAt == b.createdAt && a.creator == b.creator && a.client == b.client && a.parent == b.parent
+            && a.command == b.command
     }
 }

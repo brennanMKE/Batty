@@ -457,7 +457,7 @@ extension RemoteTerminalListModel {
         RemoteTerminalListModel(registry: store.remoteTerminalRegistry, hooks: Hooks(
             open: { server, terminal, role in
                 store.reattachRemoteTerminal(
-                    on: server, terminalID: terminal.id, labels: terminal.labels,
+                    on: server, terminalID: terminal.id, labels: terminal.placementLabels,
                     request: .attach(terminalID: terminal.id, role: role), in: window) != nil
             },
             openInSplit: { server, request in store.openRemoteTerminalInSplit(on: server, request, in: window) != nil },

@@ -31,7 +31,7 @@ struct RemoteTerminalRouterTests {
         "server unshare": ["--port", "8080"], "server tailnet": ["--port", "8080"], "server wait": ["--port", "8080"],
         "agent install": [], "agent context": [],
         "remote servers": [], "remote list": [], "remote output": ["abc"], "remote usage": [], "remote open": [],
-        "remote attach": ["abc"], "remote set": ["abc", "--add-tag", "x"], "remote terminate": ["abc"],
+        "remote attach": ["abc"], "remote set": ["abc", "--add-tag", "x"], "remote terminate": ["abc"], "terminal show": ["abc"],
     ]
 
     private struct Outcome {

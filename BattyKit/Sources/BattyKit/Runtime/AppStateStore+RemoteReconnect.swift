@@ -40,7 +40,7 @@ extension AppStateStore {
     /// uses the registry's last listing. Writes nothing, never creates a
     /// Session or opens a Project. Nil when no terminal Pane exists.
     func remoteReconnectPlacement(pin: String, terminalID: String, labels: [String: String]?, in window: WindowRuntime?) -> RemoteReconnectPlacement? {
-        let labels = labels ?? remoteTerminalRegistry.labels(pin: pin, terminalID: terminalID) ?? [:]
+        let labels = labels ?? remoteTerminalRegistry.placementLabels(pin: pin, terminalID: terminalID) ?? [:]
         let projectID = labels[ProjectSlotRequest.projectLabel].flatMap(UUID.init(uuidString:))
         if let projectID {
             let sessions = sessionsPreferring(window)
@@ -165,7 +165,7 @@ extension AppStateStore {
     private func slotLabel(of tab: TabRuntime, pin: String, projectID: UUID) -> String? {
         if let slot = tab.remoteBridge?.projectSlot?.labels[ProjectSlotRequest.slotLabel] { return slot }
         guard let terminalID = tab.remote?.terminalID,
-              let labels = remoteTerminalRegistry.labels(pin: pin, terminalID: terminalID),
+              let labels = remoteTerminalRegistry.placementLabels(pin: pin, terminalID: terminalID),
               labels[ProjectSlotRequest.projectLabel].flatMap(UUID.init(uuidString:)) == projectID else { return nil }
         return labels[ProjectSlotRequest.slotLabel]
     }

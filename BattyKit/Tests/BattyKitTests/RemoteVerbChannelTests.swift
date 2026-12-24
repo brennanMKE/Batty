@@ -17,11 +17,6 @@ nonisolated struct RemoteVerbChannelTests {
         }
     }
 
-    @Test func terminalShowIsListedOnlyWithItsFlag() {
-        #expect(!CapabilitiesCommand.verbs().contains { $0.name.hasPrefix("terminal") })
-        #expect(CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.showOn).contains { $0.name == "terminal show" })
-    }
-
     @Test func everyClientVerbHasAChannelVerbOrIsMarkedNotBuilt() {
         let channel = Set(ChannelVerb.allCases.map(\.commandPath))
         for (path, rule) in RemoteVerbTable.rules {

@@ -31,6 +31,7 @@ struct CapabilitiesCommandTests {
         "server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet", "server wait",
         "id", "notify", "mcp", "agent install", "agent context", "capabilities",
         "remote servers", "remote list", "remote output", "remote usage", "remote open", "remote attach", "remote set", "remote terminate",
+        "terminal show",
     ]
 
     static let serverVerbs: Set<String> = [

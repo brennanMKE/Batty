@@ -151,10 +151,19 @@ public nonisolated struct ObservedSlot: Sendable, Equatable {
     /// nothing is offered.
     static func of(_ info: TerminalInfo, myKeyHash: String?, myClient: String) -> ObservedSlot? {
         guard let myKeyHash,
-              let projectID = info.labels[ProjectSlotRequest.projectLabel],
-              let slot = info.labels[ProjectSlotRequest.slotLabel],
+              let projectID = info.placementLabels[ProjectSlotRequest.projectLabel],
+              let slot = info.placementLabels[ProjectSlotRequest.slotLabel],
               !RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: myClient) else { return nil }
         return ObservedSlot(origin: RemoteSlotOrigin.of(info.creator), projectID: projectID, slot: slot)
+    }
+}
+
+extension TerminalInfo {
+    /// The labels that may give it a place in a Project. A program can give
+    /// any labels to a terminal it makes, so one with a `parent` never has a
+    /// Project's or a slot's.
+    nonisolated var placementLabels: [String: String] {
+        parent == nil ? labels : labels.filter { $0.key != ProjectSlotRequest.projectLabel && $0.key != ProjectSlotRequest.slotLabel }
     }
 }
 
@@ -174,7 +183,10 @@ nonisolated enum RemoteTerminalOwnership {
     /// Created with this Mac's device key and a `client` that is this app's
     /// name or nil (terminals from before Belfry 0109), or by a local client
     /// with this app's name. A nil creator, or no key to compare, is never own.
+    /// Nor is one with a `parent` (Belfry 0208), whatever it says of its
+    /// client: a program in that terminal made it, with this Mac's key.
     static func isOwn(_ info: TerminalInfo, myKeyHash: String?, myClient: String) -> Bool {
+        guard info.parent == nil else { return false }
         switch info.creator {
         case .device(_, let keyHash):
             guard let myKeyHash, keyHash == myKeyHash else { return false }

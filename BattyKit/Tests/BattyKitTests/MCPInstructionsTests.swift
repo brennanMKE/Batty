@@ -391,29 +391,16 @@ extension MCPInstructionsTests {
     @Test(arguments: [false, true])
     func remoteTerminalInstructionsWithAChannel(allGroups: Bool) {
         let environment = Self.belfry.merging(["BELFRY_STATUS_SECRET": "s3cret"]) { $1 }
-        let listing = Self.remote(catalog(), all: allGroups, channel: true)
+        let listing = Self.remote(catalog(MCPToolGroupsTests.remoteOn), all: allGroups, channel: true)
         let text = MCPInstructions.text(environment: environment, listing: listing, cliName: "batty-beta", own: .beta)
         #expect(text.contains("`batty-beta` can ask the user's Batty about this terminal's own Session"))
         #expect(text.contains("`batty-beta project create --from-session`; the user saves it in the Project Editor."))
         #expect(!text.contains("Save Session as Project…"))
         #expect(!text.contains("s3cret"))
-        #expect(listing.unloadedGroups == (allGroups ? [] : [.servers, .projects, .bells]))
-        #expect(text.count <= (allGroups ? 1_250 : 1_350), "\(text.count) characters")
-    }
-
-    /// One line more, naming the command and so the tool, whichever groups are loaded.
-    @Test(arguments: [false, true])
-    func terminalShowIsNamedOnlyWithItsFlagAndAChannel(allGroups: Bool) {
-        let environment = Self.belfry.merging(["BELFRY_STATUS_SECRET": "s3cret"]) { $1 }
-        let on = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolGroupsTests.showOn))
-        func text(_ catalog: MCPToolCatalog, _ environment: [String: String], channel: Bool) -> String {
-            MCPInstructions.text(environment: environment, listing: Self.remote(catalog, all: allGroups, channel: channel), cliName: "batty-beta", own: .beta)
-        }
-        let shown = text(on, environment, channel: true)
-        #expect(shown.contains("`batty-beta terminal show <id> --reason <text>`"))
-        #expect(shown.count <= (allGroups ? 1_420 : 1_530), "\(shown.count) characters")
-        #expect(!text(on, Self.belfry, channel: false).contains("terminal show"))
-        #expect(!text(catalog(), environment, channel: true).contains("terminal show"))
+        #expect(text.contains("`batty-beta terminal show <id> --reason <text>`"))
+        #expect(!MCPInstructions.text(environment: Self.belfry, listing: Self.remote(catalog(MCPToolGroupsTests.remoteOn), all: allGroups), cliName: "batty-beta", own: .beta).contains("terminal show"))
+        #expect(listing.unloadedGroups == (allGroups ? [] : MCPToolGroup.allCases))
+        #expect(text.count <= (allGroups ? 1_420 : 1_530), "\(text.count) characters")
     }
 
     /// The hint comes with the group its tools are in.

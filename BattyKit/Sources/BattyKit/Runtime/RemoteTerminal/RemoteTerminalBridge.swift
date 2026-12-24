@@ -865,7 +865,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let running = list
             .filter { info in
                 guard case .running = info.state else { return false }
-                return slot.labels.allSatisfy { info.labels[$0.key] == $0.value }
+                return slot.labels.allSatisfy { info.placementLabels[$0.key] == $0.value }
             }
             .sorted { $0.createdAt > $1.createdAt }
         let clientName = clientName
@@ -1911,6 +1911,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 highestAck = max(highestAck, seq)
             }
         case .input, .resize, .sequencedInput, .closeInput, .clientReply:
+            break
+        case .inputProgress, .control:
+            // Belfry 0192 and 0194. Typing is never sent twice (`handleWrite`),
+            // and an observer looks up who controls the terminal itself.
             break
         case .clientRequest(let request):
             receive(request, generation: generation)

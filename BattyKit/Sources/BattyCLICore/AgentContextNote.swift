@@ -87,7 +87,7 @@ public nonisolated enum AgentContextNote {
 
     /// The note for a remote terminal Belfry spawned. Without a channel this CLI
     /// can't reach the Batty the user is looking at, except with `notify`.
-    public static func remoteTerminalLines(context: BelfryTerminalContext, cliName: String, hasChannel: Bool, showsTerminals: Bool = FeatureFlags.current.listsTerminalShow, own: ServiceNames.Variant = ServiceNames.current) -> [String] {
+    public static func remoteTerminalLines(context: BelfryTerminalContext, cliName: String, hasChannel: Bool, own: ServiceNames.Variant = ServiceNames.current) -> [String] {
         let host = context.hostLabel
         let app = own.appProductName
         return [
@@ -101,7 +101,7 @@ public nonisolated enum AgentContextNote {
                 : "To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Server and Open on set to \(host).",
             "\(hasChannel ? "" : "But ")`\(cliName) notify` reaches the user's Mac.",
             "`belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in this terminal, if that CLI is installed.",
-        ] + (hasChannel && showsTerminals
+        ] + (hasChannel
             ? ["When a terminal you started on this server needs the user, `\(cliName) terminal show <id> --reason <text>` asks them to open it beside this one."]
             : [])
     }

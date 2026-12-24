@@ -499,4 +499,36 @@ nonisolated struct RemoteSlotCreateTests {
         #expect(open.role == .observer)
         #expect(harness.bridge.snapshot.slotResolution == .observing)
     }
+
+    /// A program in a terminal of this Mac made one with the slot's labels:
+    /// the slot makes its own, whatever client the other one names.
+    @Test(arguments: ["batty", nil, "belfry"])
+    func aTerminalWithAParentAndCopiedLabelsIsNotTheSlots(client: String?) async throws {
+        var child = Fixtures.slotInfo("child", client: client)
+        child.parent = "t1"
+        let harness = Harness()
+        defer { harness.bridge.close() }
+        harness.serve([child])
+        try await harness.startToCreate()
+        harness.answerCreated()
+        let open = try #require(await harness.openedOrStopped())
+        harness.expectLive(on: open, "new1")
+        // `.created` is what has the slot's command typed, here and only here.
+        #expect(harness.bridge.snapshot.slotResolution == .created)
+        #expect(harness.channel.inner.opens.buffered.isEmpty)
+    }
+
+    /// Nor is it the terminal of a create whose answer was lost.
+    @Test func aTerminalWithAParentIsNotTheLostCreates() async throws {
+        var child = Fixtures.slotInfo("child")
+        child.parent = "t1"
+        let harness = Harness()
+        defer { harness.bridge.close() }
+        try await harness.loseCreate(Self.noAnswer)
+        harness.serve([child])
+        await harness.clock.advance(by: .seconds(1))
+        let open = try #require(await harness.openedOrStopped())
+        #expect(open.terminalID == "new2")
+        #expect(open.role == .controller)
+    }
 }

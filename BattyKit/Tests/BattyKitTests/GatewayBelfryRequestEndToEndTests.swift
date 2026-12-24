@@ -5,6 +5,7 @@ import BattyChannelCore
 import BattyCLICore
 @testable import BattyKit
 import BattyXPCCore
+import BelfryIdentity
 import BelfryProtocol
 import BelfryServer
 import Darwin
@@ -31,8 +32,8 @@ struct GatewayBelfryRequestEndToEndTests {
         /// The Tab holds its store weakly, as in the app.
         private var stores: [AppStateStore] = []
 
-        init() async throws {
-            harness = try await EndToEndHarness()
+        init(permissions: DevicePermissions = .standard, attachesIfUncontrolled: Bool = false) async throws {
+            harness = try await EndToEndHarness(permissions: permissions, attachesIfUncontrolled: attachesIfUncontrolled)
             var template = Array("/tmp/btXXXXXX".utf8CString)
             folder = try #require(mkdtemp(&template).map { String(cString: $0) })
             socket = folder + "/s"
@@ -77,6 +78,71 @@ struct GatewayBelfryRequestEndToEndTests {
             let remote = try #require(tab.remote)
             try #require(await Self.becomes { remote.connection == .live(.controller) })
             return (tab, session, store)
+        }
+
+        /// The same in a store that can open Tabs on the server. The asking Tab isn't the last.
+        func showingTab() async throws -> (TabRuntime, SessionRuntime, AppStateStore) {
+            let tab = fixture.requestingTab(RemoteServerRef(pin: harness.target.pin, name: "loopback"), channel: harness.client)
+            let session = fixture.session([fixture.localTab(), tab, fixture.localTab()])
+            let other = fixture.session([fixture.localTab()], title: "Other")
+            let defaults = fixture.testDefaults.defaults
+            defaults.set(true, forKey: SettingsPreference.remoteTerminalsEnabledKey)
+            defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
+            let store = AppStateStore(
+                sessions: [other, session], preferences: defaults,
+                projectsFileURL: URL(fileURLWithPath: fixture.testDefaults.suiteName + "-projects/projects.json"),
+                featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true))
+            store.isBattyActiveProvider = { false }
+            store.nameSuggester = nil
+            store.remoteCalls = harness.client
+            store.remoteServerDirectory = RemoteServerDirectory(
+                calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x", defaults: defaults)
+            store.remoteTabSpecFactory = { [harness, fixture] server, request in
+                RemoteTabSpec(server: server, request: request, channel: harness.client, clock: fixture.clock)
+            }
+            store.windows[0].selectedSessionID = other.id
+            store.wireProgramRequests(tab)
+            stores.append(store)
+            tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
+            let remote = try #require(tab.remote)
+            try #require(await Self.becomes { remote.connection == .live(.controller) })
+            return (tab, session, store)
+        }
+
+        /// What `belfry create [--as-parent] -- claude` sends, from a process of the terminal whose
+        /// secret this is.
+        func create(asParent: Bool = true, labels: [String: String] = [:], secret: String? = nil) async throws -> TerminalInfo {
+            let body = try BelfryJSON.encoder().encode(LocalCreateRequest(
+                arguments: ["claude"], workingDirectory: folder, displayName: "claude", labels: labels, asParent: asParent ? true : nil))
+            let head = [
+                "POST \(BelfryLocalPaths.terminals) HTTP/1.1", "Host: localhost", "\(BelfryHeaders.client): belfry",
+                "\(BelfryHeaders.secret): \(secret ?? secrets.status.value)", "Content-Type: application/json", "Content-Length: \(body.count)", "Connection: close",
+            ].joined(separator: "\r\n")
+            let request = Data("\(head)\r\n\r\n".utf8) + body
+            let replies = AsyncMailbox<BelfryHTTPReply?>()
+            let socket = socket
+            Thread.detachNewThread { replies.put(Self.reply(to: request, at: socket)) }
+            let reply = try #require(await replies.next() ?? nil)
+            try #require(reply.status == 201, "\(String(decoding: reply.body, as: UTF8.self))")
+            return try BelfryJSON.decoder().decode(CreatedTerminal.self, from: reply.body).terminal
+        }
+
+        private nonisolated static func reply(to request: Data, at socket: String) -> BelfryHTTPReply? {
+            guard case .success(let connection) = BelfrySocketConnection.open(path: socket) else { return nil }
+            defer { connection.close() }
+            let deadline = ContinuousClock.now + .seconds(TestBounds.hangGuard)
+            guard connection.send(request, until: deadline) == request.count else { return nil }
+            var received = Data()
+            while true {
+                var ended = false
+                switch connection.receive(until: deadline) {
+                case .bytes(let bytes): received.append(bytes)
+                case .end: ended = true
+                case .timedOut, .failed: return nil
+                }
+                if case .complete(let reply) = BelfryHTTPReply.read(received, ended: ended) { return reply }
+                if ended { return nil }
+            }
         }
 
         /// The same for a Session that can be saved as a Project, with the Project Editor's model.
@@ -403,6 +469,179 @@ struct GatewayBelfryRequestEndToEndTests {
             images: [.init(set: "Abstract", title: "Blue Waves"), .init(set: "Abstract", title: "Red Waves"),
                      .init(set: "Sea", title: "Harbor"), .init(set: "Deep Space", title: "Orbit at Sunrise")], note: ChannelBackgroundList.nameASetNote))
         p.tab.remoteBridge?.close()
+        await world.shutdown()
+    }
+
+    // MARK: - Showing another terminal
+
+    private func row(_ offer: RemoteRequestOffer, _ label: String) -> String? { offer.question.rows.first { $0.label == label }?.after }
+
+    private func remoteTabs(_ session: SessionRuntime) -> [TabRuntime] { session.tree.allPanes.flatMap(\.tabs).filter { $0.remote != nil } }
+
+    /// A command that ended without a question, and why.
+    private func expectRefused(_ run: World.Run?, _ why: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let run = try #require(run, sourceLocation: sourceLocation)
+        #expect(run.exitCode == 4, sourceLocation: sourceLocation)
+        #expect(run.output.isEmpty, sourceLocation: sourceLocation)
+        #expect(run.reports == ["batty: Batty on \(ServerShortName.thisMacName()) couldn't do it: \(why)"], sourceLocation: sourceLocation)
+    }
+
+    /// The whole of it, with no more than the usual permission: an agent's terminal makes another,
+    /// asks, the user allows and types there.
+    @Test func aTerminalMadeAsItsParentIsShownAndTypedIn() async throws {
+        let world = try await World(permissions: .controlOwn, attachesIfUncontrolled: true)
+        let (tab, session, store) = try await world.showingTab()
+        let child = try await world.create()
+        #expect(child.creator == world.harness.creator && child.client == "belfry" && child.parent == "t1")
+
+        let runs = try world.command(["terminal", "show", child.id, "--reason", "asks before it deletes a folder"])
+        let offer = try await world.offer(on: tab)
+        #expect(offer.question.kind == .show(terminalID: child.id))
+        #expect(row(offer, "Says it runs") == "claude")
+        #expect(row(offer, "Started")?.hasSuffix(", from this terminal") == true)
+        #expect(row(offer, "You can") == "Type in it")
+        #expect(row(offer, "The program says") == "asks before it deletes a folder")
+        #expect(remoteTabs(session).map(\.id) == [tab.id] && runs.buffered.isEmpty)
+
+        let pane = session.tree.allPanes[0]
+        let active = pane.activeTabID
+        tab.remote?.requestOffers.allow(offer.id)
+        let run = try #require(await runs.next())
+        #expect(run.exitCode == 0)
+        try #require(remoteTabs(session).count == 2)
+        let new = remoteTabs(session)[1]
+        #expect(run.output == [new.id.uuidString])
+        #expect(pane.tabs.firstIndex { $0.id == new.id } == 2)
+        #expect(pane.activeTabID == active && store.windows[0].selectedSession?.title == "Other")
+
+        new.remoteBridge?.start()
+        new.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
+        let shown = try #require(new.remote)
+        try #require(await World.becomes { shown.connection == .live(.controller) })
+        let attachment = try #require(await world.harness.provider.attachments.next { $0.terminalID == child.id })
+        new.remoteBridge?.handleWrite(Data("yes\r".utf8))
+        let typed = await attachment.received.next { if case .sequencedInput = $0 { true } else { false } }
+        guard case .sequencedInput(_, let bytes)? = typed else { Issue.record("nothing was typed"); return }
+        #expect(bytes == Data("yes\r".utf8))
+
+        // Asked again, it is there already, and nobody is asked.
+        let again = try #require(try await world.command(["terminal", "show", child.id, "--json"]).next())
+        #expect(again.exitCode == 0)
+        #expect(try JSONDecoder().decode(ChannelTerminalShown.self, from: Data(again.output.joined(separator: "\n").utf8))
+            == ChannelTerminalShown(terminalID: child.id, tabID: new.id, paneID: pane.id, role: "controller", changed: false))
+        #expect(tab.remote?.requestOffers.offer == nil)
+        new.remoteBridge?.close()
+        tab.remoteBridge?.close()
+        await world.shutdown()
+    }
+
+    @Test func dontAllowOpensNothing() async throws {
+        let world = try await World(attachesIfUncontrolled: true)
+        let (tab, session, _) = try await world.showingTab()
+        let child = try await world.create()
+        let runs = try world.command(["terminal", "show", child.id, "--json"])
+        tab.remote?.requestOffers.decline(try await world.offer(on: tab).id)
+        try expectDeclined(await runs.next())
+        // And at once the second time.
+        try expectDeclined(try await world.command(["terminal", "show", child.id, "--json"]).next())
+        #expect(tab.remote?.requestOffers.offer == nil)
+        #expect(remoteTabs(session).map(\.id) == [tab.id])
+        tab.remoteBridge?.close()
+        await world.shutdown()
+    }
+
+    /// Before the question, and between the question and Allow.
+    @Test(arguments: [false, true])
+    func aTerminalThatEndedIsNotShown(isAsked: Bool) async throws {
+        let world = try await World(attachesIfUncontrolled: true)
+        let (tab, session, _) = try await world.showingTab()
+        let child = try await world.create()
+        let me = ClientIdentity(deviceName: "Batty", keyHash: world.harness.gateway.pin.hex)
+        if !isAsked { try await world.harness.provider.terminate(child.id, by: me) }
+        let runs = try world.command(["terminal", "show", child.id])
+        if isAsked {
+            let offer = try await world.offer(on: tab)
+            try await world.harness.provider.terminate(child.id, by: me)
+            tab.remote?.requestOffers.allow(offer.id)
+        }
+        try expectRefused(await runs.next(), "that terminal has ended.")
+        #expect(tab.remote?.requestOffers.offer == nil)
+        #expect(tab.remote?.notice == (isAsked ? "The terminal couldn't be opened: it has ended." : nil))
+        #expect(remoteTabs(session).map(\.id) == [tab.id])
+        tab.remoteBridge?.close()
+        await world.shutdown()
+    }
+
+    /// Made in a terminal of another device: only to watch, or not even known.
+    @Test(arguments: [DevicePermissions.standard, .controlOwn])
+    func aTerminalFromAnotherDevicesIsOnlyWatched(permissions: DevicePermissions) async throws {
+        let world = try await World(permissions: permissions, attachesIfUncontrolled: true)
+        let (tab, session, _) = try await world.showingTab()
+        let theirs = ProcessSecrets.generate()
+        world.harness.provider.add("t9", creator: .device(name: "MacBook", keyHash: String(repeating: "e", count: 64)), replay: Data("x".utf8), outputOffset: 1,
+                                   shell: getpid(), createdAt: Date(), secrets: theirs)
+        let child = try await world.create(secret: theirs.status.value)
+        #expect(child.parent == "t9" && child.creator != world.harness.creator)
+        let runs = try world.command(["terminal", "show", child.id])
+        guard permissions.contains(.observeOthers) else {
+            try expectRefused(await runs.next(), "\(ChannelTerminalShow.notListedMessage). \(RemoteChannelTerminal.notListedHint)")
+            #expect(tab.remote?.requestOffers.offer == nil)
+            tab.remoteBridge?.close()
+            await world.shutdown()
+            return
+        }
+        let offer = try await world.offer(on: tab)
+        #expect(row(offer, "Started")?.hasSuffix(", from another terminal") == true)
+        #expect(row(offer, "You can") == "Only watch it")
+        tab.remote?.requestOffers.allow(offer.id)
+        #expect(await runs.next()?.reports.last?.hasSuffix("it was opened only to watch") == true)
+        let new = try #require(remoteTabs(session).last { $0.id != tab.id })
+        new.remoteBridge?.start()
+        new.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
+        let attachment = try #require(await world.harness.provider.attachments.next { $0.terminalID == child.id })
+        #expect(attachment.role == .observer)
+        new.remoteBridge?.close()
+        tab.remoteBridge?.close()
+        await world.shutdown()
+    }
+
+    /// Without `--as-parent` it is the server's own.
+    @Test func aLocalTerminalIsNotSeen() async throws {
+        let world = try await World(attachesIfUncontrolled: true)
+        let (tab, _, _) = try await world.showingTab()
+        let local = try await world.create(asParent: false)
+        #expect(local.creator == .local(client: "belfry") && local.parent == nil)
+        try expectRefused(try await world.command(["terminal", "show", local.id]).next(),
+                          "\(ChannelTerminalShow.notListedMessage). \(RemoteChannelTerminal.notListedHint)")
+        tab.remoteBridge?.close()
+        await world.shutdown()
+    }
+
+    /// A program gave its terminal the labels of a Project's slot. The slot makes its own terminal,
+    /// where its startup command goes, and never touches the other one.
+    @Test func copiedProjectLabelsGiveNoPlaceInTheProject() async throws {
+        let world = try await World(attachesIfUncontrolled: true)
+        let (tab, _, _) = try await world.showingTab()
+        let slot = ProjectSlotRequest(projectID: UUID(), paneIndex: 0, tabIndex: 0, workingDirectory: world.folder)
+        let child = try await world.create(labels: slot.labels)
+        #expect(child.labels == slot.labels && child.creator == world.harness.creator)
+
+        let snapshots = AsyncMailbox<RemoteTerminalSnapshot>()
+        let bridge = RemoteTerminalBridge(
+            tabID: UUID(), server: RemoteServerRef(pin: world.harness.target.pin, name: "loopback"), request: .projectSlot(slot), channel: world.harness.client,
+            clock: world.fixture.clock) { snapshots.put($0) }
+        bridge.setSink(RecordingRemoteSink())
+        bridge.start()
+        bridge.handleResize(RemoteTerminalBridgeTests.grid)
+        let live = try #require(await snapshots.next { $0.connection == .live(.controller) })
+        #expect(live.terminalID != child.id)
+        #expect(live.slotResolution == .created)
+        #expect(live.observedSlot == nil)
+        let listed = await world.harness.provider.terminals()
+        #expect(listed.count == 3 && listed.last?.labels == slot.labels && listed.last?.parent == nil)
+        #expect(!world.harness.provider.attachments.buffered.contains { $0.terminalID == child.id })
+        bridge.close()
+        tab.remoteBridge?.close()
         await world.shutdown()
     }
 }

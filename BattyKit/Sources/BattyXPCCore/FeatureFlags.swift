@@ -20,29 +20,16 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// `remoteTerminals`, its opt-in and a paired server, see
     /// `SettingsPreference.remoteViewsEnabled`. Deleted in a later release.
     public var remoteViews: Bool
-    /// `batty terminal show`: the command, its MCP tool and the request in the app. Off in both
-    /// variants until `shipping` turns it on; a Beta build can turn it on for itself with
-    /// `terminalShowPreviewKey`.
-    public var terminalShow: Bool
 
-    public init(sharedProjectImages: Bool, remoteTerminals: Bool = false, remoteViews: Bool = false, terminalShow: Bool = false) {
+    public init(sharedProjectImages: Bool, remoteTerminals: Bool = false, remoteViews: Bool = false) {
         self.sharedProjectImages = sharedProjectImages
         self.remoteTerminals = remoteTerminals
         self.remoteViews = remoteViews
-        self.terminalShow = terminalShow
     }
 
     /// Whether the `batty remote` verbs and their MCP tools are listed. Listing
     /// follows this alone; the app checks the opt-in and paired servers at use.
     public var listsRemoteCLI: Bool { remoteTerminals }
-
-    /// Whether `batty terminal show` and its MCP tool are listed.
-    public var listsTerminalShow: Bool { remoteTerminals && terminalShow }
-
-    /// `defaults write co.sstools.Batty.beta co.sstools.Batty.preview.terminalShow -bool YES` turns
-    /// `terminalShow` on in Batty Beta, both the app and `batty-beta`, for the user it is run as.
-    /// Prod never reads it, and no setting shows it. Read when each starts.
-    public static let terminalShowPreviewKey = "co.sstools.Batty.preview.terminalShow"
 
     /// Present in the environment only for UI-test runs; the same variable
     /// `UITestDriver.scriptEnvVar` names.
@@ -59,26 +46,18 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// A nil or unknown identifier fails closed.
     public static func resolved(
         bundleIdentifier: String? = Bundle.main.bundleIdentifier,
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        defaults: UserDefaults? = .standard
+        environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> FeatureFlags {
         guard let variant = ServiceNames.Variant(bundleIdentifier: bundleIdentifier) else {
             logger.error("feature flags off: bundle identifier \(bundleIdentifier ?? "<nil>", privacy: .public) is no known Batty variant")
             return FeatureFlags(sharedProjectImages: false, remoteTerminals: false, remoteViews: false)
         }
-        return applyingUITestOverride(applyingPreview(shipping(variant), variant: variant, defaults: defaults), environment: environment)
+        return applyingUITestOverride(shipping(variant), environment: environment)
     }
 
     /// The flags each variant ships with, before the UI-test override.
     public static func shipping(_ variant: ServiceNames.Variant) -> FeatureFlags {
         FeatureFlags(sharedProjectImages: variant == .beta, remoteTerminals: true, remoteViews: true)
-    }
-
-    public static func applyingPreview(_ flags: FeatureFlags, variant: ServiceNames.Variant, defaults: UserDefaults?) -> FeatureFlags {
-        guard variant == .beta, defaults?.bool(forKey: terminalShowPreviewKey) == true else { return flags }
-        var result = flags
-        result.terminalShow = true
-        return result
     }
 
     /// For the `batty` CLI, a bare Mach-O with no `Info.plist`: derived from
@@ -87,9 +66,7 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// on it takes the flags as a parameter. The app never reads this; it uses
     /// `resolved(bundleIdentifier:)`.
     public static var current: FeatureFlags {
-        let variant = ServiceNames.current
-        let defaults = variant == .beta ? UserDefaults(suiteName: ServiceNames.appBundleIdentifier) : nil
-        return applyingPreview(shipping(variant), variant: variant, defaults: defaults)
+        shipping(ServiceNames.current)
     }
 
     public static func applyingUITestOverride(_ flags: FeatureFlags, environment: [String: String]) -> FeatureFlags {

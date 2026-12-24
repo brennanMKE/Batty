@@ -24,17 +24,12 @@ typealias ProgramChangePreparer = @MainActor (ChannelAction, WindowRuntime.BellL
 /// only the Session of the Tab the request arrived on, and is built field by field, so nothing
 /// about other Sessions, other Tabs or this Mac's folders goes out.
 extension AppStateStore {
-    /// The verbs every build answers. `terminal.show` is behind a flag, see `offeredProgramVerbs`.
+    /// The verbs answered here; `hello` lists exactly these. Any other is `unsupported`.
     nonisolated static let programRequestVerbs: [ChannelVerb] = [
         .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename,
         .backgroundApply, .backgroundList, .sessionRemind, .reminderList, .reminderCancel,
-        .sessionMute, .sessionUnmute,
+        .sessionMute, .sessionUnmute, .terminalShow,
     ]
-
-    /// The verbs answered here; `hello` lists exactly these. Any other is `unsupported`.
-    var offeredProgramVerbs: [ChannelVerb] {
-        Self.programRequestVerbs + (featureFlags.listsTerminalShow ? [.terminalShow] : [])
-    }
 
     /// Given for every Session name that the user or a Project didn't set.
     static let withheldSessionName = "Session"
@@ -74,7 +69,7 @@ extension AppStateStore {
     /// that nothing happens for a request that wasn't claimed: Belfry may have withdrawn it, or its
     /// stream may be gone, while it was on its way here. The setting is read for each request.
     /// Event-origin only.
-    func programRequestChanged(_ event: RemoteProgramRequestEvent, on tab: TabRuntime, verbs: [ChannelVerb]? = nil) {
+    func programRequestChanged(_ event: RemoteProgramRequestEvent, on tab: TabRuntime) {
         switch event {
         case .ready(let request):
             guard let bridge = tab.remoteBridge, let pin = tab.remote?.server.pin, bridge.claimProgramRequest(request.key) else {
@@ -84,7 +79,7 @@ extension AppStateStore {
             receiveProgramRequest(
                 request.message, from: tab.id, key: request.key,
                 policy: RemoteHostRequestPolicyStore.programPolicy(pin: pin, defaults: preferences),
-                requester: request.requester, verbs: verbs
+                requester: request.requester
             ) { [weak bridge] data in bridge?.answerProgramRequest(request.key, data) }
         case .cancelled(let key, let reason):
             cancelProgramRequest(id: key, from: tab.id, reason: reason)
@@ -105,7 +100,6 @@ extension AppStateStore {
         policy: RemoteProgramRequestPolicy,
         requester: String?,
         mac: String = ServerShortName.thisMacName(),
-        verbs: [ChannelVerb]? = nil,
         prepare: ProgramChangePreparer? = nil,
         answer: @escaping @MainActor (Data) -> Void
     ) {
@@ -138,8 +132,6 @@ extension AppStateStore {
             case .off: send(.off)
             }
         }
-
-        if verb == .terminalShow, !(verbs ?? offeredProgramVerbs).contains(verb) { return send(.unsupported) }
 
         // Before anything else is looked at. Otherwise a program could try values while a question
         // is open, and learn from the answers which one is set.
@@ -259,7 +251,7 @@ extension AppStateStore {
         }
 
         let verb = validated.action.verb
-        guard offeredProgramVerbs.contains(verb), policy.decision(for: verb.kind) == .answer else {
+        guard Self.programRequestVerbs.contains(verb), policy.decision(for: verb.kind) == .answer else {
             return answer(.unsupported)
         }
         let session = location.session
@@ -270,7 +262,7 @@ extension AppStateStore {
         let result: ChannelJSON?
         switch validated.action {
         case .hello:
-            result = try? ChannelJSON(encoding: ChannelHello(handled: offeredProgramVerbs))
+            result = try? ChannelJSON(encoding: ChannelHello(handled: Self.programRequestVerbs))
         case .id:
             result = try? ChannelJSON(encoding: ChannelIdentity(
                 sessionID: session.id, paneID: location.pane.id, tabID: location.tab.id, server: server.name))

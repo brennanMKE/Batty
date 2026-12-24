@@ -14,7 +14,6 @@ final class ProgramShowFixture {
     static let server = ProgramChangeFixture.server
     static let otherServer = ProgramChangeFixture.otherServer
     nonisolated static let myKey = "cc33"
-    static let verbs = AppStateStore.programRequestVerbs + [.terminalShow]
     nonisolated static let created = Date(timeIntervalSince1970: 1_800_000_000)
 
     let testDefaults = TestDefaults()
@@ -30,7 +29,7 @@ final class ProgramShowFixture {
     private(set) var answers: [ChannelAnswer] = []
     private(set) var bytes: [Data] = []
 
-    init(server: RemoteServerRef = server, terminalShow: Bool = false) {
+    init(server: RemoteServerRef = server) {
         func local() -> TabRuntime { TabRuntime(workingDirectory: "/Users/me", hostBridgeFactory: .disabled) }
         var spec = RemoteTabSpec(server: server, request: .attach(terminalID: "asking", role: .controller), channel: channel, clock: clock)
         spec.acceptsProgramRequests = true
@@ -45,7 +44,7 @@ final class ProgramShowFixture {
         defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
         store = AppStateStore(sessions: [front, session], preferences: defaults,
                               projectsFileURL: URL(fileURLWithPath: testDefaults.suiteName + "-projects/projects.json"),
-                              featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, terminalShow: terminalShow))
+                              featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true))
         store.isBattyActiveProvider = { false }
         store.nameSuggester = nil
         store.remoteCalls = calls
@@ -76,10 +75,10 @@ final class ProgramShowFixture {
     nonisolated static func terminal(
         _ id: String = "theirs", title: String = "zsh", folder: String? = "/srv/website", command: String? = "/bin/zsh -lic claude",
         created: Date = created, controller: String? = nil, state: TerminalState = .running, creator: TerminalCreator? = .device(name: "This Mac", keyHash: myKey),
-        client: String? = "belfry", description: String? = "Claude: website"
+        client: String? = "belfry", description: String? = "Claude: website", parent: String? = nil
     ) -> TerminalInfo {
         TerminalInfo(id: id, title: title, workingDirectory: folder, command: command, createdAt: created, columns: 80, rows: 24,
-                     controller: controller, state: state, creator: creator, client: client, description: description)
+                     controller: controller, state: state, creator: creator, client: client, description: description, parent: parent)
     }
 
     func serve(_ terminals: [TerminalInfo], permissions: [String] = ["controlOwn", "observeOthers"], capabilities: [String] = [ServerCapability.streamIfUncontrolled]) {
@@ -117,9 +116,9 @@ final class ProgramShowFixture {
 
     /// Up to the lookup.
     @discardableResult
-    func send(_ args: [String: ChannelJSON] = [:], verbs: [ChannelVerb]? = verbs, policy: RemoteProgramRequestPolicy = .ask) throws -> UUID {
+    func send(_ args: [String: ChannelJSON] = [:], policy: RemoteProgramRequestPolicy = .ask) throws -> UUID {
         let request = try Self.request(args)
-        store.receiveProgramRequest(.success(request), from: tab.id, policy: policy, requester: "claude", mac: "Test MacBook", verbs: verbs) { [weak self] data in
+        store.receiveProgramRequest(.success(request), from: tab.id, policy: policy, requester: "claude", mac: "Test MacBook") { [weak self] data in
             guard let answer = try? ChannelAnswer.decode(data) else {
                 Issue.record("unreadable answer")
                 return

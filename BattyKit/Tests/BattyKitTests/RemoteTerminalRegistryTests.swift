@@ -62,9 +62,9 @@ final class RemoteRegistryFixture {
     }
 
     static func terminal(_ id: String, mine: Bool = true, client: String? = "batty", state: TerminalState = .running, labels: [String: String] = [:],
-                         controller: String? = nil) -> TerminalInfo {
+                         controller: String? = nil, parent: String? = nil) -> TerminalInfo {
         TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, state: state,
-                     creator: mine ? .device(name: "Batty", keyHash: me) : .device(name: "Joe", keyHash: "dd44"), client: client, labels: labels)
+                     creator: mine ? .device(name: "Batty", keyHash: me) : .device(name: "Joe", keyHash: "dd44"), client: client, labels: labels, parent: parent)
     }
 
     func statuses(_ list: [TerminalRecordStatus], pin: String = "aa11") {
@@ -850,6 +850,26 @@ struct RemoteTerminalDropWarningTests {
         #expect(registry.summary().tint == .plain)
         #expect(registry.summary().disconnected == 0)
         #expect(registry.dropTasks.isEmpty)
+        registry.stop()
+    }
+
+    /// Made in a terminal of this Mac, with its key and any client name.
+    @Test(arguments: ["batty", nil, "belfry"], [[:], [ProjectSlotRequest.projectLabel: "p1", ProjectSlotRequest.slotLabel: "0.0"]])
+    func aTerminalWithAParentNeverTurnsTheIconOrange(client: String?, labels: [String: String]) async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let child = F.terminal("t2", client: client, labels: labels, parent: "t1")
+        let registry = await refreshed(f, [F.terminal("t1"), child])
+        #expect(registry.summary().disconnected == 1)
+        #expect(registry.listed().first { $0.terminal.id == "t2" }?.group == .other)
+        #expect(registry.own["aa11"]?.map(\.id) == ["t1"])
+        try await passThirtySeconds(f, registry)
+        #expect(registry.dropped == ["aa11": ["t1"]])
+        f.terminals([child])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary().tint == .plain)
+        #expect(registry.dropTasks.isEmpty)
+        #expect(registry.placementLabels(pin: "aa11", terminalID: "t2") == [:])
         registry.stop()
     }
 

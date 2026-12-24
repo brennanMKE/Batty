@@ -155,6 +155,11 @@ With Remote Terminals on and a server paired, the Project Editor shows a **Serve
 - A program can ask to set, replace or cancel the Reminder of its Session. Times are your Mac's. "In 30 minutes" counts from when you click **Allow**. When the Reminder comes due, the notification says that a program on that server set it.
 - Without asking, it can see whether its Session has a Reminder and when it is due, but never what you wrote.
 - It can ask to mute or unmute its Session. Muting stops the bells and notifications of every Tab in the Session. Requests and Reminders still show. Batty doesn't show that a Session is muted: right-click it to check, or to choose **Unmute Notifications**.
+- A program can ask to show another terminal of the same server, for example one where an agent waits for you. Your Mac rings once for the question. It says in which folder that terminal is and who started it. **Says it runs** is the command as the program that started it gave it, so it can be wrong. The new Tab opens beside the asking one and doesn't take the focus.
+- The question also says whether you can type in the new Tab or only watch. If another device, another program or an agent controls the terminal, you only watch.
+- What a terminal shows, its name, and the reason a program gives, come from programs on the server. Check them before you type a password or approve anything.
+- Closing the Tab doesn't end the terminal.
+- After **Don't Allow**, that Tab can't ask again for a minute, and not for the same terminal for 10 minutes.
 - If Belfry on the server was just updated, close the Tab and open the terminal again, or reconnect it, so that programs in it can ask.
 
 ## Limits and permissions
@@ -215,6 +220,7 @@ These commands need Belfry with request support on the server, and this version 
 | `batty session rename`, `batty session set`, `batty session mute`, `batty session unmute` | Reaches your Mac | |
 | `batty session remind`, `batty reminder list`, `batty reminder cancel` | Reaches your Mac | |
 | `batty tab rename` | Reaches your Mac | |
+| `batty terminal show` | Reaches your Mac | It shows another terminal of the same server, and works only in a remote terminal |
 | `batty new`, `batty tab new`, `batty pane split` | Refused | **File > New Remote Terminal** on your Mac |
 | `batty background list`, `batty background apply` | Reaches your Mac | |
 | `batty project create` | Reaches your Mac | Only with `--from-session`, which saves the terminal's Session. For any other Project, **File > Open Project > Projects…** on your Mac |
@@ -228,6 +234,8 @@ These commands need Belfry with request support on the server, and this version 
 `batty new`, `batty project list`, `batty project open`, `batty project create` and `batty project edit` take `--on host`, which uses the server's Batty on purpose; the command says so, and doesn't start Batty there if it isn't running. With `--from-session` it also needs `--session` and the id of a Session in that Batty, because a remote terminal isn't in one.
 
 From a remote terminal, `batty project create --from-session` and `batty project edit` take the name, color, symbol, Themes, **Shared**, opacity, a picture by `--background-set` and `--background-image`, and `--remote`, `--remote-root` and `--opens-on remote` for the terminal's own server. They refuse `--path`, `--no-path`, `--startup-command`, `--layout`, `--layout-json`, `--preset`, `--background-id`, `--background-digest`, `--background-file`, `--no-remote` and `--opens-on this-mac`, and say why. Set those in the Project Editor. `batty background list --set <name> --json` adds a description of each picture, for an agent to choose by.
+
+`batty terminal show <id>` asks you to open that terminal beside the one it runs in. `<id>` is the full id that `belfry create` prints. `--observe` asks only to watch, `--split right` or `--split down` opens a new Pane instead of a Tab, and `--reason` says why you are needed. It prints the new Tab's id. An agent starts such a terminal with `belfry create --as-parent -- <command>`, so that it belongs to your Mac; a terminal started without `--as-parent` belongs to the server, and your Mac usually can't see it. That needs Belfry 0.4.0 or later on the server.
 
 `batty status` and `batty ping` also say whether a Batty answers requests from the terminal. With `--json`, an answer from your Mac has `answeredBy`, with the Mac's name and its Batty version.
 

@@ -45,13 +45,11 @@ struct BattyCLI: ParsableCommand {
     }
 
     /// ArgumentParser's `main(_:)` with the remote-terminal check between
-    /// parsing and running. `root` is for tests of a verb this
-    /// build doesn't list. `channel` and `terminal` have no defaults: a test
+    /// parsing and running. `channel` and `terminal` have no defaults: a test
     /// run in a remote terminal would otherwise ask the user's own Batty or
     /// write to that terminal.
     static func dispatch(
         _ arguments: [String]?,
-        root: ParsableCommand.Type = BattyCLI.self,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         channel: (any RemoteChannelTransport)?,
         terminal: (BelfryTerminalContext, [String: String]) -> RemoteNotify,
@@ -60,8 +58,8 @@ struct BattyCLI: ParsableCommand {
         report: (String) -> Void = { fputs($0 + "\n", stderr) },
         execute: (inout ParsableCommand) throws -> Void = { try $0.run() }
     ) throws {
-        var command = try root.parseAsRoot(arguments)
-        switch try RemoteTerminalRouter.route(command, root: root, environment: environment, channel: channel, report: report) {
+        var command = try parseAsRoot(arguments)
+        switch try RemoteTerminalRouter.route(command, environment: environment, channel: channel, report: report) {
         case .run:
             try execute(&command)
         case let .send(sendable, context, without):
@@ -87,8 +85,7 @@ struct BattyCLI: ParsableCommand {
             BackgroundNounCommand.self, ReminderNounCommand.self, BellNounCommand.self,
             ServerNounCommand.self,
         ]
-        if flags.listsRemoteCLI { commands.append(RemoteNounCommand.self) }
-        if flags.listsTerminalShow { commands.append(TerminalNounCommand.self) }
+        if flags.listsRemoteCLI { commands += [RemoteNounCommand.self, TerminalNounCommand.self] }
         commands += [IDCommand.self, NotifyCommand.self, MCPCommand.self, AgentNounCommand.self]
         commands.append(CapabilitiesCommand.self)
         return commands

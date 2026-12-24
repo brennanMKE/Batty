@@ -112,7 +112,7 @@ nonisolated enum MCPInstructions {
         case .notInBatty:
             lines = [outside]
         case let .remoteTerminal(context):
-            lines = AgentContextNote.remoteTerminalLines(context: context, cliName: cliName, hasChannel: BelfryTerminalContext.hasChannel(in: environment), showsTerminals: listing.catalog.tool(named: "terminal_show") != nil, own: own)
+            lines = AgentContextNote.remoteTerminalLines(context: context, cliName: cliName, hasChannel: BelfryTerminalContext.hasChannel(in: environment), own: own)
         case let .incomplete(description):
             lines = [outside, "BATTY_* is incomplete (\(description)); pass ids explicitly."]
         }

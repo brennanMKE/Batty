@@ -8,12 +8,6 @@ import Foundation
 import Testing
 @testable import batty
 
-/// The CLI's tree as a build that lists `terminal show` has it.
-private struct ShowRoot: ParsableCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "batty", subcommands: BattyCLI.subcommands(for: MCPToolGroupsTests.showOn), defaultSubcommand: NewSessionCommand.self)
-}
-
 /// `batty terminal show` from the command line to the channel. A scripted transport stands in for
 /// Belfry.
 struct TerminalShowCommandTests {
@@ -27,7 +21,7 @@ struct TerminalShowCommandTests {
     }
 
     private func show(_ arguments: [String], _ transport: ScriptedChannelTransport?) throws -> ChannelDispatch {
-        try ChannelDispatch(["terminal", "show"] + arguments, root: ShowRoot.self, channel: transport)
+        try ChannelDispatch(["terminal", "show"] + arguments, channel: transport)
     }
 
     // MARK: - What is sent
@@ -182,7 +176,7 @@ struct TerminalShowCommandTests {
             var exitCode: ExitCode?
             do {
                 try BattyCLI.dispatch(
-                    ["terminal", "show", "t-7"], root: ShowRoot.self, environment: environment, channel: ScriptedChannelTransport(.noClient),
+                    ["terminal", "show", "t-7"], environment: environment, channel: ScriptedChannelTransport(.noClient),
                     terminal: ChannelDispatch.noTerminal, report: { _ in }, execute: { ran.append("\(type(of: $0))"); try $0.run() })
             } catch let code as ExitCode {
                 exitCode = code
@@ -201,16 +195,16 @@ struct TerminalShowCommandTests {
     }
 
     @Test func thereIsNoOnHost() {
-        #expect(throws: (any Error).self) { try ShowRoot.parseAsRoot(["terminal", "show", "t-7", "--on", "host"]) }
+        #expect(throws: (any Error).self) { try BattyCLI.parseAsRoot(["terminal", "show", "t-7", "--on", "host"]) }
     }
 
     @Test func theToolTakesTheSameArguments() throws {
-        let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolGroupsTests.showOn))
+        let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolGroupsTests.remoteOn))
         let argv = try catalog.arguments(forToolName: "terminal_show", callArguments: [
             "id": .string("t-7"), "observe": .bool(true), "split": .string("down"), "reason": .string("--json"),
         ])
         #expect(argv == ["terminal", "show", "--observe", "--reason=--json", "--split=down", "--json", "--", "t-7"])
-        #expect(try ShowRoot.parseAsRoot(argv) is TerminalShowCommand)
+        #expect(try BattyCLI.parseAsRoot(argv) is TerminalShowCommand)
         let tool = try #require(catalog.tool(named: "terminal_show"))
         #expect(tool.description.contains("don't ask again at once"))
         #expect(tool.description.contains("they can only watch it"))
@@ -218,14 +212,12 @@ struct TerminalShowCommandTests {
 
     // MARK: - Agent context
 
-    @Test func agentContextNamesItOnlyWithItsFlagAndAChannel() {
-        func text(channel: Bool, flag: Bool) -> String {
+    @Test func agentContextNamesItOnlyWithAChannel() {
+        func text(channel: Bool) -> String {
             AgentContextNote.remoteTerminalLines(
-                context: RemoteChannelClientTests.context, cliName: "batty", hasChannel: channel, showsTerminals: flag, own: .prod).joined(separator: "\n")
+                context: RemoteChannelClientTests.context, cliName: "batty", hasChannel: channel, own: .prod).joined(separator: "\n")
         }
-        #expect(text(channel: true, flag: true).contains("`batty terminal show <id> --reason <text>` asks them to open it beside this one."))
-        for (channel, flag) in [(true, false), (false, true), (false, false)] {
-            #expect(!text(channel: channel, flag: flag).contains("terminal show"))
-        }
+        #expect(text(channel: true).contains("`batty terminal show <id> --reason <text>` asks them to open it beside this one."))
+        #expect(!text(channel: false).contains("terminal show"))
     }
 }

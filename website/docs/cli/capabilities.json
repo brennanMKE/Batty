@@ -5055,6 +5055,83 @@
       "remoteTerminal" : "refused"
     },
     {
+      "abstract" : "In a remote terminal: ask the user to open another terminal of this server beside this one, in the Batty they are looking at.",
+      "agentNotes" : "For a terminal you started that needs the user. `role` observer in the reply: they can only watch it. `waiting` (exit code 12): they haven't decided yet; don't ask again at once.",
+      "aliases" : [
+
+      ],
+      "annotations" : {
+        "destructiveHint" : false,
+        "idempotentHint" : true,
+        "openWorldHint" : false,
+        "readOnlyHint" : false
+      },
+      "inputSchema" : {
+        "conflicts" : [
+
+        ],
+        "properties" : {
+          "id" : {
+            "cliKind" : "positional",
+            "cliRequired" : true,
+            "description" : "The terminal's full id, as `belfry create` prints it.",
+            "names" : [
+
+            ],
+            "type" : "string"
+          },
+          "json" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Emit JSON (terminalID, tabID, paneID, role, changed).",
+            "names" : [
+              "--json"
+            ],
+            "type" : "boolean"
+          },
+          "observe" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Open it only to watch. Without it the user can also type in it, if Batty may control it.",
+            "names" : [
+              "--observe"
+            ],
+            "type" : "boolean"
+          },
+          "reason" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Why the user is needed, at most 200 characters. Shown as what the program says.",
+            "names" : [
+              "--reason"
+            ],
+            "type" : "string"
+          },
+          "split" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Open it in a new Pane to the right or below instead of a new Tab.",
+            "enum" : [
+              "right",
+              "down"
+            ],
+            "names" : [
+              "--split"
+            ],
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "name" : "terminal show",
+      "remoteTerminal" : "client"
+    },
+    {
       "abstract" : "Print this pane's session/pane/tab id from environment.",
       "aliases" : [
         "whoami"

@@ -10,11 +10,12 @@ nonisolated struct RemoteTerminalOwnershipTests {
     static let otherKey = "ff"
 
     private func info(
-        creator: TerminalCreator?, client: String?, controller: String? = nil, controlledBy: TerminalCreator? = nil, state: TerminalState = .running
+        creator: TerminalCreator?, client: String?, controller: String? = nil, controlledBy: TerminalCreator? = nil, state: TerminalState = .running,
+        parent: String? = nil, labels: [String: String] = [:]
     ) -> TerminalInfo {
         TerminalInfo(
             id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24,
-            controller: controller, controlledBy: controlledBy, state: state, creator: creator, client: client)
+            controller: controller, controlledBy: controlledBy, state: state, creator: creator, client: client, labels: labels, parent: parent)
     }
 
     private func isOwn(_ info: TerminalInfo, myKeyHash: String? = myKey, myClient: String = "batty") -> Bool {
@@ -54,6 +55,42 @@ nonisolated struct RemoteTerminalOwnershipTests {
         #expect(!isOwn(info(creator: nil, client: "batty")))
         #expect(!isOwn(info(creator: nil, client: nil)))
         #expect(!isOwn(info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty"), myKeyHash: nil))
+    }
+
+    // MARK: - Made in another terminal (#1234)
+
+    static let slotLabels = [ProjectSlotRequest.projectLabel: "p1", ProjectSlotRequest.slotLabel: "0.0"]
+
+    @Test(arguments: ["batty", nil, "belfry"], [[:], slotLabels])
+    func aTerminalWithAParentIsNeverOwn(client: String?, labels: [String: String]) {
+        for creator in [TerminalCreator.device(name: "Mac", keyHash: Self.myKey), .local(client: "batty")] {
+            let child = info(creator: creator, client: client, parent: "t0", labels: labels)
+            #expect(!isOwn(child))
+            #expect(!RemoteTerminalOwnership.isReconnectable(child, myKeyHash: Self.myKey, myClient: "batty"))
+            #expect(!listsAsDisconnected(child))
+            #expect(ObservedSlot.of(child, myKeyHash: Self.myKey, myClient: "batty") == nil)
+            #expect(RemoteControlInfo.of(child, myKeyHash: Self.myKey, myClient: "batty").mayControl == false)
+        }
+        // The user's own Allow still counts.
+        let mine = info(creator: .device(name: "Mac", keyHash: Self.myKey), client: client, parent: "t0", labels: labels)
+        #expect(mayControl(mine, agreed: true))
+        #expect(RemoteControlInfo.of(mine, myKeyHash: Self.myKey, myClient: "batty", agreed: true).mayControl == true)
+    }
+
+    /// A server from before Belfry 0208 leaves `parent` out, and everything is as it was.
+    @Test func aServerWithoutParentsDecodes() throws {
+        let sent = info(creator: .device(name: "Mac", keyHash: Self.myKey), client: nil, labels: Self.slotLabels)
+        let json = try BelfryJSON.encoder().encode(sent)
+        #expect(!String(decoding: json, as: UTF8.self).contains("parent"))
+        let read = try BelfryJSON.decoder().decode(TerminalInfo.self, from: json)
+        #expect(read.parent == nil && read.placementLabels == Self.slotLabels)
+        #expect(isOwn(read))
+    }
+
+    @Test func aTerminalWithAParentHasNoPlaceInAProject() {
+        let labels = Self.slotLabels.merging(["role": "agent"]) { $1 }
+        #expect(info(creator: nil, client: nil, parent: "t0", labels: labels).placementLabels == ["role": "agent"])
+        #expect(info(creator: nil, client: nil, labels: labels).placementLabels == labels)
     }
 
     // MARK: - Agreed (#1234)

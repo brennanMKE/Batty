@@ -70,6 +70,16 @@ nonisolated struct RemoteServerAccessTests {
         #expect(access(["controlOwn", "logs"]).offeredActions == access(["controlOwn"]).offeredActions)
     }
 
+    /// Read, not used yet: what this Mac offers stays as it was before Batty knew the name.
+    @Test func controlOthersIsReadAndOffersNothingMore() {
+        #expect(RemoteDevicePermissions(names: ["controlOthers"]) == .controlOthers)
+        #expect(access(["controlOthers"]).offeredActions == access([]).offeredActions)
+        let (with, without) = (access(["controlOwn", "controlOthers"]), access(["controlOwn"]))
+        #expect(with.settingsLines == without.settingsLines)
+        let other = terminal(.device(name: "Other", keyHash: "dd44"))
+        for action in RemoteTerminalAction.allCases { #expect(with.offers(action, on: other) == without.offers(action, on: other)) }
+    }
+
     @Test func perTerminalActionsFollowBelfrysTable() {
         let own = terminal(.device(name: "Batty", keyHash: Self.me))
         let other = terminal(.device(name: "Other", keyHash: "dd44"))

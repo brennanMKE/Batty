@@ -344,7 +344,7 @@ private func previewOffer(
 
 private func previewShow(_ access: String, command: String = "/bin/zsh -lic claude", reason: String?) -> RemoteRequestQuestionView {
     let rows: [(String, String)] = [
-        ("Terminal", "Claude: website"), ("Runs", command), ("Folder", "~/Developer/website"), ("Started", "Dec 23 at 2:02 PM, by another program"),
+        ("Terminal", "Claude: website"), ("Says it runs", command), ("Folder", "~/Developer/website"), ("Started", "Dec 23 at 2:02 PM, from this terminal"),
         ("Opens", "In a new Tab beside this one"), ("You can", access),
     ] + (reason.map { [("The program says", $0)] } ?? [])
     return RemoteRequestQuestionView(

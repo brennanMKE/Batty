@@ -67,14 +67,14 @@ struct ChannelDispatch {
     var exitCode: Int32 = 0
 
     init(
-        _ arguments: [String], root: ParsableCommand.Type = BattyCLI.self, channel: (any RemoteChannelTransport)?, environment: [String: String] = belfry,
+        _ arguments: [String], channel: (any RemoteChannelTransport)?, environment: [String: String] = belfry,
         terminal: (BelfryTerminalContext, [String: String]) -> RemoteNotify = noTerminal, wait: RemoteChannelWaitNotice = quiet
     ) throws {
         var output: [String] = []
         var reports: [String] = []
         do {
             try BattyCLI.dispatch(
-                arguments, root: root, environment: environment, channel: channel, terminal: terminal, wait: wait,
+                arguments, environment: environment, channel: channel, terminal: terminal, wait: wait,
                 output: { output.append($0) }, report: { reports.append($0) },
                 execute: { Issue.record("ran \(type(of: $0))") })
         } catch let code as ExitCode {

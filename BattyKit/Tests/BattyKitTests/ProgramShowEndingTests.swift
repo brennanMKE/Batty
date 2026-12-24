@@ -111,7 +111,7 @@ struct ProgramShowEndingTests {
     private func live() async throws -> FakeRemoteChannel.Open {
         f.tab.remote?.onProgramRequest = { [weak store = f.store, weak tab = f.tab] event in
             guard let store, let tab else { return }
-            store.programRequestChanged(event, on: tab, verbs: Fixture.verbs)
+            store.programRequestChanged(event, on: tab)
         }
         f.tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
         return try await opened()
@@ -253,7 +253,7 @@ struct ProgramShowEndingTests {
         let (stream, held) = try await lateLive()
         let gate = f.calls.gate("terminals")
         await f.clock.advance(by: .seconds(95))
-        f.store.programRequestChanged(try #require(await held.next()), on: f.tab, verbs: Fixture.verbs)
+        f.store.programRequestChanged(try #require(await held.next()), on: f.tab)
         #expect(await f.clock.waitForSleepers(2))
         try #require(await f.clock.advance(by: .seconds(5)) == 1)
         #expect(try await timerAnswer(on: stream).status == .waiting)
@@ -283,7 +283,7 @@ struct ProgramShowEndingTests {
         let lookups = f.lookups
         try #require(await f.clock.advance(by: .seconds(100)) == 1)
         #expect(try await timerAnswer(on: stream).status == .failed)
-        f.store.programRequestChanged(try #require(await held.next()), on: f.tab, verbs: Fixture.verbs)
+        f.store.programRequestChanged(try #require(await held.next()), on: f.tab)
         #expect(f.lookups == lookups)
         expectOver([])
         #expect(f.store.bellFeed.entries.isEmpty)

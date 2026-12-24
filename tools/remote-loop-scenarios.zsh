@@ -209,11 +209,34 @@ except Exception: print("")' "$D/$1.json"; }
 # or has answered it already, which the checker then says.
 PROJECT="Remote Loop Project"
 ask() {
-  record_belfry "$1-before" info "$term" --json
-  tell "$1-started" "$dir" start "$1" "$CLI" project create --from-session --name "$PROJECT" --color amber --symbol-name envelope.fill \
+  ask_for "$1" project create --from-session --name "$PROJECT" --color amber --symbol-name envelope.fill \
     --background-set "Deep Space" --background-image "Orbit at Sunrise" --opacity 60 --shared --json
-  WANT=$(last_request "$1-before") wait_server 20 "the app has the question '$1'" "$1-sent" "$term" \
+}
+ask_for() {  # ask_for <name> <batty args...>: the same for any question
+  local name=$1; shift
+  record_belfry "$name-before" info "$term" --json
+  tell "$name-started" "$dir" start "$name" "$CLI" "$@"
+  WANT=$(last_request "$name-before") wait_server 20 "the app has the question '$name'" "$name-sent" "$term" \
     "[(r['id'] != want, r['stage'] != 'delivered') for r in d['clientRequests']['requests'][-1:]] == [(True, True)]"
+}
+# make_child <name>: a terminal that the one in $dir makes as its parent, listed by the app.
+# Sets child and child_dir; child is empty when none was made.
+make_child() {
+  child_dir="$STATE/terminals/$1-$EPOCHSECONDS"
+  /bin/mkdir -p "$child_dir/in" "$child_dir/work"
+  tell created "$dir" run "$BELFRY" create --as-parent --json --cwd "$child_dir/work" -- /usr/bin/python3 -I "$HELPER" terminal "$child_dir"
+  child=$(/usr/bin/python3 -I -c 'import json,sys
+try: print(json.loads(json.load(open(sys.argv[1]))["stdout"])["id"])
+except Exception: print("")' "$D/created.json")
+  print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"child\": \"$child\"}" > "$D/ids.json"
+  [[ -n "$child" ]] || return 1
+  wait_for 30 "the program in the new terminal runs" test -s "$child_dir/info.json"
+  keep "said-${child_dir:t}" 0
+  WANT=$child wait_json 30 "Batty Beta lists the new terminal" listed "t(want)" remote list --json
+}
+drop_child() {
+  record terminated-child remote terminate "$child" --json
+  wait_for 20 "the new terminal's program has ended" terminal_ended "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$child_dir/info.json")"
 }
 answered() {  # answered <secs> <name>: the program's question has ended; its answer is <name>.json
   wait_for $1 "the program's question '$2' ended" test -s "$dir/started/$2.json"
@@ -453,6 +476,49 @@ except Exception: print("")' "$D/created.json")
     inside parent "$dir" id --json
     record terminate remote terminate "$child" --json
     wait_for 20 "the new terminal's program has ended" terminal_ended "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$child_dir/info.json")" ;;
+  show-ask)
+    new_terminal "showing-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+    wait_mine 20 mine
+    make_child shown-child || return 0
+    record before list --json
+    # 1. Answered without asking anybody.
+    inside unknown "$dir" terminal show no-such-terminal --reason "Remote loop reason" --json
+    inside itself "$dir" terminal show "$term" --json
+    inside child-itself "$child_dir" terminal show "$child" --json
+    record quiet-bells bell list --json
+    # 2. A question that stays open. Nothing opens, and there is room for no other.
+    ask_for asked terminal show "$child" --reason "Remote loop reason" --json
+    inside second "$dir" terminal show "$child" --json
+    inside second-change "$dir" session rename Hijacked --json
+    unanswered asked
+    record during list --json
+    record during-remote remote list --json
+    record bells bell list --json
+    record_belfry child-server info "$child" --json
+    # 3. The Tab goes, and the question with it.
+    record close tab close --tab "$tab" --json
+    answered 30 asked
+    record_belfry asked-server info "$term" --json
+    wait_detached left
+    record after list --json
+    drop_child
+    drop_terminal ;;
+  show-unanswered)
+    new_terminal "waiting-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+    wait_mine 20 mine
+    make_child waiting-child || return 0
+    record before list --json
+    ask_for question terminal show "$child" --reason "Remote loop reason" --json
+    answered 150 question
+    record_belfry question-server info "$term" --json
+    # The program has its answer, but the user can still decide.
+    inside third "$dir" terminal show "$child" --json
+    record during list --json
+    record close tab close --tab "$tab" --json
+    wait_detached left
+    record after list --json
+    drop_child
+    drop_terminal ;;
   child)
     main_terminal
     child_dir="$STATE/terminals/child-$EPOCHSECONDS"

@@ -4,31 +4,6 @@ import BattyXPCCore
 import Testing
 
 struct FeatureFlagsTests {
-    @Test func terminalShowShipsOff() {
-        #expect(!FeatureFlags.shipping(.prod).terminalShow)
-        #expect(!FeatureFlags.shipping(.beta).terminalShow)
-        #expect(!FeatureFlags.current.listsTerminalShow)
-    }
-
-    @Test func aBetaBuildCanTurnTerminalShowOnForItself() {
-        let store = TestDefaults()
-        defer { store.tearDown() }
-        func flags(_ variant: ServiceNames.Variant) -> FeatureFlags {
-            FeatureFlags.resolved(bundleIdentifier: variant.appBundleIdentifier, environment: [:], defaults: store.defaults)
-        }
-        #expect(!flags(.beta).terminalShow)
-        store.defaults.set(true, forKey: FeatureFlags.terminalShowPreviewKey)
-        #expect(flags(.beta).listsTerminalShow)
-        #expect(!flags(.prod).terminalShow)
-        #expect(!FeatureFlags.resolved(bundleIdentifier: "com.example.other", environment: [:], defaults: store.defaults).terminalShow)
-        store.defaults.set(false, forKey: FeatureFlags.terminalShowPreviewKey)
-        #expect(!flags(.beta).terminalShow)
-    }
-
-    @Test func terminalShowNeedsRemoteTerminals() {
-        #expect(!FeatureFlags(sharedProjectImages: true, terminalShow: true).listsTerminalShow)
-    }
-
     @Test func onInBeta() {
         #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier).sharedProjectImages)
     }

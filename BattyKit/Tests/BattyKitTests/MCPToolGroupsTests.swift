@@ -17,10 +17,7 @@ struct MCPToolGroupsTests {
     }
 
     /// Beta's flags: the remote verbs listed.
-    static let remoteOn = FeatureFlags(sharedProjectImages: true, remoteTerminals: true, remoteViews: true)
-
-    /// As `remoteOn`, with `terminal show`.
-    nonisolated static let showOn = FeatureFlags(sharedProjectImages: true, remoteTerminals: true, remoteViews: true, terminalShow: true)
+    nonisolated static let remoteOn = FeatureFlags(sharedProjectImages: true, remoteTerminals: true, remoteViews: true)
 
     private func catalog(_ flags: FeatureFlags = MCPToolCatalogTests.flagOn) -> MCPToolCatalog {
         MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: flags))
@@ -33,7 +30,7 @@ struct MCPToolGroupsTests {
             let groups = MCPToolGroup.allCases.filter { MCPToolGroup.membership[$0]?.contains(tool.name) == true }
             #expect(groups.count <= 1, "\(tool.name) is in \(groups)")
         }
-        let names = Set(self.catalog(Self.showOn).tools.map(\.name))
+        let names = Set(self.catalog(Self.remoteOn).tools.map(\.name))
         for (group, members) in MCPToolGroup.membership {
             for name in members {
                 #expect(names.contains(name), "\(group): \(name) is not a catalog tool")
@@ -176,7 +173,7 @@ struct MCPToolGroupsTests {
         #expect(names(remoteListing(all, channel: true)).subtracting(names(remoteListing(all))) == own)
         let core: Set<String> = ["id", "list", "session_info", "session_rename", "session_set", "tab_rename"]
         #expect(names(remoteListing(channel: true)).subtracting(names(remoteListing())) == core)
-        #expect(remoteListing(channel: true).offered == [.servers, .projects, .bells])
+        #expect(remoteListing(channel: true).offered == MCPToolGroup.allCases)
         #expect(remoteListing(channel: true).loading([.bells]).channelIsBuilt)
     }
 
@@ -223,39 +220,26 @@ struct MCPToolGroupsTests {
             for key in refused { #expect(!tool.description.contains("`\(key)`") && !tool.description.contains("--\(key)"), "\(path) \(key)") }
         }
         #expect(listed["project_create"]?.inputSchema["properties"]?["opens-on"]?["enum"] == .array([.string("remote")]))
-        // Without a channel, and outside a remote terminal, nothing is left out.
-        #expect(MCPToolListing(catalog: catalog, loaded: Set(MCPToolGroup.allCases)).listedTools == catalog.tools)
+        // Outside a remote terminal only the tool that works nowhere else is left out.
+        #expect(MCPToolListing(catalog: catalog, loaded: Set(MCPToolGroup.allCases)).listedTools == catalog.tools.filter { $0.name != "terminal_show" })
     }
 
     @Test func terminalShowIsListedOnlyInARemoteTerminal() {
         let all = Set(MCPToolGroup.allCases)
         func names(_ listing: MCPToolListing) -> Set<String> { Set(listing.listedTools.map(\.name)) }
-        let on = remoteListing(all, channel: true, flags: Self.showOn)
-        #expect(names(on).subtracting(names(remoteListing(all, channel: true))) == ["terminal_show"])
-        #expect(names(remoteListing(all, flags: Self.showOn)) == names(remoteListing(all)))
-        #expect(remoteListing(flags: Self.showOn).offered == [.servers])
-        #expect(remoteListing(channel: true, flags: Self.showOn).offered == MCPToolGroup.allCases)
+        let on = remoteListing(all, channel: true)
+        #expect(names(on).contains("terminal_show"))
+        #expect(!names(remoteListing(all)).contains("terminal_show"))
         #expect(on.toolNames(in: .remote) == ["terminal_show"])
         #expect(on.description(of: .remote).contains("this server"))
 
         // On this Mac the lists, and so their budgets, are as without it.
         for groups in [[], all] {
-            let local = MCPToolListing(catalog: catalog(Self.showOn), loaded: groups)
-            #expect(local.listEntries == MCPToolListing(catalog: catalog(Self.remoteOn), loaded: groups).listEntries)
+            let local = MCPToolListing(catalog: catalog(Self.remoteOn), loaded: groups)
+            #expect(!names(local).contains("terminal_show"))
+            #expect(!local.toolNames(in: .remote).contains("terminal_show"))
             #expect(local.description(of: .remote) == MCPToolGroup.remote.description)
         }
-    }
-
-    /// Measured 5,412 and 24,410 bytes. At start only the group's name is added. With every group the
-    /// tool itself doesn't fit the 23,600 that the list had left 170 bytes of.
-    @Test(arguments: [(false, 5_500), (true, 24_500)])
-    func remoteChannelListWithTerminalShowStaysWithinByteBudget(allGroups: Bool, budget: Int) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let entries = remoteListing(allGroups ? Set(MCPToolGroup.allCases) : [], channel: true, flags: Self.showOn).listEntries
-        let bytes = try encoder.encode(MCPJSONValue.array(entries)).count
-        print("MCP remote list with terminal_show: \(bytes) bytes")
-        #expect(bytes <= budget, "\(bytes) bytes")
     }
 
     @Test func remoteTerminalOffersOnlyServers() {
@@ -270,8 +254,8 @@ struct MCPToolGroupsTests {
         }
     }
 
-    /// Measured 5,403 and 23,430 bytes.
-    @Test(arguments: [(false, 5_500), (true, 23_600)])
+    /// Measured 5,412 and 24,410 bytes. With every group, `terminal_show` takes 980 of them.
+    @Test(arguments: [(false, 5_500), (true, 24_500)])
     func remoteChannelListStaysWithinByteBudget(allGroups: Bool, budget: Int) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

@@ -906,6 +906,8 @@ a relaunch, when `pane output` refuses the Tab. Anything else that arrives on it
 | `ask-unanswered` | The same question, left alone for 100 s; the Tab is closed and the terminal shown again | Exit 12 `waiting`; until the Tab is closed another request is still `busy`; afterwards a new question can be asked, so nothing was left; no Project |
 | `no-client` | `batty id` with the Tab closed, with a Tab that observes, and with a Tab that controls it again | Exit 3 "No Batty controls this terminal." twice, also for a verb that asks; Belfry says `notSent`; then the new Tab's id |
 | `child-request` | `batty id` in a terminal made with `belfry-beta create --as-parent` | Exit 3 without a Tab and with one that observes; the parent's request still means the parent's Tab |
+| `show-ask` | `batty terminal show` for an id that isn't there, for the asking terminal, and from a new `--as-parent` terminal for itself; then for that new one, which nobody answers, and once more; the Tab is closed | Exit 4 with the `--as-parent` hint; exit 0 with `changed` false and the asking Tab; exit 3; none of them rings. The question rings once, without the program's reason; meanwhile every request is `busy`, and no Tab opens; exit 5 `pending` when the Tab goes |
+| `show-unanswered` | The same question, left alone for 100 s | Exit 12 `waiting`; until the Tab is closed another request is `busy`; no Tab opens and the front Session stays |
 | `child` | In the terminal, `belfry-beta create --as-parent` | Listed with its parent, not as Batty's own; `remote attach` is refused as controller and works with `--observe`; `remote terminate` closes that Tab and leaves the parent |
 | `ended` | The program exits 7 while the relay is stopped | The Tab stays, `remote list` has exit code 7, no new terminal; closing the Tab removes the record |
 | `server-gone` | Ends the server for good | After its last try the Tab stays and says so; `ping` answers; `unreachable`; the server left no folder and no shell |
@@ -981,8 +983,8 @@ of a batch, and for the scenarios with the stand-in. Both runners share `tools/r
 the checker, so a check means the same in both. `AGENTS.md` says who may run it.
 
 ```bash
-tools/run-remote-loop-beta.sh                       # all scenarios but ask-unanswered
-tools/run-remote-loop-beta.sh --full                # that one too: before a release, or after a change to requests
+tools/run-remote-loop-beta.sh                       # all scenarios but the two that wait 100 s
+tools/run-remote-loop-beta.sh --full                # those too: before a release, or after a change to requests
 tools/run-remote-loop-beta.sh --scenario drop       # one
 tools/run-remote-loop-beta.sh --app <Batty Beta.app>  # install this build first; the old one is kept
 tools/run-remote-loop-beta.sh --restore-app         # back to the kept one; always ends ERROR, nothing is tested
@@ -1004,7 +1006,7 @@ temporary home on a port outside Belfry's own (7600 to 7699). It refuses to star
 - Keep terminals running is off, since a restart would end the terminals;
 - Batty Beta still has servers from before Belfry's client store, which the run's gateway would take over.
 
-**`ask-unanswered` runs only with `--full` or by name,** since it takes two minutes. It can't run beside the
+**`ask-unanswered` and `show-unanswered` run only with `--full` or by name,** since each takes two minutes. They can't run beside the
 others: they restart the app and freeze or end the server, which ends an open question. `notRun` says that it was
 left out. The VM runner always runs it.
 

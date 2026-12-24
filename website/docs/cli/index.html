@@ -909,6 +909,21 @@
                 <tr><td><code>--server</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Paired server: its short name, a full hostname of it, or 8+ hex of its pin.</td></tr>
             </tbody>
         </table>
+        <h2 id="noun-terminal"><code>terminal</code></h2>
+        <h3 id="verb-terminal-show"><code>batty terminal show</code></h3>
+        <p>In a remote terminal: ask the user to open another terminal of this server beside this one, in the Batty they are looking at.</p>
+        <p>For a terminal you started that needs the user. `role` observer in the reply: they can only watch it. `waiting` (exit code 12): they haven&#x27;t decided yet; don&#x27;t ask again at once.</p>
+        <p>Hints: idempotent</p>
+        <table>
+            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
+            <tbody>
+                <tr><td><code>&lt;id&gt;</code></td><td>positional</td><td>string</td><td>yes</td><td></td><td></td><td></td><td>The terminal&#x27;s full id, as `belfry create` prints it.</td></tr>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (terminalID, tabID, paneID, role, changed).</td></tr>
+                <tr><td><code>--observe</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Open it only to watch. Without it the user can also type in it, if Batty may control it.</td></tr>
+                <tr><td><code>--reason</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Why the user is needed, at most 200 characters. Shown as what the program says.</td></tr>
+                <tr><td><code>--split</code></td><td>option</td><td>string</td><td>no</td><td></td><td>right, down</td><td></td><td>Open it in a new Pane to the right or below instead of a new Tab.</td></tr>
+            </tbody>
+        </table>
         <h2 id="noun-agent"><code>agent</code></h2>
         <h3 id="verb-agent-install"><code>batty agent install</code></h3>
         <p>Install the Batty skill and MCP server for Claude Code, Codex, Cursor and OpenCode.</p>

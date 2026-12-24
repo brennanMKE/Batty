@@ -971,6 +971,24 @@ Hints: destructive
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (server, terminalID, closedTabID, note). |
 | `--server` | option | string | no |  |  |  | Paired server: its short name, a full hostname of it, or 8+ hex of its pin. |
 
+## `terminal`
+
+### `batty terminal show`
+
+In a remote terminal: ask the user to open another terminal of this server beside this one, in the Batty they are looking at.
+
+For a terminal you started that needs the user. `role` observer in the reply: they can only watch it. `waiting` (exit code 12): they haven't decided yet; don't ask again at once.
+
+Hints: idempotent
+
+| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
+|---|---|---|---|---|---|---|---|
+| `<id>` | positional | string | yes |  |  |  | The terminal's full id, as `belfry create` prints it. |
+| `--json` | flag | boolean | no | false |  |  | Emit JSON (terminalID, tabID, paneID, role, changed). |
+| `--observe` | flag | boolean | no | false |  |  | Open it only to watch. Without it the user can also type in it, if Batty may control it. |
+| `--reason` | option | string | no |  |  |  | Why the user is needed, at most 200 characters. Shown as what the program says. |
+| `--split` | option | string | no |  | right, down |  | Open it in a new Pane to the right or below instead of a new Tab. |
+
 ## `agent`
 
 ### `batty agent install`

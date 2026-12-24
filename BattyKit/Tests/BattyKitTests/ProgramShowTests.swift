@@ -15,36 +15,13 @@ struct ProgramShowTests {
 
     private static let notListed = "there is no such terminal, or this Mac may not see it"
 
-    // MARK: - Off
+    // MARK: - On
 
-    @Test func itIsUnsupportedUntilItIsListed() throws {
-        #expect(!AppStateStore.programRequestVerbs.contains(.terminalShow))
-        try f.send(verbs: AppStateStore.programRequestVerbs)
-        #expect(f.statuses == [.unsupported])
-        #expect(f.offers.latestLookup == nil)
-        #expect(!f.offers.isBusy)
-    }
-
-    @Test func theFlagAloneTurnsItOn() async throws {
-        #expect(f.store.offeredProgramVerbs == AppStateStore.programRequestVerbs)
-        try f.send(verbs: nil)
-        #expect(f.statuses == [.unsupported])
-
-        let on = Fixture(terminalShow: true)
-        #expect(on.store.offeredProgramVerbs == AppStateStore.programRequestVerbs + [.terminalShow])
-        try on.send(verbs: nil)
-        await on.lookedUp()
-        #expect(on.question?.kind == .show(terminalID: "theirs"))
-        #expect(on.statuses == [])
-    }
-
-    @Test(arguments: [false, true])
-    func helloNamesItOnlyWithTheFlag(isOn: Bool) throws {
-        let f = Fixture(terminalShow: isOn)
+    @Test func helloNamesIt() throws {
         let request = try ChannelRequest.validate(try ChannelRequest(verb: ChannelVerb.hello.rawValue).encoded())
         let data = try #require(f.store.answerProgramRequest(.success(request), from: f.tab.id, policy: .ask, mac: "Test MacBook"))
         let hello = try #require(try ChannelAnswer.decode(data).result(as: ChannelHello.self))
-        #expect(hello.verbs.contains { $0.verb == "terminal.show" } == isOn)
+        #expect(hello.verbs.contains { $0.verb == "terminal.show" })
     }
 
     @Test func neverAnswersOffWithoutALookup() throws {
@@ -100,6 +77,42 @@ struct ProgramShowTests {
         f.serve([Fixture.terminal(client: "batty-test")])
         try await f.ask()
         #expect(f.row("Started")?.hasSuffix(", by Batty on this Mac") == true)
+    }
+
+    /// The client's name says nothing then, also this app's own.
+    @Test(arguments: ["batty-test", nil, "belfry"])
+    func startedSaysFromWhichTerminal(client: String?) async throws {
+        f.store.belfryClientName = "batty-test"
+        for (parent, words) in [("asking", ", from this terminal"), ("t-9", ", from another terminal")] {
+            f.serve([Fixture.terminal(client: client, parent: parent)])
+            try await f.ask()
+            #expect(f.row("Started")?.hasSuffix(words) == true)
+            #expect(f.row("You can") == "Type in it")
+            try f.decline()
+            await f.clock.advance(by: .seconds(600))
+        }
+    }
+
+    /// `belfry create --display` sets the command that Belfry lists, so it is only a claim for a
+    /// terminal started on the server.
+    @Test func aCommandThatAProgramChoseIsOnlyAClaim() async throws {
+        let onServer = [
+            Fixture.terminal(command: "claude", parent: "asking"),
+            Fixture.terminal(command: "claude", creator: .local(client: "belfry")),
+            Fixture.terminal(command: "claude", creator: nil),
+        ]
+        for terminal in onServer {
+            f.serve([terminal], permissions: ["controlOwn", "observeOthers", "observeLocal"])
+            try await f.ask()
+            #expect(f.row("Says it runs") == "claude")
+            #expect(f.row("Runs") == nil)
+            try f.decline()
+            await f.clock.advance(by: .seconds(600))
+        }
+        f.serve([Fixture.terminal(command: "claude")])
+        try await f.ask()
+        #expect(f.row("Runs") == "claude")
+        #expect(f.row("Says it runs") == nil)
     }
 
     static let claims: [(TerminalCreator, String?)] = [
@@ -408,6 +421,7 @@ struct ProgramShowTests {
         ProgramShowFixture.terminal(created: ProgramShowFixture.created.addingTimeInterval(1)),
         ProgramShowFixture.terminal(command: "/bin/zsh -lic other"),
         ProgramShowFixture.terminal(client: "other"),
+        ProgramShowFixture.terminal(parent: "asking"),
         ProgramShowFixture.terminal(creator: .device(name: "This Mac 2", keyHash: ProgramShowFixture.myKey)),
     ]
 
