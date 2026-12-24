@@ -197,6 +197,23 @@ nonisolated final class CLIBackgroundSessionTests: XCTestCase {
         XCTAssertTrue(waitFor({ badgeCount(second) == "3" }, timeout: 10))
     }
 
+    /// A hidden Pane has no view, so its Tab's bells can't wait for one (#1151).
+    @MainActor
+    func testBellFromATabInAHiddenPaneReachesTheBellFeed() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer { app.terminate() }
+
+        let first = try XCTUnwrap(initial.selectedSession)
+        let pane = try XCTUnwrap(BattyCLI.runExpectingSuccess(["pane", "split", "--pane", first.focusedPaneID.uuidString]).ids.last)
+        BattyCLI.runExpectingSuccess(["pane", "hide", "--pane", pane.uuidString])
+        BattyScreen.openBellFeed(in: app)
+        XCTAssertTrue(BattyScreen.bellEntryIDs(in: app).isEmpty)
+
+        let script = try BattyCLI.makeScript(in: scratch, named: "hidden-bell.sh", body: #"printf '\007'"#)
+        BattyCLI.runExpectingSuccess(["tab", "new", "--pane", pane.uuidString, "-c", script])
+        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count == 1 }, timeout: Self.commandStartBound), "the bell of a Tab in a hidden Pane added no entry")
+    }
+
     // MARK: - A.8 notify without --tab
 
     // With no --tab, notify files on the focused terminal Tab, else on the

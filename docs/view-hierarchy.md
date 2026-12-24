@@ -241,6 +241,14 @@ and kill the shell. The persistent-host design moves ownership of the
   shown keeps the seed size until it is shown. When the window's host is
   not in a window yet (launch, windowless tests) it does nothing and the
   placeholder creates the view, as the fallback creator.
+- A Tab's signals (its end, its folder, its alerts) are connected to the
+  app in the same actions, before the terminal starts, not in a view: a
+  hidden Pane has none (#1151). `SplitTree.terminalWirer` and
+  `WindowRuntime.tabSignalWirer` lead to
+  `AppStateStore.wireTerminalSignals(for:)`. A Session that joins a Window
+  (new, restored, a Project's) has the Tabs it brings connected then. The
+  clipboard question stays with `PaneView`, so a program in a Pane nobody
+  has seen brings up no question.
 - `TerminalPlaceholderView` reads its `windowID` from the SwiftUI
   environment (set by `SessionDetailView`) and passes it to
   `terminalView(for:windowID:)`. Geometry reporting goes directly to

@@ -274,28 +274,10 @@ public struct PaneView: View {
                         // WindowRuntime.requestTerminalFocus. See
                         // docs/swiftui-observation-rules.md.
                         .task(id: tab.id) { [appStore, pane, tab] in
-                            // Drive auto-naming from libghostty's authoritative pwd
-                            // signal, not a SwiftUI .onChange over the Combine-backed
-                            // workingDirectory — that fired only on incidental
-                            // re-renders and left names stuck on the initial cwd (#0227).
-                            // wireWorkingDirectoryReporting bridges the same signal
-                            // into tab.workingDirectory, the Observation-tracked
-                            // mirror TabTitleFormatter reads, so the chip (and, via the
-                            // pane's first tab, the sidebar pane row) re-render too
-                            // (#0260 — the tab-chip half of the #0227 staleness class).
-                            // Lives on AppStateStore, not as a closure here, so the
-                            // production callback is exercised directly by a unit test
-                            // rather than by a test-local stand-in that could silently
-                            // diverge from it (#0436).
-                            //
-                            // BEL / OSC 9/777 intake runs from the delegate
-                            // callback, not an .onChange over the Combine
-                            // bellCount (same staleness as #0227, #0561).
-                            // Stays wired after this view unmounts, so a
-                            // hidden Pane's bells still record.
-                            if let appStore {
-                                appStore.wireTerminalSignals(for: tab)
-                            } else {
+                            // The Tab's end, folder and alerts are connected
+                            // where the Tab is made (`SplitTree.terminalWirer`),
+                            // since a hidden Pane has no view (#1151).
+                            if appStore == nil {
                                 let tabID = tab.id
                                 tab.terminal.onClose = { [weak pane] _ in pane?.removeTab(id: tabID) }
                             }
@@ -309,8 +291,7 @@ public struct PaneView: View {
                                 tab.terminalDelegate.onClipboardReadConfirmationRequest = { _, decide in decide(false) }
                             }
                             // Initial resolve in case the surface reported its cwd
-                            // before this wiring ran (the callback only catches
-                            // changes after it's set).
+                            // before the callback was set.
                             tab.syncWorkingDirectoryFromTerminal()
                             appStore?.handleWorkingDirectoryChange(forTabID: tab.id)
                             appStore?.updateTabAutoName(for: tab)

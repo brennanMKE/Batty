@@ -2018,7 +2018,6 @@ public final class AppStateStore {
         // At once, not when a Pane first shows: a program can ask from a Tab the user hasn't looked at yet.
         for tab in remoteTabs() {
             wireProgramRequests(tab)
-            wireTerminalSignals(for: tab)
         }
         localFolders.foldersInUse = { [weak self] in self?.remoteHomeFolders() ?? [] }
         localFolders.presenceChanged = { [weak self] path in self?.folderPresenceChanged(path) }
@@ -3540,21 +3539,8 @@ public final class AppStateStore {
 
     /// Installs the pwd delegate callback for `tab`: libghostty's
     /// authoritative pwd report drives session and tab auto-naming through
-    /// ``applyReportedWorkingDirectory(_:to:)``. Call once per tab from a
-    /// `.task`, matching every other `tab.terminalDelegate` wiring in
-    /// `PaneView` — not from `body`/`onChange`/`onAppear` (installing a
-    /// closure is not itself an observed-state write, but keeping the
-    /// wiring out of view-driven code avoids any question of it becoming
-    /// one later; see `docs/swiftui-observation-rules.md`).
-    ///
-    /// Living in `AppStateStore` rather than as a closure literal in
-    /// `PaneView` means the production callback path is exercised by
-    /// calling this method directly from a unit test, through the real
-    /// `TerminalDelegateProxy`/`TerminalViewState` — round-1 review found
-    /// that a closure duplicated ad hoc in a test could silently diverge
-    /// from what `PaneView` actually installs (e.g. keep the stale
-    /// `terminal.workingDirectory` re-read `PaneView` no longer performs)
-    /// without any test catching it.
+    /// ``applyReportedWorkingDirectory(_:to:)``. Part of
+    /// ``wireTerminalSignals(for:)``.
     public func wireWorkingDirectoryReporting(for tab: TabRuntime) {
         tab.terminalDelegate.onWorkingDirectoryChange = { [weak self, weak tab] path in
             guard let self, let tab else { return }
@@ -3956,6 +3942,7 @@ public final class AppStateStore {
         window.becameVisibleHandler = { [weak self] window in
             self?.noteUserLooked(at: window)
         }
+        window.tabSignalWirer = { [weak self] tab in self?.wireTerminalSignals(for: tab) }
         window.remoteViewsGate = { [weak self] in self?.remoteViewsGateOpen ?? false }
         installSessionPromotionHooks(on: window)
     }

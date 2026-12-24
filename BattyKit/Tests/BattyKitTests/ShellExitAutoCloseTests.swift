@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct ShellExitAutoCloseTests {
 
-    /// Mirrors the wiring `PaneView` installs on each tab's
+    /// Mirrors what `AppStateStore.wireTerminalSignals(for:)` installs as
     /// `TerminalViewState.onClose`: route the close through
     /// `AppStateStore.closeTab(id:)` so the existing pane/session
     /// cascade runs.

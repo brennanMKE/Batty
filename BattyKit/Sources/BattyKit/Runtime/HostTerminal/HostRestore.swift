@@ -428,6 +428,7 @@ extension PaneRuntime {
         if let sessionID {
             tab.attachContext(paneID: id, sessionID: sessionID)
         }
+        tree?.terminalWirer?(tab)
     }
 }
 

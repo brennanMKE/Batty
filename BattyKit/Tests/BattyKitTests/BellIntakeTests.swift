@@ -104,15 +104,16 @@ final class BellIntakeTests {
         #expect(store.bellDecisionHistory.records.count == 1)
     }
 
-    @Test func bellsRungBeforeWiringAreRoutedWhenWired() {
+    @Test func bellsRungBeforeTheTabJoinsAPaneAreRoutedWhenItDoes() {
         let store = makeStore()
-        let (_, _, tab) = unfocusedTab(store)
+        let (session, pane, _) = unfocusedTab(store)
+        let tab = TabRuntime()
 
         for _ in 0..<3 { tab.terminalDelegate.terminalDidRingBell() }
         #expect(tab.bellCount == 3)
         #expect(store.bellFeed.entries.isEmpty)
 
-        store.wireBellReporting(for: tab)
+        #expect(session.tree.splitPane(id: pane.id, direction: .vertical, tabs: [tab], movesFocus: false, isSessionSelected: true) != nil)
 
         #expect(store.bellDecisionHistory.records.count == 3)
         #expect(store.bellFeed.entries.count == 1)
