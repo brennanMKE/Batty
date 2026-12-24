@@ -38,6 +38,16 @@ nonisolated struct UITestGatewayTests {
 
     // MARK: - The seam
 
+    @Test func theStandInOfThisMacsBelfryNeedsTheStandInGateway() {
+        let variable = [UITestOwnBelfry.environmentVar: "2"]
+        #expect(UITestOwnBelfry(environment: variable) == nil)
+        var both = [UITestGateway.testModeEnvVar: "1", UITestGateway.scenarioEnvVar: "empty"]
+        #expect(UITestOwnBelfry(environment: both) == nil)
+        both.merge(variable) { $1 }
+        #expect(UITestOwnBelfry(environment: both)?.terminals == 2)
+        #expect(UITestOwnBelfry(environment: both)?.pin == UITestGatewayFixture.pin(for: .empty))
+    }
+
     @Test @MainActor func testModeVariableMatchesQuitConfirmation() {
         #expect(QuitConfirmation.testModeEnvVar == UITestGateway.testModeEnvVar)
     }

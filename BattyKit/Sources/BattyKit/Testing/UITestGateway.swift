@@ -62,6 +62,21 @@ nonisolated struct UITestGatewayOptions: Sendable, Equatable {
     }
 }
 
+/// The stand-in server as this Mac's own Belfry, in which every Project already
+/// runs in `terminals` terminals. Only beside a stand-in gateway.
+nonisolated struct UITestOwnBelfry: Sendable, Equatable {
+    static let environmentVar = "BATTY_UI_TEST_OWN_BELFRY_TERMINALS"
+    let pin: String
+    let terminals: Int
+
+    init?(environment: [String: String]) {
+        guard let scenario = UITestGateway.scenario(in: environment),
+              let terminals = environment[Self.environmentVar].flatMap({ Int($0) }) else { return nil }
+        pin = UITestGatewayFixture.pin(for: scenario)
+        self.terminals = terminals
+    }
+}
+
 /// Plays BattyGateway inside the app's own process for UI tests: each `open`
 /// hands the client one end of a fresh socket pair and serves the other from
 /// the scenario's fixture. Reads no Keychain, files or network.

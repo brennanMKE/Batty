@@ -15,12 +15,25 @@ public struct ProjectStartupTrustRequest: Identifiable, Sendable, Equatable {
     public let projectName: String
     public let commandsHash: String
     public let rows: [ProjectStartupCommandRow]
-    /// False for an Open on Server: the sheet offers no "Don't ask again".
+    /// False for an Open on Server and for a separate copy: the sheet offers
+    /// no "Don't ask again".
     public var canRemember: Bool = true
     /// The one-off server's name for an Open on Server, else nil.
     public var serverName: String? = nil
     /// Set when it opens on this Mac in place of its server.
     var instead: ProjectOpensHereInstead? = nil
+}
+
+/// The dialog of an open whose Project already runs in this Mac's own Belfry.
+public struct ProjectRunningRequest: Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let openID: UUID
+    public let projectName: String
+
+    nonisolated static func title(projectName: String) -> String {
+        String(localized: "\u{201C}\(projectName)\u{201D} is already running on this Mac, in Belfry",
+               comment: "Opening a Project that already runs in the Belfry server on this Mac; the argument is the Project's name")
+    }
 }
 
 /// Why a Project that opens on a server opens on this Mac.
@@ -67,6 +80,15 @@ struct PendingStartupOpen {
         var target: ProjectOpenTarget
     }
 
+    /// What is known of the Project in this Mac's own Belfry.
+    enum OwnBelfry: Equatable {
+        /// It doesn't run there, or Belfry didn't say.
+        case notRunning
+        case running(terminals: Int)
+        /// It runs there, and the user wants another copy here all the same.
+        case separateCopy
+    }
+
     var projectID: UUID
     var mode: AppStateStore.ProjectOpenMode
     /// The server as requested, before `remoteOverride` normalizes it, so
@@ -78,11 +100,19 @@ struct PendingStartupOpen {
     /// The sheet that is up now.
     var question: Question?
     var answer: Answer?
-    /// A sheet is certain but waits to know where the Project opens.
+    /// The answer of the Belfry with this key; one from another key says nothing.
+    var ownBelfry: (serverKeyHash: String, state: OwnBelfry)?
+    /// A sheet waits to know where the Project opens, or the open waits to
+    /// know, or to hear from the user, about a Project that already runs here.
     var isWaitingForItsSheet = false
     /// Set once nobody waits for another answer: called in place of showing a
     /// sheet, and the open then ends.
     var endsInsteadOfAsking: (() -> Void)?
+
+    func isSeparateCopy(of project: Project) -> Bool {
+        guard let ownBelfry, ownBelfry.serverKeyHash == project.remote?.serverKeyHash else { return false }
+        return ownBelfry.state == .separateCopy
+    }
 }
 
 /// What an open does next.
@@ -91,6 +121,8 @@ private enum ProjectOpenStep {
     case none
     /// Its sheet needs this folder's answer first.
     case askFolder(String, for: Project)
+    /// This Mac is the Project's server: does it already run in its Belfry?
+    case askOwnBelfry(serverKeyHash: String)
     /// Its sheet needs the paired servers first.
     case awaitServers(for: Project)
     /// No question before all the folders of the Project have answered.
@@ -107,11 +139,15 @@ extension AppStateStore {
     /// dismiss it. Focusing a Project that is already open never prompts and
     /// never runs commands. A Project that opens on this Mac and names no
     /// folder here fails with `ProjectOpenError.noLocalFolder` before anything
-    /// is asked: the folder is part of what an approval covers.
+    /// is asked: the folder is part of what an approval covers. A Project that
+    /// opens here because this Mac is its server, and already runs in this
+    /// Mac's Belfry, opens only as a separate copy that the user asked for; a
+    /// `batty` call asks for it with `.openNew`, and fails otherwise.
     ///
     /// Call from an event handler (menu, palette, sheet button, XPC
     /// request), never from `body`/`onAppear`: it appends to
-    /// `WindowRuntime.pendingStartupTrusts`, which presents the sheet.
+    /// `WindowRuntime.pendingStartupTrusts` or `pendingRunningProjects`, which
+    /// present the sheet and the dialog.
     ///
     /// Returns the id of the open, which it keeps through every question
     /// (pass it to `cancelProjectOpen(id:)` to end it), or nil when it has
@@ -133,7 +169,11 @@ extension AppStateStore {
             projectID: projectID, mode: mode, requestedServer: requested, fromCli: fromCli,
             contentFactory: contentFactory, completion: completion)
         let step = nextStep(of: openID)
-        if case .askFolder = step, let waiting = joinWaitingOpen(openID) { return waiting }
+        switch step {
+        case .askFolder, .askOwnBelfry:
+            if let waiting = joinWaitingOpen(openID) { return waiting }
+        default: break
+        }
         carryOn(openID, from: step)
         return pendingStartupOpens[openID] == nil ? nil : openID
     }
@@ -164,6 +204,8 @@ extension AppStateStore {
         withdrawSheet(of: openID)
         pendingStartupOpens[openID]?.answer = PendingStartupOpen.Answer(
             choice: choice, commandsHash: question.commandsHash, target: question.target)
+        // The sheet may have been up for long; another Mac may have started it.
+        if pendingStartupOpens[openID]?.ownBelfry?.state == .notRunning { pendingStartupOpens[openID]?.ownBelfry = nil }
         carryOn(openID, from: nextStep(of: openID))
     }
 
@@ -171,6 +213,33 @@ extension AppStateStore {
     public func cancelStartupTrust(requestID: UUID) {
         guard let openID = openID(ofSheet: requestID) else { return }
         cancelProjectOpen(id: openID)
+    }
+
+    /// The buttons of the dialog about a Project that already runs in this
+    /// Mac's Belfry. A dialog that is no longer up is ignored.
+    public func resolveRunningProject(requestID: UUID, openSeparateCopy: Bool) {
+        guard let openID = windows.lazy.flatMap(\.pendingRunningProjects).first(where: { $0.id == requestID })?.openID else { return }
+        guard openSeparateCopy else {
+            cancelProjectOpen(id: openID)
+            return
+        }
+        withdrawRunningQuestion(of: openID)
+        openSeparately(openID)
+        // In a task, so that the trust sheet comes after the dialog is gone.
+        projectOpenTask = Task { await gatherAndOpen(openID) }
+    }
+
+    /// Commands that were allowed before it was known that the Project already
+    /// runs have to be allowed again.
+    private func openSeparately(_ openID: UUID) {
+        pendingStartupOpens[openID]?.ownBelfry?.state = .separateCopy
+        if case .run? = pendingStartupOpens[openID]?.answer?.choice { pendingStartupOpens[openID]?.answer = nil }
+    }
+
+    private func withdrawRunningQuestion(of openID: UUID) {
+        for window in windows where window.pendingRunningProjects.contains(where: { $0.openID == openID }) {
+            window.pendingRunningProjects.removeAll { $0.openID == openID }
+        }
     }
 
     private func openID(ofSheet sheetID: UUID) -> UUID? {
@@ -187,11 +256,12 @@ extension AppStateStore {
 
     private func endOpen(_ openID: UUID, with result: Result<ProjectOpenResult, Error>) {
         withdrawSheet(of: openID)
+        withdrawRunningQuestion(of: openID)
         pendingStartupOpens.removeValue(forKey: openID)?.completion?(result)
     }
 
     /// Adds a repeated open, such as a second click, to the same one that is
-    /// still waiting for its sheet, and returns its id. An open from the CLI
+    /// still waiting for its sheet or dialog, and returns its id. An open from the CLI
     /// neither joins nor is joined: its caller ends its own.
     private func joinWaitingOpen(_ openID: UUID) -> UUID? {
         guard let open = pendingStartupOpens[openID], !open.fromCli else { return nil }
@@ -200,6 +270,8 @@ extension AppStateStore {
                 && other.mode == open.mode && other.requestedServer == open.requestedServer
         }) else { return nil }
         pendingStartupOpens[openID] = nil
+        // Its dialog may be up in another window, or in a minimized one.
+        if let window = windows.first(where: { $0.pendingRunningProjects.contains { $0.openID == id } }) { activateWindow(window) }
         if let completion = open.completion {
             pendingStartupOpens[id]?.completion = { result in
                 waiting.completion?(result)
@@ -223,7 +295,7 @@ extension AppStateStore {
     private func nextStep(
         of openID: UUID, folders: [String: FolderPresence] = [:], waitedForServers: Bool = false
     ) -> ProjectOpenStep {
-        guard let open = pendingStartupOpens[openID] else { return .none }
+        guard var open = pendingStartupOpens[openID] else { return .none }
         guard let project = projectStore.project(id: open.projectID) else {
             logger.notice("requestOpenProject: unknown project id=\(open.projectID, privacy: .public)")
             endOpen(openID, with: .failure(ProjectOpenError.unknownProject(open.projectID)))
@@ -247,6 +319,23 @@ extension AppStateStore {
             endOpen(openID, with: .failure(ProjectOpenError.noLocalFolder(name)))
             return .none
         }
+        if let key = ownServerKeyHash(for: effective) {
+            guard let known = open.ownBelfry, known.serverKeyHash == key else { return .askOwnBelfry(serverKeyHash: key) }
+            if case .running(let terminals) = known.state {
+                guard open.fromCli else {
+                    askAboutRunning(openID, project: effective)
+                    return .none
+                }
+                guard open.mode == .openNew else {
+                    endOpen(openID, with: .failure(ProjectOpenError.runningInBelfry(project.name, terminals: terminals)))
+                    return .none
+                }
+                openSeparately(openID)
+                guard let separate = pendingStartupOpens[openID] else { return .none }
+                open = separate
+            }
+        }
+        let isSeparateCopy = open.isSeparateCopy(of: effective)
         var answer = open.answer
         if let given = answer, case .run = given.choice,
            effective.startupCommandsHash != given.commandsHash || !effective.runStartupCommandsOnOpen {
@@ -262,7 +351,7 @@ extension AppStateStore {
                 endOpen(openID, with: .failure(error))
                 return .none
             case .success(let target):
-                guard ProjectStartupTrust.decide(effective, place: startupPlace(of: effective, at: target)) == .prompt else { return .open(effective) }
+                guard ProjectStartupTrust.decide(effective, place: startupPlace(of: effective, at: target), ignoringApproval: isSeparateCopy) == .prompt else { return .open(effective) }
                 ask(openID, about: effective, target: target)
                 return .none
             }
@@ -284,6 +373,16 @@ extension AppStateStore {
             endOpen(openID, with: .failure(error))
         }
         return .none
+    }
+
+    private func askAboutRunning(_ openID: UUID, project: Project) {
+        guard let window = defaultTargetWindow() else {
+            logger.error("requestOpenProject: no window available for the running Project's dialog")
+            endOpen(openID, with: .failure(ProjectOpenError.noWindow))
+            return
+        }
+        window.pendingRunningProjects.append(ProjectRunningRequest(id: UUID(), openID: openID, projectName: project.name))
+        if auxiliaryWindowIsKey { activateWindow(window) }
     }
 
     private func startupPlace(of project: Project, at target: ProjectOpenTarget) -> ProjectStartupPlace {
@@ -317,7 +416,7 @@ extension AppStateStore {
             projectName: project.name,
             commandsHash: project.startupCommandsHash,
             rows: ProjectStartupTrust.rows(for: project, target: target),
-            canRemember: onServer == nil,
+            canRemember: onServer == nil && !open.isSeparateCopy(of: project),
             serverName: onServer?.serverName,
             instead: opensHereInstead(project, at: target)
         ))
@@ -342,6 +441,9 @@ extension AppStateStore {
 
     /// How long an open waits for the paired servers.
     static let serverListWaitLimit: Duration = .seconds(3)
+    /// How long an open waits for this Mac's own Belfry to say whether the
+    /// Project runs there. It opens without the answer then.
+    static let ownBelfryWaitLimit: Duration = .seconds(2)
 
     /// Asks for what the open needs, and goes on with the answers until it has
     /// ended or its sheet is up. The paired servers are asked for at the same
@@ -351,7 +453,10 @@ extension AppStateStore {
     /// come open it on its server.
     private func carryOn(_ openID: UUID, from step: ProjectOpenStep) {
         if case .none = step { return }
-        if case .askFolder = step { pendingStartupOpens[openID]?.isWaitingForItsSheet = true }
+        switch step {
+        case .askFolder, .askOwnBelfry: pendingStartupOpens[openID]?.isWaitingForItsSheet = true
+        default: break
+        }
         projectOpenTask = Task { await gatherAndOpen(openID) }
     }
 
@@ -362,6 +467,7 @@ extension AppStateStore {
         var serverList: Task<Void, Never>?
         var waitedForServers = false
         defer { serverList?.cancel() }
+        await askForOwnServerKeys(openID)
         while true {
             let step = nextStep(of: openID, folders: folders, waitedForServers: waitedForServers)
             switch step {
@@ -370,6 +476,13 @@ extension AppStateStore {
             case .askFolder(let folder, let project):
                 if serverList == nil { serverList = askForServers(deciding: project) }
                 folders[folder] = await localFolders.presence(of: folder, atMost: ProjectOpenTarget.neededFolderWait)
+                continue
+            case .askOwnBelfry(let key):
+                guard let projectID = pendingStartupOpens[openID]?.projectID else { return }
+                pendingStartupOpens[openID]?.isWaitingForItsSheet = true
+                let terminals = await remoteServerDirectory.runningTerminals(
+                    ofProject: projectID, serverKeyHash: key, atMost: Self.ownBelfryWaitLimit, clock: remoteListWaitClock) ?? 0
+                pendingStartupOpens[openID]?.ownBelfry = (key, terminals > 0 ? .running(terminals: terminals) : .notRunning)
                 continue
             case .awaitServers(let project):
                 if serverList == nil { serverList = askForServers(deciding: project) }
@@ -393,6 +506,18 @@ extension AppStateStore {
             let hasLoaded = remoteServerDirectory.hasLoaded
             logger.notice("requestOpenProject: paired servers loaded=\(hasLoaded, privacy: .public)")
         }
+    }
+
+    /// This Mac may be the Project's server though its Belfry wasn't up when it
+    /// was last asked, as when both start at login. Without its key the Project
+    /// would open here as one of a server that this Mac doesn't know, and
+    /// nobody would look whether it already runs.
+    private func askForOwnServerKeys(_ openID: UUID) async {
+        guard let open = pendingStartupOpens[openID], let project = projectStore.project(id: open.projectID) else { return }
+        let effective = Self.remoteOverride(open.requestedServer, for: project).map(project.opening(on:)) ?? project
+        guard effective.opensRemotely, let key = effective.remote?.serverKeyHash,
+              remoteServerDirectory.localServerKeyHashes.isEmpty, remoteServerDirectory.ownServerKeyHashes.contains(key) else { return }
+        await remoteServerDirectory.refreshLocalServerKeys(atMost: Self.ownBelfryWaitLimit, clock: remoteListWaitClock)
     }
 
     /// Starts the limited wait for the paired servers, if they could decide
@@ -423,7 +548,7 @@ extension AppStateStore {
             complete(openID, project: project, folders: folders, outcome: outcome(for: answer, of: open, project: project, target: target))
             return
         }
-        switch ProjectStartupTrust.decide(project, place: place) {
+        switch ProjectStartupTrust.decide(project, place: place, ignoringApproval: open.isSeparateCopy(of: project)) {
         case .skip:
             complete(openID, project: project, folders: folders, outcome: ProjectStartupOutcome(runCommands: false, approval: nil))
         case .runWithoutPrompt:
@@ -439,7 +564,8 @@ extension AppStateStore {
     ) -> ProjectStartupOutcome {
         let isOneTime = projectStore.project(id: project.id).flatMap { Self.remoteOverride(open.requestedServer, for: $0) } != nil
         return ProjectStartupTrust.outcome(
-            for: answer.choice, project: project, place: startupPlace(of: project, at: target), canRemember: !isOneTime)
+            for: answer.choice, project: project, place: startupPlace(of: project, at: target),
+            canRemember: !isOneTime && !open.isSeparateCopy(of: project))
     }
 
     /// `project` is the Project as it opens, with its one-time server.

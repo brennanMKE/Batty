@@ -49,7 +49,11 @@ public struct ProjectStartupOutcome: Sendable, Equatable {
 /// The decision logic behind the startup-command trust sheet. Pure: nothing
 /// here touches the store, a window or a terminal.
 public enum ProjectStartupTrust {
-    public static func decide(_ project: Project, place: ProjectStartupPlace = .asNamed) -> ProjectStartupDecision {
+    /// `ignoringApproval` is for a separate copy of a Project that already
+    /// runs: it asks again about commands that are approved.
+    public static func decide(
+        _ project: Project, place: ProjectStartupPlace = .asNamed, ignoringApproval: Bool = false
+    ) -> ProjectStartupDecision {
         guard project.runStartupCommandsOnOpen, !project.startupCommands.isEmpty else {
             return .skip
         }
@@ -57,11 +61,11 @@ public enum ProjectStartupTrust {
         case .asNamed: project.approvedCommandsHash == project.startupCommandsHash
         case .here(let root): project.approvedHereHash == project.startupCommandsHash(here: root)
         }
-        return isApproved ? .runWithoutPrompt : .prompt
+        return isApproved && !ignoringApproval ? .runWithoutPrompt : .prompt
     }
 
-    /// `canRemember` is false for an Open on Server: a one-off approval
-    /// never replaces the one stored for the Project's usual target.
+    /// `canRemember` is false for an Open on Server and for a separate copy: a
+    /// one-off approval never replaces the one stored for the Project's usual target.
     public static func outcome(
         for choice: ProjectStartupChoice, project: Project, place: ProjectStartupPlace = .asNamed, canRemember: Bool = true
     ) -> ProjectStartupOutcome {

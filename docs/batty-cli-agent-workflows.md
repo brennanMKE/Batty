@@ -439,7 +439,10 @@ batty project open "My Project" --json
 
 - `open` matches the name case-insensitively and exactly. If a Session from
   the Project is already open it is focused (`created: false`, text `Focused
-  Session "..."`); `--new` always opens another copy. An unknown name exits
+  Session "..."`); `--new` always opens another copy. On the Mac that is the
+  Project's own server, `open` is refused (exit `4`) while the Project already
+  runs in that Mac's Belfry; `--new` opens a separate copy, and Batty asks about
+  its startup commands again. An unknown name exits
   `4` and the message lists the close matches.
 - `open` brings Batty forward whenever it acts: when it focuses an open
   Session, when it creates one (as `batty new` does), and when it queues the

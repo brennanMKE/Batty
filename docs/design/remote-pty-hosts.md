@@ -218,6 +218,9 @@ so agents there see "not in Batty". Later, possibly forward a small allowlist (`
 - **Untrusted output** (titles, OSC 52 clipboard writes) follows the existing policy, as SSH
   output does today.
 - **File drop** shows "Files can't be dropped into a terminal on Mac mini".
+- **A Project on its server's own Mac** opens in BattyHost there, not in Belfry. Batty
+  first asks that Mac's Belfry over its local socket whether the Project already runs,
+  and starts a separate copy only when the user asks for one (#1136).
 - **Servers** opened remotely are on the Remote Mac; local server detection doesn't see them.
 
 ## Security

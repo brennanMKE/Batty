@@ -157,6 +157,47 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
         XCTAssertFalse(sheet(in: app).exists, "the trust sheet appeared for a command set that is approved here")
     }
 
+    /// This Mac's own Belfry, played by the app, says that the Project already runs in it (#1136).
+    @MainActor
+    func testAProjectRunningInThisMacsBelfryOpensOnlyAsASeparateCopy() throws {
+        let root = try makeDirectory("own-root")
+        let marker = scratch.appending(path: "ran-own")
+        var project = ProjectFixture.project(
+            name: "Own",
+            root: root,
+            layout: ProjectFixture.terminal([ProjectFixture.tab("Server", command: "touch \(BattyCLI.shellQuoted(marker.path))")]),
+            preset: "singlePane",
+            runStartupCommands: true
+        )
+        project["remote"] = ["serverKeyHash": String(repeating: "3", count: 64), "serverName": "UITest Server", "rootPath": root.path]
+        project["opensOn"] = "remote"
+        let (app, _) = try launchApp(
+            projects: [project],
+            extraArguments: BattyUITestHarness.remoteTerminalsOptInArguments,
+            extraEnvironment: [BattyUITestHarness.fakeGatewayEnvVar: "empty", "BATTY_UI_TEST_OWN_BELFRY_TERMINALS": "1"])
+        defer { app.terminate() }
+        let dialog = element("project-running", in: app)
+
+        for key in [XCUIKeyboardKey.escape, .return] {
+            openThroughPicker("Own", in: app)
+            XCTAssertTrue(dialog.waitForExistence(timeout: 10), "Batty did not say that the Project already runs")
+            app.typeKey(key.rawValue, modifierFlags: [])
+            XCTAssertTrue(waitFor({ !dialog.exists }, timeout: 5), "the key did not cancel")
+            XCTAssertFalse(sheet(in: app).exists, "a cancelled open asked about the commands")
+            XCTAssertNil(BattyCLI.topology().flatMap { sessions(named: "Own", in: $0).first }, "a cancelled open opened the Project")
+        }
+
+        openThroughPicker("Own", in: app)
+        XCTAssertTrue(dialog.waitForExistence(timeout: 10), "Batty did not say that the Project already runs")
+        clickSheetButton("project-running.separate-copy", "Open a Separate Copy", in: app)
+        waitForSheet(in: app)
+        XCTAssertFalse(app.checkBoxes["project-startup-trust.remember"].exists, "a separate copy offers to remember the approval")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "the command ran before it was allowed")
+        clickSheetButton("project-startup-trust.run", "Run Commands", in: app)
+        _ = try XCTUnwrap(waitForSessions(named: "Own").first)
+        XCTAssertTrue(BattyUITestHarness.waitForFile(at: marker.path, timeout: 60), "Run Commands did not run the startup command")
+    }
+
     /// Return is not bound to Run Commands, and Escape cancels the open.
     @MainActor
     func testTrustSheetEscapeCancelsTheOpenAndReturnRunsNothing() throws {

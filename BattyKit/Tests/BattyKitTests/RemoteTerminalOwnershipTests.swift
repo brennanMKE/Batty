@@ -102,7 +102,7 @@ nonisolated struct RemoteTerminalOwnershipTests {
 
     /// The server checks a device's key; anything else is only a claim.
     @Test func onlyADevicesTerminalHasAPlaceInAProject() {
-        let labels = Self.slotLabels.merging(["role": "agent"]) { $1 }
+        let labels = Self.slotLabels.merging(["role": "agent", "belfry.project": "p", "belfry.slot": "s"]) { $1 }
         for key in [Self.myKey, Self.otherKey] {
             #expect(info(creator: .device(name: "Mac", keyHash: key), client: "batty", labels: labels).placementLabels == labels)
         }

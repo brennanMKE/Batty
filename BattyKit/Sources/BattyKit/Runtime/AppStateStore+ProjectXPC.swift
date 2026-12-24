@@ -82,6 +82,8 @@ extension AppStateStore {
                     completion(.failed("the startup-commands prompt for \"\(project.name)\" was dismissed in Batty; nothing was opened"))
                 case .failure(ProjectOpenError.noLocalFolder(let name)):
                     completion(.failed("\"\(name)\" has no folder on this Mac; set one with: batty project edit \"\(name)\" --path <folder>"))
+                case .failure(ProjectOpenError.runningInBelfry(let name, let terminals)):
+                    completion(.failed("\"\(name)\" is already running on this Mac, in Belfry (\(terminals) \(terminals == 1 ? "terminal" : "terminals")); nothing was opened. To open a separate copy, use --new"))
                 case .failure(let error):
                     completion(.failed(error.localizedDescription))
                 }

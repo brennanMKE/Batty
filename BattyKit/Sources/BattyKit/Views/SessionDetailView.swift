@@ -175,6 +175,13 @@ public struct SessionDetailView: View {
                 onCancel: { store.cancelStartupTrust(requestID: request.id) }
             )
         }
+        .sheet(item: runningProjectBinding) { request in
+            ProjectRunningSheet(
+                request: request,
+                onSeparateCopy: { store.resolveRunningProject(requestID: request.id, openSeparateCopy: true) },
+                onCancel: { store.resolveRunningProject(requestID: request.id, openSeparateCopy: false) }
+            )
+        }
         .sheet(item: pendingRemoteEndBinding) { request in
             EndRemoteTerminalSheet(
                 request: request,
@@ -426,6 +433,18 @@ public struct SessionDetailView: View {
             set: { newValue in
                 if newValue == nil, let shown {
                     store.cancelStartupTrust(requestID: shown.id)
+                }
+            }
+        )
+    }
+
+    private var runningProjectBinding: Binding<ProjectRunningRequest?> {
+        let shown = windowRuntime.pendingRunningProjects.first
+        return Binding(
+            get: { shown },
+            set: { newValue in
+                if newValue == nil, let shown {
+                    store.resolveRunningProject(requestID: shown.id, openSeparateCopy: false)
                 }
             }
         )

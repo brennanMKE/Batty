@@ -46,7 +46,7 @@ enum ProjectOpenTarget: Equatable, Sendable {
             if let localRoot, local == .noAnswer { throw .folderNotAnswering(localRoot) }
             throw .remoteOff(remote.serverName)
         }
-        if localServerKeyHashes.contains(remote.serverKeyHash) {
+        if isServersOwnMac(project: project, remoteFlag: remoteFlag, gateOpen: gateOpen, localServerKeyHashes: localServerKeyHashes) {
             return try here(remote.rootPathOnThisMac(home: home) ?? localRoot, project)
         }
         let paired = pairedServers.first { $0.pin == remote.serverKeyHash }
@@ -54,6 +54,12 @@ enum ProjectOpenTarget: Equatable, Sendable {
             return .thisMac(root: expanded)
         }
         return .remote(server: paired ?? remote.label, root: remote.rootPath, localRoot: local == .folder ? localRoot : nil)
+    }
+
+    /// Rule 3 alone: `project` opens here because this Mac is its server.
+    static func isServersOwnMac(project: Project, remoteFlag: Bool, gateOpen: Bool, localServerKeyHashes: Set<String>) -> Bool {
+        guard remoteFlag, gateOpen, project.opensRemotely, let remote = project.remote else { return false }
+        return localServerKeyHashes.contains(remote.serverKeyHash)
     }
 
     /// Whether commands run on the same computer and in the same root.

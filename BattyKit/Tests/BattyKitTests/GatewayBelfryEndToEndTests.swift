@@ -90,10 +90,11 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     /// nothing records a success before the stream does.
     /// `shell` and `secrets` let a process of `shell` use the local tier's routes for it.
     func add(_ id: String, creator: TerminalCreator, replay: Data, outputOffset: UInt64, grid: TerminalGrid = TerminalGrid(columns: 80, rows: 24),
-             shell: Int32? = nil, createdAt: Date = Date(timeIntervalSince1970: 1_800_000_000), secrets: ProcessSecrets? = nil) {
+             shell: Int32? = nil, createdAt: Date = Date(timeIntervalSince1970: 1_800_000_000), secrets: ProcessSecrets? = nil,
+             labels: [String: String] = [:]) {
         lock.withLock {
             self.secrets[id] = secrets
-            list.append(TerminalInfo(id: id, title: "zsh", pid: shell, createdAt: createdAt, columns: Int(grid.columns), rows: Int(grid.rows), creator: creator))
+            list.append(TerminalInfo(id: id, title: "zsh", pid: shell, createdAt: createdAt, columns: Int(grid.columns), rows: Int(grid.rows), creator: creator, labels: labels))
             scripts[id] = Script(replay: replay, outputOffset: outputOffset, grid: grid)
         }
     }

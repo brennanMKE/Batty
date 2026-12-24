@@ -196,6 +196,10 @@ public final class WindowRuntime {
     /// (`SessionDetailView.startupTrustBinding` calls `cancelStartupTrust`),
     /// or when this window is removed (`AppStateStore.removeWindow`).
     public internal(set) var pendingStartupTrusts: [ProjectStartupTrustRequest] = []
+    /// Projects that already run in this Mac's own Belfry and wait for the user
+    /// to cancel or to open a separate copy, oldest first; the dialog shows the
+    /// first. Written only by `AppStateStore`, as `pendingStartupTrusts` is.
+    public internal(set) var pendingRunningProjects: [ProjectRunningRequest] = []
     /// Called when `removeSession` empties `sessions`. Set by `AppStateStore`
     /// on new runtimes to close the owning window; `RootWindowView` replaces
     /// it with a closure that calls `NSWindow.performClose` on the live window.

@@ -429,11 +429,12 @@ public final class AppStateStore {
     /// Time source for the startup-command readiness deadline. Tests inject a
     /// `TestClock`.
     @ObservationIgnored var startupReadinessClock: any SchedulingClock = SystemClock()
-    /// Bounds a Project open's wait for the paired servers. Tests inject a
+    /// Bounds a Project open's wait for the paired servers and for this Mac's
+    /// own Belfry. Tests inject a
     /// `TestClock`.
     @ObservationIgnored var remoteListWaitClock: any SchedulingClock = SystemClock()
     /// The last Project open, which waits for the Project's folders and, when
-    /// they decide where it opens, the paired servers; tests await it.
+    /// they matter, this Mac's own Belfry and the paired servers; tests await it.
     @ObservationIgnored var projectOpenTask: Task<Void, Never>?
     /// The last question about the folders of open Projects on a server.
     @ObservationIgnored var remoteHomeFolderCheck: Task<Void, Never>?
@@ -693,6 +694,9 @@ public final class AppStateStore {
         let isLastWindow = !windows.contains { $0.id != windowID }
         for request in windows.first(where: { $0.id == windowID })?.pendingStartupTrusts ?? [] {
             cancelStartupTrust(requestID: request.id)
+        }
+        for request in windows.first(where: { $0.id == windowID })?.pendingRunningProjects ?? [] {
+            resolveRunningProject(requestID: request.id, openSeparateCopy: false)
         }
         if let closing = windows.first(where: { $0.id == windowID }) {
             for session in closing.sessions {
@@ -2351,6 +2355,16 @@ public final class AppStateStore {
             presence: presence,
             home: NSHomeDirectory(),
             localServerKeyHashes: remoteServerDirectory.localServerKeyHashes)
+    }
+
+    /// The key of this Mac's own Belfry when `project` opens here because this
+    /// Mac is its server (`ProjectOpenTarget.isServersOwnMac`), else nil.
+    func ownServerKeyHash(for project: Project) -> String? {
+        ProjectOpenTarget.isServersOwnMac(
+            project: project,
+            remoteFlag: featureFlags.remoteTerminals,
+            gateOpen: remoteTerminalsEnabled,
+            localServerKeyHashes: remoteServerDirectory.localServerKeyHashes) ? project.remote?.serverKeyHash : nil
     }
 
     /// The folder that decides whether `project` opens here or on its server

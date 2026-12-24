@@ -158,6 +158,10 @@
                 that opens on a server can open on this Mac instead, for example with Remote Terminals off. Its approved
                 commands then ran here, without a question. Now Batty asks once more, says why the Project opens here, and
                 remembers that answer apart from the one for the server. All your other approvals stay as they are. (#1208)</li>
+                <li><strong>A Project isn't started twice on its own server.</strong> If you opened a Project from another Mac
+                and then opened it on the Mac that is its server, all its startup commands ran a second time. Batty now says
+                that the Project is already running in Belfry, and opens a separate copy only if you choose it.
+                <code>batty project open</code> needs <code>--new</code> for that. (#1136)</li>
                 <li><strong>Shared Projects stay the same on all your Macs.</strong> An edit made on a Mac whose clock was
                 behind could be ignored by the others. A save that failed was sent to the other Macs anyway, and a change
                 from another Mac that couldn't be saved was undone by your next edit. All three are fixed, and what another

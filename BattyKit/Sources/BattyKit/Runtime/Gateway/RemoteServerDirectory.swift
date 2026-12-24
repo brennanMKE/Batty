@@ -16,7 +16,14 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 @Observable
 public final class RemoteServerDirectory {
     /// The app's directory, the only one that asks this Mac's Belfry.
-    public static let shared = RemoteServerDirectory(localKeyHashes: { await BelfryLocalStatus.thisMacsKeyHashes() })
+    public static let shared: RemoteServerDirectory = {
+        if let own = UITestOwnBelfry(environment: ProcessInfo.processInfo.environment) {
+            return RemoteServerDirectory(localKeyHashes: { [own.pin] }, runningInOwnBelfry: { key, _ in key == own.pin ? own.terminals : nil })
+        }
+        return RemoteServerDirectory(
+            localKeyHashes: { await BelfryLocalStatus.thisMacsKeyHashes() },
+            runningInOwnBelfry: { await BelfryLocalStatus.runningTerminals(serverKeyHash: $0, projectID: $1) })
+    }()
 
     /// Sorted by short name; `name` is the short name.
     public private(set) var servers: [RemoteServerRef] = []
@@ -70,6 +77,7 @@ public final class RemoteServerDirectory {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let clock: any SchedulingClock
     @ObservationIgnored private let localKeyHashes: @Sendable () async -> Set<String>
+    @ObservationIgnored private let runningInOwnBelfry: @Sendable (_ serverKeyHash: String, _ projectID: UUID) async -> Int?
     @ObservationIgnored private let observeConnected: (@escaping @Sendable () -> Void) -> Void
     @ObservationIgnored private var observesConnections = false
     @ObservationIgnored private var isConnectionReloading = false
@@ -91,6 +99,7 @@ public final class RemoteServerDirectory {
         defaults: UserDefaults = .standard,
         clock: any SchedulingClock = SystemClock(),
         localKeyHashes: @escaping @Sendable () async -> Set<String> = { [] },
+        runningInOwnBelfry: @escaping @Sendable (_ serverKeyHash: String, _ projectID: UUID) async -> Int? = { _, _ in nil },
         observeConnected: @escaping (@escaping @Sendable () -> Void) -> Void = { handler in
             GatewayClient.shared.observeStatus { status in
                 if case .connected = status { handler() }
@@ -100,6 +109,7 @@ public final class RemoteServerDirectory {
         self.clock = clock
         self.observeConnected = observeConnected
         self.localKeyHashes = localKeyHashes
+        self.runningInOwnBelfry = runningInOwnBelfry
         self.calls = calls
         self.awaitConnected = awaitConnected
         self.gateOn = gateOn
@@ -235,6 +245,36 @@ public final class RemoteServerDirectory {
         let hashes = await localKeyHashes()
         guard gateOn() else { return }
         setLocalServerKeyHashes(hashes)
+    }
+
+    /// How many terminals of the Project run in this Mac's own Belfry with
+    /// that key; only with the gate open. Nil when it doesn't say, or not
+    /// within `limit`: the question may go on, but nobody waits for it.
+    func runningTerminals(ofProject projectID: UUID, serverKeyHash: String, atMost limit: Duration, clock: any SchedulingClock) async -> Int? {
+        guard gateOn() else { return nil }
+        let question = runningInOwnBelfry
+        return await Self.answer(within: limit, clock: clock) { await question(serverKeyHash, projectID) }
+    }
+
+    /// `refreshLocalServerKeys()`, but nobody waits longer than `limit`: an
+    /// answer that comes later is still taken.
+    func refreshLocalServerKeys(atMost limit: Duration, clock: any SchedulingClock) async {
+        guard gateOn() else { return }
+        _ = await Self.answer(within: limit, clock: clock) { [weak self] in await self?.refreshLocalServerKeys() }
+    }
+
+    private static func answer<Value: Sendable>(
+        within limit: Duration, clock: any SchedulingClock, to question: @escaping @Sendable () async -> Value?
+    ) async -> Value? {
+        let (answers, answer) = AsyncStream<Value?>.makeStream()
+        Task { answer.yield(await question()) }
+        let timeLimit = Task {
+            await clock.sleep(for: limit)
+            answer.yield(nil)
+        }
+        defer { timeLimit.cancel() }
+        var iterator = answers.makeAsyncIterator()
+        return await iterator.next() ?? nil
     }
 
     private func setLocalServerKeyHashes(_ hashes: Set<String>) {

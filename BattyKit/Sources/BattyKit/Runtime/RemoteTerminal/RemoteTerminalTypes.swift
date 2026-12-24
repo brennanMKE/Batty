@@ -165,7 +165,8 @@ extension TerminalInfo {
     /// checks a device's key, and no Batty creates on the server itself.
     nonisolated var placementLabels: [String: String] {
         if parent == nil, case .device = creator { return labels }
-        return labels.filter { $0.key != ProjectSlotRequest.projectLabel && $0.key != ProjectSlotRequest.slotLabel }
+        let placing = [ProjectSlotRequest.projectLabel, ProjectSlotRequest.slotLabel, ProjectRuns.projectLabel, ProjectRuns.slotLabel]
+        return labels.filter { !placing.contains($0.key) }
     }
 }
 
