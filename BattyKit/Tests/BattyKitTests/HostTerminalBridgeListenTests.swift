@@ -11,6 +11,8 @@ nonisolated struct HostTerminalBridgeListenTests {
     final class Harness: @unchecked Sendable {
         let tabID = UUID()
         let transport: FakeTransport
+        /// The shell in Batty, for a helper that can't be reached.
+        let local = FakeTransport()
         let sink = FakeSurfaceSink()
         let clock = TestClock()
         let announced = AsyncMailbox<Void>()
@@ -19,10 +21,11 @@ nonisolated struct HostTerminalBridgeListenTests {
         let program = AsyncMailbox<HostProgramEvent>()
         let bridge: HostTerminalBridge
 
-        init(keepsRunningAfterQuit: Bool = true, outcome: HostTerminalBridge.RestoreOutcome? = .attach) {
+        init(keepsRunningAfterQuit: Bool = true, outcome: HostTerminalBridge.RestoreOutcome? = .attach, fallback: Bool = false) {
+            let shell: @Sendable () -> any TerminalTransport = { [local] in local }
             transport = FakeTransport(keepsRunningAfterQuit: keepsRunningAfterQuit)
             let inputs = HostSpawnInputs(tabID: tabID, paneID: nil, sessionID: nil, commandOverride: nil, shell: "/bin/zsh", workingDirectory: "/tmp", baseEnvironment: [:], resourcesDirectory: nil, homeDirectory: "/Users/me", bundlePath: "/App.app", cursorBlink: true, termProgramVersion: "v")
-            bridge = HostTerminalBridge(tabID: tabID, inputs: inputs, transport: transport, mode: .restore)
+            bridge = HostTerminalBridge(tabID: tabID, inputs: inputs, transport: transport, mode: .restore, fallback: fallback ? shell : nil)
             bridge.setSink(sink)
             let (announced, ended, program) = (announced, ended, program)
             bridge.observeAlerts(clock: clock) { announced.put(()) }

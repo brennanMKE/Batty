@@ -90,6 +90,24 @@ final class BellIntakeTests {
         #expect(tab.bellCount == 2)
     }
 
+    /// "needs your permission" right after "Done", from a program in the helper
+    /// (#1174). libghostty would tell only of the first.
+    @Test func theSecondNotificationInASecondIsInTheFeed() async throws {
+        let store = makeStore()
+        let (session, pane, _) = unfocusedTab(store)
+        let transport = FakeTransport()
+        let tab = TabRuntime(hostBridgeFactory: HostBridgeFactory { id, inputs in HostTerminalBridge.makeLive(tabID: id, inputs: inputs, transport: transport) })
+        try #require(session.tree.splitPane(id: pane.id, direction: .vertical, tabs: [tab], movesFocus: false, isSessionSelected: true) != nil)
+        tab.hostBridge?.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        transport.emit(.output(Data("\u{1B}]9;Done\u{07}\u{1B}]9;needs your permission\u{07}".utf8)))
+        // What the surface makes of the same output.
+        tab.terminalDelegate.terminalDidRequestDesktopNotification(title: "", body: "Done")
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        #expect(store.bellFeed.entries.map(\.message) == ["needs your permission", "Done"])
+        #expect(store.bellFeed.entries.map(\.repeatCount) == [1, 1])
+        #expect(tab.unseenBellCount == 2)
+    }
+
     @Test func focusedTabBelThroughTheDelegateWhileActiveAddsNoEntryButCounts() {
         let store = makeStore()
         let session = store.sessions[0]

@@ -93,7 +93,22 @@ Two distinct event kinds enter the pipeline:
   `TerminalSurfaceDesktopNotificationDelegate` reports the title and
   body to `TerminalDelegateProxy`. libghostty passes on at most one a second
   for a terminal, and the same text not again within 5 seconds, so the second
-  of two notifications a program sends at once is lost.
+  of two notifications a program sends at once is lost. That holds only for a
+  Tab libghostty runs itself (Keep terminals running off).
+
+**Who tells what (#1174).** Each alert has one source, fixed when the Tab is
+made (`TabRuntime.notificationsComeFromBytes`):
+
+| Tab | Bells | Notifications |
+|---|---|---|
+| In BattyHost, on a server, or moved to a shell inside Batty because the helper is missing | its surface, once it is drawn; the bridge until then | the bridge |
+| Run by libghostty (Keep terminals running off) | surface | surface |
+
+The bridge finds them with `TerminalAlertScanner` in the output that it
+passes on. `TerminalAlertRelay` hands them to the Tab. Its limit
+(`AlertFlood`) is five notifications in 5 seconds; of more than that the
+last one comes when the 5 seconds are over, and the same text again within
+5 seconds counts once.
 
 `TerminalDelegateProxy` hands both event kinds synchronously to
 `TabRuntime` (`onRingBell` / `onDesktopNotification`), passing the ring
@@ -109,11 +124,12 @@ turn later, but intake never reads them.
 **A restored Tab that hasn't been shown** has no surface. Its bridge
 (`RemoteTerminalBridge`, #1253, or `HostTerminalBridge`, #1156) listens to
 the output and finds the same bells and notifications with
-`TerminalAlertScanner`. `TerminalAlertRelay` hands over at most one bell and
-the last notification per main-queue turn, through
+`TerminalAlertScanner`. `TerminalAlertRelay` hands over at most one bell a
+second, and the notifications, through
 `TabRuntime.receiveRingBell(at:)` and `receiveDesktopNotification(title:body:at:)`,
-so the rules below are the same. Alerts in the first replay stay quiet; those
-in a later reconnect's replay ring once for a remote Tab. A local one's
+so the rules below are the same. Alerts in the first replay stay quiet. Those
+in a later reconnect's replay ring once for a remote Tab, shown or not: one
+bell and the last notification stand for all of them. A local one's
 stay quiet, since the helper doesn't say which part is new. Alerts from while
 Batty was closed are #1008.
 

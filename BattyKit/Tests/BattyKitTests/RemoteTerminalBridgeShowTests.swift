@@ -38,7 +38,7 @@ nonisolated struct RemoteTerminalBridgeShowTests {
         }
     }
 
-    /// The alerts the surface tells of: a quiet replay's stay quiet.
+    /// The alerts the surface tells of: a quiet replay's stay quiet. The Tab takes only the bells from it.
     private func rungBySurface(_ harness: Harness) -> [TerminalAlert] {
         var scanner = TerminalAlertScanner()
         var alerts: [TerminalAlert] = []
@@ -245,7 +245,7 @@ nonisolated struct RemoteTerminalBridgeShowTests {
         var expected: [TerminalAlert] = []
         var scanner = TerminalAlertScanner()
         scanner.feed(all) { alert, _ in expected.append(alert) }
-        #expect(expected.count == 3)
+        #expect(expected == [.bell, .notification(title: "", body: "ab"), .bell])
         // Nothing heard; inside é; inside a color; inside a notification.
         for start in [0, 3, 6, 15] {
             for end in start...all.count {
@@ -276,10 +276,12 @@ nonisolated struct RemoteTerminalBridgeShowTests {
                     var from = TerminalAlertScanner()
                     from.feed(all.prefix(start)) { _, _ in }
                     from.feed(all.subdata(in: start..<end)) { alert, _ in unheard.append(alert) }
-                    // One bell and the last notification stand for those in the history.
-                    #expect(merged.contains(.bell) == unheard.contains(.bell), place)
-                    #expect(merged.count == Set(unheard.map(String.init(describing:))).count, place)
-                    #expect(rung + unheard + onSurface == expected, place)
+                    // One bell stands for those in the history; the surface rings the later ones.
+                    let isBell = { (alert: TerminalAlert) in alert == .bell }
+                    #expect(merged.count(where: isBell) == (unheard.contains(.bell) ? 1 : 0), place)
+                    #expect((rung + unheard + onSurface).count(where: isBell) == 2, place)
+                    // The notification comes from the bridge, whichever stream had it.
+                    #expect((rung + merged).filter { !isBell($0) } == [.notification(title: "", body: "ab")], place)
                     #expect(harness.channel.opens.buffered.isEmpty, place)
                     // The next stream goes on where this one ended.
                     let next = try await harness.reopened(own)

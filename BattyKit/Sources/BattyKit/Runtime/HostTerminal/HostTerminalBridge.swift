@@ -264,8 +264,8 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     }
 
     /// `announce` is called when `takeAlerts` has something, and must only
-    /// queue. Alerts come from here only while the Tab isn't drawn; then its
-    /// surface tells them.
+    /// queue. Notifications come from here for as long as the Tab lives, since
+    /// libghostty drops some; bells only while it isn't drawn.
     func observeAlerts(clock: any SchedulingClock = SystemClock(), _ announce: @escaping @Sendable () -> Void) {
         let relay = TerminalAlertRelay(clock: clock, announce: announce)
         lock.withLock { alerts = relay }
@@ -425,7 +425,10 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         rejoining = listening == .on
         listening = .none
         // One that listened goes on hearing what is on its way.
-        if !rejoining { generation += 1 }
+        if !rejoining {
+            generation += 1
+            scanner = TerminalAlertScanner()
+        }
         let current = generation
         let action: Action
         switch currentMode {
@@ -536,11 +539,13 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         case .snapshot(let data):
             lock.withLock {
                 unconfirmedInput = nil
+                hearSnapshotLocked(data, isFirst: pendingSnapshot.isEmpty)
                 pendingSnapshot.append(data)
             }
         case .reattaching:
             lock.withLock {
                 pendingSnapshot = Data()
+                scanner = TerminalAlertScanner()
                 replacesScreen = true
                 heardProgram = false
                 if awaitsScreen {
@@ -562,7 +567,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             sink.receive(data)
             let shouldWait = lock.withLock {
                 receivedOutput = true
-                heardProgram = true
+                hearLocked(data, withBells: false)
                 endScreenWaitLocked()
                 unconfirmedInput = nil
                 bytesSinceWait += data.count
@@ -608,7 +613,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             guard !closed, eventGeneration == generation else { return .done }
             guard rejoining || listening != .none else { return .draw }
             if case .output(let data) = event {
-                hearLocked(data)
+                hearLocked(data, withBells: true)
                 return .done
             }
             guard rejoining else { return .listen }
@@ -627,11 +632,21 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         return step != .draw
     }
 
-    private func hearLocked(_ output: Data) {
+    /// Under the lock. The surface of a drawn Tab rings the bells.
+    private func hearLocked(_ output: Data, withBells: Bool) {
         heardProgram = true
         var found: [TerminalAlert] = []
-        scanner.feed(output) { alert, _ in found.append(alert) }
+        scanner.feed(output) { alert, _ in
+            if withBells || alert != .bell { found.append(alert) }
+        }
         alerts?.add(found)
+    }
+
+    /// Under the lock. Old output, so it rings nothing: only what it leaves
+    /// unfinished counts.
+    private func hearSnapshotLocked(_ data: Data, isFirst: Bool) {
+        if isFirst { scanner = TerminalAlertScanner() }
+        scanner.feed(data) { _, _ in }
     }
 
     private func listen(to event: TransportEvent, generation eventGeneration: Int) {
@@ -646,8 +661,8 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             }
             switch event {
             case .snapshot(let data):
-                // Old output: only what it leaves unfinished counts.
-                scanner.feed(data) { _, _ in }
+                // The scanner was made with the attach, or the reconnect.
+                hearSnapshotLocked(data, isFirst: false)
                 return false
             case .reattaching:
                 listening = .attaching
@@ -774,6 +789,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         // without the other and send held input to the dead shell.
         restartAfterExit = false
         generation += 1
+        scanner = TerminalAlertScanner()
         pendingSnapshot = Data()
         replacesScreen = false
         let current = generation
