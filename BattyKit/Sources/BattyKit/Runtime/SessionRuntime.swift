@@ -79,6 +79,9 @@ public final class SessionRuntime: Identifiable {
     /// back to the Project. Only the terminal layout snapshot persists it,
     /// and a restore drops it once the Project is gone.
     public internal(set) var projectID: UUID?
+    /// The parts of the look that a Project left behind when the restore unlinked it. A server may
+    /// not learn them (`AppStateStore.lookIsGiven`) until the user sets them again.
+    @ObservationIgnored var formerProjectLook: SessionLook = []
     /// Set when the Session's Project opens on a server: ⌘T, ⌘D and the
     /// Tab bar's + create there. Written when the Session is built or
     /// restored, never from a view.
@@ -340,6 +343,14 @@ public final class SessionRuntime: Identifiable {
     }
 }
 
+/// Parts of a Session's look. The raw value is stored in the terminal layout.
+nonisolated struct SessionLook: OptionSet, Sendable {
+    let rawValue: Int
+    static let name = SessionLook(rawValue: 1)
+    static let color = SessionLook(rawValue: 2)
+    static let symbol = SessionLook(rawValue: 4)
+}
+
 /// Where a remote-first Session's new terminals go.
 public struct SessionRemoteHome: Equatable, Sendable {
     public var server: RemoteServerRef
@@ -355,6 +366,7 @@ extension SessionRuntime {
     /// draws. Opening a Project and restoring a Session both link here.
     func linkProject(id: UUID, symbol: ProjectSymbol?, symbolName: String?) {
         projectID = id
+        formerProjectLook = []
         projectSymbol = symbol
         projectSymbolName = symbolName
     }
@@ -371,6 +383,7 @@ extension SessionRuntime {
     /// its look stays, and nothing it carried for the Project does.
     func unlinkProject() {
         projectID = nil
+        formerProjectLook = [.name, .color]
         remoteHome = nil
         remoteOverride = nil
         landedHere = nil

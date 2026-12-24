@@ -14,8 +14,8 @@ nonisolated protocol RemoteChannelTransport: Sendable {
     func send(_ body: Data, for context: BelfryTerminalContext, limit: Duration, total: Duration) -> RemoteChannelOutcome
 }
 
-/// `noClient`, `clientLacksChannel`, `hostLacksChannel`, `noAnswer`, `notPermitted`, `refused` and
-/// `unreachable` promise that nothing was done and nothing will be: `notify` then goes another way.
+/// `noClient`, `clientLacksChannel`, `hostLacksChannel`, `noAnswer`, `notPermitted`, `refused`,
+/// `unreachable` and `unsafeSocket` promise that nothing was done and nothing will be: `notify` then goes another way.
 /// Anything less certain is `pending` or `unknown`.
 nonisolated enum RemoteChannelOutcome: Equatable, Sendable {
     /// Batty's own answer, unread.
@@ -41,6 +41,8 @@ nonisolated enum RemoteChannelOutcome: Equatable, Sendable {
     case refused(RefusedReason)
     /// The connection to Belfry failed before anything was written.
     case unreachable
+    /// The socket can't be trusted with the terminal's secret, so nothing was sent.
+    case unsafeSocket
     /// The request was sent, but how it ended isn't known: the connection was lost, the time ran
     /// out, or the reply can't be understood. It may have been done.
     case unknown
@@ -55,7 +57,8 @@ nonisolated enum RemoteChannelOutcome: Equatable, Sendable {
 }
 
 nonisolated enum RemoteChannel {
-    /// The way to the Batty showing this terminal, or nil when there is none.
-    /// Has to agree with `RemoteVerbTable.channelIsBuilt`.
-    static func live(environment: [String: String]) -> (any RemoteChannelTransport)? { nil }
+    /// The way to the Batty showing this terminal, or nil when the environment has none.
+    static func live(environment: [String: String]) -> (any RemoteChannelTransport)? {
+        BelfryChannelTransport.make(environment: environment)
+    }
 }

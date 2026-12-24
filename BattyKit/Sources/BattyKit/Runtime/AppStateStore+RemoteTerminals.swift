@@ -61,6 +61,7 @@ extension AppStateStore {
         wireCreateRefusal(tab)
         wireRegistry(tab, spec: spec)
         wireDemotion(tab)
+        wireProgramRequests(tab)
         // A reconnect can put the Tab first in its Session.
         if let session = window.sessions.first(where: { $0.tree.allPanes.contains { $0 === pane } }) {
             dropAutomaticLook(for: session)
@@ -246,6 +247,7 @@ extension AppStateStore {
         wireCreateRefusal(tab)
         wireRegistry(tab, spec: spec)
         wireDemotion(tab)
+        wireProgramRequests(tab)
         window.focusPane(id: newPane.id)
         return tab
     }
@@ -295,6 +297,15 @@ extension AppStateStore {
                 String(localized: "Another client took control of \u{201C}\(title)\u{201D}")
             }
             recordRemoteDemotion(tabID: tab.id, message: message)
+        }
+    }
+
+    /// Sends what programs in the Tab's terminal ask to `programRequestChanged`. Set before the
+    /// bridge's first main-queue hop, since a request nobody hears is never answered.
+    func wireProgramRequests(_ tab: TabRuntime) {
+        tab.remote?.onProgramRequest = { [weak self, weak tab] event in
+            guard let self, let tab else { return }
+            programRequestChanged(event, on: tab)
         }
     }
 

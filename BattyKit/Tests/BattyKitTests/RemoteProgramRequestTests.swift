@@ -258,10 +258,13 @@ struct RemoteProgramRequestTests {
         expectHidden(["HIDDEN", view.tabs[0].id.uuidString], in: try bytes(.list, store, tab))
     }
 
-    private func project(in store: AppStateStore, linkedTo session: SessionRuntime) throws -> Project {
+    /// A Project that opens on `server`, or on this Mac.
+    private func project(in store: AppStateStore, linkedTo session: SessionRuntime, on server: RemoteServerRef? = Self.server) throws -> Project {
         var project = Project(name: "Family Help Desk", rootPath: "/Users/me/HIDDEN-ROOT", color: .teal,
                               layout: ProjectLayout(root: .pane(.terminal(tabs: [ProjectTab()]))))
         project.symbol = .hammer
+        project.remote = server.map { ProjectRemote(serverKeyHash: $0.pin, serverName: $0.name, rootPath: "~/HIDDEN-REMOTE-ROOT") }
+        project.opensOn = server == nil ? .thisMac : .remote
         try store.projectStore.upsert(project)
         store.windows[0].applyProjectIdentity(project, to: session)
         return project
@@ -279,6 +282,114 @@ struct RemoteProgramRequestTests {
             #expect(info.symbol == "hammer")
             #expect(info.project == "Family Help Desk")
         }
+    }
+
+    @Test func aProjectOnItsOwnServerIsNamed() throws {
+        let tab = remoteTab()
+        let mine = session([PaneRuntime(tabs: [localTab(), tab])])
+        let store = makeStore([mine])
+        _ = try project(in: store, linkedTo: mine)
+        #expect(try listed(store, tab).project == "Family Help Desk")
+        #expect(try listed(store, tab).name == "Family Help Desk")
+    }
+
+    /// Every answer about the Session is the one for a Session without a Project.
+    private func expectWithheld(_ store: AppStateStore, _ tab: TabRuntime) throws {
+        for verb in [ChannelVerb.list, .sessionInfo] {
+            let info = try listed(store, tab, verb)
+            #expect(info.name == "Session")
+            #expect(info.color == nil && info.symbol == nil && info.project == nil)
+            expectHidden(["Family Help Desk", "teal", "hammer", "HIDDEN"], in: try bytes(verb, store, tab))
+        }
+    }
+
+    @Test func aProjectOnThisMacIsWithheld() throws {
+        let tab = remoteTab()
+        let mine = session([PaneRuntime(tabs: [localTab(), tab])])
+        let store = makeStore([mine])
+        _ = try project(in: store, linkedTo: mine, on: nil)
+        try expectWithheld(store, tab)
+        // Nothing tells whether the name is the user's own, so theirs is withheld too.
+        store.windows[0].renameSession(id: mine.id, to: "HIDDEN-OWN-NAME")
+        try expectWithheld(store, tab)
+    }
+
+    @Test func aProjectOnAnotherServerIsWithheld() throws {
+        let tab = remoteTab()
+        let theirs = remoteTab(Self.otherServer)
+        let mine = session([PaneRuntime(tabs: [theirs, tab])])
+        let store = makeStore([mine])
+        _ = try project(in: store, linkedTo: mine, on: Self.otherServer)
+        try expectWithheld(store, tab)
+        #expect(try listed(store, theirs).name == "Family Help Desk")
+    }
+
+    /// The server is saved, but the Project is set to open on this Mac.
+    @Test func aProjectThatOnlyRemembersTheServerIsWithheld() throws {
+        let tab = remoteTab()
+        let mine = session([PaneRuntime(tabs: [localTab(), tab])])
+        let store = makeStore([mine])
+        var project = try project(in: store, linkedTo: mine)
+        project.opensOn = .thisMac
+        try store.projectStore.upsert(project)
+        try expectWithheld(store, tab)
+    }
+
+    @Test func aOneOffServerIsNamed() throws {
+        let tab = remoteTab()
+        let mine = session([PaneRuntime(tabs: [tab])])
+        let store = makeStore([mine])
+        _ = try project(in: store, linkedTo: mine, on: nil)
+        mine.remoteOverride = ProjectRemote(serverKeyHash: Self.server.pin, serverName: Self.server.name, rootPath: "~")
+        #expect(try listed(store, tab).project == "Family Help Desk")
+        mine.remoteOverride = ProjectRemote(serverKeyHash: Self.otherServer.pin, serverName: Self.otherServer.name, rootPath: "~")
+        try expectWithheld(store, tab)
+    }
+
+    @Test func aFormerProjectsLookIsWithheldUntilTheUserSetsIt() throws {
+        let tab = remoteTab()
+        let mine = session([PaneRuntime(tabs: [tab])])
+        let store = makeStore([mine])
+        _ = try project(in: store, linkedTo: mine)
+        mine.unlinkProject()
+        try #require(mine.titleOverride && mine.colorOverride)
+        try expectWithheld(store, tab)
+        store.renameSession(id: mine.id, to: "Help Desk")
+        #expect(try listed(store, tab).name == "Help Desk")
+        #expect(try listed(store, tab).color == nil)
+        // The same color again is the user's choice too.
+        store.windows[0].setSessionColor(id: mine.id, to: mine.colorIndex)
+        #expect(try listed(store, tab).color == "teal")
+        #expect(store.windows[0].setSessionSymbol(id: mine.id, to: "sailboat"))
+        #expect(try listed(store, tab).symbol == "sailboat")
+    }
+
+    /// An answer without a question would tell the program that it guessed right.
+    @Test func aWithheldNameIsAskedAlthoughItIsEqual() throws {
+        let fixture = ProgramChangeFixture()
+        let tab = fixture.remoteTab()
+        let mine = fixture.session([fixture.localTab(), tab], title: "Family Help Desk")
+        let store = fixture.store([mine])
+        var project = try project(in: store, linkedTo: mine, on: nil)
+        for args in [["name": ChannelJSON.string("Family Help Desk")], ["name": .string("Another")]] {
+            try fixture.send(.sessionRename, args, from: tab, to: store)
+            let question = try #require(try fixture.question(tab))
+            #expect(question.rows.map(\.before) == ["Family Help Desk"])
+            try fixture.offers(tab).decline(try #require(try fixture.offers(tab).offer).id)
+        }
+        try fixture.send(.sessionSet, ["color": .string("teal")], from: tab, to: store)
+        #expect(try fixture.question(tab)?.rows.map(\.label) == ["Color"])
+        try fixture.allow(tab)
+        #expect(fixture.answers.map(\.status) == [.declined, .declined, .ok])
+        #expect(fixture.answers.last?.result(as: ChannelSessionEdit.self)?.changed == true)
+
+        // On the Project's own server the same name needs no question.
+        let server = ProgramChangeFixture.server
+        project.remote = ProjectRemote(serverKeyHash: server.pin, serverName: server.name, rootPath: "~")
+        project.opensOn = .remote
+        try store.projectStore.upsert(project)
+        #expect(try fixture.answer(.sessionRename, ["name": .string("Family Help Desk")], from: tab, to: store)
+            .result(as: ChannelSessionEdit.self)?.changed == false)
     }
 
     @Test func aColorAndSymbolTheUserPickedAreGiven() throws {

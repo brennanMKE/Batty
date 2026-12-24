@@ -897,7 +897,7 @@ a relaunch, when `pane output` refuses the Tab. Anything else that arrives on it
 
 | Scenario | Does | Checks |
 |---|---|---|
-| `create` | `remote open --cwd <folder> -- <program>` | Role; the same id in the shell, in `belfry-beta list` and in `remote list`; the folder; the program's lines in `remote output` and on the Tab's screen; the title; that the Tab takes requests (**known failure**, below) |
+| `create` | `remote open --cwd <folder> -- <program>` | Role; the same id in the shell, in `belfry-beta list` and in `remote list`; the folder; the program's lines in `remote output` and on the Tab's screen; the title; that the Tab takes requests |
 | `drop` | Stops the relay, prints three lines, starts it | `remote list` says `unreachable` meanwhile; then the same Tabs, control again, every line once, no new terminal. A second drop is joined to the screen without drawing it again |
 | `half-open` | `SIGSTOP` for the server for 45 s, then `SIGCONT` | The Tab notices (**known failure**, #0921); `ping` answers; then as `drop` |
 | `relaunch` | Quits, prints two lines, opens | The same Tabs with the same ids, once; control; the shell is alive; every line once |
@@ -915,9 +915,7 @@ run. The VM runner never runs it here. `result.json` has its commit under `belfr
 
 **Known failures.** `KNOWN` in `remote-loop-check.py` names each check that fails because of an open issue.
 Such a check doesn't fail the run, but the CHECK line counts it. When it passes, the run is FAILED until the
-line is removed, so a fix can't go unnoticed. `create/takes-requests`: Batty reads what a server offers only
-at some later call, so after `belfry hosts pair` the first Tab attaches without saying that it takes requests
-or where its output ends. Its first reconnect repairs both.
+line is removed, so a fix can't go unnoticed.
 
 Each scenario can run alone; together they always run in this order. Every scenario also checks that the
 app's pid is the same before and after (`off`, `relaunch` and `view-only`: that it changed), and the exit

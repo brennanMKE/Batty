@@ -1937,6 +1937,8 @@ public final class AppStateStore {
             self?.tailnet.entryRemoved(port: entry.port)
             self?.serverRemoved(entry)
         }
+        // At once, not when a Pane first shows: a program can ask from a Tab the user hasn't looked at yet.
+        for tab in remoteTabs() { wireProgramRequests(tab) }
         localFolders.foldersInUse = { [weak self] in self?.remoteHomeFolders() ?? [] }
         localFolders.presenceChanged = { [weak self] path in self?.folderPresenceChanged(path) }
         unlinkDeletedProjects(in: restoredWindows)
@@ -2246,6 +2248,7 @@ public final class AppStateStore {
             for tab in session.tree.allPanes.flatMap(\.tabs) where tab.isRemote {
                 wireCreateRefusal(tab)
                 wireDemotion(tab)
+                wireProgramRequests(tab)
             }
         }
         if opened.opensRemotely, let remote = opened.remote, case .thisMac(let root) = openTarget,

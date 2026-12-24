@@ -15,8 +15,8 @@ struct MCPInstructionsTests {
         MCPToolListing(catalog: catalog, loaded: [])
     }
 
-    static func remote(_ catalog: MCPToolCatalog, all: Bool) -> MCPToolListing {
-        MCPToolListing(catalog: catalog, loaded: all ? Set(MCPToolGroup.allCases) : [], remoteTerminal: true)
+    static func remote(_ catalog: MCPToolCatalog, all: Bool, channel: Bool = false) -> MCPToolListing {
+        MCPToolListing(catalog: catalog, loaded: all ? Set(MCPToolGroup.allCases) : [], remoteTerminal: true, channelIsBuilt: channel)
     }
 
     private func catalog(_ flags: FeatureFlags = MCPToolCatalogTests.flagOn) -> MCPToolCatalog {
@@ -383,23 +383,33 @@ extension MCPInstructionsTests {
             #expect(hint.tools.allSatisfy(everyListing.isListed))
         }
         let text = MCPInstructions.text(environment: Self.belfry, listing: Self.remote(catalog(), all: false), cliName: "batty-beta", own: .beta)
-        #expect(text.contains("- Attention: `notify` with `title`; it rings on the Mac showing this terminal. Don't pass `tab`."))
+        #expect(text.contains("- Attention: `notify` with `title`; it rings on the Mac showing this terminal. Leave `tab` out for this Tab."))
         #expect(!text.contains("bell_list"))
     }
 
-    @Test func remoteTerminalHintsProjectCreateOnceTheChannelIsBuilt() throws {
-        var listing = Self.remote(catalog(), all: true)
-        listing.channelIsBuilt = true
-        let hints = MCPInstructions.applicableHints(listing: listing, remoteTerminal: true)
-        #expect(hints.map(\.tools) == [["notify"], ["project_create", "background_list"]])
-        let text = MCPInstructions.text(environment: Self.belfry, listing: listing, cliName: "batty-beta", own: .beta)
-        #expect(text.contains("- Save this Session as a Project: `project_create` with `from-session`"))
-        #expect(text.count <= 1_200, "\(text.count) characters")
+    /// Its own budget, beside the one without a channel.
+    @Test(arguments: [false, true])
+    func remoteTerminalInstructionsWithAChannel(allGroups: Bool) {
+        let environment = Self.belfry.merging(["BELFRY_STATUS_SECRET": "s3cret"]) { $1 }
+        let listing = Self.remote(catalog(), all: allGroups, channel: true)
+        let text = MCPInstructions.text(environment: environment, listing: listing, cliName: "batty-beta", own: .beta)
+        #expect(text.contains("`batty-beta` can ask the user's Batty about this terminal's own Session"))
+        #expect(text.contains("`batty-beta project create --from-session`; the user saves it in the Project Editor."))
+        #expect(!text.contains("Save Session as Project…"))
+        #expect(!text.contains("s3cret"))
+        #expect(listing.unloadedGroups == (allGroups ? [] : [.servers, .projects, .bells]))
+        #expect(text.count <= (allGroups ? 1_250 : 1_350), "\(text.count) characters")
+    }
 
-        var core = Self.remote(catalog(), all: false)
-        core.channelIsBuilt = true
+    /// The hint comes with the group its tools are in.
+    @Test func remoteTerminalHintsProjectCreateWithAChannel() {
+        let project = ["project_create", "background_list"]
+        #expect(MCPInstructions.applicableHints(listing: Self.remote(catalog(), all: true, channel: true), remoteTerminal: true).map(\.tools) == [["notify"], project])
+        let core = Self.remote(catalog(), all: false, channel: true)
         #expect(MCPInstructions.applicableHints(listing: core, remoteTerminal: true).map(\.tools) == [["notify"]])
-        #expect(MCPInstructions.groupHints(for: .projects, listing: core, remoteTerminal: true).map(\.tools) == [["project_create", "background_list"]])
+        let added = MCPInstructions.groupHints(for: .projects, listing: core, remoteTerminal: true)
+        #expect(added.map(\.tools) == [project])
+        #expect(added.first?.line.hasPrefix("Save this Session as a Project: `project_create` with `from-session`") == true)
     }
 
     @Test func remoteTerminalInstructionsPointAtBelfryContext() {

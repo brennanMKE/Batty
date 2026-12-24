@@ -14,19 +14,15 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// Belfry's own error text is neither printed nor logged, and the terminal's secret leaves this
 /// type only in its header.
 nonisolated struct BelfryChannelTransport: RemoteChannelTransport, CustomStringConvertible {
-    static let socketKey = "BELFRY_SOCKET"
-    /// Belfry takes either for a request, so the one that can do less goes first.
-    static let secretKeys = ["BELFRY_STATUS_SECRET", "BELFRY_CONTROL_SECRET"]
     /// The longest `wait` Belfry takes.
     static let maxWaitSeconds = 120
 
     private let secret: String
-    /// Nil when nothing trustworthy answers.
-    private let connect: @Sendable () -> (any BelfryConnection)?
+    private let connect: @Sendable () -> Result<any BelfryConnection, BelfrySocketConnection.Failure>
     private let now: @Sendable () -> ContinuousClock.Instant
 
     init(
-        secret: String, connect: @escaping @Sendable () -> (any BelfryConnection)?,
+        secret: String, connect: @escaping @Sendable () -> Result<any BelfryConnection, BelfrySocketConnection.Failure>,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.secret = secret
@@ -38,19 +34,19 @@ nonisolated struct BelfryChannelTransport: RemoteChannelTransport, CustomStringC
 
     /// Nil without Belfry's socket or a secret of the terminal.
     static func make(environment: [String: String]) -> BelfryChannelTransport? {
-        guard let path = environment[socketKey], !path.isEmpty, let secret = secret(in: environment) else { return nil }
+        guard BelfryTerminalContext.hasChannel(in: environment), let path = environment[BelfryTerminalContext.socketKey],
+              let secret = BelfryTerminalContext.channelSecret(in: environment) else { return nil }
         return BelfryChannelTransport(secret: secret, connect: { BelfrySocketConnection.open(path: path) })
-    }
-
-    /// Anything but visible ASCII can't be a secret of Belfry's, and could end the header early.
-    static func secret(in environment: [String: String]) -> String? {
-        secretKeys.lazy.compactMap { environment[$0] }
-            .first { !$0.isEmpty && $0.utf8.allSatisfy { (0x21...0x7E).contains($0) } }
     }
 
     func send(_ body: Data, for context: BelfryTerminalContext, limit: Duration, total: Duration) -> RemoteChannelOutcome {
         let deadline = now() + total
-        guard let connection = connect() else { return .unreachable }
+        let connection: any BelfryConnection
+        switch connect() {
+        case .success(let opened): connection = opened
+        case .failure(.connect): return .unreachable
+        case .failure(.folder), .failure(.peer): return .unsafeSocket
+        }
         defer { connection.close() }
         let request = request(body, terminalID: context.terminalID, limit: limit)
         // After a partial write a reply may still come: Belfry can refuse a request it hasn't read to the end.

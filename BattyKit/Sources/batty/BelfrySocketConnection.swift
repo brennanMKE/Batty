@@ -53,13 +53,13 @@ nonisolated final class BelfrySocketConnection: BelfryConnection {
 
     deinit { close() }
 
-    /// Nil, with the reason logged, when there is no Belfry to trust at `path`.
-    static func open(path: String) -> BelfrySocketConnection? {
+    /// Logs why when there is no Belfry to trust at `path`.
+    static func open(path: String) -> Result<any BelfryConnection, Failure> {
         do throws(Failure) {
-            return try BelfrySocketConnection(path: path)
+            return .success(try BelfrySocketConnection(path: path))
         } catch {
             logger.notice("no connection to Belfry: \(String(describing: error), privacy: .public)")
-            return nil
+            return .failure(error)
         }
     }
 

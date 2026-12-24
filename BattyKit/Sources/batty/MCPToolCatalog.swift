@@ -69,13 +69,22 @@ nonisolated struct MCPToolCatalog: Sendable {
 
     let payload: CapabilitiesPayload
     let tools: [MCPTool]
+    /// The tools that are listed differently where a request goes to the user's Batty, by name.
+    private let remoteTools: [String: MCPTool]
 
     init(payload: CapabilitiesPayload) {
         self.payload = payload
         self.tools = payload.verbs
             .filter { !Self.excludedVerbPaths.contains($0.name) }
-            .map(Self.tool(for:))
+            .map { Self.tool(for: $0) }
+        self.remoteTools = Dictionary(uniqueKeysWithValues: payload.verbs
+            .filter { MCPRemoteTools.unavailable[$0.name] != nil }
+            .map { Self.tool(for: $0, isRemote: true) }
+            .map { ($0.name, $0) })
     }
+
+    /// `tool` as a remote terminal with a channel lists it.
+    func remoteVersion(of tool: MCPTool) -> MCPTool { remoteTools[tool.name] ?? tool }
 
     static func toolName(forVerbPath verbPath: String) -> String {
         verbPath.replacingOccurrences(of: " ", with: "_")
@@ -95,13 +104,13 @@ nonisolated struct MCPToolCatalog: Sendable {
 
     /// MCP text names the tool's own parameters by schema key (`` `timeout` ``);
     /// `capabilities` and `--help` keep the CLI spelling.
-    private static func tool(for verb: CapabilitiesVerbPayload) -> MCPTool {
+    private static func tool(for verb: CapabilitiesVerbPayload, isRemote: Bool = false) -> MCPTool {
         let name = toolName(forVerbPath: verb.name)
-        let hidden = hiddenKeys(verb)
+        let hidden = hiddenKeys(verb).union(isRemote ? MCPRemoteTools.unavailable[verb.name] ?? [] : [])
         let spellings = MCPParameterText.spellings(for: verb, hidden: hidden)
         let mcpText = { (text: String) in MCPParameterText.rewrite(text, spellings: spellings) }
         var description = mcpText(verb.abstract)
-        if let notes = verb.agentNotes {
+        if let notes = (isRemote ? MCPRemoteTools.notes[verb.name] : nil) ?? verb.agentNotes {
             description += "\n\n" + mcpText(notes)
         }
         let constraints = verb.inputSchema.constraintDescriptions(excluding: hidden).map(mcpText)
@@ -111,14 +120,15 @@ nonisolated struct MCPToolCatalog: Sendable {
         var properties: [String: MCPJSONValue] = [:]
         for (key, property) in verb.inputSchema.properties where !hidden.contains(key) {
             var schema: [String: MCPJSONValue] = ["type": .string(property.type)]
-            let text = MCPToolText.description(tool: name, key: key, cliText: mcpText(property.description), rewrite: mcpText)
+            let text = (isRemote ? MCPRemoteTools.descriptions[verb.name]?[key] : nil)
+                ?? MCPToolText.description(tool: name, key: key, cliText: mcpText(property.description), rewrite: mcpText)
             if !text.isEmpty {
                 schema["description"] = .string(text)
             }
             if property.type == "array" {
                 schema["items"] = .object(["type": .string("string")])
             }
-            if let values = property.enumValues {
+            if let values = (isRemote ? MCPRemoteTools.enumValues[verb.name]?[key] : nil) ?? property.enumValues {
                 schema["enum"] = .array(values.map(MCPJSONValue.string))
             }
             if let minimum = property.minimum {

@@ -17,6 +17,6 @@
 # changelog.html ("Per-release workflow" step 3) and deletes the draft.
 /drafts/
 
-# #1045: `--on` is new in 1.7.0. The live CLI reference stays at 1.6.x until
-# then; a 1.6.x release refreshes it from release/1.6.
+# #1045: `--on` is new in 1.6.7. The live CLI reference stays at an earlier
+# 1.6.x until then; that release refreshes it from release/1.6.
 /docs/cli/

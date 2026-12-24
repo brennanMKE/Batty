@@ -45,7 +45,7 @@ nonisolated struct RemoteTerminalBridgeLinkRequestTests {
 
     @Test func controllerAttachAcceptsOpen1() async throws {
         let open = try await Harness().start()
-        #expect(open.advertisement?.accepts == ["open/1"])
+        #expect(open.advertisement?.accepts.contains("open/1") == true)
         #expect(open.advertisement?.app?.hasPrefix("Batty/") == true)
     }
 
@@ -54,7 +54,7 @@ nonisolated struct RemoteTerminalBridgeLinkRequestTests {
         _ = try await harness.live()
         harness.bridge.reattach(role: .controller)
         let second = try #require(await harness.channel.opens.next())
-        #expect(second.advertisement?.accepts == ["open/1"])
+        #expect(second.advertisement?.accepts.contains("open/1") == true)
     }
 
     @Test func observerAttachAcceptsNothing() async throws {

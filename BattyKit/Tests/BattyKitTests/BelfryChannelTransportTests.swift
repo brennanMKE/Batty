@@ -2,6 +2,7 @@
 
 import BattyChannelCore
 import BattyCLICore
+import Darwin
 import Foundation
 import os
 import Testing
@@ -68,7 +69,7 @@ struct BelfryChannelTransportTests {
             secret: Self.secret,
             connect: {
                 opened.withLock { $0 += 1 }
-                return shared
+                return .success(shared)
             },
             now: { Self.start })
         let outcome = transport.send(body, for: context, limit: limit, total: total)
@@ -120,11 +121,11 @@ struct BelfryChannelTransportTests {
 
     @Test func statusSecretFirstThenControl() {
         let (status, control) = ("BELFRY_STATUS_SECRET", "BELFRY_CONTROL_SECRET")
-        #expect(BelfryChannelTransport.secret(in: [status: "a", control: "b"]) == "a")
-        #expect(BelfryChannelTransport.secret(in: [control: "b"]) == "b")
-        #expect(BelfryChannelTransport.secret(in: [status: "", control: "b"]) == "b")
-        #expect(BelfryChannelTransport.secret(in: [status: "a\r\nBelfry-Client: x"]) == nil)
-        #expect(BelfryChannelTransport.secret(in: [:]) == nil)
+        #expect(BelfryTerminalContext.channelSecret(in: [status: "a", control: "b"]) == "a")
+        #expect(BelfryTerminalContext.channelSecret(in: [control: "b"]) == "b")
+        #expect(BelfryTerminalContext.channelSecret(in: [status: "", control: "b"]) == "b")
+        #expect(BelfryTerminalContext.channelSecret(in: [status: "a\r\nBelfry-Client: x"]) == nil)
+        #expect(BelfryTerminalContext.channelSecret(in: [:]) == nil)
     }
 
     @Test func withoutASocketOrASecretThereIsNoChannel() {
@@ -133,8 +134,8 @@ struct BelfryChannelTransportTests {
         #expect(BelfryChannelTransport.make(environment: socket) == nil)
         #expect(BelfryChannelTransport.make(environment: secret) == nil)
         #expect(BelfryChannelTransport.make(environment: secret.merging(["BELFRY_SOCKET": ""]) { $1 }) == nil)
-        // The CLI doesn't use it yet.
-        #expect(RemoteChannel.live(environment: socket.merging(secret) { $1 }) == nil)
+        #expect(RemoteChannel.live(environment: socket.merging(secret) { $1 }) is BelfryChannelTransport)
+        #expect(RemoteChannel.live(environment: socket) == nil)
     }
 
     // MARK: - Outcomes
@@ -268,8 +269,12 @@ struct BelfryChannelTransportTests {
     }
 
     @Test func aConnectionThatNeverOpenedIsUnreachable() {
-        let transport = BelfryChannelTransport(secret: Self.secret, connect: { nil })
+        let transport = BelfryChannelTransport(secret: Self.secret, connect: { .failure(.connect(ENOENT)) })
         #expect(transport.send(Data(), for: Self.context, limit: .seconds(10), total: .seconds(25)) == .unreachable)
+        for refused in [BelfrySocketConnection.Failure.folder, .peer] {
+            let transport = BelfryChannelTransport(secret: Self.secret, connect: { .failure(refused) })
+            #expect(transport.send(Data(), for: Self.context, limit: .seconds(10), total: .seconds(25)) == .unsafeSocket)
+        }
         let nothingWritten = send([], accepts: 0)
         #expect(nothingWritten.outcome == .unreachable)
         #expect(nothingWritten.connection.events.last == .close)
@@ -306,7 +311,7 @@ struct BelfryChannelTransportTests {
         ]
         for reply in replies {
             nonisolated(unsafe) let connection = ScriptedConnection([.bytes(reply)])
-            let transport = BelfryChannelTransport(secret: Self.secret, connect: { connection }, now: { Self.start })
+            let transport = BelfryChannelTransport(secret: Self.secret, connect: { .success(connection) }, now: { Self.start })
             let run = try ChannelDispatch(["list", "--json"], channel: transport)
             #expect(run.exitCode != 0 && !run.reports.isEmpty && !run.output.isEmpty)
             for text in run.reports + run.output + ["\(transport)", String(reflecting: transport)] {

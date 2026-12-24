@@ -41,6 +41,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private let writerLowWater: Int
     private let onStreamPaused: (@Sendable (UInt64) -> Void)?
     private let dataClock: any GatewayClock
+    private let capabilityAsks: GatewayCapabilityAsks
     private let dataLinger: Duration
     private let dataBudget: Int
     private let maxEventBatches: Int
@@ -140,6 +141,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         self.discovery = discovery
         self.onStreamPaused = onStreamPaused
         self.dataClock = dataClock
+        capabilityAsks = GatewayCapabilityAsks(clock: dataClock)
         self.tokenAskClock = tokenAskClock
         self.tokenAskBound = tokenAskBound
         self.dataLinger = dataLinger
@@ -371,6 +373,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             open: open,
             relay: relay,
             deliver: { [weak self] data in await self?.deliver(data, streamID: streamID, clientID: clientID) ?? false },
+            capabilityAsks: capabilityAsks,
             onEnd: { [weak self] ended in
                 guard let self else { return }
                 queue.async { self.streamEnded(ended, clientID: clientID) }

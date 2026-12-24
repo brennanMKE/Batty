@@ -314,7 +314,7 @@ private struct RemoteServerRow: View {
     let onSignOut: () -> Void
     /// Set only for a server that lists `open/1`.
     let linkPolicy: Binding<RemoteHostRequestPolicy>?
-    /// Set only when the server and this Batty both list `batty/1`.
+    /// Set only for a server that lists `client.requests`, once this Batty takes `batty/1`.
     let programPolicy: Binding<RemoteProgramRequestPolicy>?
     let onRemove: () -> Void
 

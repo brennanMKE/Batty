@@ -212,7 +212,7 @@ At the start of a session, run `env | grep -E '^(BATTY_|BELFRY_HOST=|BELFRY_TERM
 - Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd>` (not `--wait`): tell the user which Pane and what to answer, then `batty pane wait --pane <id>`; never answer it for them.
 - Close the Panes and Sessions you open when done, by the id `batty pane split` or `batty new` printed (`batty pane close --pane <id>`).
 
-In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac, which `batty` and `batty-beta` there can't control. Don't use the commands in these rules: there, most `batty` commands are refused, and `batty capabilities` says which. Two exceptions: `batty notify --title <text>` reaches the user's Mac, and the `server` commands, only when the user asks for them, use the Batty on the computer the terminal runs on. `belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in that terminal.
+In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac. Don't use the commands in these rules there: `batty capabilities` says which `batty` and `batty-beta` commands are refused. Those it marks `client` go to that Mac's Batty, about this terminal's own Session only, and the user allows each change. `batty notify --title <text>` reaches the user's Mac. The `server` commands, only when the user asks for them, use the Batty on the terminal's computer. `belfry context` (`belfry-beta context`) says what you can do there.
 If neither `BATTY_PANE_ID` nor `BELFRY_TERMINAL_ID` is set, you are not in Batty; ignore this section.
 ```
 ````
@@ -346,6 +346,17 @@ With Remote Terminals on and a server paired, the Project Editor shows a **Serve
 - **Dev servers at a Tailscale address** can need a setting first. Vite refuses names it doesn't know: add `.ts.net` to `server.allowedHosts`. Next.js in development can refuse its own files until the server's Tailscale name is in `allowedDevOrigins`. If the label says that nothing usable answers, start the dev server with `--host 127.0.0.1`.
 - **A sign-in that returns to `localhost`** on the server opens, but can't finish on this Mac, and a label says so. Use the tool's paste-the-code option instead.
 
+## Requests from programs
+
+A program in a remote terminal, such as an agent running `batty`, can ask the Batty you are looking at to change the Session its terminal is in: its name, color, symbol, Theme, background, Reminder or mute, or a Tab's name. A speech bubble appears on the Tab. Click it to see each old and new value, then choose **Allow** or **Don't Allow**. No setting lets a program change something without asking you.
+
+A program can also ask to save its Session as a Project, with a name, color, symbol and background picture, or to change the Project its Session belongs to. Then the button is **Review…**, which opens the Project Editor with everything filled in, and nothing is saved until you click **Save** there. It can't give a Project commands or a folder on this Mac.
+
+- Without asking, a program can send you a notification and read about its own Session: a name you chose, its layout, the titles and folders of its Tabs on the same server, and when a Reminder is due, but not a Reminder's text unless a program on that server set it. Once you have opened Background Sets, it can also see the names and descriptions of Batty's own pictures there, but not which ones you have downloaded. If it asks for one that isn't on your Mac yet, Batty downloads it only after you agree.
+- It never sees your other Sessions, or the names of Tabs on this Mac or on other servers.
+- **Settings › Remote Terminals** has **Requests from programs** for each server that supports it: **Ask First** (the default) or **Never**, which declines everything.
+- Only the Mac that controls the terminal gets requests.
+
 ## Limits and permissions
 
 The server decides what each paired Mac may do: for example, a Mac may be allowed only to observe. The server also limits how many terminals each Mac and its agents may run, and how fast new ones start. When the server refuses, Batty shows the server's reason in the Tab's strip, in Settings or in the command's error, for example "gordon already has 32 of 32 terminals from this Mac running. End one to start another." or "Too many new terminals on gordon. Try again in 20 seconds."
@@ -363,7 +374,8 @@ The `batty remote` commands work with remote terminals from a shell or an agent.
 - `batty project create` and `batty project edit` take `--remote` (a Paired Server), `--remote-root` (the Project's folder on that server; quote a `~`) and `--opens-on this-mac|remote`; `edit` also takes `--no-remote`, which removes the remote so the Project opens on this Mac.
 - `batty project open <name> --server <server>` opens the Project on that server this one time, without changing it; running it again focuses the Session already open there.
 - `batty tab close` and `batty pane close` on a remote Tab disconnect; the terminal keeps running.
-- In a remote terminal, `batty notify --title "Tests passed"` rings on every Mac showing that terminal, not on the server: a Bell Feed row on its Tab, and sound by that Mac's own setting. Long text is cut, and a second notification less than a second after the first may be dropped. In `tmux` it needs `tmux set -g allow-passthrough all` on the server; GNU `screen` isn't supported.
+- In a remote terminal, `batty notify --title "Tests passed"` shows on the Mac that controls the terminal, as a notification from a local terminal would, and says whether it was shown. Add `--sound` for sound. If the server's Belfry or that Mac's Batty is too old, or no Mac controls the terminal, it goes through the terminal's output instead: it rings on every Mac showing the terminal, long text is cut shorter, a second one less than a second after the first may be dropped, and `batty` can only say that it was sent. In `tmux` that way needs `tmux set -g allow-passthrough all` on the server; GNU `screen` isn't supported.
+- With a server's **Requests from programs** setting on **Never**, `batty notify` is declined.
 
 Every command takes `--server` with a short name, a full host name, or at least 8 characters of the server's key pin. Without it, `list` and `usage` cover every server, `open` picks the server New Remote Terminal would, and the others find the terminal on any server.
 
@@ -375,12 +387,12 @@ The MCP server has the same commands as tools. `remote_servers`, `remote_list`, 
 
 ### Batty commands inside a remote terminal
 
-In a remote terminal, `batty` (if installed on the server) can't reach the Batty on your Mac, except with `batty notify`, so commands that would act on the server's Batty instead are refused, and say what to do. What each command does there:
+In a remote terminal, `batty` (if installed on the server) can ask the Batty on the Mac that controls the terminal. That needs Belfry with request support on the server, and a Batty with it on both computers; without them those commands are refused and say which one to update. What each command does there:
 
-- **Reaches your Mac:** `batty notify`.
+- **Reaches your Mac:** `batty notify`, `batty id`, `batty list`, `batty session info`, `batty session rename`, `batty session set`, `batty session mute` and `unmute`, `batty session remind`, `batty reminder list` and `cancel`, `batty tab rename`, `batty background list`, `batty background apply`, `batty project create --from-session` and `batty project edit`. They work on the terminal's own Session and its Project, and Batty asks you before each change. The two `project` commands refuse options that name a command or a folder on your Mac.
 - **Acts on the server:** `batty server`, `batty status` and `batty ping`. They name the server and never start Batty there.
 - **Works as usual:** `batty capabilities`, `batty mcp`, `batty agent install` and `batty agent context`.
-- **Refused:** every other command. To open another terminal, choose **File > New Remote Terminal** on your Mac; to save a Project, **Projects > Save Session as Project…** there, with **Server** and **Open on** set to the server. For the terminals Belfry runs on the server, use the `belfry` commands.
+- **Refused:** every other command. To open another terminal, choose **File > New Remote Terminal** on your Mac; to open or make another Project, **File > Open Project** there. For the terminals Belfry runs on the server, use the `belfry` commands.
 
 `batty capabilities --json` gives the same answer for each command as `remoteTerminal`, and the MCP server lists only the tools that work there.
 

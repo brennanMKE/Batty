@@ -156,7 +156,9 @@ extension AppStateStore {
             else { return .invalid(fields.serverFolder != nil ? "remote-root" : "opens-on") }
             planned = placed
         }
-        var rows = editRows(from: stored, to: planned, wanted, newPicture: newPicture)
+        // An answer without a question would tell a server what `session.info` withholds from it.
+        let tellsLook = lookIsGiven([.name, .color, .symbol], of: location.session, to: server.pin)
+        var rows = editRows(from: stored, to: planned, wanted, newPicture: newPicture, tellsLook: tellsLook)
         if edit.fromSession {
             rows.append(Row(label: String(localized: "Layout"), before: nil, after: String(localized: "This Session's Panes and Tabs")))
         }
@@ -184,17 +186,18 @@ extension AppStateStore {
         }))
     }
 
-    /// Only what will differ.
-    private func editRows(from stored: Project, to planned: Project, _ wanted: Wanted, newPicture: Picture?) -> [Row] {
+    /// Only what will differ. Without `tellsLook`, also a requested name, color or symbol that is
+    /// already so.
+    private func editRows(from stored: Project, to planned: Project, _ wanted: Wanted, newPicture: Picture?, tellsLook: Bool) -> [Row] {
         var rows: [Row] = []
         func add(_ label: String, _ before: String, _ after: String, if isDifferent: Bool) {
             if isDifferent { rows.append(Row(label: label, before: before, after: after)) }
         }
-        add(Self.nameLabel, stored.name, planned.name, if: stored.name != planned.name)
+        add(Self.nameLabel, stored.name, planned.name, if: stored.name != planned.name || (!tellsLook && wanted.fields.name != nil))
         add(Self.colorLabel, Self.shownColor(stored), Self.shownColor(planned),
-            if: stored.color != planned.color || stored.customColorHex != planned.customColorHex)
+            if: stored.color != planned.color || stored.customColorHex != planned.customColorHex || (!tellsLook && wanted.fields.color != nil))
         add(Self.symbolLabel, Self.shownSymbol(stored), Self.shownSymbol(planned),
-            if: stored.symbol != planned.symbol || stored.customSymbolName != planned.customSymbolName)
+            if: stored.symbol != planned.symbol || stored.customSymbolName != planned.customSymbolName || (!tellsLook && wanted.fields.symbol != nil))
         rows += themeRows(from: stored.theme, to: planned.theme)
         add(Self.sharingLabel, Self.sharingText(stored.isShared), Self.sharingText(planned.isShared), if: stored.isShared != planned.isShared)
         let oldPicture = stored.background?.imagePath.map(pictureName(path:)) ?? ""

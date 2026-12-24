@@ -157,7 +157,7 @@ nonisolated enum RemoteChannelClient {
     private static func allowsTerminalRoute(after outcome: RemoteChannelOutcome) -> Bool {
         switch outcome {
         // For `noAnswer`, Belfry never told that Batty to proceed, and Batty acts only then.
-        case .hostLacksChannel, .clientLacksChannel, .noClient, .unreachable, .notPermitted, .refused, .noAnswer: true
+        case .hostLacksChannel, .clientLacksChannel, .noClient, .unreachable, .unsafeSocket, .notPermitted, .refused, .noAnswer: true
         case .pending, .unknown, .answer: false
         // Nothing was done, but another route would defeat the limit or the refusal.
         case .limited, .declined: false
@@ -216,6 +216,10 @@ nonisolated enum RemoteChannelClient {
             return Failure(status: "noClient", exitCode: XPCExitCode.appUnavailable, message: "No Batty controls this terminal.")
         case .unreachable:
             return Failure(status: "unreachable", exitCode: XPCExitCode.appUnavailable, message: "Belfry on \(host) isn't answering.")
+        case .unsafeSocket:
+            return Failure(
+                status: "unsafeSocket", exitCode: ExitCode.failure.rawValue,
+                message: "Batty doesn't trust Belfry's socket on \(host), so nothing was sent: another user owns it or its folder, or can write to the folder.")
         case .noAnswer:
             return Failure(
                 status: "noAnswer", exitCode: XPCExitCode.sessionTerminated,

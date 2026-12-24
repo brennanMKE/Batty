@@ -107,6 +107,14 @@ struct HostLayoutProjectRestoreTests {
         #expect(pane.tabs.first?.backgroundOverride == livePane.tabs.first?.backgroundOverride)
         #expect(pane.projectBackgroundSeed == nil)
         #expect(pane.tabs.first?.projectBackgroundSeed == nil)
+        // Still the Project's name and color, also after another launch, until the user sets them.
+        #expect(session.formerProjectLook == [.name, .color])
+        let again = restoredStore(fixture, HostLayoutSnapshot.capture(windows: restored.windows) { _ in nil })
+        let later = try self.session(opened.session.id, in: again)
+        #expect(later.projectID == nil)
+        #expect(later.formerProjectLook == [.name, .color])
+        again.windows[0].clearSessionName(id: later.id)
+        #expect(later.formerProjectLook == [.color])
     }
 
     /// A file that can't be decoded loads an empty list, and one that can't be

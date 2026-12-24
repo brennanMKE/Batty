@@ -100,14 +100,16 @@ actor MCPServer {
     private let serverName: String
     private let serverVersion: String
     private let remoteTerminal: Bool
+    private let hasChannel: Bool
     private let instructions: @Sendable (MCPToolListing) -> String
     private var inFlight: [MCPJSONValue: Task<Void, Never>] = [:]
     private var loadedGroups: Set<MCPToolGroup>
 
-    init(catalog: MCPToolCatalog, runner: MCPToolRunner, serverName: String, serverVersion: String, startupGroups: Set<MCPToolGroup>, remoteTerminal: Bool, instructions: @escaping @Sendable (MCPToolListing) -> String) {
+    init(catalog: MCPToolCatalog, runner: MCPToolRunner, serverName: String, serverVersion: String, startupGroups: Set<MCPToolGroup>, remoteTerminal: Bool, hasChannel: Bool = false, instructions: @escaping @Sendable (MCPToolListing) -> String) {
         self.catalog = catalog
         self.loadedGroups = startupGroups
         self.remoteTerminal = remoteTerminal
+        self.hasChannel = hasChannel
         self.instructions = instructions
         self.runner = runner
         self.serverName = serverName
@@ -210,7 +212,7 @@ actor MCPServer {
     private var listing: MCPToolListing { listing(loaded: loadedGroups) }
 
     private func listing(loaded: Set<MCPToolGroup>) -> MCPToolListing {
-        MCPToolListing(catalog: catalog, loaded: loaded, remoteTerminal: remoteTerminal)
+        MCPToolListing(catalog: catalog, loaded: loaded, remoteTerminal: remoteTerminal, channelIsBuilt: hasChannel)
     }
 
     /// Any catalog tool runs, listed or not: a host that validates names
@@ -292,7 +294,7 @@ actor MCPServer {
             write(.object(["jsonrpc": .string("2.0"), "method": .string("notifications/tools/list_changed")]), output: output)
         }
         let names = Set(requested.flatMap(listing.toolNames))
-        let tools = catalog.tools.filter { names.contains($0.name) }.map(\.listEntry)
+        let tools = catalog.tools.filter { names.contains($0.name) }.map { listing.shown($0).listEntry }
         // Hints come back on every enable, so a host that dropped them recovers.
         var hintBase = listing(loaded: loadedGroups.subtracting(requested))
         var hints: [String] = []

@@ -55,6 +55,7 @@ struct HostLayoutDamageTests {
                 session.landedServerName = "here"
                 session.landedRoot = "/tmp/here"
                 session.chosenSymbolName = "bolt"
+                session.formerProjectLook = 3
                 return session
             }
             let split = UUID()

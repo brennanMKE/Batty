@@ -177,24 +177,25 @@ nonisolated struct RemoteVerbTableTests {
             == "batty: `batty pane juggle` is refused in a remote terminal on cameron: it has no rule for remote terminals.")
     }
 
-    @Test func unbuiltClientVerbsAreReportedAsRefused() {
+    @Test func eachVerbIsReportedWhereItWorks() {
         for (paths, place) in [
-            (Self.builtClient, RemoteTerminalPlace.client), (Self.channelClient, .refused), (Self.unbuiltClient, .refused), (Self.host, .host),
+            (Self.builtClient, RemoteTerminalPlace.client), (Self.channelClient, .client), (Self.unbuiltClient, .refused), (Self.host, .host),
             (Self.local, .local), (Self.refused, .refused),
         ] {
             for path in paths {
                 #expect(RemoteVerbTable.place(for: path) == place, "\(path)")
                 #expect(RemoteVerbTable.works(path) == (place != .refused), "\(path)")
-                #expect((RemoteVerbTable.refusalMessage(path: path, context: Self.context) == nil) == (place != .refused), "\(path)")
+                // A channel verb has one for a terminal without a channel.
+                #expect((RemoteVerbTable.refusalMessage(path: path, context: Self.context) == nil) == (place != .refused && !Self.channelClient.contains(path)), "\(path)")
             }
         }
     }
 
-    @Test func aBuiltChannelMovesOnlyItsOwnVerbs() {
+    @Test func withoutTheChannelOnlyItsOwnVerbsAreRefused() {
         for path in RemoteVerbTable.rules.keys {
-            let place = Self.channelClient.contains(path) ? RemoteTerminalPlace.client : RemoteVerbTable.place(for: path)
-            #expect(RemoteVerbTable.place(for: path, channelIsBuilt: true) == place, "\(path)")
-            #expect(RemoteVerbTable.works(path, channelIsBuilt: true) == (place != .refused), "\(path)")
+            let place = Self.channelClient.contains(path) ? RemoteTerminalPlace.refused : RemoteVerbTable.place(for: path)
+            #expect(RemoteVerbTable.place(for: path, channelIsBuilt: false) == place, "\(path)")
+            #expect(RemoteVerbTable.works(path, channelIsBuilt: false) == (place != .refused), "\(path)")
         }
     }
 }

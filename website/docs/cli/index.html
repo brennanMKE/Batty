@@ -937,15 +937,16 @@
                 <tr><td>0</td><td>Success.</td></tr>
                 <tr><td>1</td><td>CLI-side failure — invalid path, malformed id, a bad option combination, or a verb refused in a remote terminal.</td></tr>
                 <tr><td>2</td><td>Broker unreachable — agent not registered, or awaiting SMAppService approval.</td></tr>
-                <tr><td>3</td><td>Broker answered but no app endpoint was registered, and the app could not be started.</td></tr>
-                <tr><td>4</td><td>Delivered to the app, which replied with a failure.</td></tr>
-                <tr><td>5</td><td>The app terminated while the request was in flight.</td></tr>
+                <tr><td>3</td><td>Broker answered but no app endpoint was registered, and the app could not be started. In a remote terminal: no Batty controls it, or Belfry isn&#x27;t answering.</td></tr>
+                <tr><td>4</td><td>Delivered to the app, which replied with a failure. In a remote terminal: the Batty showing it declined or refused, or couldn&#x27;t do it.</td></tr>
+                <tr><td>5</td><td>The app terminated while the request was in flight. In a remote terminal: the Batty showing it didn&#x27;t answer; stderr says whether it may have been done.</td></tr>
                 <tr><td>6</td><td>The app is running but not registered with the broker, and did not re-register within the poll bound.</td></tr>
                 <tr><td>7</td><td>Could not determine, deterministically, which on-disk app bundle to target.</td></tr>
                 <tr><td>8</td><td>Reached the app, but the Project&#x27;s startup commands need approval and the prompt in Batty went unanswered. Nothing was opened.</td></tr>
                 <tr><td>9</td><td>--wait, pane wait and server wait only: the command ran and exited non-zero (for a server: before listening); the reply&#x27;s exitCode has its status.</td></tr>
                 <tr><td>10</td><td>--wait, pane wait and server wait only: the wait ended without an exit status (still running or starting after --timeout, never started or run, its Tab closed, or a server stopped or exited 0); the reply&#x27;s waitResult says which. A timed-out command or server keeps running.</td></tr>
-                <tr><td>11</td><td>remote verbs only: a Belfry server limit refused the request (terminal limit, rate limit or capacity); --json has usage and, when rate-limited, retryAfterSeconds.</td></tr>
+                <tr><td>11</td><td>remote verbs only: a Belfry server limit refused the request (terminal limit, rate limit or capacity); --json has usage and, when rate-limited, retryAfterSeconds. In a remote terminal: another request is waiting, or there were too many.</td></tr>
+                <tr><td>12</td><td>In a remote terminal only: the user hasn&#x27;t answered in the Batty showing it. It isn&#x27;t done yet and may still happen; running it again doesn&#x27;t help.</td></tr>
                 <tr><td>64</td><td>Invalid CLI syntax (ArgumentParser usage error).</td></tr>
             </tbody>
         </table>

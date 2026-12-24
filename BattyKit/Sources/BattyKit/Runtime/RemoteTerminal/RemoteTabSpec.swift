@@ -20,6 +20,8 @@ public struct RemoteTabSpec {
     var knownDescription: String? = nil
     /// The modes a restored Tab's terminal had when Batty last saw it.
     var savedModes: SavedTerminalModes? = nil
+    /// Whether the server is told that programs may send this Tab requests.
+    var acceptsProgramRequests = RemoteTerminalBridge.takesProgramRequests
     var localNetworkHint: @MainActor (String) -> RemoteLocalNetworkHint? = { RemoteLocalNetworkHint.forServer(pin: $0) }
     /// Opens web links on this Mac; a seam for tests.
     var linkOpener: any URLOpening = NSWorkspace.shared

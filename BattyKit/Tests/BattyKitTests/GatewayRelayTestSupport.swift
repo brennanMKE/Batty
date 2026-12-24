@@ -49,7 +49,10 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         lock.withLock { failure = error }
     }
 
-    /// Holds terminate/forget of `id` until `release(id)`.
+    /// Names `info` for `gate`.
+    static let infoGate = "info"
+
+    /// Holds terminate/forget of `id`, or `info`, until `release(id)`.
     func gate(_ id: String) {
         lock.withLock { gates[id] = AsyncMailbox<Bool>() }
     }
@@ -79,6 +82,7 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
 
     func info() async throws -> ServerInfo {
         try record(.info)
+        await wait(Self.infoGate)
         return serverInfo
     }
 

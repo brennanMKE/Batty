@@ -79,7 +79,10 @@ nonisolated struct BelfrySocketConnectionTests {
         let listener = try SocketListener()
         #expect(chmod(listener.folder, mode) == 0)
         #expect(Self.failure(listener.path) == .folder)
-        #expect(BelfrySocketConnection.open(path: listener.path) == nil)
+        guard case .failure(.folder) = BelfrySocketConnection.open(path: listener.path) else {
+            Issue.record("expected the folder to be refused")
+            return
+        }
         #expect(listener.accept() == nil)
     }
 

@@ -23,9 +23,12 @@ final class ProgramProjectFixture {
 
     var projects: [Project] { store.projectStore.projects }
 
-    init(folder: String = "/srv/HIDDEN-ROOT/app", beside: (ProgramChangeFixture) -> [TabRuntime] = { _ in [] }, named: Bool = true) throws {
+    /// With `live`, the Tab takes its requests from that server's stream, as in the app.
+    init(folder: String = "/srv/HIDDEN-ROOT/app", beside: (ProgramChangeFixture) -> [TabRuntime] = { _ in [] }, named: Bool = true,
+         live: (server: RemoteServerRef, channel: any RemoteGatewayChannel)? = nil) throws {
+        let server = live?.server ?? ProgramChangeFixture.server
         world = try ProjectBackgroundFixture()
-        tab = f.remoteTab(title: "claude")
+        if let live { tab = f.requestingTab(live.server, channel: live.channel) } else { tab = f.remoteTab(title: "claude") }
         tab.applyReportedWorkingDirectory(folder)
         mine = f.session([tab] + beside(f), pinned: named)
         other = world.session()
@@ -38,8 +41,8 @@ final class ProgramProjectFixture {
             calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x",
             defaults: world.testDefaults.defaults, localKeyHashes: { [] })
         directory.replace(with: [GatewayPairedServer(
-            pin: ProgramChangeFixture.server.pin, name: "cameron", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [],
-            lastWorkingAddress: nil, shortName: "cameron")])
+            pin: server.pin, name: server.name, pairedAt: .distantPast, lastConnectedAt: nil, addresses: [],
+            lastWorkingAddress: nil, shortName: server.name)])
         store.remoteServerDirectory = directory
         store.windows[0].selectedSessionID = other.id
         f.dress(mine, in: store)
@@ -52,13 +55,19 @@ final class ProgramProjectFixture {
             model.requestNavigation(.newDraft(draft, review: review))
             shown.put(true)
         }
+        if live != nil { store.wireProgramRequests(tab) }
     }
 
-    /// Stores a Project with no default look, and makes `sessions` Sessions of it.
-    func link(_ sessions: [SessionRuntime], name: String = "Help Desk", background: TerminalBackgroundSettings? = nil) throws -> Project {
+    /// Stores a Project with no default look, and makes `sessions` Sessions of it. It opens on this
+    /// Mac, unless `opensOnServer`.
+    func link(_ sessions: [SessionRuntime], name: String = "Help Desk", background: TerminalBackgroundSettings? = nil, opensOnServer: Bool = false) throws -> Project {
         var project = Project(
             name: name, rootPath: world.root.path, color: .pink, symbol: .chip, layout: .preset(.threeRows), notificationsMuted: true)
         project.background = background
+        if opensOnServer {
+            project.remote = ProjectRemote(serverKeyHash: ProgramChangeFixture.server.pin, serverName: "cameron", rootPath: "~/Desk")
+            project.opensOn = .remote
+        }
         try store.projectStore.upsert(project)
         project = try #require(store.projectStore.project(id: project.id))
         for session in sessions {

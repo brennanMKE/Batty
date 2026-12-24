@@ -26,9 +26,10 @@ nonisolated struct RemoteClientStatus {
                 payload: StatusClientPayload(answers: true, status: answer.status.rawValue, mac: answer.mac, app: answer.app, verbs: verbs),
                 line: "\(prefix)Batty on \(answer.mac ?? "the Mac showing this terminal") answers requests from this terminal")
         case .failure(let failure):
+            let why = failure.status == "unknown" ? "none answered within \(Int(total / .seconds(1))) seconds" : failure.message
             return RemoteClientStatus(
                 payload: StatusClientPayload(answers: false, status: failure.status, mac: failure.mac, app: failure.app, verbs: nil),
-                line: "\(prefix)no Batty answers requests from this terminal: \(failure.message)")
+                line: "\(prefix)no Batty answers requests from this terminal: \(why)")
         }
     }
 }

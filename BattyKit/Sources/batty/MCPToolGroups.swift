@@ -124,7 +124,10 @@ nonisolated struct MCPToolListing: Sendable {
         return loaded.contains(group)
     }
 
-    var listedTools: [MCPTool] { catalog.tools.filter { isListed($0.name) } }
+    var listedTools: [MCPTool] { catalog.tools.filter { isListed($0.name) }.map(shown) }
+
+    /// `tool` as it is listed here.
+    func shown(_ tool: MCPTool) -> MCPTool { remoteTerminal && channelIsBuilt ? catalog.remoteVersion(of: tool) : tool }
 
     var listEntries: [MCPJSONValue] {
         let entries = listedTools.map(\.listEntry)

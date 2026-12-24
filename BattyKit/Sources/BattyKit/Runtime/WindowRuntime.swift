@@ -381,6 +381,7 @@ public final class WindowRuntime {
             return
         }
         guard let session = sessions.first(where: { $0.id == id }) else { return }
+        session.formerProjectLook.remove(.color)
         guard session.colorIndex != colorIndex || !session.colorOverride else { return }
         session.colorIndex = colorIndex
         session.colorOverride = true
@@ -408,6 +409,7 @@ public final class WindowRuntime {
         if remembering, session.projectID == nil, let folder = session.anchorLocalFolder {
             nameCache.removeColor(forPath: folder.path)
         }
+        session.formerProjectLook.remove(.color)
         guard session.colorOverride else { return }
         session.colorOverride = false
     }
@@ -544,6 +546,7 @@ public final class WindowRuntime {
     /// `sessions` so the color write reaches it.
     func applyProjectIdentity(_ project: Project, to session: SessionRuntime) {
         if session.projectID != project.id { session.projectID = project.id }
+        session.formerProjectLook = []
         if session.projectSymbol != project.symbol { session.projectSymbol = project.symbol }
         if session.projectSymbolName != project.customSymbolName { session.projectSymbolName = project.customSymbolName }
         if session.title != project.name { session.title = project.name }
@@ -671,6 +674,7 @@ public final class WindowRuntime {
         session.dropNameRequest()
         session.title = trimmed
         session.titleOverride = true
+        session.formerProjectLook.remove(.name)
         guard remembering, !AppStateStore.isDefaultSessionTitle(trimmed) else { return }
         guard let folder = session.anchorLocalFolder else { return }
         nameCache.record(path: folder.path, name: trimmed)
@@ -684,6 +688,7 @@ public final class WindowRuntime {
         guard let session = sessions.first(where: { $0.id == id }) else { return nil }
         session.dropNameRequest()
         session.titleOverride = false
+        session.formerProjectLook.remove(.name)
         func showDefaultName() {
             guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
             session.title = String(localized: "Session \(index + 1)")

@@ -46,9 +46,12 @@ struct NotifyCommand: ParsableCommand {
         so attribute a notification the user must still see to a tab \
         you'll leave open. Prints nothing unless --json.
 
-        In a remote terminal the notification goes to the Mac showing it, \
-        without --tab, plays sound by that Mac's setting even without \
-        --sound, and prints that it was sent.
+        In a remote terminal the notification goes to the Mac that controls \
+        it, and the command prints whether it was shown there. --tab takes \
+        another Tab of that Session on this server. If that Mac's Batty or \
+        this server's Belfry can't take it, it goes through the terminal's \
+        output instead: without --tab, with sound by each Mac's own setting, \
+        and the command prints only that it was sent.
         """
     )
 

@@ -85,22 +85,27 @@ public nonisolated enum AgentContextNote {
         ]
     }
 
-    /// The note for a remote terminal Belfry spawned: this CLI
+    /// The note for a remote terminal Belfry spawned. Without a channel this CLI
     /// can't reach the Batty the user is looking at, except with `notify`.
-    public static func remoteTerminalLines(context: BelfryTerminalContext, cliName: String, own: ServiceNames.Variant = ServiceNames.current) -> [String] {
+    public static func remoteTerminalLines(context: BelfryTerminalContext, cliName: String, hasChannel: Bool, own: ServiceNames.Variant = ServiceNames.current) -> [String] {
         let host = context.hostLabel
         let app = own.appProductName
         return [
             "You are running in a remote terminal on \(host) (Belfry terminal \(context.terminalID)), not in a Batty Pane. The user sees it in Batty on another Mac.",
-            "`\(cliName)` can't reach the user's Batty from here, so most of its commands are refused; `\(cliName) capabilities` says which. `\(cliName) server` uses \(app) on \(host), if it runs there: only when the user asks for that.",
-            "To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Server and Open on set to \(host).",
-            "But `\(cliName) notify` reaches the user's Mac.",
+            (hasChannel
+                ? "`\(cliName)` can ask the user's Batty about this terminal's own Session: read it, or change its names, look, background, Reminder and mute, which the user allows or not. Other commands are refused; `\(cliName) capabilities` says which."
+                : "`\(cliName)` can't reach the user's Batty from here, so most of its commands are refused; `\(cliName) capabilities` says which.")
+                + " `\(cliName) server` uses \(app) on \(host), if it runs there: only when the user asks for that.",
+            hasChannel
+                ? "To save this Session as a Project, use `\(cliName) project create --from-session`; the user saves it in the Project Editor."
+                : "To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Server and Open on set to \(host).",
+            "\(hasChannel ? "" : "But ")`\(cliName) notify` reaches the user's Mac.",
             "`belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in this terminal, if that CLI is installed.",
         ]
     }
 
     /// Shared by the global instructions note and the project snippet; names both CLIs because neither text knows the variant.
-    public static let remoteTerminalGuidance = "In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac, which `batty` and `batty-beta` there can't control. Don't use the commands in these rules: there, most `batty` commands are refused, and `batty capabilities` says which. Two exceptions: `batty notify --title <text>` reaches the user's Mac, and the `server` commands, only when the user asks for them, use the Batty on the computer the terminal runs on. `belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in that terminal."
+    public static let remoteTerminalGuidance = "In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac. Don't use the commands in these rules there: `batty capabilities` says which `batty` and `batty-beta` commands are refused. Those it marks `client` go to that Mac's Batty, about this terminal's own Session only, and the user allows each change. `batty notify --title <text>` reaches the user's Mac. The `server` commands, only when the user asks for them, use the Batty on the terminal's computer. `belfry context` (`belfry-beta context`) says what you can do there."
 
     public static let remoteCommandWarningPrefix = "batty: remote terminal on "
 
@@ -162,7 +167,7 @@ public nonisolated enum AgentContextNote {
             if !json { return Output(stdout: text(context: context, cliName: cliName), stderr: nil) }
             payload = Payload(inBatty: true, sessionID: context.sessionID, tabID: context.tabID, paneID: context.paneID, cli: cliName, note: text(context: context, cliName: cliName))
         case let .remoteTerminal(context):
-            let note = remoteTerminalLines(context: context, cliName: cliName, own: own).joined(separator: "\n")
+            let note = remoteTerminalLines(context: context, cliName: cliName, hasChannel: BelfryTerminalContext.hasChannel(in: environment), own: own).joined(separator: "\n")
             if !json { return Output(stdout: note, stderr: nil) }
             payload = Payload(inBatty: false, cli: cliName, note: note, remoteTerminal: true, belfryHost: context.host, belfryTerminalID: context.terminalID)
         case .notInBatty:

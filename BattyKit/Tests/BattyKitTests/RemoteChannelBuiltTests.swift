@@ -1,4 +1,4 @@
-// RemoteChannelNotBuiltTests.swift
+// RemoteChannelBuiltTests.swift
 
 import ArgumentParser
 import BattyCLICore
@@ -7,14 +7,20 @@ import Foundation
 import Testing
 @testable import batty
 
-struct RemoteChannelNotBuiltTests {
-    /// Both change together when the CLI gets a real transport.
-    @Test func theReleasedCLIHasNoChannel() {
-        var environment = ChannelDispatch.belfry
-        environment["BELFRY_STATUS_SECRET"] = "test"
-        environment["BELFRY_SECRET"] = "test"
-        #expect(!RemoteVerbTable.channelIsBuilt)
-        #expect(RemoteChannel.live(environment: environment) == nil)
+struct RemoteChannelBuiltTests {
+    @Test func aLiveChannelNeedsASocketAndASecret() {
+        #expect(RemoteVerbTable.channelIsBuilt)
+        let named = ["BELFRY_TERMINAL_ID": "t", "BELFRY_HOST": "cameron"]
+        let socket = ["BELFRY_SOCKET": "/nowhere/s"]
+        for (environment, isLive) in [
+            (named, false), (socket, false), (["BELFRY_STATUS_SECRET": "s"], false),
+            (socket.merging(["BELFRY_STATUS_SECRET": "s"]) { $1 }, true), (socket.merging(["BELFRY_CONTROL_SECRET": "s"]) { $1 }, true),
+            (socket.merging(["BELFRY_SECRET": "s"]) { $1 }, false), (["BELFRY_SOCKET": "", "BELFRY_STATUS_SECRET": "s"], false),
+        ] {
+            let environment = environment.merging(named) { $1 }
+            #expect((RemoteChannel.live(environment: environment) != nil) == isLive, "\(environment)")
+            #expect(BelfryTerminalContext.hasChannel(in: environment) == isLive, "\(environment)")
+        }
     }
 
     @Test func withoutAChannelEveryVerbIsAsBefore() throws {
@@ -47,19 +53,19 @@ struct RemoteChannelNotBuiltTests {
         }
     }
 
-    @Test func capabilitiesExitCodesAndMCPListAreAsBefore() {
+    @Test func aBuildWithoutTheChannelListsNothingOfIt() {
         let flags = MCPToolGroupsTests.remoteOn
-        let codes = CapabilitiesCommand.exitCodes(flags: flags)
+        let codes = CapabilitiesCommand.exitCodes(flags: flags, channelIsBuilt: false)
         #expect(codes.map(\.code) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 64])
         #expect(!codes.contains { $0.meaning.contains("In a remote terminal") })
         for path in RemoteVerbTableTests.channelClient {
-            #expect(RemoteVerbTable.place(for: path) == .refused)
-            #expect(!RemoteVerbTable.works(path))
+            #expect(RemoteVerbTable.place(for: path, channelIsBuilt: false) == .refused)
+            #expect(!RemoteVerbTable.works(path, channelIsBuilt: false))
         }
     }
 
-    @Test func everyExitCodeIsListedOnceBuilt() throws {
-        let codes = CapabilitiesCommand.exitCodes(flags: MCPToolGroupsTests.remoteOn, channelIsBuilt: true)
+    @Test func everyExitCodeIsListed() throws {
+        let codes = CapabilitiesCommand.exitCodes(flags: MCPToolGroupsTests.remoteOn)
         #expect(codes.map(\.code) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 64])
         for code: Int32 in [3, 4, 5, 11, 12] {
             #expect(try #require(codes.first { $0.code == code }).meaning.contains("In a remote terminal"), "\(code)")

@@ -123,7 +123,7 @@ extension AppStateStore {
     private func prepare(_ requested: SessionChange, namedThemes: ThemePair? = nil, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
         let session = location.session
         let sessionID = session.id
-        let change = Self.remaining(of: requested, on: session)
+        let change = remaining(of: requested, on: session, pin: location.tab.remote?.server.pin ?? "")
         guard change != SessionChange() else {
             return .unchanged(Self.answer(for: requested, namedThemes: namedThemes, sessionID: sessionID, changed: false))
         }
@@ -139,13 +139,14 @@ extension AppStateStore {
     }
 
     /// What `session` doesn't have yet. A name, color or symbol that Batty chose itself doesn't
-    /// count, even when it is equal, because the request would pin it.
-    private static func remaining(of requested: SessionChange, on session: SessionRuntime) -> SessionChange {
+    /// count, even when it is equal, because the request would pin it. Neither does one that the
+    /// server with `pin` may not learn: an answer without a question would give it away.
+    private func remaining(of requested: SessionChange, on session: SessionRuntime, pin: String) -> SessionChange {
         var change = requested
         let name: Setting<String> = session.titleOverride ? .set(session.title) : .cleared
-        if change.name == name { change.name = nil }
+        if change.name == name, lookIsGiven(.name, of: session, to: pin) { change.name = nil }
         let color: Setting<SessionColor> = session.colorOverride ? .set(session.sessionColor) : .cleared
-        if change.color == color { change.color = nil }
+        if change.color == color, lookIsGiven(.color, of: session, to: pin) { change.color = nil }
         let symbol: Setting<String>? = switch (session.sessionSymbolName, session.symbolOverride) {
         case (let name?, true): .set(name)
         case (nil, false): .cleared

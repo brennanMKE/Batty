@@ -184,16 +184,20 @@ struct RemoteServersModelTests {
                                details: capabilities.map { GatewayServerDetails(serverVersion: "0.3.0", platform: nil, capabilities: $0, learnedAt: date) })
     }
 
-    @Test func programRequestsRowNeedsBothSidesToListBatty1() {
+    @Test func programRequestsRowNeedsClientRequestsAndBatty1() {
         let both = ["open/1", ChannelLimits.token]
-        #expect(RemoteServersModel.offersProgramRequests(Self.row(capabilities: both), accepted: both))
-        #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: both), accepted: ["open/1"]))
+        let passesOn = ["open/1", ServerCapability.clientRequests]
+        #expect(RemoteServersModel.offersProgramRequests(Self.row(capabilities: passesOn), accepted: both))
+        #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: passesOn), accepted: ["open/1"]))
         #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: ["open/1"]), accepted: both))
+        // Belfry never lists it, so a server that does proves nothing.
+        #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: both), accepted: both))
         #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: nil), accepted: both))
     }
 
-    @Test func programRequestsRowIsHiddenUntilBattyAcceptsBatty1() {
-        #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: ["open/1", ChannelLimits.token])))
+    @Test func programRequestsRowShowsForAServerThatPassesThemOn() {
+        #expect(RemoteServersModel.offersProgramRequests(Self.row(capabilities: ["open/1", ServerCapability.clientRequests])))
+        #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: ["open/1"])))
     }
 
     @Test func setProgramPolicyStoresForThatPin() {

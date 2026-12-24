@@ -74,7 +74,7 @@ struct ProgramProjectEditTests {
 
     @Test func aProjectAlreadyAsAskedIsNotAskedAbout() throws {
         let p = try ProgramProjectFixture()
-        _ = try p.link([p.mine])
+        _ = try p.link([p.mine], opensOnServer: true)
         let same: [String: ChannelJSON] = ["name": .string("Help Desk"), "color": .string("pink"), "symbol": .string("chip")]
         let answer = try p.f.answer(.projectEdit, args("help desk", same), from: p.tab, to: p.store)
         #expect(answer.status == .ok)
@@ -83,6 +83,19 @@ struct ProgramProjectEditTests {
         let unknown = try p.f.answer(.projectEdit, args("help desk", ["background-set": .string("a"), "background-image": .string("b"), "opacity": .int(4)]),
                                      from: p.tab, to: p.store).result(as: ChannelProject.self)
         #expect(unknown?.changed == false && unknown?.warnings == [AppStateStore.unknownPictureWarning])
+    }
+
+    /// `session.info` withholds this look, so an answer without a question would give it away.
+    @Test(arguments: [("name", "Help Desk", "Name"), ("color", "pink", "Color"), ("symbol", "chip", "Symbol")])
+    func theLookOfAProjectThatOpensElsewhereIsAskedAboutWhenItIsTheSame(field: String, value: String, label: String) throws {
+        let p = try ProgramProjectFixture()
+        _ = try p.link([p.mine])
+        try p.send(.projectEdit, args("Help Desk", [field: .string(value)]))
+        let row = try #require(try p.question().rows.first)
+        #expect(try p.question().rows.count == 1 && row.label == label && row.before == row.after)
+        #expect(p.f.answers.isEmpty)
+        try p.f.offers(p.tab).decline(try #require(try p.f.offers(p.tab).offer).id)
+        #expect(try p.answer().status == .declined && p.answer().project == nil)
     }
 
     @Test func theOtherFieldsShowOldAndNewValuesAndAreSaved() async throws {

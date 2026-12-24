@@ -53,7 +53,7 @@ nonisolated final class ScriptedChannelTransport: RemoteChannelTransport {
 /// `BattyCLI.dispatch` over a scripted channel. The verb itself must never run.
 struct ChannelDispatch {
     static let belfry = AgentContextNoteRemoteRefusalTests.belfry
-    static let quiet = RemoteChannelWaitNotice(isTerminal: false, after: { _, _ in {} }, write: { _ in })
+    nonisolated static var quiet: RemoteChannelWaitNotice { RemoteChannelWaitNotice(isTerminal: false, after: { _, _ in {} }, write: { _ in }) }
 
     /// For runs that must not use the terminal's output.
     nonisolated static func noTerminal(_ context: BelfryTerminalContext, _ environment: [String: String]) -> RemoteNotify {
@@ -130,6 +130,8 @@ struct RemoteChannelClientTests {
     private static let rows: [Row] = [
         Row(outcome: .noClient, exitCode: 3, status: "noClient", tell: "No Batty controls this terminal."),
         Row(outcome: .unreachable, exitCode: 3, status: "unreachable", tell: "Belfry on cameron isn't answering."),
+        Row(outcome: .unsafeSocket, exitCode: 1, status: "unsafeSocket",
+            tell: "Batty doesn't trust Belfry's socket on cameron, so nothing was sent: another user owns it or its folder, or can write to the folder."),
         Row(outcome: .noAnswer, exitCode: 5, status: "noAnswer", tell: "The Batty showing this terminal didn't answer.",
             asks: "The Batty showing this terminal didn't answer. It didn't take the request in time, so nothing was done."),
         Row(outcome: .pending, exitCode: 5, status: "pending", tell: "The Batty showing this terminal got the request but didn't answer.",

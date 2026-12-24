@@ -38,7 +38,7 @@ public nonisolated enum RemoteVerbRule: Equatable, Sendable {
     case refused(RemoteRefusal)
 
     public enum ClientRoute: Equatable, Sendable {
-        /// No way to reach that Batty yet, so the verb is refused.
+        /// That Batty can't do it yet, so the verb is refused.
         case notBuilt(RemoteRefusal)
         /// Sent to that Batty. The refusal is for when there is no channel;
         /// `without` ends the message when Belfry or that Batty is too old for one.
@@ -130,9 +130,9 @@ public nonisolated enum RemoteVerbTable {
         "remote terminate": .refused(pairedServers("To end a terminal on this server, use `belfry close <id>`; without an id it ends this one.")),
     ]
 
-    /// Whether this build has a way to reach the Batty showing the terminal.
-    /// Has to agree with the CLI's `RemoteChannel.live`.
-    public static let channelIsBuilt = false
+    /// Whether this build has a way to reach the Batty showing the terminal. A terminal can still
+    /// lack one (`BelfryTerminalContext.hasChannel`).
+    public static let channelIsBuilt = true
 
     private static let describesTerminal = "`belfry info` describes this terminal."
     private static let sessionsOnHost = RemoteRefusal(

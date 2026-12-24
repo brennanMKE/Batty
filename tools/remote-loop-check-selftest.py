@@ -93,7 +93,7 @@ def real():
     folders = {
         "create": {"open.json": opened, "info.json": {"pid": 9, "terminal": "r1", "folder": "/x/terminals/first/work"}, "on-server.json": belfry_list("r1"),
                    "remote.json": mine(), "after.json": two, "output.json": {"text": "loop-1\nloop-2\nloop-3\n"},
-                   "events.txt": log("GatewayStreamRelay", "opening as controller at 127.0.0.1"), **drawn(3)},
+                   "events.txt": log("GatewayStreamRelay", "opening as controller accepts at 127.0.0.1"), **drawn(3)},
         "drop": {"events.txt": log("RemoteTerminalBridge", "dropped; reconnect 1") + log("RemoteTerminalBridge", "live as controller (append(skip: 0))"),
                  "away.json": UNREACHABLE, "before.json": two, "after.json": two, "remote.json": mine(),
                  "server-before.json": belfry_list("r1"), "server-after.json": belfry_list("r1"), **drawn(7)},
@@ -197,9 +197,9 @@ def change(name, content):
     return files
 
 
-result = expect("a good run", good(), 0, "CHECK REMOTE: PASSED (15 scenarios; 2 known failures, 7 not run)")
+result = expect("a good run", good(), 0, "CHECK REMOTE: PASSED (15 scenarios; 1 known failure, 7 not run)")
 assert [s["name"] for s in result["scenarios"]] == ALL.split(",") and all(s["checks"] for s in result["scenarios"])
-assert result["knownFailures"] == [{"check": c, "issue": rlc.KNOWN[c]} for c in ("create/takes-requests", "half-open/noticed")]
+assert result["knownFailures"] == [{"check": c, "issue": rlc.KNOWN[c]} for c in ("half-open/noticed",)]
 assert result["schema"] == 1 and {"name": "notify", "why": "needs #1251 part E"} in result["notRun"]
 result = expect("one scenario", good(), 0, "PASSED (1 scenario; 21 not run)", scenarios="detach")
 assert {"name": "attach", "why": "not asked for"} in result["notRun"]
@@ -234,7 +234,8 @@ expect("the app is gone", {**good(), "attach/meta.json": {"pidBefore": "100", "p
 expect("a crash report", change("collect/crashes.txt", "Batty Beta-1.ips\n"), 1, "collect/no-crash-report")
 
 # The scenarios with a real server.
-expect("only them", {k: v for k, v in good().items() if not k.startswith("launch/")}, 0, "PASSED (8 scenarios; 2 known failures, 14 not run)", scenarios=REAL)
+expect("only them", {k: v for k, v in good().items() if not k.startswith("launch/")}, 0, "PASSED (8 scenarios; 1 known failure, 14 not run)", scenarios=REAL)
+expect("a first Tab that takes no requests", change("create/events.txt", log("GatewayStreamRelay", "opening as controller at 127.0.0.1")), 1, "create/takes-requests: expected true, got false")
 expect("a known failure that is gone", change("half-open/noticed.json", {"noticed": True}), 1, "half-open/noticed: expected \"a failure (#0921)")
 expect("a Tab that was drawn again", change("drop/events.txt", log("RemoteTerminalBridge", "live as controller (rebuild)")), 1, "drop/second-join")
 expect("another shell", change("create/info.json", {"terminal": "r9", "folder": "/x/terminals/first/work"}), 1, "create/same-id-in-shell")

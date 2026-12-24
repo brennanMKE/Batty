@@ -50,7 +50,8 @@ struct RemoteClientStatusTests {
     @Test func statusAndPingSayWhetherAClientAnswers() throws {
         let yes = "batty: remote terminal on cameron: Batty on MacBook answers requests from this terminal"
         let no = "batty: remote terminal on cameron: no Batty answers requests from this terminal: No Batty controls this terminal."
-        for (transport, line) in [(try Self.answering(), yes), (ScriptedChannelTransport(.noClient), no)] {
+        let late = "batty: remote terminal on cameron: no Batty answers requests from this terminal: none answered within 4 seconds"
+        for (transport, line) in [(try Self.answering(), yes), (ScriptedChannelTransport(.noClient), no), (ScriptedChannelTransport(.unknown), late)] {
             #expect(try status(channel: transport).reports.first == line)
             #expect(try ping(channel: transport).reports == [line])
             #expect(transport.actions == [.hello, .hello])

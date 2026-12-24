@@ -65,12 +65,37 @@ extension AppStateStore {
         return Self.encodedProgramAnswer(answer, verb: verb, tabID: tabID)
     }
 
+    /// What `tab`'s bridge says about a request. The only caller of `receiveProgramRequest`, so
+    /// that nothing happens for a request that wasn't claimed: Belfry may have withdrawn it, or its
+    /// stream may be gone, while it was on its way here. The setting is read for each request.
+    /// Event-origin only.
+    func programRequestChanged(_ event: RemoteProgramRequestEvent, on tab: TabRuntime) {
+        switch event {
+        case .ready(let request):
+            guard let bridge = tab.remoteBridge, let pin = tab.remote?.server.pin, bridge.claimProgramRequest(request.key) else {
+                logger.notice("program request: tab=\(tab.id, privacy: .public) ended before it was looked at")
+                return
+            }
+            receiveProgramRequest(
+                request.message, from: tab.id, key: request.key,
+                policy: RemoteHostRequestPolicyStore.programPolicy(pin: pin, defaults: preferences),
+                requester: request.requester
+            ) { [weak bridge] data in bridge?.answerProgramRequest(request.key, data) }
+        case .cancelled(let key, let byProgram):
+            cancelProgramRequest(id: key, from: tab.id, byProgram: byProgram)
+        case .withdrawn:
+            tab.remote?.requestOffers.withdraw()
+        }
+    }
+
     /// Takes a request that arrived on `tabID`'s stream. A verb that this Batty can perform but
     /// only with the user's agreement is offered on that Tab; everything else is answered at once.
-    /// `answer` runs at most once, and never when nothing may be sent. Event-origin only.
+    /// `answer` runs at most once, and never when nothing may be sent. `key` is what
+    /// `cancelProgramRequest` names it by; without one, the request's own id. Event-origin only.
     func receiveProgramRequest(
         _ request: Result<ValidatedChannelRequest, ChannelRefusal>,
         from tabID: UUID,
+        key: UUID? = nil,
         policy: RemoteProgramRequestPolicy,
         requester: String?,
         mac: String = ServerShortName.thisMacName(),
@@ -99,6 +124,9 @@ extension AppStateStore {
 
         // Before anything else is looked at. Otherwise a program could try values while a question
         // is open, and learn from the answers which one is set.
+        if let seconds = remote.requestOffers.pauseSeconds {
+            return send(.failed, message: "the last question was withdrawn; try again in \(seconds) s")
+        }
         guard !remote.requestOffers.isBusy else { return send(.busy) }
 
         let prepare = prepare ?? { [weak self] action, location in
@@ -119,7 +147,7 @@ extension AppStateStore {
             offers?.withdraw()
         }
         let isOffered = offers.ask(
-            requestID: validated.id, serverName: remote.server.name, requester: requester, change: change,
+            requestID: key ?? validated.id, serverName: remote.server.name, requester: requester, change: change,
             prepare: { [weak self] in
                 // Finds the Tab again, since it may be in another Session by now.
                 guard let location = self?.controllingLocation(ofTab: tabID), let pin = location.tab.remote?.server.pin
@@ -153,9 +181,10 @@ extension AppStateStore {
         remote.requestArrived(isShowing: isShowing(location))
     }
 
-    /// The caller went away before it had an answer.
-    func cancelProgramRequest(id: UUID, from tabID: UUID) {
-        windows.lazy.compactMap { $0.locate(tabID: tabID) }.first?.tab.remote?.requestOffers.cancel(requestID: id)
+    /// The request was withdrawn before it had an answer: its caller went away or stopped waiting,
+    /// or, with `byProgram` false, control of the terminal moved.
+    func cancelProgramRequest(id: UUID, from tabID: UUID, byProgram: Bool = true) {
+        windows.lazy.compactMap { $0.locate(tabID: tabID) }.first?.tab.remote?.requestOffers.cancel(requestID: id, byProgram: byProgram)
     }
 
     /// Call when the setting changes. An offer already on screen ends when it becomes Never.
@@ -290,10 +319,10 @@ extension AppStateStore {
         }
         return ChannelSession(
             id: session.id,
-            name: Self.channelName(of: session),
-            color: Self.channelColor(of: session),
-            symbol: Self.channelSymbol(of: session),
-            project: session.projectID.flatMap { projectStore.project(id: $0)?.name },
+            name: channelName(of: session, pin: pin),
+            color: channelColor(of: session, pin: pin),
+            symbol: channelSymbol(of: session, pin: pin),
+            project: lookIsGiven(.name, of: session, to: pin) ? session.projectID.flatMap { projectStore.project(id: $0)?.name } : nil,
             panes: panes
         )
     }
@@ -301,20 +330,31 @@ extension AppStateStore {
     /// Batty chooses an automatic name, color or symbol by looking folders up on this Mac, and the
     /// server can choose the folder. So only what the user or a Project set is given. Everything
     /// else gets one fixed answer, because an answer that varied would tell what was found.
-    private static func channelName(of session: SessionRuntime) -> String {
-        session.titleOverride ? session.title : withheldSessionName
+    private func channelName(of session: SessionRuntime, pin: String) -> String {
+        session.titleOverride && lookIsGiven(.name, of: session, to: pin) ? session.title : Self.withheldSessionName
     }
 
-    private static func channelColor(of session: SessionRuntime) -> String? {
-        guard session.projectID != nil || session.colorOverride,
+    private func channelColor(of session: SessionRuntime, pin: String) -> String? {
+        guard lookIsGiven(.color, of: session, to: pin), session.projectID != nil || session.colorOverride,
               SessionColor.allCases.indices.contains(session.colorIndex) else { return nil }
         return "\(SessionColor.allCases[session.colorIndex])"
     }
 
-    private static func channelSymbol(of session: SessionRuntime) -> String? {
-        guard session.projectID != nil || session.symbolOverride,
-              let name = drawnSymbolName(of: session) else { return nil }
+    private func channelSymbol(of session: SessionRuntime, pin: String) -> String? {
+        guard lookIsGiven(.symbol, of: session, to: pin), session.projectID != nil || session.symbolOverride,
+              let name = Self.drawnSymbolName(of: session) else { return nil }
         return ProjectSymbol.curated(systemName: name)?.rawValue ?? name
+    }
+
+    /// Whether the server with `pin` may learn this part of the Session's look. What came from a
+    /// Project goes only to a server that the Project, or this Session's one-off Open on Server,
+    /// opens on. Nothing tells whether a name or color of a Project's Session is the user's own,
+    /// so there all of it is withheld.
+    func lookIsGiven(_ part: SessionLook, of session: SessionRuntime, to pin: String) -> Bool {
+        guard let projectID = session.projectID else { return session.formerProjectLook.isDisjoint(with: part) }
+        guard let project = projectStore.project(id: projectID) else { return false }
+        return (project.opensRemotely && project.remote?.serverKeyHash == pin)
+            || session.oneOffRemote(for: project)?.serverKeyHash == pin
     }
 
     /// The chip's title without an AI name. Those are made by reading the reported folder on this

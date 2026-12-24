@@ -178,14 +178,14 @@ struct CapabilitiesCommandTests {
         }
     }
 
-    @Test func exitCodeTableHasExactlyThirteenEntries() {
+    @Test func exitCodeTableHasExactlyFourteenEntries() {
         // 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 64 — the full vocabulary (8 is the
         // awaiting-confirmation code; 9 and 10 are the wait outcomes) — plus
-        // the remote limit code, listed in both variants with the
-        // `remoteTerminals` flag. A future code added to XPCExitCode should
+        // the remote limit code and `awaitingUser` (12), listed in both variants
+        // with the `remoteTerminals` flag. A future code added to XPCExitCode should
         // grow this list, so this count is meant to be revisited
         // deliberately, not silently pass.
-        #expect(CapabilitiesCommand.buildPayload().exitCodes.count == 13)
+        #expect(CapabilitiesCommand.buildPayload().exitCodes.count == 14)
         #expect(CapabilitiesCommand.exitCodes(flags: FeatureFlags(sharedProjectImages: false)).count == 12)
     }
 
@@ -247,11 +247,11 @@ struct CapabilitiesCommandTests {
         let remote = CapabilitiesCommand.plainTextSummary(payload, remote: BelfryTerminalContext(terminalID: "t-1", host: "cameron"), own: .beta)
         let lines = remote.components(separatedBy: "\n")
         #expect(lines.contains { $0.hasPrefix("  pane split (refused here) — ") })
-        #expect(lines.contains { $0.hasPrefix("  id (alias: whoami) (refused here) — ") })
+        #expect(lines.contains { $0.hasPrefix("  id (alias: whoami) (client: the user's Batty) — ") })
         #expect(lines.contains { $0.hasPrefix("  status (acts on Batty Beta on cameron) — ") })
-        #expect(lines.contains { $0.hasPrefix("  notify — ") })
+        #expect(lines.contains { $0.hasPrefix("  notify (client: the user's Batty) — ") })
         #expect(lines.contains { $0.hasPrefix("  capabilities — ") })
-        #expect(remote.replacingOccurrences(of: " (refused here)", with: "").replacingOccurrences(of: " (acts on Batty Beta on cameron)", with: "") == usual)
+        #expect(remote.replacingOccurrences(of: " (refused here)", with: "").replacingOccurrences(of: " (client: the user's Batty)", with: "").replacingOccurrences(of: " (acts on Batty Beta on cameron)", with: "") == usual)
     }
 
     @Test func agentNotesReachTheVerbPayload() throws {

@@ -29,15 +29,19 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
     private var pump: Task<Void, Never>?
     private var sendTail: Task<Void, Never>?
     private var closed = false
+    /// Frames the app sent before the stream was opened.
+    private var early: [StreamFrame] = []
+    private let capabilityAsks: GatewayCapabilityAsks
 
     /// `deliver` returns false when the app is gone; `onEnd` runs once unless
-    /// `close()` came first.
-    public init(open: GatewayStreamOpen, relay: GatewayRelay, maxFrameLength: Int = Int(GatewayFrame.maxFrameLength), deliver: @escaping Deliver, onEnd: @escaping @Sendable (GatewayStreamEnded) -> Void) {
+    /// `close()` came first. `capabilityAsks` is shared by a gateway's streams.
+    public init(open: GatewayStreamOpen, relay: GatewayRelay, maxFrameLength: Int = Int(GatewayFrame.maxFrameLength), deliver: @escaping Deliver, capabilityAsks: GatewayCapabilityAsks, onEnd: @escaping @Sendable (GatewayStreamEnded) -> Void) {
         self.streamID = open.streamID
         self.open = open
         self.relay = relay
         self.maxFrameLength = maxFrameLength
         self.deliver = deliver
+        self.capabilityAsks = capabilityAsks
         self.onEnd = onEnd
     }
 
@@ -46,6 +50,39 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
     }
 
     public func start() {
+        guard let ask = capabilityAsk() else { return openStream() }
+        logger.notice("\(self.logPrefix, privacy: .public) asking for the server's details first")
+        lock.withLock {
+            guard !closed else { return }
+            pump = Task { [self] in
+                await ask.value
+                openStream()
+            }
+        }
+    }
+
+    /// What to wait for when the app wants a client-defined kind that the stored details don't
+    /// offer. They can be from before the server was updated, since only an `info` call renews
+    /// them. The answer is stored, and the attach reads it from there. No answer changes nothing.
+    private func capabilityAsk() -> Task<Void, Never>? {
+        guard open.role == .controller, open.accepts.contains(where: Self.isClientDefined),
+              case .success(let resolved) = relay.resolve(open.target),
+              !storedCapabilities(resolved).contains(ServerCapability.clientRequests) else { return nil }
+        let pin = resolved.pin.hex
+        return capabilityAsks.ask(pin: pin, at: relay.now()) { [relay] in await relay.refreshInfo(pinHex: pin) }
+    }
+
+    /// A kind Belfry only carries (`batty/1`), not one of its own (`open/1`).
+    private static func isClientDefined(_ token: String) -> Bool {
+        ClientKindRequests.kindProblem(token) == nil
+    }
+
+    private func storedCapabilities(_ resolved: GatewayRelay.Resolved) -> [String] {
+        relay.store.server(pinHex: resolved.pin.hex)?.details?.capabilities ?? []
+    }
+
+    private func openStream() {
+        guard !isClosed else { return }
         switch relay.resolve(open.target) {
         case .failure(let error):
             logger.notice("\(self.logPrefix, privacy: .public) not opened: \(GatewayRelay.summary(error), privacy: .public)")
@@ -59,6 +96,8 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             let started = lock.withLock { () -> Bool in
                 guard !closed else { return false }
                 self.stream = stream
+                for frame in early { sendLocked(frame, on: stream) }
+                early = []
                 return true
             }
             guard started else {
@@ -76,16 +115,20 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
     /// provider doesn't count output) leaves it out, so `since` goes only
     /// where it is known to be taken; unknown details count as absent.
     private func offersReplayTruncation(_ resolved: GatewayRelay.Resolved) -> Bool {
-        relay.store.server(pinHex: resolved.pin.hex)?.details?.capabilities?.contains(ServerCapability.streamReplayTruncation) ?? false
+        storedCapabilities(resolved).contains(ServerCapability.streamReplayTruncation)
     }
 
     /// The app's accepted client-request tokens, for a controller attach,
-    /// limited to those the server's last known `ServerInfo` lists; nil when
-    /// none remain (an observer never advertises).
+    /// limited to those the server's last known `ServerInfo` lists, or, for a
+    /// client-defined kind, which Belfry never lists by name, to a server
+    /// that passes such requests on. Nil when none remain (an observer never
+    /// advertises).
     private func advertisement(_ resolved: GatewayRelay.Resolved) -> ClientAdvertisement? {
         guard open.role == .controller, !open.accepts.isEmpty else { return nil }
-        let offered = relay.store.server(pinHex: resolved.pin.hex)?.details?.capabilities ?? []
-        let accepts = open.accepts.filter(offered.contains)
+        let offered = storedCapabilities(resolved)
+        let accepts = open.accepts.filter { token in
+            offered.contains(Self.isClientDefined(token) ? ServerCapability.clientRequests : token)
+        }
         return accepts.isEmpty ? nil : ClientAdvertisement(accepts: accepts, app: open.app)
     }
 
@@ -96,16 +139,24 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             return
         }
         lock.withLock {
-            guard !closed, let stream else { return }
-            let previous = sendTail
-            sendTail = Task { [streamID] in
-                await previous?.value
-                do {
-                    try await stream.send(frame)
-                } catch {
-                    // The receive side ends the stream when the socket is gone.
-                    logger.notice("stream \(streamID, privacy: .public): a send failed: \(String(describing: type(of: error)), privacy: .public)")
-                }
+            guard !closed else { return }
+            guard let stream else {
+                early.append(frame)
+                return
+            }
+            sendLocked(frame, on: stream)
+        }
+    }
+
+    private func sendLocked(_ frame: StreamFrame, on stream: any BelfryStreaming) {
+        let previous = sendTail
+        sendTail = Task { [streamID] in
+            await previous?.value
+            do {
+                try await stream.send(frame)
+            } catch {
+                // The receive side ends the stream when the socket is gone.
+                logger.notice("stream \(streamID, privacy: .public): a send failed: \(String(describing: type(of: error)), privacy: .public)")
             }
         }
     }
@@ -267,5 +318,44 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
         }
         logger.notice("\(self.logPrefix, privacy: .public) ended: \(summary, privacy: .public)")
         onEnd(GatewayStreamEnded(streamID: streamID, reason: reason, terminal: terminal))
+    }
+}
+
+/// Asks a server for its details because an attach missed a capability. Shared by a gateway's
+/// streams, so that Tabs that attach together wait for one ask, and a server that is simply older
+/// isn't asked on every attach.
+public nonisolated final class GatewayCapabilityAsks: @unchecked Sendable {
+    static let interval: TimeInterval = 600
+    /// How long an attach waits before it goes on without an answer.
+    static let bound: Duration = .seconds(5)
+    private let clock: any GatewayClock
+    private let lock = NSLock()
+    private var asked: [String: Date] = [:]
+    private var running: [String: Task<Void, Never>] = [:]
+
+    public init(clock: any GatewayClock) {
+        self.clock = clock
+    }
+
+    /// The ask in progress, or a new one; nil when the server was asked a short while ago. A
+    /// stream that closes doesn't end it, since others may wait for it too.
+    func ask(pin: String, at now: Date, _ refresh: @escaping @Sendable () async -> Void) -> Task<Void, Never>? {
+        lock.withLock {
+            if let task = running[pin] { return task }
+            // A time in the future means that the clock was set back.
+            if let last = asked[pin], (0..<Self.interval).contains(now.timeIntervalSince(last)) { return nil }
+            asked[pin] = now
+            let task = Task { [self, clock] in
+                await withTaskGroup(of: Void.self) { group in
+                    group.addTask { await refresh() }
+                    group.addTask { await clock.sleep(for: Self.bound) }
+                    await group.next()
+                    group.cancelAll()
+                }
+                lock.withLock { _ = running.removeValue(forKey: pin) }
+            }
+            running[pin] = task
+            return task
+        }
     }
 }

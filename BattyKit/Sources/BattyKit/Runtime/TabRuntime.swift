@@ -371,7 +371,7 @@ public final class TabRuntime: Identifiable {
                                        localhostResolver: remote.localhostResolver)
             let (bridge, session) = RemoteTerminalBridge.makeLive(
                 tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock, controls: remote.controls, network: remote.network,
-                knownDescription: remote.knownDescription, savedModes: remote.savedModes
+                knownDescription: remote.knownDescription, savedModes: remote.savedModes, acceptsProgramRequests: remote.acceptsProgramRequests
             ) { [weak model] snapshot in
                 DispatchQueue.main.async { MainActor.assumeIsolated { model?.apply(snapshot) } }
             } onLinkRequest: { [weak model] request in
@@ -383,6 +383,9 @@ public final class TabRuntime: Identifiable {
                         }
                     }
                 }
+            } onProgramRequest: { [weak model] event in
+                // The same queue as the snapshots, so a request sees the connection it came on.
+                DispatchQueue.main.async { MainActor.assumeIsolated { model?.onProgramRequest?(event) } }
             }
             model.linkBridge = bridge
             self.remote = model

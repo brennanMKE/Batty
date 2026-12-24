@@ -328,12 +328,13 @@ final class RemoteServersModel {
         onProgramPolicyChange(pin, policy)
     }
 
-    /// Whether programs on the server can send this Batty requests: both sides must list
-    /// `batty/1`, or the setting would do nothing.
+    /// Whether programs on the server can send this Batty requests: the server must pass them on
+    /// (`client.requests`; it never lists `batty/1` itself) and this Batty must take them, or the
+    /// setting would do nothing.
     nonisolated static func offersProgramRequests(
         _ row: Row, accepted: [String] = RemoteTerminalBridge.controllerAdvertisement.accepts
     ) -> Bool {
-        accepted.contains(ChannelLimits.token) && row.details?.capabilities?.contains(ChannelLimits.token) ?? false
+        accepted.contains(ChannelLimits.token) && row.details?.capabilities?.contains(ServerCapability.clientRequests) ?? false
     }
 
     private func publishDefault() {

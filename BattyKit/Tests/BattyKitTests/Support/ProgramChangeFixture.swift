@@ -6,7 +6,7 @@ import Foundation
 import GatewayProtocol
 import Testing
 
-/// Requests that change something, sent to a store as #1051 will send them, and what was answered.
+/// Requests that change something, sent to a store past the bridge, and what was answered.
 @MainActor
 final class ProgramChangeFixture {
     static let server = RemoteServerRef(pin: "PIN-THIS", name: "cameron")
@@ -36,6 +36,17 @@ final class ProgramChangeFixture {
         let tab = TabRuntime(titleOverride: title, hostBridgeFactory: .disabled, remote: spec)
         tab.remote?.announceNotice = { _ in }
         tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.controller)))
+        tabs.append(tab.id)
+        return tab
+    }
+
+    /// A Tab that takes requests from its stream. Nothing is applied to it, so its connection is
+    /// what `channel`'s events make it.
+    func requestingTab(_ server: RemoteServerRef = server, channel: any RemoteGatewayChannel, accepts: Bool = true) -> TabRuntime {
+        var spec = RemoteTabSpec(server: server, request: .attach(terminalID: "t1", role: .controller), channel: channel, clock: clock)
+        spec.acceptsProgramRequests = accepts
+        let tab = TabRuntime(hostBridgeFactory: .disabled, remote: spec)
+        tab.remote?.announceNotice = { _ in }
         tabs.append(tab.id)
         return tab
     }

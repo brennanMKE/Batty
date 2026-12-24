@@ -41,9 +41,6 @@ MISSING = object()
 # Check id: the open issue, or the fault, that makes it fail.
 KNOWN = {
     "half-open/noticed": "#0921",
-    # Batty doesn't read a server's capabilities before the first attach, so after
-    # `belfry hosts pair` the first Tab doesn't say that it takes requests.
-    "create/takes-requests": "not filed: the first attach doesn't know what the server offers",
 }
 
 LATER = [(name, "needs #1251 part E") for name in ("notify", "background", "declined", "project", "show", "question-drop", "never")]

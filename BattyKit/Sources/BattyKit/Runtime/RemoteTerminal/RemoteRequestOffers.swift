@@ -107,6 +107,11 @@ final class RemoteRequestOffers {
     /// The program is told `waiting` after this long: inside Belfry's 120 s.
     static let answerLimit: Duration = .seconds(100)
     static let requesterLimit = 40
+    /// How long the next question waits after the program withdrew one the user hadn't answered.
+    /// Without it a program could try value after value and learn which one is set.
+    static let withdrawalPause: Duration = .seconds(30)
+    /// Batty's own command line, which says nothing about who is asking.
+    private static let ownNames: Set<String> = ["batty", "batty-beta"]
 
     private(set) var offer: RemoteRequestOffer?
     private(set) var isQuestionOpen = false
@@ -132,6 +137,8 @@ final class RemoteRequestOffers {
     }
 
     @ObservationIgnored private var pending: Pending?
+    /// On the clock's uptime. Kept with the Tab, so a reconnect doesn't end it.
+    @ObservationIgnored private var pausedUntil: Duration?
     @ObservationIgnored private let clock: any SchedulingClock
     /// Answers `waiting`; tests await it.
     @ObservationIgnored private(set) var answerTask: Task<Void, Never>?
@@ -141,6 +148,12 @@ final class RemoteRequestOffers {
 
     init(clock: any SchedulingClock) {
         self.clock = clock
+    }
+
+    /// The seconds until a program may ask the user again, or nil when it may now.
+    var pauseSeconds: Int? {
+        guard let left = pausedUntil.map({ $0 - clock.uptime }), left > .zero else { return nil }
+        return Int(left.components.seconds) + (left.components.attoseconds > 0 ? 1 : 0)
     }
 
     /// Offers `change`, or answers `busy` and returns false while another request is open or being
@@ -161,7 +174,7 @@ final class RemoteRequestOffers {
         self.pending = pending
         let requester = requester.map { ChannelText.clip(ChannelText.clean($0), to: Self.requesterLimit) }
         offer = RemoteRequestOffer(id: UUID(), serverName: serverName,
-                                   requester: requester?.isEmpty == false ? requester : nil,
+                                   requester: requester.flatMap { $0.isEmpty || Self.ownNames.contains($0) ? nil : $0 },
                                    question: change.question.cleaned)
         let clock = clock
         answerTask = Task { [weak self, weak pending] in
@@ -224,9 +237,11 @@ final class RemoteRequestOffers {
         }
     }
 
-    /// The caller went away. Ignored once the request has its answer.
-    func cancel(requestID: UUID) {
+    /// The request was withdrawn, `byProgram` or because control moved. Ignored once the request
+    /// has its answer.
+    func cancel(requestID: UUID, byProgram: Bool = true) {
         guard let pending, pending.requestID == requestID, pending.answer != nil else { return }
+        if byProgram, !pending.isPerforming { pausedUntil = clock.uptime + Self.withdrawalPause }
         withdraw()
     }
 

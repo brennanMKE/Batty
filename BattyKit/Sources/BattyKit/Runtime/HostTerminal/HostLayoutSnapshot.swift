@@ -105,6 +105,8 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// when there is one, so older files decode and others encode as
         /// before.
         var chosenSymbolName: String?
+        /// `SessionRuntime.formerProjectLook`, written only when there is one.
+        var formerProjectLook: Int?
     }
 
     /// A Session's pending Reminder. Every field decodes on its own, so a
@@ -635,6 +637,7 @@ nonisolated extension HostLayoutSnapshot.Session {
         landedServerName = decoder.lossy(container, .landedServerName)
         landedRoot = decoder.lossy(container, .landedRoot)
         chosenSymbolName = decoder.lossy(container, .chosenSymbolName)
+        formerProjectLook = decoder.lossy(container, .formerProjectLook)
         // Otherwise Update Project would save the gap over the Project's image.
         if background == nil, container.contains(.background), projectID != nil {
             projectImagePending = true
@@ -840,7 +843,8 @@ extension HostLayoutSnapshot {
             landedServerPin: session.landedHere?.serverKeyHash,
             landedServerName: session.landedHere?.serverName,
             landedRoot: session.landedHere?.rootPath,
-            chosenSymbolName: session.projectID == nil && session.symbolOverride ? session.sessionSymbolName : nil
+            chosenSymbolName: session.projectID == nil && session.symbolOverride ? session.sessionSymbolName : nil,
+            formerProjectLook: session.formerProjectLook.isEmpty ? nil : session.formerProjectLook.rawValue
         )
     }
 
@@ -1501,6 +1505,9 @@ enum HostLayoutRestorer {
         if session.projectID == nil, let chosen = session.chosenSymbolName, !chosen.isEmpty {
             runtime.sessionSymbolName = chosen
             runtime.symbolOverride = true
+        }
+        if session.projectID == nil, let look = session.formerProjectLook {
+            runtime.formerProjectLook = SessionLook(rawValue: look)
         }
         if let projectID = session.projectID {
             runtime.linkProject(id: projectID, symbol: session.projectSymbol.flatMap(ProjectSymbol.init(rawValue:)), symbolName: session.projectSymbolName)

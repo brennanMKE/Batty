@@ -65,7 +65,13 @@ struct CapabilitiesCommand: ParsableCommand {
     var json = false
 
     nonisolated func run() throws {
-        let payload = Self.buildPayload()
+        // A terminal can lack what a request needs; there the verbs that send one are refused.
+        var channelIsBuilt = RemoteVerbTable.channelIsBuilt
+        let environment = ProcessInfo.processInfo.environment
+        if case .remoteTerminal = AgentContextNote.resolve(environment: environment), !BelfryTerminalContext.hasChannel(in: environment) {
+            channelIsBuilt = false
+        }
+        let payload = Self.buildPayload(channelIsBuilt: channelIsBuilt)
         if json {
             guard let text = try? Self.jsonText(payload) else {
                 fputs("batty: failed to encode capabilities as JSON\n", stderr)
@@ -91,11 +97,11 @@ struct CapabilitiesCommand: ParsableCommand {
     /// matching MCP's own default.
     static let jsonSchemaDialect = "https://json-schema.org/draft/2020-12/schema"
 
-    static func buildPayload(flags: FeatureFlags = .current) -> CapabilitiesPayload {
+    static func buildPayload(flags: FeatureFlags = .current, channelIsBuilt: Bool = RemoteVerbTable.channelIsBuilt) -> CapabilitiesPayload {
         CapabilitiesPayload(
             cliVersion: resolveAppVersion(),
-            verbs: Self.verbs(flags: flags),
-            exitCodes: Self.exitCodes(flags: flags),
+            verbs: Self.verbs(flags: flags, channelIsBuilt: channelIsBuilt),
+            exitCodes: Self.exitCodes(flags: flags, channelIsBuilt: channelIsBuilt),
             jsonSchemaDialect: Self.jsonSchemaDialect
         )
     }
@@ -130,11 +136,11 @@ struct CapabilitiesCommand: ParsableCommand {
     /// as `"pane split"`. `XPCVerb.watch` is
     /// correctly absent from this list: it has no entry anywhere in
     /// `BattyCLI`'s tree because #0145 never gave it a CLI command.
-    static func verbs(flags: FeatureFlags = .current) -> [CapabilitiesVerbPayload] {
-        BattyCLI.subcommands(for: flags).flatMap { collectVerbs(from: $0, prefix: [], flags: flags) }
+    static func verbs(flags: FeatureFlags = .current, channelIsBuilt: Bool = RemoteVerbTable.channelIsBuilt) -> [CapabilitiesVerbPayload] {
+        BattyCLI.subcommands(for: flags).flatMap { collectVerbs(from: $0, prefix: [], flags: flags, channelIsBuilt: channelIsBuilt) }
     }
 
-    private static func collectVerbs(from type: ParsableCommand.Type, prefix: [String], flags: FeatureFlags) -> [CapabilitiesVerbPayload] {
+    private static func collectVerbs(from type: ParsableCommand.Type, prefix: [String], flags: FeatureFlags, channelIsBuilt: Bool) -> [CapabilitiesVerbPayload] {
         let config = type.configuration
         let name = config.commandName ?? String(describing: type)
         let path = prefix + [name]
@@ -147,10 +153,10 @@ struct CapabilitiesCommand: ParsableCommand {
                 inputSchema: (type as? CapabilitiesDescribable.Type)?.capabilitiesInputSchema(flags: flags) ?? .empty,
                 annotations: Self.annotations(forVerbPath: verbPath),
                 agentNotes: (type as? CapabilitiesDescribable.Type)?.agentNotes,
-                remoteTerminal: RemoteVerbTable.place(for: verbPath)
+                remoteTerminal: RemoteVerbTable.place(for: verbPath, channelIsBuilt: channelIsBuilt)
             )]
         }
-        return config.subcommands.flatMap { collectVerbs(from: $0, prefix: path, flags: flags) }
+        return config.subcommands.flatMap { collectVerbs(from: $0, prefix: path, flags: flags, channelIsBuilt: channelIsBuilt) }
     }
 
     /// Batty's CLI grammar deliberately reuses a small, closed vocabulary of
@@ -344,7 +350,8 @@ struct CapabilitiesCommand: ParsableCommand {
                 switch verb.remoteTerminal {
                 case .refused: remoteText = " (refused here)"
                 case .host: remoteText = " (acts on \(own.appProductName) on \(remote.hostLabel))"
-                case .client, .local: break
+                case .client: remoteText = " (client: the user's Batty)"
+                case .local: break
                 }
             }
             lines.append("  \(verb.name)\(aliasText)\(remoteText) — \(verb.abstract)")

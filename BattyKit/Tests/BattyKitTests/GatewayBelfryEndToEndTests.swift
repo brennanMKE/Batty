@@ -73,6 +73,7 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
     private let lock = NSLock()
     private var list: [TerminalInfo] = []
     private var scripts: [String: Script] = [:]
+    private var secrets: [String: ProcessSecrets] = [:]
     private var controllers: [String: ScriptedTestAttachment] = [:]
     private var next = 0
     private var refuseAtCapacity = false
@@ -83,9 +84,12 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
 
     /// Adds a running terminal with this script without a REST call, so
     /// nothing records a success before the stream does.
-    func add(_ id: String, creator: TerminalCreator, replay: Data, outputOffset: UInt64, grid: TerminalGrid = TerminalGrid(columns: 80, rows: 24)) {
+    /// `shell` and `secrets` let a process of `shell` use the local tier's routes for it.
+    func add(_ id: String, creator: TerminalCreator, replay: Data, outputOffset: UInt64, grid: TerminalGrid = TerminalGrid(columns: 80, rows: 24),
+             shell: Int32? = nil, createdAt: Date = Date(timeIntervalSince1970: 1_800_000_000), secrets: ProcessSecrets? = nil) {
         lock.withLock {
-            list.append(TerminalInfo(id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: Int(grid.columns), rows: Int(grid.rows), creator: creator))
+            self.secrets[id] = secrets
+            list.append(TerminalInfo(id: id, title: "zsh", pid: shell, createdAt: createdAt, columns: Int(grid.columns), rows: Int(grid.rows), creator: creator))
             scripts[id] = Script(replay: replay, outputOffset: outputOffset, grid: grid)
         }
     }
@@ -190,7 +194,7 @@ nonisolated final class InMemoryTestPTYProvider: PTYProvider, @unchecked Sendabl
     }
 
     func secrets(for id: String) async -> ProcessSecrets? {
-        nil
+        lock.withLock { secrets[id] }
     }
 }
 
@@ -205,7 +209,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     /// replace the configured `capabilities`.
     static let servedCapabilities = [
         ServerCapability.streamGeometryFirst, ServerCapability.terminalStatus,
-        ServerCapability.terminalTags, ServerCapability.terminalClient, ServerCapability.terminalDescription, ServerCapability.openLink,
+        ServerCapability.terminalTags, ServerCapability.terminalClient, ServerCapability.terminalDescription, ServerCapability.openLink, ServerCapability.clientRequests,
     ]
 
     let gateway: DeviceIdentity

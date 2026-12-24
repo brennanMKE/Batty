@@ -1,7 +1,8 @@
 // GatewayStreamRelayTests.swift
 
+import BattyChannelCore
 @testable import BattyKit
-import BattyGatewayCore
+@testable import BattyGatewayCore
 import BelfryClient
 import BelfryIdentity
 import BelfryProtocol
@@ -242,7 +243,7 @@ nonisolated struct GatewayStreamRelayTests {
             let ends = ends
             let stream = GatewayStreamRelay(
                 open: GatewayStreamOpen(streamID: 1, target: GatewayServerTarget(pin: GatewayRelayTests.pin.hex, address: address), terminalID: "t1", role: .observer),
-                relay: relay, deliver: { _ in true }, onEnd: { ends.put($0) })
+                relay: relay, deliver: { _ in true }, capabilityAsks: GatewayCapabilityAsks(clock: TestClock()), onEnd: { ends.put($0) })
             stream.start()
             return stream
         }
@@ -621,6 +622,180 @@ nonisolated struct GatewayStreamRelayTests {
         #expect(await attached.events.next() == .frame(.clientRequest(request)))
         attached.handle.send(.clientReply(ClientRequestReply(id: "r1", answer: .opened)))
         #expect(await attached.opened.stream.sent.next() == .clientReply(ClientRequestReply(id: "r1", answer: .opened)))
+        harness.client.stop()
+    }
+
+    // MARK: - Client-defined kinds (#1051)
+
+    private static let batty1 = ["open/1", ChannelLimits.token]
+
+    @Test func aClientTokenNeedsClientRequests() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.openLink, ServerCapability.clientRequests]
+        try await harness.connect()
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        let attached = try await attach(harness, accepts: Self.batty1, app: "Batty/1.7.0")
+        #expect(attached.opened.advertisement == ClientAdvertisement(accepts: Self.batty1, app: "Batty/1.7.0"))
+        #expect(harness.fake.calls == [.info])
+        harness.client.stop()
+    }
+
+    @Test func batty1AloneInTheCapabilitiesIsNotEnough() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.openLink, ChannelLimits.token]
+        try await harness.connect()
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        let attached = try await attach(harness, accepts: Self.batty1)
+        #expect(attached.opened.advertisement?.accepts == ["open/1"])
+        harness.client.stop()
+    }
+
+    @Test func anObserverSendsNoClientTokenAndAsksNothing() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.openLink, ServerCapability.clientRequests]
+        try await harness.connect()
+        let attached = try await attach(harness, role: .observer, accepts: Self.batty1)
+        #expect(attached.opened.advertisement == nil)
+        #expect(harness.fake.calls.isEmpty)
+        harness.client.stop()
+    }
+
+    @Test func requestProceedCancelAndAnswerRelayBothWays() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.clientRequests]
+        try await harness.connect()
+        let attached = try await attach(harness, accepts: Self.batty1)
+        let body = #"{"v":1,"verb":"notify","args":{"title":"\u00e9 \"quoted\""}}"#
+        let frames: [StreamFrame] = [
+            .clientRequest(ClientRequest(id: "r1", token: ChannelLimits.token, body: body,
+                                         requester: ClientRequester(pid: 7, name: "claude", secret: .control), wait: 110)),
+            .clientRequest(ClientRequest(id: "r1", token: ChannelLimits.token, proceed: true)),
+            .clientRequest(ClientRequest(id: "r1", token: ChannelLimits.token, cancelled: true, reason: .controlMoved)),
+        ]
+        for frame in frames {
+            attached.opened.stream.yield(frame)
+            #expect(await attached.events.next() == .frame(frame))
+        }
+        for reply in [ClientRequestReply(id: "r1", answer: .received), ClientRequestReply(id: "r1", answer: .done, body: body)] {
+            attached.handle.send(.clientReply(reply))
+            #expect(await attached.opened.stream.sent.next() == .clientReply(reply))
+        }
+        harness.client.stop()
+    }
+
+    @Test func aMissingTokenAsksTheServerOnceBeforeAttaching() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.openLink]
+        try await harness.connect()
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        // Updated since, which nothing told the gateway.
+        harness.fake.serverInfo.capabilities = [ServerCapability.openLink, ServerCapability.clientRequests]
+        let first = try await attach(harness, accepts: Self.batty1)
+        #expect(first.opened.advertisement?.accepts == Self.batty1)
+        #expect(harness.fake.calls == [.info, .info])
+        let second = try await attach(harness, accepts: Self.batty1)
+        #expect(second.opened.advertisement?.accepts == Self.batty1)
+        #expect(harness.fake.calls == [.info, .info])
+        harness.client.stop()
+    }
+
+    @Test func anOldServerIsAskedAtMostEveryTenMinutes() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.openLink]
+        try await harness.connect()
+        for _ in 0..<3 {
+            let attached = try await attach(harness, accepts: Self.batty1)
+            #expect(attached.opened.advertisement?.accepts == ["open/1"])
+        }
+        #expect(harness.fake.calls == [.info])
+        harness.client.stop()
+
+        let asks = GatewayCapabilityAsks(clock: TestClock())
+        let start = RelayHarness.now
+        func asksServer(_ pin: String, at time: Date) async -> Bool {
+            guard let ask = asks.ask(pin: pin, at: time, {}) else { return false }
+            await ask.value
+            return true
+        }
+        #expect(await asksServer("a", at: start))
+        #expect(await !asksServer("a", at: start + 599))
+        #expect(await asksServer("b", at: start + 599))
+        #expect(await asksServer("a", at: start + 600))
+        #expect(await asksServer("a", at: start))
+    }
+
+    /// As when a Project opens several Tabs on a server that was just updated.
+    @Test func tabsThatAttachTogetherWaitForOneAsk() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = [ServerCapability.openLink, ServerCapability.clientRequests]
+        harness.fake.gate(FakeBelfryServer.infoGate)
+        try await harness.connect()
+        let handles = (0..<3).map { index in
+            harness.client.openStream(target: RelayHarness.target, terminalID: "t\(index)", role: .controller, accepts: Self.batty1) { _ in }
+        }
+        #expect(await harness.fake.entered.next() == FakeBelfryServer.infoGate)
+        // Closing the Tab that asked first leaves the others their answer.
+        handles[0].close()
+        harness.fake.release(FakeBelfryServer.infoGate)
+        for _ in 1..<3 {
+            let opened = try #require(await harness.fake.openedStreams.next(where: { $0.terminalID != "t0" }))
+            #expect(opened.advertisement?.accepts == Self.batty1)
+        }
+        #expect(harness.fake.calls == [.info])
+        harness.client.stop()
+    }
+
+    /// With the channel off the app wants only `open/1`, and nothing is different.
+    @Test func open1AloneNeverAsks() async throws {
+        let harness = try RelayHarness()
+        harness.fake.serverInfo.capabilities = []
+        try await harness.connect()
+        let attached = try await attach(harness, accepts: ["open/1"])
+        #expect(attached.opened.advertisement == nil)
+        #expect(harness.fake.calls.isEmpty)
+        harness.client.stop()
+    }
+
+    @Test func aFailedAskStillAttaches() async throws {
+        let harness = try RelayHarness()
+        harness.fake.fail(with: BelfryClientError.http(status: 500, message: "no"))
+        try await harness.connect()
+        let attached = try await attach(harness, accepts: Self.batty1)
+        #expect(attached.opened.advertisement == nil)
+        #expect(harness.fake.calls == [.info])
+        harness.client.stop()
+    }
+
+    @Test func aServerThatDoesNotAnswerTheAskIsAttachedAfterFiveSeconds() async throws {
+        let clock = TestClock()
+        let harness = try RelayHarness(dataClock: clock)
+        harness.fake.gate(FakeBelfryServer.infoGate)
+        try await harness.connect()
+        let events = AsyncMailbox<GatewayStreamEvent>()
+        let handle = harness.client.openStream(target: RelayHarness.target, terminalID: "t1", role: .controller, accepts: Self.batty1) { events.put($0) }
+        #expect(await harness.fake.entered.next() == FakeBelfryServer.infoGate)
+        #expect(await clock.waitForSleepers(1))
+        #expect(harness.fake.openedStreams.buffered.isEmpty)
+        // Kept until there is a stream to send it on.
+        handle.send(.input(Data("early".utf8)))
+        await clock.advance(by: .seconds(5))
+        let opened = try #require(await harness.fake.openedStreams.next())
+        #expect(opened.advertisement == nil)
+        #expect(await opened.stream.sent.next() == .input(Data("early".utf8)))
+        harness.client.stop()
+    }
+
+    @Test func closingDuringTheAskOpensNothing() async throws {
+        let harness = try RelayHarness()
+        harness.fake.gate(FakeBelfryServer.infoGate)
+        try await harness.connect()
+        let handle = harness.client.openStream(target: RelayHarness.target, terminalID: "t1", role: .controller, accepts: Self.batty1) { _ in }
+        #expect(await harness.fake.entered.next() == FakeBelfryServer.infoGate)
+        handle.close()
+        harness.fake.release(FakeBelfryServer.infoGate)
+        // A stream opened after it is the first one the server sees.
+        let next = try await attach(harness, target: RelayHarness.target, role: .observer)
+        #expect(next.opened.role == .observer)
         harness.client.stop()
     }
 }

@@ -48,7 +48,7 @@ nonisolated enum MCPInstructions {
     /// verbs that need a channel wait for one.
     static let remoteTerminalHints: [Hint] = [
         Hint(tools: ["notify"], arguments: ["title", "tab"], value: nil,
-             line: "Attention: `notify` with `title`; it rings on the Mac showing this terminal. Don't pass `tab`."),
+             line: "Attention: `notify` with `title`; it rings on the Mac showing this terminal. Leave `tab` out for this Tab."),
         Hint(tools: ["project_create", "background_list"], arguments: ["from-session", "name", "color", "symbol"], value: nil,
              line: "Save this Session as a Project: `project_create` with `from-session`, `name`, `color`, `symbol` and a `background_list` picture; the user saves it in the Project Editor."),
     ]
@@ -112,7 +112,7 @@ nonisolated enum MCPInstructions {
         case .notInBatty:
             lines = [outside]
         case let .remoteTerminal(context):
-            lines = AgentContextNote.remoteTerminalLines(context: context, cliName: cliName, own: own)
+            lines = AgentContextNote.remoteTerminalLines(context: context, cliName: cliName, hasChannel: BelfryTerminalContext.hasChannel(in: environment), own: own)
         case let .incomplete(description):
             lines = [outside, "BATTY_* is incomplete (\(description)); pass ids explicitly."]
         }

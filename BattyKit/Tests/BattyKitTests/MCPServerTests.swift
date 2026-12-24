@@ -100,6 +100,7 @@ nonisolated struct MCPHarness {
             serverVersion: "1.5.0",
             startupGroups: startupGroups,
             remoteTerminal: AgentContextNote.resolve(environment: environment).isRemoteTerminal,
+            hasChannel: BelfryTerminalContext.hasChannel(in: environment),
             instructions: { MCPInstructions.text(environment: environment, listing: $0, cliName: "batty") }
         )
         SIGPIPESuppression.apply(to: input.fileHandleForWriting.fileDescriptor)
