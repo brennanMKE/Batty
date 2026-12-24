@@ -227,6 +227,7 @@ nonisolated struct GatewayStreamRelayTests {
         let relay: GatewayRelay
         let clock = TestClock()
         let ends = AsyncMailbox<GatewayStreamEnded>()
+        let delivered = AsyncMailbox<Data>()
         var lan: FakeBelfryServer { servers.server(GatewayRelayTests.lan.host) }
         var tail: FakeBelfryServer { servers.server(GatewayRelayTests.tail.host) }
 
@@ -245,10 +246,10 @@ nonisolated struct GatewayStreamRelayTests {
         }
 
         func open(address: GatewayServerAddress? = nil) -> GatewayStreamRelay {
-            let ends = ends
+            let (ends, delivered) = (ends, delivered)
             let stream = GatewayStreamRelay(
                 open: GatewayStreamOpen(streamID: 1, target: GatewayServerTarget(pin: GatewayRelayTests.pin.hex, address: address), terminalID: "t1", role: .observer),
-                relay: relay, deliver: { _ in true }, capabilityAsks: GatewayCapabilityAsks(clock: TestClock()), onEnd: { ends.put($0) })
+                relay: relay, deliver: { delivered.put($0); return true }, capabilityAsks: GatewayCapabilityAsks(clock: TestClock()), onEnd: { ends.put($0) })
             stream.start()
             return stream
         }
@@ -334,6 +335,27 @@ nonisolated struct GatewayStreamRelayTests {
         #expect(moved.lan.openedStreams.buffered.isEmpty)
         #expect(moved.lan.calls == [.info])
         stream.close()
+    }
+
+    /// The app gave up on it, say after a network change (#1279).
+    @Test func anAddressThatSaidNothingUntilTheAppGaveUpIsNotTriedAgain() async throws {
+        let moved = try MovedAway()
+        let silent = moved.open()
+        try #require(await moved.lan.openedStreams.next() != nil)
+        silent.close()
+        let next = moved.open()
+        #expect(await moved.tail.openedStreams.next()?.terminalID == "t1")
+        #expect(moved.lan.openedStreams.buffered.isEmpty)
+        next.close()
+    }
+
+    @Test func closingAStreamThatWasAnsweredKeepsItsAddress() async throws {
+        let moved = try MovedAway()
+        let stream = moved.open()
+        try #require(await moved.lan.openedStreams.next()).stream.yield(.replayEnd)
+        try #require(await moved.delivered.next() != nil)
+        stream.close()
+        #expect(!moved.relay.needsSearch(GatewayServerTarget(pin: GatewayRelayTests.pin.hex)))
     }
 
     /// The server is there, whatever it says.

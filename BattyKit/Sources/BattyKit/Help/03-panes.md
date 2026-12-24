@@ -17,7 +17,7 @@ Only one pane in a session is focused at a time. Keyboard input goes there, and 
 ## Moving focus between panes
 
 - `Cmd-Option-←`, `Cmd-Option-→`, `Cmd-Option-↑`, `Cmd-Option-↓` — focus the pane in that geometric direction. If two panes are stacked vertically, `Cmd-Option-↓` jumps down; if they're side-by-side, `Cmd-Option-→` jumps right.
-- Click anywhere inside a pane — the tab chip, the terminal body, even empty padding — to focus it. No need to aim for a specific target.
+- Click anywhere inside a pane — the tab chip, the terminal body, even empty padding — to focus it. No need to aim for a specific target. In a terminal, the right button and the wheel button focus it too.
 
 ## Resizing splits
 

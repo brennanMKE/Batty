@@ -26,6 +26,8 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
     private let maxFrameLength: Int
     private let lock = NSLock()
     private var stream: (any BelfryStreaming)?
+    /// Where `stream` was opened, until its first frame.
+    private var unanswered: GatewayRelay.Resolved?
     private var pump: Task<Void, Never>?
     private var sendTail: Task<Void, Never>?
     private var closed = false
@@ -103,6 +105,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             let started = lock.withLock { () -> Bool in
                 guard !closed else { return false }
                 self.stream = stream
+                unanswered = resolved
                 for frame in early { sendLocked(frame, on: stream) }
                 early = []
                 return true
@@ -168,13 +171,16 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
         }
     }
 
-    /// Detaches; never terminates.
+    /// Detaches; never terminates. An address the app gave up on before it
+    /// said anything no longer counts as one that answered, so the next stream
+    /// looks for the server.
     public func close() {
-        let (stream, pump, sendTail) = lock.withLock { () -> ((any BelfryStreaming)?, Task<Void, Never>?, Task<Void, Never>?) in
-            guard !closed else { return (nil, nil, nil) }
+        let (stream, pump, sendTail, unanswered) = lock.withLock { () -> ((any BelfryStreaming)?, Task<Void, Never>?, Task<Void, Never>?, GatewayRelay.Resolved?) in
+            guard !closed else { return (nil, nil, nil, nil) }
             closed = true
-            return (self.stream, self.pump, self.sendTail)
+            return (self.stream, self.pump, self.sendTail, self.unanswered)
         }
+        if let unanswered { relay.reachability.failed(unanswered.address, pin: unanswered.pin) }
         pump?.cancel()
         sendTail?.cancel()
         if let stream {
@@ -206,8 +212,13 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
         var refusal: String?
         var refusedReplay = false
         var failure: (any Error)?
+        var answered = false
         do {
             for try await frame in stream.frames {
+                if !answered {
+                    answered = true
+                    lock.withLock { unanswered = nil }
+                }
                 switch frame {
                 case .replayEnd:
                     replayDone = true

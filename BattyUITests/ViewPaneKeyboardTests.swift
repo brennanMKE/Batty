@@ -133,6 +133,43 @@ nonisolated final class ViewPaneKeyboardTests: XCTestCase {
         shell.expectOnlyTheSecondCommandRan("typing before the click")
     }
 
+    /// On an empty part, so that no word is selected and no menu opens.
+    @MainActor
+    private func rightClick(_ terminal: XCUIElement) {
+        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.8)).rightClick()
+    }
+
+    @MainActor
+    func testARightClickInAnotherTerminalFocusesItsPane() throws {
+        let shell = launch()
+        defer { shell.app.terminate() }
+        let terminals = shell.app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'pane-terminal.'"))
+        shell.app.typeKey("d", modifierFlags: .command)
+        XCTAssertTrue(BattyUITestHarness.waitFor({ terminals.count == 2 && terminals.element(boundBy: 1).label == "focused" }, timeout: 10), "⌘D did not focus a second terminal")
+        rightClick(terminals.element(boundBy: 0))
+        XCTAssertTrue(BattyUITestHarness.waitFor({ terminals.element(boundBy: 0).label == "focused" }, timeout: 5), "the highlight stayed on the other Pane")
+        XCTAssertEqual(terminals.element(boundBy: 1).label, "unfocused")
+        // Only the first terminal's shell knows `b`.
+        shell.expectOnlyTheSecondCommandRan("nothing")
+    }
+
+    @MainActor
+    func testClickingTheViewPaneAfterARightClickInTheTerminalTakesTheKeyboard() throws {
+        let shell = launch()
+        defer { shell.app.terminate() }
+        openGitStatus(in: shell.app)
+        let terminal = terminal(in: shell.app)
+        XCTAssertTrue(BattyUITestHarness.waitFor({ terminal.label == "unfocused" }, timeout: 5), "Git Status did not get the focus")
+        rightClick(terminal)
+        XCTAssertTrue(BattyUITestHarness.waitFor({ terminal.label == "focused" }, timeout: 5), "the highlight stayed on Git Status")
+        shell.app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ["git-status.snapshot", "git-status.not-a-repo"])).firstMatch.click()
+        XCTAssertTrue(BattyUITestHarness.waitFor({ terminal.label == "unfocused" }, timeout: 5), "the click did not focus Git Status")
+        shell.press("a")
+        shell.pressReturn()
+        closeViewPane(in: shell.app)
+        shell.expectOnlyTheSecondCommandRan("typing after a click on Git Status")
+    }
+
     @MainActor
     func testTypingInTheLogsFilterStaysThere() throws {
         let shell = launch()

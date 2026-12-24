@@ -1366,6 +1366,10 @@ public final class WindowRuntime {
                 if session.tree.focusedPaneID != id {
                     logger.debug("focusPane: \(session.tree.focusedPaneID, privacy: .public) -> \(id, privacy: .public)")
                     session.tree.focusedPaneID = id
+                } else if session.focusedPaneAnyKind.kind != .terminal, let tab = session.focusedPaneAnyKind.activeTab {
+                    // The setter asks for nothing when the focus stays, but a
+                    // terminal can have the keyboard by a way the model never saw.
+                    requestTerminalFocus(tab, inSession: session.id)
                 }
                 return
             }

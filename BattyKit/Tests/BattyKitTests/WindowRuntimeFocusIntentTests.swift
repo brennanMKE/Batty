@@ -85,6 +85,26 @@ struct WindowRuntimeFocusIntentTests {
         #expect(f.focused == [other.activeTabID])
     }
 
+    /// A terminal may have taken the keyboard meanwhile. A focused terminal
+    /// Pane asks for nothing, as before.
+    @Test func clickingTheFocusedViewPaneAsksForTheKeyboardAgain() throws {
+        let f = try Fixture()
+        f.store.focusPane(id: f.a.tree.focusedPaneID)
+        #expect(f.focused.isEmpty)
+        let created = f.window.createPane(kind: .systemMetrics, contentFactory: { _ in nil })
+        let view = try #require(created)
+        #expect(f.a.tree.focusedPaneID == view.id)
+        f.focused.removeAll()
+
+        f.store.focusPane(id: view.id)
+
+        #expect(f.focused == [view.activeTabID])
+        f.window.setSelectedSession(id: f.b.id)
+        f.focused.removeAll()
+        f.store.focusPane(id: view.id)
+        #expect(f.focused.isEmpty)
+    }
+
     @Test func chipSelectionInAnUnfocusedPaneIssuesOneFocusIntentForTheChosenTab() throws {
         let f = try Fixture()
         let pane = try f.unfocusedPane(in: f.a)
@@ -238,6 +258,12 @@ struct WindowRuntimeFocusIntentTests {
         let created = runtime.createPane(kind: .systemMetrics, contentFactory: { _ in nil })
         let pane = try #require(created)
         #expect(runtime.selectedSession?.tree.focusedPaneID == pane.id)
+        #expect(await view.changes.next() == false)
+        #expect(window.firstResponder !== view)
+
+        window.makeFirstResponder(view)
+        #expect(await view.changes.next() == true)
+        store.focusPane(id: pane.id)
         #expect(await view.changes.next() == false)
         #expect(window.firstResponder !== view)
 

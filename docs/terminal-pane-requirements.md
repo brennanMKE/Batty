@@ -18,6 +18,7 @@ the reason these requirements are non-trivial to satisfy simultaneously.
 |---|---|
 | **Left-click focuses the pane and routes the click to the terminal** | Ghostty uses the click to position the cursor, set focus for keyboard input, and fire xterm mouse-reporting sequences if the running program requests them. |
 | **Right-click inside the terminal opens the system context menu** (or routes to Ghostty's context handler) | Some programs (e.g. vim) intercept right-click for their own menus via mouse-reporting. |
+| **The Pane that gets the keyboard is the focused one, whichever button was pressed** | The package makes a terminal first responder on every button's press. `TerminalClickFocusMonitor` moves the Pane focus in the same event, and passes the right and the other buttons on unchanged (#1280). |
 | **Mouse drag inside the terminal selects text** | Ghostty handles selection natively; the NSView's drag handling must not be preempted. |
 | **Scroll wheel scrolls the terminal buffer** | Ghostty owns scrollback; SwiftUI scroll containers must not sit between the wheel event and the NSView. |
 
