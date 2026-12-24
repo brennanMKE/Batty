@@ -123,8 +123,45 @@ nonisolated final class RecordingRemoteSink: RemoteSurfaceSink, @unchecked Senda
         hook?(data)
     }
     func finish(exitCode: UInt32, runtimeMilliseconds: UInt64) { lock.withLock { recorded.append(.finish(exitCode)) } }
-    func waitForPendingOutput() -> Bool { lock.withLock { recorded.append(.wait) }; return true }
+    /// Called outside the lock after a wait is recorded, so a test can act
+    /// while the bridge waits for the parser.
+    var onWait: (@Sendable () -> Void)? {
+        get { lock.withLock { waitHook } }
+        set { lock.withLock { waitHook = newValue } }
+    }
+    private var waitHook: (@Sendable () -> Void)?
+
+    func waitForPendingOutput() -> Bool {
+        let hook = lock.withLock { () -> (@Sendable () -> Void)? in
+            recorded.append(.wait)
+            return waitHook
+        }
+        hook?()
+        return true
+    }
     func discardPendingOutput() -> Int { lock.withLock { recorded.append(.discard) }; return 0 }
+}
+
+nonisolated extension RecordingRemoteSink {
+    /// From now on every wait for the parser lasts until the main thread has
+    /// laid the Tab out, as the real wait can. A queue stands in for the main
+    /// thread. Says for each wait whether the layout came through; the limit
+    /// only ends a hang.
+    func layOutDuringWaits(_ bridge: RemoteTerminalBridge) -> AsyncMailbox<Bool> {
+        let main = DispatchQueue(label: "stand-in for the main thread")
+        let layouts = AsyncMailbox<Bool>()
+        onWait = { [weak bridge] in
+            guard let bridge else { return }
+            let isLaidOut = DispatchSemaphore(value: 0)
+            main.async {
+                bridge.handleResize(RemoteTerminalBridgeTests.grid)
+                bridge.observerLayoutSettled()
+                isLaidOut.signal()
+            }
+            layouts.put(isLaidOut.wait(timeout: .now() + TestBounds.hangGuard) == .success)
+        }
+        return layouts
+    }
 }
 
 nonisolated struct RemoteTerminalBridgeTests {
