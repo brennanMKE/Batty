@@ -109,6 +109,44 @@ const char *BattyContactsGuardProblem(void) {
     return NULL;
 }
 
+static BOOL (*BattyRunProgram)(id, SEL, NSDictionary *, NSError **) = NULL;
+
+// The rule is Swift, in the test target. Without it no program starts.
+static NSString *BattyProgramRefusal(NSDictionary *program) {
+    typedef NSString *(*Refusal)(NSString *executable, NSArray *arguments, NSString *directory);
+    Refusal refusal = (Refusal)dlsym(RTLD_DEFAULT, "batty_program_refusal");
+    if (refusal == NULL) {
+        return @"the test target has no batty_program_refusal";
+    }
+    NSString *executable = program[@"_NSTaskExecutablePath"];
+    return refusal(executable ?: @"", program[@"_NSTaskArgumentArray"] ?: @[], program[@"_NSTaskDirectoryPath"] ?: @"");
+}
+
+static BOOL BattyGuardedRunProgram(id self, SEL _cmd, NSDictionary *program, NSError **error) {
+    NSString *refusal = BattyProgramRefusal(program);
+    if (refusal == nil) {
+        return BattyRunProgram(self, _cmd, program, error);
+    }
+    if (error != NULL) {
+        *error = [NSError errorWithDomain:@"BattyTestBootstrap" code:1 userInfo:@{NSLocalizedDescriptionKey: refusal}];
+    }
+    return NO;
+}
+
+// Every way to start a program with NSTask, Swift's Process, ends in this private method of its
+// one concrete class: Process.run() and the older launch(), and Process.run(_:arguments:), which
+// doesn't go through run(). A test that builds a real view must not start the programs of whoever
+// is using this Mac, which can outlive the test process, so a run that can't install the check
+// doesn't start.
+static void BattyGuardPrograms(void) {
+    Method run = class_getInstanceMethod(objc_getClass("NSConcreteTask"), NSSelectorFromString(@"launchWithDictionary:error:"));
+    if (run == NULL) {
+        fputs("BattyTestBootstrap: -[NSConcreteTask launchWithDictionary:error:] not found\n", stderr);
+        abort();
+    }
+    BattyRunProgram = (BOOL (*)(id, SEL, NSDictionary *, NSError **))method_setImplementation(run, (IMP)BattyGuardedRunProgram);
+}
+
 // testBundleWillStart: fires on the main thread before XCTest or Swift Testing starts any
 // test, which is the only process-wide setup point both share under xcodebuild. The hook
 // itself lives in Swift in the test target, found by symbol so this target doesn't depend on it.
@@ -123,6 +161,7 @@ const char *BattyContactsGuardProblem(void) {
 + (void)load {
     BattyReplaceContactStoreSetUp();
     BattyReplaceGeneralPasteboard();
+    BattyGuardPrograms();
     [[XCTestObservationCenter sharedTestObservationCenter] addTestObserver:[BattyTestBundleObserver new]];
 }
 

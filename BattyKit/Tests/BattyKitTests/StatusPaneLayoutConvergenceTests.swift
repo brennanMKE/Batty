@@ -162,12 +162,20 @@ struct StatusPaneLayoutConvergenceTests {
         )
     }
 
-    private func lmStudioFixture() -> StatusFixture {
+    /// Without LM Studio: a visible one would start the real `lms`.
+    private static func offlineLMStudioContent() -> LMStudioDashboardPaneContent {
         let content = LMStudioDashboardPaneContent()
+        content.cliExecutableURLProvider = { nil }
+        content.fetchModels = { throw URLError(.cannotConnectToHost) }
+        return content
+    }
+
+    private func lmStudioFixture() -> StatusFixture {
+        let content = Self.offlineLMStudioContent()
         let pane = PaneRuntime(kind: .lmStudioDashboard, isSessionSelected: false, contentFactory: { _ in content })
         let tree = SplitTree(root: .leaf(pane))
         return StatusFixture(
-            name: "LM Studio (disconnected)",
+            name: "LM Studio (not installed)",
             view: AnyView(SplitContainerView(tree: tree).environment(\.windowID, WindowID())),
             tick: {},
             ready: { true },
@@ -393,7 +401,7 @@ struct StatusPaneLayoutConvergenceTests {
             },
             clock: TestClock()
         )
-        let lmStudio = LMStudioDashboardPaneContent()
+        let lmStudio = Self.offlineLMStudioContent()
         let git = gitStatusContent()
 
         let first = try #require(windowRuntime.sessions.first?.tree.allPanes.first?.id)

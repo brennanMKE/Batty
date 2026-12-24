@@ -198,7 +198,7 @@ let package = Package(
         ),
         // Registers an XCTest observer that runs libghostty's global init at test-bundle start,
         // gives the test process a private pasteboard in place of the user's clipboard,
-        // and keeps XCTest from opening the user's address book.
+        // refuses to start the user's programs, and keeps XCTest from opening the user's address book.
         // Only BattyKitTests depends on it.
         .target(
             name: "BattyTestBootstrap",

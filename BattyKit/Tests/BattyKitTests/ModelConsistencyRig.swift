@@ -195,7 +195,7 @@ final class Rig {
         }
         // Relaunch.
         let snap = HostLayoutSnapshot.capture(windows: store.windows, frame: { _ in nil })
-        let back = HostLayoutRestorer.makeWindows(snap, bellFeed: BellFeedStore(), firedReminders: FiredReminderStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero)) { stored, _ in
+        let back = HostLayoutRestorer.makeWindows(snap, bellFeed: BellFeedStore(), firedReminders: FiredReminderStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero), makeViewContent: { _, _ in FakeContent() }) { stored, _ in
             self.restoredTab(for: stored)
         }
         for w in back {
@@ -203,6 +203,12 @@ final class Rig {
             for s in w.sessions {
                 if s.tree.visiblePanes.isEmpty { bad("restore: no visible pane") }
                 if s.tree.focusedPane.isHidden { bad("restore: focused pane hidden") }
+                // An active view may run programs, so only one on screen is.
+                for p in s.tree.allPanes {
+                    guard let c = p.content as? FakeContent else { continue }
+                    let want = s === w.selectedSession && !p.isHidden
+                    if (c.lifecyclePhase == .active) != want || !c.rejected.isEmpty { bad("restore: view phase \(c.lifecyclePhase) want active=\(want)") }
+                }
             }
         }
         let keep = store.windows.compactMap { w in let k = w.sessions.filter(HostLayoutSnapshot.keepsSession); return k.isEmpty ? nil : k.map(\.id) }

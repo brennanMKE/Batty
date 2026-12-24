@@ -535,3 +535,7 @@ The app reads the user's folders only through `LocalFolders`, which runs `Folder
 ## 11. No real alert, sheet or panel (#1109, #1167)
 
 `ModalAlert.run` and `ProjectConflictAlert` show nothing in a test process and record an issue in the running test, so a test that reaches one by accident fails instead of covering the user's screen. `ModalAlert` finds the function that records it by name (`Support/ModalAlertGuard.swift`), so this also holds under `swift test`. Other code that shows a sheet or panel asks `ModalAlert.mayShow` first, as `ProjectOpenPresenter.folderPanel` and `ProjectConflictAlert.ask` do. A test passes `runModal` to stand in for the loop, and `ModalLoopProbe` tells whether the main queue runs meanwhile. Await `store.projectOpenTask` before a test removes its folders, or its open fails and ends here.
+
+## 12. No program of the user's (#1275)
+
+A child that a test starts by accident can outlive the test process: 286 real `lms log stream` stayed behind after each full run. `BattyTestBootstrap` therefore asks `Support/ProgramLaunchGuard.swift` before any `Process` starts. A test may start the few tools of macOS that the guard names (`sh`, `cat`, `sleep` and the like), `git` outside the folders in the user's home, and what it made in the temporary directory. Anything else doesn't start, and the test fails. Inject a fake: `makeViewContent` for a restore, `contentFactory` for a Pane or a Project, a runner or launcher elsewhere. The guard doesn't see what a script given to a shell starts, nor `posix_spawn`.

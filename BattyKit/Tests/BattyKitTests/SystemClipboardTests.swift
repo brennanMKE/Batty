@@ -6,7 +6,9 @@ import Synchronization
 import Testing
 @testable import BattyKit
 
-/// On private pasteboards only.
+/// On private pasteboards only. One at a time: while a test holds a promise back, the pasteboard
+/// server can keep the others waiting, on the few threads that this one needs to go on.
+@Suite(.serialized)
 nonisolated struct SystemClipboardTests {
     /// A read that waits until the test opens it.
     private final class HeldRead: Sendable {
