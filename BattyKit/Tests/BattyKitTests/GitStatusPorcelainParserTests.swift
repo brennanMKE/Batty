@@ -1,5 +1,6 @@
 // GitStatusPorcelainParserTests.swift
 
+import BelfryProtocol
 import Testing
 @testable import BattyKit
 
@@ -271,5 +272,40 @@ struct GitStatusPorcelainParserTests {
         #expect(GitFileStatusKind.copied.badge == "C")
         #expect(GitFileStatusKind.unmerged.badge == "U")
         #expect(GitFileStatusKind.untracked.badge == "??")
+    }
+
+    // MARK: Huge lists
+
+    @Test func keepsTwoThousandPerGroupAndCountsTheRest() {
+        let limit = GitService.maxListEntries
+        #expect(limit == 2_000)
+        var records = (0..<limit + 3).map { "1 MD N... 100644 100644 100644 aaa bbb both/\($0)" }
+        records += (0..<limit).map { "? loose/\($0)" }
+        records += ["1 .M N... 100644 100644 100644 aaa bbb last.txt", "? one more", "# stash 4"]
+        let result = GitStatusPorcelainParser.parse(records.joined(separator: "\u{0}") + "\u{0}")
+        #expect(result.staged.count == limit)
+        #expect(result.unstaged.count == limit)
+        #expect(result.untracked.count == limit)
+        #expect(result.staged.last == GitStatusFileEntry(path: "both/1999", statusKind: .modified))
+        #expect(result.unstaged.last == GitStatusFileEntry(path: "both/1999", statusKind: .deleted))
+        #expect(result.omitted == GitStatusOmittedCounts(staged: 3, unstaged: 4, untracked: 1))
+        #expect(result.stashCount == 4)
+    }
+
+    /// Its second path looks like an untracked file's record here.
+    @Test func aRenamePastTheLimitStillSkipsItsSecondPath() {
+        var records = (0..<GitService.maxListEntries).map { "1 A. N... 000000 100644 100644 aaa bbb \($0)" }
+        records += ["2 R. N... 100644 100644 100644 aaa bbb R100 new.txt", "? old.txt", "? real.txt"]
+        let result = GitStatusPorcelainParser.parse(records.joined(separator: "\u{0}"))
+        #expect(result.omitted.staged == 1)
+        #expect(result.untracked.map(\.path) == ["real.txt"])
+    }
+
+    /// Swift takes the space before it and the mark for one character.
+    @Test func aPathMayStartWithACombiningMark() {
+        let result = GitStatusPorcelainParser.parse(nulJoined(
+            "1 .M N... 100644 100644 100644 aaa bbb \u{301}a.txt", "? \u{301}b.txt"))
+        #expect(result.unstaged.map(\.path) == ["\u{301}a.txt"])
+        #expect(result.untracked.map(\.path) == ["\u{301}b.txt"])
     }
 }

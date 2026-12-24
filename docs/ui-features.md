@@ -1001,6 +1001,10 @@ read-only; see `docs/design/git-status-view.md`.
 - The current worktree is the entry whose path equals the scan's
   `--show-toplevel` after both go through `standardizedFileURL` and
   `resolvingSymlinksInPath`. A bare entry is never current.
+- `GitStatusSnapshotBuilder` parses a scan and asks the disk what the worktrees need, in the
+  background. Neither the source nor the view does (#1112).
+- A group lists at most 2,000 files (`GitService.maxListEntries`, as on a server), then "and N
+  more". Its title and the merge banner count all of them.
 - A Pane pointed at a bare repository is `.notARepository`; the worktree list
   is read only once `--is-inside-work-tree` is true.
 - Every Pane watches the common git folder, so `git worktree add` and `lock` show
@@ -1018,6 +1022,7 @@ read-only; see `docs/design/git-status-view.md`.
 - `[0304]` — The Git Status view.
 - `[0488]` — Added the Worktrees group.
 - `[1183]` — Watches the git folders; `GitWatchFilterTests` and `GitScanPacerTests` keep it from scanning in a loop.
+- `[1185]` — The open diff is read again after every scan, one read at a time; see `GitStatusOpenDiffTests`.
 
 **Accessibility identifiers:**
 

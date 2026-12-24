@@ -195,7 +195,13 @@ All three are handled by running `git` itself and reading its own signal
 reports:
 
 - **Not a Git repository.** `git -C <path> rev-parse --is-inside-work-tree`
-  exits non-zero. The view shows a `ContentUnavailableView`-style empty
+  exits non-zero and git says so ("not a git repository", "must be run in a
+  work tree", or the folder is gone). The code alone isn't enough: git also
+  exits with 128 for a repository of another user. Any other failure shows
+  "Git Status Unavailable" with git's own text (#1186). Only this command runs
+  with `LC_ALL=C`; `git status` may start the user's filters, which would
+  inherit it. macOS's own `/usr/bin/git` isn't started while `xcode-select -p`
+  finds no developer tools: it would only open the dialog to install them. The view shows a `ContentUnavailableView`-style empty
   state (matching the existing convention: `BellFeedView`'s empty state
   at `BattyKit/Sources/BattyKit/Views/BellFeedView.swift:26-32`, and
   `SessionDetailView`'s at `BattyKit/Sources/BattyKit/Views/SessionDetailView.swift:207-212`)
@@ -313,6 +319,12 @@ a diff without leaving the pane or opening another window).
    "read it in the TUI"). Selecting a different file replaces the peek
    rather than stacking multiple open peeks, keeping the pane from
    becoming unbounded.
+   An open peek follows the file (#1185): it is read again after every
+   scan, also one that found the same list, and the old text stays until
+   the new one is there. It closes when its row leaves its group. A
+   server sends a state only when the list changes, so there the peek also
+   follows a refresh and showing the Pane again, but not a change of the
+   text alone.
 5. **Non-mutating context menu** on a file row: "Reveal in Finder,"
    "Copy Path," "Open in Default Editor" (`open <path>` — a Finder-style
    default-app launch, not the terminal `$EDITOR`). All read-only with

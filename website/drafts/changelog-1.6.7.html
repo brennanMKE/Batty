@@ -212,6 +212,19 @@
                 <li><strong>Git Status follows commits in worktrees, submodules and subfolders.</strong> A commit,
                 <code>git add</code> or a branch switch there left the old list on screen until you refreshed. It now
                 updates by itself, also while a build keeps writing files. (#1183)</li>
+                <li><strong>An open diff in Git Status follows the file.</strong> It stayed as it was at the click, and
+                could load for good after you switched Sessions. It now updates while you edit, and closes when the file
+                leaves its group. (#1185)</li>
+                <li><strong>Git Status stays quiet with git's <code>core.fsmonitor</code> on.</strong> With this setting
+                every look at the repository caused the next one, for as long as the view was visible. (#1189)</li>
+                <li><strong>A huge number of changes no longer freezes Batty.</strong> With 100,000 changed files, Git
+                Status held all of Batty for about a second at every update. It now lists the first 2,000 of each group and
+                says how many more there are. (#1112)</li>
+                <li><strong>A worktree on a disk that doesn't answer can't freeze Git Status.</strong> Batty asked that disk
+                each time it drew the Worktrees list. (#1125)</li>
+                <li><strong>Git Status says why git refuses to run.</strong> With an Xcode license that isn't accepted yet, or
+                a repository of another user, it said "Not a Git Repository". It now shows git's own message, and says how to install git
+                if it is missing. (#1186)</li>
                 <li><strong>Rebuilding a site while it is served can't crash Batty.</strong> If a build tool rewrote a file
                 at the moment <code>batty server serve</code> opened it for the browser, Batty could quit with all its
                 windows. Now the browser gets as much of the file as was there. (#1187)</li>

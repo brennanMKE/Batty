@@ -302,10 +302,9 @@ public struct GitStatusPaneView: View {
 
     // MARK: - Scan failed
 
-    /// (Review round 1, B1's second finding.) A `git status` scan that ran
-    /// but produced output that could not be decoded as UTF-8 must not
-    /// silently present as "clean working tree" — this is the visible
-    /// failure state that keeps that from happening.
+    /// Git refused to run or failed, or its output could not be decoded as
+    /// UTF-8. That must not silently present as "clean working tree" or as
+    /// "Not a Git Repository".
     @ViewBuilder
     private func scanFailedView(message: String) -> some View {
         VStack(spacing: 8) {
@@ -319,6 +318,8 @@ public struct GitStatusPaneView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                // For a refused owner git names the command that allows the folder.
+                .textSelection(.enabled)
                 .padding(.horizontal, 24)
             // An older server can't be asked to rescan; it rescans on its own when the folder changes.
             if content.offersRefresh {
@@ -701,9 +702,9 @@ public struct GitStatusPaneView: View {
             }
             if content.server == nil {
                 Button("Reveal in Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: worktree.path)])
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: worktree.path, directoryHint: .isDirectory)])
                 }
-                .disabled(worktree.isPrunable && !FileManager.default.fileExists(atPath: worktree.path))
+                .disabled(worktree.folderIsMissing)
             }
         }
         .accessibilityElement(children: .ignore)

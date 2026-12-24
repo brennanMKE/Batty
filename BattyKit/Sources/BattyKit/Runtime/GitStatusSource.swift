@@ -55,6 +55,7 @@ public protocol GitStatusSource: AnyObject {
 @MainActor
 public final class LocalGitStatusSource: GitStatusSource {
     private let scanner: any GitStatusScanning
+    private let snapshotBuilder: GitStatusSnapshotBuilder
     private let watcherFactory: GitStatusWatcherFactory
     private let currentEventID: @MainActor () -> FSEventStreamEventId
     /// `#0428`/`#0430`: where the scan timer gets its notion of time, so a test
@@ -111,6 +112,7 @@ public final class LocalGitStatusSource: GitStatusSource {
 
     public init(
         scanner: any GitStatusScanning = ProcessGitStatusScanner(),
+        snapshotBuilder: GitStatusSnapshotBuilder = GitStatusSnapshotBuilder(),
         watcherFactory: @escaping GitStatusWatcherFactory = { plan, since, onEvent in
             GitRepositoryWatcher(plan: plan, since: since, onEvent: onEvent)
         },
@@ -118,6 +120,7 @@ public final class LocalGitStatusSource: GitStatusSource {
         clock: SchedulingClock = SystemClock()
     ) {
         self.scanner = scanner
+        self.snapshotBuilder = snapshotBuilder
         self.watcherFactory = watcherFactory
         self.currentEventID = currentEventID
         self.clock = clock
@@ -282,31 +285,11 @@ public final class LocalGitStatusSource: GitStatusSource {
         // From before the scan, so that the streams of a new plan also report
         // what changes while git runs.
         let eventID = currentEventID()
-        scanTask = Task { [weak self] in
-            let result = await self?.scanner.scan(atPath: path)
-            var fallback = GitWatchPlan.folder(path)
-            if case .snapshot? = result {} else {
-                // Off the main actor: it reads the disk.
-                fallback = await Task.detached { Self.planWithoutGit(for: path) }.value
-            }
-            self?.handleScanResult(result, generation: requestGeneration, fallback: fallback, since: eventID)
+        scanTask = Task { [weak self, scanner, snapshotBuilder] in
+            let result = await scanner.scan(atPath: path)
+            let scan = await snapshotBuilder.buildInBackground(result, path: path)
+            self?.handleScanResult(scan, generation: requestGeneration, since: eventID)
         }
-    }
-
-    /// What to watch when git named no repository. If a `.git` is there all
-    /// the same, git itself may have failed (an Xcode license that isn't
-    /// accepted yet), so any change in that checkout asks again.
-    nonisolated static func planWithoutGit(for path: String) -> GitWatchPlan {
-        let folder = StaticFilePathResolver.realPath(path) ?? path
-        var top = folder
-        while top.hasPrefix("/") {
-            if let gitFolder = StaticFilePathResolver.realPath((top as NSString).appendingPathComponent(".git")) {
-                return .repository(top: top, gitFolder: gitFolder, commonFolder: gitFolder)
-            }
-            if top == "/" { break }
-            top = (top as NSString).deletingLastPathComponent
-        }
-        return .folder(folder)
     }
 
     private func setShowsProgress(_ value: Bool) {
@@ -315,57 +298,21 @@ public final class LocalGitStatusSource: GitStatusSource {
         onRefreshing?(value)
     }
 
-    private func handleScanResult(_ result: GitStatusScanResult?, generation resultGeneration: Int, fallback: GitWatchPlan, since eventID: FSEventStreamEventId) {
+    private func handleScanResult(_ scan: GitStatusBuiltScan, generation resultGeneration: Int, since eventID: FSEventStreamEventId) {
         handledScanResultCount += 1
         onScanResultHandledForTesting?(handledScanResultCount)
         guard resultGeneration == generation, !isPaused, !isStopped else { return }
         isScanning = false
-        guard let result else { return }
 
-        let state: GitStatusPaneState
-        switch result {
-        case .notARepository:
-            state = .notARepository(path: path)
-        case .scanFailed(let message):
-            state = .scanFailed(message)
-        case .snapshot(let raw):
-            let parsed = GitStatusPorcelainParser.parse(raw.statusOutput)
-            let operationState: GitRepositoryOperationState
-            switch raw.operationMarker {
-            case .none: operationState = .none
-            case .rebase: operationState = .rebase
-            case .cherryPick: operationState = .cherryPick
-            case .merge: operationState = .merge(conflictCount: parsed.conflicted.count)
-            }
-            let worktrees = GitWorktreeListParser.ordered(
-                GitWorktreeListParser.parse(raw.worktreeListOutput ?? ""),
-                currentPath: raw.repositoryToplevel
-            )
-            logger.info("scan: worktrees=\(worktrees.count, privacy: .public) current=\(worktrees.first(where: \.isCurrent)?.path ?? "none", privacy: .private)")
-            let snapshot = GitStatusSnapshot(
-                repoName: (raw.repositoryToplevel as NSString).lastPathComponent,
-                repositoryToplevel: raw.repositoryToplevel,
-                branch: parsed.branch,
-                detachedSHA: parsed.isDetached ? String((parsed.oid ?? "").prefix(7)) : nil,
-                ahead: parsed.ahead,
-                behind: parsed.behind,
-                hasUpstream: parsed.hasUpstream,
-                stashCount: parsed.stashCount,
-                submoduleParentName: raw.submoduleParentName,
-                isWorktree: raw.isWorktree,
-                operationState: operationState,
-                conflicted: parsed.conflicted,
-                staged: parsed.staged,
-                unstaged: parsed.unstaged,
-                untracked: parsed.untracked,
-                worktrees: worktrees
-            )
-            state = .snapshot(snapshot)
-            watch(GitWatchFilter(plan: raw.watchPlan, branch: parsed.branch, upstream: parsed.upstream), since: eventID)
+        let state = scan.state
+        if case .snapshot(let snapshot) = state {
+            logger.info("scan: worktrees=\(snapshot.worktrees.count, privacy: .public) current=\(snapshot.worktrees.first(where: \.isCurrent)?.path ?? "none", privacy: .private)")
+            watch(scan.filter, since: eventID)
+        } else if watcher == nil {
+            // A plan found earlier stays: it covers the Pane's folder too, and
+            // the failure may be git's own.
+            watch(scan.filter, since: eventID)
         }
-        // A plan found earlier stays: it covers the Pane's folder too, and the
-        // failure may be git's own.
-        if watcher == nil { watch(GitWatchFilter(plan: fallback), since: eventID) }
 
         pacer.scanEnded(at: clock.uptime, foundSomethingNew: lastState.map { !state.shows(sameAs: $0) } ?? true)
         lastState = state

@@ -167,6 +167,84 @@ struct ProcessGitStatusScannerTests {
         #expect(result == .notARepository)
     }
 
+    // MARK: - Git that fails before it names a repository
+
+    /// Scans with a fake `git` that runs `body`.
+    nonisolated private static func scan(withGit body: String) async -> GitStatusScanResult {
+        let bin = makeFakeGit(body)
+        defer { removeTempDirectory(bin) }
+        return await ProcessGitStatusScanner(environment: ["PATH": bin + ":/bin"], toolDirectories: []).scan(atPath: "/")
+    }
+
+    @Test nonisolated func gitThatRefusesToRunIsNotAMissingRepository() async {
+        let result = await Self.scan(withGit: "echo 'You have not agreed to the Xcode license agreements.' >&2; exit 69")
+        #expect(result == .scanFailed("You have not agreed to the Xcode license agreements."))
+    }
+
+    /// Git exits with 128 here, as it does without a repository.
+    @Test nonisolated func aRefusedOwnerShowsGitsOwnText() async {
+        let text = """
+        fatal: detected dubious ownership in repository at '/x/not a git repository'
+        To add an exception for this directory, call:
+
+        \tgit config --global --add safe.directory '/x/not a git repository'
+        """
+        #expect(await Self.scan(withGit: "cat >&2 <<'END'\n\(text)\nEND\nexit 128") == .scanFailed(text))
+    }
+
+    @Test nonisolated func gitThatCannotStartIsAFailure() async {
+        let empty = Self.makeTempDirectory()
+        defer { Self.removeTempDirectory(empty) }
+        let result = await ProcessGitStatusScanner(environment: ["PATH": empty], toolDirectories: []).scan(atPath: "/")
+        #expect(result == .scanFailed(GitStatusRemoteText.gitNotInstalled))
+    }
+
+    /// Started without them, `/usr/bin/git` opens macOS's install dialog. Had
+    /// it run here, "/" would be `.notARepository`.
+    @Test nonisolated func macOSGitIsNotStartedWithoutDeveloperTools() async {
+        let scanner = ProcessGitStatusScanner(environment: ["PATH": "/usr/bin:/bin"], toolDirectories: [], hasDeveloperTools: { false })
+        #expect(await scanner.scan(atPath: "/") == .scanFailed(GitStatusRemoteText.gitNotInstalled))
+    }
+
+    @Test nonisolated func anotherGitNeedsNoDeveloperTools() async {
+        let bin = Self.makeFakeGit("echo 'fatal: ran' >&2; exit 128")
+        defer { Self.removeTempDirectory(bin) }
+        let scanner = ProcessGitStatusScanner(environment: ["PATH": bin + ":/usr/bin:/bin"], toolDirectories: [], hasDeveloperTools: { false })
+        #expect(await scanner.scan(atPath: "/") == .scanFailed("fatal: ran"))
+    }
+
+    @Test nonisolated func anUnknownExit128IsAFailure() async {
+        #expect(await Self.scan(withGit: "echo 'fatal: something new' >&2; exit 128") == .scanFailed("fatal: something new"))
+        #expect(await Self.scan(withGit: "exit 128") == .scanFailed("git rev-parse exited 128"))
+    }
+
+    @Test nonisolated func aWarningBeforeGitsReasonDoesNotMatter() async {
+        let result = await Self.scan(withGit: """
+        echo 'warning: something' >&2
+        echo 'fatal: not a git repository (or any of the parent directories): .git' >&2
+        exit 128
+        """)
+        #expect(result == .notARepository)
+    }
+
+    /// Git's reason is read in English, but a filter that `git status` starts
+    /// keeps the user's language.
+    @Test nonisolated func onlyTheFirstCommandGetsTheCLocale() async throws {
+        let bin = Self.makeTempDirectory()
+        defer { Self.removeTempDirectory(bin) }
+        let log = bin + "/locales"
+        let fake = Self.makeFakeGit("""
+        echo "$3:$LC_ALL" >> '\(log)'
+        [ "$3" = rev-parse ] && printf 'true\\n/r/.git\\n/r/.git\\n/r\\n'
+        exit 0
+        """)
+        defer { Self.removeTempDirectory(fake) }
+        let scanner = ProcessGitStatusScanner(environment: ["PATH": fake + ":/bin", "LC_ALL": "de_DE.UTF-8"], toolDirectories: [])
+        guard case .snapshot = await scanner.scan(atPath: "/") else { Issue.record("no snapshot"); return }
+        let lines = try String(contentsOfFile: log, encoding: .utf8).split(separator: "\n")
+        #expect(lines == ["rev-parse:C", "/:de_DE.UTF-8", "worktree:de_DE.UTF-8"])
+    }
+
     // MARK: - Worktree detection (review round 1, B2)
 
     /// The exact regression: a `.gitStatus` pane split off a terminal

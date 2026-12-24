@@ -1,5 +1,6 @@
 // GitStatusModel.swift
 
+import BelfryProtocol
 import Foundation
 
 /// Two-letter/one-letter status kind for a single file entry, following
@@ -139,8 +140,7 @@ public nonisolated struct GitStatusSnapshot: Sendable, Equatable {
     public var untracked: [GitStatusFileEntry]
     public var worktrees: [GitWorktreeEntry]
     public var updatedAt: Date
-    /// Entries a server counted but didn't send, per list. Always `.none`
-    /// for this Mac.
+    /// Entries counted but left out, per list.
     public var omitted: GitStatusOmittedCounts
 
     public init(
@@ -182,9 +182,17 @@ public nonisolated struct GitStatusSnapshot: Sendable, Equatable {
         self.updatedAt = updatedAt
         self.omitted = omitted
     }
+
+    /// The row for `path` among the staged ones or among all others; a path is
+    /// in no more than one of the other groups.
+    func row(at path: String, staged isStaged: Bool) -> GitStatusFileEntry? {
+        if isStaged { return staged.first { $0.path == path } }
+        return conflicted.first { $0.path == path } ?? unstaged.first { $0.path == path } ?? untracked.first { $0.path == path }
+    }
 }
 
-/// How many entries of each list a server left out of a snapshot.
+/// How many entries of each list a snapshot leaves out: those a server didn't
+/// send, or on this Mac those past `GitService.maxListEntries`.
 public nonisolated struct GitStatusOmittedCounts: Sendable, Equatable {
     public var conflicted: Int
     public var staged: Int
@@ -224,6 +232,9 @@ public nonisolated struct GitWorktreeEntry: Sendable, Equatable, Hashable, Ident
     public var isPrunable: Bool
     public var pruneReason: String?
     public var isCurrent: Bool
+    /// A prunable worktree of this Mac whose folder isn't there, as of the
+    /// last scan. The view shows this instead of asking the disk.
+    public var folderIsMissing: Bool
 
     public var id: String { path }
 
@@ -237,7 +248,8 @@ public nonisolated struct GitWorktreeEntry: Sendable, Equatable, Hashable, Ident
         lockReason: String? = nil,
         isPrunable: Bool = false,
         pruneReason: String? = nil,
-        isCurrent: Bool = false
+        isCurrent: Bool = false,
+        folderIsMissing: Bool = false
     ) {
         self.path = path
         self.headSHA = headSHA
@@ -249,6 +261,7 @@ public nonisolated struct GitWorktreeEntry: Sendable, Equatable, Hashable, Ident
         self.isPrunable = isPrunable
         self.pruneReason = pruneReason
         self.isCurrent = isCurrent
+        self.folderIsMissing = folderIsMissing
     }
 }
 
@@ -328,6 +341,8 @@ public nonisolated enum GitStatusPorcelainParser {
         public var staged: [GitStatusFileEntry]
         public var unstaged: [GitStatusFileEntry]
         public var untracked: [GitStatusFileEntry]
+        /// Counted, but past `GitService.maxListEntries` of their group.
+        public var omitted: GitStatusOmittedCounts
 
         public init(
             branch: String? = nil,
@@ -341,7 +356,8 @@ public nonisolated enum GitStatusPorcelainParser {
             conflicted: [GitStatusFileEntry] = [],
             staged: [GitStatusFileEntry] = [],
             unstaged: [GitStatusFileEntry] = [],
-            untracked: [GitStatusFileEntry] = []
+            untracked: [GitStatusFileEntry] = [],
+            omitted: GitStatusOmittedCounts = .none
         ) {
             self.branch = branch
             self.isDetached = isDetached
@@ -355,6 +371,7 @@ public nonisolated enum GitStatusPorcelainParser {
             self.staged = staged
             self.unstaged = unstaged
             self.untracked = untracked
+            self.omitted = omitted
         }
     }
 
@@ -362,130 +379,152 @@ public nonisolated enum GitStatusPorcelainParser {
     /// ends at a NUL byte, not a newline. A rename/copy record is **two**
     /// consecutive NUL-terminated tokens — the `2 ...` record ending at
     /// `path`, immediately followed by a second token that is `origPath`
-    /// alone — so this loop advances by two tokens when it consumes one.
+    /// alone. Each group holds at most `GitService.maxListEntries` entries;
+    /// the rest are only counted, which needs no path.
     public static func parse(_ output: String) -> Result {
         var result = Result()
-        let tokens = output.split(separator: "\u{0}", omittingEmptySubsequences: true).map(String.init)
-
-        var index = 0
-        while index < tokens.count {
-            let token = tokens[index]
-            if token.hasPrefix("# branch.oid ") {
-                result.oid = String(token.dropFirst("# branch.oid ".count))
-            } else if token.hasPrefix("# branch.head ") {
-                let value = String(token.dropFirst("# branch.head ".count))
-                if value == "(detached)" {
-                    result.isDetached = true
-                } else {
-                    result.branch = value
+        PorcelainRecords.read(output) { records in
+            while let record = records.next() {
+                if let header = record.rest(after: "# ") {
+                    apply(header: header, to: &result)
+                } else if record.starts(with: "1 ") {
+                    append(record, spacesBeforePath: 8, origPath: nil, to: &result)
+                } else if record.starts(with: "2 ") {
+                    append(record, spacesBeforePath: 9, origPath: records.next() ?? .empty, to: &result)
+                } else if record.starts(with: "u ") {
+                    append(.unmerged, record, spacesBeforePath: 10, origPath: nil, to: \.conflicted, \.conflicted, of: &result)
+                } else if record.starts(with: "? ") {
+                    append(.untracked, record, spacesBeforePath: 1, origPath: nil, to: \.untracked, \.untracked, of: &result)
                 }
-            } else if token.hasPrefix("# branch.upstream ") {
-                result.hasUpstream = true
-                result.upstream = String(token.dropFirst("# branch.upstream ".count))
-            } else if token.hasPrefix("# branch.ab ") {
-                let rest = token.dropFirst("# branch.ab ".count)
-                for part in rest.split(separator: " ") {
-                    if part.hasPrefix("+"), let value = Int(part.dropFirst()) {
-                        result.ahead = value
-                    } else if part.hasPrefix("-"), let value = Int(part.dropFirst()) {
-                        result.behind = value
-                    }
-                }
-            } else if token.hasPrefix("# stash ") {
-                result.stashCount = Int(token.dropFirst("# stash ".count)) ?? 0
-            } else if token.hasPrefix("#") {
-                // Unrecognized header (e.g. `# branch.oid (initial)` is
-                // handled above by the `branch.oid` prefix itself — this
-                // branch is for any *other* `#`-prefixed line, not a case
-                // observed in practice but harmless to skip).
-            } else if token.hasPrefix("1 ") {
-                appendOrdinary(token, into: &result)
-            } else if token.hasPrefix("2 ") {
-                let origPath = index + 1 < tokens.count ? tokens[index + 1] : ""
-                appendRename(token, origPath: origPath, into: &result)
-                index += 1 // consume the origPath token too
-            } else if token.hasPrefix("u ") {
-                appendUnmerged(token, into: &result)
-            } else if token.hasPrefix("? ") {
-                result.untracked.append(GitStatusFileEntry(path: String(token.dropFirst(2)), statusKind: .untracked))
+                // "!" (ignored) entries only appear with `--ignored`, not
+                // requested here — nothing to handle.
             }
-            // "!" (ignored) entries only appear with `--ignored`, not
-            // requested here — nothing to handle.
-            index += 1
         }
-
         return result
     }
 
-    /// Splits `token` into exactly `count` space-separated fields, where
-    /// the last field is "everything remaining" (so a path containing
-    /// spaces is never itself split further — under `-z` a space inside a
-    /// path is a literal, unescaped byte, no different from any other).
-    /// Returns `nil` if fewer than `count - 1` spaces are found before the
-    /// final field.
-    private static func splitFields(_ token: String, count: Int) -> [String]? {
-        guard count > 0 else { return nil }
-        var remainder = Substring(token)
-        var fields: [String] = []
-        for _ in 0..<(count - 1) {
-            guard let spaceIndex = remainder.firstIndex(of: " ") else { return nil }
-            fields.append(String(remainder[remainder.startIndex..<spaceIndex]))
-            remainder = remainder[remainder.index(after: spaceIndex)...]
-        }
-        fields.append(String(remainder))
-        return fields
-    }
-
-    /// Ordinary changed entry: `1 XY sub mH mI mW hH hI path` (9 fields).
-    private static func appendOrdinary(_ token: String, into result: inout Result) {
-        guard let fields = splitFields(token, count: 9) else { return }
-        let xy = Array(fields[1])
-        guard xy.count == 2 else { return }
-        let path = fields[8]
-        if let kind = statusKind(for: xy[0]) {
-            result.staged.append(GitStatusFileEntry(path: path, statusKind: kind))
-        }
-        if let kind = statusKind(for: xy[1]) {
-            result.unstaged.append(GitStatusFileEntry(path: path, statusKind: kind))
+    private static func apply(header: PorcelainRecord, to result: inout Result) {
+        if let oid = header.rest(after: "branch.oid ") {
+            result.oid = oid.text
+        } else if let head = header.rest(after: "branch.head ") {
+            if head.text == "(detached)" {
+                result.isDetached = true
+            } else {
+                result.branch = head.text
+            }
+        } else if let upstream = header.rest(after: "branch.upstream ") {
+            result.hasUpstream = true
+            result.upstream = upstream.text
+        } else if let counts = header.rest(after: "branch.ab ") {
+            for part in counts.text.split(separator: " ") {
+                if part.hasPrefix("+"), let value = Int(part.dropFirst()) {
+                    result.ahead = value
+                } else if part.hasPrefix("-"), let value = Int(part.dropFirst()) {
+                    result.behind = value
+                }
+            }
+        } else if let count = header.rest(after: "stash ") {
+            result.stashCount = Int(count.text) ?? 0
         }
     }
 
-    /// Renamed/copied entry: `2 XY sub mH mI mW hH hI X<score> path` (10
-    /// fields, `path` is the 10th) — `origPath` is a **separate** token
-    /// under `-z`, passed in by the caller rather than embedded here.
-    private static func appendRename(_ token: String, origPath: String, into result: inout Result) {
-        guard let fields = splitFields(token, count: 10) else { return }
-        let xy = Array(fields[1])
-        guard xy.count == 2 else { return }
-        let path = fields[9]
-        if let kind = statusKind(for: xy[0]) {
-            result.staged.append(GitStatusFileEntry(path: path, origPath: origPath, statusKind: kind))
+    /// Ordinary entry: `1 XY sub mH mI mW hH hI path`. Renamed or copied:
+    /// `2 XY sub mH mI mW hH hI X<score> path`, with `origPath` in the token
+    /// after it.
+    private static func append(_ record: PorcelainRecord, spacesBeforePath: Int, origPath: PorcelainRecord?, to result: inout Result) {
+        guard let staged = record.byte(at: 2), let unstaged = record.byte(at: 3), record.byte(at: 4) == UInt8(ascii: " ") else { return }
+        if let kind = statusKind(for: staged) {
+            append(kind, record, spacesBeforePath: spacesBeforePath, origPath: origPath, to: \.staged, \.staged, of: &result)
         }
-        if let kind = statusKind(for: xy[1]) {
-            result.unstaged.append(GitStatusFileEntry(path: path, origPath: origPath, statusKind: kind))
+        if let kind = statusKind(for: unstaged) {
+            append(kind, record, spacesBeforePath: spacesBeforePath, origPath: origPath, to: \.unstaged, \.unstaged, of: &result)
         }
     }
 
-    /// Unmerged entry: `u XY sub m1 m2 m3 mW h1 h2 h3 path` (11 fields).
-    private static func appendUnmerged(_ token: String, into result: inout Result) {
-        guard let fields = splitFields(token, count: 11) else { return }
-        let path = fields[10]
-        result.conflicted.append(GitStatusFileEntry(path: path, statusKind: .unmerged))
+    /// Unmerged entry: `u XY sub m1 m2 m3 mW h1 h2 h3 path`. Untracked:
+    /// `? path`.
+    private static func append(
+        _ kind: GitFileStatusKind, _ record: PorcelainRecord, spacesBeforePath: Int, origPath: PorcelainRecord?,
+        to list: WritableKeyPath<Result, [GitStatusFileEntry]>, _ omitted: WritableKeyPath<GitStatusOmittedCounts, Int>,
+        of result: inout Result
+    ) {
+        guard result[keyPath: list].count < GitService.maxListEntries else {
+            result.omitted[keyPath: omitted] += 1
+            return
+        }
+        guard let path = record.rest(afterSpaces: spacesBeforePath) else { return }
+        result[keyPath: list].append(GitStatusFileEntry(path: path.text, origPath: origPath?.text, statusKind: kind))
     }
 
-    private static func statusKind(for code: Character) -> GitFileStatusKind? {
+    private static func statusKind(for code: UInt8) -> GitFileStatusKind? {
         switch code {
-        case "A": return .added
-        case "M", "T": return .modified
-        case "D": return .deleted
-        case "R": return .renamed
-        case "C": return .copied
-        case "U": return .unmerged
+        case UInt8(ascii: "A"): return .added
+        case UInt8(ascii: "M"), UInt8(ascii: "T"): return .modified
+        case UInt8(ascii: "D"): return .deleted
+        case UInt8(ascii: "R"): return .renamed
+        case UInt8(ascii: "C"): return .copied
+        case UInt8(ascii: "U"): return .unmerged
         default: return nil
         }
     }
 }
 
+/// One token of git's `-z` output, as bytes: `String` compares and splits by
+/// whole characters, which is slow for a huge list. Valid only inside
+/// `PorcelainRecords.read`.
+private nonisolated struct PorcelainRecord {
+    static var empty: PorcelainRecord { PorcelainRecord(bytes: UnsafeRawBufferPointer(start: nil, count: 0)) }
+
+    let bytes: UnsafeRawBufferPointer
+
+    var text: String { String(decoding: bytes, as: UTF8.self) }
+
+    func byte(at index: Int) -> UInt8? { index < bytes.count ? bytes[index] : nil }
+
+    func starts(with prefix: StaticString) -> Bool {
+        bytes.count >= prefix.utf8CodeUnitCount && (prefix.utf8CodeUnitCount == 0
+            || memcmp(bytes.baseAddress!, prefix.utf8Start, prefix.utf8CodeUnitCount) == 0)
+    }
+
+    func rest(after prefix: StaticString) -> PorcelainRecord? {
+        starts(with: prefix) ? PorcelainRecord(bytes: UnsafeRawBufferPointer(rebasing: bytes.dropFirst(prefix.utf8CodeUnitCount))) : nil
+    }
+
+    /// What follows the given number of spaces; a path may hold more.
+    func rest(afterSpaces count: Int) -> PorcelainRecord? {
+        var index = 0
+        for _ in 0..<count {
+            while index < bytes.count, bytes[index] != UInt8(ascii: " ") { index += 1 }
+            guard index < bytes.count else { return nil }
+            index += 1
+        }
+        return PorcelainRecord(bytes: UnsafeRawBufferPointer(rebasing: bytes[index...]))
+    }
+}
+
+/// Walks the NUL-terminated tokens of git's `-z` output.
+private nonisolated struct PorcelainRecords {
+    private var remaining: UnsafeRawBufferPointer
+    private let skipsEmpty: Bool
+
+    static func read(_ output: String, skippingEmpty: Bool = true, _ body: (inout PorcelainRecords) -> Void) {
+        var output = output
+        output.withUTF8 { utf8 in
+            var records = PorcelainRecords(remaining: UnsafeRawBufferPointer(utf8), skipsEmpty: skippingEmpty)
+            body(&records)
+        }
+    }
+
+    mutating func next() -> PorcelainRecord? {
+        while let start = remaining.baseAddress, !remaining.isEmpty {
+            let length = memchr(start, 0, remaining.count).map { UnsafeRawPointer($0) - start } ?? remaining.count
+            let record = PorcelainRecord(bytes: UnsafeRawBufferPointer(rebasing: remaining[..<length]))
+            remaining = UnsafeRawBufferPointer(rebasing: remaining[min(length + 1, remaining.count)...])
+            if length > 0 || !skipsEmpty { return record }
+        }
+        return nil
+    }
+}
 
 /// Pure parser for `git worktree list --porcelain -z`: every attribute is its
 /// own NUL-terminated token and records are separated by an extra NUL. `-z`
@@ -501,54 +540,56 @@ public nonisolated enum GitWorktreeListParser {
             current = nil
         }
 
-        for token in output.split(separator: "\0", omittingEmptySubsequences: false) {
-            let line = String(token)
-            if line.isEmpty {
-                flush()
-            } else if line.hasPrefix("worktree ") {
-                flush()
-                current = GitWorktreeEntry(path: String(line.dropFirst("worktree ".count)))
-            } else if current != nil {
-                apply(line, to: &current!)
+        PorcelainRecords.read(output, skippingEmpty: false) { records in
+            while let line = records.next() {
+                if line.bytes.isEmpty {
+                    flush()
+                } else if let path = line.rest(after: "worktree ") {
+                    flush()
+                    current = GitWorktreeEntry(path: path.text)
+                } else if current != nil {
+                    apply(line, to: &current!)
+                }
             }
         }
         flush()
         return entries
     }
 
-    private static func apply(_ line: String, to entry: inout GitWorktreeEntry) {
-        if line.hasPrefix("HEAD ") {
-            entry.headSHA = String(line.dropFirst("HEAD ".count))
-        } else if line.hasPrefix("branch ") {
-            let ref = String(line.dropFirst("branch ".count))
-            let prefix = "refs/heads/"
-            entry.branch = ref.hasPrefix(prefix) ? String(ref.dropFirst(prefix.count)) : ref
-        } else if line == "detached" {
-            entry.isDetached = true
-        } else if line == "bare" {
-            entry.isBare = true
-        } else if line == "locked" {
+    private static func apply(_ line: PorcelainRecord, to entry: inout GitWorktreeEntry) {
+        if let head = line.rest(after: "HEAD ") {
+            entry.headSHA = head.text
+        } else if let ref = line.rest(after: "branch ") {
+            entry.branch = (ref.rest(after: "refs/heads/") ?? ref).text
+        } else if let reason = line.rest(after: "locked ") {
             entry.isLocked = true
-        } else if line.hasPrefix("locked ") {
-            entry.isLocked = true
-            entry.lockReason = String(line.dropFirst("locked ".count))
-        } else if line == "prunable" {
+            entry.lockReason = reason.text
+        } else if let reason = line.rest(after: "prunable ") {
             entry.isPrunable = true
-        } else if line.hasPrefix("prunable ") {
-            entry.isPrunable = true
-            entry.pruneReason = String(line.dropFirst("prunable ".count))
+            entry.pruneReason = reason.text
+        } else {
+            switch line.text {
+            case "detached": entry.isDetached = true
+            case "bare": entry.isBare = true
+            case "locked": entry.isLocked = true
+            case "prunable": entry.isPrunable = true
+            default: break
+            }
         }
     }
 
     /// Main worktree first (git prints it first), then the linked worktrees
     /// sorted by path; the entry whose path matches `currentPath` (compared
     /// after symlink resolution, so `/tmp` and `/private/tmp` agree) is marked
-    /// current. A bare entry is never current.
-    public static func ordered(_ entries: [GitWorktreeEntry], currentPath: String) -> [GitWorktreeEntry] {
-        let normalizedCurrent = normalized(currentPath)
+    /// current. A bare entry is never current. `resolve` reads the disk, so
+    /// this never runs on the main thread.
+    public static func ordered(
+        _ entries: [GitWorktreeEntry], currentPath: String, resolve: (String) -> String = resolvingLinks
+    ) -> [GitWorktreeEntry] {
+        let normalizedCurrent = resolve(currentPath)
         return sortedLinkedFirst(entries).map { entry in
             var marked = entry
-            marked.isCurrent = !entry.isBare && normalized(entry.path) == normalizedCurrent
+            marked.isCurrent = !entry.isBare && resolve(entry.path) == normalizedCurrent
             return marked
         }
     }
@@ -563,7 +604,7 @@ public nonisolated enum GitWorktreeListParser {
         return [first] + linked
     }
 
-    private static func normalized(_ path: String) -> String {
+    public static func resolvingLinks(_ path: String) -> String {
         URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
     }
 }

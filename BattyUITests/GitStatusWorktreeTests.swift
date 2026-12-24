@@ -290,6 +290,32 @@ nonisolated final class GitStatusWorktreeTests: XCTestCase {
     }
 
     @MainActor
+    func testAnOpenDiffFollowsTheFile() throws {
+        let (app, session) = try launch()
+        defer { app.terminate() }
+        let fixture = try buildFixture(source: session.focusedPaneID)
+        try runGitScript("printf 'two\\n' > a.txt", in: fixture.main, named: "first-edit", source: session.focusedPaneID)
+        try openGitStatus(path: fixture.main, source: session.focusedPaneID, expectingPaneCount: 1, in: app)
+
+        let group = fileGroup("Changes (1)", in: app)
+        XCTAssertTrue(group.waitForExistence(timeout: 20), "the changed file is not listed")
+        group.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 25, dy: group.frame.height / 2)).click()
+        let row = BattyScreen.element("git-status.file.a.txt", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "no row for a.txt")
+        row.click()
+        func diffShows(_ line: String) -> Bool {
+            app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", line, line)).firstMatch.exists
+        }
+        XCTAssertTrue(waitFor({ diffShows("+two") }, timeout: 10), "the diff did not open")
+
+        try runGitScript("printf 'three\\n' > a.txt", in: fixture.main, named: "second-edit", source: session.focusedPaneID)
+        XCTAssertTrue(waitFor({ diffShows("+three") }, timeout: 15), "the open diff did not follow the file")
+        try runGitScript("git commit -q -am 'Three'", in: fixture.main, named: "commit-open-row", source: session.focusedPaneID)
+        XCTAssertTrue(waitFor({ !BattyScreen.element("git-status.diff-peek.unstaged", in: app).exists }, timeout: 15),
+                      "the diff stayed open after its row was committed")
+    }
+
+    @MainActor
     func testSingleCheckoutHasNoWorktreesGroup() throws {
         let (app, session) = try launch()
         defer { app.terminate() }

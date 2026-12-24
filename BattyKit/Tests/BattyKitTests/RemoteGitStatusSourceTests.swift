@@ -1318,6 +1318,95 @@ struct RemoteGitStatusPaneContentTests {
         #expect(content.diffText == "+a")
     }
 
+    /// A server's Pane with the unstaged `a.txt` open and showing `+old`.
+    private func makeOpenDiff() async throws -> (content: GitStatusPaneContent, git: FakeRemoteSubscription, state: RemoteDataEvent) {
+        let (content, data) = makeContent(capabilities: { _ in [ServerCapability.gitRescan] })
+        content.setUp(visible: true)
+        let git = try currentGit(data)
+        git.send(opened)
+        var status = RemoteDataFixtures.statusFixture()
+        status.unstaged = GitStatusList(entries: [GitStatusEntry(path: "a.txt", kind: .modified)])
+        let state = GitStatusUpdate(state: .snapshot, status: status)
+        git.send(try update(state, seq: 1))
+        try answerDiffs(of: git, with: "+old")
+        content.selectEntry(GitStatusFileEntry(path: "a.txt", statusKind: .modified), staged: false)
+        await content.diffTaskForTesting?.value
+        #expect(content.diffText == "+old")
+        return (content, git, try update(state, seq: 2))
+    }
+
+    private func answerDiffs(of git: FakeRemoteSubscription, with text: String) throws {
+        let answer = try JSONValue(encoding: GitDiff(text: text))
+        git.respond = { _ in answer }
+    }
+
+    @Test func aServersNewStateReadsTheDiffAgain() async throws {
+        let (content, git, state) = try await makeOpenDiff()
+        defer { content.tearDown() }
+        try answerDiffs(of: git, with: "+new")
+        git.send(state)
+        #expect(content.diffText == "+old")
+        await content.diffTaskForTesting?.value
+        #expect(content.diffText == "+new")
+    }
+
+    /// The list is the same, so the server sends no state.
+    @Test func refreshingAServersPaneReadsTheDiffAgain() async throws {
+        let (content, git, _) = try await makeOpenDiff()
+        defer { content.tearDown() }
+        git.holdsRequests = true
+        content.refreshNow()
+        #expect(await git.waitForHeldRequests(1))
+        git.answerHeld(at: 0, with: .success(.object([:])))
+        #expect(await git.waitForHeldRequests(2))
+        #expect(git.requests.last?.name == GitService.Request.diff)
+        let read = content.diffTaskForTesting
+        git.answerHeld(at: 1, with: .success(try JSONValue(encoding: GitDiff(text: "+new"))))
+        await read?.value
+        #expect(content.diffText == "+new")
+    }
+
+    @Test func showingAServersPaneAgainReadsTheDiffAgain() async throws {
+        let (content, git, _) = try await makeOpenDiff()
+        defer { content.tearDown() }
+        content.setVisible(false)
+        try answerDiffs(of: git, with: "+new")
+        content.setVisible(true)
+        #expect(content.diffText == "+old")
+        await content.diffTaskForTesting?.value
+        #expect(content.diffText == "+new")
+    }
+
+    /// The subscription ended under the request; its answer says nothing
+    /// about the file.
+    @Test func aCancelledReadKeepsTheDiff() async throws {
+        let (content, git, state) = try await makeOpenDiff()
+        defer { content.tearDown() }
+        git.respond = { _ throws(RemoteTerminalError) in throw RemoteDataFixtures.error(.cancelled) }
+        git.send(state)
+        await content.diffTaskForTesting?.value
+        #expect(content.diffText == "+old")
+        #expect(!content.isDiffLoading)
+    }
+
+    /// Shown again while the server can't be reached: the list stays, so the
+    /// diff does too.
+    @Test func aLostConnectionKeepsTheDiff() async throws {
+        let (content, git, state) = try await makeOpenDiff()
+        defer { content.tearDown() }
+        git.send(.interrupted(RemoteDataFixtures.error(.connectionFailed), attempt: 1, retrying: true))
+        git.respond = { _ throws(RemoteTerminalError) in throw RemoteDataFixtures.error(.connectionFailed) }
+        content.setVisible(false)
+        content.setVisible(true)
+        await content.diffTaskForTesting?.value
+        #expect(content.diffText == "+old")
+        try answerDiffs(of: git, with: "+new")
+        git.send(opened)
+        git.send(state)
+        await content.diffTaskForTesting?.value
+        #expect(content.diffText == "+new")
+    }
+
     @Test func copyablePathJoinsWithoutTouchingTheFilesystem() throws {
         let (content, data) = makeContent()
         defer { content.tearDown() }

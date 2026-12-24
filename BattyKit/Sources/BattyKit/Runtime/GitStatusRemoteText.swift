@@ -79,6 +79,11 @@ public nonisolated enum GitStatusRemoteText {
         String(localized: "Binary file; no diff to show.", comment: "Git Status diff peek: the file is binary")
     }
 
+    public static var gitNotInstalled: String {
+        String(localized: "git isn't installed on this Mac. To install it, run this in a terminal, then choose Try Again:\n\nxcode-select --install",
+               comment: "Git Status on this Mac: no git, or macOS's own git without the developer tools it needs; the last line is a command")
+    }
+
     /// A diff of this Mac's own folder; the figure is `GitService.scanTimeoutSeconds`.
     public static var localDiffTimedOut: String {
         let seconds = GitService.scanTimeoutSeconds

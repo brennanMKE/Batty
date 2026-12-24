@@ -227,8 +227,10 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
     /// (`GitService.scanTimeoutSeconds`, the server's figure).
     private let diffClock: SchedulingClock
     private let diffTimeout: Duration
+    /// Whether macOS's own `git` has the developer tools it needs.
+    private let hasDeveloperTools: @Sendable () -> Bool
 
-    public init(teardownWaitBound: TimeInterval = 0.3, teardownReapRegistry: PendingTeardownReapRegistry = .shared, reapGate: TeardownReapGate = OpenTeardownReapGate(), teardownClock: SchedulingClock = SystemClock(), environment: [String: String] = ProcessInfo.processInfo.environment, toolDirectories: [String] = UserToolPath.standardDirectories, diffClock: SchedulingClock = SystemClock(), diffTimeout: Duration = .seconds(GitService.scanTimeoutSeconds)) {
+    public init(teardownWaitBound: TimeInterval = 0.3, teardownReapRegistry: PendingTeardownReapRegistry = .shared, reapGate: TeardownReapGate = OpenTeardownReapGate(), teardownClock: SchedulingClock = SystemClock(), environment: [String: String] = ProcessInfo.processInfo.environment, toolDirectories: [String] = UserToolPath.standardDirectories, diffClock: SchedulingClock = SystemClock(), diffTimeout: Duration = .seconds(GitService.scanTimeoutSeconds), hasDeveloperTools: @escaping @Sendable () -> Bool = ProcessGitStatusScanner.developerToolsAreSelected) {
         self.childEnvironment = UserToolPath.environment(base: environment, appending: toolDirectories)
         self.teardownWaitBound = teardownWaitBound
         self.teardownReapRegistry = teardownReapRegistry
@@ -236,6 +238,7 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
         self.teardownClock = teardownClock
         self.diffClock = diffClock
         self.diffTimeout = diffTimeout
+        self.hasDeveloperTools = hasDeveloperTools
     }
 
     public func scan(atPath path: String) async -> GitStatusScanResult {
@@ -416,6 +419,10 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
     // MARK: - Off-main-thread scan implementation
 
     private func performScan(atPath path: String) -> GitStatusScanResult {
+        guard gitIsInstalled() else {
+            logger.error("scan: git isn't installed")
+            return .scanFailed(GitStatusRemoteText.gitNotInstalled)
+        }
         // `--path-format=absolute` (review round 1, B2) is load-bearing for
         // `isWorktree`, not cosmetic. Without it, `--git-dir` prints a path
         // relative to the invocation's cwd (`.git` from the repo root,
@@ -459,9 +466,11 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
             "-C", path, "rev-parse", "--path-format=absolute",
             "--is-inside-work-tree", "--git-dir", "--git-common-dir",
             "--show-toplevel", "--show-superproject-working-tree",
-        ])
-        guard shape.exitCode == 0, let shapeText = String(data: shape.stdoutData, encoding: .utf8) else {
-            return .notARepository
+        ], locale: "C")
+        guard shape.exitCode == 0 else { return Self.shapeFailure(exitCode: shape.exitCode, stderr: shape.stderr) }
+        guard let shapeText = String(data: shape.stdoutData, encoding: .utf8) else {
+            logger.error("scan: git rev-parse output was not valid UTF-8")
+            return .scanFailed("git rev-parse produced output that could not be decoded as UTF-8")
         }
         let lines = shapeText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         guard lines.count >= 4, lines[0] == "true" else { return .notARepository }
@@ -524,6 +533,44 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
         ))
     }
 
+    /// Without the developer tools `/usr/bin/git` only opens macOS's dialog to
+    /// install them, and would again at each scan, so it isn't started then.
+    private func gitIsInstalled() -> Bool {
+        let folders = (childEnvironment["PATH"] ?? "").split(separator: ":")
+        guard let git = folders.lazy.map({ "\($0)/git" }).first(where: FileManager.default.isExecutableFile) else { return false }
+        return git != "/usr/bin/git" || hasDeveloperTools()
+    }
+
+    /// `xcode-select -p` fails when no developer folder is there, and never
+    /// opens a dialog.
+    public static func developerToolsAreSelected() -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
+        process.arguments = ["-p"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return true }
+        process.waitUntilExit()
+        return process.terminationStatus == 0
+    }
+
+    /// Why `rev-parse` failed. Git exits with 128 for a folder without a
+    /// repository, but also for one it refuses because another user owns it,
+    /// so only its text, in English, tells. A folder that is gone isn't a
+    /// repository either. Everything else is git's own trouble.
+    static func shapeFailure(exitCode: Int32, stderr: String) -> GitStatusScanResult {
+        let message = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only the last line that starts so is git's reason; a warning or a
+        // path before it may hold anything.
+        let reason = message.split(separator: "\n").last { $0.hasPrefix("fatal: ") }?.dropFirst("fatal: ".count) ?? ""
+        let isGone = reason.hasPrefix("cannot change to ") && reason.hasSuffix(": No such file or directory")
+        if reason.hasPrefix("not a git repository") || reason.hasSuffix("must be run in a work tree") || isGone {
+            return .notARepository
+        }
+        logger.error("scan: git rev-parse failed exit=\(exitCode, privacy: .public) stderr=\(message, privacy: .private)")
+        return .scanFailed(message.isEmpty ? "git rev-parse exited \(exitCode)" : message)
+    }
+
     /// Git keeps the letter case a folder was opened with; FSEvents doesn't.
     private static func realPath(_ path: String) -> String {
         StaticFilePathResolver.realPath(path) ?? path
@@ -547,11 +594,14 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
 
     /// `stdoutLimit` keeps at most that many bytes, plus one to tell that git
     /// wrote more. `deadline`, on `diffClock`, kills git once it passes.
-    private func run(_ arguments: [String], stdoutLimit: Int? = nil, deadline: Duration? = nil) -> ProcessOutcome {
+    /// `locale` is only for a command that runs none of the user's own
+    /// programs: a filter that `git status` starts would inherit it and could
+    /// treat text differently.
+    private func run(_ arguments: [String], stdoutLimit: Int? = nil, deadline: Duration? = nil, locale: String? = nil) -> ProcessOutcome {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["git"] + arguments
-        process.environment = childEnvironment
+        process.environment = locale.map { childEnvironment.merging(["LC_ALL": $0]) { $1 } } ?? childEnvironment
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
         process.standardOutput = stdoutPipe
@@ -631,9 +681,9 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
         return ProcessOutcome(
             exitCode: process.terminationStatus,
             stdoutData: outData,
-            // Diagnostic-only — logged, never shown to the user or parsed
-            // — so a lossy decode here (unlike stdout's) is acceptable.
-            stderr: String(data: errData, encoding: .utf8) ?? "",
+            // Only a message to show or log, so broken bytes in a path may be
+            // replaced here (unlike in stdout).
+            stderr: String(decoding: errData, as: UTF8.self),
             stdoutCapped: capped,
             timedOut: timedOut
         )
@@ -722,9 +772,10 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     @ObservationIgnored let source: any GitStatusSource
     @ObservationIgnored private var diffTask: Task<Void, Never>?
 
-    /// Bumped on every activation, suspension and `changeDirectory` so a
-    /// diff requested before one of them is dropped when it resolves.
-    @ObservationIgnored private var generation = 0
+    /// Bumped whenever `diffTask` is dropped, so its late answer is too.
+    @ObservationIgnored private var diffReadID = 0
+    /// `diffTask` has another read to do.
+    @ObservationIgnored private var isDiffReadDue = false
 
     /// Ends the wait for a remote Tab's first reported folder; set by
     /// `SplitTree.makePane` for a server Pane that starts without one.
@@ -790,9 +841,6 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
         let result = controller.apply(.setUp(visible: visible))
         guard case .applied(_, let to) = result else { return }
         logger.info("setUp path=\(self.directoryPath, privacy: .private) visible=\(visible, privacy: .public) phase=\(to.rawValue, privacy: .public)")
-        if to == .active {
-            generation += 1
-        }
         source.start(
             path: directoryPath,
             paused: to != .active,
@@ -807,10 +855,11 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
         case .applied(_, let to):
             logger.info("setVisible=\(visible, privacy: .public) phase=\(to.rawValue, privacy: .public)")
             if to == .active {
-                generation += 1
                 source.setPaused(false)
+                // A server sends nothing when the list is still the same.
+                readOpenDiffAgain()
             } else if to == .suspended {
-                generation += 1
+                dropDiffRead()
                 isRefreshing = false
                 source.setPaused(true)
             }
@@ -826,7 +875,7 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
         cancelFolderWait?()
         cancelFolderWait = nil
         endEditingServerFolder()
-        generation += 1
+        dropDiffRead()
         isRefreshing = false
         source.stop()
     }
@@ -835,6 +884,7 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     private func receive(_ newState: GitStatusPaneState) {
         guard controller.phase == .active else { return }
         if !newState.shows(sameAs: state) { state = newState }
+        followOpenRow(in: newState)
         recordRecentFolder(for: newState)
     }
 
@@ -873,7 +923,12 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     /// §2.1) — at once, without the pause between scans.
     public func refreshNow() {
         guard lifecyclePhase == .active else { return }
-        Task { [source] in await source.refresh() }
+        Task { [weak self, source] in
+            await source.refresh()
+            // A server answers with a new state only if the list changed.
+            guard let self, server != nil else { return }
+            readOpenDiffAgain()
+        }
     }
 
     // MARK: Selection / diff peek
@@ -884,17 +939,69 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     }
 
     public func selectEntry(_ entry: GitStatusFileEntry, staged: Bool) {
-        diffTask?.cancel()
         let clicked = GitStatusSelection(entry: entry, staged: staged)
         if selection == clicked {
-            selection = nil
-            diffPeek = nil
-            isDiffLoading = false
+            clearSelection()
             return
         }
         selection = clicked
         diffPeek = nil
         isDiffLoading = true
+        startDiffRead()
+    }
+
+    /// The open row in a state that just came: its diff closes when the row
+    /// left its group, and is read again otherwise, because the text may have
+    /// changed although the list didn't.
+    private func followOpenRow(in newState: GitStatusPaneState) {
+        guard let selection, case .snapshot(let snapshot) = newState else { return }
+        guard let row = snapshot.row(at: selection.entry.path, staged: selection.staged) else {
+            clearSelection()
+            return
+        }
+        if row != selection.entry {
+            self.selection = GitStatusSelection(entry: row, staged: selection.staged)
+        }
+        readOpenDiffAgain()
+    }
+
+    /// Keeps the diff on screen until the new one is there. A read that is
+    /// under way isn't cancelled, or a slow diff would never arrive.
+    private func readOpenDiffAgain() {
+        guard controller.phase == .active, selection != nil, case .snapshot = state else { return }
+        if diffTask == nil {
+            startDiffRead()
+        } else {
+            isDiffReadDue = true
+        }
+    }
+
+    private func startDiffRead() {
+        dropDiffRead()
+        isDiffReadDue = true
+        let id = diffReadID
+        diffTask = Task { [weak self, source] in
+            while let request = self?.nextDiffRequest(id: id) {
+                let peek = await source.diff(atPath: request.path, entry: request.row.entry, staged: request.row.staged)
+                self?.handleDiffResult(peek, id: id)
+            }
+        }
+    }
+
+    private func dropDiffRead() {
+        diffTask?.cancel()
+        diffTask = nil
+        diffReadID += 1
+        isDiffReadDue = false
+    }
+
+    private func nextDiffRequest(id: Int) -> (path: String, row: GitStatusSelection)? {
+        guard id == diffReadID else { return nil }
+        guard isDiffReadDue, let selection else {
+            diffTask = nil
+            return nil
+        }
+        isDiffReadDue = false
         // Review round 3, R1: `git diff`'s own path resolution follows
         // the same repo-root-relative contract `git status` does, so the
         // base directory here must be the repository toplevel, not
@@ -902,12 +1009,21 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
         // falling back to `directoryPath` only in the (unreachable in
         // practice) case a diff is requested before any scan has ever
         // succeeded.
-        let path = repositoryToplevelOrDirectoryPath
-        let requestGeneration = generation
-        diffTask = Task { [weak self] in
-            guard let peek = await self?.source.diff(atPath: path, entry: entry, staged: staged) else { return }
-            self?.handleDiffResult(peek, for: clicked, generation: requestGeneration)
-        }
+        return (repositoryToplevelOrDirectoryPath, selection)
+    }
+
+    private func handleDiffResult(_ peek: GitDiffPeek, id: Int) {
+        guard id == diffReadID else { return }
+        if !isKeptWithoutAnswer(peek), peek != diffPeek { diffPeek = peek }
+        if isDiffLoading { isDiffLoading = false }
+    }
+
+    /// A server that isn't connected, or whose subscription just ended, says
+    /// nothing about the file, so the diff on screen stays, as the list does.
+    /// The state that follows the next connection causes another read.
+    private func isKeptWithoutAnswer(_ peek: GitDiffPeek) -> Bool {
+        guard server != nil, diffPeek != nil, case .unavailable(let message) = peek else { return false }
+        return message == nil || remoteStatus != .live
     }
 
     /// The diff request in flight, so a test awaits its answer.
@@ -939,15 +1055,9 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     }
 
     public func clearSelection() {
-        diffTask?.cancel()
+        dropDiffRead()
         selection = nil
         diffPeek = nil
-        isDiffLoading = false
-    }
-
-    private func handleDiffResult(_ peek: GitDiffPeek, for requested: GitStatusSelection, generation resultGeneration: Int) {
-        guard resultGeneration == generation, selection == requested else { return }
-        diffPeek = peek
         isDiffLoading = false
     }
 
@@ -962,13 +1072,10 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
 
     private func retarget(to newPath: String, recordsRecent: Bool) {
         pendingRecentFolder = recordsRecent && server != nil ? newPath : nil
-        generation += 1
         isRefreshing = false
         directoryPath = newPath
         state = .loading
-        selection = nil
-        diffPeek = nil
-        isDiffLoading = false
+        clearSelection()
         cancelFolderWait?()
         cancelFolderWait = nil
         source.retarget(path: newPath)

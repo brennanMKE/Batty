@@ -401,14 +401,14 @@ nonisolated struct GitWatchPlanWithoutGitTests {
         try Data("gitdir: ../repo/.git/worktrees/linked\n".utf8).write(to: url.appendingPathComponent("linked/.git"))
         let root = try #require(StaticFilePathResolver.realPath(url.path))
         for path in ["/repo", "/repo/sub/deep"] {
-            #expect(LocalGitStatusSource.planWithoutGit(for: root + path)
+            #expect(GitStatusSnapshotBuilder.planWithoutGit(for: root + path)
                 == .repository(top: root + "/repo", gitFolder: root + "/repo/.git", commonFolder: root + "/repo/.git"))
         }
-        let linked = LocalGitStatusSource.planWithoutGit(for: root + "/linked/sub")
+        let linked = GitStatusSnapshotBuilder.planWithoutGit(for: root + "/linked/sub")
         #expect(linked.filesRoot == root + "/linked")
         #expect(GitWatchFilter(plan: linked).event(path: root + "/linked/sub/deeper", flags: 0, in: .files) == .files)
-        #expect(LocalGitStatusSource.planWithoutGit(for: root + "/plain/sub") == .folder(root + "/plain/sub"))
-        #expect(LocalGitStatusSource.planWithoutGit(for: root + "/gone") == .folder(root + "/gone"))
+        #expect(GitStatusSnapshotBuilder.planWithoutGit(for: root + "/plain/sub") == .folder(root + "/plain/sub"))
+        #expect(GitStatusSnapshotBuilder.planWithoutGit(for: root + "/gone") == .folder(root + "/gone"))
     }
 }
 
@@ -431,5 +431,69 @@ nonisolated struct GitRepositoryWatcherProcessTests {
         for _ in events.buffered { _ = await events.next() }
         _ = try WatchedGit.run(["commit", "-q", "--allow-empty", "-m", "two"], in: linked)
         #expect(await events.next { $0 == .git } == .git)
+    }
+}
+
+/// With `core.fsmonitor` on, each `git status` makes git's helper write below
+/// `.git`. The whole chain: real git, real FSEvents and the real source.
+@MainActor
+struct GitStatusFsmonitorTests {
+    @Test(.enabled(if: SlowTests.enabled, "slow: run with ./build.sh unit --full"))
+    func aScanWithFsmonitorOnCausesNoOther() async throws {
+        let root = try await Task.detached { try WatchedGit.repositoryWithWorktree() }.value
+        let main = root + "/main"
+        do {
+            _ = try await Task.detached { try WatchedGit.run(["config", "core.fsmonitor", "true"], in: main) }.value
+            try await expectQuiet(in: main)
+        } catch {
+            Issue.record(error)
+        }
+        // The helper outlives the scans, so it is ended by its repository.
+        await Task.detached {
+            _ = try? WatchedGit.run(["fsmonitor--daemon", "stop"], in: main)
+            try? FileManager.default.removeItem(atPath: root)
+        }.value
+    }
+
+    private func expectQuiet(in main: String) async throws {
+        let clock = TestClock()
+        var watcher: GitRepositoryWatcher?
+        let source = LocalGitStatusSource(watcherFactory: { plan, since, onEvent in
+            let made = GitRepositoryWatcher(plan: plan, since: since, onEvent: onEvent)
+            watcher = made
+            return made
+        }, clock: clock)
+        var states: [GitStatusPaneState] = []
+        source.start(path: main, paused: false, onState: { states.append($0) }, onRefreshing: { _ in })
+        defer { source.stop() }
+        await source.refresh()
+        guard case .snapshot? = states.last else { Issue.record("no snapshot: \(states)"); return }
+        let streams = try #require(watcher)
+        /// Returns once every change so far has reached the source.
+        func deliverChanges() async {
+            await Task.detached { streams.flushForTesting() }.value
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        }
+        // Making the repository may still be reported; the next scan answers it.
+        await deliverChanges()
+
+        let cookies = main + "/.git/fsmonitor--daemon/cookies"
+        for _ in 0..<3 {
+            let before = try Self.changeTime(cookies)
+            await source.refresh()
+            // Without this the test would prove nothing.
+            #expect(try Self.changeTime(cookies) != before, "git's helper wrote nothing")
+            await deliverChanges()
+            #expect(!source.hasPendingScanForTesting, "the scan woke its own watcher")
+        }
+
+        // The streams do report what counts.
+        try Data("y\n".utf8).write(to: URL(fileURLWithPath: main + "/sub/a.txt"))
+        #expect(await clock.waitForSleepers(1))
+        #expect(source.hasPendingScanForTesting)
+    }
+
+    private nonisolated static func changeTime(_ path: String) throws -> Date {
+        try #require(try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date)
     }
 }
