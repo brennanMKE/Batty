@@ -81,6 +81,8 @@ struct LayoutPickerView: View {
         }
         .frame(width: 600, height: 420)
         .background(.regularMaterial)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("layout-picker.root")
         .onAppear { gridFocused = true }
     }
 

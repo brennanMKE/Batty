@@ -17,7 +17,7 @@ public struct PendingPaste: Identifiable {
     public init(text: String, tabID: UUID) {
         self.tabID = tabID
         self.text = text
-        self.lineCount = text.split(separator: "\n", omittingEmptySubsequences: false).count
+        self.lineCount = PastedLines.split(text).count
     }
 }
 
@@ -41,7 +41,7 @@ public struct PasteConfirmationSheet: View {
             Text("Paste \(paste.lineCount) lines?")
                 .font(.headline)
             ScrollView {
-                Text(previewText)
+                Text(Self.preview(of: paste.text))
                     .font(.system(.body, design: .monospaced))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
@@ -59,11 +59,11 @@ public struct PasteConfirmationSheet: View {
         .frame(width: 480)
     }
 
-    private var previewText: String {
-        let lines = paste.text.split(separator: "\n", omittingEmptySubsequences: false)
+    static func preview(of text: String) -> String {
+        let lines = PastedLines.split(text)
         let limit = 10
         if lines.count <= limit {
-            return paste.text
+            return lines.joined(separator: "\n")
         }
         return lines.prefix(limit).joined(separator: "\n") + "\n…(\(lines.count - limit) more lines)"
     }
@@ -71,8 +71,8 @@ public struct PasteConfirmationSheet: View {
 
 @MainActor
 public enum PasteDispatcher {
-    /// Returns before the clipboard's text is read: another app or Mac may
-    /// take long to deliver it. The task ends once the text was dealt with.
+    /// Returns before the clipboard is read: another app or Mac may take long
+    /// to deliver its content. The task ends once that was dealt with.
     @discardableResult
     public static func handlePasteRequest(store: AppStateStore?) -> Task<Void, Never>? {
         // Resolving through `store.focusedTerminalTab` directly (#0332 N3)
@@ -88,12 +88,16 @@ public enum PasteDispatcher {
             forwardStandardPaste()
             return nil
         }
-        guard store.pasteRequests.clipboard.hasText else { return nil }
+        guard store.pasteRequests.clipboard.hasContent else { return nil }
         return store.pasteRequests.start(tab: tab, store: store)
     }
 
-    /// The text of a paste into `tab` is there.
-    static func textArrived(_ text: String, for tab: TabRuntime, store: AppStateStore) -> PasteRequests.Outcome {
+    /// The content of a paste into `tab` is there.
+    static func arrived(_ content: ClipboardContent, for tab: TabRuntime, store: AppStateStore) -> PasteRequests.Outcome {
+        let text = switch content {
+        case .text(let text): text
+        case .files(let files, let name): FilePathInsertion.pasted(files, name: name, isRemote: tab.isRemote)
+        }
         guard !text.isEmpty else { return .pasted }
         guard PasteAdmission.admits(text, to: tab) else { return .refused(notice: nil) }
         let strictness = SettingsPreference.resolvedPasteStrictness(defaults: store.preferences)

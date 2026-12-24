@@ -40,6 +40,9 @@ enum CommandPaletteFilter {
 struct CommandPaletteView: View {
     @Binding var isPresented: Bool
     let store: AppStateStore
+    /// The Window showing this palette, whose own sheet is the key window
+    /// meanwhile. nil resolves through `keyWindowOrFirstRegistered()`.
+    var hostWindow: WindowRuntime?
     /// Defers work until this sheet has finished dismissing; nil runs it at
     /// once. Opening a Project may present the startup-command trust sheet,
     /// which may not present over a sheet that is still closing.
@@ -70,6 +73,8 @@ struct CommandPaletteView: View {
     @State private var selectedIndex = 0
     @FocusState private var queryFocused: Bool
 
+    private var targetWindow: WindowRuntime? { hostWindow ?? store.keyWindowOrFirstRegistered() }
+
     // Not `private` (#0316): CommandPaletteViewTests exercises the
     // no-window guard in the "Duplicate Session" action directly against
     // this list rather than re-typing the closure's body in a test.
@@ -95,7 +100,7 @@ struct CommandPaletteView: View {
                 continue
             }
             let title = action == .toggleSidebarStyle
-                ? SidebarStyle.toggleCommandTitle(current: store.keyWindowOrFirstRegistered()?.sidebarStyle ?? .names)
+                ? SidebarStyle.toggleCommandTitle(current: targetWindow?.sidebarStyle ?? .names)
                 : action.displayName
             cmds.append(PaletteCommand(
                 id: "action:\(action.rawValue)",
@@ -312,7 +317,7 @@ struct CommandPaletteView: View {
             hasTerminalPane: focusedPane != nil,
             create: { server in store.createRemoteTerminal(on: server) },
             showSheet: { runAfterDismiss { store.presentNewRemoteTerminal(paneID: nil) } },
-            showList: { runAfterDismiss { NotificationCenter.default.post(name: .battyToggleRemoteTerminals, object: nil) } },
+            showList: { dispatch(.toggleRemoteTerminals) },
             listKeyHint: shortcuts.binding(for: .toggleRemoteTerminals).displayString,
             sheetKeyHint: shortcuts.binding(for: .newRemoteTerminal).displayString,
             createKeyHint: shortcuts.binding(for: .createRemoteTerminal).displayString,
@@ -372,6 +377,13 @@ struct CommandPaletteView: View {
         } else {
             work()
         }
+    }
+
+    /// For a command that opens a sheet or a popover, which can't be done over
+    /// the palette's sheet.
+    private func postAfterDismiss(_ name: Notification.Name, to window: WindowRuntime) {
+        let windowID = window.id
+        runAfterDismiss { WindowCommandPost.post(name, to: windowID) }
     }
 
     private var filteredCommands: [PaletteCommand] {
@@ -460,15 +472,15 @@ struct CommandPaletteView: View {
     // exercise the no-window guard against production code, not a copy of it.
     func dispatch(_ action: ShortcutAction) {
         logger.info("command palette dispatching \(action.rawValue, privacy: .public)")
-        // Target the key window's runtime for per-window actions (#0239:
-        // carried over from #0237). Falls back through
+        // Target the hosting window's runtime for per-window actions (#0239:
+        // carried over from #0237). Without one, falls back through
         // `defaultTargetWindow()`'s full policy (#0439) without a key window
         // (previews, tests). No-ops (#0316) rather than trapping when
         // windows is empty — this palette can only be showing over a real
         // content window in practice, so that state is not expected to be
         // reachable here, but guarding is cheap and the alternative is a
         // trap.
-        guard let window = store.keyWindowOrFirstRegistered() else {
+        guard let window = targetWindow else {
             logger.notice("command palette dispatch: no window available; ignoring \(action.rawValue, privacy: .public)")
             return
         }
@@ -531,17 +543,17 @@ struct CommandPaletteView: View {
         case .nextTab:
             window.selectNextTabInFocusedPane()
         case .toggleSidebar:
-            NotificationCenter.default.post(name: .battyToggleSidebar, object: nil)
+            WindowCommandPost.post(.battyToggleSidebar, to: window.id)
         case .toggleBellFeed:
-            NotificationCenter.default.post(name: .battyToggleBellFeed, object: nil)
+            postAfterDismiss(.battyToggleBellFeed, to: window)
         case .commandPalette:
             break
         case .openQuickly:
-            NotificationCenter.default.post(name: .battyToggleOpenQuickly, object: nil)
+            postAfterDismiss(.battyToggleOpenQuickly, to: window)
         case .layoutPicker:
-            NotificationCenter.default.post(name: .battyToggleLayoutPicker, object: nil)
+            postAfterDismiss(.battyToggleLayoutPicker, to: window)
         case .themeSelector:
-            NotificationCenter.default.post(name: .battyToggleThemeSelector, object: nil)
+            postAfterDismiss(.battyToggleThemeSelector, to: window)
         case .newWindow:
             AppStateStore.shared.openWindowAction?()
         case .exitShell:
@@ -557,11 +569,11 @@ struct CommandPaletteView: View {
         case .remindMe:
             ReminderActions.openBar(in: window)
         case .toggleReminders:
-            NotificationCenter.default.post(name: .battyToggleReminders, object: nil)
+            postAfterDismiss(.battyToggleReminders, to: window)
         case .toggleRemoteTerminals:
-            runAfterDismiss { NotificationCenter.default.post(name: .battyToggleRemoteTerminals, object: nil) }
+            postAfterDismiss(.battyToggleRemoteTerminals, to: window)
         case .toggleSidebarStyle:
-            NotificationCenter.default.post(name: .battyToggleSidebarStyle, object: nil)
+            WindowCommandPost.post(.battyToggleSidebarStyle, to: window.id)
         case .jumpToLatestBell:
             runAfterDismiss { BellJumpAction.run(store: store) }
         case .newRemoteTerminal:

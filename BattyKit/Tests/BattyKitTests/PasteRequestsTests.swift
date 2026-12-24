@@ -350,25 +350,73 @@ struct PasteRequestsTests {
     }
 
     @Test func aClipboardWithoutTextStartsNoRead() throws {
-        let fixture = try Fixture(clipboard: FakeClipboard(hasText: false))
+        let fixture = try Fixture(clipboard: FakeClipboard(hasContent: false))
         #expect(fixture.paste() == nil)
         #expect(fixture.clipboard.reads == 0)
         #expect(try !fixture.type("a"))
     }
 
+    @Test func aCopiedFilePastesItsQuotedPath() async throws {
+        let fixture = try Fixture()
+        let task = fixture.paste()
+        fixture.clipboard.deliver(content: .files([URL(fileURLWithPath: "/Users/me/it's q3.pdf")], name: "it's q3.pdf"))
+        await awaitTaskBounded(task)
+        #expect(fixture.log == ["paste '/Users/me/it'\\''s q3.pdf' "])
+    }
+
+    @Test func severalFilesPasteAsADropDoes() async throws {
+        let fixture = try Fixture()
+        let files = ["/z/3 c.txt", "/a/1.txt", "/m/2.txt"].map { URL(fileURLWithPath: $0) }
+        let task = fixture.paste()
+        fixture.clipboard.deliver(content: .files(files, name: nil))
+        await awaitTaskBounded(task)
+        #expect(fixture.log == ["paste '/z/3 c.txt' '/a/1.txt' '/m/2.txt' "])
+        #expect(fixture.log == ["paste \(FilePathInsertion.dropped(files))"])
+    }
+
+    /// The pastes that asked, in `tabID`, while `body` ran.
+    private func questions(in tabID: UUID, during body: () async throws -> Void) async rethrows -> [PendingPaste] {
+        nonisolated(unsafe) var asked: [PendingPaste] = []
+        let observer = NotificationCenter.default.addObserver(forName: .battyRequestPaste, object: nil, queue: nil) { note in
+            if let paste = note.userInfo?["paste"] as? PendingPaste { asked.append(paste) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        try await body()
+        return asked.filter { $0.tabID == tabID }
+    }
+
+    @Test func aFileNameWithALineEndAsks() async throws {
+        let fixture = try Fixture(strictness: .alwaysOnMultiline)
+        let asked = try await questions(in: fixture.tab.id) {
+            let task = fixture.paste()
+            fixture.clipboard.deliver(content: .files([URL(fileURLWithPath: "/tmp/a\nb")], name: "a\nb"))
+            await awaitTaskBounded(task)
+        }
+        #expect(asked.map(\.text) == ["'/tmp/a\nb' "])
+        #expect(fixture.log.isEmpty)
+    }
+
+    @Test func windowsLineEndsOpenTheQuestion() async throws {
+        let fixture = try Fixture(strictness: .alwaysOnMultiline)
+        let asked = try await questions(in: fixture.tab.id) {
+            let task = fixture.paste()
+            fixture.clipboard.deliver("echo a\r\necho b")
+            await awaitTaskBounded(task)
+        }
+        #expect(asked.map(\.lineCount) == [2])
+        #expect(asked.map(\.text) == ["echo a\r\necho b"])
+        #expect(fixture.log.isEmpty)
+    }
+
     @Test func multiLineTextAsksInTheTabsWindow() async throws {
         let fixture = try Fixture(strictness: .alwaysOnMultiline)
         let tab = try fixture.tab
-        var asked: [UUID] = []
-        let observer = NotificationCenter.default.addObserver(forName: .battyRequestPaste, object: nil, queue: nil) { note in
-            let id = (note.userInfo?["paste"] as? PendingPaste)?.tabID
-            MainActor.assumeIsolated { if id == tab.id { asked.append(tab.id) } }
-        }
-        defer { NotificationCenter.default.removeObserver(observer) }
-        let task = fixture.paste()
-        try fixture.type("\r", keyCode: 36)
-        fixture.clipboard.deliver("a\nb")
-        await awaitTaskBounded(task)
+        let asked = try await questions(in: tab.id) {
+            let task = fixture.paste()
+            try fixture.type("\r", keyCode: 36)
+            fixture.clipboard.deliver("a\nb")
+            await awaitTaskBounded(task)
+        }.map(\.tabID)
         #expect(asked == [tab.id])
         #expect(fixture.log.isEmpty)
         #expect(tab.clipboardNotice?.text == PasteRequests.keysIgnored)

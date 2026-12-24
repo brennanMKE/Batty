@@ -15,6 +15,7 @@ public nonisolated enum ShellCommandJoiner {
 
     public static func quote(_ argument: String) -> String {
         if !argument.isEmpty, argument.unicodeScalars.allSatisfy({ safe.contains($0) }) { return argument }
-        return "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        // Literal: a quote with a combining mark after it must be escaped too.
+        return "'" + argument.replacingOccurrences(of: "'", with: "'\\''", options: .literal) + "'"
     }
 }

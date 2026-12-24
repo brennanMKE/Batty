@@ -57,7 +57,7 @@ public nonisolated enum CommandPaneLaunch {
     }
 
     public static func shellQuoted(_ s: String) -> String {
-        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        ShellQuote.posix(s)
     }
 
     public static func loginShellFlagsSupported(_ shell: String) -> Bool {

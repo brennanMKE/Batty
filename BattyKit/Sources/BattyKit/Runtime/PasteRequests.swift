@@ -6,7 +6,7 @@ import SwiftUI
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "PasteRequests")
 
-/// Pastes whose text hasn't arrived, one queue per Tab. The keys typed in that
+/// Pastes whose content hasn't arrived, one queue per Tab. The keys typed in that
 /// Tab's terminal meanwhile are held in the same queue, so the program gets
 /// everything in the order the user typed it.
 ///
@@ -18,7 +18,7 @@ final class PasteRequests {
         let isComposing: Bool
     }
 
-    /// What became of a paste whose text arrived.
+    /// What became of a paste whose content arrived.
     enum Outcome {
         case pasted
         /// The confirmation sheet asks first.
@@ -33,7 +33,7 @@ final class PasteRequests {
     private static let escapeKeyCode: UInt16 = 53
 
     private enum Item {
-        case paste(changeCount: Int, text: String?)
+        case paste(changeCount: Int, content: ClipboardContent?)
         case key(NSEvent)
     }
 
@@ -84,7 +84,7 @@ final class PasteRequests {
 
     func isWaiting(tabID: UUID) -> Bool { waiting[tabID] != nil }
 
-    /// Returns before the text is there. The task ends once the text was dealt with.
+    /// Returns before the content is there. The task ends once it was dealt with.
     @discardableResult
     func start(tab: TabRuntime, store: AppStateStore) -> Task<Void, Never>? {
         let changeCount = clipboard.changeCount
@@ -102,12 +102,12 @@ final class PasteRequests {
             updateReleaseMonitor()
         }
         request.changeCount = changeCount
-        request.items.append(.paste(changeCount: changeCount, text: nil))
+        request.items.append(.paste(changeCount: changeCount, content: nil))
         if let read = request.reads[changeCount] { return read }
         let read = Task { [weak self, weak request, clipboard] in
-            let text = await clipboard.readText()
+            let content = await clipboard.read()
             guard let self, let request else { return }
-            finishRead(text, changeCount: changeCount, for: request)
+            finishRead(content, changeCount: changeCount, for: request)
         }
         request.reads[changeCount] = read
         return read
@@ -198,16 +198,16 @@ final class PasteRequests {
         view.keyDown(with: event)
     }
 
-    // MARK: - The text
+    // MARK: - The content
 
     private func isCurrent(_ request: Waiting) -> Bool { waiting[request.tab.id] === request }
 
-    private func finishRead(_ text: String?, changeCount: Int, for request: Waiting) {
+    private func finishRead(_ content: ClipboardContent?, changeCount: Int, for request: Waiting) {
         guard isCurrent(request) else { return }
-        guard let text else { return fail(request) }
+        guard let content else { return fail(request) }
         request.reads[changeCount] = nil
         request.items = request.items.map { item in
-            if case .paste(changeCount, nil) = item { .paste(changeCount: changeCount, text: text) } else { item }
+            if case .paste(changeCount, nil) = item { .paste(changeCount: changeCount, content: content) } else { item }
         }
         deliver(request)
     }
@@ -223,8 +223,8 @@ final class PasteRequests {
             switch item {
             case .key(let event):
                 replay(request.tab, event)
-            case .paste(_, let text):
-                switch PasteDispatcher.textArrived(text ?? "", for: request.tab, store: store) {
+            case .paste(_, let content):
+                switch PasteDispatcher.arrived(content ?? .text(""), for: request.tab, store: store) {
                 case .pasted: break
                 // Keys typed before the question must not answer it, nor run without the text.
                 case .asked:

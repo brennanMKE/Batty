@@ -29,6 +29,17 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
     }
 
     @MainActor
+    func testShowRemoteTerminalsFromThePalette() throws {
+        let app = BattyUITestHarness.launchBattyWithRemoteServer(scenario: "disconnected")
+        defer { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.buttons["toolbar.remote-terminals"].waitForExistence(timeout: 15), "the Remote Terminals toolbar item shows")
+        BattyUITestHarness.runPaletteRow("Show Remote Terminals", in: app)
+        let list = element("remote-terminals.list", in: app)
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "the row opens the Remote Terminals popover")
+        XCTAssertFalse(waitFor({ !list.exists }, timeout: 2), "the popover opened, then closed again")
+    }
+
+    @MainActor
     func testDisconnectedGroupReconnects() throws {
         let app = launchAndOpen(scenario: "disconnected")
         defer { app.terminate() }

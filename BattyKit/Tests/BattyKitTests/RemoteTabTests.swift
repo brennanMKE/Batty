@@ -396,6 +396,30 @@ struct RemoteTabTests {
         #expect(model.glyphPulse == 1)
     }
 
+    /// This Mac's path means nothing on the server.
+    @Test func aRemoteTabStillGetsTheName() async throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        testDefaults.defaults.set(PasteStrictness.never.rawValue, forKey: SettingsPreference.pasteStrictnessKey)
+        let tab = try openObserved(store)
+        let clipboard = FakeClipboard()
+        store.pasteRequests = PasteRequests(clipboard: clipboard, clock: TestClock())
+        var sent: [String] = []
+        store.pasteRequests.sendText = { _, text in sent.append(text) }
+        #expect(store.focusedTerminalTab?.id == tab.id)
+
+        let first = PasteDispatcher.handlePasteRequest(store: store)
+        clipboard.deliver(content: .files([URL(fileURLWithPath: "/Users/me/q3 plan.pdf")], name: "q3 plan.pdf"))
+        await awaitTaskBounded(first)
+        #expect(sent == ["q3 plan.pdf"])
+
+        clipboard.copy()
+        let second = PasteDispatcher.handlePasteRequest(store: store)
+        clipboard.deliver(content: .files([URL(fileURLWithPath: "/Users/me/q3 plan.pdf")], name: nil))
+        await awaitTaskBounded(second)
+        #expect(sent == ["q3 plan.pdf"], "without a name there is nothing to paste")
+    }
+
     @Test func pasteIntoALocalTabNotesNothing() throws {
         defer { testDefaults.tearDown() }
         let store = makeStore()

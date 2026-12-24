@@ -33,7 +33,7 @@ final class SidebarSplitBridgeView: NSView {
     let windowRuntime: WindowRuntime
     let store: AppStateStore
     let railWidth: CGFloat
-    /// Only the key window acts on the style command.
+    /// Only the key window acts on a Sidebar command that names no window.
     var isKeyTarget: () -> Bool
 
     private(set) weak var splitView: NSSplitView?
@@ -145,7 +145,7 @@ final class SidebarSplitBridgeView: NSView {
     }
 
     @objc private func toggleStyleCommand(_ notification: Notification) {
-        guard isKeyTarget() else { return }
+        guard WindowCommandPost.accepts(notification, windowID: windowRuntime.id, isKey: isKeyTarget()) else { return }
         apply(windowRuntime.sidebarStyle.toggled)
     }
 
@@ -191,7 +191,7 @@ final class SidebarSplitBridgeView: NSView {
     /// later switch back from the rail made while hidden; showing with a
     /// pending width shows it at that width.
     @objc private func toggleSidebarCommand(_ notification: Notification) {
-        guard isKeyTarget() else { return }
+        guard WindowCommandPost.accepts(notification, windowID: windowRuntime.id, isKey: isKeyTarget()) else { return }
         if isSidebarCollapsed {
             showAtPendingWidth()
         } else if windowRuntime.sidebarStyle == .names, let width = sidebarWidth {

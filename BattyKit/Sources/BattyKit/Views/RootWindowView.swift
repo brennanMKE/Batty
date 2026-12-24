@@ -90,14 +90,14 @@ public struct RootWindowView: View {
                 columnVisibility = target
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .battyToggleSidebar)) { _ in
-            // Only the key content window responds — each RootWindowView
-            // receives this notification, but only the key window should act.
+        .onReceive(NotificationCenter.default.publisher(for: .battyToggleSidebar)) { note in
+            // Each RootWindowView receives this notification, but only the
+            // window it names, or else the key content window, should act.
             // Reads the injected `store`, not `.shared` (#0437 Gotchas) — this
             // deliberately stays on `keyWindowRuntime()`, not the #0439
             // no-target fallback: a keystroke/menu toggle can only mean the
             // window the user is actually looking at right now.
-            guard store.keyWindowRuntime()?.id == windowID else { return }
+            guard WindowCommandPost.accepts(note, windowID: windowID, isKey: store.keyWindowRuntime()?.id == windowID) else { return }
             withAnimation(.easeInOut(duration: 0.2)) {
                 sidebarHidden.toggle()
             }

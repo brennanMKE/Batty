@@ -152,17 +152,16 @@ final class TerminalHostView: NSView {
             logger.notice("file-drop: perform point=\(String(describing: pointInHost), privacy: .public) tab=nil urls=\(urls.count, privacy: .public) success=false reason=no-terminal-under-point")
             return false
         }
-        let paths = urls.compactMap { $0.isFileURL ? $0.path : nil }
-        guard !paths.isEmpty else {
+        let joined = FilePathInsertion.dropped(urls)
+        guard !joined.isEmpty else {
             logger.notice("file-drop: perform tab=\(tab.id, privacy: .public) urls=\(urls.count, privacy: .public) paths=0 success=false")
             return false
         }
-        let joined = ShellQuote.joinPaths(paths)
         guard PasteAdmission.admits(joined, to: tab) else { return false }
         // A remote observer's bridge drops the paste; this reports it.
         RemoteInputCue.note(tab: tab)
         tab.terminal.paste(text: joined)
-        logger.info("file-drop: perform tab=\(tab.id, privacy: .public) urls=\(urls.count, privacy: .public) paths=\(paths.count, privacy: .public) joinedLen=\(joined.count, privacy: .public) success=true")
+        logger.info("file-drop: perform tab=\(tab.id, privacy: .public) urls=\(urls.count, privacy: .public) joinedLen=\(joined.count, privacy: .public) success=true")
         return true
     }
 

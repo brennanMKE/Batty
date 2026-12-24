@@ -30,6 +30,23 @@ nonisolated private final class PostCounter: Sendable {
 /// restore of its own.
 @MainActor
 struct PasteConfirmationTests {
+    @Test(arguments: [
+        ("a\nb\nc", 3), ("a\rb\rc", 3), ("a\r\nb\r\nc", 3), ("a\r\nb\nc\rd", 4),
+        ("a\r\n\r\nb", 3), ("a\r\n", 2), ("a\n", 2), ("a", 1),
+    ])
+    func linesAreCountedForEveryLineEnd(_ text: String, _ count: Int) {
+        let paste = PendingPaste(text: text, tabID: UUID())
+        #expect(paste.lineCount == count)
+        #expect(paste.text == text, "the text itself stays as it is")
+    }
+
+    @Test(arguments: ["\n", "\r", "\r\n"])
+    func thePreviewIsCutForWindowsLineEnds(_ lineEnd: String) {
+        let lines = (1...13).map { "line \($0)" }
+        #expect(PasteConfirmationSheet.preview(of: lines.joined(separator: lineEnd))
+            == lines.prefix(10).joined(separator: "\n") + "\n…(3 more lines)")
+        #expect(PasteConfirmationSheet.preview(of: "a\(lineEnd)b") == "a\nb")
+    }
 
     @Test func confirmDoesNotTrapWhenNoWindowsRemain() {
         let store = AppStateStore()

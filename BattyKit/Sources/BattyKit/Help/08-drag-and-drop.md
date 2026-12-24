@@ -12,6 +12,10 @@ A single file: the path is inserted at the cursor, wrapped in single quotes so s
 
 Multiple files at once: each path is quoted the same way and they're joined with spaces into a single inserted string. Batty quotes the paths automatically so you don't have to escape anything.
 
+## Copy and paste instead
+
+You can also copy files in Finder and press `Cmd-V` in a terminal: their paths are inserted the same way. In a remote terminal, `Cmd-V` inserts only the file's name, because a path on this Mac doesn't exist on the server.
+
 ## The visual cue
 
 As you drag over a pane, an accent-colored border lights up around the terminal area. That border is your confirmation: let go and the drop takes. No border, no drop.

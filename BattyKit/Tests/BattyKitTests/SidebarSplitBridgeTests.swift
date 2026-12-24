@@ -172,6 +172,27 @@ struct SidebarSplitBridgeTests {
         #expect(abs(try width(bridge) - before) < 1)
     }
 
+    @Test func aNamedStylePostActsWithoutTheKeyWindow() async throws {
+        let fixture = Fixture()
+        defer { fixture.tearDown() }
+        let bridge = try await fixture.settled(keyTarget: false)
+        WindowCommandPost.post(.battyToggleSidebarStyle, to: fixture.windowRuntime.id)
+        await fixture.probe.settleConverged()
+        #expect(fixture.windowRuntime.sidebarStyle == .symbols)
+        #expect(abs(try width(bridge) - SidebarRailMetrics.defaultRail) < 1)
+    }
+
+    @Test func aStylePostForAnotherWindowIsIgnored() async throws {
+        let fixture = Fixture()
+        defer { fixture.tearDown() }
+        let bridge = try await fixture.settled(keyTarget: true)
+        let before = try width(bridge)
+        WindowCommandPost.post(.battyToggleSidebarStyle, to: WindowID())
+        await fixture.probe.settleConverged()
+        #expect(fixture.windowRuntime.sidebarStyle == .names)
+        #expect(abs(try width(bridge) - before) < 1)
+    }
+
     @Test func dividerDragEndBelowThresholdSnapsToRail() async throws {
         let fixture = Fixture()
         defer { fixture.tearDown() }

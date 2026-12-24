@@ -4,16 +4,22 @@ import AppKit
 import Foundation
 import Synchronization
 
-/// What a paste needs from the clipboard. The text can be a promise that
-/// another app, or another Mac, hasn't kept yet, so only `readText()` may
+nonisolated enum ClipboardContent: Sendable, Equatable {
+    case text(String)
+    /// Copied files. `name` is the text beside them: Finder puts the names there.
+    case files([URL], name: String?)
+}
+
+/// What a paste needs from the clipboard. The content can be a promise that
+/// another app, or another Mac, hasn't kept yet, so only `read()` may
 /// wait for it, and never on the caller's thread.
 nonisolated protocol ClipboardReading: AnyObject, Sendable {
     var changeCount: Int { get }
-    /// Answered without asking for the text. Can be true for a clipboard
-    /// without text while an earlier read still waits.
-    var hasText: Bool { get }
-    /// Nil when the text never came, empty when the clipboard has none.
-    func readText() async -> String?
+    /// Whether there are files or text, answered without asking for them. Can
+    /// be true for a clipboard with neither while an earlier read still waits.
+    var hasContent: Bool { get }
+    /// Nil when the content never came, empty text when the clipboard has none.
+    func read() async -> ClipboardContent?
 }
 
 /// The one place in BattyKit that names the general pasteboard.
@@ -27,22 +33,22 @@ nonisolated final class SystemClipboard: ClipboardReading {
     private enum Admission { case start, join, refuse }
 
     private let name: NSPasteboard.Name?
-    private let readString: @Sendable (NSPasteboard.Name) -> String?
+    private let readContent: @Sendable (NSPasteboard.Name) -> ClipboardContent?
     private let didJoin: @Sendable () -> Void
     /// The callers waiting for each read, by the `changeCount` it is for.
-    private let waiting = Mutex<[Int: [CheckedContinuation<String?, Never>]]>([:])
+    private let waiting = Mutex<[Int: [CheckedContinuation<ClipboardContent?, Never>]]>([:])
     /// Not Swift's cooperative pool: a blocked read would hold one of its few threads.
     private let queue = DispatchQueue(label: "co.sstools.Batty.clipboard-read", qos: .userInitiated, attributes: .concurrent)
 
-    /// `name` is nil for the general pasteboard. `readString` and
+    /// `name` is nil for the general pasteboard. `readContent` and
     /// `didJoin`, called when a caller shares a waiting read, are test seams.
     init(
         name: NSPasteboard.Name? = nil,
-        readString: @escaping @Sendable (NSPasteboard.Name) -> String? = { NSPasteboard(name: $0).string(forType: .string) },
+        readContent: @escaping @Sendable (NSPasteboard.Name) -> ClipboardContent? = { SystemClipboard.content(of: NSPasteboard(name: $0)) },
         didJoin: @escaping @Sendable () -> Void = {}
     ) {
         self.name = name
-        self.readString = readString
+        self.readContent = readContent
         self.didJoin = didJoin
     }
 
@@ -56,12 +62,27 @@ nonisolated final class SystemClipboard: ClipboardReading {
     /// `NSPasteboard(name:)` returns one object per name, and its type cache
     /// isn't safe on two threads, so types are never asked for during a read.
     /// Asking under the lock keeps a read from starting meanwhile.
-    var hasText: Bool {
-        waiting.withLock { !$0.isEmpty || pasteboard.availableType(from: [.string]) != nil }
+    var hasContent: Bool {
+        waiting.withLock { !$0.isEmpty || pasteboard.availableType(from: Self.types) != nil }
+    }
+
+    /// Only files, not every URL: a copied link is pasted as its text.
+    private static let types: [NSPasteboard.PasteboardType] = [.fileURL, .string]
+
+    /// Files come before the text, which is only their names. Can wait for a promise.
+    private static func content(of pasteboard: NSPasteboard) -> ClipboardContent? {
+        var files: [URL] = []
+        for item in pasteboard.pasteboardItems ?? [] where item.types.contains(.fileURL) {
+            guard let address = item.string(forType: .fileURL) else { return nil }
+            // Finder can give a reference by file id, which only the file system turns into a path.
+            if let url = URL(string: address), url.isFileURL, let path = (url as NSURL).filePathURL { files.append(path) }
+        }
+        let text = pasteboard.string(forType: .string)
+        return files.isEmpty ? text.map(ClipboardContent.text) : .files(files, name: text)
     }
 
     /// Calls for the same `changeCount` share one read.
-    func readText() async -> String? {
+    func read() async -> ClipboardContent? {
         let name = resolvedName
         let count = NSPasteboard(name: name).changeCount
         return await withCheckedContinuation { continuation in
@@ -79,13 +100,13 @@ nonisolated final class SystemClipboard: ClipboardReading {
             case .refuse: continuation.resume(returning: nil)
             case .start:
                 queue.async { [self] in
-                    var text = readString(name)
+                    var content = readContent(name)
                     // Nothing was promised, so nothing is late. After a change it could be a
                     // broken promise: keys typed behind that paste must not run without it.
                     let pasteboard = NSPasteboard(name: name)
-                    if text == nil, pasteboard.availableType(from: [.string]) == nil, pasteboard.changeCount == count { text = "" }
+                    if content == nil, pasteboard.availableType(from: Self.types) == nil, pasteboard.changeCount == count { content = .text("") }
                     let callers = waiting.withLock { $0.removeValue(forKey: count) } ?? []
-                    for caller in callers { caller.resume(returning: text) }
+                    for caller in callers { caller.resume(returning: content) }
                 }
             }
         }

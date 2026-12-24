@@ -255,6 +255,17 @@
                 <li><strong>Showing a terminal that is open in another window brings that window forward.</strong> Reconnect, Show
                 Tab in the Remote Terminals list and Show Terminal in the server list selected it there, but left the window
                 behind the others or in the Dock. (#1149)</li>
+                <li><strong>Every Command Palette row does its job.</strong> Toggle Sidebar, Toggle Bell Feed, Open Quickly,
+                Open Layout Picker, Open Theme Selector, Show Reminders, Show Remote Terminals and the Sidebar's style closed
+                the palette and did nothing. (#1146)</li>
+                <li><strong>⌘V pastes the path of a file you copied in Finder.</strong> It typed only the file's name. Now a local
+                terminal gets the whole path in quotes, as when you drop the file, and several files give several paths.
+                (#1179)</li>
+                <li><strong>The question before a paste of several lines also comes for text from Windows.</strong> Text whose
+                lines end the Windows way went to the shell without it, or was counted as fewer lines. (#1181)</li>
+                <li><strong>A Logs Pane shows the message.</strong> With a long process name a row showed only a few words of it
+                and cut the time. The whole row is in its tooltip. In a narrow Pane the predicate field has a line of its own,
+                and Restart is next to the reason why the stream ended. (#1188)</li>
                 <li><strong>The output from before a full-screen program is still there after Batty is reopened.</strong> With vim,
                 less or Claude Code's full-screen view open while Batty was closed, the terminal behind it was empty once the
                 program ended. Output older than the last 2 MB that the terminal printed, the program's own included, is still

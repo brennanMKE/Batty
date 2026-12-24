@@ -37,11 +37,12 @@ public struct SessionDetailView: View {
         configuredStack
         // Each window has its own SessionDetailView subscribed to the same
         // app-wide NotificationCenter, so every one of these toggles is
-        // delivered to every window. Only the key content window may act —
-        // otherwise a single Cmd-shortcut opens the picker in all windows
-        // (#0242). Same guard as the sidebar toggle in RootWindowView.
-        .onReceive(NotificationCenter.default.publisher(for: .battyToggleBellFeed)) { _ in
-            guard isKeyWindow else { return }
+        // delivered to every window. Only the window a post names may act, or
+        // the key content window for a post without a name — otherwise a
+        // single Cmd-shortcut opens the picker in all windows (#0242). Same
+        // guard as the sidebar toggle in RootWindowView.
+        .onReceive(NotificationCenter.default.publisher(for: .battyToggleBellFeed)) { note in
+            guard accepts(note, isKey: isKeyWindow) else { return }
             bellFeedShown.toggle()
         }
         // Not key-guarded: a jump can move key to another Window, and at
@@ -49,12 +50,12 @@ public struct SessionDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: .battyCloseBellFeed)) { _ in
             bellFeedShown = false
         }
-        .onReceive(NotificationCenter.default.publisher(for: .battyToggleReminders)) { _ in
-            guard RemindersPopoverToggle.shouldHandle(isKeyWindow: isKeyWindow, isShown: remindersShown) else { return }
+        .onReceive(NotificationCenter.default.publisher(for: .battyToggleReminders)) { note in
+            guard accepts(note, isKey: RemindersPopoverToggle.shouldHandle(isKeyWindow: isKeyWindow, isShown: remindersShown)) else { return }
             remindersShown.toggle()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .battyToggleRemoteTerminals)) { _ in
-            guard RemindersPopoverToggle.shouldHandle(isKeyWindow: isKeyWindow, isShown: remoteTerminalsShown),
+        .onReceive(NotificationCenter.default.publisher(for: .battyToggleRemoteTerminals)) { note in
+            guard accepts(note, isKey: RemindersPopoverToggle.shouldHandle(isKeyWindow: isKeyWindow, isShown: remoteTerminalsShown)),
                   remoteTerminalsShown || store.remoteMenuState().isVisible else { return }
             remoteTerminalsShown.toggle()
         }
@@ -65,16 +66,16 @@ public struct SessionDetailView: View {
             guard isKeyWindow else { return }
             commandPaletteShown.toggle()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .battyToggleOpenQuickly)) { _ in
-            guard isKeyWindow else { return }
+        .onReceive(NotificationCenter.default.publisher(for: .battyToggleOpenQuickly)) { note in
+            guard accepts(note, isKey: isKeyWindow) else { return }
             openQuicklyShown.toggle()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .battyToggleLayoutPicker)) { _ in
-            guard isKeyWindow else { return }
+        .onReceive(NotificationCenter.default.publisher(for: .battyToggleLayoutPicker)) { note in
+            guard accepts(note, isKey: isKeyWindow) else { return }
             layoutPickerShown.toggle()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .battyToggleThemeSelector)) { _ in
-            guard isKeyWindow else { return }
+        .onReceive(NotificationCenter.default.publisher(for: .battyToggleThemeSelector)) { note in
+            guard accepts(note, isKey: isKeyWindow) else { return }
             themeSelectorShown.toggle()
         }
         // Names its window, so only that window acts, key or not.
@@ -105,6 +106,7 @@ public struct SessionDetailView: View {
             CommandPaletteView(
                 isPresented: $commandPaletteShown,
                 store: store,
+                hostWindow: windowRuntime,
                 afterDismiss: { afterCommandPalette = $0 },
                 presentProjectPicker: { presentProjectPicker() },
                 presentProjectPickerOnServer: { presentProjectPicker(onServer: true) },
@@ -338,6 +340,10 @@ public struct SessionDetailView: View {
 
     private var isKeyWindow: Bool {
         store.keyWindowRuntime()?.id == windowRuntime.id
+    }
+
+    private func accepts(_ note: Notification, isKey: Bool) -> Bool {
+        WindowCommandPost.accepts(note, windowID: windowRuntime.id, isKey: isKey)
     }
 
     private var projectPickerBinding: Binding<Bool> {

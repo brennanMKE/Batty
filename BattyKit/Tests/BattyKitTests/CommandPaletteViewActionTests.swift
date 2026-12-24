@@ -54,6 +54,64 @@ struct CommandPaletteViewActionTests {
         #expect(!view.allCommands.contains { $0.id == "extra:backgroundImages" })
     }
 
+    /// The Windows named by the posts of `name` that `body` causes; nil for a
+    /// post that names none.
+    private func windowsNamed(in name: Notification.Name, during body: () -> Void) -> [WindowID?] {
+        nonisolated(unsafe) var named: [WindowID?] = []
+        let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) {
+            named.append(WindowCommandPost.windowID(in: $0))
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        body()
+        return named
+    }
+
+    /// Two Windows, of which the palette's host is not the one that
+    /// `keyWindowOrFirstRegistered()` gives.
+    private func storeWithAHost() -> (AppStateStore, host: WindowRuntime) {
+        let store = AppStateStore()
+        let host = store.openWindowRuntime(for: WindowID())
+        #expect(store.keyWindowOrFirstRegistered()?.id != host.id, "test setup: the host isn't the default Window")
+        return (store, host)
+    }
+
+    @Test func rowsThatOpenSomethingWaitForThePaletteToClose() {
+        let rows: [(ShortcutAction, Notification.Name)] = [
+            (.toggleBellFeed, .battyToggleBellFeed),
+            (.openQuickly, .battyToggleOpenQuickly), (.layoutPicker, .battyToggleLayoutPicker),
+            (.themeSelector, .battyToggleThemeSelector), (.toggleReminders, .battyToggleReminders),
+            (.toggleRemoteTerminals, .battyToggleRemoteTerminals),
+        ]
+        for (action, name) in rows {
+            let (store, host) = storeWithAHost()
+            var waiting: [@MainActor () -> Void] = []
+            let view = CommandPaletteView(isPresented: .constant(true), store: store, hostWindow: host, afterDismiss: { waiting.append($0) })
+            #expect(windowsNamed(in: name) { view.dispatch(action) }.isEmpty, "\(action.rawValue) posted while the palette is still up")
+            #expect(waiting.count == 1)
+            #expect(windowsNamed(in: name) { waiting.popLast()?() } == [host.id])
+        }
+    }
+
+    @Test func sidebarRowsPostAtOnceAndNameTheWindow() {
+        let rows: [(ShortcutAction, Notification.Name)] = [
+            (.toggleSidebar, .battyToggleSidebar),
+            (.toggleSidebarStyle, .battyToggleSidebarStyle),
+        ]
+        for (action, name) in rows {
+            let (store, host) = storeWithAHost()
+            let view = CommandPaletteView(isPresented: .constant(true), store: store, hostWindow: host, afterDismiss: { _ in Issue.record("it waits") })
+            #expect(windowsNamed(in: name) { view.dispatch(action) } == [host.id])
+        }
+    }
+
+    @Test func theSidebarStyleRowIsNamedAfterItsOwnWindow() throws {
+        let (store, host) = storeWithAHost()
+        host.sidebarStyle = .symbols
+        let view = CommandPaletteView(isPresented: .constant(true), store: store, hostWindow: host)
+        let row = try #require(view.allCommands.first { $0.id == "action:\(ShortcutAction.toggleSidebarStyle.rawValue)" })
+        #expect(row.title == SidebarStyle.toggleCommandTitle(current: .symbols))
+    }
+
     @Test func dispatchNoOpsWhenNoWindowsRemain() {
         let store = makeStoreWithNoWindows()
         let view = CommandPaletteView(isPresented: .constant(true), store: store)

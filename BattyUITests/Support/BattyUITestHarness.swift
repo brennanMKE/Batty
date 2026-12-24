@@ -276,6 +276,17 @@ nonisolated enum BattyUITestHarness {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
+    /// Opens the Command Palette, types `title` and presses Return.
+    @MainActor
+    static func runPaletteRow(_ title: String, in app: XCUIApplication) {
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        let palette = element("command-palette.root", in: app)
+        XCTAssertTrue(palette.waitForExistence(timeout: 5), "⇧⌘P opens the Command Palette")
+        palette.typeText(title)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(waitFor({ !palette.exists }, timeout: 5), "the palette closes after Return")
+    }
+
     /// The string an element shows: its label, else its value, else its title.
     /// A macOS static text reports its string as `value`, and its `label` can
     /// be empty even with an `.accessibilityLabel`. Reads one snapshot, so an

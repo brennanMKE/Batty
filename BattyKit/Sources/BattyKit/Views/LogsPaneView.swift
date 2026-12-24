@@ -54,64 +54,64 @@ public struct LogsPaneView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+            OneOrTwoLineLayout(spacing: 8, lineSpacing: 6) {
                 TextField(
                     String(localized: "Predicate", comment: "Logs Pane: predicate field placeholder"),
                     text: $predicateDraft
                 )
                 .textFieldStyle(.roundedBorder)
                 .font(.system(.body, design: .monospaced))
+                .frame(minWidth: 100, idealWidth: 220, maxWidth: .infinity)
                 .onSubmit { apply(predicate: predicateDraft) }
                 .accessibilityIdentifier("logs.predicate")
-
-                Picker(String(localized: "Level", comment: "Logs Pane: level picker"), selection: levelBinding) {
-                    ForEach(LogsQueryLevel.allCases, id: \.self) { level in
-                        Text(level.displayName).tag(level)
-                    }
-                }
-                .labelsHidden()
-                .fixedSize()
-                .accessibilityIdentifier("logs.level")
-
-                Menu(String(localized: "Presets", comment: "Logs Pane: presets menu")) {
-                    ForEach(content.presets) { preset in
-                        Button(preset.title) {
-                            predicateDraft = preset.predicate
-                            apply(predicate: preset.predicate)
-                        }
-                    }
-                }
-                .fixedSize()
-                .accessibilityIdentifier("logs.presets")
-
-                Button {
-                    content.setFollowing(!content.isFollowing)
-                } label: {
-                    Image(systemName: content.isFollowing ? "arrow.down.to.line.circle.fill" : "arrow.down.to.line.circle")
-                }
-                .buttonStyle(.borderless)
-                .help(content.isFollowing
-                    ? String(localized: "Stop following the newest record", comment: "Logs Pane: follow button help")
-                    : String(localized: "Follow the newest record", comment: "Logs Pane: follow button help"))
-                .accessibilityIdentifier("logs.follow")
-
-                Button {
-                    content.clear()
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-                .help(String(localized: "Clear", comment: "Logs Pane: clear button help"))
-                .accessibilityIdentifier("logs.clear")
-
-                if showsRestart {
-                    Button(String(localized: "Restart", comment: "Logs Pane: restart button")) {
-                        content.restart()
-                    }
-                    .accessibilityIdentifier("logs.restart")
-                }
+                controls
             }
             statusLine
+        }
+    }
+
+    /// Not `private`, so tests can check that it fits the narrowest Pane.
+    var controls: some View {
+        HStack(spacing: 8) {
+            Picker(String(localized: "Level", comment: "Logs Pane: level picker"), selection: levelBinding) {
+                ForEach(LogsQueryLevel.allCases, id: \.self) { level in
+                    Text(level.displayName).tag(level)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+            .accessibilityIdentifier("logs.level")
+
+            Menu(String(localized: "Presets", comment: "Logs Pane: presets menu")) {
+                ForEach(content.presets) { preset in
+                    Button(preset.title) {
+                        predicateDraft = preset.predicate
+                        apply(predicate: preset.predicate)
+                    }
+                }
+            }
+            .fixedSize()
+            .accessibilityIdentifier("logs.presets")
+
+            Button {
+                content.setFollowing(!content.isFollowing)
+            } label: {
+                Image(systemName: content.isFollowing ? "arrow.down.to.line.circle.fill" : "arrow.down.to.line.circle")
+            }
+            .buttonStyle(.borderless)
+            .help(content.isFollowing
+                ? String(localized: "Stop following the newest record", comment: "Logs Pane: follow button help")
+                : String(localized: "Follow the newest record", comment: "Logs Pane: follow button help"))
+            .accessibilityIdentifier("logs.follow")
+
+            Button {
+                content.clear()
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+            .help(String(localized: "Clear", comment: "Logs Pane: clear button help"))
+            .accessibilityIdentifier("logs.clear")
         }
     }
 
@@ -153,6 +153,13 @@ public struct LogsPaneView: View {
             if content.droppedTotal > 0 {
                 Text(String(localized: "\(content.droppedTotal) skipped", comment: "Logs Pane: total records dropped because the Pane couldn't keep up"))
                     .foregroundStyle(.orange)
+            }
+            if showsRestart {
+                Button(String(localized: "Restart", comment: "Logs Pane: restart button")) {
+                    content.restart()
+                }
+                .fixedSize()
+                .accessibilityIdentifier("logs.restart")
             }
         }
         .font(.caption)
@@ -232,7 +239,7 @@ public struct LogsPaneView: View {
 
 /// What a row's context menu offers for history. Compared by `state` only: `load` always calls the
 /// same Pane's content.
-private struct LogsHistoryMenu: Equatable {
+struct LogsHistoryMenu: Equatable {
     enum State: Equatable {
         case hidden
         case ready
@@ -311,7 +318,55 @@ private struct LogsRowView: View, Equatable {
     }
 }
 
-private struct LogsEntryLine: View {
+/// One log record on one line. The time and the level are always whole, the
+/// process and the origin get a share of the row at most, and the message the
+/// rest. The origin is left out of a row too narrow for it.
+private struct LogRowLayout: Layout {
+    static let spacing: CGFloat = 6
+    static let processShare: CGFloat = 0.15
+    static let originShare: CGFloat = 0.12
+    static let originMinimumRowWidth: CGFloat = 640
+
+    /// Time, level, process, the origin if the record has one, message.
+    private func widths(_ subviews: Subviews, in width: CGFloat?) -> [CGFloat?] {
+        let hasOrigin = subviews.count == 5
+        var widths: [CGFloat?] = subviews.dropLast().enumerated().map { index, subview in
+            let ideal = subview.sizeThatFits(.unspecified).width
+            guard let width else { return ideal }
+            switch index {
+            case 2: return min(ideal, width * Self.processShare)
+            case 3 where hasOrigin: return width < Self.originMinimumRowWidth ? nil : min(ideal, width * Self.originShare)
+            default: return ideal
+            }
+        }
+        let taken = widths.reduce(0) { $0 + ($1.map { $0 + Self.spacing } ?? 0) }
+        widths.append(width.map { max(0, $0 - taken) } ?? subviews.last?.sizeThatFits(.unspecified).width)
+        return widths
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let finite = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        let height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+        if let finite { return CGSize(width: finite, height: height) }
+        let shown = widths(subviews, in: nil).compactMap(\.self)
+        return CGSize(width: shown.reduce(0, +) + CGFloat(max(0, shown.count - 1)) * Self.spacing, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths(subviews, in: bounds.width)) {
+            guard let width else {
+                // A layout can't leave a subview out, so it goes below the row, which is clipped.
+                subview.place(at: CGPoint(x: bounds.minX, y: bounds.maxY + bounds.height), proposal: .zero)
+                continue
+            }
+            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width, height: nil))
+            x += width + Self.spacing
+        }
+    }
+}
+
+struct LogsEntryLine: View {
     let entry: LogsEntry
     let history: LogsHistoryMenu
 
@@ -322,14 +377,15 @@ private struct LogsEntryLine: View {
     }()
 
     var body: some View {
-        HStack(spacing: 6) {
+        let rowText = rowText
+        return LogRowLayout {
             Text(Self.timeFormatter.string(from: entry.time))
                 .foregroundStyle(.secondary)
             Text(entry.level)
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .foregroundStyle(levelColor)
                 .frame(width: 52, alignment: .leading)
-            Text("\(entry.process)[\(entry.pid)]")
+            Text(verbatim: "\(entry.process)[\(entry.pid)]")
                 .foregroundStyle(.secondary)
             if let origin {
                 Text(origin).foregroundStyle(.tertiary)
@@ -339,7 +395,11 @@ private struct LogsEntryLine: View {
         .font(.system(size: 11.5, design: .monospaced))
         .lineLimit(1)
         .truncationMode(.tail)
-        .help(entry.message)
+        .clipped()
+        .contentShape(Rectangle())
+        .help(rowText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(rowText)
         .contextMenu {
             Button(String(localized: "Copy Message", comment: "Logs Pane: row context menu")) {
                 copy(entry.message)

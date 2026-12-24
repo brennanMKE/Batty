@@ -61,6 +61,29 @@ struct CommandPaletteRemoteTests {
         #expect(commands(f, state: closed, disconnected: [RemotePaletteReconnect(server: server, terminalID: "t1", name: "zsh")]).isEmpty)
     }
 
+    /// The list's row, and the shortcut's action.
+    @Test func bothShowRemoteTerminalsRowsNameTheWindow() async throws {
+        let (f, _) = await R.fixture(listing: [R.own("new", inputAt: 90)])
+        defer { f.tearDown() }
+        let menuState = state(f)
+        let host = f.store.openWindowRuntime(for: WindowID())
+        nonisolated(unsafe) var named: [WindowID?] = []
+        let token = NotificationCenter.default.addObserver(forName: .battyToggleRemoteTerminals, object: nil, queue: nil) {
+            named.append(WindowCommandPost.windowID(in: $0))
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        var waiting: [@MainActor () -> Void] = []
+        let view = CommandPaletteView(
+            isPresented: .constant(true), store: f.store, hostWindow: host,
+            afterDismiss: { waiting.append($0) }, remoteMenuState: { menuState })
+        try #require(view.allCommands.first { $0.id == "remote.list" }).action()
+        view.dispatch(.toggleRemoteTerminals)
+        #expect(named.isEmpty)
+        #expect(waiting.count == 2)
+        for work in waiting { work() }
+        #expect(named == [host.id, host.id])
+    }
+
     /// The terminal may be in another Window, which can't come forward while
     /// the palette's sheet is still closing (#1149).
     @Test func reconnectRowsWaitForThePaletteToClose() async throws {

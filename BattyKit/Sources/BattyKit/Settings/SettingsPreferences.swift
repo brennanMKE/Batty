@@ -420,9 +420,9 @@ public enum PasteStrictness: String, CaseIterable, Sendable {
         case .never:
             return false
         case .alwaysOnMultiline:
-            return text.contains("\n")
+            return PastedLines.hasLineEnd(text)
         case .onShellMetacharacters:
-            guard text.contains("\n") else { return false }
+            guard PastedLines.hasLineEnd(text) else { return false }
             let dangerous = ["rm ", "sudo ", "dd ", " > /", " | sh", "&&", ";"]
             return dangerous.contains(where: text.contains)
         }
