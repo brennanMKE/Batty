@@ -204,6 +204,7 @@ See `docs/async-test-seams.md` for the shared injected clock, child-readiness he
 - End only a process you started yourself, by the pid you saved when you started it (`$!`, a pid file) or by its task id.
 - If you don't have the pid, leave the process running and say so in your report.
 - This holds for every agent and subagent, on every machine, also for test runners and queue scripts.
+- The one exception is `tools/run-remote-loop-beta.sh`: it may quit and restart Batty Beta (never Prod), whose pid it takes from the process whose executable is exactly `/Applications/Batty Beta.app/…`.
 
 ## UI test automation (binding)
 
