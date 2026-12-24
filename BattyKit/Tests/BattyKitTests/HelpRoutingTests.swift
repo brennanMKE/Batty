@@ -100,6 +100,18 @@ import Testing
         #expect(HelpRouting.unknownOptionMessage("--json").contains("unknown option '--json'"))
     }
 
+    @Test func terminalShowIsUnavailableUntilItsFlagIsOn() {
+        let unavailable = HelpRouting.Route.unavailable("batty: `terminal show` isn't available in this build")
+        for arguments in [["terminal", "show", "t-1"], ["help", "terminal", "show"], ["terminal", "show", "--help"]] {
+            #expect(HelpRouting.route(arguments) == unavailable, "\(arguments)")
+            #expect(HelpRouting.route(arguments, flags: MCPToolGroupsTests.showOn) != unavailable, "\(arguments)")
+        }
+        // A folder of that name still opens.
+        #expect(HelpRouting.route(["terminal"]) == .passThrough)
+        #expect(HelpRouting.route(["new", "terminal", "show"]) == .passThrough)
+        #expect(!BattyCLI.helpMessage().contains("other terminals on its server"))
+    }
+
     @Test func unknownCommandExitCodeIs64() {
         #expect(ExitCode.validationFailure.rawValue == 64)
     }

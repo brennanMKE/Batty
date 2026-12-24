@@ -119,6 +119,11 @@ struct CapabilitiesInputSchemaTests {
         assertNamesAreInvocable(NewSessionCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn), helpMessage: NewSessionCommand.helpMessage(includeHidden: true))
     }
 
+    @Test func terminalShowCommandSchemaMatchesStoredProperties() throws {
+        assertSchemaMatchesStoredProperties(try TerminalShowCommand.parse(["t-1"]), schema: TerminalShowCommand.capabilitiesInputSchema)
+        assertNamesAreInvocable(TerminalShowCommand.capabilitiesInputSchema, helpMessage: TerminalShowCommand.helpMessage())
+    }
+
     @Test func mcpCommandHasOnlyTheAllToolsFlag() throws {
         let instance = try MCPCommand.parse([])
         assertSchemaMatchesStoredProperties(instance, schema: MCPCommand.capabilitiesInputSchema)
@@ -731,8 +736,8 @@ struct CapabilitiesInputSchemaTests {
     /// unclassified nor linger in the table after it is removed.
     @Test func leafArchetypeByVerbPathCoversExactlyTheShippedVerbPaths() {
         let keys = Set(CapabilitiesCommand.leafArchetypeByVerbPath.keys)
-        // The remote verbs are listed only with `remoteTerminals` (#0834).
-        #expect(keys == shippedVerbPaths(flags: FeatureFlags(sharedProjectImages: true, remoteTerminals: true)))
+        // The remote verbs are listed only with `remoteTerminals` (#0834), `terminal show` with its own flag.
+        #expect(keys == shippedVerbPaths(flags: MCPToolGroupsTests.showOn))
     }
 
     @Test func everyArchetypeLeafArchetypeByVerbPathPointsAtExists() {

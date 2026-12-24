@@ -315,6 +315,7 @@ struct CapabilitiesCommand: ParsableCommand {
         "remote attach": "open",
         "remote set": "edit",
         "remote terminate": "close",
+        "terminal show": "show",
     ]
 
     static func annotations(forVerbPath verbPath: String) -> CapabilitiesAnnotationsPayload {

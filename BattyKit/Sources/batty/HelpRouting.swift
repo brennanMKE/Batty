@@ -21,6 +21,8 @@ nonisolated enum HelpRouting {
 
     static let remoteUnavailableMessage = "batty: remote terminals aren't available in this build; to open a folder named remote, run batty new remote"
 
+    static let terminalShowUnavailableMessage = "batty: `terminal show` isn't available in this build"
+
     private static let helpFlags: Set<String> = ["--help", "-h", "-help"]
 
     static func unknownCommandMessage(_ name: String) -> String {
@@ -32,8 +34,12 @@ nonisolated enum HelpRouting {
     }
 
     static func route(_ arguments: [String], root: ParsableCommand.Type = BattyCLI.self, flags: FeatureFlags = .current) -> Route {
+        let words = arguments.filter { $0 != "help" && !helpFlags.contains($0) }
+        if !flags.listsTerminalShow, words.starts(with: ["terminal", "show"]) {
+            return .unavailable(terminalShowUnavailableMessage)
+        }
         // Without this, `remote` would fall through to `new` and open a Session.
-        if !flags.listsRemoteCLI, arguments.first(where: { $0 != "help" && !helpFlags.contains($0) }) == "remote" {
+        if !flags.listsRemoteCLI, words.first == "remote" {
             return .unavailable(remoteUnavailableMessage)
         }
         var node = root

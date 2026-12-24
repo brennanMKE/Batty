@@ -41,7 +41,7 @@ extension AppStateStore {
         /// The same for a terminal that isn't there and one this Mac can't see.
         var programText: String {
             switch self {
-            case .notListed: "there is no such terminal, or this Mac may not see it"
+            case .notListed: ChannelTerminalShow.notListedMessage
             case .ended: "that terminal has ended"
             case .unknownKind: "that terminal is of a kind or in a state that this version of Batty doesn't know"
             case .noAnswer: "couldn't ask the server about it"

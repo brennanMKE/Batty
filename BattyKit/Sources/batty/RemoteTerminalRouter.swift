@@ -46,6 +46,7 @@ nonisolated enum RemoteTerminalRouter {
     /// Outside a remote terminal only `--on` is.
     static func route(
         _ command: ParsableCommand,
+        root: ParsableCommand.Type = BattyCLI.self,
         environment: [String: String],
         channel: (any RemoteChannelTransport)?,
         flags: FeatureFlags = .current,
@@ -53,7 +54,7 @@ nonisolated enum RemoteTerminalRouter {
     ) throws -> Route {
         var remote: BelfryTerminalContext?
         if case let .remoteTerminal(context) = AgentContextNote.resolve(environment: environment) { remote = context }
-        let path = verbPath(of: type(of: command))
+        let path = verbPath(of: type(of: command), root: root)
         let source = command as? FromSessionCommand
 
         if let path, let target = (command as? RemoteTargetCommand)?.on {

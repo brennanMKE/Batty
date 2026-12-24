@@ -24,13 +24,17 @@ typealias ProgramChangePreparer = @MainActor (ChannelAction, WindowRuntime.BellL
 /// only the Session of the Tab the request arrived on, and is built field by field, so nothing
 /// about other Sessions, other Tabs or this Mac's folders goes out.
 extension AppStateStore {
-    /// The verbs answered here; `hello` lists exactly these. `terminal.show` is built but left out,
-    /// so that it is `unsupported`; only tests pass a list with it.
+    /// The verbs every build answers. `terminal.show` is behind a flag, see `offeredProgramVerbs`.
     nonisolated static let programRequestVerbs: [ChannelVerb] = [
         .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename,
         .backgroundApply, .backgroundList, .sessionRemind, .reminderList, .reminderCancel,
         .sessionMute, .sessionUnmute,
     ]
+
+    /// The verbs answered here; `hello` lists exactly these. Any other is `unsupported`.
+    var offeredProgramVerbs: [ChannelVerb] {
+        Self.programRequestVerbs + (featureFlags.listsTerminalShow ? [.terminalShow] : [])
+    }
 
     /// Given for every Session name that the user or a Project didn't set.
     static let withheldSessionName = "Session"
@@ -70,7 +74,7 @@ extension AppStateStore {
     /// that nothing happens for a request that wasn't claimed: Belfry may have withdrawn it, or its
     /// stream may be gone, while it was on its way here. The setting is read for each request.
     /// Event-origin only.
-    func programRequestChanged(_ event: RemoteProgramRequestEvent, on tab: TabRuntime, verbs: [ChannelVerb] = programRequestVerbs) {
+    func programRequestChanged(_ event: RemoteProgramRequestEvent, on tab: TabRuntime, verbs: [ChannelVerb]? = nil) {
         switch event {
         case .ready(let request):
             guard let bridge = tab.remoteBridge, let pin = tab.remote?.server.pin, bridge.claimProgramRequest(request.key) else {
@@ -100,7 +104,7 @@ extension AppStateStore {
         policy: RemoteProgramRequestPolicy,
         requester: String?,
         mac: String = ServerShortName.thisMacName(),
-        verbs: [ChannelVerb] = programRequestVerbs,
+        verbs: [ChannelVerb]? = nil,
         prepare: ProgramChangePreparer? = nil,
         answer: @escaping @MainActor (Data) -> Void
     ) {
@@ -135,7 +139,7 @@ extension AppStateStore {
             }
         }
 
-        if verb == .terminalShow, !verbs.contains(verb) { return send(.unsupported) }
+        if verb == .terminalShow, !(verbs ?? offeredProgramVerbs).contains(verb) { return send(.unsupported) }
 
         // Before anything else is looked at. Otherwise a program could try values while a question
         // is open, and learn from the answers which one is set.
@@ -256,7 +260,7 @@ extension AppStateStore {
         }
 
         let verb = validated.action.verb
-        guard Self.programRequestVerbs.contains(verb), policy.decision(for: verb.kind) == .answer else {
+        guard offeredProgramVerbs.contains(verb), policy.decision(for: verb.kind) == .answer else {
             return answer(.unsupported)
         }
         let session = location.session
@@ -267,7 +271,7 @@ extension AppStateStore {
         let result: ChannelJSON?
         switch validated.action {
         case .hello:
-            result = try? ChannelJSON(encoding: ChannelHello(handled: Self.programRequestVerbs))
+            result = try? ChannelJSON(encoding: ChannelHello(handled: offeredProgramVerbs))
         case .id:
             result = try? ChannelJSON(encoding: ChannelIdentity(
                 sessionID: session.id, paneID: location.pane.id, tabID: location.tab.id, server: server.name))

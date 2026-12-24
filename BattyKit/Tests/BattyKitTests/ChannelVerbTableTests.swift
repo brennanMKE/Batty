@@ -8,18 +8,19 @@ import Testing
 /// Holds the channel to the CLI's own names, so that no second vocabulary appears.
 struct ChannelVerbTableTests {
     private func parameters(_ name: String) -> Set<String>? {
-        CapabilitiesCommand.verbs().first { $0.name == name }.map { Set($0.inputSchema.properties.keys) }
+        CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.showOn).first { $0.name == name }.map { Set($0.inputSchema.properties.keys) }
     }
 
-    /// `terminal show` gets its command with #1234 part C.
     @Test func everyVerbButHelloIsACLIVerb() {
-        #expect(ChannelVerb.allCases.filter { parameters($0.commandPath) == nil } == [.hello, .terminalShow])
+        #expect(ChannelVerb.allCases.filter { parameters($0.commandPath) == nil } == [.hello])
     }
 
     @Test func everyFieldIsAParameterOfItsVerb() throws {
-        for verb in ChannelVerb.allCases where verb != .hello && verb != .terminalShow {
+        for verb in ChannelVerb.allCases where verb != .hello {
             let known = try #require(parameters(verb.commandPath))
-            #expect(verb.fields.map(\.name).filter { !known.contains($0) } == [], "\(verb)")
+            // `terminal show` names these as `remote attach` does.
+            let fields = verb.fields.map(\.name).map { verb == .terminalShow ? ["mode": "observe", "placement": "split"][$0] ?? $0 : $0 }
+            #expect(fields.filter { !known.contains($0) } == [], "\(verb)")
         }
     }
 

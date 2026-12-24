@@ -13,6 +13,8 @@ nonisolated struct RemoteVerbTableTests {
     static let channelClient: Set<String> = ["id", "list", "session info", "session rename", "session set", "tab rename", "background list", "background apply",
                                              "project create", "project edit",
                                              "session remind", "reminder list", "reminder cancel", "session mute", "session unmute"]
+    /// In the table, but listed only with `FeatureFlags.terminalShow`.
+    static let flagged: Set<String> = ["terminal show"]
     static let unbuiltClient: Set<String> = [
         "tab new", "pane split",
     ]
@@ -29,7 +31,7 @@ nonisolated struct RemoteVerbTableTests {
     ]
 
     static func capabilitiesVerbs() async -> Set<String> {
-        await MainActor.run { Set(CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.remoteOn).map(\.name)) }
+        await MainActor.run { Set(CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.showOn).map(\.name)) }
     }
 
     @Test func everyCapabilitiesVerbHasAnEntry() async {
@@ -46,7 +48,7 @@ nonisolated struct RemoteVerbTableTests {
         }
         #expect(paths { $0 == .client(.terminalOutput) } == Self.builtClient)
         #expect(paths { if case .client(.notBuilt) = $0 { true } else { false } } == Self.unbuiltClient)
-        #expect(paths { if case .client(.channel) = $0 { true } else { false } } == Self.channelClient)
+        #expect(paths { if case .client(.channel) = $0 { true } else { false } } == Self.channelClient.union(Self.flagged))
         #expect(paths { $0 == .host } == Self.host)
         #expect(paths { $0 == .local } == Self.local)
         #expect(paths { if case .refused = $0 { true } else { false } } == Self.refused)
@@ -54,8 +56,8 @@ nonisolated struct RemoteVerbTableTests {
 
     @Test(arguments: [(ServiceNames.Variant.prod, "batty", "Batty"), (.beta, "batty-beta", "Batty Beta")])
     func everyRefusalNamesTheVerbTheHostAndTheApp(own: ServiceNames.Variant, cli: String, app: String) throws {
-        let leavesOutTheApp: Set<String> = ["id", "background list", "background apply"]
-        for path in Self.channelClient.union(Self.unbuiltClient).union(Self.refused).sorted() {
+        let leavesOutTheApp: Set<String> = ["terminal show", "id", "background list", "background apply"]
+        for path in Self.channelClient.union(Self.flagged).union(Self.unbuiltClient).union(Self.refused).sorted() {
             let message = try #require(RemoteVerbTable.refusalMessage(path: path, context: Self.context, own: own))
             #expect(message.hasPrefix("batty: `\(cli) \(path)` is refused in a remote terminal on cameron: "))
             #expect(message.hasSuffix("."), "\(message)")
@@ -125,6 +127,7 @@ nonisolated struct RemoteVerbTableTests {
             "pane split": opens,
             "background list": "\(backgrounds) Ask the user to select this terminal in Batty on their Mac and choose Pane > Background Images…, which lists them.",
             "background apply": "\(backgrounds) Ask the user to set it there: right-click this terminal's Session in the Sidebar (View > Toggle Sidebar if it is hidden) and choose Set Session Background…, right-click its Tab and choose Background…, or select it and choose Pane > Background Images… for its Pane.",
+            "terminal show": "this terminal has no way to reach the Batty the user is looking at. Ask the user to choose Window > Show Remote Terminals in Batty on their Mac.",
             "new": "it would open a Session in \(app) on cameron, where the user isn't looking. \(newTerminal)",
             "session focus": acts,
             "session close": acts,
@@ -152,7 +155,7 @@ nonisolated struct RemoteVerbTableTests {
             "remote terminate": "\(servers) To end a terminal on this server, use `belfry close <id>`; without an id it ends this one.",
         ]
         // `projectTextsAreUnchanged` has the other two.
-        #expect(Set(expected.keys) == Self.channelClient.union(Self.unbuiltClient).union(Self.refused).subtracting(["project create", "project edit"]))
+        #expect(Set(expected.keys) == Self.channelClient.union(Self.flagged).union(Self.unbuiltClient).union(Self.refused).subtracting(["project create", "project edit"]))
         for (path, text) in expected {
             #expect(RemoteVerbTable.refusalMessage(path: path, context: Self.context, own: own)
                 == "batty: `\(cli) \(path)` is refused in a remote terminal on cameron: \(text)")
@@ -161,7 +164,7 @@ nonisolated struct RemoteVerbTableTests {
 
     /// `without` is printed as it is, so it can't hold a placeholder.
     @Test func whatToDoWithoutAChannelIsAWholeSentence() {
-        for path in Self.channelClient {
+        for path in Self.channelClient.union(Self.flagged) {
             guard case let .client(.channel(_, without))? = RemoteVerbTable.rules[path] else {
                 Issue.record("\(path) has no channel route")
                 continue
@@ -193,7 +196,7 @@ nonisolated struct RemoteVerbTableTests {
 
     @Test func withoutTheChannelOnlyItsOwnVerbsAreRefused() {
         for path in RemoteVerbTable.rules.keys {
-            let place = Self.channelClient.contains(path) ? RemoteTerminalPlace.refused : RemoteVerbTable.place(for: path)
+            let place = Self.channelClient.union(Self.flagged).contains(path) ? RemoteTerminalPlace.refused : RemoteVerbTable.place(for: path)
             #expect(RemoteVerbTable.place(for: path, channelIsBuilt: false) == place, "\(path)")
             #expect(RemoteVerbTable.works(path, channelIsBuilt: false) == (place != .refused), "\(path)")
         }

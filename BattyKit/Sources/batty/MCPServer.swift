@@ -266,7 +266,7 @@ actor MCPServer {
             let groups = listing.offered.map { group -> MCPJSONValue in
                 .object([
                     "name": .string(group.rawValue),
-                    "description": .string(group.description),
+                    "description": .string(listing.description(of: group)),
                     "tools": .array(listing.toolNames(in: group).map { .string($0) }),
                     "loaded": .bool(loadedGroups.contains(group)),
                 ])

@@ -29,7 +29,7 @@ nonisolated enum MCPToolGroup: String, CaseIterable, Sendable, Comparable {
                     "background_list", "background_apply"],
         .bells: ["session_remind", "reminder_list", "reminder_cancel", "bell_jump", "bell_clear",
                  "session_mute", "session_unmute"],
-        .remote: ["remote_open", "remote_attach", "remote_set", "remote_terminate"],
+        .remote: ["remote_open", "remote_attach", "remote_set", "remote_terminate", "terminal_show"],
     ]
 
     /// The groups with a tool in `catalog`: a group whose tools this build
@@ -115,7 +115,13 @@ nonisolated struct MCPToolListing: Sendable {
 
     private func isAvailable(_ name: String) -> Bool {
         guard let tool = catalog.tool(named: name) else { return false }
-        return !remoteTerminal || RemoteVerbTable.works(tool.verb.name, channelIsBuilt: channelIsBuilt)
+        guard remoteTerminal else { return !RemoteVerbTable.onlyInRemoteTerminal.contains(tool.verb.name) }
+        return RemoteVerbTable.works(tool.verb.name, channelIsBuilt: channelIsBuilt)
+    }
+
+    /// In a remote terminal the `remote` group has none of the tools its description names.
+    func description(of group: MCPToolGroup) -> String {
+        remoteTerminal && group == .remote ? "Showing the user another terminal of this server" : group.description
     }
 
     func isListed(_ name: String) -> Bool {

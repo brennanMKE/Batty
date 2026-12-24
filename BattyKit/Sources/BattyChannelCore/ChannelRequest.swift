@@ -314,7 +314,8 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
         text.utf8.count == 36 ? UUID(uuidString: text) : nil
     }
 
-    private static func isTerminalID(_ text: String) -> Bool {
+    /// Whether `text` can be an id of Belfry's.
+    public static func isTerminalID(_ text: String) -> Bool {
         (1...ChannelLimits.terminalID).contains(text.utf8.count) && text.utf8.allSatisfy { byte in
             switch byte {
             case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "0")...UInt8(ascii: "9"),
@@ -503,6 +504,10 @@ public nonisolated struct ChannelTerminalShow: Sendable, Equatable {
     public let placement: Placement
     /// The program's claim. Shown only as a labeled value, never in a sentence of Batty's.
     public let reason: String?
+
+    /// Batty's words for a terminal that isn't there or that its Mac can't see. `batty` adds what
+    /// to do to exactly this text.
+    public static let notListedMessage = "there is no such terminal, or this Mac may not see it"
 }
 
 /// A request that passed every check. Outside this module, `ChannelRequest.validate` is the only

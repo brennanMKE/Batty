@@ -86,6 +86,10 @@ public nonisolated enum RemoteVerbTable {
                 because: "it would replace the layout of a Project on {host} with a Session of {app} there, not the one the user is looking at",
                 instead: "Ask the user to select this terminal's Session in Batty on their Mac, then choose Projects > Update \"Project name\"… and click Save. If that item isn't there, they can choose File > Open Project > Projects…, select the Project, click Copy from current Session and click Save."))),
 
+        "terminal show": change(RemoteRefusal(
+            "this terminal has no way to reach the Batty the user is looking at",
+            instead: "Ask the user to choose Window > Show Remote Terminals in Batty on their Mac.")),
+
         "status": .host,
         "ping": .host,
         "server start": .host,
@@ -129,6 +133,9 @@ public nonisolated enum RemoteVerbTable {
         "remote set": .refused(pairedServers("To change a terminal on this server, use `belfry tag <id> --add <name>` or `belfry describe <id> --set <text>`.")),
         "remote terminate": .refused(pairedServers("To end a terminal on this server, use `belfry close <id>`; without an id it ends this one.")),
     ]
+
+    /// The verbs that do nothing outside a remote terminal, where they are refused.
+    public static let onlyInRemoteTerminal: Set<String> = ["terminal show"]
 
     /// Whether this build has a way to reach the Batty showing the terminal. A terminal can still
     /// lack one (`BelfryTerminalContext.hasChannel`).

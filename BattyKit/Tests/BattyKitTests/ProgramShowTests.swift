@@ -25,6 +25,28 @@ struct ProgramShowTests {
         #expect(!f.offers.isBusy)
     }
 
+    @Test func theFlagAloneTurnsItOn() async throws {
+        #expect(f.store.offeredProgramVerbs == AppStateStore.programRequestVerbs)
+        try f.send(verbs: nil)
+        #expect(f.statuses == [.unsupported])
+
+        let on = Fixture(terminalShow: true)
+        #expect(on.store.offeredProgramVerbs == AppStateStore.programRequestVerbs + [.terminalShow])
+        try on.send(verbs: nil)
+        await on.lookedUp()
+        #expect(on.question?.kind == .show(terminalID: "theirs"))
+        #expect(on.statuses == [])
+    }
+
+    @Test(arguments: [false, true])
+    func helloNamesItOnlyWithTheFlag(isOn: Bool) throws {
+        let f = Fixture(terminalShow: isOn)
+        let request = try ChannelRequest.validate(try ChannelRequest(verb: ChannelVerb.hello.rawValue).encoded())
+        let data = try #require(f.store.answerProgramRequest(.success(request), from: f.tab.id, policy: .ask, mac: "Test MacBook"))
+        let hello = try #require(try ChannelAnswer.decode(data).result(as: ChannelHello.self))
+        #expect(hello.verbs.contains { $0.verb == "terminal.show" } == isOn)
+    }
+
     @Test func neverAnswersOffWithoutALookup() throws {
         try f.send(policy: .never)
         #expect(f.statuses == [.off])

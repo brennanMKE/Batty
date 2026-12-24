@@ -18,10 +18,13 @@ protocol ChannelCommand: ParsableCommand {
     nonisolated func channelText(_ answer: ChannelAnswer) -> [String]?
     /// What the answer leaves out, one sentence each, without a final period.
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String]
+    /// What to do about a failure, a whole sentence; nil when there is nothing to add.
+    nonisolated func channelHint(_ failure: RemoteChannelClient.Failure) -> String?
 }
 
 extension ChannelCommand {
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { [] }
+    nonisolated func channelHint(_ failure: RemoteChannelClient.Failure) -> String? { nil }
 }
 
 /// A command whose own arguments can't be sent.
@@ -70,6 +73,8 @@ nonisolated enum RemoteChannelClient {
         var status: String
         var exitCode: Int32
         var message: String
+        /// Batty's own reason, as it sent it.
+        var detail: String?
         var field: String?
         var retryAfterSeconds: Int?
         var mac: String?
@@ -118,7 +123,8 @@ nonisolated enum RemoteChannelClient {
         switch wait.whileWaiting(for: verb, { send(body, id: request.id, verb: verb, limit: limit(for: verb), total: limit(for: verb) + receiveTime, context: context, transport: transport, without: without) }) {
         case .success(let received):
             answer = received
-        case .failure(let failure):
+        case .failure(var failure):
+            if let hint = command.channelHint(failure) { failure.message += " \(hint)" }
             if failure.allowsTerminalRoute, try otherRoute(failure) { return }
             report("batty: \(failure.message)")
             if command.wantsJSON { output(jsonText(json(for: failure))) }
@@ -192,9 +198,18 @@ nonisolated enum RemoteChannelClient {
         guard let problem = answer.problem(verb: verb) else { return .success(answer) }
         return .failure(Failure(
             status: answer.status.rawValue,
-            exitCode: answer.status == .waiting ? XPCExitCode.awaitingUser : XPCExitCode.requestFailed,
-            message: problem, field: answer.field, mac: answer.mac, app: answer.app,
+            exitCode: exitCode(for: answer.status, verb: verb),
+            message: problem, detail: answer.message, field: answer.field, mac: answer.mac, app: answer.app,
             allowsTerminalRoute: answer.status == .unsupported))
+    }
+
+    private static func exitCode(for status: ChannelStatus, verb: ChannelVerb) -> Int32 {
+        switch status {
+        case .waiting: XPCExitCode.awaitingUser
+        // As when that Batty takes no requests at all: asking again can't help.
+        case .unsupported where verb == .terminalShow: ExitCode.failure.rawValue
+        default: XPCExitCode.requestFailed
+        }
     }
 
     private static func unreadable(_ verb: ChannelVerb) -> Failure {
