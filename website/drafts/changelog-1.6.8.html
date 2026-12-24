@@ -33,5 +33,9 @@
                 answer comes back, it says that the work may have been done and exits with 5. (#1139)</li>
                 <li><strong><code>batty new</code> always prints the Session it made.</strong> When Batty wasn't running and
                 restored a Session in the same folder, the command could print that one, or fail. (#1140)</li>
+                <li><strong>An agent can still wait for its command after a restart or an update.</strong>
+                <code>batty pane wait</code> and <code>batty pane state</code> know whether it runs and its exit code, also
+                when it ended while Batty was closed. A command started with <code>--wait</code> can't be followed that
+                way, and Batty says so. (#1268)</li>
             </ul>
         </article>

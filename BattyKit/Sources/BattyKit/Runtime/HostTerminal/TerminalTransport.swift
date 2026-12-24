@@ -46,9 +46,13 @@ nonisolated protocol TerminalTransport: AnyObject, Sendable {
     /// Never waits for the transport's queue, which may itself be waiting
     /// for the main thread.
     var shellPID: pid_t? { get }
+    /// The pid of what this transport started or attached last, also after it
+    /// ended: a name for that process, not something to signal.
+    var startedPID: pid_t? { get }
 }
 
 nonisolated extension TerminalTransport {
     var keepsAllInput: Bool { true }
     var shellPID: pid_t? { nil }
+    var startedPID: pid_t? { shellPID }
 }

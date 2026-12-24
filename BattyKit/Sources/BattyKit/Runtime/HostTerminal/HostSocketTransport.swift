@@ -20,6 +20,7 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
     private var sessionID: UUID?
     private var events: (@Sendable (TransportEvent) -> Void)?
     private var pid: Int32?
+    private var lastPID: Int32?
     /// A restored Tab's Terminal Session id, known before `attach` binds
     /// it, so closing a Tab that was never shown still ends its shell.
     private var restoredSessionID: UUID?
@@ -34,6 +35,10 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
     /// Known once the helper has reported it.
     var shellPID: pid_t? {
         lock.withLock { pid }
+    }
+
+    var startedPID: pid_t? {
+        lock.withLock { lastPID }
     }
 
     func start(sessionID: UUID, spec: SpawnSpec, xpixel: UInt16, ypixel: UInt16, events: @escaping @Sendable (TransportEvent) -> Void) {
@@ -113,6 +118,7 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
     private func reportPID(_ pid: Int32?) {
         lock.withLock {
             if sessionID != nil { self.pid = pid }
+            if let pid { lastPID = pid }
         }
     }
 

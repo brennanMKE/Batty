@@ -398,8 +398,59 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// `TabRuntime.openedByAgent`, written only when true. An older file
         /// has no such key, and `pane output` keeps refusing its Tabs.
         var openedByAgent: Bool?
+        /// How the command the Tab was started with ran. Absent for a Tab
+        /// without one, in older files, and for a remote Tab.
+        var command: Command?
 
         var isRemote: Bool { remote != nil }
+    }
+
+    /// `CommandRunTracker` over a relaunch. Never the command's text, which
+    /// can hold a password. Every field decodes on its own, and none costs
+    /// more than what Batty can say about the command.
+    struct Command: Codable, Sendable, Equatable {
+        enum State: String { case pending, running, exited, notRun }
+
+        /// A `State` raw value; anything else is "not known".
+        var state: String?
+        /// Typed into the Tab's shell (`--wait`), so the helper knows only the
+        /// shell.
+        var typed: Bool?
+        var startedAt: Date?
+        var endedAt: Date?
+        var durationNanos: UInt64?
+        var exitCode: Int?
+        /// Its process in the helper, so that a shell started since in the
+        /// same Tab isn't taken for it. Nil when the helper didn't hold it.
+        var pid: Int32?
+
+        init(state: State? = nil, typed: Bool? = nil, startedAt: Date? = nil, endedAt: Date? = nil, durationNanos: UInt64? = nil, exitCode: Int? = nil, pid: Int32? = nil) {
+            self.state = state?.rawValue
+            self.typed = typed
+            self.startedAt = startedAt
+            self.endedAt = endedAt
+            self.durationNanos = durationNanos
+            self.exitCode = exitCode
+            self.pid = pid
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            state = try? container.decodeIfPresent(String.self, forKey: .state)
+            typed = try? container.decodeIfPresent(Bool.self, forKey: .typed)
+            startedAt = Self.usable(try? container.decodeIfPresent(Date.self, forKey: .startedAt))
+            endedAt = Self.usable(try? container.decodeIfPresent(Date.self, forKey: .endedAt))
+            durationNanos = try? container.decodeIfPresent(UInt64.self, forKey: .durationNanos)
+            exitCode = try? container.decodeIfPresent(Int.self, forKey: .exitCode)
+            pid = try? container.decodeIfPresent(Int32.self, forKey: .pid)
+            // Taken for a `-c` command, its shell's status would be its own.
+            if typed == nil, container.contains(.typed), state == State.running.rawValue || state == State.pending.rawValue { state = nil }
+        }
+
+        /// Durations are made from these, and an absurd one would trap.
+        private static func usable(_ date: Date?) -> Date? {
+            date.flatMap { (0..<10_000_000_000).contains($0.timeIntervalSinceReferenceDate) ? $0 : nil }
+        }
     }
 
     struct Startup: Codable, Sendable, Equatable {
@@ -797,6 +848,9 @@ nonisolated extension HostLayoutSnapshot.Tab {
         // Not `lossy`: a mark that can't be read is no mark, and no reason to
         // set the whole file aside.
         openedByAgent = (try? container.decodeIfPresent(Bool.self, forKey: .openedByAgent)) == true ? true : nil
+        // Not `lossy` either. One that can't be read still says that there was
+        // a command, so nothing answers that there was none.
+        command = container.contains(.command) ? (try? container.decode(HostLayoutSnapshot.Command.self, forKey: .command)) ?? HostLayoutSnapshot.Command() : nil
     }
 
     /// Whether an unreadable Tab was, or could have been, remote. Only the two
@@ -1096,7 +1150,8 @@ extension HostLayoutSnapshot {
                 projectSeed: tab.projectBackgroundSeed.map(Seed.init),
                 startup: startup,
                 unopenedFolder: include.startup ? tab.unopenedProjectFolder.flatMap { $0.openedAt == nil ? nil : $0 } : nil,
-                openedByAgent: tab.openedByAgent ? true : nil
+                openedByAgent: tab.openedByAgent ? true : nil,
+                command: tab.commandRun.record(programPID: tab.hostBridge?.programPID)
             )
         }
         guard include.remote, let bridge = tab.remoteBridge, let record = bridge.persistedRecord else { return nil }
@@ -1850,6 +1905,7 @@ enum HostLayoutRestorer {
             let tabs = pane.tabs.compactMap { stored -> TabRuntime? in
                 guard let tab = makeTab(stored, context) else { return nil }
                 if stored.openedByAgent == true { tab.markOpenedByAgent() }
+                if !tab.isRemote, let command = stored.command { tab.commandRun.restore(command) }
                 if let background = stored.background {
                     tab.restoreBackgroundOverride(context.checkBackground(background).settings, pendingImage: nil)
                 }

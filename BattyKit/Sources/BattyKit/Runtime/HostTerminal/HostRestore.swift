@@ -97,6 +97,7 @@ final class HostRestoreCoordinator {
     private var bridges: [UUID: HostTerminalBridge] = [:]
     private var tabOrder: [UUID] = []
     private(set) var hasRun = false
+    private var client: HostClient?
 
     /// The factory for snapshot Tabs: each gets a `.restore` bridge that this
     /// coordinator resolves.
@@ -122,6 +123,7 @@ final class HostRestoreCoordinator {
     func run(client: HostClient, store: AppStateStore, layoutWasDamaged: Bool, endedRecord: HostEndedRecord? = nil) {
         guard !hasRun else { return }
         hasRun = true
+        self.client = client
         client.listSessions { [weak self] list in
             let ended = endedRecord?.take() ?? []
             DispatchQueue.main.async {
@@ -152,6 +154,9 @@ final class HostRestoreCoordinator {
         bridges.removeAll()
         let order = tabOrder
         tabOrder.removeAll()
+        self.client = client
+        // Before any bridge attaches or starts a shell.
+        Self.tellCommands(list, store: store)
         guard let list else {
             logger.notice("restore: helper unavailable; \(order.count, privacy: .public) restored tabs start fresh")
             for id in order { pending[id]?.resolveRestore(.fresh) }
@@ -178,6 +183,44 @@ final class HostRestoreCoordinator {
         logger.info("restore: tabs=\(order.count, privacy: .public) attach=\(attached, privacy: .public) exited=\(exited, privacy: .public) fresh=\(order.count - attached - exited, privacy: .public) recovered=\(shown, privacy: .public) helperSessions=\(list.count, privacy: .public)")
         client.send(.restoreComplete(claimed: plan.claimed))
         if layoutWasDamaged { store.recordLayoutProblem(recoveredCount: shown) }
+    }
+
+    /// Tells each Tab whose command only the helper knows about what it said.
+    /// No list: a command said to run before may have ended since.
+    private static func tellCommands(_ list: [HostSessionInfo]?, store: AppStateStore) {
+        let byID = Dictionary((list ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for tab in store.windows.flatMap(\.sessions).flatMap({ $0.tree.allPanes }).flatMap(\.tabs) where tab.commandRun.asksHelper {
+            if let list {
+                tab.commandRun.helperAnswered(byID[tab.id], others: Set(list.lazy.filter { $0.id != tab.id && $0.state == .running }.map(\.pid)))
+            } else {
+                tab.commandRun.helperDidNotAnswer()
+            }
+        }
+    }
+
+    /// Asks the helper again, for a command in a Tab that isn't attached.
+    /// Returns once it has answered, or after `limit` on `clock`; a later
+    /// answer still counts. Attaches and starts nothing.
+    func refreshCommands(store: AppStateStore, limit: Duration, clock: any SchedulingClock) async {
+        guard let client else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let once = HostOnce()
+            let timer = Task { @MainActor [weak store] in
+                await clock.sleep(for: limit)
+                guard once.claim() else { return }
+                if let store { Self.tellCommands(nil, store: store) }
+                continuation.resume()
+            }
+            client.listSessions { [weak store] list in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        if let store { Self.tellCommands(list, store: store) }
+                        if once.claim() { continuation.resume() }
+                        timer.cancel()
+                    }
+                }
+            }
+        }
     }
 
     /// Gives every placed and recovered terminal a Tab without changing any

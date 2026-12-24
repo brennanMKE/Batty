@@ -208,7 +208,8 @@ public enum CommandWaiter {
             case .pending:
                 guard timerKind == .none else { return }
                 startTimer(.start, after: startTimeout, outcome: .shellNotReady)
-            case .running:
+            case .running, .unknown:
+                // Not known yet counts as running until the helper says more.
                 guard timerKind != .run else { return }
                 startTimer(.run, after: timeout, outcome: .timedOut)
             }

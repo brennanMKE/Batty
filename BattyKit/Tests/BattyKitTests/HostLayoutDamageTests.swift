@@ -32,7 +32,8 @@ struct HostLayoutDamageTests {
             let background = TerminalBackgroundSettings(imagePath: nil, imageOpacity: 0.3, terminalOpacity: 0.8, opacityAffectsCells: true)
             let seed = Layout.Seed(slot: 1, tab: 0, value: background)
             let local = Layout.Tab(id: UUID(), titleOverride: "build", workingDirectory: "/tmp/work", background: background, projectSeed: seed, startup: Layout.Startup(command: "make", unsure: nil),
-                                   unopenedFolder: UnopenedProjectFolder(root: "/tmp", relative: "work", problem: .shellElsewhere("/x"), openedAt: "/tmp"), openedByAgent: true)
+                                   unopenedFolder: UnopenedProjectFolder(root: "/tmp", relative: "work", problem: .shellElsewhere("/x"), openedAt: "/tmp"), openedByAgent: true,
+                                   command: Layout.Command(state: .exited, typed: true, startedAt: Date(timeIntervalSinceReferenceDate: 1), endedAt: Date(timeIntervalSinceReferenceDate: 2), durationNanos: 3, exitCode: 4, pid: 5))
             var terminals = terminal(tabs: [local, Layout.Tab(id: UUID())])
             terminals.background = background
             terminals.projectSeed = seed
@@ -190,6 +191,7 @@ struct HostLayoutDamageTests {
         #expect(unset([fixture.full]) == [])
         #expect(unset(panes) == [])
         #expect(unset(panes.flatMap(\.tabs)) == [])
+        #expect(unset(panes.flatMap(\.tabs).compactMap(\.command)) == [])
         #expect(unset(fixture.snapshot.unread?.bells ?? []) == [])
         #expect(unset(fixture.snapshot.unread?.reminders ?? []) == [])
         #expect(Layout.load(try fixture.snapshot.encoded()) == .loaded(fixture.snapshot, losses: 0))
@@ -411,6 +413,31 @@ struct HostLayoutDamageTests {
             #expect(tabs.map(\.titleOverride) == ["hit", nil])
             #expect(tabs.map(\.openedByAgent) == [nil, true], "\(new)")
         }
+    }
+
+    /// It still says that there was a command, so nothing answers "none".
+    @Test func aDamagedCommandIsNoLossAndNotKnown() throws {
+        let command = Layout.Command(state: .exited, exitCode: 4)
+        let snapshot = terminalsOnly(.pane(Self.terminal(tabs: [Layout.Tab(id: UUID(), titleOverride: "hit", command: command)])))
+        let root = try Self.json(snapshot)
+        let path = Self.hitLayout + [.key("pane"), .key("_0"), .key("tabs"), .index(0), .key("command")]
+        for (step, new) in [([], NSNull()), ([], "x"), ([], [1]), ([.key("state")], 5), ([.key("state")], "paused")] as [([Step], Any)] {
+            let loaded = try Self.load(Self.setting(root, at: (path + step)[...], to: new))
+            #expect(loaded.isClean, "\(new)")
+            let tab = try #require(Self.snapshot(loaded)?.windows[0].sessions[0].layout.panes.first?.tabs.first)
+            #expect(tab.titleOverride == "hit")
+            let tracker = CommandRunTracker()
+            tracker.restore(try #require(tab.command, "\(new)"))
+            #expect(tracker.phase == .unknown, "\(new)")
+            #expect(!tracker.asksHelper)
+            #expect(tracker.record(programPID: 1) == Layout.Command(), "\(new)")
+        }
+        // Not a `-c` command, whose status the helper would know.
+        let shell = try Self.json(terminalsOnly(.pane(Self.terminal(tabs: [Layout.Tab(id: UUID(), command: Layout.Command(state: .running, typed: true, pid: 7))]))))
+        let typed = try Self.load(Self.setting(shell, at: (path + [.key("typed")])[...], to: "yes"))
+        #expect(Self.snapshot(typed)?.windows[0].sessions[0].layout.panes[0].tabs[0].command?.state == nil)
+        let code = try Self.load(Self.setting(root, at: (path + [.key("exitCode")])[...], to: "no"))
+        #expect(Self.snapshot(code)?.windows[0].sessions[0].layout.panes[0].tabs[0].command == Layout.Command(state: .exited))
     }
 
     /// The shape Batty 1.6.6 writes.
