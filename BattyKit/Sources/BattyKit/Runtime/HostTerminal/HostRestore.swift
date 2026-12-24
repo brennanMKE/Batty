@@ -99,6 +99,19 @@ final class HostRestoreCoordinator {
     private(set) var hasRun = false
     private var client: HostClient?
 
+    /// How many Tabs that aren't shown attach at the same time. Each answer can
+    /// bring 2 MB.
+    static let listenLimit = 2
+    private var toListen: [HostTerminalBridge] = []
+    private var listensUnderWay = 0
+    private var listenCounts = (tabs: 0, failed: 0)
+    private var listenBegan: Duration?
+    private let clock: any SchedulingClock
+
+    init(clock: any SchedulingClock = SystemClock()) {
+        self.clock = clock
+    }
+
     /// The factory for snapshot Tabs: each gets a `.restore` bridge that this
     /// coordinator resolves.
     func makeTab(_ tab: HostLayoutSnapshot.Tab, sessionTheme: ThemePair? = nil, factory: HostBridgeFactory) -> TabRuntime {
@@ -177,12 +190,47 @@ final class HostRestoreCoordinator {
         for id in order {
             pending[id]?.resolveRestore(plan.outcomes[id] ?? .fresh)
         }
+        // One that isn't running, or has its size already, is passed over later.
+        toListen = order.compactMap { pending[$0] }
         let shown = store.windows.first.map { show(plan, client: client, store: store, window: $0) } ?? 0
+        // Their layout normally gives them a size any moment, and with it their
+        // connection. The last place is for a Window that never gets one.
+        let onScreen = Self.tabsOnScreen(store)
+        toListen = toListen.filter { !onScreen.contains($0.tabID) } + toListen.filter { onScreen.contains($0.tabID) }
         let attached = plan.outcomes.values.filter { $0 == .attach }.count
         let exited = plan.outcomes.values.filter { if case .exited = $0 { true } else { false } }.count
         logger.info("restore: tabs=\(order.count, privacy: .public) attach=\(attached, privacy: .public) exited=\(exited, privacy: .public) fresh=\(order.count - attached - exited, privacy: .public) recovered=\(shown, privacy: .public) helperSessions=\(list.count, privacy: .public)")
         client.send(.restoreComplete(claimed: plan.claimed))
         if layoutWasDamaged { store.recordLayoutProblem(recoveredCount: shown) }
+        listenBegan = clock.uptime
+        listenNext()
+    }
+
+    private static func tabsOnScreen(_ store: AppStateStore) -> Set<UUID> {
+        let panes = store.windows.compactMap(\.selectedSession).flatMap { $0.tree.visiblePanes }
+        return Set(panes.compactMap(\.activeTabID))
+    }
+
+    /// Lets the restored Tabs that nobody has looked at listen for alerts.
+    private func listenNext() {
+        while listensUnderWay < Self.listenLimit, !toListen.isEmpty {
+            let bridge = toListen.removeFirst()
+            let starts = bridge.startListening { [weak self] listens in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.listenAnswered(listens) } }
+            }
+            guard starts else { continue }
+            listensUnderWay += 1
+            listenCounts.tabs += 1
+        }
+        guard listensUnderWay == 0, let began = listenBegan, listenCounts.tabs > 0 else { return }
+        listenBegan = nil
+        logger.info("restore: listening tabs=\(self.listenCounts.tabs, privacy: .public) failed=\(self.listenCounts.failed, privacy: .public) ms=\(Int((self.clock.uptime - began) / .milliseconds(1)), privacy: .public)")
+    }
+
+    private func listenAnswered(_ listens: Bool) {
+        listensUnderWay -= 1
+        if !listens { listenCounts.failed += 1 }
+        listenNext()
     }
 
     /// Tells each Tab whose command only the helper knows about what it said.
@@ -233,6 +281,7 @@ final class HostRestoreCoordinator {
         func makeTab(_ terminal: HostSessionInfo) -> TabRuntime {
             let tab = TabRuntime(id: terminal.id, workingDirectory: terminal.cwd, hostBridgeFactory: .restoring(client))
             tab.startupCommandRecord = .unsure
+            if let bridge = tab.hostBridge { toListen.append(bridge) }
             count += 1
             return tab
         }

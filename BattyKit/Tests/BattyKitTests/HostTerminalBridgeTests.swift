@@ -27,6 +27,8 @@ nonisolated final class FakeTransport: TerminalTransport, @unchecked Sendable {
     /// Runs inside `start`, before it returns.
     var duringStart: (@Sendable () -> Void)?
     var duringAttach: (@Sendable () -> Void)?
+    /// Runs before an attach takes over the events.
+    var beforeAttach: (@Sendable () -> Void)?
     var duringForget: (@Sendable () -> Void)?
 
     init(keepsRunningAfterQuit: Bool = false, keepsAllInput: Bool = true) {
@@ -52,6 +54,7 @@ nonisolated final class FakeTransport: TerminalTransport, @unchecked Sendable {
     }
 
     func attach(sessionID: UUID, events: @escaping @Sendable (TransportEvent) -> Void) {
+        beforeAttach?()
         lock.withLock {
             self.events = events
             recorded.append(.attach(sessionID))

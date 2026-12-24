@@ -466,6 +466,9 @@ public final class TabRuntime: Identifiable {
             // FIFO, so an exit is never applied before its attach.
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.commandRun.programEvent(event) } }
         }
+        hostBridge?.observeAlerts { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.receiveListenedAlerts() } }
+        }
         if let model = self.remote {
             // With the model gone a link does nothing: the local opener
             // would open the server's path on this Mac.
@@ -952,7 +955,7 @@ public final class TabRuntime: Identifiable {
     /// so without a surface that could tell.
     private func receiveListenedAlerts() {
         let now = Date()
-        for alert in remoteBridge?.takeAlerts() ?? [] {
+        for alert in remoteBridge?.takeAlerts() ?? hostBridge?.takeAlerts() ?? [] {
             switch alert {
             case .bell: receiveRingBell(at: now)
             case .notification(let title, let body): receiveDesktopNotification(title: title, body: body, at: now)

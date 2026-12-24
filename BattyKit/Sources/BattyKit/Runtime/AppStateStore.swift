@@ -3497,8 +3497,21 @@ public final class AppStateStore {
             logger.info("onClose tab=\(tabID, privacy: .public) processAlive=\(processAlive)")
             self?.closeTab(id: tabID)
         }
+        tab.hostBridge?.observeUnseenEnd { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.closeTabThatEndedUnseen(id: tabID) } }
+        }
         wireWorkingDirectoryReporting(for: tab)
         wireBellReporting(for: tab)
+    }
+
+    /// The program of a restored Tab ended before the Tab was shown. It closes,
+    /// as any Tab in the background does when its shell ends. One that was opened
+    /// for a command stays, like a command's Tab does before a relaunch, so
+    /// that its output and exit code can still be read.
+    private func closeTabThatEndedUnseen(id: UUID) {
+        guard let tab = window(holdingTab: id)?.locate(tabID: id)?.tab, tab.commandRun.phase == .none else { return }
+        logger.info("closing tab=\(id, privacy: .public), which ended unseen")
+        closeTab(id: id)
     }
 
     // MARK: - Bell intake wiring (#0561)

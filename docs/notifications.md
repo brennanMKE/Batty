@@ -99,20 +99,23 @@ Two distinct event kinds enter the pipeline:
 `TabRuntime` (`onRingBell` / `onDesktopNotification`), passing the ring
 instant and the title and body as arguments. `TabRuntime` routes them
 through the intake that `AppStateStore.wireBellReporting(for:)` installs
-(for a restored remote Tab at launch, for others when their view appears),
+(when the Tab is made or joins a Window, shown or not, #1151),
 into `recordBell` / `recordDesktopNotification`; until an intake is wired
 it buffers them. The proxy also forwards each event to
 `TerminalViewState`, whose published copies (`bellCount`, `lastBellAt`,
 `lastDesktopNotificationAt` / `Title` / `Body`) still update a main-queue
 turn later, but intake never reads them.
 
-**A restored remote Tab that hasn't been shown (#1253)** has no surface.
-Its `RemoteTerminalBridge` listens to the stream and finds the same bells and
-notifications with `TerminalAlertScanner`. It hands over at most one bell and
+**A restored Tab that hasn't been shown** has no surface. Its bridge
+(`RemoteTerminalBridge`, #1253, or `HostTerminalBridge`, #1156) listens to
+the output and finds the same bells and notifications with
+`TerminalAlertScanner`. `TerminalAlertRelay` hands over at most one bell and
 the last notification per main-queue turn, through
 `TabRuntime.receiveRingBell(at:)` and `receiveDesktopNotification(title:body:at:)`,
 so the rules below are the same. Alerts in the first replay stay quiet; those
-in a later reconnect's replay ring once.
+in a later reconnect's replay ring once for a remote Tab. A local one's
+stay quiet, since the helper doesn't say which part is new. Alerts from while
+Batty was closed are #1008.
 
 **Command exit (`--notify`, #0709).** `pane split --notify` and
 `tab new --notify` (MCP `notify: true`) ring the feed when the Pane's

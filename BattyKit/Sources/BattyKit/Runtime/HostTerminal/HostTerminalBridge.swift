@@ -182,6 +182,25 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     /// (#1175): the next snapshot replaces it.
     private var replacesScreen = false
     private var awaitsScreen: Bool
+    /// A restored Tab that hasn't been shown only listens: it is attached, its
+    /// output is read for alerts and thrown away, and the helper keeps it for
+    /// the first showing.
+    private enum Listening {
+        case none
+        /// Until `.attached`. A size that comes meanwhile waits for it, so there
+        /// is never more than one attach without an answer.
+        case attaching
+        case on
+    }
+    private var listening = Listening.none
+    /// Called once, when the listening attach is answered or given up.
+    private var listenDone: (@Sendable (_ listens: Bool) -> Void)?
+    /// The Tab that listened is attached again, to be drawn. What still comes
+    /// before the new snapshot was sent before it, so the snapshot has it too.
+    private var rejoining = false
+    private var scanner = TerminalAlertScanner()
+    private var alerts: TerminalAlertRelay?
+    private var onEndedUnseen: (@Sendable () -> Void)?
     /// The replay of a restored Tab is on its way through the parser; the
     /// number says which one, since a reconnect replaces it.
     private var parsesScreen = false
@@ -209,6 +228,8 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         if !HostTerminalLifecycle.isTerminating, !(detached && transport.keepsRunningAfterQuit) {
             transport.close()
         }
+        alerts?.close()
+        listenDone?(false)
     }
 
     /// A live bridge and the `InMemoryTerminalSession` its surface uses.
@@ -240,6 +261,24 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     /// Called on the transport's queue, with no lock held.
     func observeProgram(_ handler: @escaping @Sendable (HostProgramEvent) -> Void) {
         lock.withLock { onProgramEvent = handler }
+    }
+
+    /// `announce` is called when `takeAlerts` has something, and must only
+    /// queue. Alerts come from here only while the Tab isn't drawn; then its
+    /// surface tells them.
+    func observeAlerts(clock: any SchedulingClock = SystemClock(), _ announce: @escaping @Sendable () -> Void) {
+        let relay = TerminalAlertRelay(clock: clock, announce: announce)
+        lock.withLock { alerts = relay }
+    }
+
+    func takeAlerts() -> [TerminalAlert] {
+        lock.withLock { alerts }?.take() ?? []
+    }
+
+    /// Called on the transport's queue when the program ends while the Tab
+    /// listens. No surface can say so.
+    func observeUnseenEnd(_ handler: @escaping @Sendable () -> Void) {
+        lock.withLock { onEndedUnseen = handler }
     }
 
     private func tellProgram(_ event: HostProgramEvent) {
@@ -338,7 +377,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             transport.resize(cols: cols, rows: rows, xpixel: xpixel, ypixel: ypixel)
             return
         }
-        let waiting = currentMode == .restore && restoreOutcome == nil
+        let waiting = (currentMode == .restore && restoreOutcome == nil) || listening == .attaching
         lock.unlock()
         if !waiting { begin() }
     }
@@ -357,14 +396,36 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         if ready { begin() }
     }
 
+    /// Attaches a restored Tab that runs in the helper and hasn't been shown,
+    /// without a size, so the program isn't resized. False when there is nothing
+    /// to do; else `done` is called once. After a failure the Tab is as before:
+    /// it connects when it is shown.
+    func startListening(_ done: @escaping @Sendable (_ listens: Bool) -> Void) -> Bool {
+        let current = lock.withLock { () -> Int? in
+            guard currentMode == .restore, restoreOutcome == .attach, !started, !closed, listening == .none, viewport == nil else { return nil }
+            listening = .attaching
+            listenDone = done
+            scanner = TerminalAlertScanner()
+            heardProgram = false
+            generation += 1
+            return generation
+        }
+        guard let current else { return false }
+        transport.attach(sessionID: tabID) { [weak self] event in self?.handle(event, generation: current) }
+        return true
+    }
+
     private func begin() {
         lock.lock()
-        guard !started, !closed, let viewport else {
+        guard !started, !closed, listening != .attaching, let viewport else {
             lock.unlock()
             return
         }
         started = true
-        generation += 1
+        rejoining = listening == .on
+        listening = .none
+        // One that listened goes on hearing what is on its way.
+        if !rejoining { generation += 1 }
         let current = generation
         let action: Action
         switch currentMode {
@@ -408,6 +469,17 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         }
         guard !wasClosed else { return }
         transport.close()
+        stopListening()
+    }
+
+    /// The transport is closed, so no answer comes any more.
+    private func stopListening() {
+        let (alerts, done) = lock.withLock {
+            defer { listenDone = nil }
+            return (self.alerts, listenDone)
+        }
+        alerts?.close()
+        done?(false)
     }
 
     /// Leaves the Terminal Session running in the helper: the app is
@@ -427,6 +499,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         } else {
             transport.close()
         }
+        stopListening()
     }
 
     /// The helper takes longer than usual to answer. Not output: the Tab can
@@ -457,7 +530,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
 
     private func handle(_ event: TransportEvent, generation eventGeneration: Int) {
         let sink: (any HostSurfaceSink)? = lock.withLock { closed || eventGeneration != generation ? nil : self.sink }
-        guard let sink else { return }
+        guard let sink, !isHeardOnly(event, generation: eventGeneration) else { return }
         clearWaiting(sink: sink)
         switch event {
         case .snapshot(let data):
@@ -526,6 +599,86 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             lock.withLock { pendingSnapshot = Data() }
             fail(message, sink: sink)
         }
+    }
+
+    /// True when `event` is only listened to, and nothing of it is drawn.
+    private func isHeardOnly(_ event: TransportEvent, generation eventGeneration: Int) -> Bool {
+        enum Step { case draw, done, listen }
+        let step = lock.withLock { () -> Step in
+            guard !closed, eventGeneration == generation else { return .done }
+            guard rejoining || listening != .none else { return .draw }
+            if case .output(let data) = event {
+                hearLocked(data)
+                return .done
+            }
+            guard rejoining else { return .listen }
+            switch event {
+            case .exited:
+                // The answer to the attach says it again.
+                return .done
+            case .inputRefused, .inputLost, .output:
+                return .draw
+            case .snapshot, .attached, .reattaching, .unavailable, .failed:
+                rejoining = false
+                return .draw
+            }
+        }
+        if step == .listen { listen(to: event, generation: eventGeneration) }
+        return step != .draw
+    }
+
+    private func hearLocked(_ output: Data) {
+        heardProgram = true
+        var found: [TerminalAlert] = []
+        scanner.feed(output) { alert, _ in found.append(alert) }
+        alerts?.add(found)
+    }
+
+    private func listen(to event: TransportEvent, generation eventGeneration: Int) {
+        var told: HostProgramEvent?
+        var answered: (done: @Sendable (Bool) -> Void, listens: Bool)?
+        var ended: (@Sendable () -> Void)?
+        let shows = lock.withLock { () -> Bool in
+            guard !closed, eventGeneration == generation, listening != .none else { return false }
+            func answer(_ listens: Bool) {
+                answered = listenDone.map { ($0, listens) }
+                listenDone = nil
+            }
+            switch event {
+            case .snapshot(let data):
+                // Old output: only what it leaves unfinished counts.
+                scanner.feed(data) { _, _ in }
+                return false
+            case .reattaching:
+                listening = .attaching
+                scanner = TerminalAlertScanner()
+                heardProgram = false
+                return false
+            case .attached:
+                listening = .on
+                told = .attached
+                answer(true)
+            case .exited(let status, _):
+                logger.notice("exited unseen tab=\(self.tabID, privacy: .public) status=\(status, privacy: .public)")
+                listening = .none
+                told = .exited(status: status, isLate: !heardProgram)
+                answer(false)
+                if viewport == nil { ended = onEndedUnseen }
+            case .unavailable(let message), .failed(let message):
+                logger.notice("not listening tab=\(self.tabID, privacy: .public): \(message, privacy: .public)")
+                listening = .none
+                // Before the first answer nobody counts on hearing the end from here.
+                if listenDone == nil { told = .lost(mayRun: transport.keepsRunningAfterQuit, pid: transport.startedPID) }
+                answer(false)
+            case .output, .inputRefused, .inputLost:
+                return false
+            }
+            return viewport != nil
+        }
+        if let told { tellProgram(told) }
+        if let answered { answered.done(answered.listens) }
+        ended?()
+        if shows { begin() }
     }
 
     /// A first attach has a freshly made sink with nothing queued ahead of

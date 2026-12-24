@@ -1057,6 +1057,8 @@ nonisolated final class HostClient: @unchecked Sendable {
         case .connected:
             write(message)
         case .connecting:
+            // Attached again anyway: a second one would send the screen twice.
+            if case .attach(let id, _) = message, attachments[id]?.isReattaching == true { return }
             waitingForConnection.append((message, onFailure))
         default:
             onFailure?()

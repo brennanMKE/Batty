@@ -101,6 +101,30 @@ nonisolated struct HostClientReconnectTests {
         second.close()
     }
 
+    /// A Tab that listened is shown just as the connection is lost. Two attaches
+    /// would bring its screen twice.
+    @Test func anAttachDuringAReconnectIsSentOnce() async throws {
+        let rig = rig()
+        let first = try await rig.connectedHelper()
+        let id = UUID()
+        let (transport, events) = try await rig.attached(id, on: first)
+        first.close()
+        #expect(await events.next() == .reattaching)
+        let shown = AsyncMailbox<TransportEvent>()
+        transport.attach(sessionID: id) { shown.put($0) }
+        transport.resize(cols: 100, rows: 30, xpixel: 0, ypixel: 0)
+        await rig.settle()
+        let second = try await rig.connectedHelper()
+        #expect(await second.next()?.withoutStream == .attach(sessionID: id))
+        #expect(await second.next() == .resize(HostResize(sessionID: id, cols: 100, rows: 30, xpixel: 0, ypixel: 0)))
+        second.send(.snapshot(sessionID: id, Data("screen".utf8)))
+        second.send(.attached(Self.info(id)))
+        #expect(await shown.next() == .snapshot(Data("screen".utf8)))
+        #expect(await shown.next() == .attached)
+        #expect(events.buffered.isEmpty)
+        second.close()
+    }
+
     @Test func silenceThenAHelperThatAnswersKeepsTheTabs() async throws {
         let rig = rig()
         let first = try await rig.connectedHelper()

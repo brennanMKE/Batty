@@ -111,6 +111,35 @@ nonisolated struct HostSupervisorTests {
         }
     }
 
+    /// A Tab that only listens attaches without a size, and once more when it is
+    /// shown. What came in between was sent, and is in the second snapshot.
+    @Test func attachingWithoutAResizeKeepsTheSizeAndAttachingAgainSendsEverything() async throws {
+        let harness = SupervisorHarness()
+        let first = try #require(await harness.connectedClient())
+        let created = try #require(await harness.create(on: first))
+        let shell = try #require(harness.spawner.shell(0)).shellFD
+        FakeShellReader.write(fd: shell, "one")
+        #expect(await first.output(of: created.id, containing: "one") != nil)
+        first.close()
+        #expect(await harness.event { $0 == .clientClosed } != nil)
+
+        let second = try #require(await harness.connectedClient())
+        for text in ["one", "onetwo"] {
+            second.send(.attach(sessionID: created.id))
+            #expect(await second.next() == .snapshot(sessionID: created.id, Data(text.utf8)))
+            guard case .attached(let info)? = await second.next() else {
+                Issue.record("expected attached")
+                return
+            }
+            #expect(info.cols == 80 && info.rows == 24)
+            guard text == "one" else { break }
+            FakeShellReader.write(fd: shell, "two")
+            #expect(await second.next() == .output(sessionID: created.id, Data("two".utf8)))
+        }
+        #expect(harness.sizes.buffered.isEmpty)
+        second.close()
+    }
+
     @Test func attachOnTheMainScreenSendsNoSigwinch() async throws {
         let harness = SupervisorHarness(foregroundGroup: { _ in 777 })
         let first = try #require(await harness.connectedClient())

@@ -436,6 +436,14 @@ each step).
    |  Tab, or a doubt about the join, opens a new stream that draws
    |  everything.
    |
+   |  A restored local Tab whose program runs in BattyHost listens too
+   |  (#1156): HostRestoreCoordinator lets two at a time attach without a
+   |  size, those on screen last. HostTerminalBridge reads the output for
+   |  bells and throws it away; there is no surface. At the first size it
+   |  attaches again on the same connection, and the helper sends everything
+   |  it kept. Output that comes before that snapshot is in it, so it is
+   |  only listened to.
+   |
    |  The view gets its first non-zero size, from whichever comes first:
    |    (a) startTerminal's seed size (setFrameSize), in the same action
    |        log: "started terminal for tab <UUID> in window <UUID> seed=WxH shown=<bool>"
