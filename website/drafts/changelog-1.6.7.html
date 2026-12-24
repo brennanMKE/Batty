@@ -170,5 +170,11 @@
                 <li><strong>A command that ends with its own notification reports its exit.</strong>
                 <code>pane wait</code> ran to its time limit, <code>pane state</code> said "running" for ever, and
                 <code>--notify</code> added no "exited 3". (#1158)</li>
+                <li><strong>A mouse's wheel or side button no longer pastes.</strong> Pressing one put the whole clipboard into
+                the terminal, without the question that ⌘V asks for several lines. Now nothing is pasted. A program that
+                uses the mouse still gets the click. (#1176)</li>
+                <li><strong>Backspace erases a whole accented or Japanese character.</strong> In a program without its own line
+                editor, such as <code>cat</code> or an installer's question, it removed only a part of "é", and the program
+                got a broken character. This applies to terminals you open after the update. (#1177)</li>
             </ul>
         </article>

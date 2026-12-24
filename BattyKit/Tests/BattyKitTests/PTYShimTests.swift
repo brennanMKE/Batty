@@ -36,6 +36,39 @@ nonisolated struct PTYShimTests {
         #expect(fields[0] == fields[2])
     }
 
+    @Test func aNewTerminalErasesWholeCharacters() async throws {
+        let result = try await run("stty -a")
+        #expect(result.output.contains(" iutf8"), "\(result.output)")
+        #expect(!result.output.contains("-iutf8"))
+    }
+
+    @Test func theOtherTerminalSettingsAreTheSystemsOwn() async throws {
+        var master: Int32 = -1
+        var slave: Int32 = -1
+        try #require(openpty(&master, &slave, nil, nil, nil) == 0)
+        defer {
+            close(master)
+            close(slave)
+        }
+        var system = termios()
+        try #require(tcgetattr(slave, &system) == 0)
+        system.c_iflag |= tcflag_t(IUTF8)
+        try #require(tcsetattr(slave, TCSANOW, &system) == 0)
+
+        let result = try await run("stty -g")
+        let output = Pipe()
+        let stty = Process()
+        stty.executableURL = URL(fileURLWithPath: "/bin/stty")
+        stty.arguments = ["-g"]
+        stty.standardInput = FileHandle(fileDescriptor: slave, closeOnDealloc: false)
+        stty.standardOutput = output
+        try stty.run()
+        let expected = String(decoding: try #require(try output.fileHandleForReading.readToEnd()), as: UTF8.self)
+        stty.waitUntilExit()
+        #expect(expected.contains("iflag="))
+        #expect(result.output.trimmingCharacters(in: .whitespacesAndNewlines) == expected.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     @Test func childSignalDispositionsAreDefault() async throws {
         var previous = sigaction()
         var ignore = sigaction()

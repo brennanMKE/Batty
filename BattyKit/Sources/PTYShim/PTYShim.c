@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 #include <util.h>
 
@@ -72,6 +73,16 @@ int batty_pty_spawn(const char *path,
         sigset_t empty;
         sigemptyset(&empty);
         sigprocmask(SIG_SETMASK, &empty, NULL);
+
+        // The system's defaults leave IUTF8 off, and Backspace at a prompt
+        // without its own editor then erases one byte, not one character.
+        // Not through forkpty's termios argument, which replaces them all.
+        // Best effort: without it the terminal still works.
+        struct termios settings;
+        if (tcgetattr(STDIN_FILENO, &settings) == 0) {
+            settings.c_iflag |= IUTF8;
+            tcsetattr(STDIN_FILENO, TCSANOW, &settings);
+        }
 
         for (int fd = 3; fd < max_fd; fd++) {
             if (fd != error_pipe[1]) close(fd);

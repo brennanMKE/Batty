@@ -1,5 +1,6 @@
 // GeneralPasteboardGuard.swift
 
+import AppKit
 import Foundation
 import Testing
 
@@ -17,6 +18,17 @@ nonisolated enum GeneralPasteboardGuard {
 
     static func expectingUse<T>(_ body: () throws -> T) rethrows -> T {
         try $isUseExpected.withValue(true, operation: body)
+    }
+
+    /// For code outside Batty that reads the clipboard by itself. Throws rather
+    /// than write to the clipboard of whoever is using this Mac.
+    static func place(_ text: String) throws {
+        try expectingUse {
+            let pasteboard = NSPasteboard.general
+            try #require(pasteboard.name != .general)
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+        }
     }
 
     static func noteUse() {

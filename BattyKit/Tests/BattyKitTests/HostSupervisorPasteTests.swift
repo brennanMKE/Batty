@@ -63,6 +63,20 @@ nonisolated struct HostSupervisorPasteTests {
         client.close()
     }
 
+    /// `read` has no line editor, so the terminal itself erases.
+    @Test(arguments: ["é", "日"])
+    func backspaceErasesAnAccentedLetter(text: String) async throws {
+        let client = try await rig.client()
+        let script = "printf ready; read -r line; printf '['; printf '%s' \"$line\" | od -An -tx1 | tr -d ' \\n'; printf ']done'"
+        let spec = SpawnSpec(path: "/bin/sh", argv: ["sh", "-c", script], env: ["PATH": "/usr/bin:/bin"], cwd: "/", cols: 80, rows: 24)
+        let (id, pid) = try await rig.start(spec, on: client)
+        client.sendInput(Data("\(text)\u{7F}a\n".utf8), to: id)
+        let output = try #require(await client.output(of: id, containing: "done"))
+        #expect(output.contains("[61]"), "\(output)")
+        #expect(await rig.reaped(id, pid) == 0)
+        client.close()
+    }
+
     @Test func disconnectingInsideAPasteClosesIt() async throws {
         let cut = BracketedPasteScanner.start + PasteFixture.text(bytes: 200 * 1024)
         let expected = cut + BracketedPasteScanner.end + Data("q".utf8)

@@ -79,6 +79,7 @@ final class TerminalAppearancePushTests {
         let lines = lines(tab)
         #expect(lines.contains("keybind = clear"))
         #expect(lines.contains("copy-on-select = false"))
+        #expect(lines.contains("middle-click-action = ignore"))
         #expect(lines.contains("mouse-shift-capture = never"))
         #expect(lines.contains("env = BATTY_TAB_ID=\(tab.id.uuidString)"))
         #expect(lines.contains("env = BATTY_PANE_ID=\(pane.id.uuidString)"))

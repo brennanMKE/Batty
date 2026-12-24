@@ -765,6 +765,12 @@ public final class TabRuntime: Identifiable {
             // bump could change that discard. Cmd-C and Edit > Copy copy
             // explicitly through `CopyDispatcher`.
             builder.withCustom("copy-on-select", "false")
+            // The package sends the wheel and side buttons as a middle click.
+            // Ghostty's documentation says that the default, `primary-paste`,
+            // does nothing on macOS, but its code pastes the clipboard, past
+            // every check in `PasteDispatcher`. A program that asked for the
+            // mouse still gets the click.
+            builder.withCustom("middle-click-action", "ignore")
             // Shift-drag always selects locally, even when a program asks for
             // Shift (XTSHIFTESCAPE), so text in a mouse-reporting program can
             // always be selected for Cmd-C.

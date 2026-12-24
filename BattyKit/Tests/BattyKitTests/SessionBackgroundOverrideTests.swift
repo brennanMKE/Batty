@@ -185,6 +185,7 @@ final class SessionBackgroundOverrideTests {
         for expected in [
             "keybind = clear",
             "copy-on-select = false",
+            "middle-click-action = ignore",
             "command = \(CommandPaneLaunch.commandLine(for: "/bin/cat", shell: SettingsPreference.resolvedShell(), exitReport: tab.commandExitReport))",
             "wait-after-command = true",
             "env = BATTY_TAB_ID=\(tab.id.uuidString)",

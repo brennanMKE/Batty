@@ -185,6 +185,7 @@ final class PaneBackgroundOverrideTests {
         for expected in [
             "keybind = clear",
             "copy-on-select = false",
+            "middle-click-action = ignore",
             "mouse-shift-capture = never",
             "command = \(CommandPaneLaunch.commandLine(for: "/bin/cat", shell: SettingsPreference.resolvedShell(), exitReport: tab.commandExitReport))",
             "wait-after-command = true",
