@@ -207,8 +207,7 @@ extension AppStateStore {
         let info = found.terminal
         func row(_ label: String, _ value: String) -> RemoteRequestQuestion.Row { .init(label: label, before: nil, after: value) }
         func cut(_ value: String?) -> String { ChannelText.shortenedInMiddle(ChannelText.clean(value ?? ""), to: 200) }
-        // Stricter than `RemoteTerminalOwnership.isOwn`: any program on the server can take a local
-        // client's name, and a missing name says nothing.
+        // Stricter than `RemoteTerminalOwnership.isOwn`: a missing name says nothing.
         let isBattys = if case .device(_, let creator) = info.creator {
             creator == found.access.deviceKeyHash && info.client == found.access.clientName
         } else { false }

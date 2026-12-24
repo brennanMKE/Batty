@@ -168,6 +168,9 @@
                 startup commands never ran. Now they wait for their turn, say about how long it takes, and start by
                 themselves, also when the server is restarting. If too many terminals are running or the server wants a
                 recent sign-in, the Tab offers Try Again. (#1224)</li>
+                <li><strong>A program on a server can't take a Project's place.</strong> A terminal started there with
+                Batty's name and a Project's labels counted as Batty's own: it could stop the Project's Tab or turn the
+                Remote Terminals icon orange. A Project now starts its own terminal instead. (#1260)</li>
                 <li><strong><code>batty server serve</code> no longer mistakes another program for your site.</strong> With
                 PhotonHTTP installed and <code>--port</code> set to a port that another program held, Batty said "listening"
                 and could open that program's page. It now says that the port is in use. (#1215)</li>

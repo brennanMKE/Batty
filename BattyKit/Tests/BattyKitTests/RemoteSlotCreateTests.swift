@@ -458,14 +458,13 @@ nonisolated struct RemoteSlotCreateTests {
 
     /// By what the server says of it, a client used it, or it isn't clear
     /// that this app made it.
-    @Test(arguments: ["input", "controlled", "no client", "local creator"])
+    @Test(arguments: ["input", "controlled", "no client"])
     func aTerminalThatMayBeInUseIsNotReportedAsCreated(_ why: String) async throws {
         var info = Fixtures.slotInfo("new1")
         switch why {
         case "input": info.lastInputAt = Date(timeIntervalSince1970: 1)
         case "controlled": info.lastControlledAt = Date(timeIntervalSince1970: 1)
-        case "no client": info.client = nil
-        default: info.creator = .local(client: "batty")
+        default: info.client = nil
         }
         let harness = Harness()
         defer { harness.bridge.close() }
@@ -516,6 +515,17 @@ nonisolated struct RemoteSlotCreateTests {
         // `.created` is what has the slot's command typed, here and only here.
         #expect(harness.bridge.snapshot.slotResolution == .created)
         #expect(harness.channel.inner.opens.buffered.isEmpty)
+    }
+
+    @Test func aLocalTerminalWithCopiedLabelsIsNotTheLostCreates() async throws {
+        let harness = Harness()
+        defer { harness.bridge.close() }
+        try await harness.loseCreate(Self.noAnswer)
+        harness.serve([Fixtures.localSlotInfo("local")])
+        await harness.clock.advance(by: .seconds(1))
+        let open = try #require(await harness.openedOrStopped())
+        #expect(open.terminalID == "new2")
+        #expect(open.role == .controller)
     }
 
     /// Nor is it the terminal of a create whose answer was lost.

@@ -746,8 +746,8 @@ extension AppStateStore {
     /// Session's Project and the slot's create request, built from the
     /// Project's layout so it works on a restored Tab too. Nil unless the
     /// Tab observes a slot of its own Session's Project that another device
-    /// or the server started. Read-only: the menu calls it to decide
-    /// whether to show the item.
+    /// started. Read-only: the menu calls it to decide whether to show the
+    /// item.
     func startMyOwnTarget(tabID: UUID) -> (tab: TabRuntime, session: SessionRuntime, project: Project, request: ProjectSlotRequest)? {
         for session in windows.flatMap(\.sessions) {
             for pane in session.tree.allPanes {

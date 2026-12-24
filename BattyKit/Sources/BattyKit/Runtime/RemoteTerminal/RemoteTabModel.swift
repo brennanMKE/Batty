@@ -66,7 +66,7 @@ public final class RemoteTabModel {
     /// How a Project slot found its terminal; nil for other Tabs and until
     /// the bridge resolves it.
     public private(set) var slotResolution: SlotResolution?
-    /// The Project slot terminal another device or the server started, while
+    /// The Project slot terminal another device started, while
     /// this Tab observes it; nil otherwise. Offers Start My Own.
     public private(set) var observedSlot: ObservedSlot?
     /// Why the last Start My Own went back to observing.

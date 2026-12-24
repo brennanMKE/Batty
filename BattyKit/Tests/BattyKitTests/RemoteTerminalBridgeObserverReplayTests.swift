@@ -117,6 +117,23 @@ nonisolated struct RemoteTerminalBridgeObserverReplayTests {
         #expect(harness.sink.calls == [.discard, .replay(Data("ab".utf8)), .receive(Data("1".utf8))])
     }
 
+    /// An observer keeps its Tab on the final screen, so the end of the
+    /// terminal doesn't cancel the hold.
+    @Test func aHeldReplayIsDrawnAfterTheTerminalEnds() async throws {
+        let (harness, open) = try await Self.observer()
+        open.events(.frame(.replay(Data("ab".utf8))))
+        open.events(.frame(.replayEnd))
+        open.events(.frame(.exited(code: 1, runtimeMilliseconds: 9)))
+        open.events(.ended(.finished, terminal: nil))
+        #expect(harness.sink.calls.isEmpty)
+        let fallback = try #require(harness.bridge.pendingHeldRelease)
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: RemoteTerminalBridge.heldReplayFallback) == 1)
+        await fallback.value
+        #expect(harness.sink.calls == [.discard, .replay(Data("ab".utf8))])
+        #expect(harness.bridge.snapshot.connection == .ended(exitCode: 1))
+    }
+
     @Test func releasedHoldCancelsTheFallback() async throws {
         let (harness, open) = try await Self.observer()
         open.events(.frame(.replay(Data("ab".utf8))))

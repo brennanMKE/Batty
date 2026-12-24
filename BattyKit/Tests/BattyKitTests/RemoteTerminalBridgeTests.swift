@@ -313,12 +313,17 @@ nonisolated struct RemoteTerminalBridgeTests {
     @Test func observerExitKeepsTheTabOpen() async throws {
         let harness = Harness(request: .attach(terminalID: "t1", role: .observer))
         let open = try await harness.start()
+        // The Pane's own grid, so the replay isn't held and no timer starts.
+        open.events(.frame(.geometry(Self.grid)))
         open.events(.frame(.replayEnd))
+        #expect(harness.bridge.pendingHeldRelease == nil)
         open.events(.frame(.exited(code: 1, runtimeMilliseconds: 9)))
         #expect(!harness.sink.calls.contains(.finish(1)))
         #expect(harness.bridge.snapshot.connection == .ended(exitCode: 1))
-        // The stream's end after an exit schedules nothing.
+        // The stream's end after an exit schedules nothing: a retry would
+        // set `.reconnecting` at once, before its task runs.
         open.events(.ended(.finished, terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .ended(exitCode: 1))
         #expect(harness.clock.pendingCount == 0)
     }
 
@@ -1177,6 +1182,43 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.bridge.snapshot.slotResolution == .observing)
     }
 
+    static func localSlotInfo(_ id: String, client: String = "batty", created: TimeInterval = 0) -> TerminalInfo {
+        var info = slotInfo(id, client: client, created: created)
+        info.creator = .local(client: client)
+        return info
+    }
+
+    /// A program on the server copied the labels and uses this app's name.
+    /// The server refuses it to a controller, which would stop the Tab.
+    @Test func anOwnTerminalWinsOverANewerLocalOneInASlot() async throws {
+        let harness = Self.slotHarness([Self.localSlotInfo("local", created: 9), Self.slotInfo("mine", created: 1)])
+        let open = try await harness.start()
+        #expect(open.terminalID == "mine")
+        #expect(open.role == .controller)
+        #expect(harness.bridge.snapshot.slotResolution == .reconnected)
+    }
+
+    @Test func anotherDevicesTerminalWinsOverANewerLocalOne() async throws {
+        let harness = Self.slotHarness([Self.localSlotInfo("local", created: 9), Self.slotInfo("theirs", creatorKey: "ffee", created: 1)])
+        let open = try await harness.start()
+        #expect(open.terminalID == "theirs")
+        #expect(open.role == .observer)
+        #expect(harness.bridge.snapshot.observedSlot?.origin == .device(name: "Mac"))
+    }
+
+    /// One the server doesn't name a creator for is its own user's.
+    @Test(arguments: [TerminalCreator.local(client: "batty"), .local(client: "belfry"), .unknown(type: "relay"), nil])
+    func onlyADevicesTerminalFillsAnEmptySlot(creator: TerminalCreator?) async throws {
+        var copied = Self.slotInfo("copied")
+        copied.creator = creator
+        let harness = Self.slotHarness([copied], created: Self.slotInfo("new1"))
+        let open = try await harness.start()
+        #expect(open.terminalID == "new1")
+        #expect(open.role == .controller)
+        #expect(harness.bridge.snapshot.slotResolution == .created)
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
     @Test func projectSlotCreatesWithLabelsWhenNoneMatch() async throws {
         let other = Self.slotInfo("elsewhere", labels: ["batty.project": "other", "batty.slot": "1.0"])
         let harness = Self.slotHarness([other], created: Self.slotInfo("new1"))
@@ -1756,11 +1798,6 @@ nonisolated struct ObservedSlotTests {
         #expect(ObservedSlot.of(info(creator: .device(name: "Mac", keyHash: "k"), client: "batty"), myKeyHash: "k", myClient: "batty") == nil)
     }
 
-    @Test func observedSlotOfLocalOwnClientIsNil() {
-        #expect(ObservedSlot.of(info(creator: .local(client: "batty")), myKeyHash: "k", myClient: "batty") == nil)
-        #expect(ObservedSlot.of(info(creator: .local(client: "kolo")), myKeyHash: "k", myClient: "batty")?.origin == .server)
-    }
-
     @Test func observedSlotNeedsBothSlotLabels() {
         #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff"), labels: ["batty.project": "p1"]), myKeyHash: "k", myClient: "batty") == nil)
         #expect(ObservedSlot.of(info(creator: .device(name: "MBP", keyHash: "ff"), labels: ["batty.slot": "0.1"]), myKeyHash: "k", myClient: "batty") == nil)
@@ -1776,9 +1813,11 @@ nonisolated struct ObservedSlotTests {
         #expect(ObservedSlot.of(info(creator: .device(name: "This Mac", keyHash: "ff")), myKeyHash: "k", myClient: "batty")?.origin == .device(name: "This Mac"))
     }
 
-    @Test func observedSlotFromALocalOrUnknownCreatorNamesTheServer() {
-        #expect(ObservedSlot.of(info(creator: .local(client: "kolo")), myKeyHash: "k", myClient: "batty")?.origin == .server)
-        #expect(ObservedSlot.of(info(creator: nil), myKeyHash: "k", myClient: "batty")?.origin == .server)
+    /// Whatever its labels say, it isn't in the slot.
+    @Test func observedSlotIsNilUnlessADeviceMadeIt() {
+        for creator in [TerminalCreator.local(client: "batty"), .local(client: "kolo"), .unknown(type: "relay"), nil] {
+            #expect(ObservedSlot.of(info(creator: creator), myKeyHash: "k", myClient: "batty") == nil)
+        }
     }
 
     @Test func slotLabelsParseIntoPaneAndTab() {
@@ -2229,9 +2268,12 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.channel.opens.buffered.isEmpty)
     }
 
-    @Test func restoreOfServerTerminalStopsNamingTheServer() async throws {
-        let harness = await restoreStopped(Self.info(creator: .local(client: "kolo"), client: "kolo"), savedRole: .observer, expected: .notOwn(.server))
+    /// Also under this app's name, and never as controller.
+    @Test(arguments: ["kolo", "batty"], [TerminalRole.observer, .controller])
+    func restoreOfServerTerminalStopsNamingTheServer(client: String, savedRole: TerminalRole) async throws {
+        let harness = await restoreStopped(Self.info(creator: .local(client: client), client: client), savedRole: savedRole, expected: .notOwn(.server))
         #expect(harness.bridge.snapshot.connection == .stopped(.notOwn(.server)))
+        #expect(harness.channel.opens.buffered.isEmpty)
     }
 
     @Test func restoreOfNonOwnExitedTerminalNeverForgets() async throws {

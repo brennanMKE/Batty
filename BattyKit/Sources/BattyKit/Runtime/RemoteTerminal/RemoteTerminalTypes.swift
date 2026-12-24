@@ -119,7 +119,7 @@ public nonisolated struct ProjectSlotRequest: Sendable, Equatable {
     }
 }
 
-/// Who started a Project slot's terminal that this Mac observes.
+/// Who started a terminal that isn't this app's own.
 public nonisolated enum RemoteSlotOrigin: Sendable, Equatable {
     /// Another paired device, by the name it paired with.
     case device(name: String)
@@ -132,7 +132,7 @@ public nonisolated enum RemoteSlotOrigin: Sendable, Equatable {
     }
 }
 
-/// A Project slot's terminal that another device (or the server) started,
+/// A Project slot's terminal that another device started,
 /// which this Mac observes and may replace with its own (Start My Own).
 public nonisolated struct ObservedSlot: Sendable, Equatable {
     public var origin: RemoteSlotOrigin
@@ -160,10 +160,12 @@ public nonisolated struct ObservedSlot: Sendable, Equatable {
 
 extension TerminalInfo {
     /// The labels that may give it a place in a Project. A program can give
-    /// any labels to a terminal it makes, so one with a `parent` never has a
-    /// Project's or a slot's.
+    /// any labels to a terminal it makes, so only one that a paired device
+    /// made, with no `parent`, has a Project's or a slot's: the server
+    /// checks a device's key, and no Batty creates on the server itself.
     nonisolated var placementLabels: [String: String] {
-        parent == nil ? labels : labels.filter { $0.key != ProjectSlotRequest.projectLabel && $0.key != ProjectSlotRequest.slotLabel }
+        if parent == nil, case .device = creator { return labels }
+        return labels.filter { $0.key != ProjectSlotRequest.projectLabel && $0.key != ProjectSlotRequest.slotLabel }
     }
 }
 
@@ -181,8 +183,9 @@ public nonisolated enum SlotResolution: Sendable, Equatable {
 /// credential) only narrows it, separating apps that share one key.
 nonisolated enum RemoteTerminalOwnership {
     /// Created with this Mac's device key and a `client` that is this app's
-    /// name or nil (terminals from before Belfry 0109), or by a local client
-    /// with this app's name. A nil creator, or no key to compare, is never own.
+    /// name or nil (terminals from before Belfry 0109). A nil creator, or no
+    /// key to compare, is never own. Nor is a local client's: this app never
+    /// creates on the server itself, and any program there can use its name.
     /// Nor is one with a `parent` (Belfry 0208), whatever it says of its
     /// client: a program in that terminal made it, with this Mac's key.
     static func isOwn(_ info: TerminalInfo, myKeyHash: String?, myClient: String) -> Bool {
@@ -191,9 +194,7 @@ nonisolated enum RemoteTerminalOwnership {
         case .device(_, let keyHash):
             guard let myKeyHash, keyHash == myKeyHash else { return false }
             return info.client == nil || info.client == myClient
-        case .local(let client):
-            return client == myClient
-        case .unknown, nil:
+        case .local, .unknown, nil:
             return false
         }
     }

@@ -134,7 +134,7 @@ struct RemoteReconnectPlacementTests {
         let calls = FakeTargetedGatewayCalls()
         f.store.remoteCalls = calls
         f.store.remoteTerminalRegistry = f.store.makeRemoteTerminalRegistry(clock: TestClock(), wakeCenter: nil)
-        calls.answer("device", pin: "aa11", with: .success(.device(DeviceInfo(deviceName: "Batty", keyHash: RemoteRegistryFixture.me, permissions: ["controlOwn"]))))
+        calls.answer("device", pin: "aa11", with: .success(.device(DeviceInfo(deviceName: "Batty", keyHash: RemoteRegistryFixture.me, permissions: ["controlOwn", "observeLocal"]))))
         calls.answer("terminals", pin: "aa11", with: .success(.terminals([info])))
         let model = RemoteTerminalListModel.live(store: f.store, window: window)
         await model.registry.refresh(pins: ["aa11"])
@@ -174,6 +174,38 @@ struct RemoteReconnectPlacementTests {
         stopped.remote?.apply(RemoteTerminalSnapshot(terminalID: "old", connection: .stopped(.refused("busy"))))
         try await observeFromTheList(slotted(f.project, parent: parent), f, in: try f.window(of: session))
         #expect(pane.tabs.contains { $0.id == stopped.id } == (parent != nil), "without a parent the labels decide, as before")
+        #expect(f.store.remoteTabs().contains { $0.remote?.terminalID == "t9" })
+    }
+
+    /// Started on the server under this app's name, with the labels copied.
+    private func localSlotted(_ project: Project) -> TerminalInfo {
+        var info = slotted(project, parent: nil)
+        info.client = "batty"
+        info.creator = .local(client: "batty")
+        return info
+    }
+
+    @Test func aLocalTerminalIgnoresProjectLabels() async throws {
+        let f = try RemoteProjectFixture(plainSession: true)
+        defer { f.tearDown() }
+        let session = try f.open()
+        let window = try f.window(of: session)
+        let plain = try #require(window.sessions.first { $0.id != session.id })
+        window.selectedSessionID = plain.id
+        try await observeFromTheList(localSlotted(f.project), f, in: window)
+        let opened = try #require(f.store.remoteTabs().first { $0.remote?.terminalID == "t9" })
+        #expect(plain.tree.allPanes.contains { $0.tabs.contains { $0.id == opened.id } })
+        #expect(window.selectedSessionID == plain.id)
+    }
+
+    @Test func aLocalTerminalNeverReplacesAStoppedSlotTab() async throws {
+        let f = try RemoteProjectFixture()
+        defer { f.tearDown() }
+        let session = try f.open()
+        let (pane, stopped) = try #require(Self.slotTab(session, "0.1"))
+        stopped.remote?.apply(RemoteTerminalSnapshot(terminalID: "old", connection: .stopped(.refused("busy"))))
+        try await observeFromTheList(localSlotted(f.project), f, in: try f.window(of: session))
+        #expect(pane.tabs.contains { $0.id == stopped.id })
         #expect(f.store.remoteTabs().contains { $0.remote?.terminalID == "t9" })
     }
 }

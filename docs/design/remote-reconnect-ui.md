@@ -95,7 +95,7 @@ Three lines, as today (`RemoteTerminalRow`); no fourth line, no chips.
 
 Not written: a `slot` tag (the `batty.slot` label already says it and Batty matches on the label), `project.<uuid>` (unreadable as a chip), a Session tag (decision 4), and no tag at all on a plain Tab outside a Project.
 
-**Where Reconnect opens the Tab.** First match:
+**Where Reconnect opens the Tab.** First match. The labels of rules 1 and 2 count only on a terminal that a paired device made and that has no `parent` (#1234, #1260):
 
 1. The terminal has `batty.project` and `batty.slot`, that Project has a Session open here, and that slot's Tab is missing or stopped: it fills the slot.
 2. It has `batty.project` and that Project has a Session open here: a new Tab in that Session's focused terminal Pane.

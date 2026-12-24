@@ -853,6 +853,27 @@ struct RemoteTerminalDropWarningTests {
         registry.stop()
     }
 
+    /// Any program on the server can start one under this app's name.
+    @Test(arguments: [[:], [ProjectSlotRequest.projectLabel: "p1", ProjectSlotRequest.slotLabel: "0.0"]])
+    func aLocalTerminalWithThisAppsNameNeverTurnsTheIconOrange(labels: [String: String]) async throws {
+        let f = F()
+        defer { f.tearDown() }
+        var local = F.terminal("t2", labels: labels)
+        local.creator = .local(client: "batty")
+        // The own one makes the server be asked again after 30 seconds.
+        let registry = await refreshed(f, [F.terminal("t1"), local])
+        #expect(registry.summary().disconnected == 1)
+        #expect(registry.listed().first { $0.terminal.id == "t2" }?.group == .other)
+        #expect(registry.own["aa11"]?.map(\.id) == ["t1"], "nor is it remembered")
+        try await passThirtySeconds(f, registry)
+        #expect(registry.dropped == ["aa11": ["t1"]])
+        f.terminals([local])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary().tint == .plain)
+        #expect(registry.dropTasks.isEmpty)
+        registry.stop()
+    }
+
     /// Made in a terminal of this Mac, with its key and any client name.
     @Test(arguments: ["batty", nil, "belfry"], [[:], [ProjectSlotRequest.projectLabel: "p1", ProjectSlotRequest.slotLabel: "0.0"]])
     func aTerminalWithAParentNeverTurnsTheIconOrange(client: String?, labels: [String: String]) async throws {

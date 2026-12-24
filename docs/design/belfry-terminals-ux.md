@@ -501,6 +501,8 @@ For each remote slot, Batty asks the server for this Project's terminals
 2. **A running terminal with that slot, created by another device: observe it.** The context
    menu's status line reads *Observing · started from MacBook Pro*, with **Start My Own** under it.
    See "A Shared Project on several Macs".
+   A terminal that a program on the server started has no place in a Project, whatever its labels
+   say (#1260): anyone there can copy them, and only a device's key is checked.
 3. **No match: create** one in `remote.rootPath/<workingDirectory>` with the labels above, then
    run the Tab's startup command under the existing trust rules.
 

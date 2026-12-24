@@ -41,9 +41,15 @@ nonisolated struct RemoteTerminalOwnershipTests {
         #expect(!isOwn(info(creator: .device(name: "Mac", keyHash: Self.otherKey), client: nil)))
     }
 
-    @Test func localCreatorMatchesOwnClientName() {
-        #expect(isOwn(info(creator: .local(client: "batty"), client: "batty")))
-        #expect(isOwn(info(creator: .local(client: "batty-beta"), client: "batty-beta"), myKeyHash: nil, myClient: "batty-beta"))
+    /// Any program on the server can take the name.
+    @Test(arguments: ["batty", "batty-beta"], [myKey, nil])
+    func aLocalClientWithThisAppsNameIsNotOwn(name: String, key: String?) {
+        let local = info(creator: .local(client: name), client: name)
+        #expect(!isOwn(local, myKeyHash: key, myClient: name))
+        #expect(!RemoteTerminalOwnership.isReconnectable(local, myKeyHash: key, myClient: name))
+        #expect(!RemoteTerminalOwnership.listsAsDisconnected(local, myKeyHash: key, myClient: name, shownHere: false))
+        #expect(!RemoteTerminalOwnership.mayControl(local, myKeyHash: key, myClient: name, agreed: true))
+        #expect(RemoteControlInfo.of(local, myKeyHash: key, myClient: name).creatorIsMine == false)
     }
 
     @Test func localCreatorWithOtherClientIsNotOwn() {
@@ -89,8 +95,20 @@ nonisolated struct RemoteTerminalOwnershipTests {
 
     @Test func aTerminalWithAParentHasNoPlaceInAProject() {
         let labels = Self.slotLabels.merging(["role": "agent"]) { $1 }
-        #expect(info(creator: nil, client: nil, parent: "t0", labels: labels).placementLabels == ["role": "agent"])
-        #expect(info(creator: nil, client: nil, labels: labels).placementLabels == labels)
+        for creator in [TerminalCreator.device(name: "Mac", keyHash: Self.myKey), .local(client: "belfry")] {
+            #expect(info(creator: creator, client: nil, parent: "t0", labels: labels).placementLabels == ["role": "agent"])
+        }
+    }
+
+    /// The server checks a device's key; anything else is only a claim.
+    @Test func onlyADevicesTerminalHasAPlaceInAProject() {
+        let labels = Self.slotLabels.merging(["role": "agent"]) { $1 }
+        for key in [Self.myKey, Self.otherKey] {
+            #expect(info(creator: .device(name: "Mac", keyHash: key), client: "batty", labels: labels).placementLabels == labels)
+        }
+        for creator in [TerminalCreator.local(client: "batty"), .local(client: "belfry"), .unknown(type: "relay"), nil] {
+            #expect(info(creator: creator, client: "batty", labels: labels).placementLabels == ["role": "agent"])
+        }
     }
 
     // MARK: - Agreed (#1234)
