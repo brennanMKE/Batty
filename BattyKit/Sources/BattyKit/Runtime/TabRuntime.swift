@@ -58,6 +58,7 @@ public final class TabRuntime: Identifiable {
     public private(set) var startupCommandNotRun: StartupCommandNotRun?
 
     /// The folder this Tab's Project has for it, when the Tab couldn't use it.
+    /// `SessionProjectCapture` saves it while the Tab is still where Batty put it.
     @ObservationIgnored var unopenedProjectFolder: UnopenedProjectFolder?
     /// Set on every Tab that a Project opened on this Mac.
     @ObservationIgnored var projectStartFolder: ProjectStartFolder?

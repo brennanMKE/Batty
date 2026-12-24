@@ -1457,7 +1457,9 @@ struct SaveRemoteSessionAsProjectTests {
             return all
         }
         let measured = warnings(CaptureTextTests.tabMeasured, CaptureTextTests.viewMeasured)
-        let moved = warnings(CaptureTextTests.tabServer, CaptureTextTests.viewServer)
+        let moved: [ProjectEditorField: String] = [
+            .tabDirectory(slot: 0, tab: 0): CaptureTextTests.tabMeasured, .tabDirectory(slot: 0, tab: 2): CaptureTextTests.tabServer,
+        ]
         #expect(model.validate().warnings == measured)
         model.setRemoteRoot("/opt")
         #expect(model.validate().warnings == moved)
@@ -1551,10 +1553,14 @@ struct SaveRemoteSessionAsProjectTests {
         defer { f.tearDown() }
         let model = try movedEditor(f)
         model.setRootPath(f.base.path + "/web")
-        #expect(model.validate().warnings == [.opensOn: "2 Tabs and 1 view from this Mac will open on gordon."])
+        let expected: [ProjectEditorField: String] = [
+            .tabDirectory(slot: 0, tab: 0): CaptureTextTests.tabTo("gordon"), .repository(slot: 1): CaptureTextTests.viewTo("gordon"),
+            .opensOn: "1 Tab from this Mac will open on gordon.",
+        ]
+        #expect(model.validate().warnings == expected)
         let chosen = try movedEditor(f)
         chosen.applyChosenRoot(f.base.appendingPathComponent("web"))
-        #expect(chosen.validate().warnings == [.opensOn: "2 Tabs and 1 view from this Mac will open on gordon."])
+        #expect(chosen.validate().warnings == expected)
     }
 
     @Test func anAddedTabIsNotCounted() throws {
@@ -1703,7 +1709,7 @@ struct SaveRemoteSessionAsProjectTests {
         #expect(inHome.remote?.rootPath == "~/dev")
         // This Mac may have the matching folder.
         let mirrored = NSHomeDirectory() + "/dev"
-        #expect(inHome.rootPath == (ProjectEditorViewModel.fileSystemDirectoryExists(mirrored) ? mirrored : ""))
+        #expect(inHome.rootPath == (FolderDisk.real.presence(mirrored) == .folder ? mirrored : ""))
     }
 
     @Test func createOfAMixedSessionOnAServerMeasuresFromItsFolder() async throws {
@@ -1939,7 +1945,7 @@ struct SaveRemoteSessionAsProjectTests {
         model.setRemoteServer(pin: "aa11")
         model.setRemoteRoot("/srv")
         model.setOpensOn(.remote)
-        #expect(model.validate().warnings[field] == Self.resetServerTabHere)
+        #expect(model.validate().warnings[field] == Self.resetServerTab)
         #expect(model.validate().warnings[.opensOn] == "1 Tab from this Mac will open on gordon.")
     }
 

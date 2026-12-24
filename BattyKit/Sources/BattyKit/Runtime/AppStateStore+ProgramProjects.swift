@@ -74,11 +74,17 @@ extension AppStateStore {
         return .change(PreparedProgramChange(question: question, perform: { [weak self] finish in
             guard let self else { return finish(.failed(nil)) }
             load(wanted.picture) { [weak self] loaded in
-                guard let self, let session = session(id: sessionID) else { return finish(.failed(nil)) }
-                let draft = projectDraft(of: session, wanted, picture: loaded)
-                review(draft, finish: finish) { saved in
-                    Self.answer(wanted, loaded, saved: saved, created: true, changed: true,
-                                tellsName: fields.name != nil || saved.name != draft.name)
+                guard let self else { return finish(.failed(nil)) }
+                withFolderLinks { [weak self] links in
+                    guard let self, let session = session(id: sessionID) else { return FolderQuestions() }
+                    return SaveSessionAsProject.questions(for: session, destination: .newProject, place: place(for: session, wanted), store: self, links: links)
+                } then: { [weak self] links in
+                    guard let self, let session = session(id: sessionID) else { return finish(.failed(nil)) }
+                    let draft = projectDraft(of: session, wanted, picture: loaded, links: links)
+                    review(draft, finish: finish) { saved in
+                        Self.answer(wanted, loaded, saved: saved, created: true, changed: true,
+                                    tellsName: fields.name != nil || saved.name != draft.name)
+                    }
                 }
             }
         }))
@@ -112,11 +118,15 @@ extension AppStateStore {
         return rows
     }
 
-    private func projectDraft(of session: SessionRuntime, _ wanted: Wanted, picture: LoadedPicture) -> ProjectDraft {
+    private func place(for session: SessionRuntime, _ wanted: Wanted) -> SaveSessionAsProject.NewProjectPlace {
+        Self.newProjectPlace(for: session, request: wanted.request, server: wanted.server)
+    }
+
+    private func projectDraft(of session: SessionRuntime, _ wanted: Wanted, picture: LoadedPicture, links: FolderLinks) -> ProjectDraft {
         // No name is looked up in a folder on this Mac: the server can choose the folder.
         var draft = SaveSessionAsProject.draft(
             for: session, destination: .newProject,
-            place: Self.newProjectPlace(for: session, request: wanted.request, server: wanted.server), store: self, nameForRoot: { _ in nil })
+            place: place(for: session, wanted), store: self, links: links, nameForRoot: { _ in nil })
         if let name = wanted.fields.name {
             // Also when it is taken: the editor says so to the user, and nothing says so to the program.
             draft.name = name
@@ -172,15 +182,22 @@ extension AppStateStore {
         return .change(PreparedProgramChange(question: question, perform: { [weak self] finish in
             guard let self else { return finish(.failed(nil)) }
             load(newPicture) { [weak self] loaded in
-                guard let self, let session = session(id: sessionID), session.projectID == projectID,
-                      let stored = projectStore.project(id: projectID) else { return finish(.failed(nil)) }
-                var draft = ProjectDraft(stored: stored)
-                if edit.fromSession { takeLayout(of: session, for: stored, wanted, into: &draft) }
-                apply(wanted, picture: loaded, to: &draft)
-                review(draft, finish: finish) { saved in
-                    var before = stored
-                    before.modifiedAt = saved.modifiedAt
-                    return Self.answer(wanted, loaded, saved: saved, created: false, changed: before != saved, tellsName: fields.name != nil)
+                guard let self else { return finish(.failed(nil)) }
+                withFolderLinks { [weak self] links in
+                    guard edit.fromSession, let self, let session = session(id: sessionID), let stored = projectStore.project(id: projectID) else { return FolderQuestions() }
+                    let (placed, sessionRemote) = placed(stored, for: session, wanted)
+                    return SaveSessionAsProject.questions(for: session, onto: placed, sessionRemote: sessionRemote, store: self, links: links)
+                } then: { [weak self] links in
+                    guard let self, let session = session(id: sessionID), session.projectID == projectID,
+                          let stored = projectStore.project(id: projectID) else { return finish(.failed(nil)) }
+                    var draft = ProjectDraft(stored: stored)
+                    if edit.fromSession { takeLayout(of: session, for: stored, wanted, links: links, into: &draft) }
+                    apply(wanted, picture: loaded, to: &draft)
+                    review(draft, finish: finish) { saved in
+                        var before = stored
+                        before.modifiedAt = saved.modifiedAt
+                        return Self.answer(wanted, loaded, saved: saved, created: false, changed: before != saved, tellsName: fields.name != nil)
+                    }
                 }
             }
         }))
@@ -216,11 +233,15 @@ extension AppStateStore {
     }
 
     /// Only the layout: the Project's name, look and mute stay, as for the local verb.
-    private func takeLayout(of session: SessionRuntime, for project: Project, _ wanted: Wanted, into draft: inout ProjectDraft) {
-        let placed = Self.placed(project, by: wanted.request, server: wanted.server)
-        let sessionRemote = Self.sessionRemote(of: session, stored: project, placed: placed, request: wanted.request)
-        let captured = SaveSessionAsProject.draft(for: session, onto: placed, sessionRemote: sessionRemote, store: self)
+    private func takeLayout(of session: SessionRuntime, for project: Project, _ wanted: Wanted, links: FolderLinks, into draft: inout ProjectDraft) {
+        let (placed, sessionRemote) = placed(project, for: session, wanted)
+        let captured = SaveSessionAsProject.draft(for: session, onto: placed, sessionRemote: sessionRemote, store: self, links: links)
         draft.takeLayout(ofCaptured: captured, older: session.projectBase(for: project.id) ?? project)
+    }
+
+    private func placed(_ project: Project, for session: SessionRuntime, _ wanted: Wanted) -> (project: Project, sessionRemote: ProjectRemote?) {
+        let placed = Self.placed(project, by: wanted.request, server: wanted.server)
+        return (placed, Self.sessionRemote(of: session, stored: project, placed: placed, request: wanted.request))
     }
 
     /// By name, ignoring case, or id. `session.info` gives the name cleaned and cut, so that form counts.

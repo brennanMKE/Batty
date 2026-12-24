@@ -53,6 +53,9 @@ struct ProjectDraft: Equatable {
     /// reset folders are worded for where the Project opens now, and what
     /// opens elsewhere is counted. Not part of the Project.
     var captureOrigins = CaptureOrigins()
+    /// The real folders of the captured Tabs and Git Status Panes. Not part of
+    /// the Project, and never part of a message.
+    var capturedFolders = CapturedFolders()
     /// The captured Session's view Panes that `layout` leaves out. The CLI
     /// reports them; the editor doesn't. Not part of the Project.
     var leftOutViews: [SessionProjectCapture.LeftOutView] = []
@@ -256,6 +259,7 @@ struct ProjectDraft: Equatable {
         if background == older.background, background != target.background { sharedImage = older.sharedImage }
         let own = makeProject()
         // What the Session already shows as stored was applied to it.
+        older.layout = older.layoutMeasured(like: own, where: target.layout)
         for group in ProjectRebaseGroup.outsideLayout where !own.taking([group], from: target).isDifferent(from: own) {
             older = older.taking([group], from: target)
             if group == .name { older.sharedName = target.sharedName }
@@ -281,6 +285,7 @@ struct ProjectDraft: Equatable {
         captureNotes = captured.captureNotes
         captureNotes[.background] = nil
         captureOrigins = captured.captureOrigins
+        capturedFolders = captured.capturedFolders
         leftOutViews = captured.leftOutViews
         sessionBaseIsUnknown = captured.sessionBaseIsUnknown
         guard captured.comparesWithSession, let layout = captured.base?.layout else { return }
@@ -335,6 +340,13 @@ struct ProjectDraft: Equatable {
         let (new, conflicts) = rebasing(own, from: base, onto: target)
         self.base = target
         isFreshCapture = false
+        // A folder the Session left alone goes with the root it is stored with.
+        if own.layout.hasCertainlySameTabs(as: base.layout) {
+            capturedFolders.release { field, place in
+                (place == .thisMac ? new.rootPath != own.rootPath : new.remote != own.remote)
+                    && own.layout.folder(at: field) == base.layout.folder(at: field)
+            }
+        }
         take(new, over: own)
         return conflicts
     }
@@ -413,6 +425,68 @@ struct ProjectDraft: Equatable {
         modifiedAt = new.modifiedAt
         sharedName = new.sharedName
         takeLayout(new.layout, over: own.layout)
+        if new.rootPath != own.rootPath { measureFoldersFromRoot() }
+        if new.remote != own.remote { measureFoldersFromRemote() }
+    }
+
+    // MARK: - Captured folders
+
+    /// Measures the captured folders on this Mac again, from the draft's root.
+    /// Does nothing until that is a whole path or, with no folder here, the
+    /// Remote folder is one on this Mac. `localRoots` nil keeps the other
+    /// folders they were measured from.
+    mutating func measureFoldersFromRoot(localRoots: [String]? = nil) {
+        guard !capturedFolders.isEmpty, !rootNeedsChoosing else { return }
+        var root = Self.normalizedRoot(rootPath)
+        if root.isEmpty, let localRoots, localRoots.contains(where: { $0 != Project.noLocalFolderPath }) { root = Project.noLocalFolderPath }
+        guard root.hasPrefix("/") else { return }
+        apply(capturedFolders.measure(fromRoot: root, localRoots: localRoots))
+    }
+
+    /// The same for those on the draft's server, from its Remote folder.
+    mutating func measureFoldersFromRemote() {
+        guard !capturedFolders.isEmpty, let remote = normalizedRemote, ProjectValidator.isRemoteFolderShape(remote.rootPath) else { return }
+        let changes = capturedFolders.measure(fromFolder: remote.rootPath, onServer: remote.serverKeyHash)
+        if captureOrigins != CaptureOrigins() { captureOrigins.measuredFor = remote }
+        apply(changes)
+    }
+
+    /// Measures the folders that waited for the disk again.
+    mutating func measureFolders(with links: FolderLinks) {
+        let changes = capturedFolders.measure(with: links)
+        apply(changes)
+    }
+
+    /// Writes each folder that still has the value of the last measuring, and
+    /// sets or removes its note.
+    mutating func apply(_ changes: [CapturedFolders.Change]) {
+        let opensIn = CaptureOrigins.Place(opensOn == .remote ? normalizedRemote : nil)
+        for change in changes {
+            let folder = change.folder
+            // What the Session is compared with after a save has to be measured
+            // like the Project that is saved.
+            if sessionSource?.captured?.layout.folder(at: folder.capturedField) == change.before {
+                sessionSource?.captured?.layout.setFolder(folder.value, at: folder.capturedField)
+            }
+            if mergedSource?.captured?.layout.folder(at: folder.capturedField) == change.before {
+                mergedSource?.captured?.layout.setFolder(folder.value, at: folder.capturedField)
+            }
+            guard let field = folder.field, layout.folder(at: field) == change.before else { continue }
+            if change.before != folder.value { layout.setFolder(folder.value, at: field) }
+            let isServer = folder.place != .thisMac
+            let isUnanswered = folder.state == .noAnswer || (folder.state == .notAsked && folder.saved != nil)
+            if isUnanswered { captureOrigins.unanswered.insert(field) } else { captureOrigins.unanswered.remove(field) }
+            // One that nobody has asked about counts as outside until it answers.
+            captureNotes[field] = if folder.state.path != nil {
+                nil
+            } else if isUnanswered {
+                CaptureText.unanswered(field, keepsSaved: folder.saved != nil)
+            } else if case .repository = field {
+                CaptureText.resetView(from: folder.place, to: opensIn, isMeasured: isServer, projectPin: remote?.serverKeyHash)
+            } else {
+                CaptureText.resetTab(from: folder.place, to: opensIn, isMeasured: isServer)
+            }
+        }
     }
 
     /// `own` is this draft's layout, normalized.
@@ -425,6 +499,7 @@ struct ProjectDraft: Equatable {
             sessionSource = nil
             captureNotes = [:]
             captureOrigins = CaptureOrigins()
+            capturedFolders.releaseAll()
             leftOutViews = []
             return
         }
@@ -468,7 +543,10 @@ struct ProjectDraft: Equatable {
             }
             return edited
         }
-        for field in settled { captureNotes[field] = nil }
+        for field in settled {
+            captureNotes[field] = nil
+            capturedFolders.release(field)
+        }
     }
 
     /// The server's pin empty means no remote; the folder is trimmed and

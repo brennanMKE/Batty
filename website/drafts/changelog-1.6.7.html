@@ -226,6 +226,22 @@
                 open, the server could refuse the last ones after quick drops, and they ended while saying that Batty would
                 try again. They now wait and open one after the other. Two Logs
                 Panes with different predicates come back too, where one drop could end both. (#1226)</li>
+                <li><strong>Correcting the root folder keeps each Tab's folder.</strong> Save Session as Project takes the
+                first Tab's folder as the root. When you chose the folder above it, the warnings went away, but all Tabs
+                then opened in the new root. Now each Tab and Git Status view keeps its folder, also when you change the
+                folder on a server. (#1168)</li>
+                <li><strong><code>batty project create --from-session</code> keeps the Tabs' folders when this Mac is the
+                server.</strong> With <code>--path</code>, <code>--remote</code> set to this very Mac and
+                <code>--opens-on remote</code>, they were measured from <code>--path</code>, but the Project opens in the
+                folder on the server. The Project Editor measures them from there too. (#1172)</li>
+                <li><strong>Saving a Session as a Project no longer freezes Batty when a disk doesn't answer.</strong> With a
+                Tab on a shared folder whose server was gone, Save Session as Project, Update Project and Copy from
+                current Session stopped all of Batty, and so could the next launch. The editor now opens after about a
+                second and says which folder it couldn't check. Update Project keeps that Tab's saved folder. (#1124)</li>
+                <li><strong>Update Project keeps the folder of a Tab whose folder was missing.</strong> When a folder wasn't
+                there as the Project opened, for example on another branch, the Tab opened in the root folder. Update
+                Project then saved the root as the Tab's folder. Now the saved folder stays while the Tab is still where
+                Batty put it. To use the root, clear the folder in the Project Editor. (#1209)</li>
                 <li><strong>A terminal that keeps ringing no longer hides the others.</strong> With Batty in the background,
                 every bell of the Tab in front gave a banner and a row, and pushed out the rows of Sessions that waited for
                 you. Now a run of the same bell gives one banner and one row, and Mark All Read clears every badge.

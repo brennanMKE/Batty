@@ -138,7 +138,7 @@ enum ProjectTreeBuilder {
         func directory(_ relative: String) -> (path: String, unopened: UnopenedProjectFolder?) {
             func fallBack(_ problem: UnopenedProjectFolder.Problem) -> (String, UnopenedProjectFolder?) {
                 logger.notice("project-open: folder can't be used; using root problem=\(String(describing: problem), privacy: .public) relative=\(relative, privacy: .private)")
-                return (root, UnopenedProjectFolder(root: root, relative: relative, problem: problem))
+                return (root, UnopenedProjectFolder(root: root, relative: relative, problem: problem, openedAt: root))
             }
             guard let path = rooted.resolvedPath(relative) else { return fallBack(.outsideRoot) }
             switch presence(path) {

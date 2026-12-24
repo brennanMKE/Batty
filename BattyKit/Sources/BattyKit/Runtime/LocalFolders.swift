@@ -186,8 +186,8 @@ public final class LocalFolders {
 
     /// `path` with its links followed, or nil when a folder on the way
     /// doesn't answer.
-    func resolvedPath(_ path: String) async -> String? {
-        await reads.read(path, .links) { [disk] in disk.resolved(path) }
+    func resolvedPath(_ path: String, atMost limit: Duration = FolderReads.waitLimit) async -> String? {
+        await reads.read(path, .links, atMost: limit) { [disk] in disk.resolved(path) }
     }
 
     // MARK: - The same folder

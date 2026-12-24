@@ -290,6 +290,104 @@ struct ServersOwnMacCaptureTests {
         #expect(opened.landedHere == nil)
     }
 
+    // MARK: - A new Project (#1172)
+
+    /// A plain Session with Tabs in `folders`, and Git Status in the last one.
+    private func plainSession(_ f: RemoteProjectFixture, _ folders: [String]) throws -> SessionRuntime {
+        let session = try #require(f.store.windows.first?.sessions.first)
+        let content = GitStatusPaneContent(directoryPath: folders[folders.count - 1])
+        session.tree.root = .split(
+            id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5),
+            left: .leaf(PaneRuntime(tabs: folders.map { TabRuntime(workingDirectory: $0, hostBridgeFactory: .disabled) })),
+            right: .leaf(PaneRuntime(kind: .gitStatus, isSessionSelected: false, contentFactory: { _ in content })))
+        return session
+    }
+
+    private func create(_ f: RemoteProjectFixture, from session: SessionRuntime, root: String, remote: Bool = true) async throws -> (saved: Project, warnings: [String]) {
+        var request = ProjectWriteRequest(name: "Fresh", rootPath: root, layout: .fromSession(session.id))
+        if remote {
+            request.remoteServer = "gordon"
+            request.remoteRoot = served(f)
+            request.opensOn = "remote"
+        }
+        let outcome = await f.store.createProjectForXPC(request)
+        guard case .success(let reply) = outcome else { throw CLIFailure(description: "\(outcome)") }
+        return (try #require(f.store.projectStore.project(id: reply.id)), reply.warnings)
+    }
+
+    private struct CLIFailure: Error, CustomStringConvertible { let description: String }
+
+    /// The issue's steps.
+    @Test func aNewProjectOnThisMacsOwnServerIsMeasuredFromTheRemoteFolder() async throws {
+        let f = try await fixture(plainSession: true)
+        defer { f.tearDown() }
+        try makeFolders(f, "other")
+        let session = try plainSession(f, [served(f), served(f) + "/src"])
+        let (saved, warnings) = try await create(f, from: session, root: f.base.path + "/other")
+        #expect(saved.rootPath == f.base.path + "/other")
+        #expect(tabFolders(saved) == [".", "src"])
+        #expect(repositories(saved) == ["src"])
+        #expect(!warnings.contains { $0.contains("folder") }, "\(warnings)")
+        let opened = try f.store.openProject(id: saved.id, mode: .openNew, contentFactory: nil).session
+        #expect(terminals(opened).compactMap { SessionProjectCapture.workingDirectory(of: $0) } == [served(f), served(f) + "/src"])
+    }
+
+    /// The Remote folder contains the root, so the order shows.
+    @Test func aNewProjectWithTheKeyUnknownTriesTheRootFirst() async throws {
+        let f = try await fixture(keys: [], plainSession: true)
+        defer { f.tearDown() }
+        let session = try plainSession(f, [served(f) + "/src/a", served(f) + "/docs"])
+        let (saved, warnings) = try await create(f, from: session, root: served(f) + "/src")
+        #expect(tabFolders(saved) == ["a", "docs"])
+        #expect(repositories(saved) == ["docs"])
+        #expect(!warnings.contains { $0.contains("outside") }, "\(warnings)")
+    }
+
+    @Test func aNewProjectOnAnotherServerIsMeasuredFromPathOnly() async throws {
+        let f = try await fixture(keys: ["dd44"], plainSession: true)
+        defer { f.tearDown() }
+        try makeFolders(f, "other")
+        let session = try plainSession(f, [f.base.path + "/other/src", served(f) + "/src"])
+        let (saved, warnings) = try await create(f, from: session, root: f.base.path + "/other")
+        #expect(tabFolders(saved) == ["src", "."])
+        #expect(repositories(saved) == [nil])
+        #expect(warnings.contains { $0.hasPrefix("layout.panes[0].tabs[1].cwd: ") })
+    }
+
+    @Test func aNewLocalProjectHasOneRoot() async throws {
+        let f = try await fixture(plainSession: true)
+        defer { f.tearDown() }
+        try makeFolders(f, "other")
+        let session = try plainSession(f, [f.base.path + "/other/src", served(f) + "/src"])
+        let (saved, _) = try await create(f, from: session, root: f.base.path + "/other", remote: false)
+        #expect(tabFolders(saved) == ["src", "."])
+        #expect(f.store.localRoots(forNew: saved, from: session) == [f.base.path + "/other"])
+    }
+
+    /// The same in the Project Editor, in each order of the choices.
+    @Test(arguments: [true, false]) func choosingThisMacAsTheServerMeasuresAgain(opensOnFirst: Bool) async throws {
+        let f = try await fixture(plainSession: true)
+        defer { f.tearDown() }
+        try makeFolders(f, "other")
+        let session = try plainSession(f, [f.base.path + "/other", served(f) + "/src"])
+        let model = ProjectEditorViewModel(
+            store: f.store.projectStore, folders: .allPresent(), suggestName: { _ in nil }, featureFlags: f.store.featureFlags,
+            remoteServers: { f.directory.servers }, remoteGateOpen: { true })
+        ProjectEditorWindowController.connectSaves(of: model, to: f.store)
+        model.requestNavigation(.newDraft(SaveSessionAsProject.draft(for: session, destination: .newProject, store: f.store, nameForRoot: { _ in nil })))
+        #expect(model.panes[0].tabs.map(\.workingDirectory) == [".", "."])
+        model.setRemoteServer(pin: "aa11")
+        if opensOnFirst { model.setOpensOn(.remote) }
+        model.setRemoteRoot(served(f))
+        if !opensOnFirst { model.setOpensOn(.remote) }
+        #expect(model.panes[0].tabs.map(\.workingDirectory) == [".", "src"])
+        #expect(model.panes[1].repositoryPath == "src")
+        #expect(model.draft?.captureNotes.isEmpty == true)
+        model.setOpensOn(.thisMac)
+        #expect(model.panes[0].tabs.map(\.workingDirectory) == [".", "."])
+        #expect(model.draft?.captureNotes.count == 2)
+    }
+
     // MARK: - Startup commands and links
 
     @Test func restoredCommandsSettleOnTheServersOwnMac() async throws {

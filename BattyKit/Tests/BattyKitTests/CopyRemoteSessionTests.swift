@@ -71,7 +71,7 @@ struct CopyRemoteSessionTests {
     private func model(_ f: RemoteProjectFixture, names: NameCalls = NameCalls()) -> ProjectEditorViewModel {
         let model = ProjectEditorViewModel(
             store: f.store.projectStore, suggestName: { names.roots.append($0); return nil },
-            copySession: ProjectEditorWindowController.copySession(in: f.store),
+            copySession: SaveSessionAsProject.copyingInOneTurn(ProjectEditorWindowController.copySession(in: f.store)),
             featureFlags: f.store.featureFlags,
             remoteServers: { f.directory.servers }, remoteGateOpen: { f.store.remoteTerminalsEnabled },
             viewsReadServers: { f.store.projectViewsReadServers }, isAnotherServer: { f.store.isAnotherServer(pin: $0) })

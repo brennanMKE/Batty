@@ -361,6 +361,9 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// Always present for a Project Session's Tab whose saved startup
         /// command is known or known to be unsure; absent in older files.
         var startup: Startup?
+        /// Present only for a Tab that opened in the root because its folder
+        /// was missing. An older Batty ignores it.
+        var unopenedFolder: UnopenedProjectFolder?
         /// `TabRuntime.openedByAgent`, written only when true. An older file
         /// has no such key, and `pane output` keeps refusing its Tabs.
         var openedByAgent: Bool?
@@ -745,6 +748,9 @@ nonisolated extension HostLayoutSnapshot.Tab {
         } else {
             startup = nil
         }
+        // Not `lossy`: without it the Tab is saved where it is, which is no
+        // reason to set the whole file aside.
+        unopenedFolder = try? container.decodeIfPresent(UnopenedProjectFolder.self, forKey: .unopenedFolder)
         // Not `lossy`: a mark that can't be read is no mark, and no reason to
         // set the whole file aside.
         openedByAgent = (try? container.decodeIfPresent(Bool.self, forKey: .openedByAgent)) == true ? true : nil
@@ -1006,6 +1012,7 @@ extension HostLayoutSnapshot {
                 background: tab.backgroundOverride,
                 projectSeed: tab.projectBackgroundSeed.map(Seed.init),
                 startup: startup,
+                unopenedFolder: include.startup ? tab.unopenedProjectFolder.flatMap { $0.openedAt == nil ? nil : $0 } : nil,
                 openedByAgent: tab.openedByAgent ? true : nil
             )
         }
@@ -1689,6 +1696,7 @@ enum HostLayoutRestorer {
                 }
                 tab.projectBackgroundSeed = context.seed(stored.projectSeed)
                 if context.keepsSeeds {
+                    if !tab.isRemote { tab.unopenedProjectFolder = stored.unopenedFolder }
                     tab.projectStartupCommand = stored.startup?.command
                     tab.startupCommandRecord = stored.startup.map { $0.unsure == true ? .unsure : .sure } ?? .notRecorded
                 }

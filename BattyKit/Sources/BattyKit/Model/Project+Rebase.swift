@@ -290,11 +290,31 @@ extension Project {
         return result
     }
 
+    /// This Project's layout, a Session's base, with the folders of `captured`,
+    /// measured from another root, where both lead to the same place: the
+    /// Session didn't change those. Only where `stored` has another folder now.
+    func layoutMeasured(like captured: Project, where stored: ProjectLayout) -> ProjectLayout {
+        guard rootPath != captured.rootPath, !opensRemotely, !captured.opensRemotely,
+              layout.hasSameArrangement(as: captured.layout), layout.hasSameArrangement(as: stored) else { return layout }
+        let (own, now) = (captured.layout.panes, stored.panes)
+        var result = layout
+        result.root = layout.root.mappingPanes { slot, pane in
+            var pane = pane
+            for index in pane.tabs.indices {
+                let (before, folder) = (pane.tabs[index].workingDirectory, own[slot].tabs[index].workingDirectory)
+                guard now[slot].tabs[index].workingDirectory != before, let place = resolvedPath(before), place == captured.resolvedPath(folder) else { continue }
+                pane.tabs[index].workingDirectory = folder
+            }
+            return pane
+        }
+        return result
+    }
+
     private func isSame(as other: Project) -> Bool { !isDifferent(from: other) }
 }
 
 extension ProjectLayout {
-    fileprivate func hasSameArrangement(as other: ProjectLayout) -> Bool { hasSameSplits(as: other) && hasSameBackgroundSlots(as: other) }
+    func hasSameArrangement(as other: ProjectLayout) -> Bool { hasSameSplits(as: other) && hasSameBackgroundSlots(as: other) }
 
     /// For each Tab, in order, the one of `other` that is certainly the same:
     /// found once in both by title and folder, or at the same place when every

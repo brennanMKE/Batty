@@ -82,6 +82,7 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
         model.projectLoaded = { [weak store] project in store?.projectEditorShowed(project) }
         model.openOnServer = { [weak store] id in store?.openProjectOnServer(id: id) }
         model.onServerOffered = { [weak store] in store?.remoteMenuState().offersProjectOnServer ?? false }
+        Self.connectSaves(of: model, to: store)
         if let newDraft { model.requestNavigation(.newDraft(newDraft, review: review)) }
         if let project = model.selectedID.flatMap({ projectStore.project(id: $0) }) {
             store.reconcileSharedImage(of: project)
@@ -100,7 +101,6 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
         window.tabbingMode = .disallowed
         window.delegate = self
         window.center()
-        Self.connectSaves(of: model, to: store)
         model.closeWindow = { [weak self] in self?.window?.close() }
         model.presentForQuit = { [weak self] in
             guard let window = self?.window, window.attachedSheet == nil else { return false }
@@ -169,15 +169,16 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
         closed?.abandonReviews()
     }
 
-    /// The selected Session, read for the editor's draft.
-    static func copySession(in store: AppStateStore) -> @MainActor (ProjectDraft) -> SessionCopy? {
-        { [weak store] draft in
-            guard let store, let session = store.defaultTargetWindow()?.selectedSession else { return nil }
-            return SaveSessionAsProject.copy(of: session, into: draft, store: store)
+    /// The selected Session, or the one asked for, read for the editor's draft.
+    static func copySession(in store: AppStateStore) -> ProjectEditorViewModel.CopySession {
+        { [weak store] draft, links, sessionID in
+            guard let store, let session = sessionID.map({ store.session(id: $0) }) ?? store.defaultTargetWindow()?.selectedSession else { return nil }
+            return SaveSessionAsProject.copy(of: session, into: draft, store: store, links: links)
         }
     }
 
     static func connectSaves(of model: ProjectEditorViewModel, to store: AppStateStore) {
+        model.capturedRoots = { [weak store] draft in store?.localRoots(for: draft) }
         model.projectSaved = { [weak store] previous, saved in store?.applyProjectSave(previous: previous, saved: saved) }
         model.sessionSourceSaved = { [weak store] source, previous, saved in
             store?.applyProjectSave(previous: previous, saved: saved, source: source)

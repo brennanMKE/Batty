@@ -31,7 +31,8 @@ struct HostLayoutDamageTests {
         init() {
             let background = TerminalBackgroundSettings(imagePath: nil, imageOpacity: 0.3, terminalOpacity: 0.8, opacityAffectsCells: true)
             let seed = Layout.Seed(slot: 1, tab: 0, value: background)
-            let local = Layout.Tab(id: UUID(), titleOverride: "build", workingDirectory: "/tmp/work", background: background, projectSeed: seed, startup: Layout.Startup(command: "make", unsure: nil), openedByAgent: true)
+            let local = Layout.Tab(id: UUID(), titleOverride: "build", workingDirectory: "/tmp/work", background: background, projectSeed: seed, startup: Layout.Startup(command: "make", unsure: nil),
+                                   unopenedFolder: UnopenedProjectFolder(root: "/tmp", relative: "work", problem: .shellElsewhere("/x"), openedAt: "/tmp"), openedByAgent: true)
             var terminals = terminal(tabs: [local, Layout.Tab(id: UUID())])
             terminals.background = background
             terminals.projectSeed = seed

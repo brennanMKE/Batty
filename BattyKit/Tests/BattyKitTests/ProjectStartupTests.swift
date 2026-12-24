@@ -1904,7 +1904,7 @@ struct ProjectStartupFolderTests {
     @Test func theTabSaysWhyItsCommandDidNotRun() async throws {
         let fixture = try Fixture()
         let tab = try #require(try await open(fixture.project(tabs: [Self.command]), in: fixture.store()).first)
-        let mark = StartupCommandNotRun(command: "rm -rf dist", folder: UnopenedProjectFolder(root: fixture.root.path, relative: "web", problem: .missing))
+        let mark = StartupCommandNotRun(command: "rm -rf dist", folder: UnopenedProjectFolder(root: fixture.root.path, relative: "web", problem: .missing, openedAt: fixture.root.path))
         #expect(tab.startupCommandNotRun == mark)
         report(fixture.root.path, on: tab)
         #expect(await drainMainQueue())

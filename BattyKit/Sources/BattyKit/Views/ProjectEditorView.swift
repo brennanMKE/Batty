@@ -955,6 +955,7 @@ private struct ProjectLayoutSection: View {
                 Button("Copy from current Session") {
                     if model.copyFromCurrentSession() == .needsConfirmation { pendingCopy = true }
                 }
+                .disabled(model.isCopyingSession)
                 .help(model.showsRemoteRows
                     ? String(localized: "Replace the layout, Pane kinds and Tabs with those of the selected Session. If no server is chosen and all its terminals are on one, fills it in. Pane sizes are not copied.", comment: "Project Editor: Copy from current Session help, with the Server row shown")
                     : String(localized: "Replace the layout, Pane kinds and Tabs with those of the selected Session. Pane sizes are not copied.", comment: "Project Editor: Copy from current Session help"))

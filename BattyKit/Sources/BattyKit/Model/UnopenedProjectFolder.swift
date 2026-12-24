@@ -4,8 +4,8 @@ import Foundation
 
 /// A folder that a Project names for a Tab and that the Tab isn't in,
 /// because it couldn't be used when the Project opened.
-struct UnopenedProjectFolder: Equatable, Sendable {
-    enum Problem: Equatable, Sendable {
+nonisolated struct UnopenedProjectFolder: Codable, Equatable, Sendable {
+    enum Problem: Codable, Equatable, Sendable {
         case missing
         case notAFolder
         case outsideRoot
@@ -24,15 +24,22 @@ struct UnopenedProjectFolder: Equatable, Sendable {
     /// As saved in the Project.
     var relative: String
     var problem: Problem
+    /// Where the Tab opened. While it is still there, `relative` is its folder
+    /// when the Session is saved. Nil when Batty didn't put it elsewhere.
+    var openedAt: String?
+
+    /// The folder it was meant to have, or nil when that was never a folder of
+    /// the Project.
+    @MainActor var path: String? { problem == .outsideRoot ? nil : Project(name: "", rootPath: root).resolvedPath(relative) }
 
     /// The folder's name in a sentence; the root itself goes by its own name.
-    var displayName: String {
+    @MainActor var displayName: String {
         let isRoot = problem != .outsideRoot && Project.standardizedRoot("/" + relative) == "/"
         return VisibleFolder.text(isRoot ? (root as NSString).lastPathComponent : relative)
     }
 
     /// Completes "Startup command not run — …".
-    var reason: String {
+    @MainActor var reason: String {
         switch problem {
         case .missing: "this Tab\u{2019}s folder, \(displayName), doesn\u{2019}t exist"
         case .notAFolder: "this Tab\u{2019}s folder, \(displayName), isn\u{2019}t a folder"
@@ -43,7 +50,7 @@ struct UnopenedProjectFolder: Equatable, Sendable {
         }
     }
 
-    private static func shown(_ path: String) -> String {
+    @MainActor private static func shown(_ path: String) -> String {
         VisibleFolder.text(ProjectPickerModel.abbreviate(path: path, homeDirectory: NSHomeDirectory()))
     }
 }

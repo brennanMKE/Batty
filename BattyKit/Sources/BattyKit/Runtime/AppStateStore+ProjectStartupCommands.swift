@@ -41,6 +41,30 @@ extension AppStateStore {
         return roots
     }
 
+    /// The same for a Project that isn't stored yet. When it opens here because
+    /// this Mac is its server, its Tabs will be in the Remote folder. While
+    /// this Mac's key isn't known the Remote folder is only a guess, so it never
+    /// comes before the root.
+    func localRoots(forNew project: Project, from session: SessionRuntime) -> [String] {
+        var roots: [String] = []
+        if project.opensRemotely, case .thisMac(let root)? = try? keptProjectOpenTarget(for: project) { roots.append(root) }
+        if !roots.contains(project.storedRootPath) { roots.append(project.storedRootPath) }
+        if project.opensRemotely, remoteServerDirectory.localServerKeyHashes.isEmpty,
+           !SessionTerminalHome.terminalTabs(of: session.tree).contains(where: \.isRemote),
+           let folder = project.remote?.rootPathOnThisMac(home: NSHomeDirectory()), !roots.contains(folder) {
+            roots.append(folder)
+        }
+        return roots
+    }
+
+    /// The folders the captured Session in `draft` is measured from as `draft`
+    /// is now, or nil when that Session is gone.
+    func localRoots(for draft: ProjectDraft) -> [String]? {
+        guard let session = draft.capturedFolders.sessionID.flatMap({ session(id: $0) }) else { return nil }
+        let project = draft.makeProject()
+        return projectStore.project(id: project.id) == nil ? localRoots(forNew: project, from: session) : localRoots(of: session, for: project)
+    }
+
     /// At launch: a Tab takes the command saved at the place it opened at when
     /// it is still there under the same title and nothing says the saved Tabs
     /// moved. That settles Tabs from a layout file without commands, and a
@@ -48,7 +72,14 @@ extension AppStateStore {
     /// lack those places; its Tabs are then settled when the whole layout
     /// matches the saved one. Any other Tab whose record
     /// disagrees with the Project is unsure; it is never given a guess.
-    func settleRestoredStartupCommands(of session: SessionRuntime, from project: Project) {
+    ///
+    /// `links` is what the disk said. Without an answer a Tab keeps its record.
+    /// Returns the Tabs that an answer could still settle, unless `isLast`;
+    /// `tabIDs` limits the pass to those.
+    @discardableResult
+    func settleRestoredStartupCommands(
+        of session: SessionRuntime, from project: Project, links: FolderLinks, tabIDs: Set<UUID>? = nil, isLast: Bool = true
+    ) -> Set<UUID> {
         let slots = project.layout.panes
         func saved(_ tab: TabRuntime) -> ProjectTab? {
             guard let seed = tab.projectBackgroundSeed, let index = seed.tab, slots.indices.contains(seed.slot) else { return nil }
@@ -63,10 +94,9 @@ extension AppStateStore {
             case .unsure: false
             }
         }
-        guard !open.isEmpty else { return }
-        let captured = SessionProjectCapture.capture(
-            session: session, root: project.storedRootPath, localRoots: localRoots(of: session, for: project),
-            remote: project.opensRemotely ? project.remote : nil, sessionRemote: session.oneOffRemote(for: project))
+        .filter { tabIDs?.contains($0.id) ?? true }
+        guard !open.isEmpty else { return [] }
+        let captured = startupCapture(of: session, for: project, links: links)
         let capturedPanes = captured.layout.panes
         let savedTabs = slots.flatMap(\.tabs)
         let recorded = live.map { (id: $0.id, command: StartupCommandText.normalized($0.projectStartupCommand)) }
@@ -103,13 +133,51 @@ extension AppStateStore {
             // Tabs that look alike may have been swapped.
             return savedTabs.allSatisfy { !$0.isSamePlace(as: candidate) || $0.commandText == candidate.commandText } ? candidate : nil
         }
-        for (tab, match) in open.map({ ($0, settled($0) ?? settledByLayout($0)) }) {
-            if let match {
+        let unanswered = Set(captured.origins.unanswered.compactMap { field -> UUID? in
+            guard case .tabDirectory(let slot, let index) = field else { return nil }
+            return captured.tabIDs[slot]?[index]
+        })
+        var waiting: Set<UUID> = []
+        for (tab, match) in open.map({ ($0, unanswered.contains($0.id) ? nil : settled($0) ?? settledByLayout($0)) }) {
+            if match == nil, unanswered.contains(tab.id) || (!isLast && !captured.folders.questions.isEmpty) {
+                waiting.insert(tab.id)
+            } else if let match {
                 tab.projectStartupCommand = match.startupCommand
                 tab.startupCommandRecord = .sure
             } else if tab.startupCommandRecord == .sure {
                 tab.startupCommandRecord = .unsure
             }
+        }
+        return isLast ? [] : waiting
+    }
+
+    private func startupCapture(of session: SessionRuntime, for project: Project, links: FolderLinks) -> SessionProjectCapture {
+        SessionProjectCapture.capture(
+            session: session, root: project.storedRootPath, localRoots: localRoots(of: session, for: project),
+            remote: project.opensRemotely ? project.remote : nil, sessionRemote: session.oneOffRemote(for: project), links: links, savedIn: project)
+    }
+
+    /// The second pass after launch. A Session that lost its Project meanwhile
+    /// is left alone.
+    func settleStartupCommandsWhenFoldersAnswer(_ waiting: [(session: SessionRuntime, tabs: Set<UUID>)]) {
+        func project(of session: SessionRuntime) -> Project? { session.projectID.flatMap { projectStore.project(id: $0) } }
+        startupCommandSettling = Task { [weak self] in
+            guard let folders = self?.localFolders else { return }
+            let links = await folders.links { [weak self] links in
+                var questions = FolderQuestions()
+                guard let self else { return questions }
+                for (session, _) in waiting {
+                    guard let project = project(of: session) else { continue }
+                    questions.formUnion(startupCapture(of: session, for: project, links: links).folders.questions)
+                }
+                return questions
+            }
+            guard let self else { return }
+            for (session, tabs) in waiting {
+                guard let project = project(of: session) else { continue }
+                settleRestoredStartupCommands(of: session, from: project, links: links, tabIDs: tabs)
+            }
+            startupCommandSettling = nil
         }
     }
 

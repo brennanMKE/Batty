@@ -40,6 +40,11 @@ public final class AppStateStore {
     /// What the folders of Tabs and Projects say, read off the main thread.
     /// Every look at a user's folder from the app goes through it.
     public let localFolders: LocalFolders
+    /// Save Session as Project and Update Project that wait for a folder, by
+    /// Session.
+    @ObservationIgnored var sessionSaveTasks: [UUID: Task<Void, Never>] = [:]
+    /// After launch, while restored Tabs' startup commands wait for a folder.
+    @ObservationIgnored var startupCommandSettling: Task<Void, Never>?
     /// Owns the footprint sampling timer (#0290). Constructed in `init` from
     /// this store's `preferences` — never started here, though: `start()` is
     /// production-only wiring (`BattyAppDelegate`), so constructing an
@@ -1993,15 +1998,19 @@ public final class AppStateStore {
             logger.notice("projects file not fully loaded; keeping the project links of \(linked.count, privacy: .public) restored session(s)")
             return
         }
+        var waiting: [(session: SessionRuntime, tabs: Set<UUID>)] = []
         for session in linked {
             guard let id = session.projectID else { continue }
             if let project = projectStore.project(id: id) {
-                settleRestoredStartupCommands(of: session, from: project)
+                // By the paths alone: the first Window doesn't wait for a disk.
+                let tabs = settleRestoredStartupCommands(of: session, from: project, links: FolderLinks(), isLast: false)
+                if !tabs.isEmpty { waiting.append((session, tabs)) }
                 continue
             }
             logger.notice("restored session \(session.id, privacy: .public) names a deleted project; restoring it as a plain session")
             session.unlinkProject()
         }
+        if !waiting.isEmpty { settleStartupCommandsWhenFoldersAnswer(waiting) }
     }
 
     deinit {

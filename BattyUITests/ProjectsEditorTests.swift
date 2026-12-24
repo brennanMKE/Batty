@@ -588,6 +588,35 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         XCTAssertEqual(stored["runStartupCommandsOnOpen"] as? Bool, true)
     }
 
+    /// The root starts as the first Tab's folder, which leaves the second Tab
+    /// outside until the folder above is typed.
+    @MainActor
+    func testTypingAHigherRootKeepsTheTabFolders() throws {
+        let root = try makeDirectory("folders-root")
+        for name in ["api", "web"] { _ = try makeDirectory(name, in: root) }
+        let tabs = ["api", "web"].map { ProjectFixture.tab(directory: $0) }
+        let project = ProjectFixture.project(name: "Folders", root: root, layout: ProjectFixture.terminal(tabs), preset: "singlePane")
+        let (app, _) = try launchApp(projects: [project])
+        defer { app.terminate() }
+
+        openThroughPicker("Folders", in: app)
+        XCTAssertNotNil(BattyCLI.waitForTopology(timeout: 10) { $0.sessions.contains { $0.name == "Folders" } }, "Folders did not open")
+        BattyUITestHarness.sessionRow(named: "Folders", in: app).rightClick()
+        let saveItem = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Save as New Project")).firstMatch
+        XCTAssertTrue(saveItem.waitForExistence(timeout: 5), "the Sidebar menu has no Save as New Project")
+        saveItem.click()
+
+        XCTAssertTrue(editorWindow(in: app).waitForExistence(timeout: 10))
+        let warning = element("project-editor.tab.2.directory.warning", in: app)
+        XCTAssertTrue(warning.waitForExistence(timeout: 5), "the Tab outside the root has no warning")
+        replaceText(in: "project-editor.root", with: root.path, app: app)
+        for (number, folder) in [(1, "api"), (2, "web")] {
+            let field = element("project-editor.tab.\(number).directory", in: app)
+            XCTAssertTrue(waitFor({ (field.value as? String) == folder }, timeout: 5), "Tab \(number) is in \(String(describing: field.value))")
+        }
+        XCTAssertFalse(warning.exists, "the warning stayed although the folder fits now")
+    }
+
     // MARK: - 7. Command Palette
 
     @MainActor

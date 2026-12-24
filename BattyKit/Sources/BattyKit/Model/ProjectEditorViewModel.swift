@@ -149,6 +149,8 @@ enum ProjectCopyOutcome: Equatable {
     /// The draft has Tabs, commands or views that the copy would replace.
     case needsConfirmation
     case noSession
+    /// A folder is being looked up; the copy follows, or one is on its way.
+    case waiting
 }
 
 enum ProjectPresetChange: Equatable {
@@ -205,9 +207,21 @@ final class ProjectEditorViewModel {
     @ObservationIgnored var openOnServer: (@MainActor (UUID) -> Void)?
     /// The Remote Terminals gate with a paired server: Open on Server is offered.
     @ObservationIgnored var onServerOffered: @MainActor () -> Bool = { false }
-    /// Reads the content window's selected Session for the given draft. Nil
-    /// when there is no Session. Called only from a button action.
-    @ObservationIgnored private let copySession: @MainActor (ProjectDraft) -> SessionCopy?
+    /// A Session for the given draft with what the disk said so far: the one
+    /// with the id, else the content window's selected one. Nil without one.
+    typealias CopySession = @MainActor (ProjectDraft, FolderLinks, UUID?) -> SessionCopy?
+    /// Called only from a button action, and again when its folders answered.
+    @ObservationIgnored private let copySession: CopySession
+    /// Copy from current Session waits for a folder.
+    @ObservationIgnored private(set) var copyTask: Task<Void, Never>?
+    private(set) var isCopyingSession = false
+    /// The running question about the links of captured folders, after another
+    /// root was typed or chosen.
+    @ObservationIgnored private(set) var linkCheck: Task<Void, Never>?
+    @ObservationIgnored private var askedLinks = FolderQuestions()
+    /// What a captured draft's folders on this Mac are measured from
+    /// (`AppStateStore.localRoots(for:)`).
+    @ObservationIgnored var capturedRoots: @MainActor (ProjectDraft) -> [String]? = { _ in nil }
     /// Closes the editor window without asking.
     @ObservationIgnored var closeWindow: @MainActor () -> Void
     /// Called with the Project as stored before the save (nil for a new one)
@@ -314,6 +328,8 @@ final class ProjectEditorViewModel {
     /// the entries of slots that no longer exist; `applyLayout`, loading a
     /// Project and Save clear it.
     @ObservationIgnored private var stash: [Int: [PaneContentKind: ProjectPane]] = [:]
+    /// The captured folders of the Panes in `stash`.
+    @ObservationIgnored private var stashedFolders: [Int: [PaneContentKind: CapturedFolders.Taken]] = [:]
     /// Stable identities for the Tabs of each slot, parallel to the draft's
     /// Tabs, so the inspector's rows keep their focus when an earlier Tab is
     /// removed. Missing entries fall back to a deterministic identity.
@@ -337,7 +353,7 @@ final class ProjectEditorViewModel {
         suggestName: (@MainActor (String) -> String?)? = nil,
         openProject: @escaping @MainActor (UUID) -> Void = { _ in },
         captureSession: @escaping @MainActor (String?) -> SessionProjectCapture? = { _ in nil },
-        copySession: (@MainActor (ProjectDraft) -> SessionCopy?)? = nil,
+        copySession: CopySession? = nil,
         closeWindow: @escaping @MainActor () -> Void = {},
         backgrounds: ProjectBackgroundLibrary? = nil,
         imageLibrary: BackgroundImagesModel? = nil,
@@ -371,7 +387,7 @@ final class ProjectEditorViewModel {
         self.defaultRoot = defaultRoot
         self.suggestName = suggestName
         self.openProject = openProject
-        self.copySession = copySession ?? { draft in
+        self.copySession = copySession ?? { draft, _, _ in
             let root = ProjectDraft.normalizedRoot(draft.rootPath)
             return captureSession(root.hasPrefix("/") ? root : nil).map { SessionCopy(capture: $0) }
         }
@@ -383,12 +399,6 @@ final class ProjectEditorViewModel {
     }
 
     // MARK: - Defaults
-
-    /// Looks at the disk and waits for it. Only `SaveSessionAsProject` still does.
-    static func fileSystemDirectoryExists(_ path: String) -> Bool {
-        var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
-    }
 
     /// `projectName`, which the folder's own files give, first, the folder's
     /// basename otherwise.
@@ -635,6 +645,7 @@ final class ProjectEditorViewModel {
             current.remote = nil
             current.opensOn = .thisMac
             current.captureNotes[.remoteServer] = nil
+            measureFromRoot(&current)
             draft = current
             return
         }
@@ -653,12 +664,22 @@ final class ProjectEditorViewModel {
             if current.isShared { current.opensOn = .remote }
         }
         current.captureNotes[.remoteServer] = nil
+        current.measureFoldersFromRemote()
+        measureFromRoot(&current)
         draft = current
     }
 
     func setRemoteRoot(_ path: String) {
-        guard draft?.remote != nil, draft?.remote?.rootPath != path else { return }
-        draft?.remote?.rootPath = path
+        guard var edited = draft, edited.remote != nil, edited.remote?.rootPath != path else { return }
+        edited.remote?.rootPath = path
+        edited.measureFoldersFromRemote()
+        measureFromRoot(&edited)
+        draft = edited
+    }
+
+    private func measureFromRoot(_ edited: inout ProjectDraft) {
+        guard !edited.capturedFolders.isEmpty else { return }
+        edited.measureFoldersFromRoot(localRoots: capturedRoots(edited))
     }
 
     /// A folder from the recent folders menu. Without a folder on this Mac it
@@ -673,8 +694,10 @@ final class ProjectEditorViewModel {
     }
 
     func setOpensOn(_ value: ProjectOpensOn) {
-        guard draft?.remote != nil, draft?.opensOn != value else { return }
-        draft?.opensOn = value
+        guard var edited = draft, edited.remote != nil, edited.opensOn != value else { return }
+        edited.opensOn = value
+        measureFromRoot(&edited)
+        draft = edited
     }
 
     /// Set only while a Shared Project's image hasn't arrived on this Mac.
@@ -704,7 +727,26 @@ final class ProjectEditorViewModel {
         return ProjectValidator.folders(of: project, opensRemotely: remoteGateOpen() && project.opensRemotely, viewsReadServers: viewsReadServers())
     }
 
+    /// Follows the links of captured folders that aren't inside the new root by
+    /// their path.
+    private func askForCapturedLinks() {
+        let questions = draft?.capturedFolders.questions ?? FolderQuestions()
+        guard questions != askedLinks else { return }
+        askedLinks = questions
+        linkCheck?.cancel()
+        linkCheck = nil
+        guard !questions.isEmpty, let id = draft?.id else { return }
+        linkCheck = Task { [weak self, folders] in
+            let links = await folders.links(for: questions)
+            guard !Task.isCancelled, let self, var edited = self.draft, edited.id == id else { return }
+            self.linkCheck = nil
+            edited.measureFolders(with: links)
+            self.draft = edited
+        }
+    }
+
     private func draftChanged() {
+        askForCapturedLinks()
         guard let draft else {
             stopAskingFolders()
             askedDraftID = nil
@@ -760,6 +802,16 @@ final class ProjectEditorViewModel {
         folderCheck = nil
         nameCheck?.cancel()
         nameCheck = nil
+        linkCheck?.cancel()
+        linkCheck = nil
+        askedLinks = FolderQuestions()
+        stopCopying()
+    }
+
+    private func stopCopying() {
+        copyTask?.cancel()
+        copyTask = nil
+        if isCopyingSession { isCopyingSession = false }
     }
 
     func validate() -> ProjectEditorValidation {
@@ -836,6 +888,7 @@ final class ProjectEditorViewModel {
         refreshTabImageStates(fresh: true)
         selectedSlot = 0
         stash = [:]
+        stashedFolders = [:]
         tabIdentities = [:]
         tabIdentityResets += 1
         isHandedInDraft = false
@@ -854,6 +907,7 @@ final class ProjectEditorViewModel {
         forgetConflicts()
         selectedSlot = 0
         stash = [:]
+        stashedFolders = [:]
         tabIdentities = [:]
         tabIdentityResets += 1
         isHandedInDraft = handedIn
@@ -901,6 +955,7 @@ final class ProjectEditorViewModel {
         var rebased = current
         var all = conflicts
         rebased.rebase(onto: stored, conflicts: &all)
+        if rebased.rootPath != current.rootPath || rebased.remote != current.remote || rebased.opensOn != current.opensOn { measureFromRoot(&rebased) }
         if all != conflicts { conflicts = all }
         baseline = baseline.map { current.rebasingBaseline($0, onto: stored) }
         return show(rebased, insteadOf: current)
@@ -914,6 +969,7 @@ final class ProjectEditorViewModel {
         if !after.layout.keepsTabs(of: before.layout) {
             let identities = Self.identities(for: after.layout, from: before.layout, known: { tabIDs(slot: $0, count: $1) })
             stash = [:]
+            stashedFolders = [:]
             tabIdentities = identities
             takenArrangements += 1
             let slot = min(selectedSlot, max(slotCount - 1, 0))
@@ -1260,10 +1316,17 @@ final class ProjectEditorViewModel {
 
     func setRootPath(_ path: String) {
         guard draft?.rootPath != path else { return }
-        draft?.rootPath = path
-        draft?.rootNeedsChoosing = false
-        draft?.captureNotes = [:]
+        takeRoot(path)
         saveError = nil
+    }
+
+    private func takeRoot(_ path: String) {
+        guard var edited = draft else { return }
+        edited.rootPath = path
+        edited.rootNeedsChoosing = false
+        edited.captureNotes[.root] = nil
+        measureFromRoot(&edited)
+        draft = edited
     }
 
     /// The folder picked with Choose…. Pre-fills the name only when it is
@@ -1271,9 +1334,7 @@ final class ProjectEditorViewModel {
     func applyChosenRoot(_ url: URL) {
         guard draft != nil else { return }
         let path = Project.standardizedRoot(url.path)
-        draft?.rootPath = path
-        draft?.rootNeedsChoosing = false
-        draft?.captureNotes = [:]
+        takeRoot(path)
         saveError = nil
         nameCheck?.cancel()
         nameCheck = nil
@@ -1374,7 +1435,9 @@ final class ProjectEditorViewModel {
         self.draft?.sessionSource?.layoutRestructured = true
         self.draft?.captureNotes = [:]
         self.draft?.captureOrigins = CaptureOrigins()
+        self.draft?.capturedFolders.release { field, _ in (field.folderSlot ?? 0) >= newCount }
         stash = stash.filter { $0.key < newCount }
+        stashedFolders = stashedFolders.filter { $0.key < newCount }
         tabIdentities = [:]
         tabIdentityResets += 1
         selectedSlot = min(selectedSlot, newCount - 1)
@@ -1389,12 +1452,14 @@ final class ProjectEditorViewModel {
         draft?.layout = layout
         draft?.captureNotes = [:]
         draft?.captureOrigins = CaptureOrigins()
+        draft?.capturedFolders = CapturedFolders()
         layoutReplaced()
     }
 
     private func layoutReplaced() {
         conflictsLosePlaces()
         stash = [:]
+        stashedFolders = [:]
         tabIdentities = [:]
         tabIdentityResets += 1
         selectedSlot = min(selectedSlot, max(slotCount - 1, 0))
@@ -1412,7 +1477,8 @@ final class ProjectEditorViewModel {
     @discardableResult
     func copyFromCurrentSession(confirmDiscard: Bool = false) -> ProjectCopyOutcome {
         guard let current = draft else { return .noSession }
-        guard let copy = copySession(current) else {
+        guard copyTask == nil else { return .waiting }
+        guard let copy = copySession(current, FolderLinks(), nil) else {
             saveError = String(localized: "There is no Session to copy from.", comment: "Project Editor: Copy from current Session with no Session open")
             return .noSession
         }
@@ -1420,11 +1486,34 @@ final class ProjectEditorViewModel {
             return .needsConfirmation
         }
         saveError = nil
+        guard !copy.capture.folders.questions.isEmpty else {
+            take(copy, into: current)
+            return .applied
+        }
+        let sessionID = copy.capture.folders.sessionID
+        isCopyingSession = true
+        copyTask = Task { [weak self, folders] in
+            let links = await folders.links { [weak self] links in
+                guard let self, let draft = self.draft else { return FolderQuestions() }
+                return self.copySession(draft, links, sessionID)?.capture.folders.questions ?? FolderQuestions()
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.stopCopying()
+            // Not into another draft, nor over what was set up meanwhile.
+            guard let draft = self.draft, draft.id == current.id, draft.layout == current.layout,
+                  let copy = self.copySession(draft, links, sessionID) else { return }
+            self.take(copy, into: draft)
+        }
+        return .waiting
+    }
+
+    private func take(_ copy: SessionCopy, into current: ProjectDraft) {
         var edited = current
         edited.layout = copy.capture.layout
         edited.captureNotes = copy.capture.notes
         edited.captureNotes[.remoteServer] = copy.remoteNote
         edited.captureOrigins = copy.capture.origins
+        edited.capturedFolders = copy.capture.folders
         edited.sessionSource = nil
         let root = ProjectDraft.normalizedRoot(current.rootPath)
         if root.isEmpty, (copy.remote ?? current.remote) != nil {
@@ -1440,7 +1529,6 @@ final class ProjectEditorViewModel {
         if edited.remote != nil { edited.dropPlaceholderRoot() }
         draft = edited
         layoutReplaced()
-        return .applied
     }
 
     /// The answer to `.needsConfirmation(droppedSlots:)`. Does nothing if other
@@ -1482,7 +1570,14 @@ final class ProjectEditorViewModel {
         // Not the ones derived from the place: a Tab that moved to another Pane
         // may have taken them along.
         tabIdentities[slot] = replacement.tabs.map { _ in UUID() }
+        let folders = draft?.capturedFolders.take(slot: slot)
+        stashedFolders[slot, default: [:]][pane.kind] = folders
         updateSelectedPane { $0 = replacement }
+        if let taken = stashedFolders[slot]?.removeValue(forKey: kind), var edited = draft {
+            let changes = edited.capturedFolders.putBack(taken)
+            edited.apply(changes)
+            draft = edited
+        }
     }
 
     func addTab() {
@@ -1501,6 +1596,7 @@ final class ProjectEditorViewModel {
         tabIdentities[selectedSlot] = ids
         draft?.captureNotes = [:]
         draft?.captureOrigins = CaptureOrigins()
+        draft?.capturedFolders.removeTab(index, slot: selectedSlot)
         draft?.sessionSource?.layoutRestructured = true
         updateSelectedPane { $0.tabs.remove(at: index) }
     }
@@ -1510,6 +1606,7 @@ final class ProjectEditorViewModel {
     private func setTabDirectory(slot: Int, _ index: Int, _ path: String) {
         guard panes.indices.contains(slot), panes[slot].tabs.indices.contains(index), panes[slot].tabs[index].workingDirectory != path else { return }
         draft?.captureNotes[.tabDirectory(slot: slot, tab: index)] = nil
+        draft?.capturedFolders.release(.tabDirectory(slot: slot, tab: index))
         updateTab(slot: slot, index) { $0.workingDirectory = path }
     }
     func setTabCommand(_ index: Int, _ command: String) { updateTab(index) { $0.startupCommand = command } }
@@ -1552,6 +1649,7 @@ final class ProjectEditorViewModel {
     private func setRepositoryPath(slot: Int, _ path: String) {
         guard panes.indices.contains(slot), (panes[slot].repositoryPath ?? "") != path else { return }
         draft?.captureNotes[.repository(slot: slot)] = nil
+        draft?.capturedFolders.release(.repository(slot: slot))
         updatePane(slot) { pane in
             guard pane.kind == .gitStatus else { return }
             pane.repositoryPath = path
@@ -1630,9 +1728,11 @@ final class ProjectEditorViewModel {
         // Choosing the same folder is still a choice.
         if let tab = place.tab {
             draft?.captureNotes[.tabDirectory(slot: place.slot, tab: tab)] = nil
+            draft?.capturedFolders.release(.tabDirectory(slot: place.slot, tab: tab))
             setTabDirectory(slot: place.slot, tab, relative)
         } else {
             draft?.captureNotes[.repository(slot: place.slot)] = nil
+            draft?.capturedFolders.release(.repository(slot: place.slot))
             setRepositoryPath(slot: place.slot, relative)
         }
         return true

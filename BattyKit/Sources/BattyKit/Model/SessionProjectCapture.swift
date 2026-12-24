@@ -49,6 +49,8 @@ struct SessionProjectCapture: Equatable {
     var leftOutViews: [LeftOutView] = []
     /// Where each captured Tab and view was.
     var origins = CaptureOrigins()
+    /// The folder behind each captured Tab and Git Status Pane.
+    var folders = CapturedFolders()
     /// The runtime Tab behind each captured Tab, by slot, for Terminal Panes.
     var tabIDs: [Int: [UUID]] = [:]
     /// The runtime Tabs saved as the root only because they are remote and
@@ -87,6 +89,16 @@ struct SessionProjectCapture: Equatable {
     /// from its own server's folder; `sessionRemote`'s folder counts when both
     /// are one server.
     ///
+    /// `links` is what the disk said. A folder that isn't in the root by its
+    /// path and has no answer is in `folders.questions`, or counts as one whose
+    /// disk doesn't answer.
+    ///
+    /// `project` is the Session's Project as stored now. A Tab that couldn't use
+    /// its folder is saved with it while the Tab is still where Batty put it and
+    /// `project` still has that folder; nil counts as having it. `base`, for a
+    /// draft that is compared with it, counts too: a folder changed in the
+    /// Project meanwhile is no change in this Session.
+    ///
     /// `gitDirectory` reads a Git Status Pane's folder; the default reads the
     /// live content, and tests supply their own so no real watcher starts.
     @MainActor
@@ -97,6 +109,9 @@ struct SessionProjectCapture: Equatable {
         homeDirectory: String = NSHomeDirectory(),
         remote: ProjectRemote? = nil,
         sessionRemote: ProjectRemote? = nil,
+        links: FolderLinks,
+        savedIn project: Project? = nil,
+        base: Project? = nil,
         gitDirectory: @MainActor (PaneRuntime) -> String? = { pane in
             if let restoring = pane.content as? RemoteViewRestoringPaneContent, case .gitStatus(let path) = restoring.restored.spec { return path }
             return (pane.content as? GitStatusPaneContent)?.directoryPath
@@ -121,22 +136,19 @@ struct SessionProjectCapture: Equatable {
             rootIsFallback = true
         }
 
-        func relativeLocalPath(of path: String) -> String? {
-            for folder in localRoots.isEmpty ? [root] : localRoots {
-                if let relative = relativePath(of: path, in: folder) { return relative }
-            }
-            return nil
+        // Nothing is measured from the placeholder.
+        var folders = CapturedFolders(root: root, localRoots: rootIsFallback ? [] : localRoots.isEmpty ? [root] : localRoots, links: links)
+        folders.sessionID = session.id
+        func serverHome(_ pin: String) -> String? {
+            SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: tree).filter { $0.remote?.server.pin == pin })
         }
-        var servers: [String: (folder: String, home: String?)] = [:]
-        for server in [sessionRemote, remote].compactMap({ $0 }) where servers[server.serverKeyHash] == nil {
-            let tabs = SessionTerminalHome.terminalTabs(of: tree).filter { $0.remote?.server.pin == server.serverKeyHash }
-            servers[server.serverKeyHash] = (server.rootPath, SessionTerminalHome.serverHome(of: tabs))
+        let servers = [sessionRemote, remote].compactMap { $0 }
+        for server in servers { folders.addServer(server.serverKeyHash, folder: server.rootPath, home: serverHome(server.serverKeyHash)) }
+        let hasServerFolder = folders.hasServerFolder
+        // The user may choose one of these for the Project later.
+        for pin in SessionTerminalHome.terminalTabs(of: tree).compactMap({ $0.remote?.server.pin }) {
+            folders.addServer(pin, folder: "", home: serverHome(pin))
         }
-        func relativeServerPath(of path: String, on pin: String?) -> String? {
-            guard let pin, let server = servers[pin] else { return nil }
-            return remoteRelativePath(of: path, in: server.folder, home: server.home)
-        }
-        let hasServerFolder = servers.values.contains { !$0.folder.isEmpty }
         var remoteTabsWithoutAServer: Set<UUID> = []
         var slot = 0
         var notes: [ProjectEditorField: String] = [:]
@@ -149,6 +161,17 @@ struct SessionProjectCapture: Equatable {
         var focusedSlot = 0
         var fractions: [[Double]] = []
         if let homeRootNote { notes[.root] = homeRootNote }
+
+        let saved = project.map { [$0] + [base].compactMap { $0 } }
+        let savedFolders = saved.map { Set($0.flatMap { $0.layout.panes.flatMap(\.tabs).map(\.workingDirectory) }) }
+        let savedPaths = saved.map { Set($0.flatMap { project in project.layout.panes.flatMap(\.tabs).compactMap { project.resolvedPath($0.workingDirectory) } }) }
+        func meantFolder(of tab: TabRuntime, in cwd: String) -> UnopenedProjectFolder? {
+            guard let meant = tab.unopenedProjectFolder, let openedAt = meant.openedAt, let path = meant.path,
+                  savedFolders?.contains(meant.relative) ?? true || savedPaths?.contains(path) ?? true,
+                  folders.isSameFolder(cwd, openedAt)
+            else { return nil }
+            return meant
+        }
 
         func capturePane(_ pane: PaneRuntime) -> ProjectPane {
             defer { slot += 1 }
@@ -171,7 +194,7 @@ struct SessionProjectCapture: Equatable {
                     // A remote Tab's folder is only ever relative to a server folder.
                     if tab.isRemote {
                         let cwd = SessionTerminalHome.remoteFolder(of: tab)
-                        if let relative = cwd.flatMap({ relativeServerPath(of: $0, on: tab.remote?.server.pin) }) {
+                        if let relative = cwd.flatMap({ folders.add($0, at: field, on: origin).path }) {
                             directory = relative
                         } else if hasServerFolder || remote == nil {
                             if cwd == nil { origins.unknownFolders.insert(field) }
@@ -179,8 +202,13 @@ struct SessionProjectCapture: Equatable {
                             notes[field] = CaptureText.resetTab(from: origin, to: opensIn, isMeasured: cwd != nil)
                         }
                     } else if let cwd = workingDirectory(of: tab) {
-                        if let relative = relativeLocalPath(of: cwd) {
+                        let meant = meantFolder(of: tab, in: cwd)
+                        let measured = folders.add(meant?.path ?? cwd, at: field, on: origin, meant: meant)
+                        if let relative = measured.path {
                             directory = relative
+                        } else if measured.isUnanswered {
+                            origins.unanswered.insert(field)
+                            notes[field] = CaptureText.unansweredTab(keepsSaved: false)
                         } else {
                             notes[field] = CaptureText.resetTab(from: origin, to: opensIn, isMeasured: false)
                         }
@@ -196,16 +224,12 @@ struct SessionProjectCapture: Equatable {
                 origins.views[slot] = origin
                 if let path = gitDirectory(pane) {
                     let server = pane.source.server
-                    let relative: String? = if let server {
-                        relativeServerPath(of: path, on: server.pin)
-                    } else if rootIsFallback {
-                        // Nothing is measured from the placeholder.
-                        nil
-                    } else {
-                        relativeLocalPath(of: Project.standardizedRoot(path))
-                    }
-                    if let relative {
+                    let measured = folders.add(path, at: .repository(slot: slot), on: origin)
+                    if let relative = measured.path {
                         repository = relative == "." ? nil : relative
+                    } else if measured.isUnanswered {
+                        origins.unanswered.insert(.repository(slot: slot))
+                        notes[.repository(slot: slot)] = CaptureText.unansweredView(keepsSaved: false)
                     } else {
                         notes[.repository(slot: slot)] = CaptureText.resetView(from: origin, to: opensIn, isMeasured: server != nil, projectPin: remote?.serverKeyHash)
                     }
@@ -259,7 +283,7 @@ struct SessionProjectCapture: Equatable {
             return .split(direction: direction, children: children)
         }
 
-        let kept = Self.localLayout(of: tree.root, keeping: Set(servers.keys))
+        let kept = Self.localLayout(of: tree.root, keeping: Set(servers.map(\.serverKeyHash)))
         var topology = kept.root.map(captureNode) ?? .pane(.terminal())
         // `PaneLayout.apply` builds the 2x2 grid column-major; the Project
         // preset is row-major. Reorder the slots so both read as the grid.
@@ -288,6 +312,8 @@ struct SessionProjectCapture: Equatable {
             }
             notes = Dictionary(uniqueKeysWithValues: notes.map { (moved($0.key), $0.value) })
             origins.unknownFolders = Set(origins.unknownFolders.map(moved))
+            origins.unanswered = Set(origins.unanswered.map(moved))
+            folders.reorder(moved)
         }
         return SessionProjectCapture(
             layout: ProjectLayout(
@@ -302,6 +328,7 @@ struct SessionProjectCapture: Equatable {
             notes: notes,
             leftOutViews: kept.leftOut,
             origins: origins,
+            folders: folders,
             tabIDs: tabIDs,
             remoteTabsWithoutAServer: remoteTabsWithoutAServer,
             paneIDs: paneIDs
@@ -365,17 +392,51 @@ struct SessionProjectCapture: Equatable {
         .split(direction: .vertical, children: [.pane(.terminal()), .pane(.terminal())]),
     ])
 
-    /// `path` relative to `root`, "." for the root itself, or nil when it lies
-    /// outside. Compared lexically first; if that fails, again with symlinks
-    /// resolved on both sides (`/tmp` and `/private/tmp` name one folder).
-    static func relativePath(of path: String, in root: String) -> String? {
+    /// This capture with the folder the Project has saved for each Tab and
+    /// Git Status Pane whose disk didn't answer. `base` is the Project as
+    /// `session` last matched it.
+    @MainActor
+    func keepingUnansweredFolders(of session: SessionRuntime, base: Project?) -> SessionProjectCapture {
+        guard let base, !origins.unanswered.isEmpty else { return self }
+        let tabs = session.tree.allPanes.flatMap(\.tabs)
+        let slotsMatch = layout.hasSameArrangement(as: base.layout)
+        var result = self
+        let kept = result.folders.keepSaved { field in
+            switch field {
+            case .tabDirectory(let slot, let index):
+                // By the Tab's own place in the Project, since it may have moved.
+                guard let id = tabIDs[slot]?[index], let runtime = tabs.first(where: { $0.id == id }),
+                      let seed = runtime.projectBackgroundSeed, let tab = seed.tab else { return nil }
+                // After a save that couldn't match the Tabs, the place can be
+                // another Tab's.
+                guard runtime.startupCommandRecord != .unsure || (slotsMatch && seed.slot == slot && tab == index) else { return nil }
+                return base.layout.folder(at: .tabDirectory(slot: seed.slot, tab: tab))
+            case .repository:
+                return slotsMatch ? base.layout.folder(at: field) : nil
+            default:
+                return nil
+            }
+        }
+        for (field, folder) in kept {
+            result.layout.setFolder(folder, at: field)
+            result.notes[field] = CaptureText.unanswered(field, keepsSaved: true)
+        }
+        return result
+    }
+
+    /// `path` relative to `root`. Compared as they are first; if that fails,
+    /// again with the links followed on both sides (`/tmp` and `/private/tmp`
+    /// name one folder).
+    static func relativePath(of path: String, in root: String, links: FolderLinks) -> RelativeFolder {
         let candidate = Project.standardizedRoot(path)
         let base = Project.standardizedRoot(root)
-        guard candidate.hasPrefix("/"), base.hasPrefix("/") else { return nil }
-        if let relative = lexicalRelativePath(candidate, in: base) { return relative }
-        let resolvedCandidate = URL(fileURLWithPath: candidate).resolvingSymlinksInPath().path
-        let resolvedBase = URL(fileURLWithPath: base).resolvingSymlinksInPath().path
-        return lexicalRelativePath(resolvedCandidate, in: resolvedBase)
+        guard candidate.hasPrefix("/"), base.hasPrefix("/") else { return .outside }
+        if let relative = lexicalRelativePath(candidate, in: base) { return .inside(relative) }
+        switch (links.resolved(candidate), links.resolved(base)) {
+        case (.path(let candidate), .path(let base)): return lexicalRelativePath(candidate, in: base).map(RelativeFolder.inside) ?? .outside
+        case (.notAsked, _), (_, .notAsked): return .notAsked
+        default: return .noAnswer
+        }
     }
 
     /// `path` relative to a folder on a server, lexically. A `~/…` root
@@ -402,7 +463,7 @@ struct SessionProjectCapture: Equatable {
         return rest == "/" ? "~" : "~" + rest
     }
 
-    private static func lexicalRelativePath(_ path: String, in root: String) -> String? {
+    static func lexicalRelativePath(_ path: String, in root: String) -> String? {
         if path == root { return "." }
         let prefix = root.hasSuffix("/") ? root : root + "/"
         guard path.hasPrefix(prefix) else { return nil }
@@ -475,6 +536,7 @@ struct SessionProjectCapture: Equatable {
         draft.captureNotes = notes
         draft.leftOutViews = leftOutViews
         draft.captureOrigins = origins
+        draft.capturedFolders = folders
         draft.rootNeedsChoosing = rootIsFallback
         return draft
     }
@@ -490,6 +552,7 @@ struct SessionProjectCapture: Equatable {
         draft.captureNotes = notes
         draft.leftOutViews = leftOutViews
         draft.captureOrigins = origins
+        draft.capturedFolders = folders
         return draft
     }
 }

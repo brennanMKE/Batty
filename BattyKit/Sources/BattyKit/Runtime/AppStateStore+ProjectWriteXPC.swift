@@ -77,6 +77,23 @@ extension AppStateStore {
             _ = await localFolders.names(of: root)
         }
 
+        // Before the stored Project and the Session are read.
+        var links = FolderLinks()
+        if let sessionID {
+            let isEdit = storedID != nil
+            links = await folderLinks { [self] links in
+                guard let session = self.session(id: sessionID) else { return FolderQuestions() }
+                guard isEdit else {
+                    return SaveSessionAsProject.questions(
+                        for: session, destination: .newProject, place: Self.newProjectPlace(for: session, request: request, server: remoteServer), store: self, links: links)
+                }
+                guard let stored = storedID.flatMap({ self.projectStore.project(id: $0) }) else { return FolderQuestions() }
+                let placed = Self.placed(stored, by: request, server: remoteServer)
+                let sessionRemote = Self.sessionRemote(of: session, stored: stored, placed: placed, request: request)
+                return SaveSessionAsProject.questions(for: session, onto: placed, sessionRemote: sessionRemote, store: self, links: links)
+            }
+        }
+
         // No `await` from here to the save: the Project is read, changed and
         // saved in one stretch, so nothing saved during the waits is undone.
         if let problem = projectFileProblemForXPC() { return .failure(problem) }
@@ -103,7 +120,7 @@ extension AppStateStore {
             if var kept = stored {
                 let placed = Self.placed(kept, by: request, server: remoteServer)
                 let sessionRemote = Self.sessionRemote(of: session, stored: kept, placed: placed, request: request)
-                var draft = SaveSessionAsProject.draft(for: session, onto: placed, sessionRemote: sessionRemote, store: self)
+                var draft = SaveSessionAsProject.draft(for: session, onto: placed, sessionRemote: sessionRemote, store: self, links: links)
                 let captured = draft.makeProject().layout
                 switch Self.settleSessionLayout(&draft, stored: kept, placed: placed) {
                 case .failure(let message): return .failure(message)
@@ -125,7 +142,7 @@ extension AppStateStore {
                 kept.layout = draft.makeProject().layout
                 base = kept
             } else {
-                let draft = SaveSessionAsProject.draft(for: session, destination: .newProject, place: Self.newProjectPlace(for: session, request: request, server: remoteServer), store: self)
+                let draft = SaveSessionAsProject.draft(for: session, destination: .newProject, place: Self.newProjectPlace(for: session, request: request, server: remoteServer), store: self, links: links)
                 sessionSource = draft.sessionSource
                 base = draft.makeProject()
                 base.isShared = false

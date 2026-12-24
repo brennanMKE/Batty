@@ -1465,6 +1465,23 @@ equal sizes, #0255), startup commands, automatic Tab titles, Process Status
 pids, and a non-Terminal Pane's placeholder Tab. A Tab or repository outside
 the root is stored as the root and flagged with a warning on its field.
 
+**Folders on a disk that doesn't answer (#1124):** a capture never looks at a
+disk. A folder that is inside the root by its path needs none. For any other,
+Batty follows the links of the folder and the root off the main thread
+(`FolderLinks`), for a second at most, and then opens the editor. A folder that
+didn't answer has a warning: it is saved as the root, or in Update Project keeps
+the folder the Project has. The same goes for Copy from current Session, for
+`batty project create` and `edit` with `--from-session`, and for restored
+Sessions at launch, which settle such Tabs' startup commands a moment later.
+
+**Another root (#1168):** until it is saved, the draft keeps the full folder of
+each captured Tab and Git Status Pane (`CapturedFolders`), also for Update
+Project and Copy from current Session. Choosing or typing another root, server
+or Remote folder measures them again from there, and a warning goes away only
+when its folder fits. A folder that the user has set in the editor stays, and
+so do the folders of a Project that was not captured: those are relative on
+purpose and move with the root.
+
 **Entry points** (none has a shortcut or a `ShortcutAction`):
 
 - Sidebar row context menu: "Save as Project..." (after Mute Notifications,

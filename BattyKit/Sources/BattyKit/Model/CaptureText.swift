@@ -44,6 +44,9 @@ struct CaptureOrigins: Equatable {
     var measuredFor: ProjectRemote?
     /// The noted server Tabs whose folder wasn't known.
     var unknownFolders: Set<ProjectEditorField> = []
+    /// The noted ones on this Mac whose disk didn't answer. Their notes stay
+    /// as they are.
+    var unanswered: Set<ProjectEditorField> = []
 
     /// `notes` with the texts for reset folders, and the line for what opens
     /// on another computer than it was on, as `project` is now. Each Tab and
@@ -60,7 +63,7 @@ struct CaptureOrigins: Equatable {
                 let field = ProjectEditorField.tabDirectory(slot: slot, tab: index)
                 if notes[field] == nil {
                     keptTabs.append(place)
-                } else {
+                } else if !unanswered.contains(field) {
                     notes[field] = CaptureText.resetTab(from: place, to: tabsOpen, isMeasured: isMeasured && !unknownFolders.contains(field))
                 }
             }
@@ -69,7 +72,7 @@ struct CaptureOrigins: Equatable {
             let field = ProjectEditorField.repository(slot: slot)
             if notes[field] == nil {
                 keptViews.append(place)
-            } else {
+            } else if !unanswered.contains(field) {
                 notes[field] = CaptureText.resetView(from: place, to: viewsOpen, isMeasured: isMeasured, projectPin: project.remote?.serverKeyHash)
             }
         }
@@ -139,6 +142,24 @@ enum CaptureText {
                 localized: "This view was showing a repository on a server. It is set to the Project's folder, and reads this Mac when the Project opens on this Mac. Choose a folder inside the Project's folder to change it.",
                 comment: "Project Editor: a captured server Git Status folder that could not be kept")
         }
+    }
+
+    /// A Tab whose folder couldn't be compared with the Project's.
+    static func unansweredTab(keepsSaved: Bool) -> String {
+        keepsSaved
+            ? String(localized: "Batty couldn't check this folder, because its disk isn't answering. The Tab keeps its saved folder.", comment: "Project Editor: a captured Tab whose folder is on a disk or server that doesn't answer, in Update Project")
+            : String(localized: "Batty couldn't check this folder, because its disk isn't answering. The Tab is saved in the Project's root folder.", comment: "Project Editor: a captured Tab whose folder is on a disk or server that doesn't answer")
+    }
+
+    /// The same for a Git Status Pane.
+    static func unansweredView(keepsSaved: Bool) -> String {
+        keepsSaved
+            ? String(localized: "Batty couldn't check this folder, because its disk isn't answering. The view keeps its saved folder.", comment: "Project Editor: a captured Git Status folder on a disk or server that doesn't answer, in Update Project")
+            : String(localized: "Batty couldn't check this folder, because its disk isn't answering. The view is saved with the Project's root folder.", comment: "Project Editor: a captured Git Status folder on a disk or server that doesn't answer")
+    }
+
+    static func unanswered(_ field: ProjectEditorField, keepsSaved: Bool) -> String {
+        if case .repository = field { unansweredView(keepsSaved: keepsSaved) } else { unansweredTab(keepsSaved: keepsSaved) }
     }
 
     /// How many of `tabs` and `views` open on another computer than the one
