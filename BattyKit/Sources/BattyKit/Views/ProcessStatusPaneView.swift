@@ -341,7 +341,7 @@ struct ProcessStatusPaneView: View {
                 if followByName {
                     content.retarget(to: .followingName(process.name), seedPid: process.id)
                 } else {
-                    content.retarget(to: .pinned(process.id))
+                    content.pin(process: process)
                 }
                 pickerRequest = nil
             },

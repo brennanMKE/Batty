@@ -455,6 +455,13 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewSta
         source.pin(child: child)
     }
 
+    /// Pins a row of the "Pick a Running Process…" list. On a server, a pid
+    /// that names another process by now, or later, ends as exited.
+    public func pin(process: ProcessInspector.RunningProcess) {
+        resetForRetarget(.pinned(process.id))
+        source.pin(process: process)
+    }
+
     // MARK: - On-demand disclosures (§1.7/§3.4 — never per-tick)
 
     /// The view binds its `DisclosureGroup(isExpanded:)` directly to

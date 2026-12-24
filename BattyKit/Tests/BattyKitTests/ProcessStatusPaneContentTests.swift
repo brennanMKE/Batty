@@ -950,6 +950,19 @@ struct ProcessStatusPaneContentTests {
         #expect(fake.pausedCalls.isEmpty)
     }
 
+    @Test func aPickOnThisMacIsUnchanged() {
+        let fake = FakeProcessStatusSource()
+        let content = ProcessStatusPaneContent(target: .followingName("node"), source: fake)
+        content.setUp(visible: true)
+        content.pin(process: ProcessInspector.RunningProcess(id: 7, name: "vite", startSeconds: 1_700_000_000))
+        #expect(content.target == .pinned(7))
+        #expect(content.snapshot == nil)
+        #expect(fake.retargets.count == 1)
+        #expect(fake.retargets.first?.target == .pinned(7))
+        #expect(fake.retargets.first?.seedPid == nil)
+        #expect(fake.pins.isEmpty)
+    }
+
     @Test func setUpVisibleResumesTheSourceAndSetUpHiddenLeavesItPaused() {
         let visibleFake = FakeProcessStatusSource()
         let visible = ProcessStatusPaneContent(target: .pinned(7), source: visibleFake)

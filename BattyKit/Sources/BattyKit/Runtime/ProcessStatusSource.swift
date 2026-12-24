@@ -71,6 +71,10 @@ public protocol ProcessStatusSource: AnyObject {
     /// the pid now names another process, the target ends as `.exited`
     /// without sampling it. Paused and running behave as in `retarget`.
     func pin(child: ProcessInspector.ChildProcess)
+    /// Retargets to `.pinned(process.id)` for a row of `runningProcesses()`.
+    /// A server's source also expects the row's start time. A requirement,
+    /// not extension-only, so that version dispatches dynamically.
+    func pin(process: ProcessInspector.RunningProcess)
     func refresh() async
     func stop()
     /// The pid a `.followingName` target currently follows; nil otherwise.
@@ -115,6 +119,10 @@ public struct ProcessStatusListing<Element> {
 extension ProcessStatusListing: Equatable where Element: Equatable {}
 
 extension ProcessStatusSource {
+    public func pin(process: ProcessInspector.RunningProcess) {
+        retarget(.pinned(process.id), seedPid: nil)
+    }
+
     public func openFileListing(pid: pid_t) async -> ProcessStatusListing<ProcessInspector.OpenFileDescriptor>? {
         await openFiles(pid: pid).map { ProcessStatusListing(items: $0, totalCount: $0.count) }
     }

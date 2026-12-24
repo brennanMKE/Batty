@@ -45,14 +45,18 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
     /// The terminal a `.followingTab` target resolved to.
     private(set) var followedTerminalID: String?
     /// The pinned process expected under the pid (as saved before Batty
-    /// quit, or the child *Watch this instead* pinned), until the first
+    /// quit, or as listed when the user chose it), until the first
     /// reading confirms it. Its start time goes with the open, so a server
     /// sends `exited` for a pid now held by another process; a server that
     /// ignores it is checked here against the reading's start time. A record
     /// saved with only a name is checked by name.
     private var expectedPin: RemotePinnedProcess?
-    /// The start time of the pinned process, from the latest reading of it.
-    private var readStartedAt: Date?
+    /// The start time in the first running reading of the pinned process. A
+    /// pid is reused and the gateway repeats the same open after a drop, so
+    /// every later reading is compared with it.
+    private var confirmedStart: Date?
+    /// The process in the latest running reading, whatever the target.
+    private var latestRead: (pid: Int32, startedAt: Date)?
     /// The optional `process` groups from the latest `opened`.
     private var openedGroups: [String] = []
 
@@ -105,7 +109,7 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
     var pinnedProcess: RemotePinnedProcess? {
         guard case .pinned(let pid) = target else { return nil }
         if let snapshot = latest?.snapshot, snapshot.pid == pid, latest?.runState != .permissionDenied {
-            return RemotePinnedProcess(name: snapshot.name, startedAt: readStartedAt)
+            return RemotePinnedProcess(name: snapshot.name, startedAt: confirmedStart)
         }
         return expectedPin
     }
@@ -131,8 +135,24 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
     }
 
     /// `seedPid` is ignored: the server picks a name's oldest process itself.
+    /// Pinning the process now shown (*Stop Following by Name*) expects that
+    /// very process.
     public func retarget(_ newTarget: ProcessStatusPaneContent.Target?, seedPid: pid_t?) {
-        retarget(newTarget, expecting: nil)
+        var shown: RemotePinnedProcess?
+        if case .pinned(let pid) = newTarget, let snapshot = latest?.snapshot, snapshot.pid == pid,
+           let latestRead, latestRead.pid == Int32(pid) {
+            shown = RemotePinnedProcess(name: snapshot.name, startedAt: latestRead.startedAt)
+        }
+        retarget(newTarget, expecting: shown)
+    }
+
+    public func pin(process: ProcessInspector.RunningProcess) {
+        guard process.startSeconds > 0 else {
+            retarget(.pinned(process.id), expecting: nil)
+            return
+        }
+        let startedAt = ProcessSnapshotMapping.startDate(seconds: process.startSeconds, microseconds: process.startMicroseconds)
+        retarget(.pinned(process.id), expecting: RemotePinnedProcess(name: process.name, startedAt: startedAt))
     }
 
     public func pin(child: ProcessInspector.ChildProcess) {
@@ -145,7 +165,8 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
         endSubscription()
         target = newTarget
         expectedPin = pin
-        readStartedAt = nil
+        confirmedStart = nil
+        latestRead = nil
         lastSeq = nil
         latest = nil
         hasPendingDelivery = false
@@ -287,15 +308,17 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
                                    lastSeenAt: last?.lastSeenAt ?? last?.lastSampleAt, hasNoSelection: false))
     }
 
-    /// The expected pinned process is gone or its pid names another process:
-    /// the exited banner, with nothing of the other process shown, and no
-    /// more reads.
+    /// The pinned process is gone or its pid names another process: the
+    /// exited banner over the last reading of the right one, if there was
+    /// any, with nothing of the other process shown, and no more reads.
+    /// `expectedPin` stays, so a layout saved now still names the process.
     private func pinnedProcessReplaced() {
         logger.info("process-status: pinned process on \(self.server.logLabel, privacy: .public) is gone or its pid was reused, tombstoning")
-        expectedPin = nil
         subscription?.cancel()
         subscription = nil
-        settle(ProcessStatusSample(runState: .exited, snapshot: nil, lastSampleAt: nil, lastSeenAt: nil, hasNoSelection: false))
+        let last = confirmedStart == nil ? nil : latest
+        settle(ProcessStatusSample(runState: .exited, snapshot: last?.snapshot, lastSampleAt: last?.lastSampleAt,
+                                   lastSeenAt: last?.lastSeenAt ?? last?.lastSampleAt, hasNoSelection: false))
     }
 
     private func record(_ sample: ProcessStatusSample) {
@@ -335,8 +358,15 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
                 }
                 if decoded.runState == .running { self.expectedPin = nil }
             }
-            if case .pinned(let pid) = target, decoded.runState == .running, let process = decoded.process, process.pid == Int32(pid) {
-                readStartedAt = process.startedAt
+            if case .pinned = target, let confirmedStart, Self.isAnotherProcess(decoded, startedAt: confirmedStart) {
+                pinnedProcessReplaced()
+                return
+            }
+            if decoded.runState == .running, let process = decoded.process {
+                latestRead = (process.pid, process.startedAt)
+                if case .pinned(let pid) = target, process.pid == Int32(pid), confirmedStart == nil {
+                    confirmedStart = process.startedAt
+                }
             }
             if !ProcessSnapshotMapping.knownRunStates.contains(decoded.runState),
                loggedRunStates.insert(decoded.runState.rawValue).inserted {
@@ -369,13 +399,23 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
             subscription = nil
             if error.kind == .gone, case .followingTab = target {
                 tombstone()
-            } else if error.kind == .gone, case .pinned = target, expectedPin != nil {
+            } else if error.kind == .gone, case .pinned = target, expectedPin != nil || confirmedStart != nil {
                 pinnedProcessReplaced()
             } else {
                 logger.info("processes/1 process on \(self.server.logLabel, privacy: .public) ended: \(error.kind.rawValue, privacy: .public)")
                 onStatus?(.stopped(error))
             }
         }
+    }
+
+    /// Whether a reading of a pid is of another process than the one read
+    /// there before, which started at `startedAt`. A process that could be
+    /// read and no longer can is another user's (`ProcessFollower` in Belfry
+    /// decides the same). A reading without a process says nothing.
+    private static func isAnotherProcess(_ snapshot: BelfryProtocol.ProcessSnapshot, startedAt: Date) -> Bool {
+        if snapshot.runState == .permissionDenied { return true }
+        guard let read = snapshot.process?.startedAt else { return false }
+        return !ProcessesService.startTimesMatch(startedAt, read)
     }
 
     /// A followed terminal's folder from its metadata, only while that

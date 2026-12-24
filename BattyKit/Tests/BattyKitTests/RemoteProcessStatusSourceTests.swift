@@ -442,6 +442,188 @@ struct RemoteProcessStatusSourceTests {
         #expect(source.pinnedProcess == RemotePinnedProcess(name: "node", startedAt: Self.pinnedStart))
     }
 
+    // MARK: A pid reused after a drop (#1228)
+
+    private static let otherStart = pinnedStart.addingTimeInterval(900)
+    private static let picked = ProcessInspector.RunningProcess(id: 42, name: "node", startSeconds: 1_849_000_000, startMicroseconds: 0)
+
+    /// The connection drops and the gateway repeats the open.
+    private func dropAndReopen(_ data: FakeRemoteData) throws {
+        try process(data).send(.interrupted(RemoteDataFixtures.error(.connectionFailed), attempt: 1, retrying: true))
+        try process(data).send(.opened(DataOpened(service: "processes", version: 1)))
+    }
+
+    private func expectExitedOverTheLastReading(_ data: FakeRemoteData, _ recorder: Recorder) throws {
+        let sample = try #require(recorder.last)
+        #expect(sample.runState == .exited)
+        #expect(sample.snapshot?.name == "node")
+        #expect(sample.snapshot?.cpuPercent == 12.5)
+        #expect(sample.lastSeenAt == RemoteDataFixtures.processSampledAt)
+        #expect(recorder.statuses.last == .live)
+    }
+
+    @Test func aPickedProcessIsNotReplacedByAnotherWithItsNumber() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .pinned(42))
+        defer { source.stop() }
+        try send(data, running(startedAt: Self.pinnedStart))
+        try dropAndReopen(data)
+        try send(data, running(name: "mdworker", startedAt: Self.otherStart))
+        try expectExitedOverTheLastReading(data, recorder)
+        #expect(recorder.samples.allSatisfy { $0.snapshot?.name != "mdworker" })
+        #expect(try process(data).cancelCount == 1)
+        #expect(source.pinnedProcess == RemotePinnedProcess(name: "node", startedAt: Self.pinnedStart))
+    }
+
+    @Test func anExitedReadingOfAnotherProcessIsNotShown() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .pinned(42))
+        defer { source.stop() }
+        try send(data, running(startedAt: Self.pinnedStart))
+        try dropAndReopen(data)
+        var other = running(name: "mdworker", startedAt: Self.otherStart)
+        other.runState = .exited
+        try send(data, other)
+        try expectExitedOverTheLastReading(data, recorder)
+    }
+
+    @Test func aPickSendsItsStartTimeWithTheFirstOpen() throws {
+        let data = FakeRemoteData()
+        let content = ProcessStatusPaneContent(server: server, target: nil, tabLookup: { _ in nil }, data: data)
+        content.setUp(visible: true)
+        defer { content.tearDown() }
+        content.pin(process: Self.picked)
+        #expect(content.target == .pinned(42))
+        #expect(try params(data) == ProcessParams(target: .pid(42), interval: 1, startedAt: Self.pinnedStart))
+    }
+
+    @Test func aPickWithoutAStartTimeOpensWithTheNumberAlone() throws {
+        let data = FakeRemoteData()
+        let (source, _) = start(data, target: nil)
+        defer { source.stop() }
+        source.pin(process: ProcessInspector.RunningProcess(id: 42, name: "node"))
+        #expect(try params(data) == ProcessParams(target: .pid(42), interval: 1))
+    }
+
+    @Test func aPickThatEndedBeforeItsFirstReadingHasExited() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: nil)
+        defer { source.stop() }
+        source.pin(process: Self.picked)
+        try send(data, running(name: "mdworker", startedAt: Self.otherStart))
+        try expectGone(data, recorder)
+        #expect(source.pinnedProcess == RemotePinnedProcess(name: "node", startedAt: Self.pinnedStart),
+                "a layout saved now must not pin whatever holds the number at the next launch")
+    }
+
+    @Test func aNumberThatIsFreeAfterADropHasExited() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .pinned(42))
+        defer { source.stop() }
+        try send(data, running(startedAt: Self.pinnedStart))
+        try process(data).send(.interrupted(RemoteDataFixtures.error(.connectionFailed), attempt: 1, retrying: true))
+        try process(data).send(.ended(RemoteDataFixtures.error(.gone)))
+        try expectExitedOverTheLastReading(data, recorder)
+    }
+
+    @Test func aNumberThatIsAnotherUsersNowHasExited() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .pinned(42))
+        defer { source.stop() }
+        try send(data, running(startedAt: Self.pinnedStart))
+        try dropAndReopen(data)
+        try send(data, RemoteDataFixtures.processSnapshot(.permissionDenied, pid: 42))
+        try expectExitedOverTheLastReading(data, recorder)
+        #expect(try process(data).cancelCount == 1)
+    }
+
+    @Test func aHiddenPaneShowsTheExitWhenItIsShownAgain() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .pinned(42))
+        defer { source.stop() }
+        try send(data, running(startedAt: Self.pinnedStart))
+        source.setPaused(true)
+        try dropAndReopen(data)
+        try send(data, running(name: "mdworker", startedAt: Self.otherStart))
+        #expect(recorder.samples.count == 1)
+        source.setPaused(false)
+        try expectExitedOverTheLastReading(data, recorder)
+        #expect(recorder.samples.count == 2)
+    }
+
+    @Test func stoppingToFollowByNameKeepsTheStartTime() throws {
+        let data = FakeRemoteData()
+        let content = ProcessStatusPaneContent(server: server, target: .followingName("node"), tabLookup: { _ in nil }, data: data)
+        content.setUp(visible: true)
+        defer { content.tearDown() }
+        try send(data, running(startedAt: Self.pinnedStart))
+        content.stopFollowingName()
+        #expect(content.target == .pinned(42))
+        #expect(try params(data) == ProcessParams(target: .pid(42), interval: 1, startedAt: Self.pinnedStart))
+    }
+
+    @Test func theSameProcessGoesOnAfterADrop() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .pinned(42))
+        defer { source.stop() }
+        try send(data, running(startedAt: Self.pinnedStart))
+        try dropAndReopen(data)
+        try send(data, running(startedAt: Self.pinnedStart.addingTimeInterval(0.4)))
+        #expect(recorder.samples.map(\.runState) == [.running, .running])
+        #expect(try process(data).cancelCount == 0)
+    }
+
+    @Test func aProcessThatChangesItsNameGoesOn() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: nil)
+        defer { source.stop() }
+        source.pin(process: Self.picked)
+        try send(data, running(name: "node-main", startedAt: Self.pinnedStart))
+        try send(data, seq: 2, running(name: "server", startedAt: Self.pinnedStart))
+        #expect(recorder.last?.runState == .running)
+        #expect(recorder.last?.snapshot?.name == "server")
+    }
+
+    @Test func aProcessFollowedByNameMovesOn() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .followingName("node"))
+        defer { source.stop() }
+        try send(data, running(startedAt: Self.pinnedStart))
+        try dropAndReopen(data)
+        try send(data, running(startedAt: Self.otherStart))
+        #expect(recorder.samples.map(\.runState) == [.running, .running])
+        #expect(try process(data).cancelCount == 0)
+    }
+
+    @Test func aReadingWithoutAProcessDoesNotEndIt() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .pinned(42))
+        defer { source.stop() }
+        try send(data, running(startedAt: Self.pinnedStart))
+        try send(data, seq: 2, RemoteDataFixtures.processSnapshot(.running, process: nil))
+        #expect(recorder.last?.runState == .running)
+        #expect(recorder.last?.snapshot?.name == "node")
+        #expect(try process(data).cancelCount == 0)
+    }
+
+    @Test func aNewPickForgetsTheOldStartTime() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .pinned(42))
+        defer { source.stop() }
+        try send(data, running(startedAt: Self.pinnedStart))
+        var next = Self.picked
+        next.startSeconds += 900
+        source.pin(process: next)
+        #expect(try params(data).startedAt == Self.otherStart)
+        try send(data, running(name: "vite", startedAt: Self.otherStart))
+        #expect(recorder.last?.runState == .running)
+        #expect(recorder.last?.snapshot?.name == "vite")
+        source.retarget(.pinned(7), seedPid: nil)
+        #expect(try params(data) == ProcessParams(target: .pid(7), interval: 1))
+        try send(data, running(pid: 7, name: "zsh"))
+        #expect(recorder.last?.snapshot?.name == "zsh")
+    }
+
     // MARK: Followed terminal folder (#0935)
 
     private func terminalModel(folder: String?, foregroundPid: Int32?) -> RemoteTabModel {
