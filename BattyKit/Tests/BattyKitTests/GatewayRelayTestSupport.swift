@@ -52,7 +52,7 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     /// Names `info` for `gate`.
     static let infoGate = "info"
 
-    /// Holds terminate/forget of `id`, or `info`, until `release(id)`.
+    /// Holds terminate/forget of `id`, `info`, or with `silence` every call, until `release(id)`.
     func gate(_ id: String) {
         lock.withLock { gates[id] = AsyncMailbox<Bool>() }
     }
@@ -61,12 +61,17 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         lock.withLock { gates[id] }?.put(true)
     }
 
-    private func record(_ call: Recorded) throws {
-        let failure = lock.withLock {
-            recorded.append(call)
-            return self.failure
-        }
-        if let failure { throw failure }
+    /// Names every call for `gate`, for an address that doesn't answer.
+    static let silence = "silence"
+
+    /// Fails only `create`, which `info` before it survives.
+    var createFailure: (any Error)?
+
+    private func record(_ call: Recorded) async throws {
+        lock.withLock { recorded.append(call) }
+        await wait(Self.silence)
+        try Task.checkCancellation()
+        if let failure = lock.withLock({ self.failure }) { throw failure }
     }
 
     private func wait(_ id: String) async {
@@ -81,23 +86,24 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     }
 
     func info() async throws -> ServerInfo {
-        try record(.info)
+        try await record(.info)
         await wait(Self.infoGate)
         return serverInfo
     }
 
     func device() async throws -> DeviceInfo {
-        try record(.device)
+        try await record(.device)
         return deviceInfo
     }
 
     func terminals(labels: [String: String]) async throws -> [TerminalInfo] {
-        try record(.terminals(labels))
+        try await record(.terminals(labels))
         return list.filter { info in labels.allSatisfy { info.labels[$0.key] == $0.value } }
     }
 
     func create(_ request: CreateTerminalRequest) async throws -> CreatedTerminal {
-        try record(.create(request))
+        try await record(.create(request))
+        if let createFailure { throw createFailure }
         var created = created
         created.terminal.labels = request.labels
         created.terminal.purpose = request.purpose ?? .interactive
@@ -105,33 +111,33 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     }
 
     func terminate(_ id: String) async throws {
-        try record(.terminate(id))
+        try await record(.terminate(id))
         await wait(id)
     }
 
     func forget(_ id: String) async throws {
-        try record(.forget(id))
+        try await record(.forget(id))
         await wait(id)
     }
 
     var statuses: [TerminalRecordStatus] = []
 
     func terminalStatuses(_ ids: [String]) async throws -> [TerminalRecordStatus] {
-        try record(.terminalStatuses(ids))
+        try await record(.terminalStatuses(ids))
         return statuses
     }
 
     var outputText = "line 1\nline 2"
 
     func textOutput(_ id: String, lines: Int?) async throws -> TerminalOutput {
-        try record(.output(id, lines: lines))
+        try await record(.output(id, lines: lines))
         return TerminalOutput(id: id, state: .running, truncated: false, text: outputText)
     }
 
     var rawBytes = Data()
 
     func rawOutput(_ id: String, bytes: Int) async throws -> GatewayRawOutput {
-        try record(.rawOutput(id, bytes: bytes))
+        try await record(.rawOutput(id, bytes: bytes))
         return GatewayRawOutput(bytes: rawBytes, truncated: true)
     }
 
@@ -139,12 +145,12 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     var descriptionReply: String??
 
     func updateDescription(_ id: String, to description: String?) async throws -> String? {
-        try record(.updateDescription(id, description))
+        try await record(.updateDescription(id, description))
         return descriptionReply ?? description
     }
 
     func updateTags(_ id: String, add: [String], remove: [String]) async throws -> [String] {
-        try record(.updateTags(id, add: add, remove: remove))
+        try await record(.updateTags(id, add: add, remove: remove))
         return add
     }
 

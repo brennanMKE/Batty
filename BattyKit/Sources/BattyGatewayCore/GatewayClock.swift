@@ -2,13 +2,14 @@
 
 import Foundation
 
-/// The time the gateway's data subscriptions wait on: backoff and linger.
+/// The time the gateway waits on: data backoff and linger, and an address's time to answer.
 /// Tests inject one they advance by hand.
 public nonisolated protocol GatewayClock: Sendable {
     /// Returns early when the calling task is cancelled; callers check
     /// `Task.isCancelled`.
     func sleep(for duration: Duration) async
-    /// When a data connection opened and ended, for the backoff's health check.
+    /// When a data connection opened and ended, for the backoff's health check, and when an
+    /// address answered.
     var now: Date { get }
 }
 

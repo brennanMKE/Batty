@@ -225,16 +225,21 @@ nonisolated struct GatewayStreamRelayTests {
         let folder = PairedServerFolder()
         let servers = AddressedServers()
         let relay: GatewayRelay
+        let clock = TestClock()
         let ends = AsyncMailbox<GatewayStreamEnded>()
         var lan: FakeBelfryServer { servers.server(GatewayRelayTests.lan.host) }
         var tail: FakeBelfryServer { servers.server(GatewayRelayTests.tail.host) }
 
-        init() throws {
+        /// With `lanAnswered`, the LAN address answered just before it went away, so a stream
+        /// still opens there without looking for the server.
+        init(lanAnswered: Bool = true) throws {
             let store = try folder.store()
             for address in [GatewayRelayTests.lan, GatewayRelayTests.tail] {
                 try store.save(PairedDevice(pin: GatewayRelayTests.pin, name: "gordon", pairedAt: Date(timeIntervalSince1970: 1_800_000_000)), address: address)
             }
-            relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: servers.factory, now: { RelayHarness.now })
+            relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: servers.factory,
+                                 reachability: GatewayReachability(clock: clock), now: { RelayHarness.now })
+            if lanAnswered { relay.reachability.answered(GatewayRelayTests.lan, pin: GatewayRelayTests.pin) }
             lan.fail(with: GatewayRelayTests.refused)
             tail.list = [TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: 80, rows: 24)]
         }
@@ -300,6 +305,64 @@ nonisolated struct GatewayStreamRelayTests {
         }
         #expect(RemoteTerminalBridge.isNetworkFailure(error))
         #expect(moved.tail.calls == [.terminals([:])])
+    }
+
+    // MARK: - An address that gets no answer (#1121)
+
+    @Test func aStreamOpensAtTheAddressThatAnswers() async throws {
+        let moved = try MovedAway(lanAnswered: false)
+        moved.lan.gate(FakeBelfryServer.silence)
+        let stream = moved.open()
+        try #require(await moved.clock.waitForSleepers(2))
+        await moved.clock.advance(by: .seconds(1))
+        #expect(await moved.tail.openedStreams.next()?.terminalID == "t1")
+        #expect(moved.lan.openedStreams.buffered.isEmpty)
+        #expect(moved.lan.calls == [.info])
+        stream.close()
+    }
+
+    /// The server is there, whatever it says.
+    @Test func aStreamOpensAtAnAddressThatRefusedTheSearch() async throws {
+        let moved = try MovedAway(lanAnswered: false)
+        moved.tail.fail(with: BelfryClientError.http(status: 409, message: "not permitted"))
+        let stream = moved.open()
+        #expect(await moved.tail.openedStreams.next()?.terminalID == "t1")
+        #expect(moved.lan.openedStreams.buffered.isEmpty)
+        stream.close()
+    }
+
+    @Test func closingDuringTheSearchOpensNothing() async throws {
+        let moved = try MovedAway(lanAnswered: false)
+        moved.lan.gate(FakeBelfryServer.silence)
+        let stream = moved.open()
+        try #require(await moved.lan.entered.next() == FakeBelfryServer.silence)
+        let pump = try #require(stream.pumpTask)
+        stream.close()
+        #expect(await moved.lan.cancelled.next() == FakeBelfryServer.silence)
+        await pump.value
+        #expect(moved.lan.openedStreams.buffered.isEmpty)
+        #expect(moved.tail.openedStreams.buffered.isEmpty)
+        #expect(moved.ends.buffered.isEmpty)
+    }
+
+    @Test func noAnswerEndsTheStreamAsATransportFailure() async throws {
+        let moved = try MovedAway(lanAnswered: false)
+        moved.lan.gate(FakeBelfryServer.silence)
+        moved.tail.gate(FakeBelfryServer.silence)
+        let stream = moved.open()
+        try #require(await moved.clock.waitForSleepers(2))
+        await moved.clock.advance(by: .seconds(1))
+        #expect(await moved.tail.entered.next() == FakeBelfryServer.silence)
+        await moved.clock.advance(by: .seconds(14))
+        guard case .failed(let error)? = await moved.ends.next()?.reason else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(error == GatewayCallError(URLError(.timedOut)))
+        #expect(RemoteTerminalBridge.isNetworkFailure(error))
+        #expect(moved.lan.openedStreams.buffered.isEmpty)
+        #expect(moved.tail.openedStreams.buffered.isEmpty)
+        stream.close()
     }
 
     @Test func failureAfterReplayEndIsFailed() async throws {

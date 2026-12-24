@@ -295,6 +295,9 @@
                 <li><strong>What you type before a new shell has started is no longer lost.</strong> When a Tab got a new shell while
                 its old one was still closing, keys and pastes went to the old shell and disappeared. They now wait for the
                 new one. (#1123)</li>
+                <li><strong>A remote Tab reconnects in seconds after you change networks.</strong> Away from home, Batty waited up
+                to a minute for the server's home address before it tried the next one, such as its Tailscale address. It now
+                asks the next address after one second and uses the one that answers. (#1121)</li>
                 <li><strong>A remote terminal is no longer lost when the network drops while it starts.</strong> The server could
                 have started it although no answer came, and nothing in Batty showed it. The same happened if you closed the
                 Tab at once. Batty now asks the server again, and lists the terminal under <strong>Disconnected</strong>. If

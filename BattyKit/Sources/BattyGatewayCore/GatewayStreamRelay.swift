@@ -49,13 +49,20 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
         "stream \(streamID) terminal \(open.terminalID) server \(open.target.pin.prefix(8))"
     }
 
+    /// With several addresses, looks for one that answers first: a stream to a silent one would
+    /// take a minute to fail. Frames that the app sends meanwhile are kept in `early`.
     public func start() {
-        guard let ask = capabilityAsk() else { return openStream() }
-        logger.notice("\(self.logPrefix, privacy: .public) asking for the server's details first")
+        let ask = capabilityAsk()
+        guard ask != nil || relay.needsSearch(open.target) else { return openStream() }
+        if ask != nil { logger.notice("\(self.logPrefix, privacy: .public) asking for the server's details first") }
         lock.withLock {
             guard !closed else { return }
             pump = Task { [self] in
-                await ask.value
+                await ask?.value
+                if !isClosed, case .failure(let error) = await relay.locate(open.target) {
+                    logger.notice("\(self.logPrefix, privacy: .public) not opened: \(GatewayRelay.summary(error), privacy: .public)")
+                    return end(.failed(error), terminal: nil)
+                }
                 openStream()
             }
         }
@@ -188,6 +195,9 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
         stream?.close()
     }
 
+    /// The task that prepares, then runs the stream; for tests.
+    var pumpTask: Task<Void, Never>? { lock.withLock { pump } }
+
     private var isClosed: Bool { lock.withLock { closed } }
 
     private func run(_ stream: any BelfryStreaming, resolved: GatewayRelay.Resolved) async {
@@ -202,6 +212,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
                 case .replayEnd:
                     replayDone = true
                     logger.notice("\(self.logPrefix, privacy: .public) live")
+                    relay.reachability.answered(resolved.address, pin: resolved.pin)
                     do {
                         try relay.store.recordSuccess(pin: resolved.pin, address: resolved.address, at: relay.now())
                     } catch {
@@ -234,6 +245,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             failure = error
         }
         guard !isClosed else { return }
+        if let failure, !(failure is BelfryStreamEnd) { relay.reachability.failed(resolved.address, pin: resolved.pin) }
         if replayDone {
             if failure == nil || sawExit {
                 end(.finished, terminal: nil)

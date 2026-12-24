@@ -42,6 +42,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private let onStreamPaused: (@Sendable (UInt64) -> Void)?
     private let dataClock: any GatewayClock
     private let capabilityAsks: GatewayCapabilityAsks
+    private let reachability: GatewayReachability
     private let dataLinger: Duration
     private let dataBudget: Int
     private let maxEventBatches: Int
@@ -110,7 +111,8 @@ public nonisolated final class GatewayService: @unchecked Sendable {
 
     /// `maxResponseLength` bounds a response frame; tests lower it, and the
     /// writer marks. `onStreamPaused` reports a stream waiting for the app to
-    /// read, for tests. `dataClock` runs data backoff and linger;
+    /// read, for tests. `dataClock` runs data backoff and linger, and
+    /// how long a server's address gets to answer;
     /// `dataBudget` and `maxEventBatches` size each client's data outbox;
     /// `onDataPulled` reports a payload put in an outbox, with its
     /// subscription id, for tests.
@@ -142,6 +144,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         self.onStreamPaused = onStreamPaused
         self.dataClock = dataClock
         capabilityAsks = GatewayCapabilityAsks(clock: dataClock)
+        reachability = GatewayReachability(clock: dataClock)
         self.tokenAskClock = tokenAskClock
         self.tokenAskBound = tokenAskBound
         self.dataLinger = dataLinger
@@ -271,6 +274,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         case .request(let request) where client.greeted:
             switch request.call {
             case .networkChanged(let online):
+                reachability.forgetAll()
                 dataHub().networkChanged(online: online)
                 respond(request.id, .success(.done), to: client)
             case .discoveryStart:
@@ -352,7 +356,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         }
         let discovery = discovery
         return currentStore().map {
-            GatewayRelay(identity: identity, store: $0, makeClient: makeClient, now: now,
+            GatewayRelay(identity: identity, store: $0, makeClient: makeClient, reachability: reachability, now: now,
                          liveAddresses: { discovery.liveAddresses(pin: $0) }, broker: tokenBroker)
         }
     }

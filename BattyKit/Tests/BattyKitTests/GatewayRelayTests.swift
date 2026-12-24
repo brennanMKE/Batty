@@ -213,7 +213,7 @@ nonisolated struct GatewayRelayTests {
         try store.save(PairedDevice(pin: RelayHarness.serverPin, name: "mini", pairedAt: RelayHarness.now), address: RelayHarness.address)
         let fake = FakeBelfryServer()
         fake.fail(with: URLError(.cannotConnectToHost))
-        let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: { _, _, _, _ in fake }, now: { RelayHarness.now })
+        let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: { _, _, _, _ in fake }, reachability: GatewayReachability(clock: TestClock()), now: { RelayHarness.now })
         await relay.refreshInfo(pinHex: RelayHarness.serverPin.hex)
         #expect(fake.calls == [.info])
         #expect(store.servers().first?.details == nil)
@@ -603,7 +603,7 @@ nonisolated extension GatewayRelayTests {
             try store.recordInfo(info, pin: RelayHarness.serverPin, at: RelayHarness.now)
         }
         let broker = GatewayTokenBroker(now: { RelayHarness.now }, ask: asker.ask)
-        let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: server.factory,
+        let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: server.factory, reachability: GatewayReachability(clock: TestClock()),
                                  now: { RelayHarness.now }, broker: broker)
         return (relay, store, folder)
     }

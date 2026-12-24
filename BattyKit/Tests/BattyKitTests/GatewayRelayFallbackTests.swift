@@ -1,7 +1,7 @@
 // GatewayRelayFallbackTests.swift
 
 @testable import BattyKit
-import BattyGatewayCore
+@testable import BattyGatewayCore
 import BelfryClient
 import BelfryIdentity
 import BelfryProtocol
@@ -43,14 +43,17 @@ nonisolated extension GatewayRelayTests {
     static let bonjour = GatewayServerAddress(kind: .bonjour, host: "gordon.local", port: 7632, serviceName: "gordon")
     static let refused = URLError(.cannotConnectToHost)
 
-    private func makeRelay(_ folder: PairedServerFolder, _ servers: AddressedServers, addresses: [GatewayServerAddress],
-                       live: [GatewayServerAddress] = []) throws -> GatewayRelay {
+    /// `answered` answered just now, so a call that is sent once goes there without a search.
+    fileprivate func makeRelay(_ folder: PairedServerFolder, _ servers: AddressedServers, addresses: [GatewayServerAddress],
+                       live: [GatewayServerAddress] = [], answered: GatewayServerAddress? = nil, clock: TestClock = TestClock()) throws -> GatewayRelay {
         let store = try folder.store()
         for address in addresses {
             try store.save(PairedDevice(pin: Self.pin, name: "gordon", pairedAt: Date(timeIntervalSince1970: 1_800_000_000)), address: address)
         }
+        let reachability = GatewayReachability(clock: clock)
+        if let answered { reachability.answered(answered, pin: Self.pin) }
         return GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: servers.factory,
-                            now: { RelayHarness.now }, liveAddresses: { _ in live })
+                            reachability: reachability, now: { RelayHarness.now }, liveAddresses: { _ in live })
     }
 
     @Test func transportFailureFallsBackToNextAddressAndRecordsLastWorking() async throws {
@@ -80,7 +83,7 @@ nonisolated extension GatewayRelayTests {
         let store = try folder.store()
         try store.save(PairedDevice(pin: Self.pin, name: "gordon", pairedAt: Date(timeIntervalSince1970: 1_800_000_000)), address: Self.gordonLocal)
         return GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: servers.factory,
-                            now: { RelayHarness.now }, liveAddresses: { discovery.liveAddresses(pin: $0) })
+                            reachability: GatewayReachability(clock: TestClock()), now: { RelayHarness.now }, liveAddresses: { discovery.liveAddresses(pin: $0) })
     }
 
     @Test func bonjourOnlyPinFallsBackToLearnedTailnetAndRecordsIt() async throws {
@@ -99,6 +102,7 @@ nonisolated extension GatewayRelayTests {
         let createFolder = PairedServerFolder()
         let createServers = AddressedServers()
         let createRelay = try makeRelay(createFolder, createServers, discovery: tailnetDiscovery(TailscaleFixtures.withPeers))
+        createRelay.reachability.answered(Self.gordonLocal, pin: Self.pin)
         createServers.server(Self.gordonLocal.host).fail(with: URLError(.cannotFindHost))
         guard case .success = await createRelay.perform(.create(GatewayServerTarget(pin: Self.pin.hex), CreateTerminalRequest())) else {
             Issue.record("expected create to fall back to the tailnet address")
@@ -194,7 +198,7 @@ nonisolated extension GatewayRelayTests {
     @Test func createTimeoutDoesNotFallBack() async throws {
         let folder = PairedServerFolder()
         let servers = AddressedServers()
-        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail])
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail], answered: Self.lan)
         servers.server(Self.lan.host).fail(with: URLError(.timedOut))
         let result = await relay.perform(.create(Self.target, CreateTerminalRequest()))
         #expect(result == .failure(GatewayCallError(URLError(.timedOut))))
@@ -212,7 +216,7 @@ nonisolated extension GatewayRelayTests {
     func mutatingCallAfterLostConnectionDoesNotFallBack(call: GatewayCall, error: any Error) async throws {
         let folder = PairedServerFolder()
         let servers = AddressedServers()
-        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail], live: [Self.bonjour])
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail], live: [Self.bonjour], answered: Self.lan)
         servers.server(Self.lan.host).fail(with: error)
         let result = await relay.perform(call)
         #expect(result == .failure(GatewayCallError(error)))
@@ -222,7 +226,7 @@ nonisolated extension GatewayRelayTests {
     @Test func createRefusedConnectionFallsBack() async throws {
         let folder = PairedServerFolder()
         let servers = AddressedServers()
-        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail])
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail], answered: Self.lan)
         servers.server(Self.lan.host).fail(with: Self.refused)
         let result = await relay.perform(.create(Self.target, CreateTerminalRequest()))
         guard case .success(.created(let terminal, _)) = result else {
@@ -248,7 +252,7 @@ nonisolated extension GatewayRelayTests {
     func mutatingCallFallsBackWhenNothingWasSent(call: GatewayCall, error: any Error) async throws {
         let folder = PairedServerFolder()
         let servers = AddressedServers()
-        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail])
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail], answered: Self.lan)
         servers.server(Self.lan.host).fail(with: error)
         let result = await relay.perform(call)
         guard case .success = result else {
@@ -281,6 +285,235 @@ nonisolated extension GatewayRelayTests {
         let target = GatewayServerTarget(pin: Self.pin.hex)
         let hosts = try (0..<4).map { try relay.resolve(target, attempt: $0).get().address.host }
         #expect(hosts == [Self.lan.host, Self.tail.host, Self.bonjour.host, Self.lan.host])
+    }
+}
+
+/// A server whose first address gets no answer, as a home address does from elsewhere (#1121).
+nonisolated extension GatewayRelayTests {
+    private static let silence = FakeBelfryServer.silence
+
+    private struct Silent {
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let clock = TestClock()
+        let relay: GatewayRelay
+        var lan: FakeBelfryServer { servers.server(GatewayRelayTests.lan.host) }
+        var tail: FakeBelfryServer { servers.server(GatewayRelayTests.tail.host) }
+        var lastWorking: GatewayServerAddress? { relay.store.server(pinHex: GatewayRelayTests.pin.hex)?.lastWorkingAddress }
+
+        init(answered: GatewayServerAddress? = nil) throws {
+            relay = try GatewayRelayTests().makeRelay(folder, servers, addresses: [GatewayRelayTests.lan, GatewayRelayTests.tail], answered: answered, clock: clock)
+            lan.gate(FakeBelfryServer.silence)
+        }
+
+        /// Sends `call` and returns once the LAN address has it and `sleepers` limits run.
+        func start(_ call: GatewayCall, sleepers: Int) async throws -> Task<GatewayResult, Never> {
+            let task = Task { [relay] in await relay.perform(call) }
+            #expect(await lan.entered.next() == FakeBelfryServer.silence)
+            try #require(await clock.waitForSleepers(sleepers))
+            return task
+        }
+
+        /// The LAN address, which answered before, is silent now.
+        func startAgain(_ call: GatewayCall) async throws -> Task<GatewayResult, Never> {
+            _ = await lan.entered.next()
+            lan.gate(FakeBelfryServer.silence)
+            return try await start(call, sleepers: 2)
+        }
+    }
+
+    private static let reads: [GatewayCall] = [
+        .info(target), .device(target), .terminals(target, labels: [:]), .terminalStatuses(target, ids: ["t1"]),
+        .output(target, id: "t1", lines: nil), .rawOutput(target, id: "t1", bytes: 1),
+    ]
+
+    @Test(arguments: reads)
+    func aSilentAddressDoesNotHoldUpARead(call: GatewayCall) async throws {
+        let silent = try Silent()
+        let task = try await silent.start(call, sleepers: 1)
+        await silent.clock.advance(by: .seconds(1))
+        guard case .success = await task.value else {
+            Issue.record("expected an answer from the tailnet address")
+            return
+        }
+        #expect(silent.servers.attempts == [Self.lan.host, Self.tail.host])
+        #expect(silent.lastWorking == Self.tail)
+        #expect(await silent.lan.cancelled.next() == Self.silence)
+        #expect(silent.clock.pendingCount == 0)
+    }
+
+    @Test func anAddressThatAnswersInTimeIsTheOnlyOneAsked() async throws {
+        let silent = try Silent()
+        let task = try await silent.start(.device(Self.target), sleepers: 1)
+        #expect(await silent.clock.advance(by: .milliseconds(999)) == 0)
+        silent.lan.release(Self.silence)
+        #expect(await task.value == .success(.device(silent.lan.deviceInfo)))
+        #expect(silent.servers.attempts == [Self.lan.host])
+    }
+
+    @Test func aSlowFirstAddressCanStillWin() async throws {
+        let silent = try Silent()
+        silent.tail.gate(Self.silence)
+        let task = try await silent.start(.device(Self.target), sleepers: 1)
+        await silent.clock.advance(by: .seconds(1))
+        #expect(await silent.tail.entered.next() == Self.silence)
+        silent.lan.release(Self.silence)
+        #expect(await task.value == .success(.device(silent.lan.deviceInfo)))
+        #expect(await silent.tail.cancelled.next() == Self.silence)
+        #expect(silent.lastWorking == Self.lan)
+    }
+
+    @Test func aRefusalFromTheServerEndsTheRace() async throws {
+        let silent = try Silent()
+        silent.tail.fail(with: BelfryClientError.http(status: 409, message: "not permitted"))
+        let task = try await silent.start(.device(Self.target), sleepers: 1)
+        await silent.clock.advance(by: .seconds(1))
+        #expect(await task.value == .failure(.belfry(.http(status: 409, message: "not permitted"))))
+        #expect(await silent.lan.cancelled.next() == Self.silence)
+        #expect(silent.lastWorking == nil)
+    }
+
+    @Test func theLastAddressesErrorIsReturnedWhicheverFailsFirst() async throws {
+        let silent = try Silent()
+        silent.lan.fail(with: URLError(.networkConnectionLost))
+        silent.tail.fail(with: Self.refused)
+        silent.tail.gate(Self.silence)
+        let task = try await silent.start(.device(Self.target), sleepers: 1)
+        await silent.clock.advance(by: .seconds(1))
+        #expect(await silent.tail.entered.next() == Self.silence)
+        silent.tail.release(Self.silence)
+        silent.lan.release(Self.silence)
+        #expect(await task.value == .failure(GatewayCallError(Self.refused)))
+    }
+
+    @Test func aCancelledReadAsksNoFurtherAddress() async throws {
+        let silent = try Silent()
+        let task = try await silent.start(.device(Self.target), sleepers: 1)
+        task.cancel()
+        _ = await task.value
+        #expect(silent.servers.attempts == [Self.lan.host])
+    }
+
+    @Test(arguments: mutatingCalls)
+    func aCallCancelledDuringTheSearchIsNeverSent(call: GatewayCall) async throws {
+        let silent = try Silent()
+        let task = try await silent.start(call, sleepers: 2)
+        task.cancel()
+        #expect(await task.value == .failure(.other("cancelled")))
+        #expect(silent.lan.calls == [.info])
+        #expect(silent.tail.calls.isEmpty)
+        #expect(silent.clock.pendingCount == 0)
+    }
+
+    @Test func createGoesOnlyToTheAddressThatAnswered() async throws {
+        let silent = try Silent()
+        let task = try await silent.start(.create(Self.target, CreateTerminalRequest()), sleepers: 2)
+        await silent.clock.advance(by: .seconds(1))
+        guard case .success(.created) = await task.value else {
+            Issue.record("expected the terminal to be created")
+            return
+        }
+        #expect(silent.lan.calls == [.info])
+        #expect(silent.tail.calls == [.info, .create(CreateTerminalRequest())])
+        #expect(silent.lastWorking == Self.tail)
+    }
+
+    @Test func createIsSentOnceWhenItTimesOut() async throws {
+        let silent = try Silent()
+        silent.tail.createFailure = URLError(.timedOut)
+        let task = try await silent.start(.create(Self.target, CreateTerminalRequest()), sleepers: 2)
+        await silent.clock.advance(by: .seconds(1))
+        #expect(await task.value == .failure(GatewayCallError(URLError(.timedOut))))
+        #expect(silent.lan.calls == [.info])
+        #expect(silent.tail.calls == [.info, .create(CreateTerminalRequest())])
+    }
+
+    @Test(arguments: mutatingCalls)
+    func nothingIsSentWhenNoAddressAnswersInFifteenSeconds(call: GatewayCall) async throws {
+        let silent = try Silent()
+        silent.tail.gate(Self.silence)
+        let task = try await silent.start(call, sleepers: 2)
+        await silent.clock.advance(by: .seconds(1))
+        #expect(await silent.tail.entered.next() == Self.silence)
+        #expect(await silent.clock.advance(by: .seconds(14)) == 1)
+        #expect(await task.value == .failure(GatewayCallError(URLError(.timedOut))))
+        #expect(silent.lan.calls == [.info])
+        #expect(silent.tail.calls == [.info])
+    }
+
+    @Test func aRecentAnswerSkipsTheSearch() async throws {
+        let silent = try Silent()
+        silent.lan.release(Self.silence)
+        _ = await silent.relay.perform(.device(Self.target))
+        await silent.clock.advance(by: .seconds(29))
+        silent.lan.release(Self.silence)
+        _ = await silent.relay.perform(.terminate(Self.target, id: "t1"))
+        #expect(silent.lan.calls == [.device, .terminate("t1")])
+        #expect(silent.tail.calls.isEmpty)
+    }
+
+    /// Asleep or awake: the Mac may wake up on another network.
+    @Test(arguments: [false, true])
+    func anAnswerThirtySecondsOldIsLookedForAgain(asleep: Bool) async throws {
+        let silent = try Silent(answered: Self.lan)
+        if asleep { await silent.clock.sleepMac(for: .seconds(30)) } else { await silent.clock.advance(by: .seconds(30)) }
+        silent.lan.release(Self.silence)
+        silent.lan.release(Self.silence)
+        _ = await silent.relay.perform(.terminate(Self.target, id: "t1"))
+        #expect(silent.lan.calls == [.info, .terminate("t1")])
+    }
+
+    @Test func anAddressThatFailedIsLookedForAgain() async throws {
+        let silent = try Silent(answered: Self.lan)
+        silent.lan.release(Self.silence)
+        silent.lan.fail(with: URLError(.timedOut))
+        _ = await silent.relay.perform(.terminate(Self.target, id: "t1"))
+        let task = try await silent.startAgain(.terminate(Self.target, id: "t1"))
+        await silent.clock.advance(by: .seconds(1))
+        #expect(await task.value == .success(.done))
+        #expect(silent.lan.calls == [.terminate("t1"), .info])
+        #expect(silent.tail.calls == [.info, .terminate("t1")])
+    }
+
+    @Test func aNetworkChangeForgetsTheAnswer() async throws {
+        let harness = try RelayHarness()
+        try harness.folder.store().save(PairedDevice(pin: RelayHarness.serverPin, name: "mini", pairedAt: Date(timeIntervalSince1970: 1_800_000_000)), address: Self.tail)
+        try await harness.connect()
+        let terminate = GatewayCall.terminate(RelayHarness.target, id: "t1")
+        _ = try await harness.call(terminate).get()
+        _ = try await harness.call(terminate).get()
+        #expect(harness.fake.calls == [.info, .terminate("t1"), .terminate("t1")])
+        _ = try await harness.call(.networkChanged(online: true)).get()
+        _ = try await harness.call(terminate).get()
+        #expect(harness.fake.calls == [.info, .terminate("t1"), .terminate("t1"), .info, .terminate("t1")])
+        harness.client.stop()
+    }
+
+    @Test func oneAddressIsNeverSearched() async throws {
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan])
+        _ = await relay.perform(.terminate(Self.target, id: "t1"))
+        #expect(servers.server(Self.lan.host).calls == [.terminate("t1")])
+
+        let two = try Silent()
+        _ = await two.relay.perform(.terminate(GatewayServerTarget(pin: Self.pin.hex, address: Self.tail), id: "t1"))
+        #expect(two.tail.calls == [.terminate("t1")])
+        #expect(two.lan.calls.isEmpty)
+    }
+
+    /// A late copy at another address could undo a newer change.
+    @Test(arguments: [GatewayCall.updateDescription(target, id: "t1", description: "a"), .updateTags(target, id: "t1", add: ["a"], remove: [])])
+    func updatesAreNeverSentTwiceAtOnce(call: GatewayCall) async throws {
+        let silent = try Silent(answered: Self.lan)
+        let task = try await silent.start(call, sleepers: 0)
+        #expect(silent.clock.pendingCount == 0)
+        silent.lan.release(Self.silence)
+        guard case .success = await task.value else {
+            Issue.record("expected the update to succeed")
+            return
+        }
+        #expect(silent.servers.attempts == [Self.lan.host])
     }
 }
 

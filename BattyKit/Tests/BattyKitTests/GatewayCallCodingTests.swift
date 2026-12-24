@@ -339,7 +339,7 @@ nonisolated struct GatewayCallCodingTests {
         let store = try folder.store()
         try store.save(PairedDevice(pin: RelayHarness.serverPin, name: "mini", pairedAt: Self.date), address: RelayHarness.address)
         let fake = FakeBelfryServer()
-        let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: { _, _, _, _ in fake })
+        let relay = GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: { _, _, _, _ in fake }, reachability: GatewayReachability(clock: TestClock()))
         let result = await relay.perform(.create(RelayHarness.target, CreateTerminalRequest()))
         #expect(result == .success(.created(fake.created.terminal, usage: GatewayRelayTests.usage)))
         let encoded = String(decoding: GatewayMessage.response(GatewayResponse(id: 1, result: result)).encoded(), as: UTF8.self)

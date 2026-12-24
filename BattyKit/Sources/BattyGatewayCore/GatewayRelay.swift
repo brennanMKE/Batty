@@ -12,10 +12,12 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 
 /// Runs one app call against a paired server. It tries the server's recorded
 /// addresses (the one that worked last first), then any Bonjour or tailnet
-/// address discovery has seen for its pin. Whether a failed attempt moves on to the
-/// next address depends on the call (`fallback(for:)`): a read moves on after
-/// any connection error, but `create`, `terminate` and `forget` move on only
-/// after an error that proves the request never reached the server, so a
+/// address discovery has seen for its pin. How it moves on to the next address
+/// depends on the call (`fallback(for:)`). A read doesn't wait for a silent
+/// address, which can take a minute to fail: the next one is asked as well after
+/// `headStart`. Everything else goes to one address at a time, and first to one
+/// that is known to answer (`locate`). `create`, `terminate` and `forget` move on
+/// only after an error that proves the request never reached the server, so a
 /// timeout or a lost connection can't run them twice. Any answer from the
 /// server, a `409 not permitted` among them, ends the call and is returned once.
 ///
@@ -30,12 +32,20 @@ public nonisolated struct GatewayRelay: Sendable {
     public let liveAddresses: @Sendable (KeyPin) -> [GatewayServerAddress]
     /// Tokens for servers bound to an account; nil sends every request without one.
     public let broker: GatewayTokenBroker?
+    /// Shared by every relay of a gateway, or the search in `locate` runs each time.
+    public let reachability: GatewayReachability
 
-    public init(identity: DeviceIdentity, store: PairedServerStore, makeClient: @escaping BelfryClientFactory, now: @escaping @Sendable () -> Date = Date.init,
+    /// How long an address may take to answer a read before the next one is asked too.
+    static let headStart: Duration = .seconds(1)
+    /// How long `locate` looks for an address that answers.
+    static let searchBound: Duration = .seconds(15)
+
+    public init(identity: DeviceIdentity, store: PairedServerStore, makeClient: @escaping BelfryClientFactory, reachability: GatewayReachability, now: @escaping @Sendable () -> Date = Date.init,
                 liveAddresses: @escaping @Sendable (KeyPin) -> [GatewayServerAddress] = { _ in [] }, broker: GatewayTokenBroker? = nil) {
         self.identity = identity
         self.store = store
         self.makeClient = makeClient
+        self.reachability = reachability
         self.now = now
         self.liveAddresses = liveAddresses
         self.broker = broker
@@ -62,13 +72,7 @@ public nonisolated struct GatewayRelay: Sendable {
 
     /// Shared by calls and streams.
     public func resolve(_ target: GatewayServerTarget) -> Result<Resolved, GatewayCallError> {
-        switch store.resolve(target) {
-        case .failure(let error):
-            return .failure(error)
-        case .success(let (pin, address)):
-            guard let baseURL = address.baseURL else { return .failure(.noAddress(pin: pin.hex)) }
-            return .success(Resolved(client: client(baseURL, pin), pin: pin, address: address))
-        }
+        resolve(target, attempt: 0)
     }
 
     /// For a reconnect loop: attempt `n` uses the `n`th address of the same
@@ -84,33 +88,75 @@ public nonisolated struct GatewayRelay: Sendable {
         }
     }
 
-    /// The recorded addresses, then live ones not already among them. A
-    /// target with its own address gets that address only.
+    /// The recorded addresses, then live ones not already among them, but
+    /// first the one that answered a moment ago. A target with its own address
+    /// gets that address only.
     func addresses(for target: GatewayServerTarget) -> Result<(pin: KeyPin, addresses: [GatewayServerAddress]), GatewayCallError> {
         store.candidates(target).map { pin, recorded in
             guard target.address == nil else { return (pin, recorded) }
             var list = recorded
             for address in liveAddresses(pin) where !list.contains(address) { list.append(address) }
+            if let recent = reachability.recent(pin: pin), let index = list.firstIndex(of: recent) {
+                list.insert(list.remove(at: index), at: 0)
+            }
             return (pin, list)
+        }
+    }
+
+    /// Whether `locate` has to ask the server before it can say where to go.
+    func needsSearch(_ target: GatewayServerTarget) -> Bool {
+        guard case .success(let (pin, addresses)) = addresses(for: target) else { return false }
+        return needsSearch(pin: pin, addresses: addresses)
+    }
+
+    private func needsSearch(pin: KeyPin, addresses: [GatewayServerAddress]) -> Bool {
+        addresses.count > 1 && reachability.recent(pin: pin) != addresses[0]
+    }
+
+    /// Like `addresses(for:)`, with an address that answers first, for what is sent to one address
+    /// at a time: there, a silent address would cost a minute. Asks for the server's `info`, which
+    /// changes nothing on it. A failure means that no address answered.
+    func locate(_ target: GatewayServerTarget) async -> Result<(pin: KeyPin, addresses: [GatewayServerAddress]), GatewayCallError> {
+        let pin: KeyPin
+        var list: [GatewayServerAddress]
+        switch addresses(for: target) {
+        case .failure(let error): return .failure(error)
+        case .success(let value): (pin, list) = value
+        }
+        guard needsSearch(pin: pin, addresses: list) else { return .success((pin, list)) }
+        switch await race(.info(target), pin: pin, addresses: list, bound: Self.searchBound) {
+        case .failure(let error):
+            logger.notice("\(String(pin.hex.prefix(8)), privacy: .public): no address answered: \(Self.summary(error), privacy: .public)")
+            return .failure(error)
+        case .success(let (index, _)):
+            // The app gave up during the search, so what it asked for must not go out any more.
+            guard !Task.isCancelled else { return .failure(.other("cancelled")) }
+            list.insert(list.remove(at: index), at: 0)
+            return .success((pin, list))
         }
     }
 
     /// When a failed attempt may be repeated at the next address.
     enum Fallback: Equatable {
-        /// A read: repeating it at another address is harmless.
+        /// A read: asking several addresses at once is harmless.
+        case sideBySide
+        /// Sets a value: repeating it at another address is harmless, but only one after the
+        /// other, or a late copy could undo a newer change.
         case afterAnyTransportError
         /// Changes the server: repeat it only if the first attempt can't have
         /// reached the server, or a timeout after the server acted would run
         /// it twice (a second terminal, or a 404 for a terminate that worked).
         case onlyIfNothingWasSent
-        /// Not sent to a server by `perform(_:pin:address:)`.
+        /// Not sent to a server by `attempt(_:pin:address:)`.
         case notRelayed
     }
 
     /// No `default:`, so a new call has to choose.
     static func fallback(for call: GatewayCall) -> Fallback {
         switch call {
-        case .info, .device, .terminals, .terminalStatuses, .output, .rawOutput, .updateDescription, .updateTags:
+        case .info, .device, .terminals, .terminalStatuses, .output, .rawOutput:
+            .sideBySide
+        case .updateDescription, .updateTags:
             .afterAnyTransportError
         case .create, .terminate, .forget:
             .onlyIfNothingWasSent
@@ -124,7 +170,7 @@ public nonisolated struct GatewayRelay: Sendable {
     static func triesNextAddress(after error: GatewayCallError, for call: GatewayCall) -> Bool {
         guard case .transport(let domain, _, _) = error, domain != GatewayCallError.belfryStreamDomain else { return false }
         switch fallback(for: call) {
-        case .afterAnyTransportError: return true
+        case .sideBySide, .afterAnyTransportError: return true
         case .onlyIfNothingWasSent: return error.provesNothingWasSent
         case .notRelayed: return false
         }
@@ -154,24 +200,117 @@ public nonisolated struct GatewayRelay: Sendable {
             break
         }
         guard let target = call.target else { return .success(.servers(store.servers())) }
+        let reads = Self.fallback(for: call) == .sideBySide
         let pin: KeyPin
         let addresses: [GatewayServerAddress]
-        switch self.addresses(for: target) {
+        switch reads ? self.addresses(for: target) : await locate(target) {
         case .failure(let error):
             logger.notice("\(call.kind, privacy: .public) not sent: \(String(describing: error), privacy: .public)")
             return .failure(error)
         case .success(let value):
             (pin, addresses) = value
         }
+        if reads, addresses.count > 1 {
+            switch await race(call, pin: pin, addresses: addresses) {
+            case .success(let (_, result)): return result
+            case .failure(let error): return .failure(error)
+            }
+        }
         for (index, address) in addresses.enumerated() {
-            let result = await perform(call, pin: pin, address: address)
+            let result = await attempt(call, pin: pin, address: address)
+            settle(result, pin: pin, address: address)
             guard case .failure(let error) = result, Self.triesNextAddress(after: error, for: call), !Task.isCancelled, index < addresses.count - 1 else { return result }
             logger.notice("\(call.kind, privacy: .public) \(String(pin.hex.prefix(8)), privacy: .public) at \(address.host, privacy: .public) failed: transport, trying next")
         }
         return .failure(.noAddress(pin: pin.hex))
     }
 
-    private func perform(_ call: GatewayCall, pin: KeyPin, address: GatewayServerAddress) async -> GatewayResult {
+    private enum RaceEvent: Sendable {
+        case finished(Int, GatewayResult)
+        case headStartOver(Int)
+        case boundReached
+    }
+
+    /// Asks the first address, and the next one whenever the newest attempt failed or has had its
+    /// `headStart`. The first answer wins, a refusal from the server included, and the other
+    /// attempts are cancelled; only the winner is recorded. Fails when no address answered, or
+    /// none did within `bound`.
+    private func race(_ call: GatewayCall, pin: KeyPin, addresses: [GatewayServerAddress], bound: Duration? = nil) async -> Result<(index: Int, result: GatewayResult), GatewayCallError> {
+        let clock = reachability.clock
+        return await withTaskGroup(of: RaceEvent.self) { group in
+            defer { group.cancelAll() }
+            var failures = [GatewayCallError?](repeating: nil, count: addresses.count)
+            var started = 0
+            func startNext() {
+                let index = started
+                started += 1
+                group.addTask { .finished(index, await attempt(call, pin: pin, address: addresses[index])) }
+                guard started < addresses.count else { return }
+                group.addTask {
+                    await clock.sleep(for: Self.headStart)
+                    return .headStartOver(index)
+                }
+            }
+            if let bound {
+                group.addTask {
+                    await clock.sleep(for: bound)
+                    return .boundReached
+                }
+            }
+            startNext()
+            while let event = await group.next() {
+                switch event {
+                case .finished(let index, let result):
+                    guard case .failure(let error) = result, Self.triesNextAddress(after: error, for: call), !Task.isCancelled else {
+                        settle(result, pin: pin, address: addresses[index])
+                        return .success((index, result))
+                    }
+                    reachability.failed(addresses[index], pin: pin)
+                    failures[index] = error
+                    let failed = failures.compactMap(\.self)
+                    if failed.count == addresses.count { return .failure(failed[failed.count - 1]) }
+                    if index == started - 1, started < addresses.count { startNext() }
+                case .headStartOver(let index):
+                    guard index == started - 1, !Task.isCancelled else { continue }
+                    logger.notice("\(call.kind, privacy: .public) \(String(pin.hex.prefix(8)), privacy: .public): no answer yet at \(addresses[index].host, privacy: .public), asking the next address too")
+                    startNext()
+                case .boundReached:
+                    guard !Task.isCancelled else { continue }
+                    return .failure(GatewayCallError(URLError(.timedOut)))
+                }
+            }
+            return .failure(.other("cancelled"))
+        }
+    }
+
+    /// Keeps what a finished call says about its address.
+    private func settle(_ result: GatewayResult, pin: KeyPin, address: GatewayServerAddress) {
+        switch result {
+        case .success(let reply):
+            reachability.answered(address, pin: pin)
+            let prefix = String(pin.hex.prefix(8))
+            do {
+                try store.recordSuccess(pin: pin, address: address, at: now())
+            } catch {
+                logger.error("couldn't record a success for \(prefix, privacy: .public): \(String(describing: error), privacy: .public)")
+            }
+            guard case .info(let info) = reply else { return }
+            do {
+                try store.recordInfo(info, pin: pin, at: now())
+                logger.info("info \(prefix, privacy: .public): os \(info.platform?.os.rawValue ?? "none", privacy: .public), \(info.capabilities?.count ?? 0) capabilities")
+            } catch {
+                logger.error("couldn't record the info for \(prefix, privacy: .public): \(String(describing: error), privacy: .public)")
+            }
+        case .failure(.belfry):
+            reachability.answered(address, pin: pin)
+        case .failure(.transport) where !Task.isCancelled:
+            reachability.failed(address, pin: pin)
+        case .failure:
+            break
+        }
+    }
+
+    private func attempt(_ call: GatewayCall, pin: KeyPin, address: GatewayServerAddress) async -> GatewayResult {
         guard let baseURL = address.baseURL else { return .failure(.noAddress(pin: pin.hex)) }
         let token = tokenProvider(pin: pin)
         var client = makeClient(baseURL, pin, identity, token)
@@ -186,24 +325,15 @@ public nonisolated struct GatewayRelay: Sendable {
                 client = makeClient(baseURL, pin, identity, learned)
                 reply = try await run(call, on: client)
             }
-            do {
-                try store.recordSuccess(pin: pin, address: address, at: now())
-            } catch {
-                logger.error("couldn't record a success for \(prefix, privacy: .public): \(String(describing: error), privacy: .public)")
-            }
-            if case .info(let info) = reply {
-                do {
-                    try store.recordInfo(info, pin: pin, at: now())
-                    logger.info("info \(prefix, privacy: .public): os \(info.platform?.os.rawValue ?? "none", privacy: .public), \(info.capabilities?.count ?? 0) capabilities")
-                } catch {
-                    logger.error("couldn't record the info for \(prefix, privacy: .public): \(String(describing: error), privacy: .public)")
-                }
-            }
             logger.info("\(call.kind, privacy: .public) \(prefix, privacy: .public) at \(address.host, privacy: .public): ok")
             return .success(reply)
         } catch {
             let mapped = GatewayCallError(error)
-            logger.notice("\(call.kind, privacy: .public) \(prefix, privacy: .public) at \(address.host, privacy: .public) failed: \(Self.summary(mapped), privacy: .public)")
+            if Task.isCancelled {
+                logger.info("\(call.kind, privacy: .public) \(prefix, privacy: .public) at \(address.host, privacy: .public): given up")
+            } else {
+                logger.notice("\(call.kind, privacy: .public) \(prefix, privacy: .public) at \(address.host, privacy: .public) failed: \(Self.summary(mapped), privacy: .public)")
+            }
             return .failure(mapped)
         }
     }
