@@ -32,7 +32,7 @@ with a fake `xcrun`, so it never contacts Apple.
 
 ## run-remote-loop-beta.sh (#1251)
 
-Tests remote terminals on this Mac in about two minutes: the installed Batty Beta against a throwaway
+Tests remote terminals on this Mac in about three minutes: the installed Batty Beta against a throwaway
 Belfry test server, never the user's servers or Prod. Ends in `CHECK REMOTE-BETA: PASSED|FAILED|ERROR`.
 See `docs/ui-testing-vm.md`, "The loop on this Mac", and `AGENTS.md` for who may run it.
 

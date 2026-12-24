@@ -14,7 +14,10 @@
 #   server_allowed     after the ready line is read: err unless it may be used
 #   relay_up, relay_down
 #   helpers_start      BattyGateway with BELFRY_CLIENT_HOME=$STATE/client
+#   opening <folder>   the name of the folder of a Session about to be opened, so that
+#                      it can be found when the run stops before its Tab is known
 #   opened <tab>       a Tab that the scenarios opened
+# and APP, the app's path.
 
 tmo() { local s=$1; shift; /usr/bin/perl -e 'alarm shift; exec @ARGV' -- "$s" "$@"; }
 err() {
@@ -181,6 +184,49 @@ wait_mine() {  # wait_mine <secs> <name>: the Tab controls the terminal again
   WANT=$term wait_json $1 "the Tab controls its terminal again" "$2" "t(want).get('controlledHere') is True and t(want).get('openTabID')" remote list --json
 }
 
+# --- Requests from the program in the terminal (#1051, #1047) -------------------
+#
+# Nobody clicks here, and nothing may answer a question for the user.
+
+# inside <name> <folder> <batty args...>: `batty` run by that terminal's program.
+inside() { local name=$1 folder=$2; shift 2; tell "$name" "$folder" run "$CLI" "$@"; }
+
+# What Belfry knows about the terminal's requests: `info --json`, key clientRequests.
+wait_server() {  # wait_server <secs> <state in words> <name> <terminal> <expression>
+  local deadline=$(( SECONDS + $1 )) what=$2 name=$3 id=$4 expr=$5
+  while :; do
+    record_belfry "$name" info "$id" --json
+    test_json "$name" "$expr" && return 0
+    (( SECONDS < deadline )) || err "timeout: $what"
+    sleep 0.5
+  done
+}
+last_request() { /usr/bin/python3 -I -c 'import json, sys
+try: print(json.load(open(sys.argv[1]))["clientRequests"]["requests"][-1]["id"])
+except Exception: print("")' "$D/$1.json"; }
+
+# ask <name>: a question with every option, left open. Returns once the app has it,
+# or has answered it already, which the checker then says.
+PROJECT="Remote Loop Project"
+ask() {
+  record_belfry "$1-before" info "$term" --json
+  tell "$1-started" "$dir" start "$1" "$CLI" project create --from-session --name "$PROJECT" --color amber --symbol-name envelope.fill \
+    --background-set "Deep Space" --background-image "Orbit at Sunrise" --opacity 60 --shared --json
+  WANT=$(last_request "$1-before") wait_server 20 "the app has the question '$1'" "$1-sent" "$term" \
+    "[(r['id'] != want, r['stage'] != 'delivered') for r in d['clientRequests']['requests'][-1:]] == [(True, True)]"
+}
+answered() {  # answered <secs> <name>: the program's question has ended; its answer is <name>.json
+  wait_for $1 "the program's question '$2' ended" test -s "$dir/started/$2.json"
+  /bin/cp "$dir/started/$2.json" "$D/$2.json"
+}
+unanswered() { print -r -- "{\"open\": $([[ -e "$dir/started/$1.json" ]] && print false || print true)}" > "$D/$1-open.json"; }
+# Only the app's own word that the terminal has no Tab, since the server hears of it later.
+wait_detached() { WANT=$term wait_json 20 "nobody controls the terminal" "$1" "t(want).get('controlled') is False and not t(want).get('openTabID')" remote list --json; }
+drop_terminal() {
+  record terminated remote terminate "$term" --json
+  wait_for 20 "the terminal's program has ended" terminal_ended "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$dir/info.json")"
+}
+
 real_scenario() {
   local term tab dir since pid child child_tab child_dir limit seen
   mark
@@ -262,6 +308,151 @@ real_scenario() {
     kill -0 "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$dir/info.json")" && print -r -- '{"alive": true}' > "$D/shell.json"
     record after list --json
     record_belfry server-after list --json ;;
+  requests)
+    main_terminal
+    # Another Session in front, with a Tab of this Mac. `batty new` would bring the
+    # app to the front; its URL, opened in the background, doesn't.
+    local elsewhere="$STATE/terminals/loop-elsewhere-$EPOCHSECONDS" elsewhere_tab
+    /bin/mkdir -p "$elsewhere"
+    opening "${elsewhere:t}"
+    tmo 30 /usr/bin/open -g -a "$APP" "batty://session?path=$(/usr/bin/python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$elsewhere")" || err "open of a second Session failed"
+    WANT=${elsewhere:t} wait_json 30 "a second Session is in front" elsewhere \
+      "[s for w in d['windows'] for s in w['sessions'] if s['id'] == w['selectedSessionID'] and s['path'].endswith('/' + want)]" list --json
+    elsewhere_tab=$(/usr/bin/python3 -I "$HELPER" session-tab "$D/elsewhere.json" "${elsewhere:t}")
+    [[ -n "$elsewhere_tab" ]] || err "the second Session has no Tab"
+    opened "$elsewhere_tab"
+    print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"otherTab\": \"$elsewhere_tab\", \"folder\": \"${elsewhere:t}\", \"work\": \"$dir/work\"}" > "$D/ids.json"
+    print -r -- "{\"app\": \"Batty/$(tmo 20 "$CLI" --version < /dev/null)\", \"mac\": \"$(/usr/sbin/scutil --get ComputerName)\"}" > "$D/this-mac.json"
+    inside id "$dir" id --json
+    inside list "$dir" list --json
+    inside info "$dir" session info --json
+    inside backgrounds "$dir" background list --set "Deep Space" --json
+    inside reminders "$dir" reminder list --json
+    inside notify "$dir" notify --title "Remote loop" --body "from a remote terminal" --json
+    # A Session it wasn't asked from, and one that doesn't exist, get the same answer.
+    inside other "$dir" session info --session "$(/usr/bin/python3 -I -c 'import json, sys
+print(next(w["selectedSessionID"] for w in json.load(open(sys.argv[1]))["windows"] if sys.argv[2] in json.dumps(w)))' "$D/elsewhere.json" "$elsewhere_tab")" --json
+    inside nowhere "$dir" session info --session 00000000-0000-4000-8000-000000000000 --json
+    record here list --json
+    record here-backgrounds background list --json
+    record here-reminders reminder list --json
+    record bells bell list --json
+    record cleared bell clear --tab "$tab" --json
+    record bells-after bell list --unread --json
+    record_belfry server info "$term" --json
+    record close tab close --tab "$elsewhere_tab" --json
+    record after list --json ;;
+  ask-dropped)
+    new_terminal "dropped-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+    wait_mine 20 mine
+    record before list --json
+    record projects-before project list --json
+    # 1. The connection drops while the question is open.
+    ask dropped
+    inside dropped-second "$dir" session rename Hijacked --json
+    mark
+    relay_down
+    answered 30 dropped
+    record_belfry dropped-server info "$term" --json
+    relay_up
+    wait_event 60 "the Tab is live again" "$term" 'live as '
+    wait_mine 20 back
+    # 2. The server stops answering, with a new question open, and goes on.
+    ask frozen
+    inside frozen-second "$dir" session rename Hijacked --json
+    pid=$(state pid)
+    trap "kill -CONT $pid" EXIT
+    kill -STOP "$pid" || err "SIGSTOP"
+    inside frozen-id "$dir" id --json
+    kill -CONT "$pid"; trap - EXIT
+    inside thawed-second "$dir" session rename Hijacked --json
+    unanswered frozen
+    # 3. The Tab is closed with that question still open.
+    record close tab close --tab "$tab" --json
+    answered 30 frozen
+    record_belfry frozen-server info "$term" --json
+    wait_detached left
+    record after list --json
+    record projects-after project list --json
+    drop_terminal ;;
+  ask-unanswered)
+    new_terminal "unanswered-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+    wait_mine 20 mine
+    record before list --json
+    record projects-before project list --json
+    ask question
+    inside second "$dir" session rename Hijacked --json
+    answered 150 question
+    record_belfry question-server info "$term" --json
+    # The program has its answer, but the user can still decide.
+    inside third "$dir" session rename Hijacked --json
+    record close tab close --tab "$tab" --json
+    wait_detached left
+    # Shown again, it takes a new question, so the old one is gone.
+    record attach remote attach "$term" --json
+    tab=$(field attach tabID)
+    [[ -n "$tab" ]] || return 0
+    opened "$tab"
+    wait_mine 20 again
+    ask fresh
+    inside fresh-second "$dir" session rename Hijacked --json
+    unanswered fresh
+    record close-again tab close --tab "$tab" --json
+    answered 30 fresh
+    record_belfry fresh-server info "$term" --json
+    record after list --json
+    record projects-after project list --json
+    drop_terminal ;;
+  no-client)
+    new_terminal "shown-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+    wait_mine 20 mine
+    inside shown "$dir" id --json
+    record close tab close --tab "$tab" --json
+    wait_detached closed
+    inside unshown "$dir" id --json
+    record attach remote attach "$term" --observe --json
+    tab=$(field attach tabID)
+    [[ -n "$tab" ]] || return 0
+    opened "$tab"
+    say "$dir" 1
+    wait_screen watched "$tab" "$dir"
+    inside observed "$dir" id --json
+    inside observed-change "$dir" session rename Hijacked --json
+    record_belfry server info "$term" --json
+    record close-observer tab close --tab "$tab" --json
+    record again remote attach "$term" --json
+    tab=$(field again tabID)
+    [[ -n "$tab" ]] || return 0
+    opened "$tab"
+    wait_mine 20 controlled
+    inside back "$dir" id --json
+    record close-again tab close --tab "$tab" --json
+    drop_terminal ;;
+  child-request)
+    main_terminal
+    child_dir="$STATE/terminals/asking-child-$EPOCHSECONDS"
+    /bin/mkdir -p "$child_dir/in" "$child_dir/work"
+    tell created "$dir" run "$BELFRY" create --as-parent --json --cwd "$child_dir/work" -- /usr/bin/python3 -I "$HELPER" terminal "$child_dir"
+    child=$(/usr/bin/python3 -I -c 'import json,sys
+try: print(json.loads(json.load(open(sys.argv[1]))["stdout"])["id"])
+except Exception: print("")' "$D/created.json")
+    print -r -- "{\"parentTab\": \"$tab\", \"child\": \"$child\"}" > "$D/ids.json"
+    [[ -n "$child" ]] || return 0
+    wait_for 30 "the program in the new terminal runs" test -s "$child_dir/info.json"
+    keep "said-${child_dir:t}" 0
+    inside unshown "$child_dir" id --json
+    WANT=$child wait_json 30 "Batty Beta lists the new terminal" listed "t(want)" remote list --json
+    record attach remote attach "$child" --observe --json
+    child_tab=$(field attach tabID)
+    [[ -n "$child_tab" ]] || return 0
+    opened "$child_tab"
+    say "$child_dir" 1
+    wait_screen watched "$child_tab" "$child_dir"
+    inside observed "$child_dir" id --json
+    record_belfry server info "$child" --json
+    inside parent "$dir" id --json
+    record terminate remote terminate "$child" --json
+    wait_for 20 "the new terminal's program has ended" terminal_ended "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$child_dir/info.json")" ;;
   child)
     main_terminal
     child_dir="$STATE/terminals/child-$EPOCHSECONDS"

@@ -6,6 +6,7 @@
     remote-loop-helper.py tell <folder> <seconds> <command> [<argument>...]
     remote-loop-helper.py guard <pid> <command...>
     remote-loop-helper.py busy <app-pid,...> <host-pid,...>
+    remote-loop-helper.py session-tab <batty-list-json> <folder-name>
     remote-loop-helper.py settings save|back <defaults-domain> <file>
     remote-loop-helper.py files save|back <folder> <file>...
 
@@ -21,13 +22,18 @@ time, on request, so a scenario knows exactly what the terminal has printed:
     cursor                ask the terminal where its cursor is. Only the client in
                           control answers, so the row counts what its screen shows
     stray                 what arrived on stdin that nothing here asked for
-    run <argv...>         run a command, keep its output and exit code
+    run <argv...>         run a command, keep its output, exit code and seconds
+    start <name> <argv...>  the same without waiting: <folder>/started/<name>.json
+                          is there once the command has ended
     exit <code>           end
 
 `guard` runs a command for as long as the process <pid> lives, so a runner that is
 killed leaves nothing behind. `busy` prints the names of the programs that run in
 Batty Beta's terminals, one a line; a shell that waits for input isn't one. BattyHost
 runs a Pane's own command without a shell, so anything else right below it counts.
+
+`session-tab` prints the first Tab of the Session whose folder has that name, which
+only the run's own can have.
 
 `settings` and `files` keep what Batty Beta and its gateway write about remote
 servers, and put it back exactly, including what wasn't there.
@@ -132,8 +138,12 @@ class Terminal:
             self.drain()
             return {"text": self.unasked.decode("latin-1")}
         if command == "run":
-            done = subprocess.run(words, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=40)
-            return {"exit": done.returncode, "stdout": done.stdout, "stderr": done.stderr}
+            return ran(words, 40)
+        if command == "start":
+            result = self.folder / "started" / f"{words[0]}.json"
+            result.parent.mkdir(exist_ok=True)
+            threading.Thread(target=lambda: save(result, ran(words[1:], 200)), daemon=True).start()
+            return {}
         raise ValueError(f"unknown command {command}")
 
     def serve(self):
@@ -156,6 +166,12 @@ class Terminal:
                 answer = {"error": f"{type(problem).__name__}: {problem}"}
             save(self.folder / "out" / f"{n}.json", answer)
             n += 1
+
+
+def ran(words, limit):
+    began = time.monotonic()
+    done = subprocess.run(words, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=limit)
+    return {"exit": done.returncode, "stdout": done.stdout, "stderr": done.stderr, "seconds": round(time.monotonic() - began, 1)}
 
 
 def save(path, value):
@@ -232,6 +248,14 @@ def busy(apps, hosts):
         print(json.dumps(name))
 
 
+def session_tab(tree, folder):
+    def first(node):
+        if isinstance(node, dict):
+            return node["tabs"][0]["id"] if node.get("tabs") else next(filter(None, map(first, node.values())), "")
+        return next(filter(None, map(first, node)), "") if isinstance(node, list) else ""
+    return next((first(s["root"]) for w in tree["windows"] for s in w["sessions"] if folder and Path(s.get("path") or "").name == folder), "")
+
+
 # All that Batty keeps about remote servers in its settings, the opt-in and the
 # agents' setting among it.
 REMOTE_SETTINGS = ("co.sstools.Batty.remote", "co.sstools.Batty.gitStatus.recentFoldersByServer")
@@ -290,6 +314,8 @@ if __name__ == "__main__":
         guard(int(rest[0]), *rest[1:])
     elif what == "busy":
         busy(*rest)
+    elif what == "session-tab":
+        print(session_tab(json.loads(Path(rest[0]).read_text()), rest[1]))
     elif what == "settings":
         settings(*rest)
     elif what == "files":

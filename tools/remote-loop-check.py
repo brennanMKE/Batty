@@ -43,7 +43,18 @@ KNOWN = {
     "half-open/noticed": "#0921",
 }
 
-LATER = [(name, "needs #1251 part E") for name in ("notify", "background", "declined", "project", "show", "question-drop", "never")]
+# On a very busy Mac Batty answers an open question too late (#1256), and only these
+# answers are that fault. Below this load, or with any other answer, the check fails;
+# unlike a line in KNOWN, it passes once the answer is right.
+BUSY_LOAD = 60
+UNDER_LOAD = {
+    "ask-unanswered/question-exit-code": ("#1256", 5),
+    "ask-unanswered/question-status": ("#1256", "pending"),
+    "ask-unanswered/question-on-server": ("#1256", ["expired", "pending", "timedOut"]),
+    "ask-unanswered/third-status": ("#1256", "failed"),
+}
+
+LATER = [(name, "needs a click: #1251 part E, in the VM") for name in ("background", "declined", "project", "show", "never")]
 
 
 def quoted(value, limit=90):
@@ -65,6 +76,7 @@ class Scenario:
     def __init__(self, root, name, overrides):
         self.root, self.name, self.overrides = root, name, overrides
         self.checks = []
+        self.busy = False
 
     def text(self, file):
         path = self.root / self.name / file
@@ -104,6 +116,8 @@ class Scenario:
             entry["status"] = "failed" if ok else "known"
             if ok:
                 entry["expected"] = f"a failure ({KNOWN[ident]}); if that is fixed, remove the check from KNOWN"
+        elif not ok and self.busy and ident in UNDER_LOAD and ident not in self.overrides and UNDER_LOAD[ident][1] == actual:
+            entry["known"], entry["status"] = f"{UNDER_LOAD[ident][0]}, on a busy Mac", "known"
         self.checks.append(entry)
         if needed and not ok:
             raise Stop
@@ -122,6 +136,14 @@ class Scenario:
         data = self.load(stem + ".json")
         error = data.get("error")
         return error.get("kind", MISSING) if isinstance(error, dict) else "no error"
+
+
+def very_busy(load):
+    """`sysctl -n vm.loadavg` at the scenario's end: the last minute's comes first."""
+    try:
+        return float(load.strip("{} ").split()[0]) >= BUSY_LOAD
+    except (AttributeError, IndexError, ValueError):
+        return False
 
 
 def rows(value):
@@ -431,10 +453,238 @@ def view_only(s):
     screen(s, controller=False)
 
 
+# --- Requests from the program in the terminal ------------------------------------
+#
+# `batty` ran inside the remote terminal; the helper saved its exit code, stdout,
+# stderr and seconds. The words and codes are those of docs/design/remote-parity.md.
+
+NO_CLIENT = "No Batty controls this terminal."
+
+
+def inside(s, stem, code=0):
+    """What one `batty ... --json` in the terminal printed."""
+    ran = s.load(stem + ".json")
+    s.check(f"{stem}-exit-code", ran.get("exit", MISSING), code)
+    try:
+        data = json.loads(ran.get("stdout") or "")
+    except (ValueError, TypeError):
+        data = None
+    s.check(f"{stem}-answers-in-json", isinstance(data, dict), True, needed=True)
+    return data
+
+
+def refused_inside(s, stem, status, code):
+    """The helper gives a command 40 s, far less than the user's 100, so whatever ended
+    didn't wait for the user. How fast it was only says how busy the Mac is."""
+    answer = inside(s, stem, code)
+    s.check(f"{stem}-status", answer.get("status", MISSING), status)
+    return answer
+
+
+def nobody(s, stem):
+    s.check(f"{stem}-message", refused_inside(s, stem, "noClient", 3).get("message", MISSING), NO_CLIENT)
+
+
+def requests_on_server(s, stem):
+    """Belfry's own view: who takes requests, and the last ones, oldest first."""
+    state = s.load(worked(s, stem)).get("clientRequests")
+    s.check(f"{stem}-tells-requests", isinstance(state, dict), True, needed=True)
+    return state
+
+
+def outcome(record):
+    return [record.get("stage"), record.get("answer"), record.get("reason")]
+
+
+def find_request(s, stem, sent):
+    """The question's own record, by the id it had when the app got it."""
+    asked = rows((s.load(sent + ".json").get("clientRequests") or {}).get("requests"))
+    ident_ = asked[-1].get("id") if asked else "none was sent"
+    return next((r for r in rows(requests_on_server(s, stem).get("requests")) if r.get("id") == ident_), {})
+
+
+# Words that Batty's own answers use. A Session or Tab of the user's can have such a
+# name ("Batty"), which then says nothing; its ids and folders still do.
+OWN_WORDS = ("Batty on refused `session`. invalid session recorded terminal "
+             "Batty hasn't loaded its Background Sets. They load when the user opens Background Sets in Batty on their Mac.")
+
+
+def leaves(value):
+    if isinstance(value, str):
+        return [value]
+    inner = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
+    return [text for one in inner for text in leaves(one)]
+
+
+def strings_of_others(tree, tab, own_words, pictures):
+    """Ids, names, titles and folders of this Mac that no program on a server may read:
+    every other Session's, those of the other Tabs in the asking one, and the asking
+    Session's own folder; and the user's own pictures. Texts of up to 3 characters, such as `~`, say nothing."""
+    found, words = {i.get("digest") for i in pictures}, {i.get("title") for i in pictures}
+
+    def tabs_of(session):
+        return [(pane, one) for pane in panes({"windows": [session]}) for one in rows(pane.get("tabs"))]
+    for window in rows(tree.get("windows")):
+        found.add(window.get("id"))
+        for session in rows(window.get("sessions")):
+            inside_ = tabs_of(session)
+            mine = tab in [one.get("id") for _, one in inside_]
+            if not mine:
+                found |= {session.get("id")} | {pane.get("id") for pane, _ in inside_}
+                words.add(session.get("name"))
+            found.add(session.get("path"))
+            for _, one in inside_:
+                if one.get("id") != tab:
+                    found |= {one.get("id"), one.get("workingDirectory")}
+                    words.add(one.get("title"))
+    found |= {text for text in words if isinstance(text, str) and not any(text in own for own in own_words)}
+    return {text for text in found if isinstance(text, str) and len(text) > 3}
+
+
+def requests(s):
+    ids, mac = s.load("ids.json"), s.load("this-mac.json")
+    tab = ids.get("tab")
+    here = s.reply("here")
+    asking = next((x for w in rows(here.get("windows")) for x in rows(w.get("sessions")) if pane_of({"windows": [x]}, tab) != "no Pane"), {})
+    front = [w.get("selectedSessionID") for w in rows(here.get("windows"))]
+    s.check("another-session-in-front", asking.get("id") is not None and asking.get("id") not in front, True)
+    answers = {stem: inside(s, stem) for stem in ("id", "list", "info", "backgrounds", "reminders", "notify")}
+    for stem, answer in answers.items():
+        s.check(f"{stem}-answered-by", answer.get("answeredBy", MISSING), mac)
+
+    where = {"sessionID": asking.get("id"), "paneID": pane_of(here, tab), "tabID": tab}
+    s.check("id", {key: answers["id"].get(key) for key in where}, where)
+    s.check("id-server", answers["id"].get("server", MISSING), Scenario(s.root, "server", {}).load("ready.json").get("instance"))
+    pane = next(p for p in panes({"windows": [asking]}) if p.get("id") == where["paneID"])
+    others = len(rows(pane.get("tabs"))) - 1
+    for stem in ("list", "info"):
+        s.check(f"{stem}-session", answers[stem].get("id", MISSING), where["sessionID"])
+        s.check(f"{stem}-panes", [p.get("id") for p in rows(answers[stem].get("panes"))], [p.get("id") for p in panes({"windows": [asking]})])
+        s.check(f"{stem}-tabs", [t.get("id") for p in rows(answers[stem].get("panes")) for t in rows(p.get("tabs"))], [tab])
+        s.check(f"{stem}-other-tabs", next((p.get("otherTabs") for p in rows(answers[stem].get("panes")) if p.get("id") == where["paneID"]), MISSING), others)
+
+    # Batty's own pictures, once Background Sets was opened there; never My Images.
+    pictures = s.load("here-backgrounds.json")
+    own = sorted(str(i.get("title")) for i in rows(pictures.get("images")) if i.get("set") == "Deep Space" and i.get("source") != "myImages")
+    s.check("backgrounds", sorted(str(i.get("title")) for i in rows(answers["backgrounds"].get("images"))), own)
+    if not own:
+        s.check("backgrounds-note", "hasn't loaded its Background Sets" in str(answers["backgrounds"].get("note")), True)
+    s.check("reminders", [r.get("id") for r in rows(answers["reminders"].get("reminders"))],
+            [r.get("id") for r in rows(s.reply("here-reminders").get("reminders")) if r.get("sessionID") == where["sessionID"]])
+
+    s.check("notify", {key: answers["notify"].get(key) for key in where}, where)
+    s.check("notify-result", answers["notify"].get("result", MISSING), "recorded")
+    bell = next((b for b in rows(s.reply("bells").get("entries")) if b.get("id") == answers["notify"].get("bellID")), {})
+    s.check("bell", [bell.get("tabID"), bell.get("sessionID")], [tab, where["sessionID"]])
+    s.check("bell-text", "Remote loop" in json.dumps(bell) and "from a remote terminal" in json.dumps(bell), True)
+    s.reply("cleared")
+    s.check("bell-cleared", [b.get("id") for b in rows(s.reply("bells-after").get("entries")) if b.get("tabID") == tab], [])
+
+    other, nowhere = refused_inside(s, "other", "invalid", 4), refused_inside(s, "nowhere", "invalid", 4)
+    s.check("another-session-is-no-session", other, nowhere)
+    tab_title = next((t.get("title") for p in panes({"windows": [asking]}) for t in rows(p.get("tabs")) if t.get("id") == tab), None)
+    own_words = [OWN_WORDS, *leaves([mac, own, asking.get("name"), tab_title, answers["id"].get("server")])]
+    secret = strings_of_others(here, tab, own_words, [i for i in rows(pictures.get("images")) if i.get("source") == "myImages"])
+    secret |= {ids.get("folder"), ids.get("otherTab")}
+    s.check("knows-what-to-look-for", ids.get("folder") in json.dumps(here) and ids.get("otherTab") in json.dumps(here), True)
+    # Values only, since a key such as `title` can be a name too. The terminal's own
+    # folder is the server's, and can lie below a folder of this Mac.
+    raw = [s.load(f"{stem}.json") for stem in (*answers, "other", "nowhere")]
+    said = [text for one in raw for text in (*leaves(json.loads(one["stdout"])), str(one.get("stderr")).replace("\\/", "/"))]
+    said = [text.replace(ids.get("work") or "no folder", "") for text in said]
+    s.check("tells-nothing-of-others", sorted(text for text in secret if text and any(text in one for one in said)), [])
+
+    state = requests_on_server(s, "server")
+    s.check("server-controller", ["batty/1" in ((state.get("controller") or {}).get("accepts") or []), (state.get("controller") or {}).get("app")], [True, mac.get("app")])
+    s.check("server-saw", [[r.get("kind"), *outcome(r)] for r in rows(state.get("requests"))], [["batty/1", "answered", "done", None]] * 8)
+    s.reply("close")
+    after = s.reply("after")
+    s.check("second-session-closed", pane_of(after, ids.get("otherTab")), "no Pane")
+    s.check("sessions-after", sorted(str(x.get("id")) for w in rows(after.get("windows")) for x in rows(w.get("sessions"))),
+            sorted(str(x.get("id")) for w in rows(here.get("windows")) for x in rows(w.get("sessions")) if Path(str(x.get("path"))).name != ids.get("folder")))
+
+
+def nothing_saved(s):
+    """No Project and no rename without the user."""
+    before, after = s.reply("projects-before"), s.reply("projects-after")
+    s.check("projects", [p.get("id") for p in rows(after.get("projects"))], [p.get("id") for p in rows(before.get("projects"))])
+    s.check("not-renamed", "Hijacked" in s.text("after.json") + s.text("projects-after.json"), False)
+
+
+def detached(s, stem):
+    """The connection or the Tab went after the app had the question: it may have been done."""
+    refused_inside(s, stem, "pending", 5)
+    s.check(f"{stem}-on-server", outcome(find_request(s, f"{stem}-server", f"{stem}-sent")), ["cancelled", "pending", "detached"])
+
+
+def ask_dropped(s):
+    refused_inside(s, "dropped-second", "busy", 4)
+    detached(s, "dropped")
+    # `busy` says that a new question is open: a lost connection costs no wait.
+    refused_inside(s, "frozen-second", "busy", 4)
+    refused_inside(s, "frozen-id", "unknown", 5)
+    refused_inside(s, "thawed-second", "busy", 4)
+    s.check("question-outlives-the-freeze", s.load("frozen-open.json").get("open", MISSING), True)
+    s.reply("close")
+    detached(s, "frozen")
+    s.check("tab-closed", pane_of(s.reply("after"), s.reply("open").get("tabID")), "no Pane")
+    nothing_saved(s)
+    s.reply("terminated")
+
+
+def ask_unanswered(s):
+    refused_inside(s, "second", "busy", 4)
+    refused_inside(s, "question", "waiting", 12)
+    seconds = s.load("question.json").get("seconds")
+    s.check("asked-for-100-s", isinstance(seconds, (int, float)) and seconds >= 95, True)
+    s.check("question-on-server", outcome(find_request(s, "question-server", "question-sent")), ["answered", "done", None])
+    refused_inside(s, "third", "busy", 4)
+    s.reply("close")
+    s.reply("attach")
+    refused_inside(s, "fresh-second", "busy", 4)
+    s.check("fresh-question-is-open", s.load("fresh-open.json").get("open", MISSING), True)
+    s.reply("close-again")
+    detached(s, "fresh")
+    after = s.reply("after")
+    s.check("tabs-closed", [pane_of(after, s.reply(stem).get("tabID")) for stem in ("open", "attach")], ["no Pane"] * 2)
+    nothing_saved(s)
+    s.reply("terminated")
+
+
+def no_client(s):
+    s.check("shown", inside(s, "shown").get("tabID", MISSING), s.reply("open").get("tabID"))
+    s.reply("close")
+    nobody(s, "unshown")
+    s.check("role", s.reply("attach").get("role", MISSING), "observer")
+    nobody(s, "observed")
+    nobody(s, "observed-change")
+    state = requests_on_server(s, "server")
+    s.check("server-controller", (state.get("controller") or {}).get("controlled", MISSING), False)
+    s.check("server-saw", [outcome(r) for r in rows(state.get("requests"))], [["answered", "done", None]] + [["notSent", "noClient", None]] * 3)
+    s.reply("close-observer")
+    s.check("back", inside(s, "back").get("tabID", MISSING), s.reply("again").get("tabID"))
+    s.reply("close-again")
+    s.reply("terminated")
+
+
+def child_request(s):
+    ids = s.load("ids.json")
+    s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
+    nobody(s, "unshown")
+    s.check("role", s.reply("attach").get("role", MISSING), "observer")
+    nobody(s, "observed")
+    state = requests_on_server(s, "server")
+    s.check("server-saw", [outcome(r) for r in rows(state.get("requests"))], [["notSent", "noClient", None]] * 2)
+    s.check("parent", inside(s, "parent").get("tabID", MISSING), ids.get("parentTab"))
+    s.reply("terminate")
+
+
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
-REAL = {"create": create, "drop": drop, "half-open": half_open, "relaunch": relaunch, "child": child, "ended": ended,
+REAL = {"create": create, "drop": drop, "half-open": half_open, "relaunch": relaunch, "requests": requests,
+        "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request, "child": child, "ended": ended,
         "server-gone": server_gone, "view-only": view_only}
 SCENARIOS = {**STAND_IN, **REAL}
+SLOW = {"ask-unanswered"}
 RESTARTS = {"off", "relaunch", "view-only"}
 
 
@@ -448,6 +698,7 @@ def judge(root, name, overrides, step_error, pid):
             if meta.get("done") is not True:
                 raise Unreadable(f"{name} didn't finish")
             seconds = meta.get("seconds")
+            s.busy = very_busy(meta.get("load"))
             before, after = meta.get("pidBefore"), meta.get("pidAfter")
             if name in RESTARTS:
                 s.check("app-before", before, pid)
@@ -524,7 +775,8 @@ def main(argv):
     step_errors = dict(args.step_error)
 
     here = SCENARIOS if args.level == "vm" else REAL
-    not_run = [{"name": n, "why": "not asked for" if n in here else "only in the VM: needs the stand-in"} for n in SCENARIOS if n not in asked]
+    not_run = [{"name": n, "why": "only in the VM: needs the stand-in" if n not in here else "not asked for" + (": takes two minutes, --full runs it" if n in SLOW else "")}
+               for n in SCENARIOS if n not in asked]
     not_run += [{"name": n, "why": w} for n, w in LATER]
     entries, checks, problems = [], [], []
     if args.error:

@@ -25,12 +25,13 @@
 #      about remote servers back, restart Batty Beta or leave it closed, as it was.
 #
 # Usage:
-#   tools/run-remote-loop-beta.sh [--scenario <list>] [--app <Batty Beta.app>] \
+#   tools/run-remote-loop-beta.sh [--scenario <list> | --full] [--app <Batty Beta.app>] \
 #       [--belfry <commit-ish>] [--expect <check-id>=<json>]... [--dry-run]
 #   tools/run-remote-loop-beta.sh --restore-app     # back to the app that --app replaced
 #
-# Scenarios: create, drop, half-open, relaunch, child, ended, server-gone,
-# view-only. The last line is CHECK REMOTE-BETA: PASSED|FAILED|ERROR (detail).
+# Scenarios: create, drop, half-open, relaunch, requests, ask-dropped,
+# ask-unanswered (two minutes: only with --full or by name), no-client,
+# child-request, child, ended, server-gone, view-only. The last line is CHECK REMOTE-BETA: PASSED|FAILED|ERROR (detail).
 # Exit 0, 1 or 2, 129/130/143 interrupted. Results: build/remote-loop/beta-<run-id>/.
 # See docs/ui-testing-vm.md, "The loop on this Mac".
 
@@ -63,7 +64,10 @@ GATEWAY_FILES=("$GATEWAY_DIR/paired-server-addresses.json" "$GATEWAY_DIR/shared-
 PRIVATE="${TMPDIR:A}/batty-remote-loop-beta"
 LOCK="$PRIVATE.lock"
 STATE="$PRIVATE/state"
-REAL=(create drop half-open relaunch child ended server-gone view-only)
+REAL=(create drop half-open relaunch requests ask-dropped ask-unanswered no-client child-request child ended server-gone view-only)
+# Batty gives an open question 100 s, and other scenarios restart the app or freeze
+# the server meanwhile, so it can't run beside them.
+SLOW=(ask-unanswered)
 STEP_SECS=300
 uid=$(/usr/bin/id -u)
 
@@ -76,7 +80,8 @@ source "$REPO/tools/remote-loop-scenarios.zsh"
 # --- What the scenarios ask for ---------------------------------------------------
 
 shot() { :; }
-opened() { print -r -- "$1" >> "$PRIVATE/tabs"; }
+opening() { print -r -- "$1" > "$PRIVATE/opening"; }
+opened() { print -r -- "$1" >> "$PRIVATE/tabs"; /bin/rm -f "$PRIVATE/opening"; }
 
 # -a: without it pgrep leaves out what this runner itself runs in.
 # -ww: without it ps cuts the line at a terminal's width.
@@ -209,14 +214,29 @@ step_stop() {
 # happened to the others; what couldn't be undone is printed, and then what it
 # needs is kept, so the next run tries again.
 undo() { local left; left=$(undo_parts 2>> "$PRIVATE/undo.err"); [[ -n "$left" ]] && print -r -- "$left" || /bin/rm -rf "$PRIVATE"; }
+# A run that stopped between opening a Session and learning its Tab knows only the
+# folder. The app may still be opening it.
+find_opening() {
+  local folder=$(/bin/cat "$PRIVATE/opening" 2>/dev/null) deadline=$(( SECONDS + 10 )) tab=""
+  [[ -n "$folder" ]] || return 0
+  while :; do
+    tmo 20 "$CLI" list --json < /dev/null > "$D/opening.json" 2>/dev/null
+    tab=$(helper session-tab "$D/opening.json" "$folder" 2>/dev/null)
+    [[ -z "$tab" ]] || { opened "$tab"; return 0; }
+    (( SECONDS < deadline )) || break
+    sleep 1
+  done
+  [[ -s "$D/opening.json" ]] || print -r -- "Batty Beta doesn't say whether the run's second Session is open"
+}
 undo_parts() {
   local tab was
   [[ -f "$PRIVATE/before" ]] || return 0
   D="$PRIVATE/undo"; /bin/mkdir -p "$D"
   step_stop
   # Its Tabs can only be closed in the open app.
-  [[ -n "$(app_pid)" || ! -s "$PRIVATE/tabs" ]] || ( open_background; wait_json 30 "the app lists its first Tab" first-tab 'tabs()' list --json ) || print -r -- "Batty Beta didn't open to close the run's Tabs"
+  [[ -n "$(app_pid)" || ( ! -s "$PRIVATE/tabs" && ! -s "$PRIVATE/opening" ) ]] || ( open_background; wait_json 30 "the app lists its first Tab" first-tab 'tabs()' list --json ) || print -r -- "Batty Beta didn't open to close the run's Tabs"
   if [[ -n "$(app_pid)" ]]; then
+    find_opening
     for tab in $(/bin/cat "$PRIVATE/tabs" 2>/dev/null); do tmo 20 "$CLI" tab close --tab "$tab" --json < /dev/null >/dev/null 2>&1; done
     tmo 20 "$CLI" list --json < /dev/null > "$D/list.json" 2>/dev/null
     for tab in $(/bin/cat "$PRIVATE/tabs" 2>/dev/null); do /usr/bin/grep -qF "\"$tab\"" "$D/list.json" && print -r -- "Tab $tab is still open"; done
@@ -271,10 +291,11 @@ trap_signals
 
 # --- Arguments and checks --------------------------------------------------------------
 
-SCENARIO_ARG=""; BELFRY_REF=main; NEW_APP=""; RESTORE=0; DRY=0; EXPECTS=()
+SCENARIO_ARG=""; FULL=0; BELFRY_REF=main; NEW_APP=""; RESTORE=0; DRY=0; EXPECTS=()
 while (( $# )); do
   case "$1" in
     --scenario) SCENARIO_ARG="${2:?--scenario needs a value}"; shift 2 ;;
+    --full) FULL=1; shift ;;
     --app) NEW_APP="${${2:?--app needs a path}:A}"; shift 2 ;;
     --restore-app) RESTORE=1; shift ;;
     --belfry) BELFRY_REF="${2:?--belfry needs a value}"; shift 2 ;;
@@ -286,7 +307,11 @@ while (( $# )); do
 done
 asked=( ${(s:,:)SCENARIO_ARG} ); SCENARIOS=()
 for sc in "${asked[@]}"; do (( ${REAL[(Ie)$sc]} )) || fail "unknown scenario: $sc (known: ${REAL[*]})"; done
-for sc in "${REAL[@]}"; do (( ${#asked} == 0 || ${asked[(Ie)$sc]} )) && SCENARIOS+=("$sc"); done
+(( ! FULL || ! ${#asked} )) || fail "--full and --scenario exclude each other"
+for sc in "${REAL[@]}"; do
+  if (( ${#asked} )); then (( ${asked[(Ie)$sc]} )) || continue; else (( FULL || ! ${SLOW[(Ie)$sc]} )) || continue; fi
+  SCENARIOS+=("$sc")
+done
 
 [[ -z "$(/usr/bin/env | /usr/bin/grep -E '^(BELFRY|BATTY)_')" ]] || fail "refusing: BELFRY_* or BATTY_* variables are set"
 /usr/bin/shlock -f "$LOCK" -p $$ || fail "another run on this Mac holds the lock (pid $(/bin/cat "$LOCK" 2>/dev/null))"
@@ -439,7 +464,7 @@ run_scenario() {
   D="$R/$1"; /bin/mkdir -p "$D"
   local before=$(app_pid) began=$EPOCHSECONDS
   real_scenario "$1"
-  print -r -- "{\"pidBefore\": \"$before\", \"pidAfter\": \"$(app_pid)\", \"seconds\": $(( EPOCHSECONDS - began )), \"done\": true}" > "$D/meta.json"
+  print -r -- "{\"pidBefore\": \"$before\", \"pidAfter\": \"$(app_pid)\", \"seconds\": $(( EPOCHSECONDS - began )), \"load\": \"$(/usr/sbin/sysctl -n vm.loadavg)\", \"done\": true}" > "$D/meta.json"
 }
 collect() {
   D=""; local c="$R/collect" f; /bin/mkdir -p "$c/crashes"; : > "$c/crashes.txt"

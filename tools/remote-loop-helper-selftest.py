@@ -6,9 +6,12 @@ terminals, and putting its settings and files back. Uses a settings file of its 
 """
 
 import importlib.util
+import json
+import os
 import plistlib
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("helper", Path(__file__).with_name("remote-loop-helper.py"))
@@ -73,5 +76,24 @@ with tempfile.TemporaryDirectory() as folder:
         assert book.read_text() == "user" and book.stat().st_mode & 0o777 == 0o600 and not marker.exists()
     (kept / "book.json").unlink()
     assert refuses(helper.files, "back", kept, book, marker) and book.read_text() == "user", "a lost copy deletes nothing"
+
+    # The run's second Session, also when nothing but its folder was recorded.
+    def session(path, tab):
+        return {"path": path, "root": {"split": {"children": [{"leaf": {"pane": {"id": "P", "tabs": [{"id": tab}, {"id": "user"}]}}}]}}}
+    layout = {"windows": [{"sessions": [session("/Users/x", "T1"), session("/x/my-loop-elsewhere-1", "T2")]}, {"sessions": [session("/x/loop-elsewhere-1", "T3")]}]}
+    assert helper.session_tab(layout, "loop-elsewhere-1") == "T3"
+    assert helper.session_tab(layout, "loop-elsewhere-2") == "" and helper.session_tab(layout, "") == ""
+
+    # A command that the terminal's program doesn't wait for; the pipe says when it may end.
+    terminal = helper.Terminal.__new__(helper.Terminal)
+    terminal.folder, result = root, root / "started" / "ask.json"
+    os.mkfifo(root / "gate")
+    assert terminal.do("start", "ask", "/bin/sh", "-c", f"cat '{root}/gate'; echo no >&2; exit 12") == {}
+    assert not result.exists(), "nothing is saved before the command has ended"
+    (root / "gate").write_text("open")
+    for one in threading.enumerate():
+        if one is not threading.current_thread():
+            one.join(30)
+    assert {k: v for k, v in json.loads(result.read_text()).items() if k != "seconds"} == {"exit": 12, "stdout": "open", "stderr": "no\n"}
 
 print("remote-loop-helper-selftest: passed")

@@ -24,7 +24,8 @@ rlc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rlc)
 
 STAND_IN = "servers,list,refused,attach,observe,detach,off"
-REAL = "create,drop,half-open,relaunch,child,ended,server-gone,view-only"
+ASKING = "requests,ask-dropped,ask-unanswered,no-client,child-request"
+REAL = f"create,drop,half-open,relaunch,{ASKING},child,ended,server-gone,view-only"
 ALL = f"{STAND_IN},{REAL}"
 D, E = "uitest-disconnected", "uitest-controlled-elsewhere"
 cases = 0
@@ -82,6 +83,87 @@ def log(category, text):
 UNREACHABLE = {"terminals": [], "errors": [{"server": "test-loop-loop", "error": {"kind": "unreachable"}}]}
 
 
+MAC = {"app": "Batty/1.7.0", "mac": "studio"}
+WHERE = {"sessionID": "S1", "paneID": "P1", "tabID": "T1"}
+
+
+def ran(answer, code=0, seconds=0.1):
+    """One `batty ... --json` in the remote terminal."""
+    return {"exit": code, "stdout": json.dumps(answer), "stderr": "", "seconds": seconds}
+
+
+def no(status, code, seconds=0.1, **fields):
+    return ran({"status": status, "exitCode": code, "message": f"it is {status}", **fields}, code, seconds)
+
+
+NOBODY = no("noClient", 3, message="No Batty controls this terminal.")
+BUSY = no("busy", 4, answeredBy=MAC)
+PENDING = no("pending", 5, 12)
+DONE, NOT_SENT, DETACHED = ("answered", "done", None), ("notSent", "noClient", None), ("cancelled", "pending", "detached")
+
+
+def on_belfry(*requests, controlled=True):
+    """`belfry-beta info --json`: requests q1, q2, ... as (stage, answer, reason)."""
+    records = [{"id": f"q{n}", "kind": "batty/1", "stage": stage, **{k: v for k, v in (("answer", answer), ("reason", reason)) if v}}
+               for n, (stage, answer, reason) in enumerate(requests, 1)]
+    controller = {"controlled": True, "accepts": ["open/1", "batty/1"], "app": MAC["app"]} if controlled else {"controlled": False, "accepts": []}
+    return {"id": "r1", "clientRequests": {"terminal": "r1", "controller": controller, "requests": records}}
+
+
+def elsewhere(asking=("T0", "T1")):
+    """The asking Session, and in front of it another one with a Tab of this Mac."""
+    local = {"id": "local-tab", "title": "loop-elsewhere-1", "workingDirectory": "/x/loop-elsewhere-1"}
+    window = tree(list(asking))["windows"][0]
+    other = {"id": "local-session", "name": "Session 2", "path": "/x/loop-elsewhere-1", "root": {"leaf": {"pane": {"id": "local-pane", "tabs": [local]}}}}
+    return {"pid": 1, "windows": [{**window, "selectedSessionID": "local-session", "sessions": [*window["sessions"], other]}]}
+
+
+def told(**changed):
+    """What `list` and `session info` say in the terminal."""
+    pane = {"id": "P1", "kind": "terminal", "isHidden": False, "otherTabs": 1, "tabs": [{"id": "T1", "title": "Tab", "isActive": True}], **changed}
+    return ran({"id": "S1", "name": "Session", "panes": [pane], "answeredBy": MAC})
+
+
+def asking():
+    opened = {"tabID": "T1", "paneID": "P1", "sessionID": "S1", "terminalID": "r1", "role": "controller"}
+    projects = {"projects": [{"id": "J1", "name": "Batty"}]}
+    invalid = no("invalid", 4, field="session", answeredBy=MAC)
+    ident_ = ran({**WHERE, "server": "test-loop-loop", "answeredBy": MAC})
+    sent = ("received", None, None)
+    quiet = {"before.json": tree(["T0", "T1"]), "after.json": tree(["T0"]), "projects-before.json": projects, "projects-after.json": projects,
+             "terminated.json": {"closedTabID": None}, "open.json": opened, "close.json": {"tabID": "T1"}}
+    return {
+        "requests": {
+            "ids.json": {"terminal": "r1", "tab": "T1", "otherTab": "local-tab", "folder": "loop-elsewhere-1", "work": "/x/first/work"}, "this-mac.json": MAC,
+            "id.json": ident_, "list.json": told(), "info.json": told(), "other.json": invalid, "nowhere.json": invalid,
+            "backgrounds.json": ran({"images": [], "note": "Batty hasn't loaded its Background Sets.", "answeredBy": MAC}),
+            "reminders.json": ran({"reminders": [], "answeredBy": MAC}), "notify.json": ran({**WHERE, "bellID": "B1", "result": "recorded", "answeredBy": MAC}),
+            "here.json": elsewhere(), "here-reminders.json": {"reminders": [{"id": "M9", "sessionID": "local-session"}]},
+            "here-backgrounds.json": {"images": [{"set": "My Images", "source": "myImages", "title": "Pink umbrella", "digest": "606c18"}]},
+            "bells.json": {"entries": [{"id": "B1", "tabID": "T1", "sessionID": "S1", "title": "Remote loop", "body": "from a remote terminal"}]},
+            "cleared.json": {"cleared": 1}, "bells-after.json": {"entries": []}, "server.json": on_belfry(*[DONE] * 8),
+            "close.json": {"tabID": "local-tab"}, "after.json": tree(["T0", "T1"])},
+        "ask-dropped": {
+            **quiet, "dropped-sent.json": on_belfry(sent), "dropped-second.json": BUSY, "dropped.json": PENDING,
+            "dropped-server.json": on_belfry(DETACHED, DONE, controlled=False),
+            "frozen-sent.json": on_belfry(DETACHED, DONE, sent), "frozen-second.json": BUSY, "frozen-id.json": no("unknown", 5, 25), "thawed-second.json": BUSY,
+            "frozen-open.json": {"open": True}, "frozen.json": PENDING, "frozen-server.json": on_belfry(DETACHED, DONE, DETACHED, DONE, DONE, controlled=False)},
+        "ask-unanswered": {
+            **quiet, "question-sent.json": on_belfry(sent), "second.json": BUSY, "question.json": no("waiting", 12, 100.3),
+            "question-server.json": on_belfry(DONE, DONE), "third.json": BUSY, "attach.json": {**opened, "tabID": "T2"},
+            "fresh-sent.json": on_belfry(DONE, DONE, DONE, sent), "fresh-second.json": BUSY, "fresh-open.json": {"open": True}, "close-again.json": {"tabID": "T2"},
+            "fresh.json": PENDING, "fresh-server.json": on_belfry(DONE, DONE, DONE, DETACHED, DONE, controlled=False)},
+        "no-client": {
+            "open.json": opened, "shown.json": ident_, "close.json": {"tabID": "T1"}, "unshown.json": NOBODY, "attach.json": {**opened, "tabID": "T2", "role": "observer"},
+            "observed.json": NOBODY, "observed-change.json": NOBODY, "server.json": on_belfry(DONE, *[NOT_SENT] * 3, controlled=False),
+            "close-observer.json": {"tabID": "T2"}, "again.json": {**opened, "tabID": "T3"}, "back.json": ran({**WHERE, "tabID": "T3", "answeredBy": MAC}),
+            "close-again.json": {"tabID": "T3"}, "terminated.json": {"closedTabID": None}},
+        "child-request": {
+            "ids.json": {"parentTab": "T1", "child": "r2"}, "created.json": {"exit": 0}, "unshown.json": NOBODY, "attach.json": {**opened, "tabID": "T2", "role": "observer"},
+            "observed.json": NOBODY, "server.json": on_belfry(NOT_SENT, NOT_SENT, controlled=False), "parent.json": ident_, "terminate.json": {"closedTabID": "T2"}},
+    }
+
+
 def real():
     two = tree(["T0", "T1"])
     three = tree(["T0", "T1", "T2"])
@@ -100,6 +182,7 @@ def real():
         "half-open": {"noticed.json": {"noticed": False}, "ping.rc": "0\n", "before.json": two, "after.json": two, "remote.json": mine(), **drawn(10)},
         "relaunch": {"before.json": two, "after.json": two, "remote.json": mine(), "info.json": {"terminal": "r1"}, "shell.json": {"alive": True},
                      "server-before.json": belfry_list("r1"), "server-after.json": belfry_list("r1"), "output.json": {"text": "loop-1\nloop-2\n"}, **drawn(2)},
+        **asking(),
         "child": {"ids.json": {"parent": "r1", "child": "r2"}, "created.json": {"exit": 0}, "on-server.json": {"id": "r2", "parent": "r1"},
                   "listed.json": {"terminals": [one, unwatched], "errors": []}, "controller.json": refusal("not-own-terminal"), "attach.json": seen,
                   "remote.json": {"terminals": [one, watched], "errors": []}, "after.json": three, "terminate.json": {"closedTabID": "T2"},
@@ -197,11 +280,11 @@ def change(name, content):
     return files
 
 
-result = expect("a good run", good(), 0, "CHECK REMOTE: PASSED (15 scenarios; 1 known failure, 7 not run)")
+result = expect("a good run", good(), 0, "CHECK REMOTE: PASSED (20 scenarios; 1 known failure, 5 not run)")
 assert [s["name"] for s in result["scenarios"]] == ALL.split(",") and all(s["checks"] for s in result["scenarios"])
 assert result["knownFailures"] == [{"check": c, "issue": rlc.KNOWN[c]} for c in ("half-open/noticed",)]
-assert result["schema"] == 1 and {"name": "notify", "why": "needs #1251 part E"} in result["notRun"]
-result = expect("one scenario", good(), 0, "PASSED (1 scenario; 21 not run)", scenarios="detach")
+assert result["schema"] == 1 and {"name": "project", "why": "needs a click: #1251 part E, in the VM"} in result["notRun"]
+result = expect("one scenario", good(), 0, "PASSED (1 scenario; 24 not run)", scenarios="detach")
 assert {"name": "attach", "why": "not asked for"} in result["notRun"]
 
 # Broken expectations are FAILED.
@@ -234,7 +317,7 @@ expect("the app is gone", {**good(), "attach/meta.json": {"pidBefore": "100", "p
 expect("a crash report", change("collect/crashes.txt", "Batty Beta-1.ips\n"), 1, "collect/no-crash-report")
 
 # The scenarios with a real server.
-expect("only them", {k: v for k, v in good().items() if not k.startswith("launch/")}, 0, "PASSED (8 scenarios; 1 known failure, 14 not run)", scenarios=REAL)
+expect("only them", {k: v for k, v in good().items() if not k.startswith("launch/")}, 0, "PASSED (13 scenarios; 1 known failure, 12 not run)", scenarios=REAL)
 expect("a first Tab that takes no requests", change("create/events.txt", log("GatewayStreamRelay", "opening as controller at 127.0.0.1")), 1, "create/takes-requests: expected true, got false")
 expect("a known failure that is gone", change("half-open/noticed.json", {"noticed": True}), 1, "half-open/noticed: expected \"a failure (#0921)")
 expect("a Tab that was drawn again", change("drop/events.txt", log("RemoteTerminalBridge", "live as controller (rebuild)")), 1, "drop/second-join")
@@ -260,7 +343,104 @@ expect("a new terminal for an ended one", change("ended/server-after.json", belf
 expect("a closed Tab when the server went", change("server-gone/after.json", tree(["T0"])), 1, "server-gone/tabs")
 expect("a server that left its home", change("server-gone/left.json", {"home": True, "shell": False}), 1, "server-gone/server-left")
 expect("a create without permission", change("view-only/on-server.json", belfry_list("r2", "r3")), 1, "view-only/nothing-made")
-result = expect("no server", good(), 2, "ERROR (pairing failed; 15 not run)", "--step-error", "server=pairing failed")
+# Requests from the program in the terminal.
+result = expect("the short run", good(), 0, "CHECK REMOTE-BETA: PASSED (1 scenario; 24 not run)", "--level", "beta", scenarios="create")
+assert {"name": "ask-unanswered", "why": "not asked for: takes two minutes, --full runs it"} in result["notRun"]
+
+
+def leaks(stem, text):
+    answer = json.loads(good()[f"requests/{stem}.json"]["stdout"])
+    return change(f"requests/{stem}.json", ran({**answer, "extra": text}, good()[f"requests/{stem}.json"]["exit"]))
+
+
+NOTHING = "requests/tells-nothing-of-others"
+expect("another Session's Tab", leaks("list", "local-tab"), 1, f'{NOTHING}: expected [], got ["local-tab"]')
+expect("another Session's name", leaks("info", "Session 2"), 1, NOTHING)
+expect("a folder of this Mac", leaks("id", "/x/loop-elsewhere-1"), 1, NOTHING)
+both = leaks("other", "/x/loop-elsewhere-1")
+expect("a folder in a refusal", {**both, "requests/nowhere.json": both["requests/other.json"]}, 1, NOTHING)
+expect("a picture of the user's", leaks("backgrounds", "Pink umbrella"), 1, NOTHING)
+slashes = good()["requests/list.json"]
+expect("a folder with escaped slashes", change("requests/list.json", {**slashes, "stderr": "\\/x\\/loop-elsewhere-1"}), 1, NOTHING)
+below = json.loads(json.dumps(elsewhere()))
+below["windows"][0]["sessions"][0].update(path="/Users/admin", name="Session")
+below["windows"][0]["sessions"].append({"id": "S8", "name": "Batty", "path": "/Users/admin/Batty", "root": {"leaf": {"pane": {"id": "P8", "tabs": [
+    {"id": "T8", "title": "title", "workingDirectory": "/Users/admin"}]}}}})
+kept = json.loads(json.dumps(below))
+del kept["windows"][0]["sessions"][1]
+
+
+def beside(folder, **more):
+    """The user has another Session, and the terminal's folder lies below theirs."""
+    return {**good(), "requests/here.json": below, "requests/after.json": kept, "requests/ids.json": {**good()["requests/ids.json"], "work": "/Users/admin/first/work"},
+            "requests/list.json": told(tabs=[{"id": "T1", "title": "Tab", "workingDirectory": folder}], **more)}
+
+
+expect("the user's own words and folders", beside("/Users/admin/first/work"), 0, "PASSED (20 scenarios; 1 known failure,")
+expect("the asking Session's folder", beside("/Users/admin"), 1, f'{NOTHING}: expected [], got ["/Users/admin"]')
+expect("the user's other Session", beside("/Users/admin/first/work", other="S8 T8 /Users/admin/Batty"), 1, NOTHING)
+expect("a second Session left without a Tab", change("requests/after.json", {"windows": [{**tree(["T0", "T1"])["windows"][0], "sessions": [
+    *tree(["T0", "T1"])["windows"][0]["sessions"], {"id": "local-session", "path": "/x/loop-elsewhere-1", "root": {}}]}]}), 1, "requests/sessions-after")
+expect("a local Tab listed", change("requests/list.json", told(tabs=[{"id": "T0"}, {"id": "T1"}])), 1, "requests/list-tabs")
+expect("other Tabs not counted", change("requests/info.json", told(otherTabs=0)), 1, "requests/info-other-tabs: expected 1, got 0")
+expect("the Tab in front answered", change("requests/id.json", ran({"sessionID": "local-session", "paneID": "local-pane", "tabID": "local-tab", "server": "test-loop-loop", "answeredBy": MAC})),
+       1, "requests/id: ")
+expect("nobody in front", change("requests/here.json", tree(["T0", "T1"])), 1, "requests/another-session-in-front")
+expect("another Mac answered", change("requests/list.json", ran({**json.loads(told()["stdout"]), "answeredBy": {**MAC, "mac": "laptop"}})), 1, "requests/list-answered-by")
+expect("an answer that exits 5", change("requests/id.json", {**good()["requests/id.json"], "exit": 5}), 1, "requests/id-exit-code: expected 0, got 5")
+expect("an answer that isn't JSON", change("requests/id.json", {**good()["requests/id.json"], "stdout": "batty"}), 1, "requests/id-answers-in-json")
+expect("pictures from nowhere", change("requests/backgrounds.json", ran({"images": [{"title": "Orbit"}], "answeredBy": MAC})), 1, "requests/backgrounds")
+expect("no note", change("requests/backgrounds.json", ran({"images": [], "answeredBy": MAC})), 1, "requests/backgrounds-note")
+expect("another Session's Reminder", change("requests/reminders.json", ran({"reminders": [{"id": "M9"}], "answeredBy": MAC})), 1, "requests/reminders")
+expect("no row in the Bell Feed", change("requests/bells.json", {"entries": []}), 1, "requests/bell")
+expect("a row that stays unread", change("requests/bells-after.json", good()["requests/bells.json"]), 1, "requests/bell-cleared")
+expect("a Session that can be found", change("requests/other.json", no("invalid", 4, field="session", message="exists")), 1, "requests/another-session-is-no-session")
+expect("another Session told", change("requests/other.json", told()), 1, "requests/other-exit-code: expected 4, got 0")
+expect("no channel", change("requests/server.json", on_belfry(*[DONE] * 8, controlled=False)), 1, "requests/server-controller")
+expect("a request the server lost", change("requests/server.json", on_belfry(*[DONE] * 7)), 1, "requests/server-saw")
+expect("a Belfry that doesn't tell", change("requests/server.json", {"id": "r1"}), 1, "requests/server-tells-requests")
+expect("a second question shown", change("ask-dropped/dropped-second.json", no("waiting", 12, 100)), 1, "ask-dropped/dropped-second-exit-code: expected 4, got 12")
+expect("sure when it can't be", change("ask-dropped/dropped.json", no("noAnswer", 5)), 1, 'ask-dropped/dropped-status: expected "pending", got "noAnswer"')
+expect("a server that knows better", change("ask-dropped/dropped-server.json", on_belfry(("expired", "pending", "timedOut"))), 1, "ask-dropped/dropped-on-server")
+expect("a server without the question", change("ask-dropped/frozen-server.json", on_belfry(DETACHED, DONE)), 1, "ask-dropped/frozen-on-server")
+expect("a lost connection that costs a wait", change("ask-dropped/frozen-second.json", no("failed", 4)), 1, "ask-dropped/frozen-second-status")
+expect("a frozen server that answers", change("ask-dropped/frozen-id.json", good()["requests/id.json"]), 1, "ask-dropped/frozen-id-exit-code")
+expect("a question that ended in the freeze", change("ask-dropped/frozen-open.json", {"open": False}), 1, "ask-dropped/question-outlives-the-freeze")
+saved = {"projects": [{"id": "J1"}, {"id": "J2", "name": "Remote Loop Project"}]}
+for name in ("ask-dropped", "ask-unanswered"):
+    expect("a Project nobody saved", change(f"{name}/projects-after.json", saved), 1, f"{name}/projects: ")
+expect("a rename nobody allowed", change("ask-dropped/after.json", json.loads(json.dumps(tree(["T0"])).replace("~", "Hijacked"))), 1, "ask-dropped/not-renamed")
+expect("a Tab left open", change("ask-unanswered/after.json", tree(["T0", "T2"])), 1, "ask-unanswered/tabs-closed")
+expect("done without the user", change("ask-unanswered/question.json", ran({"created": True}, 0, 100)), 1, "ask-unanswered/question-exit-code: expected 12, got 0")
+expect("given up early", change("ask-unanswered/question.json", no("waiting", 12, 9)), 1, "ask-unanswered/asked-for-100-s")
+expect("a question that went away", change("ask-unanswered/third.json", no("waiting", 12, 100)), 1, "ask-unanswered/third-exit-code")
+expect("an old question left behind", change("ask-unanswered/fresh-open.json", {"open": False}), 1, "ask-unanswered/fresh-question-is-open")
+
+
+def late(load, **changed):
+    """#1256: Belfry gave up before Batty's answer came."""
+    files = {**good(), "ask-unanswered/question.json": no("pending", 5, 113), "ask-unanswered/third.json": no("failed", 4),
+             "ask-unanswered/question-server.json": on_belfry(("expired", "pending", "timedOut"), DONE)}
+    files["ask-unanswered/meta.json"] = {**files["ask-unanswered/meta.json"], "load": load}
+    return {**files, **{f"ask-unanswered/{name}.json": content for name, content in changed.items()}}
+
+
+result = expect("too late on a busy Mac", late("{ 101.46 116.55 96.67 }"), 0, "PASSED (20 scenarios; 5 known failures")
+assert [k["issue"] for k in result["knownFailures"]].count("#1256, on a busy Mac") == 4
+expect("too late on an idle Mac", late("{ 25.88 116.55 96.67 }"), 1, "ask-unanswered/question-exit-code: expected 12, got 5")
+expect("too late, and nothing says how busy", late(None), 1, "ask-unanswered/question-exit-code")
+expect("another answer on a busy Mac", late("{ 101 90 90 }", question=no("declined", 4, 113)), 1, "ask-unanswered/question-exit-code: expected 12, got 4")
+expect("a Project saved on a busy Mac", {**late("{ 101 90 90 }"), "ask-unanswered/projects-after.json": saved}, 1, "ask-unanswered/projects: ")
+expect("in time on a busy Mac", {**good(), "ask-unanswered/meta.json": late("{ 101 90 90 }")["ask-unanswered/meta.json"]}, 0, "PASSED (20 scenarios; 1 known failure,")
+expect("a program that never got its answer", change("ask-unanswered/question.json", None), 2, "ask-unanswered/question.json is missing")
+expect("an observer that answers", change("no-client/observed.json", good()["requests/id.json"]), 1, "no-client/observed-exit-code: expected 3, got 0")
+expect("a wrong sentence", change("no-client/unshown.json", no("noClient", 3)), 1, "no-client/unshown-message")
+expect("a request sent to nobody", change("no-client/server.json", on_belfry(DONE, NOT_SENT, DONE, NOT_SENT, controlled=False)), 1, "no-client/server-saw")
+expect("no answer after coming back", change("no-client/back.json", NOBODY), 1, "no-client/back-exit-code")
+expect("a child that its parent's Tab answers", change("child-request/unshown.json", good()["requests/id.json"]), 1, "child-request/unshown-exit-code: expected 3, got 0")
+expect("a parent with the child's Tab", change("child-request/parent.json", ran({**WHERE, "tabID": "T2"})), 1, "child-request/parent")
+
+result = expect("no server", good(), 2, "ERROR (pairing failed; 18 not run)", "--step-error", "server=pairing failed")
 assert [s["name"] for s in result["scenarios"]] == STAND_IN.split(",") and {"name": "drop", "why": "the step before it stopped: server"} in result["notRun"]
 expect("no server, and a failure before it", {**good(), "servers/servers.json": extra}, 1, "servers/count", "--step-error", "server=pairing failed")
 
@@ -274,7 +454,7 @@ expect("not finished", change("observe/meta.json", {"done": False}), 2, "observe
 expect("no launch", change("launch/app.json", None), 2, "launch/app.json is missing")
 expect("no crash list", change("collect/crashes.txt", None), 2, "collect/crashes.txt is missing")
 expect("a step that stopped", good(), 2, "ERROR (attach: timeout: x has a controller", "--step-error", "attach=timeout: x has a controller")
-result = expect("a run that stopped", {}, 2, "ERROR (setup build: exit 65; 22 not run)", "--error", "setup build: exit 65")
+result = expect("a run that stopped", {}, 2, "ERROR (setup build: exit 65; 25 not run)", "--error", "setup build: exit 65")
 assert result["scenarios"] == [] and result["errors"] == ["setup build: exit 65"]
 expect("FAILED outranks ERROR", {**change("servers/servers.json", extra), "list/list.json": ""}, 1, "error in \"list: ")
 

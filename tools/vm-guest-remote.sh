@@ -189,6 +189,7 @@ server_start() {  # server_start <test-server arguments...>
     "$BELFRY" test-server "$@"
 }
 server_allowed() { :; }
+opening() { :; }
 opened() { :; }
 helpers_start() {
   batty_agent host "<key>AbandonProcessGroup</key><true/>"

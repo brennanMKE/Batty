@@ -852,8 +852,8 @@ the memory protocol with the two runners above, through `tools/vm-lib.zsh`. `AGE
 runner", says what it may do. It uses no XCUITest so far.
 
 The first group of scenarios runs against the stand-in Paired Server (#0952), scenario `mixed`. The second
-runs against a throwaway Belfry server in the guest, with BattyGateway, BattyHost and real shells. Requests
-and clicks come with part E.
+runs against a throwaway Belfry server in the guest, with BattyGateway, BattyHost and real shells. Clicks
+on a program's question come with the rest of part E.
 
 ```bash
 tools/run-remote-loop-vm.sh                      # all scenarios against HEAD
@@ -901,10 +901,21 @@ a relaunch, when `pane output` refuses the Tab. Anything else that arrives on it
 | `drop` | Stops the relay, prints three lines, starts it | `remote list` says `unreachable` meanwhile; then the same Tabs, control again, every line once, no new terminal. A second drop is joined to the screen without drawing it again |
 | `half-open` | `SIGSTOP` for the server for 45 s, then `SIGCONT` | The Tab notices (**known failure**, #0921); `ping` answers; then as `drop` |
 | `relaunch` | Quits, prints two lines, opens | The same Tabs with the same ids, once; control; the shell is alive; every line once |
+| `requests` | In the terminal, `batty id`, `list`, `session info`, `background list`, `reminder list`, `notify`, while another Session with a Tab of this Mac is in front | Each answers with exit 0, names this Mac, and means the asking Tab; the other Tabs are only a number; no id, name, title or folder of another Session, no My Images; another Session's id gets the same refusal as one that doesn't exist; the row in the Bell Feed; Belfry's own view of each request |
+| `ask-dropped` | `project create --from-session` with every option, which nobody answers. The relay stops; a new question, the server is frozen and goes on; the Tab is closed | A second request is `busy` (exit 4), without waiting for the user; exit 5 `pending` when the connection or the Tab goes, and `cancelled`, `detached` in Belfry; `batty id` to a frozen server ends with exit 5 `unknown`; the question outlives the freeze; no Project, no new name |
+| `ask-unanswered` | The same question, left alone for 100 s; the Tab is closed and the terminal shown again | Exit 12 `waiting`; until the Tab is closed another request is still `busy`; afterwards a new question can be asked, so nothing was left; no Project |
+| `no-client` | `batty id` with the Tab closed, with a Tab that observes, and with a Tab that controls it again | Exit 3 "No Batty controls this terminal." twice, also for a verb that asks; Belfry says `notSent`; then the new Tab's id |
+| `child-request` | `batty id` in a terminal made with `belfry-beta create --as-parent` | Exit 3 without a Tab and with one that observes; the parent's request still means the parent's Tab |
 | `child` | In the terminal, `belfry-beta create --as-parent` | Listed with its parent, not as Batty's own; `remote attach` is refused as controller and works with `--observe`; `remote terminate` closes that Tab and leaves the parent |
 | `ended` | The program exits 7 while the relay is stopped | The Tab stays, `remote list` has exit code 7, no new terminal; closing the Tab removes the record |
 | `server-gone` | Ends the server for good | After its last try the Tab stays and says so; `ping` answers; `unreachable`; the server left no folder and no shell |
 | `view-only` | A new server with `--permissions observeOthers,observeLocal` | `remote open` is refused with `cant-create` and makes nothing; `createDenied`; a terminal made on the server can be observed, not controlled |
+
+**Requests.** The terminal's program runs `batty`, so nothing is typed, and its exit code, output and seconds
+are saved. Belfry's view is `belfry-beta info <id> --json`, key `clientRequests`. Whether a question is open is
+asked with a second request: `busy` means yes. Nobody can allow, decline or review a question here, and there is
+no way to do it by program; that is for XCUITest in the VM. A terminal from `--as-parent` can only be
+observed by an agent, so that its requests work once a person controls it isn't tested either.
 
 What a Tab says about its connection isn't in the CLI's JSON yet (part B), so waits for "dropped" and "live"
 read the app's log stream (`server/stream.log`), by terminal id.
@@ -916,6 +927,11 @@ run. The VM runner never runs it here. `result.json` has its commit under `belfr
 **Known failures.** `KNOWN` in `remote-loop-check.py` names each check that fails because of an open issue.
 Such a check doesn't fail the run, but the CHECK line counts it. When it passes, the run is FAILED until the
 line is removed, so a fix can't go unnoticed.
+
+`UNDER_LOAD` is for a fault that only shows on a very busy Mac: today #1256, a question whose answer comes too
+late. Its checks count as a known failure only with exactly that fault's answers and a load of 60 or more at the
+scenario's end. They pass when the answer is right, and fail the run in every other case. Such a run has not
+shown that a question can stay open for 100 s, so repeat it on a quieter Mac.
 
 Each scenario can run alone; together they always run in this order. Every scenario also checks that the
 app's pid is the same before and after (`off`, `relaunch` and `view-only`: that it changed), and the exit
@@ -965,12 +981,13 @@ it before they clone, so the session that starts runs still puts them in order.
 ### The loop on this Mac
 
 `tools/run-remote-loop-beta.sh` runs the scenarios with a real server directly on this Mac, against the
-installed Batty Beta. It takes about two minutes instead of ten, so it comes first; the VM is for the UI tests
+installed Batty Beta. It takes about three minutes instead of ten, so it comes first; the VM is for the UI tests
 of a batch, and for the scenarios with the stand-in. Both runners share `tools/remote-loop-scenarios.zsh` and
 the checker, so a check means the same in both. `AGENTS.md` says who may run it.
 
 ```bash
-tools/run-remote-loop-beta.sh                       # all scenarios
+tools/run-remote-loop-beta.sh                       # all scenarios but ask-unanswered
+tools/run-remote-loop-beta.sh --full                # that one too: before a release, or after a change to requests
 tools/run-remote-loop-beta.sh --scenario drop       # one
 tools/run-remote-loop-beta.sh --app <Batty Beta.app>  # install this build first; the old one is kept
 tools/run-remote-loop-beta.sh --restore-app         # back to the kept one; always ends ERROR, nothing is tested
@@ -992,6 +1009,10 @@ temporary home on a port outside Belfry's own (7600 to 7699). It refuses to star
 - Keep terminals running is off, since a restart would end the terminals;
 - Batty Beta still has servers from before Belfry's client store, which the run's gateway would take over.
 
+**`ask-unanswered` runs only with `--full` or by name,** since it takes two minutes. It can't run beside the
+others: they restart the app and freeze or end the server, which ends an open question. `notRun` says that it was
+left out. The VM runner always runs it.
+
 **What it changes, and puts back** also after a failure or a signal. After a `kill -9`, the next run does it
 first, from `$TMPDIR/batty-remote-loop-beta`:
 
@@ -1000,7 +1021,9 @@ first, from `$TMPDIR/batty-remote-loop-beta`:
   itself, such as the default server and its own terminals;
 - the gateway's address file and import marker in `~/Library/Application Support/co.sstools.Batty.beta/Belfry/`.
   `BELFRY_CLIENT_HOME` doesn't move them;
-- the Tabs it opened. It doesn't touch the others;
+- the Tabs it opened, and the second Session of `requests`, which goes with its Tab. A run stopped while it
+  opens finds it by its folder's name. It doesn't touch the others.
+  The notification of `requests` can show on screen, under the user's settings for Batty Beta;
 - Batty Beta itself: it is restarted a few times, in the background, and at the end runs or not as before.
 
 If something can't be put back, the run says `NOT UNDONE` and can't end PASSED. It keeps what it needs for that,
