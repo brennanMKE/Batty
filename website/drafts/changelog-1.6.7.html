@@ -219,6 +219,9 @@
                 Status, Logs, System Metrics and Process Status ended for good after two quick drops, because the server
                 still counted the lost connections. They now say that they are reconnecting, and come back within about a
                 minute. (#1225)</li>
+                <li><strong>An AI agent can still read its own Tab after Batty is reopened.</strong> <code>batty pane
+                output</code> refused the Tab and said that you had opened it. It now works once the Tab has been shown, and
+                says so while there is no text yet. Tabs opened before this update stay refused. (#1264)</li>
                 <li><strong>Many views of one server all come back after the connection dropped.</strong> With eight or more
                 open, the server could refuse the last ones after quick drops, and they ended while saying that Batty would
                 try again. They now wait and open one after the other. Two Logs

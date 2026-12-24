@@ -73,6 +73,62 @@ struct HostLayoutSnapshotTests {
         #expect(session.colorIndex == 0)
     }
 
+    // MARK: - Tabs an agent opened
+
+    /// A Pane with a Tab an agent opened and one the user opened.
+    private func agentAndUserTab() -> (windows: [WindowRuntime], agent: UUID, user: UUID) {
+        let agent = tab("agent"), user = tab("user")
+        agent.markOpenedByAgent()
+        let session = SessionRuntime(title: "S", tree: SplitTree(root: .leaf(PaneRuntime(tabs: [agent, user]))))
+        return ([WindowRuntime(sessions: [session], bellFeed: BellFeedStore(), nameCache: SessionNameCache(fileURL: nil, debounce: .zero))], agent.id, user.id)
+    }
+
+    private func afterARelaunch(_ windows: [WindowRuntime]) throws -> [WindowRuntime] {
+        let snapshot = HostLayoutSnapshot.capture(windows: windows) { _ in nil }
+        let decoded = try #require(HostLayoutSnapshot.decode(try snapshot.encoded()))
+        #expect(decoded == snapshot)
+        return rebuild(decoded)
+    }
+
+    private func marks(_ windows: [WindowRuntime]) -> [UUID: Bool] {
+        let tabs = windows.flatMap(\.sessions).flatMap { $0.tree.allPanes }.flatMap(\.tabs)
+        return Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0.openedByAgent) })
+    }
+
+    @Test func theAgentsMarkRoundTripsOnlyForItsTab() throws {
+        let (windows, agent, user) = agentAndUserTab()
+        #expect(marks(try afterARelaunch(windows)) == [agent: true, user: false])
+    }
+
+    @Test func aRestoredMarkIsSavedAgain() throws {
+        let (windows, agent, user) = agentAndUserTab()
+        #expect(marks(try afterARelaunch(try afterARelaunch(windows))) == [agent: true, user: false])
+    }
+
+    @Test func anUnmarkedTabEncodesNoKey() throws {
+        let (windows, agent, _) = agentAndUserTab()
+        func keys(_ windows: [WindowRuntime]) throws -> Int {
+            let json = String(decoding: try HostLayoutSnapshot.capture(windows: windows) { _ in nil }.encoded(), as: UTF8.self)
+            return json.components(separatedBy: "\"openedByAgent\"").count - 1
+        }
+        #expect(try keys(windows) == 1)
+        windows[0].sessions[0].tree.allPanes[0].removeTab(id: agent)
+        #expect(try keys(windows) == 0)
+    }
+
+    @Test func aFileWithoutTheMarkLeavesTabsUnmarked() throws {
+        let decoded = try #require(HostLayoutSnapshot.decode(literalSnapshot(reminderJSON: nil)))
+        #expect(marks(rebuild(decoded)).values.map { $0 } == [false])
+    }
+
+    @Test func aTabAddedToARestoredAgentPaneIsNotMarked() throws {
+        let (windows, agent, user) = agentAndUserTab()
+        let store = AppStateStore(layoutSnapshot: HostLayoutSnapshot.capture(windows: windows) { _ in nil })
+        let pane = try #require(store.windows[0].sessions.first?.tree.allPanes.first)
+        let added = try #require(store.addTab(toPaneID: pane.id))
+        #expect(marks(store.windows) == [agent: true, user: false, added.id: false])
+    }
+
     // MARK: - Focus after a restore (#1145)
 
     private func reopenedForFocus(_ window: WindowRuntime) throws -> WindowRuntime {

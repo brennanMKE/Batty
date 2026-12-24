@@ -1,5 +1,6 @@
 // AppXPCService.swift
 
+import BattyChannelCore
 import BattyXPCCore
 import Foundation
 import os
@@ -904,7 +905,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             case let .failure(error): return XPCResponse(ok: false, error: error.message)
             }
             guard found.tab.commandRun.phase != .none else {
-                return XPCResponse(ok: false, error: "tab \(found.tab.id.uuidString) has no command to wait on")
+                return XPCResponse(ok: false, error: "tab \(found.tab.id.uuidString) has no command to wait on; Batty forgets a tab's command when it is reopened")
             }
             let outcome = await CommandWaiter.wait(on: makeTab(found.tab), timeout: timeout, startTimeout: .seconds(CommandWaitDefaults.startTimeoutSeconds), clock: clock)
             guard let fields = waitFields(outcome) else { return XPCResponse(ok: false, error: "wait cancelled: client disconnected") }
@@ -946,9 +947,9 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
             return XPCResponse(ok: false, error: error.message)
         case let .success(found):
             switch found.tab.readOutput(tail: tail) {
-            case .failure:
-                logger.info("perform paneOutput -> tab=\(found.tab.id, privacy: .public) read failed")
-                return XPCResponse(ok: false, error: "could not read tab \(found.tab.id.uuidString)")
+            case let .failure(error):
+                logger.info("perform paneOutput -> tab=\(found.tab.id, privacy: .public) \(String(describing: error), privacy: .public)")
+                return XPCResponse(ok: false, error: outputErrorMessage(error, tab: found.tab))
             case let .success(read):
                 let state = commandRunState(found.tab.commandRun.phase)
                 let bytes = read.lines.reduce(0) { $0 + $1.utf8.count }
@@ -956,6 +957,20 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol {
                 return encodeReply(PaneOutputReply(sessionID: found.sessionID, paneID: found.paneID, tabID: found.tab.id, state: state.name, exitCode: state.exitCode, lines: read.lines, truncated: read.truncated))
             }
         }
+    }
+
+    @MainActor
+    private static func outputErrorMessage(_ error: TabOutputError, tab: TabRuntime) -> String {
+        let message: String
+        switch error {
+        case .readFailed: return "could not read tab \(tab.id.uuidString)"
+        case .notShown: message = "tab \(tab.id.uuidString) hasn't been shown since Batty was opened, so its text can't be read yet"
+        case .notArrived: message = "the text of tab \(tab.id.uuidString) hasn't arrived yet; try again"
+        case .notConnected: message = "tab \(tab.id.uuidString) isn't connected to its terminal and has no text"
+        }
+        // The id comes from the server and goes into a command that an agent may run.
+        guard let terminalID = tab.remote?.terminalID, ChannelRequest.isTerminalID(terminalID) else { return message }
+        return message + "; batty remote output \(terminalID) reads it on the server"
     }
 
     static func commandRunState(_ phase: CommandRunPhase) -> (name: CommandRunStateName, exitCode: Int?) {

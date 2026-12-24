@@ -14,7 +14,9 @@ struct PaneOutputCommand: ParsableCommand {
         discussion: """
         Exits 0 when the tab was read. A tab the user opened, an unknown or \
         closed id, or a pane that isn't a terminal exits 4 with a reason on \
-        stderr. The reply is capped at 256 KiB; when lines were dropped to \
+        stderr. Tabs from remote open and remote attach are readable too. A \
+        tab you opened stays readable after Batty is quit and reopened, once \
+        it has been shown; until its text is there, it exits 4. The reply is capped at 256 KiB; when lines were dropped to \
         fit, --json sets truncated. Anything shown in a tab you opened is \
         readable, including what the user typed there. --json also carries \
         state and exitCode, as pane state reports them.

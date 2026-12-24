@@ -361,6 +361,9 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// Always present for a Project Session's Tab whose saved startup
         /// command is known or known to be unsure; absent in older files.
         var startup: Startup?
+        /// `TabRuntime.openedByAgent`, written only when true. An older file
+        /// has no such key, and `pane output` keeps refusing its Tabs.
+        var openedByAgent: Bool?
 
         var isRemote: Bool { remote != nil }
     }
@@ -742,6 +745,9 @@ nonisolated extension HostLayoutSnapshot.Tab {
         } else {
             startup = nil
         }
+        // Not `lossy`: a mark that can't be read is no mark, and no reason to
+        // set the whole file aside.
+        openedByAgent = (try? container.decodeIfPresent(Bool.self, forKey: .openedByAgent)) == true ? true : nil
     }
 
     /// Whether an unreadable Tab was, or could have been, remote. Only the
@@ -999,7 +1005,8 @@ extension HostLayoutSnapshot {
                 workingDirectory: tab.workingDirectory ?? tab.terminal.configuration.workingDirectory,
                 background: tab.backgroundOverride,
                 projectSeed: tab.projectBackgroundSeed.map(Seed.init),
-                startup: startup
+                startup: startup,
+                openedByAgent: tab.openedByAgent ? true : nil
             )
         }
         guard include.remote, let bridge = tab.remoteBridge, let record = bridge.persistedRecord else { return nil }
@@ -1011,7 +1018,8 @@ extension HostLayoutSnapshot {
             projectSeed: tab.projectBackgroundSeed.map(Seed.init),
             remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue, modes: bridge.persistedModes, agreed: record.agreed ? true : nil,
                               agreedToControl: record.agreedToControl ? true : nil, serverName: tab.remote?.server.savedName),
-            startup: startup
+            startup: startup,
+            openedByAgent: tab.openedByAgent ? true : nil
         )
     }
 
@@ -1675,6 +1683,7 @@ enum HostLayoutRestorer {
             }
             let tabs = pane.tabs.compactMap { stored -> TabRuntime? in
                 guard let tab = makeTab(stored, context) else { return nil }
+                if stored.openedByAgent == true { tab.markOpenedByAgent() }
                 if let background = stored.background {
                     tab.restoreBackgroundOverride(context.checkBackground(background).settings, pendingImage: nil)
                 }

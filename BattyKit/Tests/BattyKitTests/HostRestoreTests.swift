@@ -163,6 +163,49 @@ struct HostRestoreCoordinatorTests {
         }
     }
 
+    enum Reply: CaseIterable { case running, exited, missing, none }
+
+    @Test(arguments: Reply.allCases)
+    func everyRestoreOutcomeKeepsTheMark(reply: Reply) throws {
+        let agent = HostLayoutSnapshot.Tab(id: UUID(), openedByAgent: true), user = HostLayoutSnapshot.Tab(id: UUID())
+        let pane = HostLayoutSnapshot.Pane(id: UUID(), isHidden: false, activeTabID: agent.id, tabs: [agent, user])
+        let stored = HostLayoutSnapshot.Session(id: UUID(), title: "S", titleOverride: true, colorIndex: 1, colorOverride: false, notificationsMuted: false, isPaneListExpanded: false, focusedPaneID: nil, layout: .pane(pane))
+        let coordinator = HostRestoreCoordinator()
+        let transport = FakeTransport()
+        let factory = HostBridgeFactory { id, inputs in
+            HostTerminalBridge.makeLive(tabID: id, inputs: inputs, transport: transport, mode: .restore)
+        }
+        let session = try #require(HostLayoutRestorer.makeSession(stored) { tab, _ in coordinator.makeTab(tab, factory: factory) })
+        let tabs = session.tree.allPanes.flatMap(\.tabs)
+        for tab in tabs { tab.hostBridge?.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0) }
+        func info(_ state: HostSessionInfo.State) -> [HostSessionInfo] {
+            tabs.map { HostSessionInfo(id: $0.id, pid: 1, cols: 80, rows: 24, createdAt: Date(), state: state) }
+        }
+        let sessions: [HostSessionInfo]? = switch reply {
+        case .running: info(.running)
+        case .exited: info(.exited(status: 1))
+        case .missing: []
+        case .none: nil
+        }
+        coordinator.apply(sessions, client: client, store: AppStateStore())
+        if reply == .exited { transport.emit(.exited(status: 1, runtimeMilliseconds: 1)) }
+        #expect(!transport.calls.isEmpty)
+        #expect(tabs.map(\.id) == [agent.id, user.id])
+        #expect(tabs.map(\.openedByAgent) == [true, false])
+    }
+
+    @Test func aTerminalFoundInTheHelperIsNotMarked() throws {
+        let agent = HostLayoutSnapshot.Tab(id: UUID(), openedByAgent: true)
+        let pane = HostLayoutSnapshot.Pane(id: UUID(), isHidden: false, activeTabID: agent.id, tabs: [agent])
+        let session = HostLayoutSnapshot.Session(id: UUID(), title: "S", titleOverride: true, colorIndex: 1, colorOverride: false, notificationsMuted: false, isPaneListExpanded: false, focusedPaneID: nil, layout: .pane(pane))
+        let store = AppStateStore(layoutSnapshot: HostLayoutSnapshot(windows: [HostLayoutSnapshot.Window(id: UUID(), sessions: [session])]))
+        let orphan = UUID()
+        store.hostRestore.apply([running(agent.id, pane: pane.id, session: session.id), running(orphan, pane: pane.id, session: session.id)], client: client, store: store)
+        let tabs = try #require(store.windows[0].sessions.first?.tree.allPanes.first?.tabs)
+        #expect(tabs.map(\.id) == [agent.id, orphan])
+        #expect(tabs.map(\.openedByAgent) == [true, false])
+    }
+
     /// The programs may still run in the helper, so it hears nothing that
     /// could end one, also once it answers again.
     @Test func aSilentHelperGivesEveryRestoredTabAShellAndReportsNothing() async throws {

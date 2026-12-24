@@ -1,5 +1,6 @@
 // AppXPCServicePaneOutputTests.swift
 
+import BelfryProtocol
 import Foundation
 import Testing
 @testable import BattyKit
@@ -59,9 +60,114 @@ struct AppXPCServicePaneOutputTests {
         fake(tab, "secret")
         let byTab = try await output(service, tab: tab.id)
         #expect(byTab.ok == false)
-        #expect(byTab.error == "tab \(tab.id.uuidString) was opened by the user; pane output reads only tabs opened with batty pane split or tab new")
+        #expect(byTab.error == "tab \(tab.id.uuidString) isn't known to be opened with batty pane split, tab new, remote open or remote attach; pane output reads only those")
         let byPane = try await output(service, pane: pane.id)
-        #expect(byPane.error == "pane \(pane.id.uuidString) has no tab opened with batty pane split or tab new; pane output reads only those")
+        #expect(byPane.error == "pane \(pane.id.uuidString) has no tab known to be opened with batty pane split, tab new, remote open or remote attach; pane output reads only those")
+    }
+
+    /// The layout of `store` as the next launch restores it.
+    private func relaunched(_ store: AppStateStore) throws -> AppStateStore {
+        let data = try HostLayoutSnapshot.capture(windows: store.windows) { _ in nil }.encoded()
+        let snapshot: HostLayoutSnapshot = try #require(HostLayoutSnapshot.decode(data))
+        return AppStateStore(layoutSnapshot: snapshot)
+    }
+
+    @Test func aRestoredAgentTabIsReadAndTheUsersIsRefused() async throws {
+        let before = AppStateStore()
+        let (paneID, agentTab) = try await agentPane(before, makeService(before), command: "make")
+        let userTab = try #require(before.addTab(toPaneID: paneID))
+        let store = try relaunched(before)
+        let service = makeService(store)
+        let restored = try #require(store.tabRuntime(id: agentTab.id))
+        #expect(restored !== agentTab)
+        for (id, text) in [(agentTab.id, "still building"), (userTab.id, "secret")] {
+            let tab = try #require(store.tabRuntime(id: id))
+            fake(tab, text)
+            tab.hostBridge?.handle(.attached)
+        }
+        await restoredScreensParsed()
+        let byTab = try decode(PaneOutputReply.self, try await output(service, tab: agentTab.id))
+        #expect(byTab.lines == ["still building"])
+        let byPane = try decode(PaneOutputReply.self, try await output(service, pane: paneID))
+        #expect(byPane.tabID == agentTab.id)
+        #expect(byPane.lines == ["still building"])
+        let users = try await output(service, tab: userTab.id)
+        #expect(users.ok == false)
+        #expect(users.error?.contains("isn't known to be opened with batty") == true)
+    }
+
+    @Test func aTabThatWasNotShownIsAnErrorNotEmpty() async throws {
+        let before = AppStateStore()
+        let (_, agentTab) = try await agentPane(before, makeService(before), command: "make")
+        let store = try relaunched(before)
+        let service = makeService(store)
+        let source = fake(try #require(store.tabRuntime(id: agentTab.id)), "")
+        source.hasSurface = false
+        let unshown = try await output(service, tab: agentTab.id)
+        #expect(unshown.ok == false)
+        #expect(unshown.error == "tab \(agentTab.id.uuidString) hasn't been shown since Batty was opened, so its text can't be read yet")
+        source.hasSurface = true
+        let early = try await output(service, tab: agentTab.id)
+        #expect(early.ok == false)
+        #expect(early.error == "the text of tab \(agentTab.id.uuidString) hasn't arrived yet; try again")
+    }
+
+    /// An agent that splits and reads at once isn't told that it did wrong.
+    @Test func aNewTabThatHasNotStartedReadsAsEmptyAndPending() async throws {
+        let store = AppStateStore()
+        let service = makeService(store)
+        let (_, tab) = try await agentPane(store, service, command: "make")
+        fake(tab, "").hasSurface = false
+        let reply = try decode(PaneOutputReply.self, try await output(service, tab: tab.id))
+        #expect(reply.lines == [])
+        #expect(reply.state == .pending)
+    }
+
+    /// The id is the server's, and goes into a command only if it is a plain one.
+    @Test(arguments: [("t-7", "; batty remote output t-7 reads it on the server"), ("t7; rm -rf ~", "")])
+    func aRemoteTabWithoutTextNamesRemoteOutput(terminalID: String, hint: String) async throws {
+        let store = AppStateStore()
+        let service = makeService(store)
+        let pane = try #require(store.sessions[0].tree.allPanes.first)
+        let spec = RemoteTabSpec(server: RemoteServerRef(pin: "aa11bb22cc33dd44", name: "gordon"), request: .restore(terminalID: terminalID, savedRole: .controller), channel: FakeRemoteChannel(), clock: TestClock())
+        let tab = try #require(pane.addRemoteTab(spec))
+        tab.markOpenedByAgent()
+        let source = fake(tab, "")
+        #expect(try await output(service, tab: tab.id).error == "the text of tab \(tab.id.uuidString) hasn't arrived yet; try again" + hint)
+        source.hasSurface = false
+        #expect(try await output(service, tab: tab.id).error == "tab \(tab.id.uuidString) hasn't been shown since Batty was opened, so its text can't be read yet" + hint)
+    }
+
+    /// Asking again wouldn't help, so the error doesn't say to.
+    @Test func aRemoteTabThatWasRefusedDoesNotSayToTryAgain() async throws {
+        let store = AppStateStore()
+        let service = makeService(store)
+        let channel = FakeRemoteChannel()
+        let pane = try #require(store.sessions[0].tree.allPanes.first)
+        let spec = RemoteTabSpec(server: RemoteServerRef(pin: "aa11", name: "gordon"), request: .attach(terminalID: "t1", role: .observer), channel: channel, clock: TestClock())
+        let tab = try #require(pane.addRemoteTab(spec))
+        tab.markOpenedByAgent()
+        fake(tab, "")
+        try #require(tab.remoteBridge).handleResize(TerminalGrid(columns: 80, rows: 24))
+        let open = try #require(await channel.opens.next())
+        #expect(try await output(service, tab: tab.id).error?.contains("hasn't arrived yet; try again") == true)
+        open.events(.ended(.refused("busy"), terminal: nil))
+        #expect(try await output(service, tab: tab.id).error == "tab \(tab.id.uuidString) isn't connected to its terminal and has no text; batty remote output t1 reads it on the server")
+    }
+
+    @Test func aSilentProgramStillReadsAsEmpty() async throws {
+        let before = AppStateStore()
+        let (paneID, agentTab) = try await agentPane(before, makeService(before), command: "make")
+        fake(agentTab, "")
+        #expect(try decode(PaneOutputReply.self, try await output(makeService(before), pane: paneID)).lines == [])
+        let store = try relaunched(before)
+        let restored = try #require(store.tabRuntime(id: agentTab.id))
+        fake(restored, "")
+        restored.hostBridge?.handle(.attached)
+        await restoredScreensParsed()
+        let reply = try await output(makeService(store), pane: paneID)
+        #expect(reply.ok)
+        #expect(try decode(PaneOutputReply.self, reply).lines == [])
     }
 
     @Test func outputByPaneFindsItsOnlyAgentTab() async throws {
@@ -100,7 +206,7 @@ struct AppXPCServicePaneOutputTests {
         let store = AppStateStore()
         let service = makeService(store)
         let pane = store.sessions[0].focusedPaneAnyKind
-        #expect(try await output(service, pane: pane.id).error?.contains("has no tab opened with batty") == true)
+        #expect(try await output(service, pane: pane.id).error?.contains("has no tab known to be opened with batty") == true)
     }
 
     @Test func outputWithATabOutsideThePaneFails() async throws {

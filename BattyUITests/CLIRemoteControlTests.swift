@@ -662,11 +662,11 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
 
         let byPane = BattyCLI.run(["pane", "output", "--pane", pane.id.uuidString])
         XCTAssertEqual(byPane.status, 4, byPane.summary)
-        XCTAssertTrue(byPane.output.contains("has no tab opened with batty pane split or tab new"), byPane.summary)
+        XCTAssertTrue(byPane.output.contains("has no tab known to be opened with batty"), byPane.summary)
 
         let byTab = BattyCLI.run(["pane", "output", "--tab", pane.activeTabID.uuidString])
         XCTAssertEqual(byTab.status, 4, byTab.summary)
-        XCTAssertTrue(byTab.output.contains("opened by the user"), byTab.summary)
+        XCTAssertTrue(byTab.output.contains("isn't known to be opened with batty"), byTab.summary)
     }
 
     @MainActor

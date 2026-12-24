@@ -22,10 +22,10 @@ public enum CommandTabLookupError: Error, Equatable, Sendable {
         case .unknownTab: return "unknown tab id"
         case .notTerminal: return "pane is not a terminal pane"
         case let .tabNotInPane(tabID, paneID): return "tab \(tabID.uuidString) is not in pane \(paneID.uuidString)"
-        case let .noCommandTab(paneID): return "pane \(paneID.uuidString) has no command tab (start one with pane split -c or tab new -c)"
+        case let .noCommandTab(paneID): return "pane \(paneID.uuidString) has no command tab (start one with pane split -c or tab new -c); Batty forgets a tab's command when it is reopened"
         case let .severalCommandTabs(paneID, count): return "pane \(paneID.uuidString) has \(count) command tabs; pass --tab"
-        case let .notAgentTab(tabID): return "tab \(tabID.uuidString) was opened by the user; pane output reads only tabs opened with batty pane split or tab new"
-        case let .noAgentTab(paneID): return "pane \(paneID.uuidString) has no tab opened with batty pane split or tab new; pane output reads only those"
+        case let .notAgentTab(tabID): return "tab \(tabID.uuidString) isn't known to be opened with batty pane split, tab new, remote open or remote attach; pane output reads only those"
+        case let .noAgentTab(paneID): return "pane \(paneID.uuidString) has no tab known to be opened with batty pane split, tab new, remote open or remote attach; pane output reads only those"
         case let .severalAgentTabs(paneID, count): return "pane \(paneID.uuidString) has \(count) tabs opened by batty; pass --tab"
         }
     }
@@ -46,9 +46,9 @@ extension AppStateStore {
         }
     }
 
-    /// The Tab `pane output` reads: one an agent opened with `pane split` or
-    /// `tab new` (``TabRuntime/openedByAgent``). `--pane` alone picks the
-    /// Pane's only such Tab; a Tab the user opened is refused.
+    /// The Tab `pane output` reads: one known to be opened by an agent
+    /// (``TabRuntime/openedByAgent``). `--pane` alone picks the Pane's only
+    /// such Tab; any other Tab is refused.
     func agentTab(paneID: UUID?, tabID: UUID?) -> Result<(sessionID: UUID, paneID: UUID, tab: TabRuntime), CommandTabLookupError> {
         let found = targetTab(paneID: paneID, tabID: tabID, eligible: \.openedByAgent) { _, paneID, count in
             .failure(count == 0 ? .noAgentTab(paneID: paneID) : .severalAgentTabs(paneID: paneID, count: count))

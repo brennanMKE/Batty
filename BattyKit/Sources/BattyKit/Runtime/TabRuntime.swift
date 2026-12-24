@@ -89,8 +89,10 @@ public final class TabRuntime: Identifiable {
     public let commandRun: CommandRunTracker
 
     /// Set when `pane split` / `tab new` over XPC created this Tab, in that
-    /// request's main-actor turn, so `pane output` may read it. Tabs the user
-    /// opens, splits off or duplicates never have it.
+    /// request's main-actor turn, so `pane output` may read it. It is saved
+    /// with the layout and set again when the Tab is restored. Tabs the user
+    /// opens, splits off or duplicates, Tabs shown for a program, and
+    /// terminals adopted from the helper never have it.
     @ObservationIgnored
     public private(set) var openedByAgent = false
 
@@ -491,10 +493,19 @@ public final class TabRuntime: Identifiable {
     /// bounded read from the row the scrollbar puts `tail` lines (with room
     /// for soft wraps) above the end, retried from row 0 when that row is
     /// stale (a `clear` leaves `total` pointing past the screen, which reads
-    /// as nothing). Never sends input.
+    /// as nothing). A screen whose text isn't there yet is an error, never an
+    /// empty success. A new local Tab without a surface has started nothing,
+    /// so it does read as empty. Never sends input.
     func readOutput(tail: Int) -> Result<TabOutputRead, TabOutputError> {
         let source = outputTextSource
-        guard source.hasSurface else { return .success(TabOutputRead(lines: [], truncated: false)) }
+        guard source.hasSurface else {
+            let mayRun = isRemote || hostBridge?.mode == .restore
+            return mayRun ? .failure(.notShown) : .success(TabOutputRead(lines: [], truncated: false))
+        }
+        if let remoteBridge, !remoteBridge.hasDrawnText {
+            return .failure(remoteBridge.currentConnection.isConnectedOrConnecting ? .notArrived : .notConnected)
+        }
+        if hostBridge?.awaitsRestoredScreen == true { return .failure(.notArrived) }
         let scrollbar = source.scrollbar
         let start = CommandOutputTail.startRow(total: scrollbar?.total, length: scrollbar?.len, tail: tail)
         var text = source.readScreenText(fromRow: start)

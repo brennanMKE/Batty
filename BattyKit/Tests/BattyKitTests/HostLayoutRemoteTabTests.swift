@@ -172,6 +172,27 @@ struct HostLayoutRemoteTabTests {
         #expect(json.components(separatedBy: "\"agreedToControl\"").count == 2)
     }
 
+    private func marks(_ windows: [WindowRuntime]) -> [String: Bool] {
+        let tabs = windows.flatMap(\.sessions).flatMap { $0.tree.allPanes }.flatMap(\.tabs)
+        return Dictionary(uniqueKeysWithValues: tabs.compactMap { tab in tab.remoteBridge?.persistedRecord.map { ($0.terminalID, tab.openedByAgent) } })
+    }
+
+    @Test func theAgentsMarkRoundTripsForARemoteTab() throws {
+        let pane = remoteOnlyPane([attachSpec("agents"), attachSpec("users")])
+        pane.tabs[0].markOpenedByAgent()
+        let snapshot = try roundTrip([window([SessionRuntime(tree: SplitTree(root: .leaf(pane)))])])
+        #expect(marks(rebuild(snapshot, remote: remoteRestore(open: true, log: RemoteFactoryLog()))) == ["agents": true, "users": false])
+    }
+
+    @Test func aTabShownForAProgramIsNotMarkedAfterARelaunch() async throws {
+        let shown = ProgramShowFixture()
+        shown.tab.markOpenedByAgent()
+        try await shown.ask()
+        try await shown.allow()
+        let snapshot = try roundTrip(shown.store.windows)
+        #expect(marks(rebuild(snapshot, remote: remoteRestore(open: true, log: RemoteFactoryLog()))) == ["asking": true, "theirs": false])
+    }
+
     @Test(arguments: ["", #","agreed":"yes","agreedToControl":"yes""#])
     func aLayoutWithoutItStillLoads(agreed: String) throws {
         let json = Data(#"{"serverPin":"\#(Self.pin)","terminalID":"t7","role":"controller"\#(agreed)}"#.utf8)

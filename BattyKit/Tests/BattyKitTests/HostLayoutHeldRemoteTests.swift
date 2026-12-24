@@ -78,6 +78,25 @@ struct HostLayoutHeldRemoteTests {
         #expect(clamped.tabs.map(\.id) == [l1.id, r1.id])
     }
 
+    @Test func aHeldRemoteTabKeepsTheAgentsMark() throws {
+        defer { testDefaults.tearDown() }
+        var agents = Self.remote(terminal: "agents")
+        agents.openedByAgent = true
+        let users = Self.remote(terminal: "users"), local = Self.local()
+        let paneID = UUID(), sessionID = UUID(), windowID = UUID()
+        func windows(_ tabs: [Snapshot.Tab]) -> [Snapshot.Window] {
+            [Self.window(windowID, [Self.session(sessionID, .pane(Self.pane(paneID, tabs)))])]
+        }
+        let closed = makeStore(Snapshot(windows: windows([local]), windowsWithRemote: windows([local, agents, users])), remoteOn: false)
+        #expect(closed.remoteTabs().isEmpty)
+        let file = tempFile()
+        defer { file.remove() }
+        #expect(HostSessionPersistence(file: file, gate: { true }).persist(store: closed))
+        let written = try #require(HostSessionPersistence.launchSnapshot(file: file, gateOn: true))
+        let open = makeStore(written, remoteOn: true)
+        #expect(open.windows.flatMap(\.sessions).flatMap { $0.tree.allPanes }.flatMap(\.tabs).map(\.openedByAgent) == [false, true, false])
+    }
+
     @Test func heldRemoteOnlyPaneGoesBackBesideItsSibling() {
         let sessionID = UUID(), splitID = UUID()
         let remotePane = Self.pane([Self.remote()])

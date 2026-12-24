@@ -98,11 +98,34 @@ struct TabRuntimeOutputTests {
         #expect(source.readRows == [4_910, 0])
     }
 
-    @Test func aMissingSurfaceReturnsNoLines() throws {
+    /// Nothing runs in it before it has a surface.
+    @Test func aNewTabWithoutASurfaceReadsAsEmpty() throws {
         let (tab, source) = tab(text: "x")
         source.hasSurface = false
         #expect(try read(tab) == TabOutputRead(lines: [], truncated: false))
         #expect(source.readRows.isEmpty)
+    }
+
+    @Test func aRestoredTabWithoutItsTextHasNotArrived() async throws {
+        let transport = FakeTransport()
+        let tab = TabRuntime(hostBridgeFactory: HostBridgeFactory { id, inputs in
+            HostTerminalBridge.makeLive(tabID: id, inputs: inputs, transport: transport, mode: .restore)
+        })
+        let source = FakeTerminalTextSource()
+        tab.outputTextSource = source
+        source.hasSurface = false
+        #expect(tab.readOutput(tail: 10) == .failure(.notShown))
+        source.hasSurface = true
+        tab.hostBridge?.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        #expect(tab.readOutput(tail: 10) == .failure(.notArrived))
+        tab.hostBridge?.resolveRestore(.attach)
+        #expect(tab.readOutput(tail: 10) == .failure(.notArrived))
+        #expect(source.readRows.isEmpty)
+        source.text = "still building"
+        transport.emit(.snapshot(Data("still building".utf8)))
+        transport.emit(.attached)
+        await restoredScreensParsed()
+        #expect(try read(tab).lines == ["still building"])
     }
 
     @Test func aReadRejectedFromRowZeroFails() {

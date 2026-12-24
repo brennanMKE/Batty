@@ -118,10 +118,19 @@ nonisolated final class FakeSurfaceSink: HostSurfaceSink, @unchecked Sendable {
     }
 
     var pendingOutputParsed = true
+    var onWait: (@Sendable () -> Void)?
 
     func waitForPendingOutput() -> Bool {
         lock.withLock { recorded.append(.wait) }
+        onWait?()
         return pendingOutputParsed
+    }
+}
+
+/// Returns once every wait for a restored screen begun so far is over.
+nonisolated func restoredScreensParsed() async {
+    await withCheckedContinuation { done in
+        HostTerminalBridge.screenParseQueue.async { done.resume() }
     }
 }
 
@@ -505,6 +514,97 @@ nonisolated struct HostTerminalBridgeTests {
         #expect(transport.calls.last == .input(Data("x".utf8)))
     }
 
+    // MARK: - The text of a restored Tab
+
+    /// Holds the parser: meanwhile the transport's events still get through.
+    @Test func aRestoredScreenIsAwaitedUntilItIsParsed() async {
+        let (bridge, transport, sink) = makeBridge(mode: .restore)
+        let parsed = DispatchSemaphore(value: 0)
+        sink.onWait = { _ = parsed.wait(timeout: .now() + TestBounds.hangGuard) }
+        #expect(bridge.awaitsRestoredScreen)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.resolveRestore(.attach)
+        transport.emit(.snapshot(Data("old".utf8)))
+        #expect(bridge.awaitsRestoredScreen)
+        transport.emit(.attached)
+        transport.emit(.output(Data("new".utf8)))
+        #expect(sink.calls.filter { $0 != .wait } == [.replay(Data("old".utf8)), .receive(Data("new".utf8))])
+        #expect(bridge.awaitsRestoredScreen)
+        parsed.signal()
+        await restoredScreensParsed()
+        #expect(sink.calls.contains(.wait))
+        #expect(!bridge.awaitsRestoredScreen)
+    }
+
+    /// The connection drops while the first replay is parsed: the second one
+    /// replaces it, so the first one's end says nothing.
+    @Test func aReplayThatIsReplacedIsAwaitedAgain() async {
+        let (bridge, transport, sink) = makeBridge(mode: .restore)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.resolveRestore(.attach)
+        let parsed = DispatchSemaphore(value: 0)
+        sink.onWait = { _ = parsed.wait(timeout: .now() + TestBounds.hangGuard) }
+        transport.emit(.attached)
+        transport.emit(.reattaching)
+        parsed.signal()
+        await restoredScreensParsed()
+        #expect(bridge.awaitsRestoredScreen)
+        parsed.signal()
+        transport.emit(.attached)
+        await restoredScreensParsed()
+        #expect(!bridge.awaitsRestoredScreen)
+    }
+
+    @Test func aFreshStartAwaitsNothing() {
+        #expect(!makeBridge(mode: .start).0.awaitsRestoredScreen)
+        #expect(!makeBridge(mode: .reattach).0.awaitsRestoredScreen)
+        let (bridge, transport, sink) = makeBridge(mode: .restore)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        #expect(bridge.awaitsRestoredScreen)
+        bridge.resolveRestore(.fresh)
+        #expect(!bridge.awaitsRestoredScreen)
+        transport.emit(.attached)
+        #expect(sink.calls.isEmpty)
+    }
+
+    @Test func theFallbackAwaitsNothing() {
+        let (bridge, helper, local, sink) = makeFallbackBridge(mode: .restore)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.resolveRestore(.attach)
+        #expect(bridge.awaitsRestoredScreen)
+        helper.emit(.unavailable("no helper"))
+        #expect(bridge.isOnFallback)
+        #expect(!bridge.awaitsRestoredScreen)
+        local.emit(.attached)
+        #expect(!sink.calls.contains(.wait))
+    }
+
+    /// What the Tab shows then is all there is.
+    @Test(arguments: [TransportEvent.output(Data("x".utf8)), .exited(status: 1, runtimeMilliseconds: 1), .failed("lost"), .unavailable("no helper")])
+    func anythingElseThatComesEndsTheWait(event: TransportEvent) {
+        let (bridge, transport, _) = makeBridge(mode: .restore)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.resolveRestore(.attach)
+        #expect(bridge.awaitsRestoredScreen)
+        transport.emit(event)
+        #expect(!bridge.awaitsRestoredScreen)
+    }
+
+    @Test func aReconnectDoesNotAwaitAgain() async {
+        let (bridge, transport, sink) = makeBridge(mode: .restore)
+        bridge.handleResize(cols: 80, rows: 24, xpixel: 0, ypixel: 0)
+        bridge.resolveRestore(.attach)
+        transport.emit(.attached)
+        await restoredScreensParsed()
+        #expect(sink.calls == [.wait])
+        transport.emit(.reattaching)
+        #expect(!bridge.awaitsRestoredScreen)
+        transport.emit(.snapshot(Data("s".utf8)))
+        transport.emit(.attached)
+        await restoredScreensParsed()
+        #expect(sink.calls.filter { $0 == .wait }.count == 1)
+    }
+
     // MARK: - Helper unreachable
 
     private func makeFallbackBridge(mode: HostTerminalBridge.Mode = .start) -> (HostTerminalBridge, FakeTransport, FakeTransport, FakeSurfaceSink) {
@@ -596,7 +696,7 @@ nonisolated struct HostTerminalBridgeTests {
         helper.emit(.snapshot(Data("screen".utf8)))
         helper.emit(.attached)
         helper.emit(.output(Data("o".utf8)))
-        #expect(sink.calls == [Self.waitingLine, Self.clearedScreen, .replay(Data("screen".utf8)), .receive(Data("o".utf8))])
+        #expect(sink.calls.filter { $0 != .wait } == [Self.waitingLine, Self.clearedScreen, .replay(Data("screen".utf8)), .receive(Data("o".utf8))])
     }
 
     /// The line isn't output: what was typed still reaches the new shell.

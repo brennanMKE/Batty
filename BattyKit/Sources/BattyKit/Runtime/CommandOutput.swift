@@ -97,5 +97,12 @@ struct TabOutputRead: Equatable {
 }
 
 enum TabOutputError: Error, Equatable {
+    /// The Tab has no surface yet, but its program may run: a restored one
+    /// until it is shown, or a server's.
+    case notShown
+    /// The Tab has a surface, but its terminal's text hasn't come yet.
+    case notArrived
+    /// A server's Tab without text whose connection was given up.
+    case notConnected
     case readFailed
 }

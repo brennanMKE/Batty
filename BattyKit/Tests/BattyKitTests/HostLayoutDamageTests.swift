@@ -31,7 +31,7 @@ struct HostLayoutDamageTests {
         init() {
             let background = TerminalBackgroundSettings(imagePath: nil, imageOpacity: 0.3, terminalOpacity: 0.8, opacityAffectsCells: true)
             let seed = Layout.Seed(slot: 1, tab: 0, value: background)
-            let local = Layout.Tab(id: UUID(), titleOverride: "build", workingDirectory: "/tmp/work", background: background, projectSeed: seed, startup: Layout.Startup(command: "make", unsure: nil))
+            let local = Layout.Tab(id: UUID(), titleOverride: "build", workingDirectory: "/tmp/work", background: background, projectSeed: seed, startup: Layout.Startup(command: "make", unsure: nil), openedByAgent: true)
             var terminals = terminal(tabs: [local, Layout.Tab(id: UUID())])
             terminals.background = background
             terminals.projectSeed = seed
@@ -376,6 +376,23 @@ struct HostLayoutDamageTests {
             var expected = snapshot
             expected.projectBases = nil
             #expect(loaded == .loaded(expected, losses: 0), "\(new)")
+        }
+    }
+
+    /// A loss would set the file aside and add a row to the Bell Feed.
+    @Test func aDamagedMarkIsNoLossAndNoMark() throws {
+        let marked = [Layout.Tab(id: UUID(), titleOverride: "hit", openedByAgent: true), Layout.Tab(id: UUID(), openedByAgent: true)]
+        let snapshot = terminalsOnly(.pane(Self.terminal(tabs: marked)))
+        let root = try Self.json(snapshot)
+        let path = Self.hitLayout + [.key("pane"), .key("_0"), .key("tabs"), .index(0), .key("openedByAgent")]
+        #expect(Self.value(root, at: path[...]) as? Bool == true)
+        for new in [NSNull(), "true", 1, false] as [Any] {
+            let loaded = try Self.load(Self.setting(root, at: path[...], to: new))
+            #expect(loaded.isClean, "\(new)")
+            let tabs = try #require(Self.snapshot(loaded)?.windows[0].sessions[0].layout.panes.first?.tabs)
+            #expect(tabs.map(\.id) == marked.map(\.id))
+            #expect(tabs.map(\.titleOverride) == ["hit", nil])
+            #expect(tabs.map(\.openedByAgent) == [nil, true], "\(new)")
         }
     }
 

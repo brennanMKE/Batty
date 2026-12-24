@@ -122,6 +122,30 @@ nonisolated final class ViewPaneRestoreTests: XCTestCase {
     }
 
     @MainActor
+    func testAnAgentsTabStaysReadableAfterARelaunch() throws {
+        let (app, first) = try launchConnected()
+        let pane = try XCTUnwrap(first.selectedSession?.panes.first)
+        let created = BattyCLI.runExpectingSuccess(["tab", "new", "--pane", pane.id.uuidString, "--json"])
+        let agentTab = try XCTUnwrap(CLITopology.jsonObject(in: created.output)?["tabID"] as? String, created.summary)
+        XCTAssertNotNil(BattyCLI.waitForTopology { $0.pane(pane.id)?.activeTabID.uuidString == agentTab }, "the new Tab did not become active")
+        quit(app)
+
+        let (relaunched, restored) = try launchConnected()
+        defer { relaunched.terminate() }
+        XCTAssertEqual(restored.pane(pane.id)?.activeTabID.uuidString, agentTab)
+        var last: CLIResult?
+        let readable = BattyUITestHarness.waitFor({
+            last = BattyCLI.run(["pane", "output", "--tab", agentTab])
+            return last?.status == 0
+        }, timeout: 20)
+        XCTAssertTrue(readable, "the agent's Tab can't be read: \(last?.summary ?? "<none>")")
+
+        let users = BattyCLI.run(["pane", "output", "--tab", pane.activeTabID.uuidString])
+        XCTAssertEqual(users.status, 4, users.summary)
+        XCTAssertTrue(users.output.contains("isn't known to be opened with batty"), users.summary)
+    }
+
+    @MainActor
     func testADamagedLayoutFileOpensAWorkingWindowAndIsKept() throws {
         try "x".write(to: layoutFile, atomically: false, encoding: .utf8)
         let (app, topology) = try launchConnected()

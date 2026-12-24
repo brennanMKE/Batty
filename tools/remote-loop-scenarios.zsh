@@ -181,9 +181,8 @@ main_terminal() {
   keep term "$term"; keep tab "$tab"; keep dir "$dir"
 }
 
-# The same after a relaunch, when `pane output` refuses the Tab, as every one it
-# didn't open itself since: the app says that it has drawn. Then the terminal's
-# cursor (`probe`) says how many lines there are.
+# The app's own word, from its log, that the Tab has drawn its terminal. It comes
+# before `wait_screen`, which can't tell a Tab that never draws from a lost line.
 wait_drawn() { wait_event 60 "the Tab has drawn its terminal" "$term" 'shown on the stream it listened on|live as [a-z]+ \((rebuild|append|gap)'; }
 
 wait_mine() {  # wait_mine <secs> <name>: the Tab controls the terminal again
@@ -349,10 +348,12 @@ unshown() {
   WANT=$tab unshown_until 20 bells "len([e for e in d['entries'] if e.get('tabID') == want and e.get('source') in ('osc', 'cli')]) == 2" record bell list --json
   record_belfry server-unshown info "$term" --json
   print -r -- "{\"alive\": $(kill -0 "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$dir/info.json")" 2>/dev/null && print true || print false)}" > "$D/shell.json"
+  record early pane output --tab "$tab" --json
   unshown_show
   wait_drawn
   wait_mine 30 mine
   say "$dir" 1
+  wait_screen screen "$tab" "$dir"
   probe "$dir"
   record bells-after bell list --json
   record cleared bell clear --tab "$tab" --json
@@ -449,6 +450,7 @@ unshown_question() {
   inside third "$dir" session rename Hijacked --json
   unanswered question
   say "$dir" 1
+  wait_screen screen "$tab" "$dir"
   probe "$dir"
   events "$term" > "$D/events.txt"
   record close tab close --tab "$tab" --json
@@ -551,6 +553,7 @@ real_scenario() {
     open_real
     wait_mine 60 remote
     say "$dir" 1
+    wait_screen screen "$tab" "$dir"
     wait_json 30 "the server has the last line" output "'loop-$(said "$dir")' in d.get('text', '')" remote output "$term" --json
     probe "$dir"
     kill -0 "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$dir/info.json")" && print -r -- '{"alive": true}' > "$D/shell.json"

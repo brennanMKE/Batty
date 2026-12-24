@@ -222,6 +222,20 @@ nonisolated struct RemoteTerminalBridgeListenTests {
         #expect(harness.sink.calls.isEmpty)
     }
 
+    @Test func aListeningTabHasDrawnNothing() async throws {
+        let harness = Harness([Self.elsewhere])
+        let first = try await harness.listening("old")
+        first.events(.frame(.output(Data("more".utf8))))
+        #expect(harness.connection == .live(.observer))
+        #expect(!harness.bridge.hasDrawnText)
+        harness.serve([Base.info()])
+        harness.show()
+        let second = try await harness.nextOpen()
+        #expect(!harness.bridge.hasDrawnText)
+        second.replay("old")
+        #expect(harness.bridge.hasDrawnText)
+    }
+
     @Test func theFirstReplayStaysQuiet() async throws {
         let harness = Harness()
         let open = try await harness.listening("a\u{07}\u{1B}]9;done\u{07}")

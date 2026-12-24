@@ -240,7 +240,8 @@ def unseen():
     cli = {"id": "B2", "tabID": "T1", "source": "cli", "title": "Remote loop", "body": "nobody looked"}
     return {
         "unshown": {"ids.json": ids, "before.json": two_sessions(), "after.json": two_sessions(), "server-before.json": held, "server-after.json": held, "server-unshown.json": held,
-                    "remote.json": mine(), "shell.json": {"alive": True}, "notify.json": {"exit": 0, "stdout": "{}"}, "bells.json": {"entries": [cli, osc]},
+                    "remote.json": mine(), "shell.json": {"alive": True}, "notify.json": {"exit": 0, "stdout": "{}"},
+                    "early.json": {"error": "tab T1 hasn't been shown since Batty was opened"}, "bells.json": {"entries": [cli, osc]},
                     "bells-after.json": {"entries": [cli, osc]}, "events.txt": log("RemoteTerminalBridge", "live as controller (listening)"), **drawn(4)},
         "unshown-elsewhere": {"ids.json": ids, "after.json": two_sessions(), "server-before.json": held, "taken.json": others, "server-after.json": {**others, "observerCount": 1},
                               "server-end.json": {**others, "observerCount": 1}, "remote.json": away, "shown-remote.json": away, "bells.json": {"entries": [osc]},
@@ -420,6 +421,8 @@ doubled = {**drawn(7)["screen.json"], "lines": ["loop-1", "loop-2"] + drawn(7)["
 expect("doubled output", change("drop/screen.json", doubled), 1, "drop/screen")
 expect("lost output", change("drop/screen.json", drawn(6)["screen.json"]), 1, "drop/screen")
 expect("doubled output after a relaunch", change("relaunch/cursor.json", {"row": 5}), 1, "relaunch/cursor-row: expected 3, got 5")
+expect("a line that the Tab lost at a relaunch", change("relaunch/screen.json", {"tabID": "T1", "lines": ["loop-2"]}), 1, "relaunch/screen")
+expect("a Tab nobody can read after a relaunch", change("relaunch/screen.json", {"error": "tab T1 isn't known"}), 1, "relaunch/screen-answered")
 expect("nobody answers", change("relaunch/cursor.json", {"row": None}), 1, "relaunch/cursor-row: expected 3, got null")
 expect("an old question answered again", change("relaunch/stray.json", {"text": "\x1b[3;1R"}), 1, "relaunch/sent-nothing-unasked")
 expect("a Tab that came back twice", change("relaunch/after.json", tree(["T0", "T1", "T1"])), 1, "relaunch/tabs")
@@ -556,6 +559,8 @@ expect("no row for batty notify", change("unshown/bells.json", {"entries": good(
 expect("batty notify that failed", change("unshown/notify.json", {"exit": 3}), 1, "unshown/answered: expected 0, got 3")
 expect("an old alert that rings when shown", change("unshown/bells-after.json", {"entries": [*good()["unshown/bells.json"]["entries"], {"id": "B3", "tabID": "T1", "source": "osc"}]}), 1,
        'unshown/quiet: expected [], got ["B3"]')
+expect("an unshown Tab that reads as empty", change("unshown/early.rc", "0\n"), 1, 'unshown/early-exit-code: expected "4", got "0"')
+expect("a doubled line when shown", change("unshown-question/screen.json", {"tabID": "T1", "lines": ["loop-1", "loop-1", "loop-2", "loop-3", "loop-4"]}), 1, "unshown-question/screen")
 expect("lost output when shown", change("unshown/cursor.json", drawn(3)["cursor.json"]), 1, "unshown/cursor-row: expected 5, got 4")
 expect("control taken from another device", unseen_change("unshown-elsewhere/server-after.json", controlledBy={"device": {"name": "studio", "keyHash": "aa"}}), 1,
        "unshown-elsewhere/server-after-keeps-control")

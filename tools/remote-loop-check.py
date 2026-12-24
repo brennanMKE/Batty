@@ -313,11 +313,6 @@ def cursor(s, lines):
     s.check("sent-nothing-unasked", s.load("stray.json").get("text", MISSING), "")
 
 
-def lines_once(s):
-    """The same after a relaunch, when the app doesn't let anybody read the Tab."""
-    cursor(s, s.load("said.json").get("lines"))
-
-
 def same_tab(s, before, after, remote):
     """Every Tab is where it was, and the one with the terminal controls it."""
     old, new = s.reply(before), s.reply(after)
@@ -373,7 +368,7 @@ def relaunch(s):
     s.check("on-server", on_server(s, "server-after"), on_server(s, "server-before"))
     lines = s.load("said.json").get("lines")
     s.check("output", shown(str(s.reply("output").get("text")).split("\n")), printed(lines))
-    cursor(s, lines)
+    screen(s)
 
 
 def child(s):
@@ -818,8 +813,10 @@ def unshown(s):
     found = bells_of(s, "bells", ids.get("tab"))
     s.check("bell", ["loop needs you" in json.dumps(row) for row in found if row.get("source") == "osc"], [True])
     s.check("notify", ["nobody looked" in json.dumps(row) for row in found if row.get("source") == "cli"], [True])
+    # A Tab without text must not look like a program that printed nothing.
+    s.check("early-exit-code", s.text("early.rc").strip(), "4")
     s.check("listens-without-drawing", len(logged(s, "RemoteTerminalBridge", " live as controller (listening)")), 1)
-    lines_once(s)
+    screen(s)
     s.check("quiet", [row.get("id") for row in bells_of(s, "bells-after", ids.get("tab")) if row.get("id") not in [r.get("id") for r in found]], [])
 
 
@@ -879,7 +876,7 @@ def unshown_question(s):
     refused_inside(s, "third", "busy", 4)
     s.check("still-waiting", s.load("question-open.json").get("open", MISSING), True)
     s.check("same-stream", [len(logged(s, "RemoteTerminalBridge", text)) for text in (" opening as controller", " shown on the stream it listened on")], [1, 1])
-    lines_once(s)
+    screen(s)
     s.reply("close")
     detached(s, "question")
     s.check("not-renamed", "Hijacked" in s.text("end.json"), False)

@@ -66,7 +66,8 @@ struct PaneWaitCommand: ParsableCommand {
         that never ran or a closed tab), with a reason on stderr; --json \
         carries exitCode, durationMs and waitResult, the same keys --wait \
         uses. A tab without a -c or --wait command, or an unknown \
-        id, exits 4.
+        id, exits 4. So does a tab that came back after Batty was reopened: \
+        its command may still run, but Batty no longer knows it.
         """
     )
 
@@ -120,7 +121,8 @@ struct PaneStateCommand: ParsableCommand {
         Prints one line: none, pending, running since <time>, exited N after \
         S s, or not run. --pane alone reads the pane's only command tab, or \
         its active tab (none) when it has no command. Exits 0 whatever the \
-        state; an unknown id exits 4. A server's terminal Tab reports none, \
+        state; an unknown id exits 4. A tab that came back after Batty was \
+        reopened reports none, also while its command still runs. A server's terminal Tab reports none, \
         as `none (server <name>: <state>[, pid N])`, with the server in the \
         reply's server field; use batty server wait or server list for it.
         """

@@ -487,6 +487,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         lock.withLock { connection }
     }
 
+    /// Whether any of the terminal's text went to the surface. Until then an
+    /// empty screen says nothing about its program.
+    var hasDrawnText: Bool {
+        lock.withLock { hasDrawn }
+    }
+
     /// Every snapshot is made under the lock, so its sequence is lock order.
     private func snapshotLocked() -> RemoteTerminalSnapshot {
         sequence += 1

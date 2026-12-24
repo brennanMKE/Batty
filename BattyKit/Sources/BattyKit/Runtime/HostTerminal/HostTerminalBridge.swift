@@ -164,12 +164,23 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     /// Set while the transport attaches a Tab that has a screen already
     /// (#1175): the next snapshot replaces it.
     private var replacesScreen = false
+    private var awaitsScreen: Bool
+    /// The replay of a restored Tab is on its way through the parser; the
+    /// number says which one, since a reconnect replaces it.
+    private var parsesScreen = false
+    private var screenParse = 0
+
+    /// Waits for the parser here, not on the transport's queue: every Tab
+    /// shares that one, and the end of a replay needs the main thread, which
+    /// an alert can hold and which itself waits for the transport at a quit.
+    static let screenParseQueue = DispatchQueue(label: "\(Logging.subsystem).restored-screen", qos: .userInitiated)
 
     init(tabID: UUID, inputs: HostSpawnInputs, transport: any TerminalTransport, mode: Mode = .start, fallback: (@Sendable () -> any TerminalTransport)? = nil) {
         self.tabID = tabID
         self.inputs = inputs
         self.transport = transport
         self.currentMode = mode
+        self.awaitsScreen = mode == .restore
         self.fallback = fallback
         self.unconfirmedInput = fallback == nil ? nil : Data()
     }
@@ -196,6 +207,13 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
 
     var mode: Mode {
         lock.withLock { currentMode }
+    }
+
+    /// True for a restored Tab until the text it had is on its surface, or
+    /// until there is none to wait for (a new shell, a failure): meanwhile
+    /// its empty screen says nothing about its program.
+    var awaitsRestoredScreen: Bool {
+        lock.withLock { awaitsScreen }
     }
 
     func setSink(_ sink: any HostSurfaceSink) {
@@ -332,6 +350,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
                 action = .start
             }
         }
+        if case .start = action { awaitsScreen = false }
         let spec = HostSpawnSpecBuilder.build(inputs, cols: viewport.cols, rows: viewport.rows)
         let transport = transport
         lock.unlock()
@@ -415,6 +434,10 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             lock.withLock {
                 pendingSnapshot = Data()
                 replacesScreen = true
+                if awaitsScreen {
+                    parsesScreen = false
+                    screenParse += 1
+                }
             }
         case .attached:
             let wasReattaching = lock.withLock {
@@ -422,12 +445,14 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
                 return replacesScreen
             }
             flushSnapshot(sink: sink)
+            awaitParse(sink: sink)
             if wasReattaching { sendCurrentSize(generation: eventGeneration) }
         case .output(let data):
             flushSnapshot(sink: sink)
             sink.receive(data)
             let shouldWait = lock.withLock {
                 receivedOutput = true
+                endScreenWaitLocked()
                 unconfirmedInput = nil
                 bytesSinceWait += data.count
                 guard bytesSinceWait >= Self.backpressureChunk else { return false }
@@ -439,7 +464,10 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             }
         case .exited(let status, let runtimeMilliseconds):
             flushSnapshot(sink: sink)
-            let restart = lock.withLock { restartAfterExit }
+            let restart = lock.withLock {
+                endScreenWaitLocked()
+                return restartAfterExit
+            }
             if restart {
                 restartAfterShownExit(status: status, sink: sink)
             } else {
@@ -481,6 +509,32 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         }
     }
 
+    /// The text a restored Tab had counts as there once it is parsed.
+    private func awaitParse(sink: any HostSurfaceSink) {
+        let parse = lock.withLock { () -> Int? in
+            guard awaitsScreen else { return nil }
+            parsesScreen = true
+            screenParse += 1
+            return screenParse
+        }
+        guard let parse else { return }
+        Self.screenParseQueue.async { [weak self] in
+            sink.waitForPendingOutput()
+            guard let self else { return }
+            lock.withLock {
+                guard parse == self.screenParse else { return }
+                self.parsesScreen = false
+                self.awaitsScreen = false
+            }
+        }
+    }
+
+    /// Something else came, so there is no earlier text to wait for, unless
+    /// that text is being parsed.
+    private func endScreenWaitLocked() {
+        if !parsesScreen { awaitsScreen = false }
+    }
+
     /// A resize can have been lost with the connection.
     private func sendCurrentSize(generation current: Int) {
         let (viewport, transport) = lock.withLock { (closed || current != generation ? nil : viewport, self.transport) }
@@ -489,6 +543,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     }
 
     private func fail(_ message: String, sink: any HostSurfaceSink) {
+        lock.withLock { endScreenWaitLocked() }
         sink.receive(Self.dimmedLine(message))
         sink.finish(exitCode: 127, runtimeMilliseconds: 0)
     }
