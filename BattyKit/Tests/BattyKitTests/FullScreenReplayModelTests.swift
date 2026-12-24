@@ -101,10 +101,7 @@ struct FullScreenReplayModelTests {
     }
 
     private static func difference(_ result: Outcome, _ expected: Outcome) -> String {
-        [(result.program, expected.program), (result.main, expected.main)].map { one, other in
-            let rows = zip(one.screen, other.screen).enumerated().filter { $0.element.0 != $0.element.1 }.map { "\($0.offset): \($0.element.0) != \($0.element.1)" }
-            return "rows \(rows.prefix(3)) cursor \(one.cursor) want \(other.cursor) modes \(one.modes) want \(other.modes) click \(one.click) want \(other.click)"
-        }.joined(separator: " THEN ") + " state \(result.programState) \(result.mainState) want \(expected.programState) \(expected.mainState)"
+        [Model.difference(result.program, expected.program), Model.difference(result.main, expected.main)].joined(separator: " THEN ") + " state \(result.programState) \(result.mainState) want \(expected.programState) \(expected.mainState)"
     }
 
     @Test(arguments: 1 ... 40)

@@ -77,6 +77,16 @@ struct RemoteReconnectModelTests {
         var click: String
     }
 
+    /// What differs, for a failure's message. Only text missing at the end
+    /// means that the surface was read too early; the cursor, the modes and
+    /// the click are answered behind the output.
+    static func difference(_ result: Outcome, _ expected: Outcome) -> String {
+        let rows = zip(result.screen, expected.screen).enumerated().filter { $0.element.0 != $0.element.1 }.map { "\($0.offset): \($0.element.0) != \($0.element.1)" }
+        let history = result.history.commonPrefix(with: expected.history).count
+        func rest(_ text: String) -> String { String(text.dropFirst(history).prefix(80)).debugDescription }
+        return "rows \(rows.prefix(3)) history from \(history) \(rest(result.history)) want \(rest(expected.history)) cursor \(result.cursor) want \(expected.cursor) modes \(result.modes) want \(expected.modes) click \(result.click) want \(expected.click)"
+    }
+
     static func outcome(_ hosted: Hosted, on open: FakeRemoteChannel.Open) async throws -> Outcome {
         let screen = try hosted.screen()
         let history = try #require(hosted.state.surface?.readScreenText())
@@ -164,7 +174,8 @@ struct RemoteReconnectModelTests {
             hosted.reply(open, start: Bool.random(using: &random) ? since : Int.random(in: 0 ... since, using: &random))
             position = cut
         }
-        #expect(try await Self.outcome(hosted, on: open) == expected)
+        let result = try await Self.outcome(hosted, on: open)
+        #expect(result == expected, "SEED \(seed) \(Self.difference(result, expected))")
         #expect(hosted.bridge.snapshot.missedOutput == nil)
     }
 
@@ -189,8 +200,7 @@ struct RemoteReconnectModelTests {
         hosted.reply(open, start: 0)
         hosted.output(stream.subdata(in: attach ..< stream.count), on: open)
         let result = try await Self.outcome(hosted, on: open)
-        let rows = zip(result.screen, expected.screen).enumerated().filter { $0.element.0 != $0.element.1 }.map { "\($0.offset): \($0.element.0) != \($0.element.1)" }
-        #expect(result == expected, "SEED \(seed) cut \(Self.around(stream, attach)) rows \(rows.prefix(3)) modes \(result.cursor) \(result.modes) want \(expected.cursor) \(expected.modes)")
+        #expect(result == expected, "SEED \(seed) cut \(Self.around(stream, attach)) \(Self.difference(result, expected))")
     }
 
     /// The same for a local terminal: BattyHost replays its ring, which ends
@@ -202,7 +212,8 @@ struct RemoteReconnectModelTests {
         let stream = Self.program(150, &random) + Data("\u{1B}[?1049l".utf8)
         let attach = Int.random(in: 40 ... stream.count, using: &random)
         let result = try await Self.reopened(stream, saved: attach, attach: attach, local: true)
-        #expect(result == (try await Self.uncut(stream)), "SEED \(seed) cut \(Self.around(stream, attach))")
+        let expected = try await Self.uncut(stream)
+        #expect(result == expected, "SEED \(seed) cut \(Self.around(stream, attach)) \(Self.difference(result, expected))")
     }
 
     /// Older output is gone, so the screen can't be the same; the modes and
@@ -235,7 +246,7 @@ struct RemoteReconnectModelTests {
         let attach = Int.random(in: saved ... stream.count, using: &random)
         let result = try await Self.reopened(stream, saved: saved, attach: attach, local: local)
         let expected = try await Self.uncut(stream)
-        #expect(result == expected, "SEED \(seed) cut \(Self.around(stream, attach)) click \(result.click) want \(expected.click)")
+        #expect(result == expected, "SEED \(seed) cut \(Self.around(stream, attach)) \(Self.difference(result, expected))")
     }
 
     /// The smallest form of the same: the reply ends inside a sequence or a
@@ -248,7 +259,8 @@ struct RemoteReconnectModelTests {
         let head = RemoteReconnectScreenTests.modes + Data("a".utf8)
         let stream = head + Data(tail.0.utf8)
         let result = try await Self.reopened(stream, saved: head.count, attach: head.count + tail.1, local: local)
-        #expect(result == (try await Self.uncut(stream)))
+        let expected = try await Self.uncut(stream)
+        #expect(result == expected, "\(Self.difference(result, expected))")
     }
 
     /// btop, Textual and crossterm set 1015 and then 1006, and the last one
