@@ -56,6 +56,11 @@ nonisolated struct ReplayBoundaryTests {
         #expect(ReplayBoundary.unfinishedCount(Data([0x61, 0xFF])) == 0)
     }
 
+    @Test func highBytesArePayloadInADcsThatIsIgnored() {
+        #expect(ReplayBoundary.unfinishedCount(Data([0x61, 0x1B, 0x50, 0x31, 0x3C, 0x9B, 0x6D, 0x62])) == 7)
+        #expect(ReplayBoundary.unfinishedCount(Data([0x61, 0x1B, 0x50, 0x31, 0x9B, 0x6D, 0x62])) == 0)
+    }
+
     /// E2 9C 9C: 0x9C as a UTF-8 continuation byte, never an 8-bit ST.
     @Test func byte0x9CIsNotATerminator() {
         let replay = Self.data("\u{271C} mark\nnext")

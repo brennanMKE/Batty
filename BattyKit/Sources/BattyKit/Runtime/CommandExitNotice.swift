@@ -1,13 +1,14 @@
 // CommandExitNotice.swift
 
 import Foundation
+import HostProtocol
 
 /// The words of a `--notify` exit report (#0709): a short label for the
 /// command and the message its Bell Feed entry carries.
 public nonisolated enum CommandExitNotice {
     static let maxLabelLength = 60
 
-    static let reportPrefix = "batty-exit-"
+    static let reportPrefix = TerminalAlertScanner.exitReportPrefix
 
     /// What the exit-reporting wrapper sends as an OSC 2 title. The token
     /// keeps a title the command sets on its own from passing for the report.

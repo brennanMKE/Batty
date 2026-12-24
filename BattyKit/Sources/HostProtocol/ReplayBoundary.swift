@@ -73,49 +73,10 @@ public nonisolated enum ReplayBoundary {
         return data.endIndex - last
     }
 
-    /// Ghostty's parser states, less what makes no difference to where a
-    /// sequence ends.
-    private enum ParserState {
-        case ground, escape, escapeIntermediate, csi, osc, dcsHeader, dcs, apc
-
-        func after(_ byte: UInt8) -> ParserState {
-            switch byte {
-            case 0x1B: return .escape
-            case 0x18, 0x1A: return .ground
-            case 0x90 where !takesHighBytes: return .dcsHeader
-            case 0x98, 0x9E, 0x9F: if !takesHighBytes { return .apc }
-            case 0x9B where !takesHighBytes: return .csi
-            case 0x9D where !takesHighBytes: return .osc
-            case 0x80...0x9F where !takesHighBytes: return .ground
-            default: break
-            }
-            switch self {
-            case .escape:
-                switch byte {
-                case 0x20...0x2F: return .escapeIntermediate
-                case UInt8(ascii: "["): return .csi
-                case UInt8(ascii: "]"): return .osc
-                case UInt8(ascii: "P"): return .dcsHeader
-                case UInt8(ascii: "X"), UInt8(ascii: "^"), UInt8(ascii: "_"): return .apc
-                case 0x30...0x7E: return .ground
-                default: return self
-                }
-            case .escapeIntermediate: return (0x30...0x7E).contains(byte) ? .ground : self
-            case .csi: return (0x40...0x7E).contains(byte) ? .ground : self
-            case .osc: return byte == ReplayBoundary.bell ? .ground : self
-            case .dcsHeader: return (0x40...0x7E).contains(byte) || byte == UInt8(ascii: ":") ? .dcs : self
-            case .ground, .dcs, .apc: return self
-            }
-        }
-
-        /// 0x80 and up is payload here; elsewhere 0x80...0x9F are C1 controls.
-        private var takesHighBytes: Bool { self == .osc || self == .dcs }
-    }
-
     /// The index after the sequence at the front of `data`; nil when `data`
     /// ends inside it.
     private static func groundIndex(_ data: Data) -> Int? {
-        var state = ParserState.ground
+        var state = TerminalParserState.ground
         for index in data.indices {
             state = state.after(data[index])
             if state == .ground { return index + 1 }
