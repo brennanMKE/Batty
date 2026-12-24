@@ -138,6 +138,49 @@ struct RemoteTabRestoreTests {
         #expect(store.remoteTabs().allSatisfy { $0.remote?.server.name == "gordon" })
     }
 
+    private func namedStore(_ log: SpecLog) throws -> (AppStateStore, RemoteServerDirectory) {
+        var snapshot = Fixture().snapshot
+        guard case .pane(var pane)? = snapshot.windowsWithRemote?[0].sessions[0].layout else { throw CancellationError() }
+        for index in pane.tabs.indices { pane.tabs[index].remote?.serverName = "gordon" }
+        snapshot.windowsWithRemote?[0].sessions[0].layout = .pane(pane)
+        let store = makeStore(snapshot, log: log)
+        let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .unavailable("test") }, gateOn: { true }, localHostName: "Cameron", defaults: TestDefaults().defaults, clock: TestClock())
+        store.remoteServerDirectory = directory
+        return (store, directory)
+    }
+
+    private static func paired(_ pin: String = pin, shortName: String) -> GatewayPairedServer {
+        GatewayPairedServer(pin: pin, name: "Gordon's Mac mini", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: shortName)
+    }
+
+    @Test func aRestoredTabNamesItsServerBeforeTheListLoads() throws {
+        defer { testDefaults.tearDown() }
+        let log = SpecLog()
+        let (store, directory) = try namedStore(log)
+        #expect(log.requests.map { $0.0 } == Array(repeating: RemoteServerRef(pin: Self.pin, name: "gordon"), count: 2))
+        let tab = try #require(store.remoteTabs().first)
+        let model = try #require(tab.remote)
+        model.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .stopped(.notPaired)))
+        #expect(model.stripText == "This Mac isn't paired with gordon.")
+        // Not paired any more: the saved name stays, here and in the next layout.
+        directory.replace(with: [Self.paired("ffeeddccbbaa9988", shortName: "joe")])
+        #expect(model.server.name == "gordon")
+        let captured = HostLayoutSnapshot.capture(windows: store.windows) { _ in nil }
+        #expect(captured.windowsWithRemote?.first?.sessions.first?.layout.panes.first?.tabs.map { $0.remote?.serverName } == ["gordon", "gordon"])
+    }
+
+    @Test func theLogNameFollowsARename() throws {
+        defer { testDefaults.tearDown() }
+        let (store, directory) = try namedStore(SpecLog())
+        let bridge = try #require(store.remoteTabs().first?.remoteBridge)
+        #expect(bridge.logLabel.contains("server gordon aa11bb22 terminal t1"))
+        directory.replace(with: [Self.paired(shortName: "mini")])
+        #expect(bridge.logLabel.contains("server mini aa11bb22 terminal t1"))
+        #expect(store.remoteTabs().allSatisfy { $0.remote?.server.name == "mini" })
+        let captured = HostLayoutSnapshot.capture(windows: store.windows) { _ in nil }
+        #expect(captured.windowsWithRemote?.first?.sessions.first?.layout.panes.first?.tabs.map { $0.remote?.serverName } == ["mini", "mini"])
+    }
+
     @Test func restoredRemoteTabsJoinTheRegistryInLayoutOrder() throws {
         defer { testDefaults.tearDown() }
         let fixture = Fixture()

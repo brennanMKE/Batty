@@ -51,6 +51,8 @@ final class AccountSignInStore {
     @ObservationIgnored private var sessions: [GatewayAccountKey: Session] = [:]
     @ObservationIgnored private var signingIn: [GatewayAccountKey: Task<Bool, Never>] = [:]
     @ObservationIgnored private var refreshing: [GatewayAccountKey: Task<Session?, Never>] = [:]
+    /// The server the last sign-in was asked for, for tests.
+    @ObservationIgnored private(set) var lastServerNameForTesting: String?
     @ObservationIgnored private let presenter: any WebAuthenticationPresenting
     @ObservationIgnored private let fetcher: any HTTPFetching
     @ObservationIgnored private let discovery: OIDCDiscovery
@@ -105,6 +107,7 @@ final class AccountSignInStore {
     /// for a fresh sign-in. Returns whether the user ended up signed in; a cancel is silent.
     @discardableResult
     func signIn(account: AccountRequirements, serverName: String?, recent: Bool) async -> Bool {
+        lastServerNameForTesting = serverName
         let key = GatewayAccountKey(account)
         if let running = signingIn[key] { return await running.value }
         let task = Task { await performSignIn(account: account, recent: recent) }

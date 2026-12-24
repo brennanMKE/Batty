@@ -465,8 +465,8 @@ public final class RemoteTabModel {
         }
     }
 
-    /// A restored Tab knows only its server's pin until the paired servers
-    /// load; this gives it the short name. Event-origin only.
+    /// A restored Tab has its server's saved name, or none, until the paired
+    /// servers load; this gives it the current one. Event-origin only.
     func updateServerName(_ name: String) {
         guard server.name != name else { return }
         server.name = name

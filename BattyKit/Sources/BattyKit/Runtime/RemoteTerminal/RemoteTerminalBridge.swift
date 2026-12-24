@@ -136,6 +136,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     static let detachedOutputCap = 1 << 20
 
     let tabID: UUID
+    /// Its name is the one the Tab started with; `serverName` is the current one.
     let server: RemoteServerRef
     private let writeLock = NSLock()
     /// Taken before `lock`: keeps a new stream's replay out of a held one
@@ -176,6 +177,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private let creates: RemoteCreateQueue
     private let network: RemoteNetworkCoordinator?
     private let lock = NSLock()
+    private var serverName: String
     private var sink: (any RemoteSurfaceSink)?
     private var terminalID: String?
     /// The terminal the user allowed this Tab for (`RemoteTabSpec.isAgreed`).
@@ -379,6 +381,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         if let knownDescription { metadata = TerminalMetadata(description: knownDescription) }
         self.clientName = clientName
         self.server = server
+        serverName = server.name
         self.request = request
         self.channel = channel
         self.clock = clock
@@ -466,8 +469,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         lock.withLock { generation += 1 }
     }
 
-    private var logLabel: String {
-        "tab \(tabID) server \(server.logLabel) terminal \(lock.withLock { terminalID } ?? "-")"
+    var logLabel: String {
+        let (name, terminalID) = lock.withLock { (serverName, terminalID) }
+        return "tab \(tabID) server \(RemoteServerRef(pin: server.pin, name: name).logLabel) terminal \(terminalID ?? "-")"
+    }
+
+    /// The server's current short name, for the log.
+    func rename(_ name: String) {
+        lock.withLock { serverName = name }
     }
 
     /// Connects once the surface has a size, so a create gets the Pane's grid.

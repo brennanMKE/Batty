@@ -209,24 +209,28 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
     /// The `kind` a view Pane that reads a server is written under.
     static let remoteViewKind = "remote-view"
 
-    /// The server a view Pane reads, by key pin only, and the Pane's real
-    /// kind. Every field decodes on its own, so a malformed record drops
+    /// The server a view Pane reads, found only by its key pin, and the
+    /// Pane's real kind. Every field decodes on its own, so a malformed record drops
     /// only its Pane.
     struct RemoteView: Codable, Sendable, Equatable {
         /// Hex `KeyPin`, as `RemoteServerRef.pin`.
         var serverPin: String?
         /// A `PaneContentKind` raw value.
         var kind: String?
+        /// As `RemoteTab.serverName`.
+        var serverName: String?
 
-        init(serverPin: String?, kind: String?) {
+        init(serverPin: String?, kind: String?, serverName: String? = nil) {
             self.serverPin = serverPin
             self.kind = kind
+            self.serverName = serverName
         }
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             serverPin = try? container.decodeIfPresent(String.self, forKey: .serverPin)
             kind = try? container.decodeIfPresent(String.self, forKey: .kind)
+            serverName = try? container.decodeIfPresent(String.self, forKey: .serverName)
         }
 
         struct Record: Sendable, Equatable {
@@ -366,8 +370,8 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var unsure: Bool?
     }
 
-    /// A remote Tab's terminal on a paired Belfry server. The server is named
-    /// only by its key pin, never by an address or short name. Every field
+    /// A remote Tab's terminal on a paired Belfry server. The server is found
+    /// only by its key pin, never by an address or its name. Every field
     /// decodes on its own, so a malformed record drops only its Tab.
     struct RemoteTab: Codable, Sendable, Equatable {
         /// Hex `KeyPin`, as `RemoteServerRef.pin`.
@@ -378,13 +382,17 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// The modes the program had set; nil when none are known. Without
         /// them the server's buffer alone decides, as before.
         var modes: SavedTerminalModes?
+        /// The user's short name for the server when saved, shown until the
+        /// paired servers load. Absent in older files.
+        var serverName: String?
         /// The user allowed the Tab for a terminal that another program may
         /// have started (`RemoteTabSpec.isAgreed`). Written only when true. An
         /// older Batty ignores it and stops such a Tab as not its own.
         var agreed: Bool?
 
-        init(serverPin: String?, terminalID: String?, role: String?, modes: SavedTerminalModes? = nil, agreed: Bool? = nil) {
+        init(serverPin: String?, terminalID: String?, role: String?, modes: SavedTerminalModes? = nil, agreed: Bool? = nil, serverName: String? = nil) {
             self.serverPin = serverPin
+            self.serverName = serverName
             self.terminalID = terminalID
             self.role = role
             self.modes = modes
@@ -397,6 +405,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             terminalID = try? container.decodeIfPresent(String.self, forKey: .terminalID)
             role = try? container.decodeIfPresent(String.self, forKey: .role)
             modes = try? container.decodeIfPresent(SavedTerminalModes.self, forKey: .modes)
+            serverName = try? container.decodeIfPresent(String.self, forKey: .serverName)
             agreed = try? container.decodeIfPresent(Bool.self, forKey: .agreed)
         }
 
@@ -956,7 +965,7 @@ extension HostLayoutSnapshot {
             workingDirectory: nil,
             background: tab.backgroundOverride,
             projectSeed: tab.projectBackgroundSeed.map(Seed.init),
-            remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue, modes: bridge.persistedModes, agreed: record.agreed ? true : nil),
+            remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue, modes: bridge.persistedModes, agreed: record.agreed ? true : nil, serverName: tab.remote?.server.savedName),
             startup: startup
         )
     }
@@ -1001,7 +1010,7 @@ extension HostLayoutSnapshot {
             metricsSort: fields.metricsSort,
             logsPredicate: fields.logsPredicate,
             logsLevel: fields.logsLevel,
-            remoteView: RemoteView(serverPin: server.pin, kind: pane.kind.rawValue)
+            remoteView: RemoteView(serverPin: server.pin, kind: pane.kind.rawValue, serverName: server.savedName)
         )
     }
 
@@ -1680,7 +1689,7 @@ enum HostLayoutRestorer {
     }
 
     /// The Pane reads its server from the start: its source is the server
-    /// with a placeholder name until the paired servers load, and its
+    /// under its saved name until the paired servers load, and its
     /// content comes only from `remote.makeView`.
     private static func makeRemoteViewPane(_ pane: HostLayoutSnapshot.Pane, _ context: NodeContext) -> PaneRuntime? {
         guard let record = pane.remoteView?.record else {
@@ -1705,7 +1714,7 @@ enum HostLayoutRestorer {
             id: pane.id,
             isHidden: pane.isHidden && !context.unhideAll,
             kind: record.kind,
-            source: .server(RemoteServerRef(pin: record.pin, name: String(localized: "server"))),
+            source: .server(RemoteServerRef(pin: record.pin, savedName: pane.remoteView?.serverName)),
             isSessionSelected: false,
             contentFactory: { _ in context.remote.makeView(restored, context.tabLookup) }
         )

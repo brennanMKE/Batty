@@ -120,7 +120,7 @@ struct HostLayoutRemoteViewTests {
         for (pane, kind) in zip(views, ["git-status", "process-status", "process-status", "process-status", "system-metrics", "logs"]) {
             let record = try #require(byID[pane.id])
             #expect(record.kind == HostLayoutSnapshot.remoteViewKind)
-            #expect(record.remoteView == HostLayoutSnapshot.RemoteView(serverPin: Self.pin, kind: kind))
+            #expect(record.remoteView == HostLayoutSnapshot.RemoteView(serverPin: Self.pin, kind: kind, serverName: "cameron"))
             #expect(record.tabs.isEmpty)
         }
         #expect(byID[git.id]?.gitStatusPath == "~/src/app")
@@ -130,8 +130,6 @@ struct HostLayoutRemoteViewTests {
         #expect(byID[metrics.id]?.metricsSort == HostLayoutSnapshot.MetricsSort(field: "Memory", ascending: true))
         #expect(byID[logs.id]?.logsPredicate == "process == \"belfry\"")
         #expect(byID[logs.id]?.logsLevel == "info")
-        let json = try #require(String(data: try snapshot.encoded(), encoding: .utf8))
-        #expect(!json.contains("cameron"))
     }
 
     @Test func remoteViewPaneIsOnlyInTheRemoteCopy() throws {
@@ -309,7 +307,8 @@ struct HostLayoutRemoteViewTests {
     }
 
     @Test func restoredButUnresolvedRemoteViewIsCapturedAgainUnchanged() throws {
-        let git = Self.storedRemoteView("git-status", gitStatusPath: "~/src/app")
+        var git = Self.storedRemoteView("git-status", gitStatusPath: "~/src/app")
+        git.remoteView?.serverName = "gordon"
         var process = Self.storedRemoteView("process-status")
         process.processTarget = Self.pinnedTarget
         var metrics = Self.storedRemoteView("system-metrics")
@@ -323,6 +322,8 @@ struct HostLayoutRemoteViewTests {
         let captured = HostLayoutSnapshot.capture(windows: windows) { _ in nil }
         let panes = try #require(captured.windowsWithRemote?.first?.sessions.first?.layout.panes)
         #expect(panes.filter(\.isRemoteView) == [git, process, metrics])
+        #expect(allPanes(windows).first { $0.id == git.id }?.source == .server(RemoteServerRef(pin: Self.pin, name: "gordon")))
+        #expect(allPanes(windows).first { $0.id == metrics.id }?.source.server?.name == "server")
     }
 
     @Test func remotePinSavedWithOnlyANameRestoresWithTheName() {

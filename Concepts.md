@@ -220,7 +220,7 @@ A view Pane (Git Status, Process Status, System Metrics or Logs) that reads a Pa
   - a Project that opens on a server (see Project).
 - **Read from:** right-click the view's header › Read from to switch System Metrics, Process Status or Logs between this Mac and each Paired Server, in place. A Process Status pinned to a pid, or one showing a dev server, stays where it is.
 - **With the gate closed:** a Git Status or Process Status split from a remote Tab says it can't read the server, rather than show this Mac's data (#0863). System Metrics and Logs read this Mac.
-- **Persisted:** with Keep terminals running on and the gate open, it comes back after a relaunch reading the same server, saved by key pin only, with its folder, process, sort or predicate (#0880).
+- **Persisted:** with Keep terminals running on and the gate open, it comes back after a relaunch reading the same server, found by its key pin alone and called by its saved short name until the Paired Servers load, with its folder, process, sort or predicate (#0880).
   - It waits on *Connecting to <server>…* until the paired servers load.
   - It says *This Mac isn't paired with this view's server.* when that server is no longer paired.
   - It shows the usual offline strip when the server can't be reached.

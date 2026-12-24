@@ -1857,8 +1857,8 @@ public final class AppStateStore {
             let remote = HostLayoutRestorer.RemoteRestore(terminalsOpen: remoteTerminalsOpen, viewsOpen: remoteViewsOpen, makeView: { restored, tabLookup in
                 RemoteViewRestoringPaneContent(restored: restored, tabLookup: tabLookup)
             }) { stored, record, theme in
-                // The short name comes from the paired servers once they load.
-                let server = RemoteServerRef(pin: record.pin, name: String(localized: "server"))
+                // The current name comes from the paired servers once they load.
+                let server = RemoteServerRef(pin: record.pin, savedName: stored.remote?.serverName)
                 var spec = remoteRestoreSpec(server, .restore(terminalID: record.terminalID, savedRole: record.role))
                 if spec.controls == nil { spec.controls = remoteControl }
                 spec.savedModes = stored.remote?.modes

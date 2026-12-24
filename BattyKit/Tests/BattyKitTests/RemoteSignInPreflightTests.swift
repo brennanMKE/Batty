@@ -136,4 +136,59 @@ struct RemoteSignInPreflightTests {
         }
         #expect(channel.opens.buffered.isEmpty)
     }
+
+    // MARK: - A restored Tab whose server had no saved name
+
+    /// An observer Tab made before its server's name was known, and named since.
+    private func renamedTab(_ f: RemoteCreateFixture, channel: FakeRemoteChannel, exits: Bool = false) async throws -> TabRuntime {
+        let spec = RemoteTabSpec(server: RemoteServerRef(pin: Self.gordon.pin, savedName: nil), request: .attach(terminalID: "t1", role: .observer),
+                                 channel: channel, clock: TestClock())
+        let tab = try #require(f.store.openRemoteTerminal(spec, inPaneID: f.firstPane.id))
+        let bridge = try #require(tab.remoteBridge)
+        bridge.handleResize(TerminalGrid(columns: 80, rows: 24))
+        let open = try #require(await channel.opens.next())
+        open.events(.frame(.replayEnd))
+        if exits { open.events(.frame(.exited(code: 0, runtimeMilliseconds: 9))) }
+        await bridge.pendingControlLookup?.value
+        tab.remote?.apply(bridge.snapshot)
+        #expect(tab.remote?.server.name == "server")
+        f.store.refreshRemoteTabServerNames([Self.gordon])
+        return tab
+    }
+
+    @Test func takeControlOnARestoredTabNamesTheServer() async throws {
+        let (f, kit) = await fixture()
+        defer { f.tearDown() }
+        let tab = try await renamedTab(f, channel: FakeRemoteChannel())
+        #expect(f.store.performRemoteControl(.takeControl, tabID: tab.id))
+        #expect(await f.store.remoteSignInTask?.value == true)
+        #expect(kit.presenter.urls.count == 2)
+        #expect(kit.store.lastServerNameForTesting == "gordon")
+    }
+
+    @Test func takeOverOnARestoredTabNamesTheServer() async throws {
+        let (f, kit) = await fixture()
+        defer { f.tearDown() }
+        let channel = FakeRemoteChannel()
+        channel.reply(RemoteFinishing.listing(AgentTerminalFixture.info(creatorOnly: true, observers: 1)))
+        let tab = try await renamedTab(f, channel: channel)
+        #expect(f.store.performRemoteControl(.takeControl, tabID: tab.id))
+        f.store.confirmTakeOver(try #require(f.window.pendingTakeOver))
+        #expect(await f.store.remoteSignInTask?.value == true)
+        #expect(kit.presenter.urls.count == 2)
+        #expect(kit.store.lastServerNameForTesting == "gordon")
+    }
+
+    @Test func forgetOnARestoredTabNamesTheServer() async throws {
+        let (f, kit) = await fixture()
+        defer { f.tearDown() }
+        kit.presenter.cancels = true
+        let tab = try await renamedTab(f, channel: FakeRemoteChannel(), exits: true)
+        guard case .failure = await f.store.forgetRemoteTab(tabID: tab.id) else {
+            Issue.record("the cancelled sign-in went on to forget")
+            return
+        }
+        #expect(kit.presenter.urls.count == 2)
+        #expect(kit.store.lastServerNameForTesting == "gordon")
+    }
 }

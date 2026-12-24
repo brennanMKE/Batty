@@ -33,6 +33,34 @@ public nonisolated struct RemoteServerRef: Sendable, Hashable {
         self.name = name
     }
 
+    /// Stands in for a restored server's name while none is known.
+    static var placeholderName: String { String(localized: "server") }
+
+    /// A server from the layout, called `savedName` until the paired servers load.
+    /// The file can be edited, so a name no paired server can have counts as unknown.
+    init(pin: String, savedName: String?) {
+        self.init(pin: pin, name: savedName.flatMap(Self.storable) ?? Self.placeholderName)
+    }
+
+    /// The name to keep in the layout; nil when none is known.
+    var savedName: String? {
+        name == Self.placeholderName ? nil : Self.storable(name)
+    }
+
+    /// Belfry's rule for a paired server's name. It is wider than
+    /// `ServerShortName`: `belfry hosts pair` writes to the same store.
+    private static func storable(_ name: String) -> String? {
+        guard (1...64).contains(name.utf8.count) else { return nil }
+        let allowed = name.utf8.allSatisfy { byte in
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "0")...UInt8(ascii: "9"),
+                 UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "-"): true
+            default: false
+            }
+        }
+        return allowed ? name : nil
+    }
+
     var target: GatewayServerTarget { GatewayServerTarget(pin: pin) }
 
     /// For logs: never the whole pin.

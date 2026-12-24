@@ -91,11 +91,56 @@ struct HostLayoutRemoteTabTests {
         let snapshot = try roundTrip([window([SessionRuntime(tree: SplitTree(root: .leaf(pane)))])])
         let captured = try #require(onlyPane(snapshot.windowsWithRemote))
         let stored = try #require(captured.tabs.first { $0.id == remote.id })
-        #expect(stored.remote == HostLayoutSnapshot.RemoteTab(serverPin: Self.pin, terminalID: "t7", role: "observer"))
+        #expect(stored.remote == HostLayoutSnapshot.RemoteTab(serverPin: Self.pin, terminalID: "t7", role: "observer", serverName: "gordon"))
         #expect(stored.remote?.record == .init(pin: Self.pin, terminalID: "t7", role: .observer))
         #expect(stored.workingDirectory == nil)
-        let json = try #require(String(data: try snapshot.encoded(), encoding: .utf8))
-        #expect(!json.contains("gordon"))
+    }
+
+    private func captured(serverNamed name: String) throws -> HostLayoutSnapshot.RemoteTab {
+        var spec = attachSpec("t7")
+        spec.server = RemoteServerRef(pin: Self.pin, name: name)
+        let snapshot = try roundTrip([window([SessionRuntime(tree: SplitTree(root: .leaf(remoteOnlyPane([spec]))))])])
+        return try #require(onlyPane(snapshot.windowsWithRemote)?.tabs.first?.remote)
+    }
+
+    @Test func theServersNameRoundTrips() throws {
+        let stored = try captured(serverNamed: "gordon")
+        #expect(stored.serverName == "gordon")
+        #expect(RemoteServerRef(pin: Self.pin, savedName: stored.serverName) == Self.server)
+        // The stand-in for an unknown name isn't a name to keep.
+        #expect(try captured(serverNamed: RemoteServerRef.placeholderName).serverName == nil)
+        // `belfry hosts pair` allows names that Batty's Settings doesn't.
+        let belfryName = "Gordon_Mini.local-" + String(repeating: "x", count: 46)
+        #expect(try captured(serverNamed: belfryName).serverName == belfryName)
+        #expect(RemoteServerRef(pin: Self.pin, savedName: belfryName).name == belfryName)
+        // A name that no paired server can have isn't kept either.
+        #expect(try captured(serverNamed: "gordon\n").serverName == nil)
+        #expect(try captured(serverNamed: String(repeating: "a", count: 65)).serverName == nil)
+    }
+
+    @Test(arguments: ["", #","serverName":7"#, #","serverName":null"#, #","serverName":"""#, #","serverName":"  ""#,
+                      #","serverName":"gordon\nlogin: ok""#, #","serverName":"gordon\u202e""#, #","serverName":"gordon\u001b[2J""#,
+                      #","serverName":"\#(String(repeating: "a", count: 65))""#])
+    func aBadServerNameIsIgnored(field: String) throws {
+        let json = Data(#"{"serverPin":"\#(Self.pin)","terminalID":"t7","role":"controller"\#(field)}"#.utf8)
+        let tab = try JSONDecoder().decode(HostLayoutSnapshot.RemoteTab.self, from: json)
+        #expect(tab.record == .init(pin: Self.pin, terminalID: "t7", role: .controller))
+        #expect(RemoteServerRef(pin: Self.pin, savedName: tab.serverName).name == "server")
+    }
+
+    /// The record as Batty 1.6.7 and earlier read it.
+    private struct OlderRemoteTab: Decodable {
+        var serverPin: String?
+        var terminalID: String?
+        var role: String?
+    }
+
+    @Test func anOlderBattyReadsARecordWithAName() throws {
+        let stored = HostLayoutSnapshot.RemoteTab(serverPin: Self.pin, terminalID: "t7", role: "controller", serverName: "gordon")
+        let older = try JSONDecoder().decode(OlderRemoteTab.self, from: JSONEncoder().encode(stored))
+        #expect(older.serverPin == Self.pin)
+        #expect(older.terminalID == "t7")
+        #expect(older.role == "controller")
     }
 
     private static func modes(_ text: String) throws -> SavedTerminalModes {

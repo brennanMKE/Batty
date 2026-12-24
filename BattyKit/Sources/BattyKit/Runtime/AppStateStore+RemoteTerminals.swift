@@ -812,8 +812,8 @@ extension AppStateStore {
     @discardableResult
     func forgetRemoteTab(tabID: UUID) async -> Result<Void, GatewayCallError> {
         guard let tab = remoteTabs().first(where: { $0.id == tabID }), remoteTabOffers(for: tab).forget,
-              let bridge = tab.remoteBridge else { return .failure(.other("Forget doesn't apply to this Tab.")) }
-        guard await ensureRecentSignIn(server: bridge.server) else { return .failure(.other("cancelled")) }
+              let bridge = tab.remoteBridge, let server = tab.remote?.server else { return .failure(.other("Forget doesn't apply to this Tab.")) }
+        guard await ensureRecentSignIn(server: server) else { return .failure(.other("cancelled")) }
         logger.notice("forget: tab \(tabID, privacy: .public)")
         let result = await bridge.forgetOnServer()
         if case .success = result { closeTabUnrecorded(id: tabID) }
@@ -872,7 +872,7 @@ extension AppStateStore {
     @discardableResult
     func performRemoteControl(_ action: RemoteTabControl.Action, tabID: UUID) -> Bool {
         guard let tab = remoteTabs().first(where: { $0.id == tabID }), remoteControlAction(for: tab) == action,
-              let bridge = tab.remoteBridge else { return false }
+              let bridge = tab.remoteBridge, let server = tab.remote?.server else { return false }
         if action == .takeControl, let agent = tab.remote?.agent, agent.creatorOnly,
            let window = windows.first(where: { $0.locate(tabID: tabID) != nil }) {
             logger.notice("take over: tab \(tabID, privacy: .public) asks first")
@@ -880,8 +880,8 @@ extension AppStateStore {
                 tabID: tabID, terminalTitle: TabTitleFormatter.chipTitle(for: tab), agent: agent.agent, bridge: bridge)
             return true
         }
-        if action == .takeControl, remoteSignInNeeded(pin: bridge.server.pin) != nil {
-            signInThen(server: bridge.server) { store in _ = store.performRemoteControl(.takeControl, tabID: tabID) }
+        if action == .takeControl, remoteSignInNeeded(pin: server.pin) != nil {
+            signInThen(server: server) { store in _ = store.performRemoteControl(.takeControl, tabID: tabID) }
             return true
         }
         logger.notice("\(String(describing: action), privacy: .public): tab \(tabID, privacy: .public)")
@@ -896,12 +896,12 @@ extension AppStateStore {
     /// on the bridge the dialog asked about, or Take Over no longer applies.
     func confirmTakeOver(_ request: PendingTakeOver) {
         guard let tab = remoteTabs().first(where: { $0.id == request.tabID }), let bridge = tab.remoteBridge,
-              bridge === request.bridge, remoteControlAction(for: tab) == .takeControl else {
+              let server = tab.remote?.server, bridge === request.bridge, remoteControlAction(for: tab) == .takeControl else {
             logger.notice("take over confirm dropped: tab \(request.tabID, privacy: .public) changed while the dialog showed")
             return
         }
-        if remoteSignInNeeded(pin: bridge.server.pin) != nil {
-            signInThen(server: bridge.server) { [weak bridge] store in
+        if remoteSignInNeeded(pin: server.pin) != nil {
+            signInThen(server: server) { [weak bridge] store in
                 guard let bridge, store.remoteTabs().contains(where: { $0.remoteBridge === bridge }) else { return }
                 bridge.takeControl()
             }
@@ -937,12 +937,13 @@ extension AppStateStore {
     }
 
     /// Gives every remote Tab on one of `servers` that server's current
-    /// short name; restored Tabs start with a placeholder.
+    /// short name; restored Tabs start with the saved one.
     func refreshRemoteTabServerNames(_ servers: [RemoteServerRef]) {
         let names = Dictionary(servers.map { ($0.pin, $0.name) }, uniquingKeysWith: { first, _ in first })
         for tab in remoteTabs() {
             guard let model = tab.remote, let name = names[model.server.pin] else { continue }
             model.updateServerName(name)
+            tab.remoteBridge?.rename(name)
         }
     }
 
