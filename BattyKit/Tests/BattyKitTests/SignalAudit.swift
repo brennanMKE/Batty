@@ -234,7 +234,8 @@ nonisolated final class OwnedChild: @unchecked Sendable {
 nonisolated enum TestChildSpawner {
     /// `posix_spawn`s `executable` with `arguments` (argv[0] included). With
     /// `ownGroup`, the child leads a new process group; otherwise it joins the
-    /// runner's. `stdin`/`stdout` are optional fds dup'd onto the child's.
+    /// runner's. `stdin`/`stdout` are optional fds dup'd onto the child's. A
+    /// `suspended` child exists but never runs an instruction; kill it.
     static func spawn(
         _ executable: String,
         arguments: [String],
@@ -242,7 +243,8 @@ nonisolated enum TestChildSpawner {
         joiningGroup: pid_t? = nil,
         environment: [String]? = nil,
         stdin: Int32? = nil,
-        stdout: Int32? = nil
+        stdout: Int32? = nil,
+        suspended: Bool = false
     ) throws -> OwnedChild {
         SignalAudit.ensureInstalled()
         var actions: posix_spawn_file_actions_t?
@@ -267,6 +269,7 @@ nonisolated enum TestChildSpawner {
         // CLOEXEC_DEFAULT: only the dup'd fds reach the child, so a long-lived
         // child never holds another test's pipe open.
         var flags = Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT)
+        if suspended { flags |= Int16(POSIX_SPAWN_START_SUSPENDED) }
         if ownGroup || joiningGroup != nil {
             flags |= Int16(POSIX_SPAWN_SETPGROUP)
             posix_spawnattr_setpgroup(&attributes, joiningGroup ?? 0)

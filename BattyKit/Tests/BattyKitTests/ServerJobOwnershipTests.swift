@@ -295,6 +295,21 @@ struct ServerJobOwnershipTests {
         #expect(ServerJobResolver.protectedGroups(selfPid: table.selfPid, snapshot: snapshot).contains(snapshot.records[Self.host]?.pgid ?? 0))
     }
 
+    /// libghostty starts a Tab's shell through `login`, which is setuid root.
+    /// Taken for the user's own process, it passes for the Tab's shell, and
+    /// the real shell for a job of it (#1129). Suspended, it does nothing.
+    @Test func theLiveTableTakesLoginForRootsProcess() async throws {
+        let login = try TestChildSpawner.spawn("/usr/bin/login", arguments: ["login"], ownGroup: true, suspended: true)
+        let table = SystemProcessTable()
+        let record = table.record(of: login.pid), listed = table.snapshot().records[login.pid]
+        login.signal(SIGKILL)
+        #expect(await login.reap() != nil)
+        #expect(record?.name == "login" && record?.ppid == getpid())
+        #expect(record?.uid == 0)
+        #expect(listed?.uid == 0)
+        #expect(table.record(of: getpid())?.uid == geteuid())
+    }
+
     @Test func theLiveTableKnowsProcessNames() throws {
         let table = SystemProcessTable()
         let own = try #require(table.record(of: getpid()))

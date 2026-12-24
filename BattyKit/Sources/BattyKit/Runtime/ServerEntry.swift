@@ -650,6 +650,10 @@ public final class ServerEntry {
     /// just typed, or its shell after a job ended.
     private static let settleBound: Duration = .seconds(2)
 
+    /// How long after a Restart began the shell's prompt may still take, so
+    /// that the answer comes before the `batty` command stops waiting for it.
+    private static let promptBound: Duration = .seconds(17)
+
     /// Ends the jobs of the server's terminal and returns nil once nothing
     /// of it runs any more, or says why that isn't so.
     private func stopJobs(of terminal: TerminalTabServerBackend) async -> String? {
@@ -749,17 +753,11 @@ public final class ServerEntry {
             return true
         }
         if let stopRefusal { return fail("stop refused: \(stopRefusal)") }
+        let begin = (uptime: clock.uptime, moment: ShellSpawnBaseline.now())
         if state.isRunning {
             guard await performStop() else { return false }
         }
-        // A program that the shell's prompt runs can be in front for a moment.
-        if let terminal = backend as? TerminalTabServerBackend {
-            var waited: Duration = .zero
-            while waited < Self.settleBound, terminal.isAvailable, !isSuperseded(), !terminal.shellTakesInput(table: processTable) {
-                await clock.sleep(for: stopBounds.pollInterval)
-                waited += stopBounds.pollInterval
-            }
-        }
+        if let terminal = backend as? TerminalTabServerBackend { await waitForPrompt(of: terminal, since: begin, isSuperseded: isSuperseded) }
         let holders = await heldBeforeTyping()
         if isSuperseded() { return fail("restart failed: the server was stopped meanwhile") }
         guard controller.phase != .tornDown else { return false }
@@ -780,6 +778,19 @@ public final class ServerEntry {
         beginStarting()
         earlierHolders = holders
         return true
+    }
+
+    /// Returns once the shell is in front. A program that its prompt runs is
+    /// waited for however slow it is, up to `promptBound`; any other gets the
+    /// moment that the terminal may take to settle.
+    private func waitForPrompt(of terminal: TerminalTabServerBackend, since begin: (uptime: Duration, moment: ShellSpawnBaseline), isSuperseded: () -> Bool) async {
+        var waited: Duration = .zero
+        while terminal.isAvailable, !isSuperseded(), !Task.isCancelled, controller.phase != .tornDown, !terminal.shellTakesInput(table: processTable) {
+            if waited >= Self.settleBound,
+               clock.uptime - begin.uptime >= Self.promptBound || !terminal.frontProgramStarted(after: begin.moment, table: processTable) { return }
+            await clock.sleep(for: stopBounds.pollInterval)
+            waited += stopBounds.pollInterval
+        }
     }
 
     /// Who holds the port right before the command is typed again. Docker's

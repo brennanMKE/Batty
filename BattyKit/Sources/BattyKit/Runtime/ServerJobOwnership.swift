@@ -24,6 +24,8 @@ public nonisolated struct ProcessRecord: Equatable, Sendable {
     public var pid: pid_t
     public var ppid: pid_t
     public var pgid: pid_t
+    /// The effective user. `/usr/bin/login`, between Batty and a Tab's shell,
+    /// is setuid root: its real user is the one who started it.
     public var uid: uid_t
     public var startSeconds: UInt64
     public var startMicroseconds: UInt64
@@ -497,7 +499,7 @@ public nonisolated final class SystemProcessTable: ProcessTableReading {
             pid: info.kp_proc.p_pid,
             ppid: info.kp_eproc.e_ppid,
             pgid: info.kp_eproc.e_pgid,
-            uid: info.kp_eproc.e_pcred.p_ruid,
+            uid: info.kp_eproc.e_ucred.cr_uid,
             startSeconds: UInt64(max(0, start.tv_sec)),
             startMicroseconds: UInt64(max(0, Int64(start.tv_usec))),
             isZombie: info.kp_proc.p_stat == CChar(SZOMB),
