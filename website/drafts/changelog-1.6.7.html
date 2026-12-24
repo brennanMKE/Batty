@@ -134,6 +134,11 @@
                 what another Mac or <code>batty project edit</code> changed. Before, it kept showing the old version, and
                 changing a Tab and saving could remove Tabs that were added on the other Mac. Your unsaved edits stay. If the
                 same thing was changed in both places, Save asks which to keep. (#1167)</li>
+                <li><strong>Updating a Project from an older Session keeps newer changes.</strong> If a Session was open
+                while its Project got a new Pane or Tab, on another Mac or in the Projects window, Update replaced them with
+                the Session's older layout without a word. They now stay. If you changed the Session's layout too, Save names
+                what would go and asks. <code>batty project edit --from-session</code> keeps them with a warning, or refuses
+                when both were changed. (#1173)</li>
                 <li><strong>One line per process in System Metrics.</strong> For a process that used 100% CPU or more, the
                 "%" was on a second line and its row was taller than the others. Every row now has the same height. From
                 1000% on, CPU has no decimals, and from 1000&nbsp;MB on, the list shows memory in GB. In a

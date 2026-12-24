@@ -96,6 +96,9 @@ public final class SessionRuntime: Identifiable {
     /// because this Mac is that server. Its Tabs are in that folder, read
     /// here (`AppStateStore.localRoots`). Kept only in the terminal layout.
     var landedHere: ProjectRemote?
+    /// What an Update of the Project compares this Session with. No view reads
+    /// it. Kept over a relaunch only in the terminal layout.
+    @ObservationIgnored var projectBase: SessionProjectBase?
     /// The backing Project's symbol, copied at open and refreshed when the
     /// Project is saved. Persisted only with `projectID`; the Sidebar row
     /// reads this rather than looking the Project up from `body`.
@@ -387,6 +390,7 @@ extension SessionRuntime {
         remoteHome = nil
         remoteOverride = nil
         landedHere = nil
+        projectBase = nil
         projectSymbol = nil
         projectSymbolName = nil
         pendingProjectImage = false

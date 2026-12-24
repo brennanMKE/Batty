@@ -68,6 +68,8 @@ The **Shared** checkbox syncs a Project through iCloud to your other Macs signed
 
 If a Project changes somewhere else while it is open in the Projects window, on another Mac or through `batty project edit`, the window shows the change. Your unsaved edits stay. If you both changed the same thing, **Save** asks whether to keep yours or use the saved one.
 
+An open Session keeps its own Panes and Tabs when its Project changes. If you choose **Update** from such a Session, Batty keeps what was added to the Project since the Session opened, and says so above the name. If you changed the Session's layout too, **Save** asks which to keep and names what would go.
+
 An agent or script can turn on **Shared** with `batty project create --shared` or `batty project edit <name> --shared`, and `--no-shared` turns it off.
 
 In Batty Beta, a Shared Project's image also travels to your other Macs, through a **Batty Beta** folder in iCloud Drive. Batty copies only the image of a Project set to Shared, when you choose it or share the Project. If you turn off **Shared** or delete the Project, the other Macs keep what they have, and the copy in iCloud Drive is removed after 30 days once no Shared Project names it.

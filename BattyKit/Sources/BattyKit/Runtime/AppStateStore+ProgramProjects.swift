@@ -220,12 +220,7 @@ extension AppStateStore {
         let placed = Self.placed(project, by: wanted.request, server: wanted.server)
         let sessionRemote = Self.sessionRemote(of: session, stored: project, placed: placed, request: wanted.request)
         let captured = SaveSessionAsProject.draft(for: session, onto: placed, sessionRemote: sessionRemote, store: self)
-        draft.layout = captured.layout
-        draft.sessionSource = captured.sessionSource
-        draft.captureNotes = captured.captureNotes
-        draft.captureNotes[.background] = nil
-        draft.captureOrigins = captured.captureOrigins
-        draft.leftOutViews = captured.leftOutViews
+        draft.takeLayout(ofCaptured: captured, older: session.projectBase(for: project.id) ?? project)
     }
 
     /// By name, ignoring case, or id. `session.info` gives the name cleaned and cut, so that form counts.

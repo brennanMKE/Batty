@@ -331,6 +331,7 @@ struct SaveSessionAsProjectEntryTests {
         let session = fixture.session(title: "Stored", .leaf(fixture.pane([openedTab])))
         session.colorIndex = SessionColor.teal.rawValue
         session.projectID = stored.id
+        session.setProjectBase(stored)
         let opened = Opened()
 
         SaveSessionAsProject.begin(session: session, destination: .update(stored.id), store: store, open: { opened.record($1) })
@@ -370,6 +371,7 @@ struct SaveSessionAsProjectEntryTests {
         let session = fixture.session(title: "Stored", .leaf(fixture.pane([openedTab])))
         session.colorIndex = SessionColor.teal.rawValue
         session.projectID = stored.id
+        session.setProjectBase(stored)
         let opened = Opened()
         SaveSessionAsProject.begin(session: session, destination: .update(stored.id), store: store, open: { opened.record($1) })
         let model = ProjectEditorViewModel(store: projectStore, initialSelection: stored.id)
@@ -1032,14 +1034,17 @@ struct SaveSessionAsProjectThemeTests {
         #expect(draft.theme == .both("Nord"))
     }
 
-    @Test func updateAlwaysWritesTheSessionTheme() throws {
+    @Test func updateKeepsAThemeSavedSinceTheSessionOpened() throws {
         let fixture = try ProjectBackgroundFixture()
         let store = fixture.appStore()
         var (project, session) = try openedSession(fixture, store, theme: .both("Nord"))
         project.theme = ThemePair(dark: "Added Later", light: nil)
         try store.projectStore.upsert(project)
         let draft = SaveSessionAsProject.draft(for: session, destination: .update(project.id), store: store)
-        #expect(draft.theme == .both("Nord"))
+        #expect(draft.theme == .both("Nord"), "as captured")
+        let model = ProjectEditorViewModel(store: store.projectStore, folders: .allPresent())
+        model.requestNavigation(.newDraft(draft))
+        #expect(model.draft?.theme == ThemePair(dark: "Added Later", light: nil))
     }
 
     @Test func updateWritesTheThemeWhenChangedAfterOpen() throws {

@@ -378,6 +378,7 @@ struct ProjectStartupCommandKeepTests {
         #expect(tabs(session).map(\.projectStartupCommand) == ["echo one", "echo two"])
     }
 
+    /// The next Update keeps what was typed, since the Session changed nothing.
     @Test func removingAndAddingATabInTheEditorMarksTabsUnsure() throws {
         let f = try ProjectBackgroundFixture()
         let (store, _, session) = try opened(f, twoTabs)
@@ -388,7 +389,9 @@ struct ProjectStartupCommandKeepTests {
         #expect(model.save() != nil)
         #expect(tabs(session).map(\.projectStartupCommand) == ["echo one", "echo two"])
         #expect(tabs(session).allSatisfy { $0.startupCommandRecord == .unsure })
-        #expect(try updateDraft(store, session).validate().warnings[.startupCommands]?.contains("added") == true)
+        let next = try updateDraft(store, session)
+        #expect(next.validate().warnings[.startupCommands] == nil)
+        #expect(commands(next.save()) == ["echo two", "added"])
     }
 
     // MARK: - Commands cleared or changed while a Tab is unsure
@@ -417,7 +420,8 @@ struct ProjectStartupCommandKeepTests {
         }
         let saved = try #require(model.save())
         #expect(tabs(session).contains { $0.startupCommandRecord == .unsure })
-        return (store, saved, session, untitled ? [nil, "echo two"] : ["echo one", nil])
+        // With the Tab that was added in the editor.
+        return (store, saved, session, untitled ? [nil, "echo two"] : ["echo one", nil, nil])
     }
 
     @Test(arguments: Clearing.allCases)
@@ -444,13 +448,36 @@ struct ProjectStartupCommandKeepTests {
         #expect(ProjectStartupTrust.decide(saved) == .prompt)
     }
 
-    @Test func aCommandChangedForAnUnsureTabWarnsAndIsRefused() async throws {
+    /// The Session changed nothing, so what the editor saved stays.
+    @Test func aCommandChangedForAnUnsureTabIsKept() async throws {
+        for fromCLI in [false, true] {
+            let f = try ProjectBackgroundFixture()
+            let (store, project, session) = try opened(f, twoTabs)
+            let model = editor(store, selecting: project.id)
+            model.addTab()
+            model.setTabCommand(1, "changed")
+            #expect(model.save() != nil)
+            #expect(tabs(session).allSatisfy { $0.startupCommandRecord == .unsure })
+            if fromCLI {
+                guard case .success = await store.editProjectForXPC(ProjectWriteRequest(target: project.name, layout: .fromSession(session.id))) else {
+                    Issue.record("refused"); return
+                }
+            } else {
+                try update(store, session)
+            }
+            #expect(commands(store.projectStore.project(id: project.id)) == ["echo one", "changed", nil])
+        }
+    }
+
+    /// Without a base nothing says which side is newer.
+    @Test func aCommandChangedForAnUnsureTabWithoutABaseWarnsAndIsRefused() async throws {
         let f = try ProjectBackgroundFixture()
         let (store, project, session) = try opened(f, twoTabs)
         let model = editor(store, selecting: project.id)
         model.addTab()
         model.setTabCommand(1, "changed")
         #expect(model.save() != nil)
+        session.projectBase = nil
         let next = try updateDraft(store, session)
         #expect(commands(next.draft?.makeProject()) == ["echo one", nil])
         let warning = try #require(next.validate().warnings[.startupCommands])
@@ -458,7 +485,7 @@ struct ProjectStartupCommandKeepTests {
         guard case .failure(let message) = await store.editProjectForXPC(ProjectWriteRequest(target: project.name, layout: .fromSession(session.id))) else {
             Issue.record("saved"); return
         }
-        #expect(message.contains("Pane 1 \u{00B7} Tab 2"))
+        #expect(message.hasPrefix("layout: saving would remove 1 Tab from the Project"))
         #expect(commands(store.projectStore.project(id: project.id)) == ["echo one", "changed", nil])
     }
 
@@ -470,6 +497,7 @@ struct ProjectStartupCommandKeepTests {
         model.addTab()
         model.setTabCommand(0, "")
         #expect(model.save() != nil)
+        session.projectBase = nil
         let next = try updateDraft(store, session)
         #expect(commands(next.draft?.makeProject()) == [nil, nil])
         #expect(next.validate().warnings[.startupCommands]?.contains("same") == true)

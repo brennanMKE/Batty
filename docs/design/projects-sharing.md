@@ -192,7 +192,8 @@ which is what a file and a record keep.
 These rules are for the store. A draft open in the Project Editor is brought up
 to date by group when it loads, when the store changes and when it is saved:
 `Project.rebased(from:onto:)` compares it and the stored Project with the one
-the draft was made from, and only what the draft changed wins. `isShared` is
+the draft was made from, and only what the draft changed wins. For an Update
+that is what its Session was opened with or last saved from (#1173). `isShared` is
 one of the groups; `approvedCommandsHash`, `lastOpenedAt`, `modifiedAt` and
 `sharedName` are always the stored ones. An image path that arrives is no edit. The layout is
 one group unless it is certain which Tab is which, and a Tab's folder and

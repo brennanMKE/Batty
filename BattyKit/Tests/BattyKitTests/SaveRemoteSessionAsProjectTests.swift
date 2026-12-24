@@ -441,6 +441,7 @@ struct SaveRemoteSessionAsProjectTests {
         try f.store.projectStore.upsert(project)
         let session = try session(f, tabs: [remoteTab("/srv/one-off")])
         session.linkProject(id: project.id, symbol: nil, symbolName: nil)
+        session.setProjectBase(project)
         let override = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/one-off")
         session.remoteOverride = override
         #expect(editor(f, SaveSessionAsProject.draft(for: session, destination: .update(f.project.id), store: f.store)).save() != nil)
@@ -668,6 +669,7 @@ struct SaveRemoteSessionAsProjectTests {
         try f.store.projectStore.upsert(project)
         if own {
             session.linkProject(id: project.id, symbol: nil, symbolName: nil)
+            session.setProjectBase(project)
             session.remoteOverride = override
         }
         return try await editAgain(f, from: session, request)
@@ -1136,6 +1138,7 @@ struct SaveRemoteSessionAsProjectTests {
         project.opensOn = opensOn
         try f.store.projectStore.upsert(project)
         session.linkProject(id: project.id, symbol: nil, symbolName: nil)
+        session.setProjectBase(project)
         session.remoteOverride = override
         return try #require(f.store.projectStore.project(id: project.id))
     }
@@ -1821,6 +1824,7 @@ struct SaveRemoteSessionAsProjectTests {
         project.opensOn = .thisMac
         try f.store.projectStore.upsert(project)
         session.linkProject(id: project.id, symbol: nil, symbolName: nil)
+        session.setProjectBase(project)
         session.title = project.name
         return try #require(f.store.projectStore.project(id: project.id))
     }

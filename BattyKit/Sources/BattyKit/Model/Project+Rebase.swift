@@ -27,6 +27,11 @@ enum ProjectRebaseGroup: Hashable {
              .paneListExpanded, .layout: false
         }
     }
+
+    /// Every group outside the layout.
+    static let outsideLayout: [ProjectRebaseGroup] = [
+        .name, .root, .color, .symbol, .theme, .remote, .background, .shared, .runStartupCommandsOnOpen, .notificationsMuted, .paneListExpanded,
+    ]
 }
 
 extension Set<ProjectRebaseGroup> {
@@ -217,7 +222,132 @@ extension Project {
     }
 }
 
+extension Project {
+    /// This Project, captured from a Session whose base is `base`, without the
+    /// differences that no user made: a capture is never exactly what was
+    /// saved. Only for comparing. Where `stored` is still as in `base`, the
+    /// capture is left as it is.
+    ///
+    /// - A field with a capture note couldn't be captured, so it says nothing.
+    /// - Sizes move with the Window.
+    /// - `isFresh`, while nothing was edited since the capture: a Session's
+    ///   startup commands are never edited in it, and one that follows a
+    ///   change of the Project, or was given a new background with it, didn't
+    ///   get that from the user.
+    func withoutCaptureNoise(notes: Set<ProjectEditorField>, isFresh: Bool, base: Project, stored: Project) -> Project {
+        var result = self
+        if notes.contains(.background), !stored.taking([.background], from: base).isSame(as: stored) {
+            (result.background, result.sharedImage) = (base.background, base.sharedImage)
+        }
+        if layout.hasSameSplits(as: base.layout), base.layout.splitFractions != stored.layout.splitFractions, layout.hasNearlySameSizes(as: base.layout) {
+            result.layout.splitFractions = base.layout.splitFractions
+        }
+        guard !stored.layout.isSameDefinition(as: base.layout) else { return result }
+        if layout.hasSameArrangement(as: base.layout) {
+            let before = base.layout.panes
+            result.layout.root = result.layout.root.mappingPanes { slot, pane in
+                var pane = pane
+                if notes.contains(.repository(slot: slot)) { pane.repositoryPath = before[slot].repositoryPath }
+                if notes.contains(.paneBackground(slot: slot)) { (pane.background, pane.image) = (before[slot].background, before[slot].image) }
+                for index in pane.tabs.indices {
+                    let tab = before[slot].tabs[index]
+                    if notes.contains(.tabDirectory(slot: slot, tab: index)) { pane.tabs[index].workingDirectory = tab.workingDirectory }
+                    if notes.contains(.tabBackground(slot: slot, tab: index)) {
+                        (pane.tabs[index].background, pane.tabs[index].image) = (tab.background, tab.image)
+                    }
+                }
+                return pane
+            }
+        }
+        guard isFresh else { return result }
+        let inBase = result.layout.counterparts(in: base.layout), inStored = result.layout.counterparts(in: stored.layout)
+        let (basePanes, storedPanes) = (base.layout.panes, stored.layout.panes)
+        let slotsAreSame = result.layout.hasSameArrangement(as: base.layout) && result.layout.hasSameArrangement(as: stored.layout)
+        func isSame(_ one: ProjectBackgroundEntry, _ other: ProjectBackgroundEntry) -> Bool {
+            one.image == other.image && one.background?.withImagePath(nil) == other.background?.withImagePath(nil)
+                && (one.image != nil || one.background == other.background)
+        }
+        var place = 0
+        result.layout.root = result.layout.root.mappingPanes { slot, pane in
+            var pane = pane
+            if slotsAreSame, isSame(
+                ProjectBackgroundEntry(background: pane.background, image: pane.image),
+                ProjectBackgroundEntry(background: storedPanes[slot].background, image: storedPanes[slot].image)) {
+                (pane.background, pane.image) = (basePanes[slot].background, basePanes[slot].image)
+            }
+            for index in pane.tabs.indices {
+                defer { place += 1 }
+                guard let before = inBase[place] else { continue }
+                pane.tabs[index].startupCommand = before.startupCommand
+                guard let now = inStored[place] else { continue }
+                let tab = pane.tabs[index]
+                if isSame(ProjectBackgroundEntry(background: tab.background, image: tab.image), ProjectBackgroundEntry(background: now.background, image: now.image)) {
+                    (pane.tabs[index].background, pane.tabs[index].image) = (before.background, before.image)
+                }
+            }
+            return pane
+        }
+        return result
+    }
+
+    private func isSame(as other: Project) -> Bool { !isDifferent(from: other) }
+}
+
 extension ProjectLayout {
+    fileprivate func hasSameArrangement(as other: ProjectLayout) -> Bool { hasSameSplits(as: other) && hasSameBackgroundSlots(as: other) }
+
+    /// For each Tab, in order, the one of `other` that is certainly the same:
+    /// found once in both by title and folder, or at the same place when every
+    /// Tab is in its place and no command moved. Nil in doubt.
+    fileprivate func counterparts(in other: ProjectLayout) -> [ProjectTab?] {
+        let (mine, theirs) = (panes.flatMap(\.tabs), other.panes.flatMap(\.tabs))
+        let (keys, otherKeys) = (mine.map(\.placeKey), theirs.map(\.placeKey))
+        let inPlace = hasSameArrangement(as: other) && keys == otherKeys
+            && !StartupCommandText.anyMoved(from: theirs.map(\.commandText), to: mine.map(\.commandText))
+        return mine.indices.map { index in
+            if inPlace { return theirs[index] }
+            guard keys.filter({ $0 == keys[index] }).count == 1 else { return nil }
+            let places = otherKeys.indices.filter { otherKeys[$0] == keys[index] }
+            return places.count == 1 ? theirs[places[0]] : nil
+        }
+    }
+
+    /// This layout, a Session's base, with each startup command that the
+    /// Session, captured as `captured`, already has as `stored` has it: it was
+    /// given that one with a change of the Project. Whatever is made of a wrong
+    /// match, a captured folder keeps the command it was captured with.
+    func takingGivenCommands(of captured: ProjectLayout, from stored: ProjectLayout) -> ProjectLayout {
+        let (before, own) = (panes.flatMap(\.tabs), captured.panes.flatMap(\.tabs))
+        let now = hasCertainlySameTabs(as: stored) ? stored.panes.flatMap(\.tabs) : counterparts(in: stored)
+        let isInPlace = hasSameArrangement(as: captured)
+        func match(_ index: Int) -> ProjectTab? {
+            if isInPlace { return own[index] }
+            // The shell may have changed folder, so the title alone counts.
+            guard let title = before[index].titleText, before.filter({ $0.titleText == title }).count == 1 else { return nil }
+            let found = own.filter { $0.titleText == title }
+            return found.count == 1 ? found[0] : nil
+        }
+        var place = 0
+        return mappingTabs { tab in
+            defer { place += 1 }
+            guard let given = now[place], let mine = match(place), mine.commandText == given.commandText else { return tab }
+            var tab = tab
+            tab.startupCommand = given.startupCommand
+            return tab
+        }
+    }
+
+    /// Sizes that differ by no more than a Window's size and the Panes' minimum
+    /// widths move them. No sizes are equal ones.
+    fileprivate func hasNearlySameSizes(as other: ProjectLayout) -> Bool {
+        func sizes(_ layout: ProjectLayout) -> [[Double]]? {
+            if layout.splitFractions == nil { return layout.splitShape.map { Array(repeating: 1 / Double($0), count: $0) } }
+            return layout.validFractions()
+        }
+        guard let mine = sizes(self), let theirs = sizes(other), mine.map(\.count) == theirs.map(\.count) else { return false }
+        return zip(mine.joined(), theirs.joined()).allSatisfy { abs($0 - $1) <= 0.02 + 1e-9 }
+    }
+
     /// The same Splits, Pane kinds and Tab counts, and no doubt that a slot and
     /// an index name the same Tab in both. False whenever that isn't certain:
     /// two Tabs with one title and folder, a Tab whose title and folder both
@@ -275,7 +405,7 @@ extension ProjectLayout {
 
     /// Unlike `carryingTabImagePaths(from:)`, an image `stored` has no path for
     /// keeps the one it has.
-    fileprivate func takingKnownImagePaths(from stored: ProjectLayout) -> ProjectLayout {
+    func takingKnownImagePaths(from stored: ProjectLayout) -> ProjectLayout {
         var paths: [ProjectTabImage: String] = [:]
         for entry in stored.backgroundEntries {
             guard let image = entry.image, let path = entry.background?.imagePath, paths[image] == nil else { continue }

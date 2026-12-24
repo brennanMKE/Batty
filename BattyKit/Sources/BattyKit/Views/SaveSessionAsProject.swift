@@ -56,13 +56,14 @@ enum SaveSessionAsProject {
         if case .update(let id) = destination, session.projectID == id, let project = projectStore.project(id: id) {
             // A one-off Open on Server's Tabs are relative to its own root.
             let remote = session.oneOffRemote(for: project) ?? (project.opensRemotely ? project.remote : nil)
-            var draft = draft(for: session, onto: project, sessionRemote: remote, store: store, gitDirectory: gitDirectory)
+            var draft = capturedDraft(for: session, onto: project, sessionRemote: remote, store: store, gitDirectory: gitDirectory)
             let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
             if !title.isEmpty, title != project.name { draft.name = title }
             if session.sessionColor != project.color {
                 draft.color = session.sessionColor
                 draft.customColorHex = nil
             }
+            finish(&draft, of: session, stored: project)
             return draft
         }
         let servers = store.remoteServerDirectory
@@ -104,6 +105,8 @@ enum SaveSessionAsProject {
         }
         captureState(of: session, capture: captured, into: &draft, stored: nil, store: store)
         draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)
+        let project = draft.makeProject()
+        draft.sessionSource?.captured = project
         return draft
     }
 
@@ -114,13 +117,33 @@ enum SaveSessionAsProject {
     /// other server is left out. The
     /// Session need not be one of `project`'s: `batty project edit
     /// --from-session` takes any. Remote, Remote folder, Open on and the root
-    /// are kept.
+    /// are kept. A Session of `project` is compared with what it was opened
+    /// with, once the draft is rebased.
     static func draft(
         for session: SessionRuntime,
         onto project: Project,
         sessionRemote: ProjectRemote?,
         store: AppStateStore,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)? = nil
+    ) -> ProjectDraft {
+        var draft = capturedDraft(for: session, onto: project, sessionRemote: sessionRemote, store: store, gitDirectory: gitDirectory)
+        finish(&draft, of: session, stored: project)
+        return draft
+    }
+
+    /// Last, when the draft has everything the Session shows.
+    private static func finish(_ draft: inout ProjectDraft, of session: SessionRuntime, stored: Project) {
+        if session.projectID == stored.id { draft.compareWithSession(base: session.projectBase(for: stored.id), stored: stored) }
+        let project = draft.makeProject()
+        draft.sessionSource?.captured = project
+    }
+
+    private static func capturedDraft(
+        for session: SessionRuntime,
+        onto project: Project,
+        sessionRemote: ProjectRemote?,
+        store: AppStateStore,
+        gitDirectory: (@MainActor (PaneRuntime) -> String?)?
     ) -> ProjectDraft {
         let captured = capture(session, root: project.storedRootPath, localRoots: store.localRoots(of: session, for: project), remote: project.opensRemotely ? project.remote : nil, sessionRemote: sessionRemote, store: store, gitDirectory: gitDirectory)
         var draft = captured.updateDraft(of: project)
@@ -269,7 +292,8 @@ enum SaveSessionAsProject {
             for tab in pane.tabs { tabs[tab.id] = tab }
         }
         var storedIdentities: [String: (image: ProjectTabImage, path: String)] = [:]
-        for entry in stored?.layout.backgroundEntries ?? [] {
+        let older = stored.flatMap { session.projectBase(for: $0.id) }
+        for entry in (stored?.layout.backgroundEntries ?? []) + (older?.layout.backgroundEntries ?? []) {
             guard let image = entry.image, let path = entry.background?.imagePath,
                   let digest = TerminalBackgroundImageImporter.digest(ofPath: path) else { continue }
             storedIdentities[digest] = storedIdentities[digest] ?? (image, path)

@@ -94,6 +94,8 @@ extension AppStateStore {
         var captureOrigins = CaptureOrigins()
         var leftOutViews: [SessionProjectCapture.LeftOutView] = []
         var sessionSource: ProjectSessionSource?
+        var mergedSource: ProjectSessionSource?
+        var keptLayoutWarning: String?
         if let sessionID {
             guard let session = self.session(id: sessionID) else {
                 return .failure("unknown session id")
@@ -101,8 +103,20 @@ extension AppStateStore {
             if var kept = stored {
                 let placed = Self.placed(kept, by: request, server: remoteServer)
                 let sessionRemote = Self.sessionRemote(of: session, stored: kept, placed: placed, request: request)
-                let draft = SaveSessionAsProject.draft(for: session, onto: placed, sessionRemote: sessionRemote, store: self)
-                sessionSource = draft.sessionSource
+                var draft = SaveSessionAsProject.draft(for: session, onto: placed, sessionRemote: sessionRemote, store: self)
+                let captured = draft.makeProject().layout
+                switch Self.settleSessionLayout(&draft, stored: kept, placed: placed) {
+                case .failure(let message): return .failure(message)
+                case .success(let warning): keptLayoutWarning = warning
+                }
+                if let commands = request.startupCommands, !Self.isSameTab(forFirst: commands.count, of: draft.makeProject().layout, asIn: captured) {
+                    return .failure("startup-commands: the Project's Tabs were changed after this Session was opened, so Batty can't tell which Tab each --startup-command is for, and nothing was saved. \(Self.settleHint)")
+                }
+                // Only the layout is saved, so the rest of the Session is still
+                // compared with what it was.
+                let older = session.projectBase(for: kept.id) ?? kept
+                sessionSource = draft.sessionSource?.savingOnlyLayout(older: older)
+                mergedSource = draft.mergedSource?.savingOnlyLayout(older: older)
                 captureNotes = draft.captureNotes
                 captureOrigins = draft.captureOrigins
                 // Only the layout is taken, so the Project keeps its own image.
@@ -158,7 +172,7 @@ extension AppStateStore {
         }
 
         var startupCommandWarning: String?
-        if let sessionSource, let stored {
+        if let sessionSource = sessionSource ?? mergedSource, let stored {
             let missing = stored.startupCommands(missingFrom: project.layout)
             if !missing.isEmpty {
                 let places = missing.map { "Pane \($0.paneIndex + 1) \u{00B7} Tab \($0.tabIndex + 1)" }.joined(separator: ", ")
@@ -201,7 +215,7 @@ extension AppStateStore {
         let saved = projectStore.project(id: project.id) ?? project
         var appliesOnNextOpen: [String] = []
         if let stored {
-            applyProjectSave(previous: stored, saved: saved, source: sessionSource)
+            applyProjectSave(previous: stored, saved: saved, source: sessionSource, merged: mergedSource)
             if stored.layout != saved.layout { appliesOnNextOpen.append("layout") }
             if stored.remote != saved.remote || stored.opensOn != saved.opensOn { appliesOnNextOpen.append("remote") }
         }
@@ -214,6 +228,7 @@ extension AppStateStore {
         let folders = await localFolders.presence(of: Dictionary(limits, uniquingKeysWith: max))
         var warnings = Self.lines(validate(project, presence: { folders[$0] ?? .noAnswer }).warnings)
         if let line = Self.leftOutLine(leftOutViews) { warnings.append(line) }
+        if let keptLayoutWarning { warnings.append(keptLayoutWarning) }
         if let startupCommandWarning { warnings.append(startupCommandWarning) }
         if request.symbolName != nil, let name = saved.customSymbolName, !ProjectSymbol.exists(name) {
             warnings.append(Self.unknownSymbolWarning(name))
@@ -263,6 +278,45 @@ extension AppStateStore {
             opened.rootPath = folder
         }
         return opened
+    }
+
+    /// Keeps what was changed in the Project's layout since its own Session
+    /// opened, and says so. `project edit` can't ask, so it refuses when both
+    /// changed the same thing, or when Batty can't tell which is newer and
+    /// something would go. Another Session replaces the layout, as asked.
+    private static func settleSessionLayout(_ draft: inout ProjectDraft, stored: Project, placed: Project) -> CLIOutcome<String?> {
+        let captured = draft.makeProject().layout
+        let hint = settleHint
+        if draft.sessionBaseIsUnknown {
+            let loss = ProjectDraft.normalized(stored).layout.missing(from: captured)
+            guard !loss.isEmpty else { return .success(nil) }
+            return .failure("layout: saving would remove \(loss.summary) from the Project, and Batty can't tell whether the Project or this Session is newer, so nothing was saved. \(hint)")
+        }
+        guard draft.comparesWithSession else { return .success(nil) }
+        // The rest of the Project isn't taken from the Session.
+        let conflicts = draft.rebase(onto: placed).filter { $0.isInLayout || $0 == .layout }
+        let layout = draft.makeProject().layout
+        guard conflicts.isEmpty else {
+            let loss = ProjectDraft.normalized(stored).layout.missing(from: layout)
+            let would = loss.isEmpty ? "" : "; saving would remove \(loss.summary)"
+            return .failure("layout: the Project and this Session were both changed since it was opened, so nothing was saved\(would). \(hint)")
+        }
+        guard !layout.isSameDefinition(as: captured) else { return .success(nil) }
+        let added = layout.missing(from: captured)
+        guard !added.isEmpty else { return .success("layout: kept changes made to the Project after this Session was opened") }
+        let verb = added.panes.count + added.tabs.count == 1 ? "was" : "were"
+        return .success("layout: kept \(added.summary) that \(verb) added to the Project after this Session was opened")
+    }
+
+    private static let settleHint = "Use Update Project in Batty, which asks, or give the layout you want with --layout"
+
+    /// Whether the first `count` terminal Tabs, which `--startup-command` fills
+    /// in order, are the caller's own: `layout` may have taken over Tabs that
+    /// `captured`, the Session, doesn't have.
+    private static func isSameTab(forFirst count: Int, of layout: ProjectLayout, asIn captured: ProjectLayout) -> Bool {
+        if layout.keepsTabs(of: captured) { return true }
+        func places(_ layout: ProjectLayout) -> [String] { layout.panes.flatMap(\.tabs).prefix(count).map(\.placeKey) }
+        return places(layout) == places(captured)
     }
 
     private static func leftOutLine(_ views: [SessionProjectCapture.LeftOutView]) -> String? {

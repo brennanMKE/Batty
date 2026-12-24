@@ -85,13 +85,27 @@ struct ProjectEditorConflict: Equatable {
     var lostCommands: [String]
     /// What goes on after Keep Mine.
     var navigation: ProjectEditorNavigation?
+    var source = Source.edits
+    /// Panes and Tabs of the stored Project that Keep Mine would remove. Only
+    /// for an Update whose layout is in conflict.
+    var layoutLoss = ProjectLayoutLoss()
+
+    /// What the stored Project is in conflict with.
+    enum Source: Equatable {
+        /// What the user changed in the editor.
+        case edits
+        /// An Update from a Session that is older than the stored Project.
+        case olderSession
+        /// An Update from a Session that Batty can't compare with it.
+        case unknownSession
+    }
 
     var projectName: String { saved.name }
 
     /// Whether an answer to `other` answers this too: the same parts, with the
     /// same saved values.
     func isSameQuestion(as other: ProjectEditorConflict) -> Bool {
-        groups == other.groups && lostCommands == other.lostCommands
+        groups == other.groups && lostCommands == other.lostCommands && layoutLoss == other.layoutLoss
             && !saved.taking(groups, from: other.saved).isDifferent(from: saved)
     }
 }
@@ -107,6 +121,12 @@ enum ProjectEditorNotice: Equatable {
     case changed
     case conflict(Set<ProjectRebaseGroup>)
     case deleted
+    /// An Update from a Session that is older than the stored Project: the
+    /// newer changes are kept together with the Session's.
+    case changedSinceOpened
+    case conflictSinceOpened(Set<ProjectRebaseGroup>)
+    /// Nothing says whether the Session or the stored Project is newer.
+    case unknownSession
 }
 
 /// What a folder panel was opened for. The Tabs can change places while it is
@@ -197,6 +217,11 @@ final class ProjectEditorViewModel {
     /// Called instead of `projectSaved` when the saved draft was captured from a
     /// Session, so that Session becomes a Session of the Project. Runs from the save action.
     @ObservationIgnored var sessionSourceSaved: @MainActor (_ source: ProjectSessionSource, _ previous: Project?, _ saved: Project) -> Void = { _, _, _ in }
+    /// Called instead of `projectSaved` when the draft took the stored
+    /// arrangement over that of the Session it was captured from: what that
+    /// Session showed is saved, but its Tabs aren't the Project's. Runs from
+    /// the save action.
+    @ObservationIgnored var mergedSourceSaved: @MainActor (_ source: ProjectSessionSource, _ previous: Project?, _ saved: Project) -> Void = { _, _, _ in }
     /// Brings the editor window front so a quit question is visible. False
     /// when the window cannot show one, for example because a sheet is
     /// already up on it.
@@ -834,7 +859,14 @@ final class ProjectEditorViewModel {
         isHandedInDraft = handedIn
         nameIsAutoSuggested = autoSuggestedName
         saveError = nil
-        rebaseOnStored()
+        let tookStored = rebaseOnStored()
+        draft?.captureWasShown()
+        if tookStored, draft?.comparesWithSession == true { showsStoredChanges = true }
+        // Without a base, a Pane or Tab the Session doesn't have may be one the
+        // user closed there, or one that is newer than the Session.
+        if let draft, draft.sessionBaseIsUnknown, let base = draft.base, !base.layout.missing(from: draft.makeProject().layout).isEmpty {
+            conflicts.insert(.layout)
+        }
         backgroundImageState = imageState(of: draft?.background)
         refreshTabImageStates(fresh: true)
         endReview(replacingWith: review)
@@ -870,7 +902,7 @@ final class ProjectEditorViewModel {
         var all = conflicts
         rebased.rebase(onto: stored, conflicts: &all)
         if all != conflicts { conflicts = all }
-        baseline = baseline?.rebased(from: base, onto: stored).project
+        baseline = baseline.map { current.rebasingBaseline($0, onto: stored) }
         return show(rebased, insteadOf: current)
     }
 
@@ -956,13 +988,25 @@ final class ProjectEditorViewModel {
         return draft.open(conflicts)
     }
 
+    private func conflictSource(_ draft: ProjectDraft) -> ProjectEditorConflict.Source {
+        if draft.comparesWithSession { return .olderSession }
+        return draft.sessionBaseIsUnknown && openConflicts == [.layout] ? .unknownSession : .edits
+    }
+
     var notice: ProjectEditorNotice? {
         guard let draft, draft.base != nil else { return nil }
         if isNewDraft { return .deleted }
         guard isDirty else { return nil }
         let open = openConflicts
-        if !open.isEmpty { return .conflict(open) }
-        return showsStoredChanges ? .changed : nil
+        if !open.isEmpty {
+            switch conflictSource(draft) {
+            case .edits: return .conflict(open)
+            case .olderSession: return .conflictSinceOpened(open)
+            case .unknownSession: return .unknownSession
+            }
+        }
+        guard showsStoredChanges else { return nil }
+        return draft.comparesWithSession ? .changedSinceOpened : .changed
     }
 
     /// Runs `navigation` now, or after the user answers the unsaved-changes
@@ -1626,7 +1670,7 @@ final class ProjectEditorViewModel {
         // A name that arrives after this would be an edit of the saved Project.
         nameCheck?.cancel()
         nameCheck = nil
-        let source = draft.sessionSource
+        let (source, merged) = (draft.sessionSource, draft.mergedSource)
         guard validationIssues.isEmpty else {
             saveError = String(localized: "Fix the highlighted fields before saving.", comment: "Project Editor")
             return nil
@@ -1666,7 +1710,13 @@ final class ProjectEditorViewModel {
         self.review = nil
         load(stored)
         selectedSlot = min(slot, max(stored.layout.paneCount - 1, 0))
-        if let source { sessionSourceSaved(source, previous, stored) } else { projectSaved(previous, stored) }
+        if let source {
+            sessionSourceSaved(source, previous, stored)
+        } else if let merged {
+            mergedSourceSaved(merged, previous, stored)
+        } else {
+            projectSaved(previous, stored)
+        }
         review?.end(.saved(stored))
         return stored
     }
@@ -1697,10 +1747,13 @@ final class ProjectEditorViewModel {
     private func currentQuestion(navigation: ProjectEditorNavigation?) -> ProjectEditorConflict? {
         let open = openConflicts
         guard !open.isEmpty, let draft, let stored = store.project(id: draft.id) else { return nil }
+        let source = conflictSource(draft)
+        let layout = draft.makeProject().layout
         return ProjectEditorConflict(
             saved: ProjectDraft.normalized(stored), groups: open,
-            lostCommands: Self.concernsCommands(open) ? stored.startupCommands(missingFrom: draft.makeProject().layout).map(\.command) : [],
-            navigation: navigation)
+            lostCommands: Self.concernsCommands(open) ? stored.startupCommands(missingFrom: layout).map(\.command) : [],
+            navigation: navigation, source: source,
+            layoutLoss: source != .edits && open.contains(.layout) ? stored.layout.missing(from: layout) : ProjectLayoutLoss())
     }
 
     /// Opens the stored Project through `openProject`. Unavailable while
@@ -1890,17 +1943,48 @@ extension ProjectEditorViewModel {
             String(localized: "The saved Project has changed too, and differs in: \(names(of: groups).formatted(.list(type: .and))). Save asks which to keep.", comment: "Project Editor: the line above the header; the argument is a list such as: the name and the color")
         case .deleted:
             String(localized: "This Project was deleted somewhere else. Save to add it again.", comment: "Project Editor: the line above the header of an edited Project")
+        case .changedSinceOpened:
+            String(localized: "This Project was changed after this Session was opened. Those changes are kept, together with this Session\u{2019}s.", comment: "Project Editor: the line above the header of an Update Project")
+        case .conflictSinceOpened([.layout]):
+            String(localized: "This Project was changed after this Session was opened, and this Session\u{2019}s layout was changed too. Saving asks which to keep.", comment: "Project Editor: the line above the header of an Update Project")
+        case .conflictSinceOpened(let groups):
+            String(localized: "This Project was changed after this Session was opened, and differs in: \(names(of: groups).formatted(.list(type: .and))). Saving asks which to keep.", comment: "Project Editor: the line above the header of an Update Project; the argument is a list such as: the name and the color")
+        case .unknownSession:
+            String(localized: "The saved Project has Panes or Tabs that this Session doesn\u{2019}t have, and Batty can\u{2019}t tell which of them is newer. Saving asks which to keep.", comment: "Project Editor: the line above the header of an Update Project")
         }
     }
 
     static func title(for conflict: ProjectEditorConflict) -> String {
-        String(localized: "\u{201C}\(conflict.projectName)\u{201D} has changed since you started editing", comment: "Project Editor: title of the question Save asks when the same thing was changed in two places")
+        switch conflict.source {
+        case .edits:
+            String(localized: "\u{201C}\(conflict.projectName)\u{201D} has changed since you started editing", comment: "Project Editor: title of the question Save asks when the same thing was changed in two places")
+        case .olderSession:
+            String(localized: "\u{201C}\(conflict.projectName)\u{201D} has changed since this Session was opened", comment: "Project Editor: title of the question Save asks for an Update Project from a Session older than the Project")
+        case .unknownSession:
+            String(localized: "\u{201C}\(conflict.projectName)\u{201D} has a different layout than this Session", comment: "Project Editor: title of the question Save asks for an Update Project from a Session that Batty can't compare")
+        }
     }
 
     static func message(for conflict: ProjectEditorConflict) -> String {
-        let differs = String(localized: "Changed both here and in the saved Project: \(names(of: conflict.groups).formatted(.list(type: .and))).", comment: "Project Editor conflict question; the argument is a list such as: the name and the color")
-        guard !conflict.lostCommands.isEmpty else { return differs }
-        return differs + "\n\n" + String(localized: "Keep Mine removes these startup commands of the saved Project: \(quoted(conflict.lostCommands)).", comment: "Project Editor conflict question; the argument lists the commands in quotes")
+        var parts: [String] = []
+        if conflict.source == .unknownSession {
+            parts.append(String(localized: "Batty can\u{2019}t tell whether this Session or the saved Project is newer.", comment: "Project Editor conflict question for an Update Project"))
+        } else {
+            parts.append(String(localized: "Changed both here and in the saved Project: \(names(of: conflict.groups).formatted(.list(type: .and))).", comment: "Project Editor conflict question; the argument is a list such as: the name and the color"))
+        }
+        if !conflict.layoutLoss.isEmpty {
+            let what = conflict.layoutLoss.localizedSummary
+            let line = if let names = conflict.layoutLoss.localizedTabNames {
+                String(localized: "Keep Mine removes \(what) from the saved Project: \(names).", comment: "Project Editor conflict question; the arguments are such as: 1 Pane (Git Status) and 2 Tabs, and the Tabs' names in quotes")
+            } else {
+                String(localized: "Keep Mine removes \(what) from the saved Project.", comment: "Project Editor conflict question; the argument is such as: 1 Pane (Git Status) and 2 Tabs")
+            }
+            parts.append(line)
+        }
+        if !conflict.lostCommands.isEmpty {
+            parts.append(String(localized: "Keep Mine removes these startup commands of the saved Project: \(quoted(conflict.lostCommands)).", comment: "Project Editor conflict question; the argument lists the commands in quotes"))
+        }
+        return parts.joined(separator: "\n\n")
     }
 
     /// Reads files, so it runs only when a Project loads or a Tab path changes.

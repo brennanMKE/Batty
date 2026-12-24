@@ -183,5 +183,8 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
             store?.applyProjectSave(previous: previous, saved: saved, source: source)
             store?.linkSession(source, to: saved)
         }
+        model.mergedSourceSaved = { [weak store] source, previous, saved in
+            store?.applyProjectSave(previous: previous, saved: saved, merged: source)
+        }
     }
 }

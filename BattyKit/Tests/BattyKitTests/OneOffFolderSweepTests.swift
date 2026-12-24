@@ -96,6 +96,7 @@ struct OneOffFolderSweepTests {
     private func reset(_ w: World, oneOff: ProjectRemote?) throws {
         try w.store.projectStore.upsert(w.base)
         w.session.linkProject(id: w.base.id, symbol: w.base.symbol, symbolName: w.base.customSymbolName)
+        w.session.setProjectBase(w.base)
         w.session.title = w.base.name
         w.session.colorIndex = w.base.color.rawValue
         w.session.remoteOverride = oneOff

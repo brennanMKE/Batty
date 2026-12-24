@@ -335,6 +335,33 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         XCTAssertEqual(ProjectFixture.read(storeFile)?.first?["symbolName"] as? String, "flame.circle.fill", "the update put the old symbol back")
     }
 
+    /// The Tab is added with the CLI while the Session is open, which keeps its
+    /// own Tabs and is then older than the Project.
+    @MainActor
+    func testUpdateFromAnOlderSessionKeepsATabAddedMeanwhile() throws {
+        let board = ProjectFixture.project(name: "Board", root: try makeDirectory("board-root"), layout: ProjectFixture.terminal(), preset: "singlePane", symbol: "terminal")
+        let (app, _) = try launchApp(projects: [board])
+        defer { app.terminate() }
+        openThroughPicker("Board", in: app)
+        XCTAssertNotNil(BattyCLI.waitForTopology(timeout: 10) { $0.sessions.contains { $0.name == "Board" } }, "Board did not open")
+
+        let layout = #"{"preset":"singlePane","panes":[{"kind":"terminal","tabs":[{},{"title":"server"}]}]}"#
+        _ = BattyCLI.runExpectingSuccess(["project", "edit", "Board", "--layout-json", layout])
+        BattyUITestHarness.sessionRow(named: "Board", in: app).rightClick()
+        let update = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Update \u{201C}Board")).firstMatch
+        XCTAssertTrue(update.waitForExistence(timeout: 5), "the Sidebar menu has no Update item")
+        update.click()
+
+        XCTAssertTrue(element("project-editor.changed", in: app).waitForExistence(timeout: 10), "the update doesn't say that the Project was changed")
+        let save = element("project-editor.save", in: app)
+        XCTAssertTrue(waitFor({ save.isEnabled }, timeout: 10), "the update can't be saved")
+        save.click()
+        XCTAssertTrue(waitFor({ !save.isEnabled }, timeout: 10), "the update was not saved")
+        let root = (ProjectFixture.read(storeFile)?.first?["layout"] as? [String: Any])?["root"] as? [String: Any]
+        let tabs = (root?["pane"] as? [String: Any])?["tabs"] as? [[String: Any]]
+        XCTAssertEqual(tabs?.map { $0["title"] as? String }, [nil, "server"], "the update removed the Tab")
+    }
+
     @MainActor
     private func openEditor(onNew name: String) throws -> XCUIApplication {
         let board = ProjectFixture.project(name: name, root: try makeDirectory("board-root"), layout: ProjectFixture.terminal(), preset: "singlePane", symbol: "terminal")

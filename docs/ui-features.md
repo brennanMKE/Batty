@@ -1093,6 +1093,19 @@ with no content window.
   changes and when it is saved, every group it left alone takes the stored
   value (`Project.rebased`), so changes saved in that question stay when an
   Update follows (#1166).
+- An Update is compared with what its Session was opened with or last saved from
+  (`SessionProjectBase`), not with the Project as it is now, since a Session can
+  be days older (#1173). What was changed in the Project since then is kept, and
+  the line above the header says so. If both changed the same thing, Save asks
+  as below, and names the Panes and Tabs of the saved Project that would go.
+  What the Session was given by a save or a synced change (name, color, Theme,
+  background, startup commands) is no edit of its own, and neither are sizes
+  within 2% or a folder that couldn't be measured. The base moves with each save
+  from that Session. Use the Saved Ones doesn't move it, so the next Update asks
+  again. A Session without a base, from before 1.6.7, asks when the saved
+  Project has Panes or Tabs that it doesn't have. `batty project edit
+  --from-session` can't ask: it keeps the changes with a warning, and refuses
+  where Save would ask.
 - Fields inside the layout are combined only when every Tab is certainly the
   same one on both sides (`hasCertainlySameTabs`): not with two untitled Tabs in
   one folder, one whose title and folder both changed, or a command that moved

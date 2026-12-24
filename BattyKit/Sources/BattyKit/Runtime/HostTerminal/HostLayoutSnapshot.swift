@@ -432,6 +432,10 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
     var windows: [Window]
     var windowsWithViews: [Window]?
     var windowsWithRemote: [Window]?
+    /// `SessionProjectBase.text` by Session id. Here and not in `Session`, so
+    /// it is written once and not in each copy of the Windows. As text, a
+    /// damaged one fails alone, when it is used.
+    var projectBases: [String: String]?
 
     /// What a restore builds: the fullest copy there is.
     var restorable: [Window] {
@@ -530,6 +534,26 @@ nonisolated extension HostLayoutSnapshot {
         windowsWithRemote = copies[0].windows
         windowsWithViews = copies[1].windows
         windows = copies[2].windows ?? []
+        projectBases = Self.readableBases(container)
+    }
+
+    /// One that can't be read costs nothing the user sees: the Session is only
+    /// compared differently. So it isn't a loss of the layout.
+    private static func readableBases(_ container: KeyedDecodingContainer<CodingKeys>) -> [String: String]? {
+        guard let stored = try? container.nestedContainer(keyedBy: SessionKey.self, forKey: .projectBases) else { return nil }
+        var texts: [String: String] = [:]
+        for key in stored.allKeys {
+            if let text = try? stored.decode(String.self, forKey: key) { texts[key.stringValue] = text }
+        }
+        return texts.isEmpty ? nil : texts
+    }
+
+    private nonisolated struct SessionKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
     }
 
     /// Adds each of `source`'s Sessions that `windows` has neither by id nor
@@ -809,11 +833,27 @@ extension HostLayoutSnapshot {
         let views = capture(windows: windows, frame: frame, include: Include(views: true, remote: false))
         var remote = capture(windows: windows, frame: frame, include: Include(views: true, remote: true))
         if let held { remote = mergingHeld(remote, held: held) }
-        return HostLayoutSnapshot(
+        var snapshot = HostLayoutSnapshot(
             windows: terminals,
             windowsWithViews: views == terminals ? nil : views,
             windowsWithRemote: remote == views ? nil : remote
         )
+        snapshot.projectBases = projectBases(of: windows, held: held, in: snapshot)
+        return snapshot
+    }
+
+    /// Those of the Sessions in `snapshot`: an open one's own, and for a held
+    /// one the text it had.
+    @MainActor
+    private static func projectBases(of windows: [WindowRuntime], held: HeldRemote?, in snapshot: HostLayoutSnapshot) -> [String: String]? {
+        var bases = held?.projectBases ?? [:]
+        for session in windows.flatMap(\.sessions) {
+            bases[session.id.uuidString] = session.projectID == nil ? nil : session.projectBase?.text
+        }
+        guard !bases.isEmpty else { return nil }
+        let kept = Set(snapshot.restorable.flatMap(\.sessions).map(\.id.uuidString))
+        bases = bases.filter { kept.contains($0.key) }
+        return bases.isEmpty ? nil : bases
     }
 
     private struct Include {
@@ -1091,6 +1131,8 @@ nonisolated extension HostLayoutSnapshot {
         var tabs: Bool
         /// View Panes that read a server, held while the remote views gate is closed.
         var views: Bool
+        /// `HostLayoutSnapshot.projectBases` of that launch.
+        var projectBases: [String: String] = [:]
     }
 
     /// Puts the remote records of `held` (a launch's remote copy that the
@@ -1438,6 +1480,11 @@ enum HostLayoutRestorer {
                 makeSession($0, isSelected: $0.id == selected, checkBackground: checkBackground, makeViewContent: makeViewContent, flags: flags, remote: remote, makeTab: makeTab)
             }
             guard !sessions.isEmpty else { return nil }
+            for session in sessions where session.projectID != nil {
+                guard let base = snapshot.projectBases?[session.id.uuidString].flatMap(SessionProjectBase.init(text:)),
+                      base.project.id == session.projectID else { continue }
+                session.projectBase = base
+            }
             let runtime = WindowRuntime(id: WindowID(window.id), sessions: sessions, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, localFolders: localFolders)
             if let selected, sessions.contains(where: { $0.id == selected }) {
                 // Arrange first, select last: every Session's tree is built.

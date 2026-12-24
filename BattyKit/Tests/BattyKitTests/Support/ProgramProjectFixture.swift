@@ -73,6 +73,7 @@ final class ProgramProjectFixture {
         for session in sessions {
             store.windows[0].applyProjectIdentity(project, to: session)
             store.seedProjectBackground(project, on: session)
+            session.setProjectBase(project)
         }
         return project
     }

@@ -244,6 +244,32 @@ struct ProgramProjectEditTests {
         #expect(try p.answer().project?.changed == true)
     }
 
+    /// The Session has other Panes than the Project had, and the Project got
+    /// another Tab since (#1173).
+    @Test func fromSessionAsksAboutALayoutThatChangedMeanwhile() async throws {
+        let p = try ProgramProjectFixture()
+        let project = try p.link([p.mine])
+        var changed = project
+        var panes = project.layout.panes
+        panes[0].tabs.append(ProjectTab(title: "server"))
+        changed.layout.root = project.layout.root.withPanes(panes)
+        changed.color = .teal
+        try p.store.projectStore.upsert(changed)
+        try p.send(.projectEdit, args("Help Desk", ["from-session": .bool(true)]))
+        let draft = try await p.review()
+        #expect(draft.color == .teal, "only the layout is compared with the Session")
+        #expect(p.model.openConflicts == [.layout])
+        #expect(p.model.save() == nil)
+        #expect(p.model.pendingConflict?.source == .olderSession)
+        #expect(p.model.pendingConflict?.layoutLoss.panes == [.terminal, .terminal])
+        #expect(p.f.answers.isEmpty)
+        p.model.resolveConflict(.keepMine, for: try #require(p.model.pendingConflict))
+        let saved = try #require(p.projects.first)
+        #expect(saved.layout.paneCount == 1 && saved.color == .teal)
+        #expect(try p.answer().project?.changed == true)
+        #expect(p.mine.projectBase?.project.layout.paneCount == 1)
+    }
+
     @Test func opacityAloneNeedsAPicture() async throws {
         let bare = try ProgramProjectFixture()
         _ = try bare.link([bare.mine], background: projectBackgroundValue(path: nil))

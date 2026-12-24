@@ -456,4 +456,92 @@ extension HostLayoutSnapshotTests {
         #expect(restored.projectID != nil)
         #expect(restored.sessionSymbolName == nil && !restored.symbolOverride)
     }
+
+    // MARK: - What a Session is compared with
+
+    private static let command = "make a-command-found-once"
+
+    /// `makeWindows`, whose first Session is one of a Project.
+    private func projectWindows() throws -> (windows: [WindowRuntime], session: SessionRuntime) {
+        let windows = makeWindows()
+        let session = windows[0].sessions[0]
+        let project = Project(
+            name: "Site", rootPath: "/tmp", color: .orange, layout: ProjectLayout(root: .pane(.terminal(tabs: [ProjectTab(title: "build", startupCommand: Self.command)]))),
+            approvedCommandsHash: "approved", approvedHereHash: "approved here", lastOpenedAt: Date(timeIntervalSince1970: 1_700_000_000), notificationsMuted: true)
+        session.linkProject(id: project.id, symbol: nil, symbolName: nil)
+        session.setProjectBase(project)
+        return (windows, session)
+    }
+
+    @Test func theProjectBaseRoundTripsOnce() throws {
+        let (windows, session) = try projectWindows()
+        // A Git Status Pane makes a second copy of the Windows.
+        windows[0].sessions[1].tree.root = .split(
+            id: UUID(), direction: .horizontal, ratio: SplitRatio(0.4), left: windows[0].sessions[1].tree.root,
+            right: .leaf(PaneRuntime(kind: .systemMetrics, contentFactory: { _ in nil })))
+        let snapshot = HostLayoutSnapshot.capture(windows: windows) { _ in nil }
+        #expect(snapshot.windowsWithViews != nil, "test setup")
+        let data = try snapshot.encoded()
+        let text = String(decoding: data, as: UTF8.self)
+        #expect(text.components(separatedBy: Self.command).count == 2, "written once")
+        #expect(!text.contains("approved") && !text.contains("lastOpenedAt"))
+        let decoded = try #require(HostLayoutSnapshot.decode(data))
+        #expect(decoded == snapshot)
+        #expect(decoded.projectBases?.keys.map { $0 } == [session.id.uuidString])
+        let restored = try #require(rebuild(decoded).first?.sessions.first)
+        #expect(restored.projectBase?.text == session.projectBase?.text)
+        #expect(restored.projectBase?.project.name == "Site")
+        #expect(restored.projectBase?.project.notificationsMuted == true)
+    }
+
+    @Test func aDamagedBaseDropsOnlyItself() throws {
+        let (windows, session) = try projectWindows()
+        var snapshot = try decoded(windows)
+        for text in ["", "{}", "nonsense", #"{"id":1}"#] {
+            snapshot.projectBases = [session.id.uuidString: text]
+            let restored = rebuild(snapshot)
+            #expect(restored.flatMap(\.sessions).map(\.id) == windows.flatMap(\.sessions).map(\.id))
+            #expect(restored[0].sessions[0].projectID == session.projectID)
+            #expect(restored[0].sessions[0].projectBase == nil)
+        }
+        // One of another Project isn't taken either.
+        let other = try #require(SessionProjectBase(Project(name: "Other", rootPath: "/tmp")))
+        snapshot.projectBases = [session.id.uuidString: other.text]
+        #expect(rebuild(snapshot)[0].sessions[0].projectBase == nil)
+    }
+
+    @Test func aFileWithoutBasesDecodes() throws {
+        let (windows, session) = try projectWindows()
+        session.projectBase = nil
+        let text = String(decoding: try HostLayoutSnapshot.capture(windows: windows) { _ in nil }.encoded(), as: UTF8.self)
+        #expect(!text.contains("projectBases"))
+        let restored = try #require(rebuild(try decoded(windows)).first?.sessions.first)
+        #expect(restored.projectID == session.projectID && restored.projectBase == nil)
+    }
+
+    /// The Windows are as an older Batty writes and reads them.
+    @Test func aBaseChangesNothingElseInTheFile() throws {
+        let (windows, session) = try projectWindows()
+        var with = HostLayoutSnapshot.capture(windows: windows) { _ in nil }
+        #expect(with.projectBases != nil)
+        session.projectBase = nil
+        with.projectBases = nil
+        #expect(HostLayoutSnapshot.capture(windows: windows) { _ in nil } == with)
+        #expect(with.schema == 1)
+    }
+
+    @Test func aHeldSessionKeepsItsBase() throws {
+        let (windows, session) = try projectWindows()
+        let full = HostLayoutSnapshot.capture(windows: windows) { _ in nil }
+        let remote = HostLayoutSnapshot.Tab(id: UUID(), remote: HostLayoutSnapshot.RemoteTab(serverPin: "aa11bb22cc33dd44", terminalID: "t1", role: "controller"))
+        var held = try #require(full.windows.first?.sessions.first)
+        held.id = UUID()
+        held.layout = .pane(HostLayoutSnapshot.Pane(id: UUID(), isHidden: false, activeTabID: remote.id, tabs: [remote]))
+        let gone = UUID()
+        let record = HostLayoutSnapshot.HeldRemote(
+            windows: [HostLayoutSnapshot.Window(id: windows[0].id.value, sessions: [held])], tabs: true, views: false,
+            projectBases: [held.id.uuidString: "held", gone.uuidString: "gone", session.id.uuidString: "old"])
+        let written = HostLayoutSnapshot.capture(windows: windows, frame: { _ in nil }, held: record)
+        #expect(written.projectBases == [held.id.uuidString: "held", session.id.uuidString: try #require(session.projectBase?.text)])
+    }
 }

@@ -574,6 +574,147 @@ struct ProjectWriteXPCTests {
         #expect(session.title == "Rich")
     }
 
+    // MARK: - From a Session older than the Project
+
+    private static let old = [ProjectTab(title: "build", workingDirectory: "api", startupCommand: "make"), ProjectTab(title: "shell", workingDirectory: "web")]
+    private static let added = [ProjectTab(title: "server", workingDirectory: "web"), ProjectTab(title: "logs", workingDirectory: "api")]
+
+    /// An open Session of "Rich", whose Project then got a Git Status Pane and
+    /// two Tabs.
+    private func olderSession(_ f: ProjectBackgroundFixture, _ store: AppStateStore) throws -> SessionRuntime {
+        for folder in ["api", "web"] {
+            try FileManager.default.createDirectory(at: f.root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        var project = f.project(name: "Rich", background: nil, layout: ProjectLayout(root: .pane(.terminal(tabs: Self.old))))
+        try store.projectStore.upsert(project)
+        let session = try store.openProject(id: project.id, mode: .openNew, contentFactory: { _ in nil }).session
+        project.layout = ProjectLayout(
+            root: .split(direction: .vertical, children: [.pane(.terminal(tabs: Self.old + Self.added)), .pane(ProjectPane(kind: .gitStatus))]),
+            splitFractions: [[0.8, 0.2]])
+        try store.projectStore.upsert(project)
+        return session
+    }
+
+    private func edit(_ store: AppStateStore, from session: SessionRuntime) async -> CLIOutcome<ProjectWriteReply> {
+        await store.editProjectForXPC(ProjectWriteRequest(target: "Rich", layout: .fromSession(session.id)))
+    }
+
+    @Test func fromSessionKeepsStoredChangesAndSaysSo() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let session = try olderSession(f, store)
+        session.tree.allPanes[0].tabs[1].titleOverride = "mine"
+        let made = try #require(reply(await edit(store, from: session)))
+        #expect(made.warnings == ["layout: kept 1 Pane (Git Status) and 2 Tabs that were added to the Project after this Session was opened"])
+        let saved = try #require(store.projectStore.project(named: "Rich"))
+        #expect(saved.layout.panes.map(\.kind) == [.terminal, .gitStatus])
+        #expect(saved.layout.panes[0].tabs == [Self.old[0], ProjectTab(title: "mine", workingDirectory: "web")] + Self.added)
+        #expect(saved.layout.splitFractions == [[0.8, 0.2]])
+        #expect(reply(await edit(store, from: session)) != nil, "a second edit has nothing in conflict")
+        #expect(store.projectStore.project(named: "Rich")?.layout == saved.layout)
+    }
+
+    @Test func fromSessionRefusesAConflictAndSavesNothing() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let session = try olderSession(f, store)
+        session.tree.allPanes[0].removeTab(id: session.tree.allPanes[0].tabs[1].id)
+        let before = try Data(contentsOf: f.projectsFile)
+        let message = try #require(failure(await edit(store, from: session)))
+        #expect(message.hasPrefix("layout: the Project and this Session were both changed since it was opened, so nothing was saved; saving would remove 1 Pane (Git Status) and 3 Tabs."))
+        #expect(message.contains("--layout"))
+        #expect(try Data(contentsOf: f.projectsFile) == before)
+        #expect(session.projectBase?.project.layout.tabCount == 2, "the next edit is refused too")
+    }
+
+    /// The Session followed the command typed in the editor, so only its new
+    /// folder is an edit.
+    @Test func fromSessionTakesAFolderChangedAfterACommandWasAdded() async throws {
+        for title in ["one", nil] {
+            let f = try ProjectBackgroundFixture()
+            let store = f.appStore()
+            try FileManager.default.createDirectory(at: f.root.appendingPathComponent("web"), withIntermediateDirectories: true)
+            let project = f.project(name: "Rich", background: nil, layout: ProjectLayout(root: .pane(.terminal(tabs: [ProjectTab(title: title), ProjectTab()]))))
+            try store.projectStore.upsert(project)
+            let session = try store.openProject(id: project.id, mode: .openNew, contentFactory: { _ in nil }).session
+            let editor = ProjectEditorViewModel(store: store.projectStore, initialSelection: project.id, folders: .allPresent())
+            ProjectEditorWindowController.connectSaves(of: editor, to: store)
+            editor.setTabCommand(0, "claude")
+            #expect(editor.save() != nil)
+            session.tree.allPanes[0].tabs[0].applyReportedWorkingDirectory(f.root.appendingPathComponent("web").path)
+
+            let made = try #require(reply(await edit(store, from: session)))
+            #expect(made.warnings.isEmpty)
+            #expect(store.projectStore.project(id: project.id)?.layout.panes[0].tabs == [ProjectTab(title: title, workingDirectory: "web", startupCommand: "claude"), ProjectTab()])
+        }
+    }
+
+    /// `--startup-command` counts Tabs, and the caller counts the Session's.
+    @Test func fromSessionRefusesCommandsForTabsThatMovedMeanwhile() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let session = try olderSession(f, store)
+        var project = try #require(store.projectStore.project(named: "Rich"))
+        let theirs = ProjectTab(title: "server", workingDirectory: "web", startupCommand: "serve")
+        project.layout = ProjectLayout(root: .pane(.terminal(tabs: [theirs] + Self.old)))
+        try store.projectStore.upsert(project)
+        let before = try Data(contentsOf: f.projectsFile)
+        func edit(_ commands: [String]) async -> CLIOutcome<ProjectWriteReply> {
+            await store.editProjectForXPC(ProjectWriteRequest(target: "Rich", layout: .fromSession(session.id), startupCommands: commands))
+        }
+        let message = try #require(failure(await edit(["make all"])))
+        #expect(message.hasPrefix("startup-commands: the Project's Tabs were changed"))
+        #expect(try Data(contentsOf: f.projectsFile) == before)
+
+        project.layout = ProjectLayout(root: .pane(.terminal(tabs: Self.old + [theirs])))
+        try store.projectStore.upsert(project)
+        #expect(reply(await edit(["make all"])) != nil, "the first Tab is the same one in both")
+        #expect(store.projectStore.project(named: "Rich")?.layout.panes[0].tabs.map(\.startupCommand) == ["make all", nil, "serve"])
+        #expect(failure(await edit(["make all", "htop", "top"])) != nil, "the third Tab isn't the Session's")
+    }
+
+    /// The Session's two Tabs that look alike make the saved layout a merged
+    /// one, which must not hide that a command goes.
+    @Test func fromSessionNamesALostCommandInAMergedLayoutToo() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let session = try olderSession(f, store)
+        var project = try #require(store.projectStore.project(named: "Rich"))
+        project.layout = ProjectLayout(root: .pane(.terminal(tabs: [Self.old[0], ProjectTab(title: "renamed", workingDirectory: "web")])))
+        try store.projectStore.upsert(project)
+        let pane = session.tree.allPanes[0]
+        for _ in 0..<2 { pane.tabs.append(TabRuntime(workingDirectory: f.root.path, hostBridgeFactory: .disabled)) }
+        pane.removeTab(id: pane.tabs[0].id)
+        for tab in pane.tabs { tab.startupCommandRecord = .sure }
+
+        let made = try #require(reply(await edit(store, from: session)))
+        #expect(made.warnings.contains { $0.hasPrefix("startup-commands: no Tab has the startup command that was saved for Pane 1") })
+        #expect(store.projectStore.project(named: "Rich")?.layout.panes[0].tabs.map(\.title) == ["renamed", nil, nil])
+    }
+
+    @Test func fromSessionWithoutABaseRefusesALoss() async throws {
+        let f = try ProjectBackgroundFixture()
+        let store = f.appStore()
+        let session = try olderSession(f, store)
+        session.projectBase = nil
+        let before = try Data(contentsOf: f.projectsFile)
+        let message = try #require(failure(await edit(store, from: session)))
+        #expect(message.contains("can't tell whether the Project or this Session is newer"))
+        #expect(message.contains("1 Pane (Git Status) and 2 Tabs"))
+        #expect(try Data(contentsOf: f.projectsFile) == before)
+    }
+
+    @Test func fromAnotherSessionReplacesAsBefore() async throws {
+        let f = try ProjectBackgroundFixture()
+        let other = f.session()
+        let store = f.appStore(sessions: [other])
+        _ = try olderSession(f, store)
+        let made = try #require(reply(await edit(store, from: other)))
+        #expect(made.paneCount == 1 && made.tabCount == 1)
+        #expect(!made.warnings.contains { $0.hasPrefix("layout:") })
+        #expect(other.projectBase?.project.layout.tabCount == 1)
+    }
+
     @Test func fromSessionBackgroundWithoutOpacitySavesThirtyPercent() async throws {
         let f = try ProjectBackgroundFixture()
         let session = f.session()

@@ -1851,7 +1851,7 @@ public final class AppStateStore {
             let holdsTabs = !remoteTerminalsOpen && panes.contains { $0.tabs.contains { $0.remote?.record != nil } }
             let holdsViews = !remoteViewsOpen && panes.contains { $0.remoteView?.record != nil }
             if holdsTabs || holdsViews {
-                self.heldRemoteLayout = HostLayoutSnapshot.HeldRemote(windows: layoutSnapshot.restorable, tabs: holdsTabs, views: holdsViews)
+                self.heldRemoteLayout = HostLayoutSnapshot.HeldRemote(windows: layoutSnapshot.restorable, tabs: holdsTabs, views: holdsViews, projectBases: layoutSnapshot.projectBases ?? [:])
                 logger.notice("holding the saved remote records: tabs=\(holdsTabs, privacy: .public) views=\(holdsViews, privacy: .public)")
             }
         }
@@ -2097,18 +2097,28 @@ public final class AppStateStore {
     /// directories and mute. Startup commands are never typed here; each Tab's
     /// record of its saved command is brought up to date. A Session forgets
     /// its one-off Open on Server once the Project opens on that server.
+    /// What the Session was given here is also taken into its base
+    /// (`SessionProjectBase`), so a later Update takes it for no edit.
     ///
     /// `source` names the Session the save was captured from, whose Tabs are
     /// matched exactly instead of by the place they opened at.
-    func applyProjectSave(previous: Project?, saved: Project, source: ProjectSessionSource? = nil) {
-        applyProjectSave(previous: previous, saved: saved, source: source, isDark: NSApp?.effectiveAppearance.isDark ?? true)
+    ///
+    /// `merged` names one whose layout was merged into the saved one instead.
+    /// Only what it is compared with changes.
+    func applyProjectSave(previous: Project?, saved: Project, source: ProjectSessionSource? = nil, merged: ProjectSessionSource? = nil) {
+        applyProjectSave(previous: previous, saved: saved, source: source, merged: merged, isDark: NSApp?.effectiveAppearance.isDark ?? true)
     }
 
-    func applyProjectSave(previous: Project?, saved: Project, source: ProjectSessionSource? = nil, isDark: Bool, userInitiated: Bool = true) {
+    func applyProjectSave(previous: Project?, saved: Project, source: ProjectSessionSource? = nil, merged: ProjectSessionSource? = nil, isDark: Bool, userInitiated: Bool = true) {
         let nameChanged = previous?.name != saved.name
         let colorChanged = previous?.color != saved.color || previous?.customColorHex != saved.customColorHex
         let backgroundChanged = previous?.background != saved.background
         let themeChanged = previous?.theme != saved.theme
+        var applied: Set<ProjectRebaseGroup> = []
+        if nameChanged { applied.insert(.name) }
+        if colorChanged { applied.insert(.color) }
+        if backgroundChanged { applied.insert(.background) }
+        if themeChanged { applied.insert(.theme) }
         let resolution = saved.tabImages.isEmpty ? (project: saved, cachedDigests: Set<String>()) : resolveTabImages(of: saved)
         var waiting = false
         var forgotOneOff = false
@@ -2139,6 +2149,8 @@ public final class AppStateStore {
                     if session.themeOverride != saved.theme { session.themeOverride = saved.theme }
                     applyActiveSessionTheme(for: session, isDark: isDark)
                 }
+                let captured = [source, merged].compactMap { $0 }.first { $0.sessionID == session.id }?.captured
+                session.followProjectBase(captured: captured, applied: applied, saved: saved)
             }
         }
         if forgotOneOff {
@@ -2250,6 +2262,8 @@ public final class AppStateStore {
         )
         let background = opened.background.map(projectBackgrounds.checked)
         let session = target.addProjectSession(opened, tree: tree, background: background?.settings)
+        // As stored: a one-off server isn't part of the Project.
+        session.setProjectBase(project)
         if case .remote(let server, let root, let localRoot) = openTarget {
             // Only a remote landing records the override, so it always
             // describes where the Tabs are: restore and refresh re-apply it.

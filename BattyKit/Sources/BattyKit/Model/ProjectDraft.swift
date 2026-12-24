@@ -59,6 +59,11 @@ struct ProjectDraft: Equatable {
     /// The live Session this draft was captured from, which a Save links to
     /// the stored Project. Not part of the Project.
     var sessionSource: ProjectSessionSource?
+    /// The `sessionSource` this draft had before it took the stored
+    /// arrangement. Its Tabs are no longer the Session's, but what the Session
+    /// showed is in it, so a Save still settles what the Session is compared
+    /// with. Not part of the Project.
+    private(set) var mergedSource: ProjectSessionSource?
     /// The root is a placeholder because the captured Session had no known
     /// folder; the editor reports it as an error until the user sets one.
     var rootNeedsChoosing = false
@@ -66,6 +71,16 @@ struct ProjectDraft: Equatable {
     /// that isn't stored. It stays with a draft that waits behind the
     /// unsaved-changes question. Not part of the Project.
     private(set) var base: Project?
+    /// `base` came from the captured Session, which may be older than the
+    /// stored Project. Not part of the Project.
+    private(set) var comparesWithSession = false
+    /// What the captured Session was compared with, before any rebase.
+    private var sessionBase: Project?
+    /// The captured Session is one of the stored Project's, but nothing says
+    /// which version of it. Not part of the Project.
+    private(set) var sessionBaseIsUnknown = false
+    /// Captured and not shown yet, so nothing in it is an edit.
+    private var isFreshCapture = false
 
     /// `project` must be the Project as stored, unchanged. Only what is changed
     /// on the draft after this wins over a later stored value.
@@ -225,6 +240,90 @@ struct ProjectDraft: Equatable {
         )
     }
 
+    /// For an Update: compares this draft with what its Session was opened with
+    /// or last saved from, instead of with `stored`, the Project as it is now.
+    /// The draft itself stays as captured until it is rebased. A nil
+    /// `sessionBase` isn't known.
+    mutating func compareWithSession(base sessionBase: Project?, stored: Project) {
+        guard let sessionBase else {
+            sessionBaseIsUnknown = true
+            return
+        }
+        let target = Self.normalized(stored)
+        var older = Self.normalized(sessionBase)
+        // The Session shows a color outside the palette as the nearest one in it.
+        if customColorHex == nil, color == older.color, color != target.color { customColorHex = older.customColorHex }
+        if background == older.background, background != target.background { sharedImage = older.sharedImage }
+        let own = makeProject()
+        // What the Session already shows as stored was applied to it.
+        for group in ProjectRebaseGroup.outsideLayout where !own.taking([group], from: target).isDifferent(from: own) {
+            older = older.taking([group], from: target)
+            if group == .name { older.sharedName = target.sharedName }
+        }
+        older.layout = older.layout.takingGivenCommands(of: own.layout, from: target.layout)
+        older.id = target.id
+        older.approvedCommandsHash = target.approvedCommandsHash
+        older.approvedHereHash = target.approvedHereHash
+        older.lastOpenedAt = target.lastOpenedAt
+        older.modifiedAt = target.modifiedAt
+        base = older
+        self.sessionBase = older
+        comparesWithSession = true
+        isFreshCapture = true
+    }
+
+    /// Takes only the layout of `captured`, an Update draft of the same Project,
+    /// and compares only that with its Session. `older` is what the rest of the
+    /// Session is still compared with after a save.
+    mutating func takeLayout(ofCaptured captured: ProjectDraft, older: Project) {
+        layout = captured.layout
+        sessionSource = captured.sessionSource?.savingOnlyLayout(older: older)
+        captureNotes = captured.captureNotes
+        captureNotes[.background] = nil
+        captureOrigins = captured.captureOrigins
+        leftOutViews = captured.leftOutViews
+        sessionBaseIsUnknown = captured.sessionBaseIsUnknown
+        guard captured.comparesWithSession, let layout = captured.base?.layout else { return }
+        base?.layout = layout
+        sessionBase = base
+        comparesWithSession = true
+        isFreshCapture = true
+    }
+
+    /// The user sees the draft now, so what changes from here on is an edit.
+    mutating func captureWasShown() {
+        if isFreshCapture { isFreshCapture = false }
+    }
+
+    /// `own`, this draft or an earlier state of it, rebased on `target`.
+    private func rebasing(_ own: Project, from base: Project, onto target: Project) -> (project: Project, conflicts: Set<ProjectRebaseGroup>) {
+        guard comparesWithSession, sessionSource != nil else { return own.rebased(from: base, onto: target) }
+        let compared = own.withoutCaptureNoise(notes: Set(captureNotes.keys), isFresh: isFreshCapture, base: base, stored: target)
+        var result = compared.rebased(from: base, onto: target)
+        // What is kept in a conflict is what was captured, not what it was
+        // compared as.
+        if result.conflicts.contains(.layout) {
+            result.project.layout = own.layout.takingKnownImagePaths(from: target.layout)
+            return result
+        }
+        let captured = own.layout.panes
+        result.project.layout.root = result.project.layout.root.mappingPanes { slot, pane in
+            var pane = pane
+            for index in pane.tabs.indices where result.conflicts.contains(.tabFolderAndCommand(slot: slot, tab: index)) {
+                pane.tabs[index].workingDirectory = captured[slot].tabs[index].workingDirectory
+                pane.tabs[index].startupCommand = captured[slot].tabs[index].startupCommand
+            }
+            return pane
+        }
+        return result
+    }
+
+    /// `baseline`, what the editor loaded, as this draft would be rebased.
+    func rebasingBaseline(_ baseline: Project, onto stored: Project) -> Project {
+        guard let base else { return baseline }
+        return rebasing(baseline, from: base, onto: Self.normalized(stored)).project
+    }
+
     /// Takes from `stored` every group this draft left as it was in `base`, and
     /// makes `stored` the new base. Returns the groups both sides changed
     /// differently, which keep the draft's value. Text the user is typing
@@ -233,8 +332,9 @@ struct ProjectDraft: Equatable {
         guard let base else { return [] }
         let target = Self.normalized(stored)
         let own = makeProject()
-        let (new, conflicts) = own.rebased(from: base, onto: target)
+        let (new, conflicts) = rebasing(own, from: base, onto: target)
         self.base = target
+        isFreshCapture = false
         take(new, over: own)
         return conflicts
     }
@@ -255,11 +355,30 @@ struct ProjectDraft: Equatable {
         return makeProject().groups(conflicts, stillDifferingFrom: base)
     }
 
-    /// Takes `groups` as they are stored, giving up this draft's values.
+    /// Takes `groups` as they are stored, giving up this draft's values. The
+    /// captured Session still has its own, so in those it stays compared with
+    /// what it was, and the next Update asks again.
     mutating func takeStored(_ groups: Set<ProjectRebaseGroup>) {
         guard let base else { return }
         let own = makeProject()
+        if let captured = sessionSource?.captured {
+            let again = comparingAgain(captured, in: groups, shown: own.layout)
+            sessionSource?.captured = again
+        }
+        if let captured = mergedSource?.captured {
+            let again = comparingAgain(captured, in: groups, shown: own.layout)
+            mergedSource?.captured = again
+        }
         take(own.taking(groups, from: base), over: own)
+    }
+
+    /// `captured` with `groups` as the Session was compared before; nil when
+    /// that isn't known. `groups` name places in `shown`. Unless those are
+    /// certainly the same Tabs in all three, the whole layout is taken.
+    private func comparingAgain(_ captured: Project, in groups: Set<ProjectRebaseGroup>, shown: ProjectLayout) -> Project? {
+        guard let sessionBase else { return nil }
+        let placesHold = shown.hasCertainlySameTabs(as: captured.layout) && captured.layout.hasCertainlySameTabs(as: sessionBase.layout)
+        return captured.taking(placesHold ? groups : Set(groups.map { $0.isInLayout ? .layout : $0 }), from: sessionBase)
     }
 
     /// `own` is this draft, normalized. Writes only what differs in `new`.
@@ -302,6 +421,7 @@ struct ProjectDraft: Equatable {
         guard new.keepsTabs(of: own) else {
             // These Tabs may no longer be the captured Session's.
             layout = new
+            if let sessionSource { mergedSource = sessionSource }
             sessionSource = nil
             captureNotes = [:]
             captureOrigins = CaptureOrigins()
@@ -374,7 +494,22 @@ struct ProjectSessionSource: Equatable {
     let sessionID: UUID
     let paneIDs: [Int: UUID]
     let tabIDs: [Int: [UUID]]
+    /// The Project as captured, before anything stored or typed was added to
+    /// it. After a save it is what the Session is compared with
+    /// (`SessionProjectBase`), so a Tab added in the editor isn't one that the
+    /// Session has closed. Never leaves this Mac.
+    var captured: Project?
     /// The Project Editor removed a Tab, changed a Pane's kind or changed the
     /// preset, so equal counts no longer mean the same Tabs.
     var layoutRestructured = false
+
+    /// For a save that takes only the Session's layout: the rest of the Session
+    /// is still compared with `older`.
+    func savingOnlyLayout(older: Project) -> ProjectSessionSource {
+        guard let captured else { return self }
+        var source = self
+        source.captured = older
+        source.captured?.layout = captured.layout
+        return source
+    }
 }

@@ -73,7 +73,8 @@ struct HostLayoutDamageTests {
             snapshot = Layout(
                 windows: windows([fullSession(.pane(terminals)), plain]),
                 windowsWithViews: windows([full, plain]),
-                windowsWithRemote: windows([full, remoteOnly, plain])
+                windowsWithRemote: windows([full, remoteOnly, plain]),
+                projectBases: [full.id.uuidString: "{}"]
             )
         }
     }
@@ -354,6 +355,28 @@ struct HostLayoutDamageTests {
         let loaded = try Self.load(Self.setting(try Self.json(fixture.snapshot), at: path[...], to: NSNull()))
         #expect(loaded.isClean)
         #expect(Self.snapshot(loaded)?.restorable == fixture.snapshot.restorable)
+    }
+
+    /// A bad base costs no Session, Tab or other base, and isn't a loss: a
+    /// loss would set the file aside.
+    @Test func aDamagedProjectBaseIsNoLoss() throws {
+        var snapshot = Fixture().snapshot
+        let other = UUID().uuidString
+        snapshot.projectBases?[other] = "kept"
+        let root = try Self.json(snapshot)
+        let hit = try #require(snapshot.projectBases?.keys.first { $0 != other })
+        for new in [NSNull(), 42, ["a": 1]] as [Any] {
+            let loaded = try Self.load(Self.setting(root, at: [.key("projectBases"), .key(hit)], to: new))
+            var expected = snapshot
+            expected.projectBases = [other: "kept"]
+            #expect(loaded == .loaded(expected, losses: 0), "\(new)")
+        }
+        for new in [NSNull(), 42, "text", [1]] as [Any] {
+            let loaded = try Self.load(Self.setting(root, at: [.key("projectBases")], to: new))
+            var expected = snapshot
+            expected.projectBases = nil
+            #expect(loaded == .loaded(expected, losses: 0), "\(new)")
+        }
     }
 
     /// The shape Batty 1.6.6 writes.

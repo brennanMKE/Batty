@@ -23,6 +23,7 @@ extension AppStateStore {
         // All described the Project the Session came from, if any.
         session.remoteOverride = nil
         session.landedHere = nil
+        session.projectBase = nil
         session.remoteHome = nil
         refreshRemoteHomes()
         if project.opensRemotely, featureFlags.remoteTerminals { startFollowingRemoteServers() }
@@ -30,6 +31,12 @@ extension AppStateStore {
         recordStartupCommands(of: session, source: source, saved: project)
         let waiting = applyLinkedSlotBackgrounds(resolution.project, source: source, to: session)
         applyActiveSessionTheme(for: session, isDark: isDark)
+        if let captured = source.captured {
+            // It shows everything of `project` now but the layout.
+            var base = project
+            base.layout = captured.layout
+            session.setProjectBase(base)
+        }
         if waiting { requestTabImages(for: resolution.project, touching: resolution.cachedDigests) }
         reconcileSharedImage(of: project)
         return session
