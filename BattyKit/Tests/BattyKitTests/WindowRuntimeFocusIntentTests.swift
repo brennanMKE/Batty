@@ -195,4 +195,54 @@ struct WindowRuntimeFocusIntentTests {
         #expect(f.a.tree.focusedPaneID == other.id)
         #expect(f.focused.isEmpty)
     }
+
+    // MARK: - The keyboard itself
+
+    /// Reports each time it gets or gives up the keyboard.
+    private final class WatchedTerminalView: HostedTerminalView {
+        let changes = AsyncMailbox<Bool>()
+        override func becomeFirstResponder() -> Bool {
+            changes.put(true)
+            return super.becomeFirstResponder()
+        }
+        override func resignFirstResponder() -> Bool {
+            changes.put(false)
+            return super.resignFirstResponder()
+        }
+    }
+
+    /// With the focus closure `WindowRuntime` installs itself. The view has no
+    /// size, so no shell starts.
+    @Test func aViewPaneTakesTheKeyboardAndClosingItGivesItBack() async throws {
+        let store = AppStateStore()
+        let runtime = store.windows[0]
+        let hosts = TerminalHostStore.shared
+        let tab = try #require(runtime.selectedSession?.tree.focusedPane.activeTab)
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let view = WatchedTerminalView(frame: .zero)
+        window.contentView!.addSubview(hosts.hostView(forWindowID: runtime.id))
+        hosts.hostView(forWindowID: runtime.id).addSubview(view)
+        tab.terminalNSView = view
+        defer {
+            view.removeFromSuperview()
+            runtime.tearDownForWindowClose()
+            hosts.releaseHost(forWindowID: runtime.id)
+            window.close()
+        }
+
+        runtime.focusSelectedTerminal()
+        #expect(await view.changes.next() == true)
+        #expect(window.firstResponder === view)
+
+        let created = runtime.createPane(kind: .systemMetrics, contentFactory: { _ in nil })
+        let pane = try #require(created)
+        #expect(runtime.selectedSession?.tree.focusedPaneID == pane.id)
+        #expect(await view.changes.next() == false)
+        #expect(window.firstResponder !== view)
+
+        store.closePane(id: pane.id, force: true)
+        #expect(await view.changes.next() == true)
+        #expect(window.firstResponder === view)
+    }
 }

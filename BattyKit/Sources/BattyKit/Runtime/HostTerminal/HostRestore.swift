@@ -233,8 +233,8 @@ final class HostRestoreCoordinator {
 
 /// Keeps the layout snapshot current while the gate is on (a timer, plus
 /// final writes at quit and when the last Window closes), and reads it at
-/// launch. Nothing here reads or writes the file while Keep terminals
-/// running is off.
+/// launch. While Keep terminals running is off nothing here reads or writes the
+/// file; turning it off takes the unread texts out (`forgetUnread()`).
 @MainActor
 final class HostSessionPersistence {
     static let shared = HostSessionPersistence(
@@ -342,6 +342,20 @@ final class HostSessionPersistence {
         } catch {
             logger.error("layout snapshot write failed: \(error.localizedDescription, privacy: .public)")
             return false
+        }
+    }
+
+    /// The user turned Keep terminals running off. The file stays as it is from
+    /// now on, so no unread text may stay in it. A damaged file isn't touched.
+    func forgetUnread() {
+        guard !isFrozen, let file, case .loaded(var snapshot, losses: 0) = file.load(), snapshot.unread != nil else { return }
+        snapshot.unread = nil
+        do {
+            let data = try snapshot.encoded()
+            try file.write(data)
+            lastWritten = data
+        } catch {
+            logger.error("unread texts can't be taken out of the layout snapshot: \(error.localizedDescription, privacy: .public)")
         }
     }
 

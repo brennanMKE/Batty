@@ -19,6 +19,7 @@ final class HostSettingsModel {
     @ObservationIgnored let statusModel: HostClientStatusModel
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let connect: @MainActor () -> Void
+    @ObservationIgnored private let forgetUnread: @MainActor () -> Void
     @ObservationIgnored private let quitGuard: HostQuitGuard
     /// Both for a helper that has no connection. The first can block, so it
     /// runs off the main thread.
@@ -34,6 +35,7 @@ final class HostSettingsModel {
         variant: ServiceNames.Variant = ServiceNames.Variant(bundleIdentifier: Bundle.main.bundleIdentifier) ?? .prod,
         helperHoldsPrograms: @escaping @Sendable () -> Bool = { HostHelperReplacement.live().jobHoldsPrograms() },
         endHelper: @escaping @MainActor (@escaping @MainActor @Sendable () -> Void) -> Void = { HostHelperReplacement.live().endForUser(completion: $0) },
+        forgetUnread: @escaping @MainActor () -> Void = { HostSessionPersistence.shared.forgetUnread() },
         connect: @escaping @MainActor () -> Void = {
             HostClient.shared.start()
             HostSessionPersistence.shared.startPersisting(store: .shared)
@@ -43,6 +45,7 @@ final class HostSettingsModel {
         self.statusModel = statusModel
         self.defaults = defaults
         self.connect = connect
+        self.forgetUnread = forgetUnread
         self.quitGuard = quitGuard
         self.helperHoldsPrograms = helperHoldsPrograms
         self.endHelper = endHelper
@@ -75,6 +78,7 @@ final class HostSettingsModel {
             statusModel.observe()
             connect()
         } else {
+            forgetUnread()
             // Tabs already in the helper keep running until closed, so only
             // an empty helper is unregistered (that stops it). One that can't
             // be asked is looked at from outside.

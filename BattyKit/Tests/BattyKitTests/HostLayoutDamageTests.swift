@@ -83,6 +83,12 @@ struct HostLayoutDamageTests {
                 windowsWithRemote: windows([full, remoteOnly, plain, withoutPlaceholder]),
                 windowsWithAllPanes: windows([full, remoteOnly, plain, placeholder]),
                 projectBases: [full.id.uuidString: "{}"],
+                unread: Layout.Unread(
+                    bells: [Layout.Bell(id: UUID(), tabID: full.layout.panes.flatMap(\.tabs)[0].id, timestamp: Date(timeIntervalSinceReferenceDate: 200),
+                                        firstOccurrenceAt: Date(timeIntervalSinceReferenceDate: 100), message: "m", summary: "s", source: "osc", repeatCount: 2)],
+                    reminders: [Layout.DueReminder(id: UUID(), sessionID: full.id, note: "n", createdAt: Date(timeIntervalSinceReferenceDate: 1),
+                                                   dueAt: Date(timeIntervalSinceReferenceDate: 2), firedAt: Date(timeIntervalSinceReferenceDate: 3),
+                                                   requesterName: "cameron", requesterPin: "aa11")]),
                 sessionsLackingTabs: [full.id.uuidString]
             )
         }
@@ -184,6 +190,8 @@ struct HostLayoutDamageTests {
         #expect(unset([fixture.full]) == [])
         #expect(unset(panes) == [])
         #expect(unset(panes.flatMap(\.tabs)) == [])
+        #expect(unset(fixture.snapshot.unread?.bells ?? []) == [])
+        #expect(unset(fixture.snapshot.unread?.reminders ?? []) == [])
         #expect(Layout.load(try fixture.snapshot.encoded()) == .loaded(fixture.snapshot, losses: 0))
     }
 

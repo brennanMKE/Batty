@@ -27,9 +27,9 @@ public struct BellFeedEntry: Codable, Sendable, Hashable, Identifiable {
     /// it in place instead of appending a new entry when a repeat matches
     /// the collapse rule (same `tabID`, identical `message` including
     /// `nil`-vs-`nil` for bare BEL, still unseen or not come back to, within
-    /// `BellFeedStore.collapseWindow`). `BellFeedStore` itself is never
-    /// restored from disk today, but `BellFeedEntry` is still exercised
-    /// through raw `JSONDecoder` in tests simulating older data shapes
+    /// `BellFeedStore.collapseWindow`). Unread rows come back after a relaunch
+    /// through `HostLayoutSnapshot.Bell`, not through this type's `Codable`,
+    /// which is exercised only through raw `JSONDecoder` in tests simulating older data shapes
     /// (`BellNotificationSummaryTests.oldDataWithoutSummaryDecodesSuccessfully`)
     /// — see the custom `init(from:)` below, which defaults a missing key
     /// to 1 the same way `summary` defaults to nil, so decoding data from
@@ -229,6 +229,14 @@ public final class BellFeedStore {
     /// returns or marks it read, so the same text after that alerts again.
     @ObservationIgnored private var openReadIDs: Set<UUID> = []
 
+    /// Rows of a remote program's question. It ends with this launch, so these
+    /// rows aren't saved for the next one.
+    @ObservationIgnored private(set) var questionIDs: Set<UUID> = []
+
+    func noteQuestion(id: UUID) {
+        questionIDs.insert(id)
+    }
+
     public init(entries: [BellFeedEntry] = []) {
         var sorted = entries.sorted { $0.timestamp > $1.timestamp }
         _ = Self.evictOverCap(&sorted)
@@ -274,9 +282,23 @@ public final class BellFeedStore {
         return entry
     }
 
+    /// Adds unread rows from before a relaunch, newest first with what is
+    /// there. Returns those that are in the Feed now: the cap or a repeated id
+    /// may leave some out.
+    func restore(_ rows: [BellFeedEntry]) -> [BellFeedEntry] {
+        var known = Set(entries.map(\.id))
+        let new = rows.filter { known.insert($0.id).inserted }
+        guard !new.isEmpty else { return [] }
+        var updated = (entries + new).sorted { $0.timestamp > $1.timestamp }
+        let evicted = Set(Self.evictOverCap(&updated).map(\.id))
+        entries = updated
+        return new.filter { !evicted.contains($0.id) }
+    }
+
     private func noteRemoved(_ removed: [BellFeedEntry]) {
         let ids = Set(removed.map(\.id))
         openReadIDs.subtract(ids)
+        questionIDs.subtract(ids)
         pruneRatingState()
         onEntriesRemoved?(ids)
     }

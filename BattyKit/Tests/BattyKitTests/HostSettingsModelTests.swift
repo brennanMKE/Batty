@@ -44,11 +44,11 @@ struct HostSettingsModelTests {
     private let testDefaults = TestDefaults()
     private var defaults: UserDefaults { testDefaults.defaults }
 
-    private func model(agent: FakeHostAgent, client: HostClient = HostClient(opener: FailingOpener(), helloTimeout: TestBounds.hangGuard), variant: ServiceNames.Variant = .beta, connects: (() -> Void)? = nil, helperHoldsPrograms: @escaping @Sendable () -> Bool = { false }, endsHelper: (() -> Void)? = nil) -> HostSettingsModel {
+    private func model(agent: FakeHostAgent, client: HostClient = HostClient(opener: FailingOpener(), helloTimeout: TestBounds.hangGuard), variant: ServiceNames.Variant = .beta, connects: (() -> Void)? = nil, forgetsUnread: (() -> Void)? = nil, helperHoldsPrograms: @escaping @Sendable () -> Bool = { false }, endsHelper: (() -> Void)? = nil) -> HostSettingsModel {
         HostSettingsModel(agent: agent, statusModel: HostClientStatusModel(client: client), defaults: defaults, quitGuard: HostQuitGuard(control: RecordingSuddenTermination()), variant: variant, helperHoldsPrograms: helperHoldsPrograms, endHelper: { completion in
             endsHelper?()
             completion()
-        }, connect: { connects?() })
+        }, forgetUnread: { forgetsUnread?() }, connect: { connects?() })
     }
 
     @Test func hostSettingsModelShowsOnWhenTheKeyWasNeverSet() {
@@ -97,6 +97,15 @@ struct HostSettingsModelTests {
         #expect(!model.showsApprovalGuidance)
         model.setEnabled(true)
         #expect(model.showsApprovalGuidance)
+    }
+
+    @Test func onlyTurningOffForgetsTheUnreadRows() {
+        var forgot = 0
+        let model = model(agent: FakeHostAgent(), forgetsUnread: { forgot += 1 })
+        model.setEnabled(true)
+        #expect(forgot == 0)
+        model.setEnabled(false)
+        #expect(forgot == 1)
     }
 
     @Test func turningOffEmptyUnregisters() async {

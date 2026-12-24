@@ -224,6 +224,8 @@ runs once on the restored windows, after `onFire` is wired:
   macOS through the quit. Because the Reminder is live, a macOS delivery that
   beats the in-app loop is suppressed (`shouldPresent`), and the in-app fire
   posts the one banner.
+- **Due and unread before the quit:** back in the Reminders list as it was
+  (#1159, section 6). One that came due while Batty was gone replaces it.
 - **Due while Batty was gone:** recorded at once as an unread late
   `FiredReminder` (`dueAt` the due date, `firedAt` now), which rings the
   Reminders button and marks the Session row. Nothing is posted: with system
@@ -602,6 +604,35 @@ and the aggregate counts never drift when tabs disappear out from
 under unseen entries. `pathLabel(for:)` in `BellFeedView` would render
 `(closed)` for an orphan entry, but in practice the cleanup ensures
 that branch is rarely reached.
+
+### After a relaunch (#1159)
+
+With Keep terminals running on, the layout file keeps what still waited:
+`HostLayoutSnapshot.unread` holds the unread Bell Feed rows and the unread due
+Reminders of the Tabs and Sessions in the file, once, not in each copy of the
+Windows. `AppStateStore.restoreUnread` puts them back in `init`, before any view
+and before `restoreReminders`: rows with their id and times, and badges raised
+by each row's `repeatCount`. It doesn't go through `routeRealTabBell`, so there is
+no banner, sound, decision record or AI summary.
+
+| Alert | Row | Badge | Banner |
+|---|---|---|---|
+| Read before the quit | no | no | no |
+| Unread before the quit | back, with its time | yes | no |
+| Same text as a restored unread row, within 30 minutes | merges into it | counts up | no |
+| After the relaunch | new | yes | yes |
+| In the front Tab of the Window in use | restored, then read at once | no | no |
+
+- Reading a restored row withdraws its banner from before the quit.
+- A row whose Tab didn't come back is dropped, except those of remote Tabs
+  that a closed gate holds back (`HeldRemote.unread`), which are written again.
+- System rows (`BellFeedEntry.systemID`) aren't saved, and neither are the rows of
+  a remote program's question, which ends when Batty quits.
+- A text is cut to 1,000 characters in the file, which only the user can read
+  (mode 0600), and leaves it with the next write (every 2 s) after it is read.
+  Turning Keep terminals running off takes the unread rows out of the file, which is
+  then left alone.
+- After a crash the last 2 seconds can be missing.
 
 ---
 

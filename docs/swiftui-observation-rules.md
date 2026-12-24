@@ -285,7 +285,10 @@ every sync path must declare a direction, and each direction gets exactly
   `selectedSessionID` write, and a content window's first registration
   (`AppStateStore.registerNSWindow`); no view infers focus from an observed
   flip. Requests are keyed per window, and a Session that is not selected in
-  its window issues none (#0611).
+  its window issues none (#0611). The same writer takes the keyboard away
+  when the focused Pane isn't a terminal
+  (`TerminalSurfaceFocuser.releaseKeyboard`, #1144), under the same turn and
+  generation rules. It resigns only a terminal, never a text field.
 - **AppKit-initiated** (user clicks): the code that *embodies the intent* —
   `TerminalClickFocusMonitor`, during event dispatch — writes the model
   itself, synchronously. The interaction depends on winning that ordering.

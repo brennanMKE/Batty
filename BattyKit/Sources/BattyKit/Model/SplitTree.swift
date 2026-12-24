@@ -236,9 +236,9 @@ public final class SplitTree {
     }
 
     /// Any kind, not only terminal Panes (#0332 B4): a move to a non-terminal
-    /// Pane must still supersede a stale promotion ladder, and
-    /// `TerminalSurfaceFocuser.focus(tab:)` is a no-op for a Tab with no
-    /// terminal view.
+    /// Pane must still supersede a stale promotion ladder, and takes the
+    /// keyboard from the terminal the user left
+    /// (`TerminalSurfaceFocuser.releaseKeyboard`).
     private func noteFocusIntent() {
         guard isInSelectedSession, let tab = focusedPane.activeTab else { return }
         focusIntentHandler?(tab)

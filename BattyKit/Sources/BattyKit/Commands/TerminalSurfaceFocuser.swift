@@ -47,10 +47,10 @@ enum TerminalSurfaceFocuser {
         return true
     }
 
-    /// Monotonic token per window. Each `focusWhenReady` call invalidates
-    /// every pending promotion attempt (first or retry) from earlier calls
-    /// in the same window, so only that window's newest focus intent can
-    /// ever reach `makeFirstResponder`. Without this, a stale retry for the
+    /// Monotonic token per window. Each `focusWhenReady` and
+    /// `releaseKeyboard` call invalidates every pending attempt (first or
+    /// retry) from earlier calls in the same window, so only that window's
+    /// newest focus intent can ever reach `makeFirstResponder`. Without this, a stale retry for the
     /// previously focused tab can re-promote it after focus has moved on,
     /// dragging the model back through the isFocused echo — the ping-pong
     /// loop behind #0229's crash and the focus-drag-back regression on the
@@ -91,10 +91,13 @@ enum TerminalSurfaceFocuser {
     /// first geometry report carries a stale frame and a later
     /// `onGeometryChange` in `TerminalPlaceholderView` is the one that
     /// finally settles the view.
-    static func focusWhenReady(tab: TabRuntime, in windowID: WindowID) {
+    ///
+    /// Returns the task that makes the attempts. Only tests await it.
+    @discardableResult
+    static func focusWhenReady(tab: TabRuntime, in windowID: WindowID) -> Task<Void, Never> {
         let requested = generation(for: windowID) + 1
         generations[windowID] = requested
-        Task { @MainActor [weak tab] in
+        return Task { @MainActor [weak tab] in
             // nil = no sleep: the first attempt still runs on a fresh
             // main-actor turn, just without added latency.
             let delays: [Duration?] = [
@@ -112,6 +115,24 @@ enum TerminalSurfaceFocuser {
                 if focus(tab: tab) { return }
             }
             logger.notice("focus skipped: tab \(tab?.id.uuidString ?? "<gone>", privacy: .public) had no visible AppTerminalView after \(delays.count - 1, privacy: .public) retries")
+        }
+    }
+
+    /// The other half of `focusWhenReady`, for a focused Pane that isn't a
+    /// terminal: takes the keyboard from the window's terminal, so typing
+    /// doesn't run in a Pane that isn't marked as focused. Raises the same
+    /// generation, and makes its one attempt on a later main-actor turn for
+    /// the same reason. Only a terminal is ever resigned: by then a click may
+    /// have put a text field of the focused Pane there, which keeps it.
+    @discardableResult
+    static func releaseKeyboard(in windowID: WindowID, hosts: TerminalHostStore = .shared) -> Task<Void, Never> {
+        let requested = generation(for: windowID) + 1
+        generations[windowID] = requested
+        return Task { @MainActor in
+            guard requested == Self.generations[windowID],
+                  let window = hosts.windowWithTerminalAsFirstResponder(windowID) else { return }
+            logger.debug("release: window=\(windowID.value, privacy: .public)")
+            window.makeFirstResponder(nil)
         }
     }
 }

@@ -14,4 +14,10 @@ open class HostedTerminalView: AppTerminalView {
         subview.translatesAutoresizingMaskIntoConstraints = false
         super.didAddSubview(subview)
     }
+
+    /// Keeps the terminal out of the window's key view loop. With a view Pane
+    /// focused the window is the first responder, and the Tab key would
+    /// otherwise lead back to a terminal that isn't marked as focused. A click
+    /// and `makeFirstResponder` go by `acceptsFirstResponder` and still work.
+    override open var canBecomeKeyView: Bool { false }
 }

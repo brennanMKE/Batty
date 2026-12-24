@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 /// Model-initiated terminal focus has one writer: `WindowRuntime`. A view
-/// that called `focusWhenReady` from `onAppear`/`onChange` would infer focus
+/// that called `focusWhenReady` or `releaseKeyboard` from `onAppear`/`onChange` would infer focus
 /// intent from an observed flip in every mounted Session.
 struct TerminalFocusWriterTests {
 
@@ -17,7 +17,8 @@ struct TerminalFocusWriterTests {
             .appending(path: "Sources/BattyKit", directoryHint: .isDirectory)
     }
 
-    @Test func onlyWindowRuntimeRequestsTerminalFocus() throws {
+    @Test(arguments: ["focusWhenReady(", "releaseKeyboard("])
+    func onlyWindowRuntimeRequestsTerminalFocus(call: String) throws {
         let root = Self.sourcesURL()
         let enumerator = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
         var callers: Set<String> = []
@@ -25,7 +26,7 @@ struct TerminalFocusWriterTests {
         for case let url as URL in enumerator where url.pathExtension == "swift" {
             scanned += 1
             let text = try String(contentsOf: url, encoding: .utf8)
-            if text.contains("focusWhenReady(") {
+            if text.contains(call) {
                 callers.insert(String(url.path.dropFirst(root.path.count + 1)))
             }
         }

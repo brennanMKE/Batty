@@ -238,10 +238,11 @@ public final class WindowRuntime {
     /// `WindowRuntime` in a unit test.
     @ObservationIgnored var sessionClosingHandler: ((UUID) -> Void)?
 
-    /// Focuses a Tab's terminal. Called only by `requestTerminalFocus`.
-    /// `init` sets it to `TerminalSurfaceFocuser.focusWhenReady` keyed by
-    /// this window, which defers the responder change; tests replace it to
-    /// record the target.
+    /// Puts the keyboard where the focused Pane is. Called only by
+    /// `requestTerminalFocus`, for a Pane of any kind. `init` sets it to
+    /// `TerminalSurfaceFocuser.focusWhenReady`, or `releaseKeyboard` when the
+    /// focused Pane isn't a terminal, keyed by this window. Both defer the
+    /// responder change; tests replace it to record the target.
     @ObservationIgnored var focusTerminal: (TabRuntime) -> Void = { _ in }
     /// Applies the selected Session's Theme after a selection change. Set by
     /// `AppStateStore`; nil for a bare `WindowRuntime` in a unit test.
@@ -298,7 +299,13 @@ public final class WindowRuntime {
             self.sessions = sessions
             self.selectedSessionID = sessions.first?.id
         }
-        focusTerminal = { [id] tab in TerminalSurfaceFocuser.focusWhenReady(tab: tab, in: id) }
+        focusTerminal = { [id, weak self] tab in
+            if let pane = self?.selectedSession?.focusedPaneAnyKind, pane.kind != .terminal {
+                TerminalSurfaceFocuser.releaseKeyboard(in: id)
+            } else {
+                TerminalSurfaceFocuser.focusWhenReady(tab: tab, in: id)
+            }
+        }
         applyTerminalVisibility(deselecting: nil, selecting: selectedSessionID)
         wireTerminalStarters()
     }
@@ -331,12 +338,11 @@ public final class WindowRuntime {
     ///
     /// Deliberately `focusedPaneAnyKind`, not `focusedTerminalPane`
     /// (#0332 B4): gating this on `.terminal` kind would skip the window's
-    /// generation bump in `TerminalSurfaceFocuser.focusWhenReady`, leaving a
-    /// still-live retry ladder from a previously focused Tab free to keep
-    /// firing after focus moved to a non-terminal Pane, the stale-retry /
-    /// isFocused-echo ping-pong the generation exists to prevent (#0229,
-    /// #0230). `focus(tab:)`'s `view.window != nil` / `!view.isHidden`
-    /// guards make a non-terminal Pane's placeholder Tab a no-op target.
+    /// generation bump in `TerminalSurfaceFocuser`, leaving a still-live
+    /// retry ladder from a previously focused Tab free to keep firing after
+    /// focus moved to a non-terminal Pane, the stale-retry / isFocused-echo
+    /// ping-pong the generation exists to prevent (#0229, #0230). For such a
+    /// Pane `focusTerminal` takes the keyboard from the old terminal.
     func focusSelectedTerminal() {
         guard let session = selectedSession, let tab = session.focusedPaneAnyKind.activeTab else { return }
         requestTerminalFocus(tab, inSession: session.id)

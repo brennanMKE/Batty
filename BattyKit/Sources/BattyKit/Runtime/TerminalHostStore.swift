@@ -683,6 +683,15 @@ public final class TerminalHostStore {
         window.makeFirstResponder(nil)
     }
 
+    /// `windowID`'s window when one of its terminals is the first responder.
+    /// Creates no host.
+    func windowWithTerminalAsFirstResponder(_ windowID: WindowID) -> NSWindow? {
+        guard let host = hosts[windowID], let window = host.window,
+              let responder = window.firstResponder as? NSView,
+              responder.isDescendant(of: host) else { return nil }
+        return window
+    }
+
     private func applySurfaceVisibility(forTabID id: UUID, view: AppTerminalView, caller: StaticString) {
         let windowVisible = tabWindowMap[id].flatMap { windowOcclusionVisible[$0] } ?? true
         let effective = Self.effectiveSurfaceVisible(placementVisible: !view.isHidden, windowVisible: windowVisible)

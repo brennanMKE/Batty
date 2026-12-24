@@ -57,7 +57,8 @@ public final class AppStateStore {
     /// kernel-level process-start-time lookup.
     public let launchDate = Date()
     @ObservationIgnored public var notifier: BellNotifying?
-    /// Bell Feed rows whose banner this launch posted and hasn't withdrawn.
+    /// Bell Feed rows that may have a banner: this launch posted it, or the
+    /// row is from before a relaunch. Without those withdrawn since.
     @ObservationIgnored private var postedBannerIDs: Set<UUID> = []
     /// Fires every Session's Reminder, across all windows (`AppStateStore
     /// +Reminders.swift`). Not started observing system events here: the
@@ -1972,6 +1973,12 @@ public final class AppStateStore {
         reminderScheduler.onFire = { [weak self] firing in
             self?.fireReminder(firing)
         }
+        if let unread = layoutSnapshot?.unread {
+            let rest = restoreUnread(unread)
+            heldRemoteLayout?.unread = rest.isEmpty ? nil : rest
+            // Their banners are from before the quit.
+            postedBannerIDs.formUnion(bellFeed.entries.map(\.id))
+        }
         if !restoredWindows.isEmpty {
             restoreReminders(in: restoredWindows)
         }
@@ -3205,7 +3212,9 @@ public final class AppStateStore {
             source: .remote
         )
         switch routeRealTabBell(entry, in: window, at: location, trigger: .programRequest, battyActive: battyActive) {
-        case .recorded(let row), .collapsed(let row): return row.id
+        case .recorded(let row), .collapsed(let row):
+            bellFeed.noteQuestion(id: row.id)
+            return row.id
         case .dropped: return nil
         }
     }

@@ -731,6 +731,81 @@ struct HostSessionPersistenceTests {
         #expect(file.read()?.windows.first?.sessions.first?.reminder?.id == reminder.id)
     }
 
+    @Test func readingARowRewritesTheFileWithoutIt() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+        let persistence = HostSessionPersistence(file: file, gate: { true })
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let waiting = store.windows[0].addSession(title: "waiting")
+        store.windows[0].selectedSessionID = store.windows[0].sessions[0].id
+        store.recordCLINotification(tabID: waiting.focusedPaneAnyKind.activeTabID, title: "a secret", body: nil, playSound: false)
+        #expect(persistence.persist(store: store))
+        #expect(try String(contentsOf: file.url, encoding: .utf8).contains("a secret"))
+
+        store.markBellSeen(id: store.bellFeed.entries[0].id)
+        #expect(persistence.persist(store: store))
+        #expect(try !String(contentsOf: file.url, encoding: .utf8).contains("a secret"))
+    }
+
+    @Test func turningKeepRunningOffTakesTheUnreadRowsOut() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+        final class Gate { var isOn = true }
+        let gate = Gate()
+        let persistence = HostSessionPersistence(file: file, gate: { gate.isOn })
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let waiting = store.windows[0].addSession(title: "waiting")
+        store.windows[0].selectedSessionID = store.windows[0].sessions[0].id
+        store.recordCLINotification(tabID: waiting.focusedPaneAnyKind.activeTabID, title: "a secret", body: nil, playSound: false)
+        #expect(persistence.persist(store: store))
+        let before = try #require(file.read())
+        #expect(before.unread != nil)
+
+        gate.isOn = false
+        persistence.forgetUnread()
+        #expect(try !String(contentsOf: file.url, encoding: .utf8).contains("a secret"))
+        #expect(file.read()?.windows == before.windows)
+
+        gate.isOn = true
+        #expect(persistence.persist(store: store))
+        #expect(file.read() == before)
+    }
+
+    /// The last Window's close writes first and then clears its rows.
+    @Test func theFinalWriteHasTheUnreadRows() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+        let persistence = HostSessionPersistence(file: file, gate: { true })
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let tabID = store.windows[0].sessions[0].focusedPaneAnyKind.activeTabID
+        store.seedBellRow(tabID: tabID)
+        persistence.writeFinal(store: store)
+        store.windows[0].tearDownForWindowClose()
+        #expect(store.bellFeed.entries.isEmpty)
+        #expect(!persistence.persist(store: store))
+        #expect(file.read()?.unread?.bells.map(\.tabID) == [tabID])
+    }
+
+    @Test func theFileIsPrivate() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+        func mode() throws -> Int? {
+            try FileManager.default.attributesOfItem(atPath: file.url.path)[.posixPermissions] as? Int
+        }
+        let persistence = HostSessionPersistence(file: file, gate: { true })
+        let store = AppStateStore()
+        #expect(persistence.persist(store: store))
+        #expect(try mode() == 0o600)
+        // As an older Batty left it.
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.url.path)
+        store.windows[0].addSession(title: "Another")
+        #expect(persistence.persist(store: store))
+        #expect(try mode() == 0o600)
+    }
+
     private static let damaged = Data("{\"schema\":1,\"windows\":[tr".utf8)
 
     @Test func aDamagedFileIsSetAsideBeforeTheFirstWrite() throws {

@@ -474,6 +474,9 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
     /// it is written once and not in each copy of the Windows. As text, a
     /// damaged one fails alone, when it is used.
     var projectBases: [String: String]?
+    /// What waited for the user, once for all copies of the Windows. Written
+    /// only when something did; an older Batty ignores it.
+    var unread: Unread?
     /// The ids of the Project Sessions that had a remote Tab which no copy
     /// has, as `SessionRuntime.lacksUnsavedTabs`. Written only when there are
     /// any. An older Batty ignores it and drops it at its next write.
@@ -578,6 +581,7 @@ nonisolated extension HostLayoutSnapshot {
         windowsWithViews = copies[2].windows
         windows = copies[3].windows ?? []
         projectBases = Self.readableBases(container)
+        unread = (try? container.decode(Unread.self, forKey: .unread)).flatMap { $0.isEmpty ? nil : $0 }
         // Not a loss of the layout either.
         sessionsLackingTabs = try? container.decodeIfPresent([String].self, forKey: .sessionsLackingTabs)
     }
@@ -901,6 +905,7 @@ extension HostLayoutSnapshot {
             windowsWithAllPanes: all == remote ? nil : all
         )
         snapshot.projectBases = projectBases(of: windows, held: held, in: snapshot)
+        snapshot.unread = Unread.capture(windows: windows, held: held?.unread, in: snapshot)
         snapshot.sessionsLackingTabs = sessionsLackingTabs(windows, held: held, in: snapshot)
         return snapshot
     }
@@ -1229,6 +1234,9 @@ nonisolated extension HostLayoutSnapshot {
         var views: Bool
         /// `HostLayoutSnapshot.projectBases` of that launch.
         var projectBases: [String: String] = [:]
+        /// The launch's unread rows and due Reminders that have no Tab or
+        /// Session here, among them those of the held ones.
+        var unread: Unread?
         /// `HostLayoutSnapshot.sessionsLackingTabs` of that launch.
         var sessionsLackingTabs: [String] = []
 
@@ -2067,6 +2075,13 @@ nonisolated struct HostLayoutFile: Sendable {
     func write(_ data: Data) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try operations.write(data, url)
+        // It holds unread texts (`HostLayoutSnapshot.unread`). Each atomic
+        // write makes a new file.
+        do {
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            logger.error("layout snapshot can't be made private: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     func remove() {

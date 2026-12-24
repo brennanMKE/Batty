@@ -7,7 +7,9 @@ extension Notification.Name {
     public static let battyToggleReminders = Notification.Name("co.sstools.Batty.toggleReminders")
 }
 
-/// A Session Reminder that came due. In memory only, like the Bell Feed.
+/// A Session Reminder that came due. With Keep terminals running on, an unread
+/// one comes back after a relaunch, as an unread Bell Feed row does
+/// (`HostLayoutSnapshot.Unread`); a read one is in memory only.
 nonisolated public struct FiredReminder: Sendable, Hashable, Identifiable {
     /// The Reminder's own id.
     public var id: UUID

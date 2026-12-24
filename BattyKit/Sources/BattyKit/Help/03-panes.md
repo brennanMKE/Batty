@@ -12,7 +12,7 @@ The new pane inherits the focused pane's working directory. If you split while s
 
 ## The focused pane
 
-Only one pane in a session is focused at a time. Keyboard input goes there, and so do split, new-tab, and close-tab actions. The focused pane is marked with an accent-colored border; the others dim slightly so the active region is unmistakable at a glance.
+Only one pane in a session is focused at a time. Keyboard input goes there, and so do split, new-tab, and close-tab actions. The focused pane is marked with an accent-colored border; the others dim slightly so the active region is unmistakable at a glance. When the focused pane is a view, such as Git Status, what you type goes to no terminal; click the terminal or press `Cmd-Option-←/→/↑/↓` to type there again.
 
 ## Moving focus between panes
 

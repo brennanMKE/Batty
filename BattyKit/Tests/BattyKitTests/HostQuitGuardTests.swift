@@ -95,6 +95,7 @@ struct HostQuitGuardTests {
             statusModel: HostClientStatusModel(client: HostClient(opener: FailingOpener(), helloTimeout: TestBounds.hangGuard)),
             defaults: defaults,
             quitGuard: quitGuard,
+            forgetUnread: {},
             connect: {}
         )
         model.setEnabled(true)
