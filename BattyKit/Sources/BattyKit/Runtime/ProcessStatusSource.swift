@@ -185,6 +185,8 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
     /// Read once per successful sample. Injectable so tests can script a
     /// change of folder; defaults to the real `proc_pidinfo` read.
     private let workingDirectoryReader: @MainActor (pid_t) -> String?
+    /// Read for a pinned pid whose identity can't be read.
+    private let processTable: any ProcessTableReading
 
     private var target: ProcessStatusPaneContent.Target?
     private var state = ProcessStatusSample(runState: .running, snapshot: nil, lastSampleAt: nil, lastSeenAt: nil, hasNoSelection: true)
@@ -206,8 +208,12 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
     /// or given as a restored pin or by `pin(child:)`. Cleared by ``retarget(_:seedPid:)``.
     public private(set) var pinnedIdentity: ProcessInspector.ListedIdentity?
     private var pinnedIdentityRead = false
+    /// The pinned process as its first resolve found it. Set also when its
+    /// identity can't be read, as for another user's process.
+    private var pinnedStamp: ProcessStamp?
     /// Set for a restored pin and by `pin(child:)`: the first resolve checks the pid still names
-    /// the stored process.
+    /// the stored process, by name and start time. Every later resolve of any pin compares the
+    /// start time.
     private var verifiesPinnedIdentity = false
     /// Applied by ``start(target:interval:paused:onSample:)`` when its target
     /// is `.pinned`.
@@ -254,8 +260,10 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
         clock: SchedulingClock = SystemClock(),
         nameResolver: @escaping @MainActor (String) -> ProcessInspector.NameLookup = ProcessInspector.firstSameUserProcess(named:),
         identityReader: @escaping @MainActor (pid_t) -> ProcessInspector.ListedIdentity? = ProcessInspector.listedIdentity(pid:),
-        workingDirectoryReader: @escaping @MainActor (pid_t) -> String? = ProcessInspector.workingDirectory(pid:)
+        workingDirectoryReader: @escaping @MainActor (pid_t) -> String? = ProcessInspector.workingDirectory(pid:),
+        processTable: any ProcessTableReading = SystemProcessTable()
     ) {
+        self.processTable = processTable
         self.tabLookup = tabLookup
         self.workingDirectoryReader = workingDirectoryReader
         self.coreMetricsProvider = coreMetricsProvider
@@ -324,6 +332,7 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
         followed = nil
         pinnedIdentity = identity
         pinnedIdentityRead = identity != nil
+        pinnedStamp = nil
         verifiesPinnedIdentity = identity != nil
         if case .followingName(let name) = newTarget, let seedPid,
            let identity = identityReader(seedPid), identity.name == name {
@@ -414,20 +423,32 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
         cpuTracker.reset()
     }
 
+    /// `identityReader` can't read another user's process, which a reused pid
+    /// may well be; the process table can.
+    private func currentStamp(of pid: pid_t) -> ProcessStamp? {
+        identityReader(pid)?.stamp(pid: pid) ?? processTable.record(of: pid)?.stamp
+    }
+
     private func resolveTarget() -> Resolution {
         switch target {
         case .pinned(let pid):
             if verifiesPinnedIdentity {
                 verifiesPinnedIdentity = false
                 guard let expected = pinnedIdentity, identityReader(pid) == expected else { return .pinnedProcessReplaced }
+                pinnedStamp = expected.stamp(pid: pid)
             } else if !pinnedIdentityRead {
                 pinnedIdentityRead = true
                 pinnedIdentity = identityReader(pid)
+                pinnedStamp = pinnedIdentity?.stamp(pid: pid) ?? processTable.record(of: pid)?.stamp
+            } else if let pinnedStamp, let current = currentStamp(of: pid), current != pinnedStamp {
+                // Only the start time: a process that execs another program
+                // changes its name and stays the same process.
+                return .pinnedProcessReplaced
             }
             return .pid(pid)
         case .followingTab(let tabID):
             guard let tab = tabLookup(tabID) else { return .sourceTabGone }
-            guard let pid = tab.terminalNSView?.foregroundPid else { return .noSelection }
+            guard let pid = tab.foregroundPID else { return .noSelection }
             return .pid(pid)
         case .followingName(let name):
             if let followed {
@@ -567,7 +588,7 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
                 return
             }
             // #0507: a `.followingTab` target must not tombstone here.
-            // `resolveTarget()` reads `tab.terminalNSView?.foregroundPid`
+            // `resolveTarget()` reads `tab.foregroundPID`
             // and `coreMetricsProvider(pid)` runs after it, so a foreground
             // command that finishes in that window yields `ESRCH` against a
             // Tab that is still very much alive. `Target.followingTab`'s own
@@ -647,8 +668,7 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
     /// feeds synthetic `ProcessSample`s with different pids directly to prove
     /// the cross-pid reset (review round 1, B2) through this exact
     /// integration point, rather than only indirectly through mode B,
-    /// which needs a live AppKit `foregroundPid` this headless test
-    /// target can't produce.
+    /// which needs a Tab with a program in front.
     func cpuPercent(for sample: ProcessSample) -> Double? {
         cpuTracker.percentages(for: [sample], at: clock.now)[sample.pid]
     }
@@ -667,4 +687,10 @@ public final class LocalProcessStatusSource: ProcessStatusSource {
     // `stop()` (`docs/pane-view-lifecycle.md` §5, the #0289 lesson), and a
     // `@MainActor` class's `deinit` runs nonisolated here, so it couldn't touch
     // `samplingTask` anyway.
+}
+
+private extension ProcessInspector.ListedIdentity {
+    func stamp(pid: pid_t) -> ProcessStamp {
+        ProcessStamp(pid: pid, startSeconds: startSeconds, startMicroseconds: startMicroseconds)
+    }
 }

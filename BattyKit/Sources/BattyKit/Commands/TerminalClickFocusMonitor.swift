@@ -90,11 +90,19 @@ public enum TerminalClickFocusMonitor {
         return true
     }
 
-    private static func shouldWithholdClick(on terminal: AppTerminalView, shiftHeld: Bool) -> Bool {
+    static func shouldWithholdClick(
+        on terminal: AppTerminalView,
+        shiftHeld: Bool,
+        isMouseCaptured: @MainActor (AppTerminalView) -> Bool = { $0.isMouseCaptured },
+        foregroundPID: @MainActor (AppTerminalView) -> pid_t? = { TerminalHostStore.shared.foregroundPID(of: $0) },
+        process: StuckMouseReportGuard.Process = .live
+    ) -> Bool {
+        let captured = isMouseCaptured(terminal)
         let withhold = StuckMouseReportGuard.shouldWithholdClick(
-            isMouseCaptured: terminal.isMouseCaptured,
-            foregroundPid: terminal.foregroundPid,
-            shiftHeld: shiftHeld
+            isMouseCaptured: captured,
+            foregroundPid: captured ? foregroundPID(terminal) : nil,
+            shiftHeld: shiftHeld,
+            process: process
         )
         if withhold {
             logger.notice("click withheld: mouse mode left on at an idle shell prompt")

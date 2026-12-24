@@ -10,7 +10,7 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 
 /// A PTY this process owns, read and written outside libghostty. Its
 /// Terminal Session ends with the app, so `attach` is unsupported. All state
-/// lives on `queue`.
+/// lives on `queue`, apart from `livePID`.
 nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sendable {
     let keepsRunningAfterQuit = false
 
@@ -29,6 +29,8 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
     private var input = PTYInputQueue()
     private var events: (@Sendable (TransportEvent) -> Void)?
     private var startedAt: DispatchTime = .now()
+    private let pidLock = NSLock()
+    private var livePID: pid_t?
     private var closed = false
     private var reaped = false
     /// Kept until the child is reaped, so closing a Tab never leaves a zombie.
@@ -57,6 +59,10 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
         queue.sync { child?.pid }
     }
 
+    var shellPID: pid_t? {
+        pidLock.withLock { livePID }
+    }
+
     func start(sessionID: UUID, spec: SpawnSpec, xpixel: UInt16, ypixel: UInt16, events: @escaping @Sendable (TransportEvent) -> Void) {
         queue.async { [self] in
             guard child == nil, !closed else { return }
@@ -70,6 +76,7 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
                 return
             }
             child = spawned
+            pidLock.withLock { livePID = spawned.pid }
             startedAt = .now()
             keepAlive = self
             logger.info("spawned session=\(sessionID, privacy: .public) pid=\(spawned.pid, privacy: .public)")
@@ -191,6 +198,7 @@ nonisolated final class InProcessPTYTransport: TerminalTransport, @unchecked Sen
     private func childReaped(_ outcome: ReapOutcome) {
         guard let child, !reaped else { return }
         reaped = true
+        pidLock.withLock { livePID = nil }
         let elapsed = (DispatchTime.now().uptimeNanoseconds - startedAt.uptimeNanoseconds) / 1_000_000
         let code = outcome.exitCode
         logger.info("reaped pid=\(child.pid, privacy: .public) code=\(code, privacy: .public)")

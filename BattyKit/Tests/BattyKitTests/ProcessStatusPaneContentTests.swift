@@ -1462,25 +1462,142 @@ struct ProcessStatusPaneContentTests {
     }
 
     @Test func pinnedIdentityIsRecordedOnFirstResolveAndClearedOnRetarget() {
-        let reads = SampleCounter()
-        let content = ProcessStatusPaneContent(
-            target: .pinned(4242),
-            tabLookup: { _ in nil },
-            coreMetricsProvider: { _ in .success(Self.fixedMetrics) },
-            clock: TestClock(),
-            identityReader: { _ in
-                reads.count += 1
-                return Self.restoredIdentity
-            }
-        )
+        let reader = ScriptedIdentity(Self.restoredIdentity)
+        let content = pinned(reader)
         #expect(content.pinnedIdentity == nil)
         content.sampleNowForTesting()
         #expect(content.pinnedIdentity == Self.restoredIdentity)
-        let afterFirst = reads.count
+        reader.identity?.name = "other"
         content.sampleNowForTesting()
-        #expect(reads.count == afterFirst, "the pin's identity is read once, not every tick")
+        #expect(content.pinnedIdentity == Self.restoredIdentity, "a later look compares and never replaces the recorded identity")
         content.retarget(to: .pinned(5))
         #expect(content.pinnedIdentity == nil)
+    }
+
+    // MARK: - A pinned pid that is used again
+
+    /// The process table has no record of the pid unless a test adds one.
+    private func pinned(_ reader: ScriptedIdentity, table: FakeProcessTable = FakeProcessTable(tabID: UUID())) -> ProcessStatusPaneContent {
+        ProcessStatusPaneContent(
+            target: .pinned(4242),
+            tabLookup: { _ in nil },
+            coreMetricsProvider: { _ in reader.isOtherUsers ? .failure(.permissionDenied) : .success(Self.fixedMetrics) },
+            clock: TestClock(),
+            identityReader: { _ in reader.isOtherUsers ? nil : reader.identity },
+            workingDirectoryReader: { _ in nil },
+            processTable: table
+        )
+    }
+
+    private static func record(startSeconds: UInt64) -> ProcessRecord {
+        ProcessRecord(pid: 4242, ppid: 1, pgid: 4242, uid: 0, startSeconds: startSeconds, startMicroseconds: 456)
+    }
+
+    /// Another user's process: only the process table can tell when it began.
+    @Test func aPinnedPidTakenByAnotherUsersProcessIsShownAsExited() throws {
+        let reader = ScriptedIdentity(Self.restoredIdentity)
+        let table = FakeProcessTable(tabID: UUID())
+        let content = pinned(reader, table: table)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        let last = try #require(content.snapshot)
+        reader.isOtherUsers = true
+        table.add(Self.record(startSeconds: 1_700_009_999))
+        content.sampleNowForTesting()
+        #expect(content.runState == .exited)
+        #expect(content.snapshot == last)
+        #expect(!content.isSamplingTaskAlive)
+    }
+
+    /// Such as `sudo` in place of the pinned program: unreadable, same start.
+    @Test func aPinnedProcessThatChangesItsUserIsNotShownAsExited() {
+        let reader = ScriptedIdentity(Self.restoredIdentity)
+        let table = FakeProcessTable(tabID: UUID())
+        table.add(Self.record(startSeconds: Self.restoredIdentity.startSeconds))
+        let content = pinned(reader, table: table)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        reader.isOtherUsers = true
+        content.sampleNowForTesting()
+        #expect(content.runState == .permissionDenied)
+        #expect(content.isSamplingTaskAlive)
+    }
+
+    @Test func aPinOnAnotherUsersProcessNoticesReuseToo() {
+        let reader = ScriptedIdentity(nil)
+        reader.isOtherUsers = true
+        let table = FakeProcessTable(tabID: UUID())
+        table.add(Self.record(startSeconds: 50))
+        let content = pinned(reader, table: table)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        #expect(content.runState == .permissionDenied)
+        table.add(Self.record(startSeconds: 60))
+        content.sampleNowForTesting()
+        #expect(content.runState == .exited)
+    }
+
+    private static let reusedIdentity = ProcessInspector.ListedIdentity(name: "mds_worker", startSeconds: 1_700_009_999, startMicroseconds: 0)
+
+    @Test func aPinnedPidReusedWhileHiddenIsNotShownAsRunning() {
+        let reader = ScriptedIdentity(Self.restoredIdentity)
+        let content = pinned(reader)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        #expect(content.runState == .running)
+        content.setVisible(false)
+        reader.identity = Self.reusedIdentity
+        content.setVisible(true)
+        #expect(content.runState == .exited)
+        #expect(!content.isSamplingTaskAlive)
+    }
+
+    @Test func aPinnedPidReusedWhileVisibleIsShownAsExited() {
+        let reader = ScriptedIdentity(Self.restoredIdentity)
+        let content = pinned(reader)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        // The same name, so only the start time tells them apart.
+        reader.identity?.startMicroseconds += 1
+        content.sampleNowForTesting()
+        #expect(content.runState == .exited)
+        #expect(!content.isSamplingTaskAlive)
+    }
+
+    @Test func aPinnedProcessThatExecsStaysRunning() {
+        let reader = ScriptedIdentity(Self.restoredIdentity)
+        let content = pinned(reader)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        reader.identity?.name = "python3"
+        content.sampleNowForTesting()
+        #expect(content.runState == .running)
+        #expect(content.isSamplingTaskAlive)
+    }
+
+    /// Neither the identity nor the process table has a start time.
+    @Test func anUnreadableIdentityKeepsAPinnedProcess() {
+        let reader = ScriptedIdentity(Self.restoredIdentity)
+        let content = pinned(reader)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        reader.identity = nil
+        content.sampleNowForTesting()
+        #expect(content.runState == .running)
+        #expect(content.isSamplingTaskAlive)
+    }
+
+    @Test func theLastFiguresStayAfterReuse() throws {
+        let reader = ScriptedIdentity(Self.restoredIdentity)
+        let content = pinned(reader)
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        let last = try #require(content.snapshot)
+        let sampledAt = try #require(content.lastSampleAt)
+        reader.identity = Self.reusedIdentity
+        content.sampleNowForTesting()
+        #expect(content.snapshot == last)
+        #expect(content.lastSeenAt == sampledAt)
     }
 
     // MARK: - Watch this instead (#0935)
@@ -1737,6 +1854,17 @@ private final class LocalSourceWorld {
             nameResolver: { _ in .notRunning },
             identityReader: { [unowned self] pid in self.identities[pid] }
         )
+    }
+}
+
+@MainActor
+private final class ScriptedIdentity {
+    var identity: ProcessInspector.ListedIdentity?
+    /// Nothing but the process table can read the process then.
+    var isOtherUsers = false
+
+    init(_ identity: ProcessInspector.ListedIdentity?) {
+        self.identity = identity
     }
 }
 

@@ -51,7 +51,7 @@ final class FakeProcessTable: ProcessTableReading, @unchecked Sendable {
         add(ProcessRecord(pid: 100_050, ppid: 1, pgid: 100_050))
         add(ProcessRecord(pid: Self.batty, ppid: 100_050, pgid: 100_050))
         add(ProcessRecord(pid: Self.login, ppid: Self.batty, pgid: Self.login, uid: 0))
-        add(ProcessRecord(pid: Self.shell, ppid: Self.login, pgid: Self.shell))
+        add(ProcessRecord(pid: Self.shell, ppid: Self.login, pgid: Self.shell, tpgid: Self.jobLeader))
         environments[Self.shell] = ["HOME=/tmp", ServerJobResolver.tabEnvironmentEntry(tabID)]
         add(ProcessRecord(pid: Self.jobLeader, ppid: Self.shell, pgid: Self.jobLeader, startSeconds: 10))
         add(ProcessRecord(pid: Self.listener, ppid: Self.jobLeader, pgid: Self.jobLeader, startSeconds: 11))
@@ -61,7 +61,22 @@ final class FakeProcessTable: ProcessTableReading, @unchecked Sendable {
         records[record.pid] = record
     }
 
-    func snapshot() -> ProcessSnapshot { ProcessSnapshot(Array(records.values)) }
+    /// Puts group `pgid` in front in the Tab's terminal.
+    func setForeground(_ pgid: pid_t) {
+        records[Self.shell]?.tpgid = pgid
+    }
+
+    private(set) var snapshotReads = 0
+    private(set) var recordReads: [pid_t] = []
+
+    func snapshot() -> ProcessSnapshot {
+        snapshotReads += 1
+        return ProcessSnapshot(Array(records.values))
+    }
+    func record(of pid: pid_t) -> ProcessRecord? {
+        recordReads.append(pid)
+        return records[pid]
+    }
     func environment(of pid: pid_t) -> [String]? { environments[pid] }
     func arguments(of pid: pid_t) -> [String]? { arguments[pid] }
 

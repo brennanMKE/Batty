@@ -259,6 +259,14 @@ public enum CopyDiagnostics {
         return tab.terminal.surface?.hasSelection() ?? false
     }
 
+    static func foregroundProgram(
+        of terminal: AppTerminalView,
+        hostStore: TerminalHostStore = .shared,
+        processName: @MainActor (pid_t) -> String? = { ProcessInspector.identity(pid: $0).name }
+    ) -> String? {
+        hostStore.foregroundPID(of: terminal).flatMap { processName($0) }
+    }
+
     private static func snapshot(trigger: Trigger, window: NSWindow?) -> CopyAttempt {
         let responder = window?.firstResponder
         let terminal = responder as? AppTerminalView
@@ -276,9 +284,7 @@ public enum CopyDiagnostics {
             attempt.tabID = tabID
             attempt.hadSelection = hasSelection(tabID: tabID)
             attempt.mouseCaptured = terminal.isMouseCaptured
-            if let pid = terminal.foregroundPid, pid > 0 {
-                attempt.process = ProcessInspector.identity(pid: pid).name
-            }
+            attempt.process = foregroundProgram(of: terminal)
         }
         if let stored = lastMouseUp {
             attempt.lastMouseUp = MouseUpSample(

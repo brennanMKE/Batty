@@ -28,8 +28,13 @@ public nonisolated struct ProcessRecord: Equatable, Sendable {
     public var startSeconds: UInt64
     public var startMicroseconds: UInt64
     public var isZombie: Bool
+    /// The foreground process group of the process's controlling terminal;
+    /// 0 or less without one.
+    public var tpgid: pid_t
+    /// The controlling terminal's device number; -1 without one.
+    public var terminalDevice: dev_t
 
-    public init(pid: pid_t, ppid: pid_t, pgid: pid_t, uid: uid_t = getuid(), startSeconds: UInt64 = 0, startMicroseconds: UInt64 = 0, isZombie: Bool = false) {
+    public init(pid: pid_t, ppid: pid_t, pgid: pid_t, uid: uid_t = getuid(), startSeconds: UInt64 = 0, startMicroseconds: UInt64 = 0, isZombie: Bool = false, tpgid: pid_t = 0, terminalDevice: dev_t = -1) {
         self.pid = pid
         self.ppid = ppid
         self.pgid = pgid
@@ -37,10 +42,21 @@ public nonisolated struct ProcessRecord: Equatable, Sendable {
         self.startSeconds = startSeconds
         self.startMicroseconds = startMicroseconds
         self.isZombie = isZombie
+        self.tpgid = tpgid
+        self.terminalDevice = terminalDevice
     }
 
     public var stamp: ProcessStamp {
         ProcessStamp(pid: pid, startSeconds: startSeconds, startMicroseconds: startMicroseconds)
+    }
+
+    /// The controlling terminal's path, such as `/dev/ttys004`.
+    public var terminalPath: String? {
+        guard terminalDevice != -1 else { return nil }
+        var buffer = [CChar](repeating: 0, count: 128)
+        guard devname_r(terminalDevice, S_IFCHR, &buffer, Int32(buffer.count)) != nil else { return nil }
+        let name = String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+        return name.isEmpty || name.hasPrefix("?") ? nil : "/dev/\(name)"
     }
 }
 
@@ -81,6 +97,8 @@ public nonisolated protocol ProcessTableReading: AnyObject, Sendable {
     /// Batty's own pid.
     var selfPid: pid_t { get }
     func snapshot() -> ProcessSnapshot
+    /// One process, without reading the whole table; nil when it is gone.
+    func record(of pid: pid_t) -> ProcessRecord?
     /// The environment strings (`NAME=value`) of a same-user process, or nil
     /// when it can't be read.
     func environment(of pid: pid_t) -> [String]?
@@ -338,6 +356,10 @@ public nonisolated final class SystemProcessTable: ProcessTableReading {
         ProcessSnapshot(Self.allRecords())
     }
 
+    public func record(of pid: pid_t) -> ProcessRecord? {
+        Self.record(pid: pid)
+    }
+
     public func environment(of pid: pid_t) -> [String]? {
         Self.procArgs2(of: pid).map(Self.environment(fromProcArgs2:))
     }
@@ -423,7 +445,9 @@ public nonisolated final class SystemProcessTable: ProcessTableReading {
             uid: info.kp_eproc.e_pcred.p_ruid,
             startSeconds: UInt64(max(0, start.tv_sec)),
             startMicroseconds: UInt64(max(0, Int64(start.tv_usec))),
-            isZombie: info.kp_proc.p_stat == CChar(SZOMB)
+            isZombie: info.kp_proc.p_stat == CChar(SZOMB),
+            tpgid: info.kp_eproc.e_tpgid,
+            terminalDevice: info.kp_eproc.e_tdev
         )
     }
 

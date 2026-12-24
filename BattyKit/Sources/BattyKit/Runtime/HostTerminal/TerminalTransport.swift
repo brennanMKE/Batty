@@ -35,8 +35,14 @@ nonisolated protocol TerminalTransport: AnyObject, Sendable {
     var keepsRunningAfterQuit: Bool { get }
     /// False when input past some amount may be cut on its way.
     var keepsAllInput: Bool { get }
+    /// The shell's pid while it runs; nil before it has started and once it
+    /// has exited, when macOS may give the number to another process.
+    /// Never waits for the transport's queue, which may itself be waiting
+    /// for the main thread.
+    var shellPID: pid_t? { get }
 }
 
 nonisolated extension TerminalTransport {
     var keepsAllInput: Bool { true }
+    var shellPID: pid_t? { nil }
 }

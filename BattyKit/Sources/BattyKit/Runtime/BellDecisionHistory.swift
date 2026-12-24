@@ -103,14 +103,13 @@ struct BellDecisionRecord: Sendable, Equatable {
     let notifierPresent: Bool
     let sessionMuted: Bool
     let systemNotificationsEnabled: Bool
-    /// `TabRuntime.terminalNSView?.foregroundPid` — `tcgetpgrp` on the pty,
-    /// nil until the surface has a process. This is the foreground process
+    /// `TabRuntime.foregroundPID`, nil until the terminal has a process. This is the foreground process
     /// *group* at the moment of capture, which for a bell delivered late
     /// (see the #0288 timing note on the type doc comment) may no longer be
     /// the process that actually rang the bell.
     let foregroundPid: Int32?
-    /// `TabRuntime.terminalNSView?.ttyName` (e.g. `/dev/ttys004`) — nil
-    /// until the surface has a process. A device path, not user-authored
+    /// `TabRuntime.foregroundTTYName` (e.g. `/dev/ttys004`), nil until the
+    /// terminal has a process. A device path, not user-authored
     /// content.
     let ttyName: String?
     let outcome: Outcome

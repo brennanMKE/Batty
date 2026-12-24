@@ -201,9 +201,9 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         lock.withLock { update(&inputs) }
     }
 
-    /// The helper-reported shell pid, for process lookup.
+    /// The running shell's pid, from the helper or the in-process PTY.
     var shellPID: pid_t? {
-        (lock.withLock { transport } as? HostSocketTransport)?.shellPID
+        lock.withLock { transport }.shellPID
     }
 
     /// Follows the active transport, so a fallback swap to the in-process

@@ -14,9 +14,9 @@ extension AppStateStore {
             let tabIndex = (location.pane.tabs.firstIndex { $0.id == location.tab.id } ?? 0) + 1
             var processName: String?
             var pid: Int32?
-            if let foreground = location.tab.terminalNSView?.foregroundPid, foreground > 0 {
+            if let foreground = location.tab.foregroundPID {
                 pid = Int32(foreground)
-                processName = ProcessInspector.identity(pid: foreground).name
+                processName = processIdentity(foreground).name
             }
             return ClipboardRequestContext(
                 sessionID: location.session.id,

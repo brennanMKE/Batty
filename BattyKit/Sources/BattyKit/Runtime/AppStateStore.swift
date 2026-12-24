@@ -437,6 +437,9 @@ public final class AppStateStore {
     @ObservationIgnored var projectOpenTask: Task<Void, Never>?
     /// The last question about the folders of open Projects on a server.
     @ObservationIgnored var remoteHomeFolderCheck: Task<Void, Never>?
+    /// Names the program in front for bells and clipboard questions. Tests
+    /// assign a fixed closure.
+    @ObservationIgnored var processIdentity: @MainActor (pid_t) -> ProcessInspector.Identity = { ProcessInspector.identity(pid: $0) }
     /// Wall clock for `Project.lastOpenedAt`. Tests assign a fixed closure.
     @ObservationIgnored var projectUsageClock: () -> Date = Date.init
 
@@ -4195,7 +4198,7 @@ public final class AppStateStore {
     ///
     /// Capture is unconditional (no Settings toggle — see
     /// `BellDecisionHistory`'s type doc comment for why) and unconditionally
-    /// cheap: two libghostty FFI calls (`foregroundPid`/`ttyName`), a
+    /// cheap: two reads of the Tab's process (`foregroundPID`/`foregroundTTYName`), a
     /// `UserDefaults` read, and a couple of
     /// linear scans over a Session's Panes/Tabs, all triggered by a bell —
     /// a human-scale, discrete event, not a hot path — so paying this cost
@@ -4228,8 +4231,8 @@ public final class AppStateStore {
         if entry.message?.isEmpty ?? true {
             if let running = location.tab.runningCommandDisplayName, !running.isEmpty {
                 program = running
-            } else if let pid = location.tab.terminalNSView?.foregroundPid, pid > 0,
-                      let name = ProcessInspector.identity(pid: pid).name, !name.isEmpty {
+            } else if let pid = location.tab.foregroundPID,
+                      let name = processIdentity(pid).name, !name.isEmpty {
                 program = name
             }
         }
@@ -4308,8 +4311,8 @@ public final class AppStateStore {
             notifierPresent: notifierPresent,
             sessionMuted: sessionMuted,
             systemNotificationsEnabled: systemNotificationsEnabled,
-            foregroundPid: location.tab.terminalNSView?.foregroundPid,
-            ttyName: location.tab.terminalNSView?.ttyName,
+            foregroundPid: location.tab.foregroundPID,
+            ttyName: location.tab.foregroundTTYName,
             outcome: forcedOutcome ?? BellDecisionRecord.outcome(
                 notifierPresent: notifierPresent,
                 sessionMuted: sessionMuted,

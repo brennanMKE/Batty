@@ -340,6 +340,13 @@ public final class TerminalHostStore {
         return nil
     }
 
+    /// ``TabRuntime/foregroundPID`` of the Tab that owns `view`; what
+    /// libghostty says for a view without a Tab.
+    func foregroundPID(of view: AppTerminalView) -> pid_t? {
+        guard let id = tabID(for: view), let tab = tabRuntime(forTabID: id) else { return view.foregroundPid }
+        return tab.foregroundPID
+    }
+
     /// Called when a Tab with a host bridge is made, so closing it reaches
     /// the helper even if it never gets a view.
     func registerHostBridge(_ bridge: any TabTerminalBridge, remote: RemoteTabModel? = nil, forTabID id: UUID) {

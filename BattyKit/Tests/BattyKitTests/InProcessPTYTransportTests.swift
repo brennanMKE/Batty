@@ -47,6 +47,56 @@ nonisolated struct InProcessPTYTransportTests {
         #expect(status == 3)
     }
 
+    @Test func theShellPIDIsKnownWhileItRunsAndNilOnceItExited() async throws {
+        let transport = InProcessPTYTransport()
+        #expect(transport.shellPID == nil)
+        let running = LockedPID()
+        let result = try #require(await runToExit(transport, "read x; exit 0") {
+            // Waits for the start, which runs on the transport's queue.
+            _ = transport.childPID
+            running.value = transport.shellPID
+            transport.sendInput(Data("go\r".utf8))
+        })
+        guard case .exited = result.exit else {
+            Issue.record("no exit event: \(String(describing: result.exit))")
+            return
+        }
+        #expect(running.value != nil)
+        #expect(running.value == transport.childPID)
+        #expect(transport.shellPID == nil)
+    }
+
+    /// The shell and its foreground job are in different groups, and the
+    /// job writes its pid once it is in front.
+    @Test func systemTableReadsTheForegroundGroupOfARealTerminal() async throws {
+        let output = LockedData()
+        let transport = InProcessPTYTransport()
+        defer { transport.close() }
+        let started = await awaitBoundedValue {
+            await withCheckedContinuation { (continuation: CheckedContinuation<(pid_t, String), Never>) in
+                let once = ResumeOnce(continuation)
+                let script = "set -m; /bin/sh -c 'echo \"tty=$(tty) pid=$$;\"; exec cat'; :"
+                transport.start(sessionID: UUID(), spec: spec(script), xpixel: 0, ypixel: 0) { event in
+                    guard case .output(let data) = event else { return }
+                    output.append(data)
+                    let text = String(decoding: output.value, as: UTF8.self)
+                    guard let range = text.range(of: #"tty=\S+ pid=\d+;"#, options: .regularExpression) else { return }
+                    let words = text[range].dropLast().split(separator: " ")
+                    guard words.count == 2, let pid = pid_t(words[1].dropFirst(4)) else { return }
+                    once.resume((pid, String(words[0].dropFirst(4))))
+                }
+            }
+        }
+        let (job, tty) = try #require(started)
+        let shell = try #require(transport.shellPID)
+        let record = try #require(SystemProcessTable().record(of: shell))
+        #expect(record.pid == shell)
+        #expect(record.pgid == shell)
+        #expect(job != shell)
+        #expect(record.tpgid == job)
+        #expect(record.terminalPath == tty)
+    }
+
     @Test func inputAndResizeReachTheChild() async throws {
         let transport = InProcessPTYTransport()
         let result = try #require(await runToExit(transport, "read line; stty size; echo \"got=$line\"") {
@@ -238,5 +288,15 @@ nonisolated final class LockedEvents: @unchecked Sendable {
 
     var value: [TransportEvent] {
         lock.withLock { events }
+    }
+}
+
+private nonisolated final class LockedPID: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pid: pid_t?
+
+    var value: pid_t? {
+        get { lock.withLock { pid } }
+        set { lock.withLock { pid = newValue } }
     }
 }

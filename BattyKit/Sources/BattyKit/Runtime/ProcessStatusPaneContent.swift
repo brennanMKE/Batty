@@ -25,7 +25,7 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewSta
         /// A literal pid, frozen for the pane's life. Tombstones on exit
         /// (`ESRCH`); never guesses a successor.
         case pinned(pid_t)
-        /// Re-resolved every tick from the named Tab's `foregroundPid`.
+        /// Re-resolved every tick from the named Tab's `foregroundPID`.
         /// Tombstones only when the Tab itself disappears (the lookup
         /// misses), not when a single command within it exits.
         case followingTab(UUID)
@@ -305,7 +305,8 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewSta
         clock: SchedulingClock = SystemClock(),
         nameResolver: @escaping @MainActor (String) -> ProcessInspector.NameLookup = ProcessInspector.firstSameUserProcess(named:),
         identityReader: @escaping @MainActor (pid_t) -> ProcessInspector.ListedIdentity? = ProcessInspector.listedIdentity(pid:),
-        workingDirectoryReader: @escaping @MainActor (pid_t) -> String? = ProcessInspector.workingDirectory(pid:)
+        workingDirectoryReader: @escaping @MainActor (pid_t) -> String? = ProcessInspector.workingDirectory(pid:),
+        processTable: any ProcessTableReading = SystemProcessTable()
     ) {
         self.init(
             target: target,
@@ -317,7 +318,8 @@ public final class ProcessStatusPaneContent: PaneContentLifecycle, RemoteViewSta
                 clock: clock,
                 nameResolver: nameResolver,
                 identityReader: identityReader,
-                workingDirectoryReader: workingDirectoryReader
+                workingDirectoryReader: workingDirectoryReader,
+                processTable: processTable
             )
         )
     }

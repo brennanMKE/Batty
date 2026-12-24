@@ -36,8 +36,8 @@ extension AppStateStore {
         let message = messageTruncated ? fullMessage.map { String($0.prefix(BellCaptureSchema.maxMessageCharacters)) } : fullMessage
 
         var process: BellCaptureProcess?
-        if let pid = location.tab.terminalNSView?.foregroundPid, pid > 0 {
-            let identity = ProcessInspector.identity(pid: pid)
+        if let pid = location.tab.foregroundPID {
+            let identity = processIdentity(pid)
             process = BellCaptureProcess(pid: pid, name: identity.name, executablePath: identity.executablePath)
         }
 

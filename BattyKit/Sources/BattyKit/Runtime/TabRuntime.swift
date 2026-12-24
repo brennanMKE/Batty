@@ -261,6 +261,10 @@ public final class TabRuntime: Identifiable {
     @ObservationIgnored
     let hostBridge: HostTerminalBridge?
 
+    /// Read for the program in front of a Tab with a ``hostBridge``.
+    @ObservationIgnored
+    let processTable: any ProcessTableReading
+
     /// Non-nil for a Tab whose Terminal Session lives on a Belfry server.
     @ObservationIgnored
     let remoteBridge: RemoteTerminalBridge?
@@ -327,8 +331,10 @@ public final class TabRuntime: Identifiable {
         sessionThemeOverride: ThemePair? = nil,
         commandRunClock: any SchedulingClock = SystemClock(),
         hostBridgeFactory: HostBridgeFactory = .live,
+        processTable: any ProcessTableReading = SystemProcessTable(),
         remote: RemoteTabSpec? = nil
     ) {
+        self.processTable = processTable
         self.spawnBaseline = ShellSpawnBaseline.now()
         self.id = id
         let commandRun = CommandRunTracker(clock: commandRunClock)

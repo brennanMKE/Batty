@@ -26,8 +26,8 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
         self.restoredSessionID = restoredSessionID
     }
 
-    /// The shell's pid, once the helper has reported it.
-    var shellPID: Int32? {
+    /// Known once the helper has reported it.
+    var shellPID: pid_t? {
         lock.withLock { pid }
     }
 
@@ -93,6 +93,8 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
                 sessionID = nil
                 events = nil
                 restoredSessionID = nil
+                // No `.exited` arrives any more.
+                pid = nil
             }
             return sessionID
         }
@@ -100,24 +102,34 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
         return id
     }
 
+    /// Not after `unbind`, which can run while a message is handled.
+    private func reportPID(_ pid: Int32?) {
+        lock.withLock {
+            if sessionID != nil { self.pid = pid }
+        }
+    }
+
     func handle(_ message: HostMessage) {
         guard let events = lock.withLock({ self.events }) else { return }
         switch message {
         case .created(_, let pid):
-            lock.withLock { self.pid = pid }
+            reportPID(pid)
         case .attached(let info):
-            lock.withLock { self.pid = info.pid }
+            let exited = if case .exited = info.state { true } else { false }
+            reportPID(exited ? nil : info.pid)
             events(.attached)
         case .output(_, let bytes):
             events(.output(bytes))
         case .snapshot(_, let bytes):
             events(.snapshot(bytes))
         case .exited(let exited):
+            lock.withLock { pid = nil }
             events(.exited(status: exited.status, runtimeMilliseconds: exited.runtimeMilliseconds))
         case .error(let error) where error.code == .inputRefused:
             events(.inputRefused)
         case .error(let error):
             logger.error("helper error for a terminal: \(error.message, privacy: .public)")
+            lock.withLock { pid = nil }
             events(.failed(error.message))
         default:
             break

@@ -79,18 +79,29 @@ public enum PlainShellKeyRewrite {
 
     @MainActor
     public static func rewrite(_ event: NSEvent) -> NSEvent {
+        rewrite(event, in: event.window?.firstResponder as? AppTerminalView)
+    }
+
+    @MainActor
+    static func rewrite(
+        _ event: NSEvent,
+        in terminal: @autoclosure () -> AppTerminalView?,
+        foregroundPID: @MainActor (AppTerminalView) -> pid_t? = { TerminalHostStore.shared.foregroundPID(of: $0) },
+        processName: @MainActor (pid_t) -> String? = { PlainShellKeyRewrite.processName(of: $0) },
+        groupMemberCount: @MainActor (pid_t) -> Int = { PlainShellKeyRewrite.groupMemberCount(of: $0) }
+    ) -> NSEvent {
         guard event.type == .keyDown, returnKeyCodes.contains(event.keyCode),
               let modifiers = strippedModifiers(event.modifierFlags)
         else { return event }
-        guard let view = event.window?.firstResponder as? AppTerminalView,
+        guard let view = terminal(),
               !view.hasMarkedText(),
-              let pid = view.foregroundPid
+              let pid = foregroundPID(view)
         else { return event }
         guard rewrittenModifiers(
             keyCode: event.keyCode,
             modifiers: event.modifierFlags,
-            foregroundProcessName: processName(of: pid),
-            foregroundGroupMemberCount: groupMemberCount(of: pid)
+            foregroundProcessName: processName(pid),
+            foregroundGroupMemberCount: groupMemberCount(pid)
         ) != nil else { return event }
         return rewrittenEvent(from: event, modifiers: modifiers)
     }

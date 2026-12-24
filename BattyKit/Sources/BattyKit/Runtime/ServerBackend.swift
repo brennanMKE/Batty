@@ -93,8 +93,8 @@ public protocol ServerTerminalSink: AnyObject {
     func removeCommandFinishedObserver(_ id: UUID)
     /// True once the terminal reported that its shell exited.
     var shellExited: Bool { get }
-    /// The Tab's shell pid as BattyHost reported it; nil for libghostty-exec
-    /// Tabs, the in-process PTY, and before BattyHost has reported one.
+    /// The Tab's running shell, from BattyHost or the in-process PTY; nil for
+    /// libghostty-exec Tabs, before the shell has started and once it exited.
     var reportedShellPID: pid_t? { get }
 }
 

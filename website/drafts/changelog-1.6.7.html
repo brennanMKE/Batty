@@ -98,6 +98,14 @@
                 <strong>A script that relied on an empty value has to leave the option out.</strong> A <code>~</code> or
                 <code>~name</code> that the shell didn't expand now works for <code>server serve</code> and
                 <code>pane split --path</code>. (#1142)</li>
+                <li><strong>Batty knows again which program is in front in a terminal.</strong> With <em>Keep terminals
+                running when Batty quits</em> on, a Process Status Pane that follows a terminal always said “No process
+                selected”. Shift-Return at a shell prompt, and clicks there after a program left mouse reporting on,
+                could type text such as <code>;2;13~</code>. Clipboard questions and banners for a bell without text
+                name the program again too. (#1182)</li>
+                <li><strong>A pinned Process Status Pane never shows another process.</strong> If the process ended while
+                the Pane was hidden and macOS gave its number to a new one, the Pane showed that one as running. It now
+                says that the process exited and keeps the last figures. (#1192)</li>
                 <li><strong>After a relaunch, a hidden Pane no longer has the focus.</strong> If the Pane you used last
                 couldn't be restored, such as an LM Studio Pane, the focus could go to a hidden terminal, and ⌘W closed it
                 unseen. A visible Pane now gets the focus. (#1145)</li>

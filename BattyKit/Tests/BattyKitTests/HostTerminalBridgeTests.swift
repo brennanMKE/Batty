@@ -22,6 +22,8 @@ nonisolated final class FakeTransport: TerminalTransport, @unchecked Sendable {
     private var events: (@Sendable (TransportEvent) -> Void)?
 
     let keepsAllInput: Bool
+    /// Set by a test before the bridge uses the transport.
+    var shellPID: pid_t?
     /// Runs inside `start`, before it returns.
     var duringStart: (@Sendable () -> Void)?
     var duringAttach: (@Sendable () -> Void)?
