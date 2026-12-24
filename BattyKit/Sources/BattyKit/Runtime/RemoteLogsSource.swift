@@ -221,6 +221,11 @@ public final class RemoteLogsSource: LogsSource {
             lastSeq = nil
             reconnectPending = false
             onStatus?(.stopped(RemoteLogsText.notPermittedError(error, server: server.name)))
+        case .needsUser(let error):
+            reconnectPending = reconnectPending || isOpened
+            isOpened = false
+            lastSeq = nil
+            onStatus?(.stopped(error))
         case .ended(let error):
             let wasOpened = isOpened
             subscription = nil
@@ -399,7 +404,7 @@ public final class RemoteLogsSource: LogsSource {
             finishHistory(.refused(.unavailable(error.message)), generation: captured)
         case .notPermitted:
             finishHistory(.refused(.unavailable(RemoteLogsText.notPermitted(server: server.name))), generation: captured)
-        case .ended(let error):
+        case .needsUser(let error), .ended(let error):
             let refusal = Self.historyRefusal(error, server: server.name) ?? .unavailable(error.message)
             finishHistory(.refused(refusal), generation: captured)
         }

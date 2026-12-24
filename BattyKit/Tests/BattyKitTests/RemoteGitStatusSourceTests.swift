@@ -52,6 +52,23 @@ private let snapshotUpdate = GitStatusUpdate(state: .snapshot, status: RemoteDat
 struct RemoteGitStatusSourceTests {
     // MARK: Subscribing
 
+    @Test func aSignInBringsTheStatusBack() async throws {
+        let (source, data, recorder) = makeSource()
+        defer { source.stop() }
+        let git = try #require(data.subscriptions.first)
+        let needed = RemoteDataFixtures.error(.signInRequired)
+        git.send(.needsUser(needed))
+        #expect(recorder.statuses.last == .stopped(needed))
+        source.setPaused(true)
+        source.setPaused(false)
+        await source.refresh()
+        #expect(data.subscribes.count == 1)
+        git.send(opened)
+        git.send(try update(snapshotUpdate, seq: 1))
+        #expect(recorder.statuses.last == .live)
+        #expect(recorder.states.count == 1)
+    }
+
     @Test(arguments: ["~/Developer/Batty", "/private/tmp/x", "~/My Projects/a b"])
     func startSubscribesToGitStatusWithThePathAsTyped(path: String) throws {
         let (source, data, recorder) = makeSource(path: path)

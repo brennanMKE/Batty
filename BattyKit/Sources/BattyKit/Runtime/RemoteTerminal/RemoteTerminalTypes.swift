@@ -438,6 +438,8 @@ extension RemoteStopReason {
             if error.isServerRestarting { return .reconnectNow }
             if error.isUnpairedClose { return .stop(.notPaired) }
             switch error {
+            case .signInRequired(let needed) where needed.isTemporary:
+                return .retry
             case .notPaired:
                 return .stop(.notPaired)
             case .belfry(.http(let status, _)) where status == 404:

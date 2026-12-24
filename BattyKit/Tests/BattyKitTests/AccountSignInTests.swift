@@ -285,6 +285,111 @@ struct AccountSignInStoreTests {
         #expect(await failing.store.answer(failing.request(.recentSignIn(maxAge: nil))) == .signInRequired(recent: true))
     }
 
+    private static let unavailable = GatewayTokenResponse.Result.signInRequired(recent: false, accountUnreachable: true)
+
+    /// Signed in, with a token that has run out and a renewal that gets `answer`.
+    private func expired(_ answer: FakeOIDCServer.RefreshAnswer) async -> SignInKit {
+        let kit = SignInKit()
+        await kit.store.signIn(account: Self.account, serverName: "mini", recent: false)
+        kit.clock.advance(300)
+        kit.server.issuedAt = kit.clock.now
+        kit.server.refreshAnswer = answer
+        return kit
+    }
+
+    @Test(arguments: [
+        FakeOIDCServer.RefreshAnswer.failure(.notConnectedToInternet), .failure(.cannotFindHost), .failure(.timedOut),
+        .http(500, ""), .http(503, #"{"error":"temporarily_unavailable"}"#), .http(429, #"{"error":"slow_down"}"#),
+        .http(400, #"{"error":"temporarily_unavailable"}"#), .http(403, "<html>"), .http(302, ""), .http(200, "<html>"),
+    ])
+    func aRefreshThatFailsForNowKeepsTheSignIn(answer: FakeOIDCServer.RefreshAnswer) async {
+        let kit = await expired(answer)
+        #expect(await kit.store.answer(kit.request(.signedIn)) == Self.unavailable)
+        #expect(kit.store.state(for: Self.account) == .signedIn(displayName: "Owner Name", authTime: SignInKit.start))
+        kit.server.refreshAnswer = nil
+        kit.clock.advance(5)
+        #expect(token(await kit.store.answer(kit.request(.signedIn)))?.expiresAt == SignInKit.start.addingTimeInterval(600))
+        #expect(kit.presenter.urls.count == 1)
+    }
+
+    @Test(arguments: [
+        FakeOIDCServer.RefreshAnswer.http(400, #"{"error":"invalid_grant"}"#), .http(400, ""), .http(401, ""),
+        .http(401, #"{"error":"invalid_client"}"#), .http(403, #"{"error":"access_denied"}"#),
+        // Accepted, but without an ID token.
+        .http(200, #"{"access_token":"unused"}"#),
+    ])
+    func aRefusedRefreshSignsOut(answer: FakeOIDCServer.RefreshAnswer) async {
+        let kit = await expired(answer)
+        #expect(await kit.store.answer(kit.request(.signedIn)) == .signInRequired(recent: false))
+        #expect(kit.store.state(for: Self.account) == .signedOut)
+        #expect(await kit.store.answer(kit.request(.signedIn)) == .signInRequired(recent: false))
+        #expect(kit.server.refreshCount == 1)
+        #expect(kit.presenter.urls.count == 1)
+    }
+
+    /// The gateway asks as often as its servers need a token; the account's service hears less.
+    @Test(arguments: [(FakeOIDCServer.RefreshAnswer.failure(.notConnectedToInternet), 30), (.http(500, ""), 300)])
+    func anAccountServiceIsNotAskedOverAndOver(answer: FakeOIDCServer.RefreshAnswer, longest: TimeInterval) async {
+        let kit = await expired(answer)
+        var asked = 0
+        for delay in [5, 10, 20, 40, 80, 160, 320, 640].map({ min($0, longest) }) {
+            #expect(await kit.store.answer(kit.request(.signedIn)) == Self.unavailable)
+            asked += 1
+            kit.clock.advance(delay - 1)
+            #expect(await kit.store.answer(kit.request(.signedIn)) == Self.unavailable)
+            #expect(kit.server.refreshCount == asked)
+            kit.clock.advance(1)
+        }
+    }
+
+    @Test func aNewSignInEndsThePauseBetweenRefreshes() async {
+        let kit = await expired(.failure(.notConnectedToInternet))
+        #expect(await kit.store.answer(kit.request(.signedIn)) == Self.unavailable)
+        kit.server.refreshAnswer = nil
+        await kit.store.signIn(account: Self.account, serverName: "mini", recent: false)
+        #expect(token(await kit.store.answer(kit.request(.signedIn))) != nil)
+        kit.clock.advance(300)
+        kit.server.issuedAt = kit.clock.now
+        #expect(token(await kit.store.answer(kit.request(.signedIn))) != nil)
+        #expect(kit.server.refreshCount == 2)
+    }
+
+    @Test func aSignOutDuringARefreshWins() async {
+        let kit = await expired(.held)
+        let asks = [Task { await kit.store.answer(kit.request(.signedIn)) }, Task { await kit.store.answer(kit.request(.signedIn)) }]
+        #expect(await kit.server.heldRefreshes.next() != nil)
+        await kit.store.signOut(account: Self.account)
+        kit.server.releaseRefresh.put(true)
+        for ask in asks { #expect(await ask.value == .signInRequired(recent: false)) }
+        #expect(kit.store.state(for: Self.account) == .signedOut)
+    }
+
+    @Test func aRefusalOfTheOldTokenLeavesANewSignInAlone() async {
+        let kit = await expired(.held)
+        let asks = [Task { await kit.store.answer(kit.request(.signedIn)) }, Task { await kit.store.answer(kit.request(.signedIn)) }]
+        #expect(await kit.server.heldRefreshes.next() != nil)
+        await kit.store.signIn(account: Self.account, serverName: "mini", recent: false)
+        kit.server.refreshFails = true
+        kit.server.releaseRefresh.put(true)
+        for ask in asks { #expect(token(await ask.value) != nil) }
+        #expect(kit.server.refreshCount == 1)
+        #expect(token(await kit.store.answer(kit.request(.signedIn))) != nil)
+    }
+
+    @Test func aSignInIsToldOnceTheGatewayDroppedItsToken() async {
+        let kit = SignInKit()
+        var told: [GatewayAccountKey] = []
+        kit.store.onSignedIn = { key in
+            #expect(kit.gateway.calls.count == 1)
+            told.append(key)
+        }
+        await kit.store.signIn(account: Self.account, serverName: "mini", recent: false)
+        #expect(told == [GatewayAccountKey(Self.account)])
+        kit.presenter.cancels = true
+        await kit.store.signIn(account: Self.account, serverName: "mini", recent: true)
+        #expect(told.count == 1)
+    }
+
     @Test func recentNeedWithOldAuthTimeAnswersSignInRequiredWithoutPresenting() async {
         let kit = SignInKit()
         kit.server.authTime = SignInKit.start.addingTimeInterval(-900)

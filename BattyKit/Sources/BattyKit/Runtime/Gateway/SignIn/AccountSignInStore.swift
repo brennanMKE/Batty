@@ -36,6 +36,27 @@ final class AccountSignInStore {
     /// Display state only; everything secret is ignored by observation.
     private(set) var states: [GatewayAccountKey: SignInState] = [:]
 
+    /// A renewal that failed for now is asked for again only after 5, 10 and 20 s and then every
+    /// 30 s while the account's service can't be reached, or up to every 5 min while it answers
+    /// with something unusable. However often servers need a token, and however long it lasts.
+    private struct Pause {
+        var failures: Int
+        var until: Date
+
+        static func limit(answered: Bool) -> TimeInterval { answered ? 300 : 30 }
+    }
+
+    private enum Refreshed: Sendable {
+        case session(Session)
+        /// The refresh token is no longer good, or never led to a usable token.
+        case refused
+        /// Nobody said that. `answered` when the account's service did reply.
+        case unavailable(answered: Bool)
+    }
+
+    /// A gateway's ask waits 30 s, so a renewal gives up before that.
+    static let refreshTimeout: TimeInterval = 20
+
     private struct Session: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
         var idToken: String
         var refreshToken: String?
@@ -50,7 +71,8 @@ final class AccountSignInStore {
 
     @ObservationIgnored private var sessions: [GatewayAccountKey: Session] = [:]
     @ObservationIgnored private var signingIn: [GatewayAccountKey: Task<Bool, Never>] = [:]
-    @ObservationIgnored private var refreshing: [GatewayAccountKey: Task<Session?, Never>] = [:]
+    @ObservationIgnored private var refreshing: [GatewayAccountKey: Task<Refreshed, Never>] = [:]
+    @ObservationIgnored private var pauses: [GatewayAccountKey: Pause] = [:]
     /// The server the last sign-in was asked for, for tests.
     @ObservationIgnored private(set) var lastServerNameForTesting: String?
     @ObservationIgnored private let presenter: any WebAuthenticationPresenting
@@ -60,6 +82,8 @@ final class AccountSignInStore {
     @ObservationIgnored private let now: () -> Date
     /// Sends a call to the gateway; `.signOut` drops its cached token.
     @ObservationIgnored var sendToGateway: (GatewayCall) async -> Void
+    /// Called after each sign-in, once the gateway has dropped its older token.
+    @ObservationIgnored var onSignedIn: (@MainActor (GatewayAccountKey) -> Void)?
 
     init(
         presenter: any WebAuthenticationPresenting = ASWebAuthenticationSessionPresenter(),
@@ -139,10 +163,12 @@ final class AccountSignInStore {
             let tokens = try OIDCAuthorization.tokenResponse(data: data, response: response)
             let session = try makeSession(tokens, account: account, nonce: secrets.nonce, previous: nil)
             sessions[key] = session
+            pauses[key] = nil
             setState(.signedIn(displayName: session.displayName, authTime: session.authTime), for: key)
             logger.notice("sign-in to \(key.issuerHost, privacy: .public) succeeded")
             // The gateway may hold an older token for the account; the next request asks again.
             await sendToGateway(.signOut(issuer: account.issuer, audience: account.audience))
+            onSignedIn?(key)
             return true
         } catch OIDCError.cancelled {
             logger.notice("sign-in to \(key.issuerHost, privacy: .public) cancelled")
@@ -160,6 +186,7 @@ final class AccountSignInStore {
     func signOut(account: AccountRequirements) async {
         let key = GatewayAccountKey(account)
         sessions[key] = nil
+        pauses[key] = nil
         refreshing[key]?.cancel()
         refreshing[key] = nil
         setState(.signedOut, for: key)
@@ -169,15 +196,19 @@ final class AccountSignInStore {
 
     /// The gateway's token request: the cached token when it is fresh and recent enough, else a
     /// refresh when there is a refresh token (which keeps the old sign-in time, so it never
-    /// satisfies a recent need), else `signInRequired`. Never shows UI.
+    /// satisfies a recent need), else `signInRequired`. While the account's service can't be
+    /// reached, it says so and keeps the sign-in. Never shows UI.
     func answer(_ request: GatewayTokenRequest) async -> GatewayTokenResponse.Result {
         let account = request.account
         let key = GatewayAccountKey(account)
         let recentNeed: Int?? = if case .recentSignIn(let maxAge) = request.need { .some(maxAge) } else { .none }
         guard var session = sessions[key] else { return .signInRequired(recent: request.need.isRecent) }
         if now() >= session.expiresAt.addingTimeInterval(-Self.expiryMargin) {
-            guard let refreshed = await refresh(account: account) else { return .signInRequired(recent: request.need.isRecent) }
-            session = refreshed
+            switch await refresh(account: account) {
+            case .session(let refreshed): session = refreshed
+            case .refused: return .signInRequired(recent: request.need.isRecent)
+            case .unavailable: return .signInRequired(recent: request.need.isRecent, accountUnreachable: true)
+            }
         }
         if case .some(let maxAge) = recentNeed, !isRecent(session, maxAge: maxAge, account: account) {
             return .signInRequired(recent: true)
@@ -191,41 +222,78 @@ final class AccountSignInStore {
         return now().timeIntervalSince(authTime) <= window
     }
 
-    private func refresh(account: AccountRequirements) async -> Session? {
+    private func refresh(account: AccountRequirements) async -> Refreshed {
         let key = GatewayAccountKey(account)
-        if let running = refreshing[key] { return await running.value }
+        if let running = refreshing[key] {
+            let refreshed = await running.value
+            return sessions[key] == nil ? .refused : refreshed
+        }
         guard let session = sessions[key], let refreshToken = session.refreshToken else {
             expire(key)
-            return nil
+            return .refused
         }
-        let task = Task { () -> Session? in
-            do {
-                let metadata = try await discovery.metadata(issuer: account.issuer)
-                let request = OIDCAuthorization.refreshRequest(metadata: metadata, refreshToken: refreshToken, clientID: account.audience)
-                let (data, response) = try await fetcher.data(for: request)
-                let tokens = try OIDCAuthorization.tokenResponse(data: data, response: response)
-                return try makeSession(tokens, account: account, nonce: nil, previous: session)
-            } catch {
-                logger.notice("refresh for \(key.issuerHost, privacy: .public) failed: \((error as? OIDCError).map { "\($0)" } ?? "\(type(of: error))", privacy: .public)")
-                return nil
-            }
+        if let pause = pauses[key] {
+            let left = pause.until.timeIntervalSince(now())
+            // A longer wait means that the Mac's clock was set back.
+            if left > 0, left <= Pause.limit(answered: true) { return .unavailable(answered: false) }
+        }
+        // Everyone who waits for this gets what became of it, not the bare answer.
+        let task = Task {
+            let answer = await requestRefresh(account: account, session: session, refreshToken: refreshToken)
+            return take(answer, for: key, from: session)
         }
         refreshing[key] = task
         let refreshed = await task.value
-        refreshing[key] = nil
-        // A sign-out while the refresh ran wins.
-        guard sessions[key] != nil else { return nil }
-        if let refreshed {
-            sessions[key] = refreshed
+        if refreshing[key] == task { refreshing[key] = nil }
+        return refreshed
+    }
+
+    private func take(_ refreshed: Refreshed, for key: GatewayAccountKey, from session: Session) -> Refreshed {
+        // A sign-out while the refresh ran wins, and so does a new sign-in.
+        guard let current = sessions[key] else { return .refused }
+        guard current.idToken == session.idToken else { return .session(current) }
+        switch refreshed {
+        case .session(let new):
+            sessions[key] = new
+            pauses[key] = nil
             logger.info("refreshed the token for \(key.issuerHost, privacy: .public)")
-        } else {
+        case .refused:
             expire(key)
+        case .unavailable(let answered):
+            let failures = (pauses[key]?.failures ?? 0) + 1
+            let delay = min(5 * pow(2, Double(min(failures, 10) - 1)), Pause.limit(answered: answered))
+            pauses[key] = Pause(failures: failures, until: now().addingTimeInterval(delay))
         }
         return refreshed
     }
 
+    private func requestRefresh(account: AccountRequirements, session: Session, refreshToken: String) async -> Refreshed {
+        let host = GatewayAccountKey(account).issuerHost
+        let tokens: OIDCTokenResponse
+        do {
+            let metadata = try await discovery.metadata(issuer: account.issuer)
+            var request = OIDCAuthorization.refreshRequest(metadata: metadata, refreshToken: refreshToken, clientID: account.audience)
+            request.timeoutInterval = Self.refreshTimeout
+            let (data, response) = try await fetcher.data(for: request)
+            tokens = try OIDCAuthorization.tokenResponse(data: data, response: response)
+        } catch {
+            let reason = (error as? OIDCError).map { "\($0)" } ?? "\(type(of: error))"
+            let isRefusal = (error as? OIDCError)?.refusesRefreshToken == true
+            logger.notice("refresh for \(host, privacy: .public) \(isRefusal ? "refused" : "failed for now", privacy: .public): \(reason, privacy: .public)")
+            return isRefusal ? .refused : .unavailable(answered: error is OIDCError)
+        }
+        do {
+            return .session(try makeSession(tokens, account: account, nonce: nil, previous: session))
+        } catch {
+            // The service took the refresh token, and what it gave can't be used: only a new sign-in helps.
+            logger.notice("refresh for \(host, privacy: .public) gave no usable token: \("\(error)", privacy: .public)")
+            return .refused
+        }
+    }
+
     private func expire(_ key: GatewayAccountKey) {
         sessions[key] = nil
+        pauses[key] = nil
         setState(.signedOut, for: key)
     }
 

@@ -3,6 +3,7 @@
 @testable import BattyKit
 import BattyGatewayCore
 import BelfryClient
+import BelfryIdentity
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
@@ -287,6 +288,142 @@ struct RemoteDataSubscriptionsTests {
         #expect(await subscribed.events.next() == .opened(Self.opened))
         belfry.snapshot(seq: 1, "{\"n\":1}")
         #expect(await subscribed.events.next() == .snapshot(seq: 1, json: Data("{\"n\":1}".utf8)))
+        subscribed.subscription.cancel()
+        harness.client.stop()
+    }
+
+    // MARK: Waiting for the user (#1282, #1283)
+
+    private static let account = FakeOIDCServer.account
+
+    private nonisolated static func signInNeeded(later: Bool = false) -> GatewaySignInError {
+        .signInRequired(GatewaySignInNeeded(account: FakeOIDCServer.account, serverName: "mini", recent: false, appUnavailable: false,
+                                            accountUnreachable: later ? true : nil))
+    }
+
+    private func needsUser(_ events: AsyncMailbox<RemoteDataEvent>) async -> RemoteErrorKind? {
+        guard case .needsUser(let error)? = await events.next() else { return nil }
+        return error.kind
+    }
+
+    @Test func aSignInOpensWhatWaitedForIt() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        harness.fake.failNextLink(with: Self.signInNeeded())
+        let data = remoteData(harness)
+        let subscribed = try subscribe(data)
+        #expect(await needsUser(subscribed.events) == .signInRequired)
+        // Another account's sign-in opens nothing.
+        data.signedIn(GatewayAccountKey(issuer: "https://other.example.test", audience: "x"))
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        data.signedIn(GatewayAccountKey(Self.account))
+        let link = try #require(await harness.fake.dataLinks.next())
+        let belfry = try #require(await link.opens.next())
+        #expect(await subscribed.events.next() == .opened(Self.opened))
+        belfry.snapshot(seq: 1, "{\"n\":1}")
+        #expect(await subscribed.events.next() == .snapshot(seq: 1, json: Data("{\"n\":1}".utf8)))
+        subscribed.subscription.setPaused(true)
+        #expect(await belfry.pauses.next() == 1)
+        #expect(harness.fake.dataLinkOpenCount == 2)
+        subscribed.subscription.cancel()
+        #expect(await belfry.closes.next() == 1)
+        harness.client.stop()
+    }
+
+    /// The server refuses again after the sign-in: it is asked once for each sign-in.
+    @Test func aSignInThatDoesNotHelpIsTriedOnce() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        for _ in 0..<2 { harness.fake.failNextLink(with: BelfryClientError.unauthorized(BelfryAuthChallenge(error: .invalidToken))) }
+        let data = remoteData(harness)
+        let subscribed = try subscribe(data)
+        #expect(await needsUser(subscribed.events) == .signInRejected)
+        data.signedIn(GatewayAccountKey(Self.account))
+        #expect(await needsUser(subscribed.events) == .signInRejected)
+        #expect(harness.fake.dataLinkOpenCount == 2)
+        #expect(harness.dataClock.pendingCount == 0)
+        subscribed.subscription.cancel()
+        harness.client.stop()
+    }
+
+    @Test func aSignInWhileTheAnswerIsOnItsWayCounts() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        harness.fake.failNextLink(with: Self.signInNeeded())
+        let data = remoteData(harness)
+        let subscribed = try subscribe(data)
+        data.signedIn(GatewayAccountKey(Self.account))
+        #expect(await subscribed.events.next() == .opened(Self.opened))
+        #expect(harness.fake.dataLinkOpenCount == 2)
+        subscribed.subscription.cancel()
+        harness.client.stop()
+    }
+
+    @Test func aHiddenViewOpensAfterTheSignInOnceItIsShown() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        harness.fake.failNextLink(with: Self.signInNeeded())
+        let data = remoteData(harness)
+        let subscribed = try subscribe(data)
+        #expect(await needsUser(subscribed.events) == .signInRequired)
+        subscribed.subscription.setPaused(true)
+        data.signedIn(GatewayAccountKey(Self.account))
+        // The gateway has taken the paused open by the time it answers this.
+        _ = try await harness.client.call(.servers)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        subscribed.subscription.setPaused(false)
+        #expect(await subscribed.events.next() == .opened(Self.opened))
+        subscribed.subscription.cancel()
+        harness.client.stop()
+    }
+
+    @Test func aCancelledSubscriptionStaysClosedAfterTheSignIn() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        harness.fake.failNextLink(with: Self.signInNeeded())
+        let data = remoteData(harness)
+        let subscribed = try subscribe(data)
+        #expect(await needsUser(subscribed.events) == .signInRequired)
+        subscribed.subscription.cancel()
+        data.signedIn(GatewayAccountKey(Self.account))
+        _ = try await harness.client.call(.servers)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        #expect(subscribed.events.buffered.isEmpty)
+        harness.client.stop()
+    }
+
+    @Test func pairingAgainOpensWhatWaitedForIt() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let data = remoteData(harness)
+        let (subscribed, _, _) = try await openLive(harness, data)
+        _ = try await harness.client.call(.remove(pin: Self.server.pin))
+        #expect(await needsUser(subscribed.events) == .notPaired)
+        data.serversLoaded(pins: ["bb22"])
+        data.signedIn(GatewayAccountKey(Self.account))
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        try harness.folder.store().save(PairedDevice(pin: RelayHarness.serverPin, name: "mini", pairedAt: RelayHarness.now), address: RelayHarness.address)
+        data.serversLoaded(pins: [Self.server.pin])
+        #expect(await subscribed.events.next() == .opened(Self.opened))
+        #expect(harness.fake.dataLinkOpenCount == 2)
+        subscribed.subscription.cancel()
+        harness.client.stop()
+    }
+
+    /// No token for now: the gateway keeps trying, less and less often, and nothing waits for the user.
+    @Test func anUnreachableAccountIsRetried() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        harness.fake.failNextLink(with: Self.signInNeeded(later: true))
+        let subscribed = try subscribe(remoteData(harness))
+        guard case .interrupted(let error, 1, true)? = await subscribed.events.next() else {
+            Issue.record("expected interrupted")
+            return
+        }
+        #expect(error.kind == .signInUnavailable)
+        #expect(await harness.dataClock.waitForSleepers(1))
+        #expect(await harness.dataClock.advance(by: .seconds(1)) == 1)
+        #expect(await subscribed.events.next() == .opened(Self.opened))
         subscribed.subscription.cancel()
         harness.client.stop()
     }

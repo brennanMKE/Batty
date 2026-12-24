@@ -84,7 +84,10 @@ public nonisolated struct GatewayTokenResponse: Codable, Sendable, Equatable {
     public enum Result: Codable, Sendable, Equatable {
         case token(GatewayBearerToken)
         /// The app has no token fresh enough; the user has to sign in (again, when `recent`).
-        case signInRequired(recent: Bool)
+        /// With `accountUnreachable` the user is still signed in, but a new token couldn't be
+        /// had for now: asking again later may work. An older gateway doesn't read it, and an
+        /// older app doesn't send it.
+        case signInRequired(recent: Bool, accountUnreachable: Bool? = nil)
     }
 
     public var id: UInt64
@@ -104,11 +107,17 @@ public nonisolated struct GatewaySignInNeeded: Codable, Sendable, Equatable {
     public var recent: Bool
     /// No app channel that provides tokens was open.
     public var appUnavailable: Bool
+    /// True when no sign-in is missing: the account's service, or the app, didn't answer in
+    /// time, so the call may be tried again. Nil from an older gateway.
+    public var accountUnreachable: Bool?
 
-    public init(account: AccountRequirements, serverName: String?, recent: Bool, appUnavailable: Bool) {
+    public var isTemporary: Bool { accountUnreachable == true }
+
+    public init(account: AccountRequirements, serverName: String?, recent: Bool, appUnavailable: Bool, accountUnreachable: Bool? = nil) {
         self.account = account
         self.serverName = serverName
         self.recent = recent
         self.appUnavailable = appUnavailable
+        self.accountUnreachable = accountUnreachable
     }
 }

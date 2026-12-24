@@ -21,6 +21,18 @@ nonisolated final class FakeOIDCServer: HTTPFetching, @unchecked Sendable {
     var issuedAt: Date
     var lifetime: TimeInterval = 300
     var refreshFails = false
+    /// What a refresh gets instead of a token, if anything.
+    var refreshAnswer: RefreshAnswer?
+
+    let heldRefreshes = AsyncMailbox<Bool>()
+    let releaseRefresh = AsyncMailbox<Bool>()
+
+    enum RefreshAnswer: Sendable {
+        /// Waits for `releaseRefresh`, then goes on as without an answer.
+        case held
+        case failure(URLError.Code)
+        case http(Int, String)
+    }
     var name: String? = "Owner Name"
 
     init(now: Date) {
@@ -29,6 +41,7 @@ nonisolated final class FakeOIDCServer: HTTPFetching, @unchecked Sendable {
     }
 
     var recorded: [URLRequest] { lock.withLock { requests } }
+    var refreshCount: Int { tokenRequests.count { String(decoding: $0.httpBody ?? Data(), as: UTF8.self).contains("grant_type=refresh_token") } }
     var tokenRequests: [URLRequest] { recorded.filter { $0.url?.path().hasSuffix("/token") == true } }
     var discoveryCount: Int { recorded.filter { $0.url?.path().hasSuffix("openid-configuration") == true }.count }
 
@@ -59,6 +72,15 @@ nonisolated final class FakeOIDCServer: HTTPFetching, @unchecked Sendable {
         }
         let form = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
         if form.contains("grant_type=refresh_token") {
+            switch refreshAnswer {
+            case .held:
+                heldRefreshes.put(true)
+                _ = await releaseRefresh.next()
+            case .failure(let code): throw URLError(code)
+            case .http(let status, let body):
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            case nil: break
+            }
             if refreshFails { return reply(400, ["error": "invalid_grant"]) }
             let token = Self.idToken(exp: issuedAt.addingTimeInterval(lifetime), authTime: authTime, nonce: nil, name: name)
             return reply(200, ["id_token": token, "expires_in": Int(lifetime)])

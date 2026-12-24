@@ -423,7 +423,7 @@ final class RemoteTerminalRegistry {
                     var answered = RemoteTerminalQuery.isAnswer(list)
                     // Without a sign-in the list was never asked for. A Tab that
                     // waits can say so once its server is back.
-                    if case .failure(.signInRequired) = list, waiting.contains(pin) {
+                    if case .failure(.signInRequired(let needed)) = list, !needed.isTemporary, waiting.contains(pin) {
                         answered = await RemoteTerminalQuery.answersInfo(calls, target)
                     }
                     return Loaded(pin: pin, terminals: list, device: await device, answered: answered)

@@ -121,6 +121,7 @@ nonisolated final class RemoteNetworkCoordinator: @unchecked Sendable {
     private var settleTask: Task<Void, Never>?
     private var settleTrigger: RemoteNetworkTrigger = .network
     private var gatewayTail: Task<Void, Never>?
+    private var tailnetRefresh: Task<Void, Never>?
     /// The run the source was last started for; nil while it is stopped.
     private var sourceRun: Int?
     private var reconciling = false
@@ -144,6 +145,8 @@ nonisolated final class RemoteNetworkCoordinator: @unchecked Sendable {
     var pendingSettle: Task<Void, Never>? { lock.withLock { settleTask } }
     /// The last gateway message in flight, so tests can await it.
     var pendingGatewayNotice: Task<Void, Never>? { lock.withLock { gatewayTail } }
+    /// The newest look at the tailnet, so tests can await it.
+    var pendingTailnetRefresh: Task<Void, Never>? { lock.withLock { tailnetRefresh } }
     var isOnline: Bool { lock.withLock { online } }
     var isRunning: Bool { lock.withLock { running } }
     var isSourceRunning: Bool { lock.withLock { sourceRun != nil } }
@@ -310,13 +313,24 @@ nonisolated final class RemoteNetworkCoordinator: @unchecked Sendable {
     /// notices join the queue in the order their values were decided. Only
     /// enqueues: the task runs later, waits for the one before, and takes no
     /// coordinator lock, so the gateway is never called with the lock held.
+    ///
+    /// The tailnet addresses are read after the notice and outside the queue:
+    /// `tailscale` can take long or hang just after a wake, and until the
+    /// notice arrives every view stays disconnected. A try that began without
+    /// a new address finds it on its next one. Only the newest read goes on.
     private func notifyGatewayLocked(online: Bool) {
         guard let gateway else { return }
         let previous = gatewayTail
-        gatewayTail = Task {
+        let notice = Task {
             await previous?.value
-            if online { await gateway.refreshTailnetAddresses() }
             await gateway.networkChanged(online: online)
         }
+        gatewayTail = notice
+        tailnetRefresh?.cancel()
+        tailnetRefresh = online ? Task {
+            await notice.value
+            guard !Task.isCancelled else { return }
+            await gateway.refreshTailnetAddresses()
+        } : nil
     }
 }

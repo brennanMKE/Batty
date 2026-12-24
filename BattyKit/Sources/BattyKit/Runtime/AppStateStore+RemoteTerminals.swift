@@ -1165,7 +1165,9 @@ extension AppStateStore {
         guard featureFlags.remoteTerminals else { return }
         answerGatewayTokenRequests()
         let directory = remoteServerDirectory
+        accountSignIn.onSignedIn = { [weak self] account in self?.gatewayViewData?.signedIn(account) }
         directory.onLoaded = { [weak self] in
+            self?.tellViewsOfPairedServers()
             self?.remoteTerminalRegistry.start()
             self?.dropStaleListedEnds()
             self?.listenToRestoredRemoteTabs()
@@ -1178,10 +1180,17 @@ extension AppStateStore {
             NotificationCenter.default.post(name: .battyRemoteTerminalsGateClosed, object: nil)
         }
         if directory.hasLoaded {
+            tellViewsOfPairedServers()
             remoteTerminalRegistry.start()
             listenToRestoredRemoteTabs()
         }
     }
+
+    private func tellViewsOfPairedServers() {
+        gatewayViewData?.serversLoaded(pins: Set(remoteServerDirectory.servers.map(\.pin)))
+    }
+
+    private var gatewayViewData: GatewayRemoteData? { remoteViewData as? GatewayRemoteData }
 
     private func listenToRestoredRemoteTabs() {
         remoteControl.listens.open(pins: Set(remoteServerDirectory.servers.map(\.pin)))

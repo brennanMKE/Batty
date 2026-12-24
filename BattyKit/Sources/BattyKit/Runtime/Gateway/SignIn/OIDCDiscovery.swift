@@ -37,6 +37,14 @@ nonisolated enum OIDCError: Error, Equatable, Sendable, CustomStringConvertible 
     case nonceMismatch
     case cancelled
 
+    /// The account's service itself said that a refresh token is no longer good (RFC 6749 §5.2).
+    /// A server error, a rate limit and "try later" say nothing about the token.
+    var refusesRefreshToken: Bool {
+        guard case .tokenRequestFailed(let status, let error) = self, (400..<500).contains(status), status != 408, status != 429,
+              !["temporarily_unavailable", "server_error", "slow_down"].contains(error) else { return false }
+        return error != nil || status == 400 || status == 401
+    }
+
     var description: String {
         switch self {
         case .invalidIssuer: String(localized: "The server names a sign-in provider Batty can't use.")

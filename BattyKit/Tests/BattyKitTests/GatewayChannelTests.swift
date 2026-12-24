@@ -665,7 +665,7 @@ nonisolated struct GatewayTokenChannelTests {
         #expect(await clock.waitForSleepers(1))
         #expect(await clock.advance(by: .seconds(29)) == 0)
         #expect(await clock.advance(by: .seconds(1)) == 1)
-        #expect(await outcomes.next() == .failure(.signInRequired(GatewaySignInNeeded(account: Self.account, serverName: nil, recent: false, appUnavailable: true))))
+        #expect(await outcomes.next() == .failure(.signInRequired(GatewaySignInNeeded(account: Self.account, serverName: nil, recent: false, appUnavailable: true, accountUnreachable: true))))
 
         peer.send(.tokenResponse(GatewayTokenResponse(id: unanswered.id, result: .token(Self.token))))
         ask()

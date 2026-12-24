@@ -37,5 +37,12 @@
                 <code>batty pane wait</code> and <code>batty pane state</code> know whether it runs and its exit code, also
                 when it ended while Batty was closed. A command started with <code>--wait</code> can't be followed that
                 way, and Batty says so. (#1268)</li>
+                <li><strong>After a wake, a server's views come back even when Tailscale hangs.</strong> Git Status, Logs, System
+                Metrics and Process Status could stay on “Can't reach…” until Batty was reopened, and sharing a dev server on
+                your tailnet could stay busy. (#1111)</li>
+                <li><strong>A moment without internet no longer signs you out of a server's account.</strong> Batty keeps the
+                sign-in and renews it when the account's service answers again. (#1283)</li>
+                <li><strong>A server's views come back when you sign in or pair again.</strong> Only its Tabs did; each view had
+                to be closed and opened again. (#1282)</li>
             </ul>
         </article>

@@ -60,6 +60,20 @@ struct RemoteProcessStatusSourceTests {
 
     // MARK: Opens
 
+    @Test func aSignInBringsTheProcessBack() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data, target: .followingName("node"))
+        defer { source.stop() }
+        let needed = RemoteDataFixtures.error(.signInRequired)
+        try process(data).send(.needsUser(needed))
+        #expect(recorder.statuses.last == .stopped(needed))
+        try process(data).send(.opened(DataOpened(service: "processes", version: 1)))
+        try send(data, running())
+        #expect(recorder.statuses.last == .live)
+        #expect(recorder.last?.snapshot?.pid == 42)
+        #expect(data.subscriptions.count == 1)
+    }
+
     @Test func pinnedOpensAPidTarget() throws {
         let data = FakeRemoteData()
         let (source, recorder) = start(data, target: .pinned(42))

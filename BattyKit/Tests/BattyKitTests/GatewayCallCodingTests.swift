@@ -259,6 +259,19 @@ nonisolated struct GatewayCallCodingTests {
         #expect(try roundTrip(noAuthTime) == noAuthTime)
     }
 
+    /// A helper and an app of different versions understand each other.
+    @Test func anUnreachableAccountIsOptionalOnTheWire() throws {
+        let temporary = GatewayTokenResponse.Result.signInRequired(recent: true, accountUnreachable: true)
+        #expect(try JSONDecoder().decode(GatewayTokenResponse.Result.self, from: JSONEncoder().encode(temporary)) == temporary)
+        let old = Data(#"{"signInRequired":{"recent":true}}"#.utf8)
+        #expect(try JSONDecoder().decode(GatewayTokenResponse.Result.self, from: old) == .signInRequired(recent: true))
+        let needed = GatewaySignInNeeded(account: Self.account, serverName: nil, recent: false, appUnavailable: false)
+        let encoded = try JSONEncoder().encode(needed)
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("accountUnreachable"))
+        #expect(try JSONDecoder().decode(GatewaySignInNeeded.self, from: encoded) == needed)
+        #expect(!needed.isTemporary)
+    }
+
     @Test func signInRequiredErrorRoundTrips() throws {
         let error = GatewayCallError.signInRequired(GatewaySignInNeeded(account: Self.account, serverName: nil, recent: true, appUnavailable: false))
         #expect(try roundTrip(GatewayResult.failure(error)) == .failure(error))

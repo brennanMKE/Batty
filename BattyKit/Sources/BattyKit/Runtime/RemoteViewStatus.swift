@@ -9,9 +9,9 @@ public nonisolated enum RemoteViewStatus: Sendable, Equatable {
     case live
     /// The connection dropped. The last snapshot stays, dimmed.
     case interrupted(RemoteTerminalError, lastUpdated: Date?)
-    /// Not paired, sign-in, refused or unsupported. Nothing retries, except a
-    /// not-permitted refusal, which goes live again if the server grants the
-    /// permission.
+    /// Not paired, sign-in, refused or unsupported. Nothing retries, but it goes
+    /// live again once the user has signed in or paired again, and so does a
+    /// not-permitted refusal if the server grants the permission.
     case stopped(RemoteTerminalError)
     /// The remote views gate is closed; nothing touched the network.
     case gateOff
@@ -55,6 +55,11 @@ public nonisolated enum RemoteViewStatusText {
         case .interrupted(let error, nil) where error.kind == .rateLimited:
             return String(localized: "This view is waiting for \(server).",
                           comment: "Remote view strip: too many views opened at once, so this one waits its turn")
+        case .interrupted(let error, let lastUpdated?) where error.kind == .signInUnavailable:
+            return String(localized: "\(error.message) Updated \(lastUpdated.formatted(timeStyle)).",
+                          comment: "Remote view strip: why no sign-in can be used for now, a whole sentence; the time the last snapshot arrived")
+        case .interrupted(let error, nil) where error.kind == .signInUnavailable:
+            return error.message
         case .interrupted(_, let lastUpdated?):
             return String(localized: "Can't reach \(server). Updated \(lastUpdated.formatted(timeStyle)).",
                           comment: "Remote view strip: the server is unreachable; the time the last snapshot arrived")
