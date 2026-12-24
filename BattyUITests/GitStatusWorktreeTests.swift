@@ -78,6 +78,26 @@ nonisolated final class GitStatusWorktreeTests: XCTestCase {
         return fixture
     }
 
+    /// Runs `body` in the folder and waits until it has finished.
+    @MainActor
+    private func runGitScript(_ body: String, in folder: String, named name: String, source: UUID) throws {
+        let q = BattyCLI.shellQuoted
+        let done = BattyUITestHarness.sentinelPath(named: name + "-done")
+        let script = """
+        set -e
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+        export GIT_AUTHOR_NAME='Ada Lovelace' GIT_AUTHOR_EMAIL=ada@example.com
+        export GIT_COMMITTER_NAME='Ada Lovelace' GIT_COMMITTER_EMAIL=ada@example.com
+        cd \(q(folder))
+        \(body)
+        touch \(q(done))
+        exec sleep 3600
+        """
+        let pane = try runScript(script, named: name + ".sh", source: source)
+        XCTAssertTrue(BattyUITestHarness.waitForFile(at: done, timeout: 60), "\(name) never finished")
+        BattyCLI.closeFixturePane(pane)
+    }
+
     @MainActor
     private func openGitStatus(path: String, source: UUID, expectingPaneCount count: Int, in app: XCUIApplication) throws {
         let result = BattyCLI.runExpectingSuccess(["pane", "split", "--view", "git-status", "--path", path, "--pane", source.uuidString])
@@ -91,6 +111,11 @@ nonisolated final class GitStatusWorktreeTests: XCTestCase {
     @MainActor
     private func worktreesGroup(in app: XCUIApplication) -> XCUIElement {
         app.disclosureTriangles.matching(NSPredicate(format: "label BEGINSWITH 'Worktrees ('")).firstMatch
+    }
+
+    @MainActor
+    private func fileGroup(_ label: String, in app: XCUIApplication) -> XCUIElement {
+        app.disclosureTriangles.matching(NSPredicate(format: "label == %@", label)).firstMatch
     }
 
     @MainActor
@@ -186,6 +211,82 @@ nonisolated final class GitStatusWorktreeTests: XCTestCase {
         XCTAssertTrue(BattyUITestHarness.waitForFile(at: done, timeout: 60), "the worktree add script never finished")
         XCTAssertTrue(waitFor({ group.label.contains("Worktrees (4)") }, timeout: 30), "group label stayed '\(group.label)' without a refresh")
         BattyCLI.closeFixturePane(pane)
+    }
+
+    @MainActor
+    func testCommitInALinkedWorktreeEmptiesTheList() throws {
+        let (app, session) = try launch()
+        defer { app.terminate() }
+        let fixture = try buildFixture(source: session.focusedPaneID)
+        try runGitScript("printf 'two\\n' > a.txt", in: fixture.branchWorktree, named: "worktree-edit", source: session.focusedPaneID)
+        try openGitStatus(path: fixture.branchWorktree, source: session.focusedPaneID, expectingPaneCount: 1, in: app)
+        XCTAssertTrue(fileGroup("Changes (1)", in: app).waitForExistence(timeout: 20), "the changed file is not listed")
+
+        try runGitScript("git commit -q -am 'Two'", in: fixture.branchWorktree, named: "worktree-commit", source: session.focusedPaneID)
+        XCTAssertTrue(waitFor({ !self.fileGroup("Changes (1)", in: app).exists }, timeout: 15), "the commit did not empty the list")
+        XCTAssertTrue(BattyScreen.element("git-status.snapshot", in: app).exists)
+    }
+
+    @MainActor
+    func testStagingFromASubfolderMovesTheFile() throws {
+        let (app, session) = try launch()
+        defer { app.terminate() }
+        let fixture = try buildFixture(source: session.focusedPaneID)
+        try runGitScript("mkdir -p sub/deep", in: fixture.main, named: "subfolder", source: session.focusedPaneID)
+        try openGitStatus(path: fixture.main + "/sub/deep", source: session.focusedPaneID, expectingPaneCount: 1, in: app)
+
+        try runGitScript("printf 'two\\n' > a.txt", in: fixture.main, named: "edit-above", source: session.focusedPaneID)
+        XCTAssertTrue(fileGroup("Changes (1)", in: app).waitForExistence(timeout: 15), "a change above the subfolder is not listed")
+        try runGitScript("git add a.txt", in: fixture.main, named: "stage-above", source: session.focusedPaneID)
+        XCTAssertTrue(fileGroup("Staged Changes (1)", in: app).waitForExistence(timeout: 15), "the staged file did not move")
+        XCTAssertFalse(fileGroup("Changes (1)", in: app).exists)
+    }
+
+    @MainActor
+    func testStagedAndUnstagedRowsOpenTheirOwnDiff() throws {
+        let (app, session) = try launch()
+        defer { app.terminate() }
+        let fixture = try buildFixture(source: session.focusedPaneID)
+        try runGitScript("""
+        printf 'two\\n' > a.txt
+        git add a.txt
+        printf 'three\\n' > a.txt
+        """, in: fixture.main, named: "partly-staged", source: session.focusedPaneID)
+        try openGitStatus(path: fixture.main, source: session.focusedPaneID, expectingPaneCount: 1, in: app)
+
+        for group in ["Staged Changes (1)", "Changes (1)"] {
+            let disclosure = fileGroup(group, in: app)
+            XCTAssertTrue(disclosure.waitForExistence(timeout: 20), "no group \(group)")
+            disclosure.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: 25, dy: disclosure.frame.height / 2)).click()
+        }
+        // One row can be several elements, so the rows are told apart by height.
+        func rowFrames() -> [CGRect] {
+            app.descendants(matching: .any).matching(identifier: "git-status.file.a.txt")
+                .allElementsBoundByIndex.map(\.frame).sorted { $0.minY < $1.minY }
+        }
+        XCTAssertTrue(waitFor({
+            let frames = rowFrames()
+            guard let first = frames.first, let last = frames.last else { return false }
+            return last.minY > first.maxY
+        }, timeout: 10), "expected a row in both groups")
+        let staged = BattyScreen.element("git-status.diff-peek.staged", in: app)
+        let unstaged = BattyScreen.element("git-status.diff-peek.unstaged", in: app)
+
+        let frames = rowFrames()
+        let top = try XCTUnwrap(frames.first), bottom = try XCTUnwrap(frames.last)
+        let window = app.windows.firstMatch
+        func click(_ frame: CGRect) {
+            window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX - window.frame.minX, dy: frame.midY - window.frame.minY)).click()
+        }
+        // The lower row first, so that its diff doesn't move the upper one.
+        click(bottom)
+        XCTAssertTrue(unstaged.waitForExistence(timeout: 10), "the unstaged diff did not open")
+        XCTAssertFalse(staged.exists)
+        click(top)
+        XCTAssertTrue(staged.waitForExistence(timeout: 10), "the staged diff did not open")
+        XCTAssertFalse(unstaged.exists)
     }
 
     @MainActor

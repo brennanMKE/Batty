@@ -732,8 +732,8 @@ public struct GitStatusPaneView: View {
             }
             .accessibilityIdentifier("git-status.file.\(entry.path)")
 
-            if content.selectedEntryID == entry.id {
-                diffPeek()
+            if content.isSelected(entry, staged: staged) {
+                diffPeek(staged: staged)
             }
         }
     }
@@ -779,7 +779,7 @@ public struct GitStatusPaneView: View {
     private static let diffPeekMaxLines = 2000
 
     @ViewBuilder
-    private func diffPeek() -> some View {
+    private func diffPeek(staged: Bool) -> some View {
         Group {
             if content.isDiffLoading {
                 ProgressView()
@@ -820,7 +820,7 @@ public struct GitStatusPaneView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .textBackgroundColor).opacity(0.5))
-        .accessibilityIdentifier("git-status.diff-peek")
+        .accessibilityIdentifier("git-status.diff-peek.\(staged ? "staged" : "unstaged")")
     }
 
     private func diffNote(_ text: String) -> some View {

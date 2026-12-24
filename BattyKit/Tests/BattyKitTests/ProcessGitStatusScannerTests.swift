@@ -267,6 +267,55 @@ struct ProcessGitStatusScannerTests {
         #expect(subdirRaw.isWorktree == true)
     }
 
+    // MARK: - The folders to watch
+
+    nonisolated private static func watchPlan(scanning path: String) async -> GitWatchPlan? {
+        guard case .snapshot(let raw) = await ProcessGitStatusScanner().scan(atPath: path) else { return nil }
+        return raw.watchPlan
+    }
+
+    nonisolated private static func real(_ path: String) -> String {
+        StaticFilePathResolver.realPath(path) ?? path
+    }
+
+    @Test nonisolated func gitFoldersOfAPlainCheckout() async {
+        let repo = Self.makeRepoWithOneCommit()
+        defer { Self.removeTempDirectory(repo) }
+        let top = Self.real(repo)
+        #expect(top != repo, "the temporary folder is reached through a link, and FSEvents reports the real path")
+        #expect(await Self.watchPlan(scanning: repo) == .repository(top: top, gitFolder: top + "/.git", commonFolder: top + "/.git"))
+    }
+
+    @Test nonisolated func gitFoldersSeenFromASubfolder() async {
+        let repo = Self.makeRepoWithOneCommit()
+        defer { Self.removeTempDirectory(repo) }
+        try? FileManager.default.createDirectory(atPath: repo + "/one/two", withIntermediateDirectories: true)
+        let top = Self.real(repo)
+        #expect(await Self.watchPlan(scanning: repo + "/one/two") == .repository(top: top, gitFolder: top + "/.git", commonFolder: top + "/.git"))
+    }
+
+    @Test nonisolated func gitFoldersOfALinkedWorktree() async {
+        let main = Self.makeRepoWithOneCommit()
+        defer { Self.removeTempDirectory(main) }
+        let linked = Self.makeTempDirectory()
+        defer { Self.removeTempDirectory(linked) }
+        Self.runGit(["worktree", "add", "-q", linked + "/wt", "-b", "wt-branch"], in: main)
+        let common = Self.real(main) + "/.git"
+        #expect(await Self.watchPlan(scanning: linked + "/wt")
+            == .repository(top: Self.real(linked) + "/wt", gitFolder: common + "/worktrees/wt", commonFolder: common))
+    }
+
+    @Test nonisolated func gitFoldersOfASubmodule() async {
+        let parent = Self.makeRepoWithOneCommit()
+        defer { Self.removeTempDirectory(parent) }
+        let childSource = Self.makeRepoWithOneCommit()
+        defer { Self.removeTempDirectory(childSource) }
+        Self.runGit(["-c", "protocol.file.allow=always", "submodule", "add", "-q", childSource, "child"], in: parent)
+        let git = Self.real(parent) + "/.git/modules/child"
+        #expect(await Self.watchPlan(scanning: parent + "/child")
+            == .repository(top: Self.real(parent) + "/child", gitFolder: git, commonFolder: git))
+    }
+
     @Test nonisolated func scanOfASubmoduleReportsTheSuperprojectName() async {
         let parent = Self.makeRepoWithOneCommit()
         defer { Self.removeTempDirectory(parent) }

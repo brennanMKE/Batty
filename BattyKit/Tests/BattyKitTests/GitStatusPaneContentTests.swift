@@ -14,7 +14,7 @@ private extension GitStatusPaneContent {
         set { localSource.onScanResultHandledForTesting = newValue }
     }
     var hasNoScheduledOrAcquiredWorkForTesting: Bool { localSource.hasNoScheduledOrAcquiredWorkForTesting }
-    var hasPendingDebounceForTesting: Bool { localSource.hasPendingDebounceForTesting }
+    var hasPendingScanForTesting: Bool { localSource.hasPendingScanForTesting }
     var generationForTesting: Int { localSource.generationForTesting }
 }
 
@@ -29,7 +29,7 @@ private extension GitStatusPaneContent {
 // `PaneContentLifecycleTests`).
 //
 // Both doubles are `nonisolated` — matching the production conformers
-// (`FSEventsGitStatusWatcher`/`ProcessGitStatusScanner`) — with plain,
+// (`GitRepositoryWatcher`/`ProcessGitStatusScanner`) — with plain,
 // unsynchronized counters. Safe here because every call in these tests
 // happens sequentially from the `@MainActor` test function's own thread of
 // control (`GitStatusPaneContent`'s own methods, which call into these
@@ -40,20 +40,21 @@ private extension GitStatusPaneContent {
 private nonisolated final class RecordingWatcher: GitStatusWatching, @unchecked Sendable {
     private(set) var startCount = 0
     private(set) var stopCount = 0
-    private let onEvent: @MainActor () -> Void
+    private let onEvent: @MainActor (GitWatchEvent) -> Void
 
-    init(onEvent: @escaping @MainActor () -> Void) {
+    init(onEvent: @escaping @MainActor (GitWatchEvent) -> Void) {
         self.onEvent = onEvent
     }
 
     func start() { startCount += 1 }
     func stop() { stopCount += 1 }
+    func update(filter: GitWatchFilter) {}
 
     /// Test-only: simulates an FSEvents callback firing. `@MainActor`
     /// because the real callback is always delivered on the main queue
     /// (`FSEventStreamSetDispatchQueue(_, .main)`) — this double is called
     /// the same way, directly from `@MainActor` test functions.
-    @MainActor func trigger() { onEvent() }
+    @MainActor func trigger() { onEvent(.files) }
 }
 
 /// `GitStatusPaneContent` creates a brand-new watcher instance on every
@@ -68,7 +69,7 @@ private final class WatcherBox {
     private(set) var created: [RecordingWatcher] = []
     var current: RecordingWatcher? { created.last }
 
-    func make(onEvent: @escaping @MainActor () -> Void) -> RecordingWatcher {
+    func make(onEvent: @escaping @MainActor (GitWatchEvent) -> Void) -> RecordingWatcher {
         let watcher = RecordingWatcher(onEvent: onEvent)
         created.append(watcher)
         return watcher
@@ -227,15 +228,13 @@ private nonisolated final class RecordingScanner: GitStatusScanning, @unchecked 
 @MainActor
 private func makeContent(
     scanner: RecordingScanner,
-    clock: SchedulingClock = TestClock(),
-    debounceNanoseconds: UInt64 = 5_000_000
+    clock: SchedulingClock = TestClock()
 ) -> (GitStatusPaneContent, WatcherBox) {
     let box = WatcherBox()
     let content = GitStatusPaneContent(
         directoryPath: "/tmp/example-repo",
         scanner: scanner,
-        watcherFactory: { _, onEvent in box.make(onEvent: onEvent) },
-        debounceNanoseconds: debounceNanoseconds,
+        watcherFactory: { _, _, onEvent in box.make(onEvent: onEvent) },
         clock: clock
     )
     scanTraces.setObject(scanner.trace, forKey: content)
@@ -389,7 +388,7 @@ struct GitStatusPaneContentTests {
         content.setUp(visible: false)
         // A regression that makes `setUp(visible: false)` call `activate()`
         // unconditionally — synchronously, or deferred via a `Task`
-        // assigned to `watcher`/`debounceTask`/`scanTask` — is caught by
+        // assigned to `watcher`/`timerTask`/`scanTask` — is caught by
         // `hasNoScheduledOrAcquiredWorkForTesting` with no wait at all:
         // `activate()` sets `watcher` and starts `scanTask` synchronously
         // as part of the call that schedules it, and assigning a deferred
@@ -478,8 +477,8 @@ struct GitStatusPaneContentTests {
         let handledCountAtHide = content.handledScanResultCount
 
         content.setVisible(true)
-        // Watcher acquisition happens inside `activate()`, called directly
-        // (synchronously) from `setVisible(true)` — no wait needed.
+        // The folders are known from the last scan, so the watcher is acquired
+        // inside `setVisible(true)` — no wait needed.
         #expect(content.lifecyclePhase == .active)
         // Suspended means fully torn down, not paused — showing again
         // acquires a brand-new watcher instance rather than restarting the
@@ -513,10 +512,10 @@ struct GitStatusPaneContentTests {
         // if `scanTask` from the first scan is already non-nil (which is
         // why `hasNoScheduledOrAcquiredWorkForTesting` alone wouldn't work
         // here — see its own doc comment). `isRefreshing` is a second,
-        // independent synchronous tell: `requestScan()` sets it `true`
+        // independent synchronous tell: `startScan()` sets it `true`
         // before ever reaching the `await` inside its scan `Task`.
-        // `hasPendingDebounceForTesting` catches a regression that
-        // schedules a debounce `Task` instead — `debounceTask` is still
+        // `hasPendingScanForTesting` catches a regression that
+        // schedules a debounce `Task` instead — `timerTask` is still
         // nil at this point (no watcher event has ever fired), so, unlike
         // `hasNoScheduledOrAcquiredWorkForTesting`, checking it directly
         // here is meaningful. `clock.pendingCount == 0` is *not* a second,
@@ -524,14 +523,14 @@ struct GitStatusPaneContentTests {
         // registers a sleeper once a `Task`'s body actually reaches `await
         // clock.sleep(for:)`, so a freshly-created, not-yet-run debounce
         // `Task` would leave `pendingCount` at 0 too, even though
-        // `hasPendingDebounceForTesting` already caught it via the
+        // `hasPendingScanForTesting` already caught it via the
         // synchronous property assignment. As with the setup tests above,
         // a raw, untracked `Task { self.activate() }` bypassing every
         // tracked property is an accepted, undetectable-without-waiting
         // gap — see `issues/0430.md`'s round 2 notes.
         #expect(content.generationForTesting == generationBeforeRedundantShow)
         #expect(content.isRefreshing == false)
-        #expect(content.hasPendingDebounceForTesting == false)
+        #expect(content.hasPendingScanForTesting == false)
         #expect(clock.pendingCount == 0)
         #expect(box.created.count == 1)
         #expect(box.current?.startCount == 1)
@@ -592,7 +591,7 @@ struct GitStatusPaneContentTests {
         content.tearDown()
 
         content.setVisible(true)
-        // `tearDown()`'s `suspend()` already nils `watcher`/`debounceTask`/
+        // `tearDown()`'s `suspend()` already nils `watcher`/`timerTask`/
         // `scanTask`, so — same reasoning as
         // `createdHiddenNeverAcquiresAWatcherOrScans` above (see its
         // comment for why `clock.pendingCount == 0` doesn't extend this
@@ -613,8 +612,7 @@ struct GitStatusPaneContentTests {
     @Test func rapidWatcherEventsCoalesceIntoOneScanAfterTheDebounceWindow() async {
         let scanner = RecordingScanner()
         let clock = TestClock()
-        let debounceNanoseconds: UInt64 = 60_000_000
-        let (content, box) = makeContent(scanner: scanner, clock: clock, debounceNanoseconds: debounceNanoseconds)
+        let (content, box) = makeContent(scanner: scanner, clock: clock)
         content.setUp(visible: true)
         guard await awaitScanHandled(content, atLeast: 1) else { return } // the initial "show" refresh
 
@@ -628,7 +626,7 @@ struct GitStatusPaneContentTests {
         // window."
         #expect(scanner.scanCount == scanCountBeforeBurst)
 
-        // Each watcher event cancels the previous debounce `Task` before
+        // Each watcher event cancels the previous timer `Task` before
         // scheduling a fresh one; a cancelled `Task` calling
         // `TestClock.sleep(for:)` never actually registers as a sleeper
         // (registration checks `Task.isCancelled` under the same lock the
@@ -645,18 +643,18 @@ struct GitStatusPaneContentTests {
             content.tearDown()
             return
         }
-        #expect(clock.pendingCount == 1, "a 5-trigger burst must coalesce into a single pending debounce")
+        #expect(clock.pendingCount == 1, "a 5-trigger burst must coalesce into a single pending scan")
 
-        let firedSleepers = await clock.advance(by: .nanoseconds(Int64(debounceNanoseconds)))
-        #expect(firedSleepers == 1, "advancing past the debounce window must fire exactly the one coalesced sleeper")
+        let firedSleepers = await clock.advance(by: .seconds(1))
+        #expect(firedSleepers == 1, "a second after the last scan must fire exactly the one coalesced sleeper")
         guard await awaitScanHandled(content, atLeast: handledCountBeforeBurst + 1) else { return }
         #expect(scanner.scanCount == scanCountBeforeBurst + 1)
         #expect(clock.pendingCount == 0)
         // `scanner.scanCount` alone doesn't prove the debounce fired
-        // `requestScanIfCurrent` exactly once: a regression that calls it
+        // `startScan` exactly once: a regression that calls it
         // twice from the same fired sleeper still only shows one completed
         // scan here, because the second, pending-rescan-triggered
-        // `requestScan()` runs synchronously inside `handleScanResult`'s
+        // `startScan()` runs synchronously inside `handleScanResult`'s
         // own tail — *before* this `await` resumes — and sets
         // `isRefreshing` back to `true` without yet having called
         // `scanner.scan()` again (that needs its own `Task` hop). Asserting
@@ -1077,7 +1075,7 @@ struct GitStatusSourceContentTests {
             _ = content.state
             _ = content.isRefreshing
             _ = content.directoryPath
-            _ = content.selectedEntryID
+            _ = content.selection
         } onChange: {
             changed.fired = true
         }

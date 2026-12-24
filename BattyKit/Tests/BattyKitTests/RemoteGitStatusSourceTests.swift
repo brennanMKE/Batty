@@ -1290,6 +1290,34 @@ struct RemoteGitStatusPaneContentTests {
         #expect(content.diffText == "+a")
     }
 
+    @Test func aServersRowsAreToldApartByGroup() async throws {
+        let (content, data) = makeContent()
+        defer { content.tearDown() }
+        content.setUp(visible: true)
+        let git = try #require(data.subscriptions.first)
+        let list = GitStatusList(entries: [GitStatusEntry(path: "a.txt", kind: .modified)])
+        var status = RemoteDataFixtures.statusFixture(staged: list)
+        status.unstaged = list
+        git.send(try update(GitStatusUpdate(state: .snapshot, status: status), seq: 1))
+        guard case .snapshot(let snapshot) = content.state else {
+            Issue.record("expected a snapshot")
+            return
+        }
+        let staged = try #require(snapshot.staged.first), unstaged = try #require(snapshot.unstaged.first)
+        let answer = try JSONValue(encoding: GitDiff(text: "+a"))
+        git.respond = { _ in answer }
+
+        content.selectEntry(staged, staged: true)
+        await content.diffTaskForTesting?.value
+        #expect(content.isSelected(staged, staged: true))
+        #expect(!content.isSelected(unstaged, staged: false))
+        content.selectEntry(unstaged, staged: false)
+        #expect(content.isSelected(unstaged, staged: false))
+        #expect(!content.isSelected(staged, staged: true))
+        await content.diffTaskForTesting?.value
+        #expect(content.diffText == "+a")
+    }
+
     @Test func copyablePathJoinsWithoutTouchingTheFilesystem() throws {
         let (content, data) = makeContent()
         defer { content.tearDown() }

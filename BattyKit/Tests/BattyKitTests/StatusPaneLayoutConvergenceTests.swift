@@ -45,6 +45,7 @@ private nonisolated final class TickingGitScanner: GitStatusScanning, @unchecked
 private nonisolated final class InertGitWatcher: GitStatusWatching, @unchecked Sendable {
     func start() {}
     func stop() {}
+    func update(filter: GitWatchFilter) {}
 }
 
 /// Each call returns a different snapshot: new CPU and memory values and a
@@ -181,7 +182,7 @@ struct StatusPaneLayoutConvergenceTests {
         GitStatusPaneContent(
             directoryPath: "/tmp/example-repo",
             scanner: TickingGitScanner(),
-            watcherFactory: { _, _ in InertGitWatcher() },
+            watcherFactory: { _, _, _ in InertGitWatcher() },
             clock: TestClock()
         )
     }
@@ -198,7 +199,7 @@ struct StatusPaneLayoutConvergenceTests {
             tick: { content.refreshNow() },
             ready: {
                 guard case .snapshot(let snapshot) = content.state else { return false }
-                if content.selectedEntryID == nil, let entry = snapshot.unstaged.first {
+                if content.selection == nil, let entry = snapshot.unstaged.first {
                     content.selectEntry(entry, staged: false)
                 }
                 return content.diffText?.isEmpty == false
@@ -357,7 +358,7 @@ struct StatusPaneLayoutConvergenceTests {
         }
         await probe.pump(until: {
             guard case .snapshot(let snapshot) = content.state else { return false }
-            if content.selectedEntryID == nil, let entry = snapshot.unstaged.first {
+            if content.selection == nil, let entry = snapshot.unstaged.first {
                 content.selectEntry(entry, staged: false)
             }
             return content.diffText?.isEmpty == false

@@ -339,11 +339,10 @@ list only the Pane's own directory).
   --porcelain -z`, parsed by the pure `GitWorktreeListParser`. A failure leaves
   the raw field nil and never fails the scan (git older than 2.36 lacks `-z`
   there). It is re-read on every scan; no new timer, watcher or process per
-  tick. A Pane watching the main worktree sees `git worktree add` and `lock`
-  through its existing FSEvents stream. Accepted limits: a Pane in a linked
-  worktree does not watch the common directory, and no Pane sees a worktree's
+  tick. Every Pane watches the common git folder (§4), so `git worktree add` and
+  `lock` show from any worktree. Accepted limit: no Pane sees a worktree's
   directory being deleted elsewhere (which makes it prunable); the refresh
-  button catches up in both cases.
+  button catches up.
 - **Order and current marker.** Main worktree first, then linked worktrees
   sorted by path. The current entry is the one whose path equals the scan's
   `--show-toplevel` after symlink-resolving normalisation (so `/tmp` and
@@ -481,38 +480,68 @@ hits anywhere under `BattyKit/Sources`) — this is new surface, named here
 so phase 2 doesn't have to make the same "which primitive" decision
 without justification.
 
-**What's watched:** the resolved repository path (§1) — for a linked
-worktree, both the worktree's own directory (for working-tree file
-changes) and `.git/HEAD` / `.git/MERGE_HEAD` / the shared common-dir's
-`rebase-merge`/`rebase-apply` markers (for git-state changes, since a
-linked worktree's own `.git` is a file pointing elsewhere per §1, and
-FSEvents needs a real path to watch — resolved once via the same
-`git rev-parse --git-common-dir` call §1 already makes).
+**What's watched** (#1183): the first scan finds it (`GitWatchPlan`), from the
+same `git rev-parse` call that §1 makes. Up to two streams per visible Pane
+(`GitRepositoryWatcher`), filtered on a queue of their own:
 
-### Debounce: two layers, for two different noise sources
+| Stream | Watches | Level |
+|---|---|---|
+| files | the repository's top folder, also for a Pane opened on a subfolder | folders, which stays cheap during a build |
+| git | the common git folder, and the checkout's own if it lies elsewhere | files, so that names can be told apart |
 
-1. **A repo mid-build emitting thousands of file events** (the issue's
-   own named scenario — e.g. a build writing hundreds of object files
-   under a build directory that happens to be inside the watched tree,
-   though typically `.gitignore`d and therefore invisible to `git status`
-   itself, the *events* still fire). Software debounce: every FSEvents
-   callback resets a single pending-refresh timer (e.g. 400ms); the
-   actual `git status` run only fires once the timer elapses with no new
-   events — a burst of thousands of writes collapses to one refresh
-   after the burst quiets down, not one refresh per event. This is the
-   same "coalesce, don't react per-event" shape `docs/pane-view-lifecycle.md`
-   §4 already requires generically ("showing resumes... and performs one
-   immediate refresh," not one per redundant call).
-2. **A `git status` call still running when the debounce timer fires
-   again** (a genuinely huge repo, or a slow filesystem/network mount).
-   The refresh path tracks a simple "in-flight" flag: if a new refresh is
-   requested while one is already running, it does **not** spawn a second
-   overlapping `git status` — it sets a "run once more after this one
-   finishes" flag and lets the current call complete, then immediately
-   re-runs exactly once. This bounds concurrent subprocess count to 1 per
-   pane regardless of how bursty the triggering events are, and
-   guarantees the view eventually reflects the latest state without an
-   unbounded queue of stale-by-the-time-they-run `git status` calls.
+In a linked worktree and a submodule the git folder is outside the checkout.
+FSEvents itself leaves the git folders out of the files stream, and `objects`,
+`logs`, `lfs`, `hooks` and `fsmonitor--daemon` out of the git stream. Outside a
+repository only the folder itself and its `.git` count, so a Pane on the home
+folder isn't woken by everything below it.
+
+The streams start from an event number taken **before** the scan, so no change
+is lost in between. They restart only when these folders change. A Pane that is
+shown again starts them at once from the folders it had.
+
+**What counts in the git folders** is a list of names (`GitWatchFilter`), so
+nothing else that git or a tool writes there can make a scan cause the next one:
+
+- the checkout's own `index`, `HEAD`, `MERGE_HEAD`, `CHERRY_PICK_HEAD`,
+  `rebase-merge`, `rebase-apply` and `config.worktree`;
+- in the common folder the present branch and its upstream, `refs/stash`,
+  `packed-refs`, `reftable/`, `config` and `info/exclude`;
+- for the Worktrees list, `HEAD`, `gitdir` and `locked` of other worktrees, a
+  worktree that comes or goes, and the main worktree's `HEAD`. Not their
+  `index`: all worktrees share one git folder, and an agent's `git add` in
+  another one changes nothing here;
+- `index`, `HEAD` and the refs of submodules, in `modules/`.
+
+`*.lock` never counts. Dropped events and a moved folder always lead to a scan.
+
+**Known limits.** `git init` in a parent folder isn't noticed until Refresh or
+until the Pane is shown again.
+
+**When git names no repository** or fails, the folders found earlier stay watched.
+If the first scan fails, the nearest folder at or above the Pane's that has a
+`.git` is watched instead, since git itself may be what failed (an Xcode license
+that isn't accepted yet).
+
+### When git is asked
+
+`GitScanPacer` gets the time and returns the next start; `LocalGitStatusSource`
+sleeps until then.
+
+- 0.4 s after the last change, but at most 1 s after the first. Without the
+  second limit a folder that something keeps writing to was never scanned.
+- Never two scans at once. Starts are at least 1 s apart, and git rests after a
+  scan for three times its length (at most 20 s). So git is busy for at most about
+  a quarter of the time, more only when a scan takes longer than about 7 s.
+- A scan that finds another branch or upstream is followed by one more, because
+  changes to that branch didn't count until then.
+- After three scans in a row that found nothing new, starts are 5 s apart while
+  only files change. It ends with a new result, a change in a git folder, or 5 s
+  without a change. This also bounds any loop in which a scan causes a change.
+- Refresh, Try Again and showing the Pane ask at once.
+
+A scan with the same result publishes nothing, and the progress indicator shows
+only for the first scan and when the user asks; otherwise it would blink each
+second during a build.
 
 ### Cost on a huge working tree
 
@@ -542,15 +571,8 @@ state 5 ("large repo / loading").
 Two things change during a rebase that the watcher must handle correctly:
 
 - **`.git/index.lock` is created and removed by nearly every git
-  operation**, including ones triggered by the refresh's own `git
-  status` call (which itself briefly takes the index lock). Watching
-  `.git` naively would make the view's own refresh re-trigger itself.
-  The design avoids this by **not** watching `.git/index.lock`
-  specifically — FSEvents on the repo root will still report the
-  create/remove, but it lands inside the same debounce window as
-  everything else (§ above), so a self-triggered lock-file churn just
-  collapses into the next already-scheduled refresh rather than causing
-  a second one immediately after.
+  operation.** `*.lock` never counts (above), and the refresh's own `git
+  status` takes no lock (`--no-optional-locks`).
 - **Rebase/merge/cherry-pick state is a set of marker files**
   (`.git/rebase-merge`, `.git/rebase-apply`, `.git/MERGE_HEAD`,
   `.git/CHERRY_PICK_HEAD`) that `--porcelain=v2` does not report on
@@ -615,7 +637,7 @@ takes `.git/index.lock` in the first place); the two differ only in
 whether they wait afterward, and only `tearDown()` does, because only
 `tearDown()` carries the synchronous-teardown obligation. A conformer
 must guard the `terminate()` call itself with the same in-flight flag
-already tracked for §4's second debounce layer — `Process.terminate()`
+already tracked for §4's rule of one scan at a time — `Process.terminate()`
 raises `NSInvalidArgumentException` if called against a `Process` that
 was never launched, so "is a subprocess currently running" has to be
 known precisely, not assumed from "a refresh was requested."
@@ -661,7 +683,7 @@ idempotence at the state-machine level regardless of caller.
 | 1. Which directory? | CLI `--path`, else previously-focused Pane's Tab cwd, else `$HOME`. Frozen at creation; user can retarget via an explicit "Change Directory…" picker. Not-a-repo is a defined empty state; submodule/worktree are detected via `git rev-parse` flags and shown as informational badges, with no behavior change to status computation. | §1 |
 | 2. What does it show? | Header (repo, branch, ahead/behind, stash count, submodule/worktree badges) + state banner (rebase/merge/cherry-pick) + four disclosable, grouped file lists (conflicted — conditional, sorts first — /staged/unstaged/untracked) with colored status badges + worktrees (shown with two or more) + click-to-select inline diff peek + non-mutating context menu (Reveal in Finder, Copy Path, Open in Default Editor). | §2 |
 | 3. Read-only or interactive? | Read-only for this ship. Selection/disclosure/diff-peek are interactive UI but mutate nothing. Staging/unstaging/discard explicitly deferred to a future issue, not designed or stubbed here. | §3 |
-| 4. How does it stay current? | FSEvents on the resolved path (+ `.git` state markers for worktrees), two-layer debounce (event coalescing + in-flight-call coalescing), async off-main-thread `git --no-optional-locks status --porcelain=v2 --branch --show-stash` subprocess (spawned via `Process`, the user's real `git`, never contending for `.git/index.lock` with the user's own terminal). Wired into `PaneContentLifecycle`'s four methods exactly per `docs/pane-view-lifecycle.md` §6 — suspended means the FSEventStream is fully released, not paused; showing re-creates it and forces one refresh; teardown sends `SIGTERM` and waits with a bounded timeout, not an unbounded block on the main actor. | §4 |
+| 4. How does it stay current? | FSEvents on the repository's top folder and its git folders, filtered by name, with limits on how often git is asked (`GitScanPacer`), async off-main-thread `git --no-optional-locks status --porcelain=v2 --branch --show-stash` subprocess (spawned via `Process`, the user's real `git`, never contending for `.git/index.lock` with the user's own terminal). Wired into `PaneContentLifecycle`'s four methods exactly per `docs/pane-view-lifecycle.md` §6 — suspended means the FSEventStream is fully released, not paused; showing re-creates it and forces one refresh; teardown sends `SIGTERM` and waits with a bounded timeout, not an unbounded block on the main actor. | §4 |
 
 ---
 

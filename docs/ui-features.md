@@ -990,8 +990,8 @@ read-only; see `docs/design/git-status-view.md`.
   rev-parse`, `git status --porcelain=v2 -z` and `git worktree list
   --porcelain -z`. The Worktrees group adds no timer, watcher or per-tick
   process; it is re-read on each scan the Pane already makes (activation, show
-  after hide, Change Directory..., the refresh button, a debounced FSEvents
-  burst).
+  after hide, Change Directory..., the refresh button, a change in a
+  watched folder).
 - A failed `git worktree list` (an old `git`) leaves `worktreeListOutput` nil
   and never fails the scan; the file groups keep working.
 - The Worktrees group renders only when the repository has two or more
@@ -1003,11 +1003,10 @@ read-only; see `docs/design/git-status-view.md`.
   `resolvingSymlinksInPath`. A bare entry is never current.
 - A Pane pointed at a bare repository is `.notARepository`; the worktree list
   is read only once `--is-inside-work-tree` is true.
-- A Pane watching the main worktree sees `git worktree add` and `lock` through
-  its existing FSEvents stream. A Pane watching a linked worktree does not watch
-  the common directory, and no Pane sees a worktree's directory being deleted
-  elsewhere (that is what makes it prunable); in those cases the refresh button
-  catches up.
+- Every Pane watches the common git folder, so `git worktree add` and `lock` show
+  from any worktree. No Pane sees a worktree's directory being deleted elsewhere
+  (that is what makes it prunable); the refresh button catches up.
+- What is watched and when git is asked: `docs/design/git-status-view.md` §4.
 - A worktree row's context menu has Copy Path (the absolute path) and Reveal in
   Finder (disabled for a prunable entry whose directory is gone). Nothing
   mutates the repository.
@@ -1018,13 +1017,15 @@ read-only; see `docs/design/git-status-view.md`.
 
 - `[0304]` — The Git Status view.
 - `[0488]` — Added the Worktrees group.
+- `[1183]` — Watches the git folders; `GitWatchFilterTests` and `GitScanPacerTests` keep it from scanning in a loop.
 
 **Accessibility identifiers:**
 
 - `git-status.snapshot`, `git-status.not-a-repo`, `git-status.scan-failed` —
   the three states of the Pane body.
 - `git-status.operation-banner` — the rebase, merge or cherry-pick banner.
-- `git-status.diff-peek` — the inline diff under a selected file row.
+- `git-status.diff-peek.staged`, `git-status.diff-peek.unstaged` — the inline diff under the
+  selected file row, by the row's group. Conflicted and untracked files count as unstaged.
 - `git-status.file.<path>` — one row per changed file.
 - The Worktrees disclosure has no identifier (a container's identifier replaces its
   rows'); find it as the disclosure triangle labelled `Worktrees (N)`.

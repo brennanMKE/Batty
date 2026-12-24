@@ -64,12 +64,24 @@ public nonisolated struct GitStatusFileEntry: Sendable, Equatable, Identifiable,
 
     /// Stable across a re-scan producing an equal entry (path + origin +
     /// kind) so SwiftUI's `ForEach`/selection identity doesn't thrash on
-    /// every refresh tick.
+    /// every refresh tick. Unique within one group only.
     public var id: String {
         if let origPath {
             return "\(statusKind.rawValue):\(origPath)->\(path)"
         }
         return "\(statusKind.rawValue):\(path)"
+    }
+}
+
+/// The row whose diff is open. A file with staged and unstaged changes has a
+/// row in both groups, so the entry alone doesn't name one.
+public nonisolated struct GitStatusSelection: Sendable, Equatable {
+    public let entry: GitStatusFileEntry
+    public let staged: Bool
+
+    public init(entry: GitStatusFileEntry, staged: Bool) {
+        self.entry = entry
+        self.staged = staged
     }
 }
 
@@ -262,6 +274,13 @@ public nonisolated enum GitStatusPaneState: Sendable, Equatable {
     /// A server Pane with no folder yet, waiting for its Tab to report one
     /// or for the person to choose one. Only a remote source delivers it.
     case awaitingFolder
+
+    /// Equal apart from `updatedAt`, which no view shows.
+    func shows(sameAs other: GitStatusPaneState) -> Bool {
+        guard case .snapshot(var mine) = self, case .snapshot(let theirs) = other else { return self == other }
+        mine.updatedAt = theirs.updatedAt
+        return mine == theirs
+    }
 }
 
 /// Pure parser for `git --no-optional-locks status --porcelain=v2 --branch
@@ -302,6 +321,8 @@ public nonisolated enum GitStatusPorcelainParser {
         public var ahead: Int
         public var behind: Int
         public var hasUpstream: Bool
+        /// As git prints it: `origin/main`, or `main` for a local branch.
+        public var upstream: String?
         public var stashCount: Int
         public var conflicted: [GitStatusFileEntry]
         public var staged: [GitStatusFileEntry]
@@ -315,6 +336,7 @@ public nonisolated enum GitStatusPorcelainParser {
             ahead: Int = 0,
             behind: Int = 0,
             hasUpstream: Bool = false,
+            upstream: String? = nil,
             stashCount: Int = 0,
             conflicted: [GitStatusFileEntry] = [],
             staged: [GitStatusFileEntry] = [],
@@ -327,6 +349,7 @@ public nonisolated enum GitStatusPorcelainParser {
             self.ahead = ahead
             self.behind = behind
             self.hasUpstream = hasUpstream
+            self.upstream = upstream
             self.stashCount = stashCount
             self.conflicted = conflicted
             self.staged = staged
@@ -358,6 +381,7 @@ public nonisolated enum GitStatusPorcelainParser {
                 }
             } else if token.hasPrefix("# branch.upstream ") {
                 result.hasUpstream = true
+                result.upstream = String(token.dropFirst("# branch.upstream ".count))
             } else if token.hasPrefix("# branch.ab ") {
                 let rest = token.dropFirst("# branch.ab ".count)
                 for part in rest.split(separator: " ") {

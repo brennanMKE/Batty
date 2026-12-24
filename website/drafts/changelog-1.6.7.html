@@ -193,6 +193,11 @@
                 <li><strong>Backspace erases a whole accented or Japanese character.</strong> In a program without its own line
                 editor, such as <code>cat</code> or an installer's question, it removed only a part of "é", and the program
                 got a broken character. This applies to terminals you open after the update. (#1177)</li>
+                <li><strong>Git Status shows the right diff for a partly staged file.</strong> A file with some changes staged
+                and others not opened the same diff under both groups. Each row now opens its own. (#1184)</li>
+                <li><strong>Git Status follows commits in worktrees, submodules and subfolders.</strong> A commit,
+                <code>git add</code> or a branch switch there left the old list on screen until you refreshed. It now
+                updates by itself, also while a build keeps writing files. (#1183)</li>
                 <li><strong>Rebuilding a site while it is served can't crash Batty.</strong> If a build tool rewrote a file
                 at the moment <code>batty server serve</code> opened it for the browser, Batty could quit with all its
                 windows. Now the browser gets as much of the file as was there. (#1187)</li>

@@ -1,5 +1,6 @@
 // GitStatusSource.swift
 
+import CoreServices
 import Foundation
 import OSLog
 
@@ -45,20 +46,18 @@ public protocol GitStatusSource: AnyObject {
 }
 
 /// Watches and scans a folder on this Mac with a `GitStatusWatching` and a
-/// `GitStatusScanning`. Pausing releases the watcher and debounce timer to
-/// true zero, not merely pausing them; resuming re-acquires the watcher and
-/// forces exactly one scan; `stop()` releases everything synchronously,
-/// idempotently, before returning (`docs/pane-view-lifecycle.md` §6).
+/// `GitStatusScanning`. The first scan finds the folders to watch; until then
+/// there is no watcher. A `GitScanPacer` decides when a change leads to a scan.
+/// Pausing releases the watcher and the timer to true zero, not merely pausing
+/// them; resuming re-acquires the watcher and forces exactly one scan; `stop()`
+/// releases everything synchronously, idempotently, before returning
+/// (`docs/pane-view-lifecycle.md` §6).
 @MainActor
 public final class LocalGitStatusSource: GitStatusSource {
     private let scanner: any GitStatusScanning
-    private let watcherFactory: (String, @escaping @MainActor () -> Void) -> any GitStatusWatching
-    /// Debounce window (`docs/design/git-status-view.md` §4: 400ms).
-    /// Injectable so `GitStatusPaneContentTests` can exercise real
-    /// debounce-coalescing behavior without a real 400ms wait per test.
-    private let debounceNanoseconds: UInt64
-    /// `#0428`/`#0430`: where the debounce (and any future deferred or
-    /// periodic work this type starts) gets its notion of time, so a test
+    private let watcherFactory: GitStatusWatcherFactory
+    private let currentEventID: @MainActor () -> FSEventStreamEventId
+    /// `#0428`/`#0430`: where the scan timer gets its notion of time, so a test
     /// can drive it explicitly instead of waiting on real time to pass
     /// (`AGENTS.md` "Asynchronous tests"). Defaults to the real clock, the
     /// same defaulted-real-value shape `scanner`/`watcherFactory` already
@@ -71,10 +70,17 @@ public final class LocalGitStatusSource: GitStatusSource {
     private var isPaused = true
     private var isStopped = false
     private var watcher: (any GitStatusWatching)?
-    private var debounceTask: Task<Void, Never>?
+    /// What `watcher` watches, kept while paused so that showing the Pane
+    /// again doesn't have to wait for a scan.
+    private var watchFilter: GitWatchFilter?
+    private var pacer = GitScanPacer()
+    /// Sleeps until `pacer.nextStart`.
+    private var timerTask: Task<Void, Never>?
     private var scanTask: Task<Void, Never>?
     private var isScanning = false
-    private var pendingRescanRequested = false
+    /// Decides whether a scan found something new.
+    private var lastState: GitStatusPaneState?
+    private var showsProgress = false
 
     /// Testability hook only (`internal`, reached via `@testable import` in
     /// `BattyKitTests`) — counts every `handleScanResult` call, including
@@ -98,22 +104,22 @@ public final class LocalGitStatusSource: GitStatusSource {
     /// callback changes no production behavior at all.
     var onScanResultHandledForTesting: ((Int) -> Void)?
 
-    /// Bumped on every `activate`/`suspend` so a debounce/scan `Task`
+    /// Bumped on every `activate`/`suspend` so a timer/scan `Task`
     /// scheduled before a pause, resume or retarget can recognize it's stale
     /// and decline to act on a result nobody wants anymore.
     private var generation = 0
 
     public init(
         scanner: any GitStatusScanning = ProcessGitStatusScanner(),
-        watcherFactory: @escaping (String, @escaping @MainActor () -> Void) -> any GitStatusWatching = { path, onEvent in
-            FSEventsGitStatusWatcher(path: path, onEvent: onEvent)
+        watcherFactory: @escaping GitStatusWatcherFactory = { plan, since, onEvent in
+            GitRepositoryWatcher(plan: plan, since: since, onEvent: onEvent)
         },
-        debounceNanoseconds: UInt64 = 400_000_000,
+        currentEventID: @escaping @MainActor () -> FSEventStreamEventId = { FSEventsGetCurrentEventId() },
         clock: SchedulingClock = SystemClock()
     ) {
         self.scanner = scanner
         self.watcherFactory = watcherFactory
-        self.debounceNanoseconds = debounceNanoseconds
+        self.currentEventID = currentEventID
         self.clock = clock
     }
 
@@ -145,7 +151,8 @@ public final class LocalGitStatusSource: GitStatusSource {
 
     public func refresh() async {
         guard !isStopped, !isPaused else { return }
-        requestScan()
+        setShowsProgress(true)
+        askForScan()
         // Loops so a coalesced rescan that `handleScanResult` starts is
         // awaited too.
         while isScanning, let task = scanTask {
@@ -157,6 +164,8 @@ public final class LocalGitStatusSource: GitStatusSource {
         guard !isStopped else { return }
         suspend(waitForInFlightScan: false)
         self.path = path
+        watchFilter = nil
+        lastState = nil
         if !isPaused {
             activate()
         }
@@ -179,26 +188,24 @@ public final class LocalGitStatusSource: GitStatusSource {
 
     private func activate() {
         generation += 1
-        if watcher == nil {
-            let acquired = watcherFactory(path) { [weak self] in
-                self?.scheduleDebouncedRefresh()
-            }
-            acquired.start()
-            watcher = acquired
+        if let watchFilter {
+            watch(watchFilter, since: currentEventID())
         }
-        requestScan()
+        if lastState == nil { setShowsProgress(true) }
+        askForScan()
     }
 
     private func suspend(waitForInFlightScan: Bool) {
         generation += 1
         watcher?.stop()
         watcher = nil
-        debounceTask?.cancel()
-        debounceTask = nil
+        timerTask?.cancel()
+        timerTask = nil
+        pacer = GitScanPacer()
         scanTask?.cancel()
         scanTask = nil
-        pendingRescanRequested = false
         isScanning = false
+        showsProgress = false
         if waitForInFlightScan {
             scanner.terminateAndWaitBriefly()
         } else {
@@ -206,53 +213,121 @@ public final class LocalGitStatusSource: GitStatusSource {
         }
     }
 
-    private func scheduleDebouncedRefresh() {
-        guard !isPaused, !isStopped else { return }
-        let requestGeneration = generation
-        debounceTask?.cancel()
-        let duration = Duration.nanoseconds(Int64(debounceNanoseconds))
-        let clock = clock
-        debounceTask = Task { [weak self] in
-            await clock.sleep(for: duration)
-            guard !Task.isCancelled else { return }
-            self?.requestScanIfCurrent(generation: requestGeneration)
-        }
-    }
+    // MARK: Watching
 
-    private func requestScanIfCurrent(generation requestGeneration: Int) {
-        guard generation == self.generation else { return }
-        requestScan()
-    }
-
-    private func requestScan() {
-        guard !isPaused, !isStopped else { return }
-        if isScanning {
-            pendingRescanRequested = true
+    /// Restarts the streams only for another plan: a new branch or upstream
+    /// changes what counts, not what is watched.
+    private func watch(_ filter: GitWatchFilter, since eventID: FSEventStreamEventId) {
+        if let watcher, filter.plan == watchFilter?.plan {
+            if filter != watchFilter {
+                watcher.update(filter: filter)
+                // Until now a change to the new branch or upstream didn't
+                // count, so one more scan looks for what git did meanwhile.
+                pacer.noteChange(.git, at: clock.uptime)
+            }
+            watchFilter = filter
             return
         }
-        isScanning = true
-        onRefreshing?(true)
-        let path = path
+        watcher?.stop()
+        let watchGeneration = generation
+        let acquired = watcherFactory(filter.plan, eventID) { [weak self] event in
+            self?.noteChange(event, generation: watchGeneration)
+        }
+        acquired.update(filter: filter)
+        acquired.start()
+        watcher = acquired
+        watchFilter = filter
+    }
+
+    private func noteChange(_ event: GitWatchEvent, generation changeGeneration: Int) {
+        guard changeGeneration == generation, !isPaused, !isStopped else { return }
+        pacer.noteChange(event, at: clock.uptime)
+        scheduleScan()
+    }
+
+    // MARK: Scanning
+
+    private func askForScan() {
+        guard !isPaused, !isStopped else { return }
+        pacer.ask()
+        scheduleScan()
+    }
+
+    /// Starts the scan that is due, or sets the timer for the next one. During
+    /// a scan it does nothing; `handleScanResult` calls it again.
+    private func scheduleScan() {
+        timerTask?.cancel()
+        timerTask = nil
+        guard !isScanning, let next = pacer.nextStart else { return }
+        let delay = next - clock.uptime
+        guard delay > .zero else {
+            startScan()
+            return
+        }
+        let clock = clock
         let requestGeneration = generation
-        scanTask = Task { [weak self] in
-            let result = await self?.scanner.scan(atPath: path)
-            self?.handleScanResult(result, generation: requestGeneration)
+        timerTask = Task { [weak self] in
+            await clock.sleep(for: delay)
+            guard !Task.isCancelled, let self, requestGeneration == generation else { return }
+            timerTask = nil
+            startScan()
         }
     }
 
-    private func handleScanResult(_ result: GitStatusScanResult?, generation resultGeneration: Int) {
+    private func startScan() {
+        isScanning = true
+        pacer.scanStarted(at: clock.uptime)
+        let path = path
+        let requestGeneration = generation
+        // From before the scan, so that the streams of a new plan also report
+        // what changes while git runs.
+        let eventID = currentEventID()
+        scanTask = Task { [weak self] in
+            let result = await self?.scanner.scan(atPath: path)
+            var fallback = GitWatchPlan.folder(path)
+            if case .snapshot? = result {} else {
+                // Off the main actor: it reads the disk.
+                fallback = await Task.detached { Self.planWithoutGit(for: path) }.value
+            }
+            self?.handleScanResult(result, generation: requestGeneration, fallback: fallback, since: eventID)
+        }
+    }
+
+    /// What to watch when git named no repository. If a `.git` is there all
+    /// the same, git itself may have failed (an Xcode license that isn't
+    /// accepted yet), so any change in that checkout asks again.
+    nonisolated static func planWithoutGit(for path: String) -> GitWatchPlan {
+        let folder = StaticFilePathResolver.realPath(path) ?? path
+        var top = folder
+        while top.hasPrefix("/") {
+            if let gitFolder = StaticFilePathResolver.realPath((top as NSString).appendingPathComponent(".git")) {
+                return .repository(top: top, gitFolder: gitFolder, commonFolder: gitFolder)
+            }
+            if top == "/" { break }
+            top = (top as NSString).deletingLastPathComponent
+        }
+        return .folder(folder)
+    }
+
+    private func setShowsProgress(_ value: Bool) {
+        guard value != showsProgress, !isPaused, !isStopped else { return }
+        showsProgress = value
+        onRefreshing?(value)
+    }
+
+    private func handleScanResult(_ result: GitStatusScanResult?, generation resultGeneration: Int, fallback: GitWatchPlan, since eventID: FSEventStreamEventId) {
         handledScanResultCount += 1
         onScanResultHandledForTesting?(handledScanResultCount)
         guard resultGeneration == generation, !isPaused, !isStopped else { return }
         isScanning = false
-        onRefreshing?(false)
         guard let result else { return }
 
+        let state: GitStatusPaneState
         switch result {
         case .notARepository:
-            onState?(.notARepository(path: path))
+            state = .notARepository(path: path)
         case .scanFailed(let message):
-            onState?(.scanFailed(message))
+            state = .scanFailed(message)
         case .snapshot(let raw):
             let parsed = GitStatusPorcelainParser.parse(raw.statusOutput)
             let operationState: GitRepositoryOperationState
@@ -285,20 +360,28 @@ public final class LocalGitStatusSource: GitStatusSource {
                 untracked: parsed.untracked,
                 worktrees: worktrees
             )
-            onState?(.snapshot(snapshot))
+            state = .snapshot(snapshot)
+            watch(GitWatchFilter(plan: raw.watchPlan, branch: parsed.branch, upstream: parsed.upstream), since: eventID)
         }
+        // A plan found earlier stays: it covers the Pane's folder too, and the
+        // failure may be git's own.
+        if watcher == nil { watch(GitWatchFilter(plan: fallback), since: eventID) }
 
-        if pendingRescanRequested {
-            pendingRescanRequested = false
-            requestScan()
-        }
+        pacer.scanEnded(at: clock.uptime, foundSomethingNew: lastState.map { !state.shows(sameAs: $0) } ?? true)
+        lastState = state
+        // The user asked again while this scan ran.
+        if !pacer.isAsked { setShowsProgress(false) }
+        onState?(state)
+        // A delivery may have paused or retargeted this source.
+        guard resultGeneration == generation else { return }
+        scheduleScan()
     }
 
     // MARK: - Test support
 
     /// Test-only (`internal`, via `@testable import`): true only when
     /// nothing is currently scheduled or acquired — no watcher, no pending
-    /// debounce `Task`, no in-flight scan `Task`. A synchronous, structural
+    /// timer `Task`, no in-flight scan `Task`. A synchronous, structural
     /// "did this call kick anything off" check, meant to be asserted
     /// immediately after a call expected to be a total no-op.
     ///
@@ -313,7 +396,7 @@ public final class LocalGitStatusSource: GitStatusSource {
     /// **Scope limit (round 1/2/3 review):** this — and
     /// `generationForTesting` — only catch a regression whose extra work is
     /// *assigned to one of this type's own tracked properties* (`watcher`,
-    /// `debounceTask`, `scanTask`), synchronously, at the point the
+    /// `timerTask`, `scanTask`), synchronously, at the point the
     /// property is set — regardless of whether the `Task`'s body has
     /// actually started running yet. A companion `clock.pendingCount == 0`
     /// check some tests also make is narrower still, not a superset of
@@ -323,26 +406,26 @@ public final class LocalGitStatusSource: GitStatusSource {
     /// yet, and `pendingCount == 0` can't distinguish "correctly did
     /// nothing" from "scheduled something that hasn't started." A raw,
     /// untracked `Task { self.activate() }` — assigned to none of
-    /// `watcher`/`debounceTask`/`scanTask` — bypasses every seam entirely
+    /// `watcher`/`timerTask`/`scanTask` — bypasses every seam entirely
     /// and cannot be observed without waiting on real time, which
     /// `AGENTS.md` forbids; that gap is accepted, not closed regardless of
     /// whether it happens to route through `clock`. See `issues/0430.md`'s
     /// round 2 notes for the mutation this issue's tests actually exercise
     /// instead.
     var hasNoScheduledOrAcquiredWorkForTesting: Bool {
-        watcher == nil && debounceTask == nil && scanTask == nil
+        watcher == nil && timerTask == nil && scanTask == nil
     }
 
-    /// Test-only (`internal`, via `@testable import`): whether a debounce
-    /// `Task` is currently pending, checked independently of `watcher`/
+    /// Test-only (`internal`, via `@testable import`): whether a scan
+    /// timer is currently pending, checked independently of `watcher`/
     /// `scanTask` — a legitimate prior scan leaves `scanTask` non-nil
     /// forever (see `hasNoScheduledOrAcquiredWorkForTesting`'s own doc
     /// comment), which makes that combined check useless for a test that
-    /// needs to confirm *no new debounce* was scheduled by a later,
+    /// needs to confirm *no new scan* was scheduled by a later,
     /// expected-no-op call (round 2 review, B7:
     /// `redundantShowDoesNotDoubleAcquireOrDoubleRefresh`).
-    var hasPendingDebounceForTesting: Bool {
-        debounceTask != nil
+    var hasPendingScanForTesting: Bool {
+        timerTask != nil
     }
 
     /// Test-only (`internal`, via `@testable import`): the current

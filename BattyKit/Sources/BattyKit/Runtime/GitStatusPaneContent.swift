@@ -12,16 +12,23 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 
 // MARK: - Injectable seams
 
-/// Watches a directory tree for changes and calls back once per coalesced
-/// burst. Production conformer: `FSEventsGitStatusWatcher`. A test double
-/// (in `BattyKitTests`) records start/stop calls without touching the
-/// filesystem — the same seam-and-ledger shape
-/// `PaneContentLifecycleTests.RecordingPaneContent` uses for the generic
-/// state machine, applied here to this concrete kind's actual resource.
+/// Watches the folders of one `GitWatchPlan` and reports the changes its
+/// filter lets through, at most once per coalesced burst. Production
+/// conformer: `GitRepositoryWatcher`. A test double (in `BattyKitTests`)
+/// records the calls without touching the filesystem.
 public protocol GitStatusWatching: AnyObject, Sendable {
     nonisolated func start()
     nonisolated func stop()
+    /// The same folders, with another branch or upstream. Also allowed before
+    /// `start`.
+    nonisolated func update(filter: GitWatchFilter)
 }
+
+/// Makes the watcher for a plan. The event number is from before the scan the
+/// plan came from; the watcher reports every change since then.
+public typealias GitStatusWatcherFactory = @MainActor (
+    GitWatchPlan, FSEventStreamEventId, @escaping @MainActor (GitWatchEvent) -> Void
+) -> any GitStatusWatching
 
 /// The result of one scan: either the resolved path is not a git
 /// repository, a raw scan the caller composes (with
@@ -63,14 +70,19 @@ public nonisolated struct GitStatusRawScan: Sendable, Equatable {
     /// Raw stdout of `git worktree list --porcelain -z`; `nil` when that call
     /// failed, which never fails the scan.
     public var worktreeListOutput: String?
+    /// The folders to watch, as real paths.
+    public var watchPlan: GitWatchPlan
 
-    public init(statusOutput: String, operationMarker: GitOperationMarker, submoduleParentName: String?, isWorktree: Bool, repositoryToplevel: String, worktreeListOutput: String? = nil) {
+    /// Without a `watchPlan`, that of a plain checkout at `repositoryToplevel`.
+    public init(statusOutput: String, operationMarker: GitOperationMarker, submoduleParentName: String?, isWorktree: Bool, repositoryToplevel: String, worktreeListOutput: String? = nil, watchPlan: GitWatchPlan? = nil) {
         self.statusOutput = statusOutput
         self.operationMarker = operationMarker
         self.submoduleParentName = submoduleParentName
         self.isWorktree = isWorktree
         self.repositoryToplevel = repositoryToplevel
         self.worktreeListOutput = worktreeListOutput
+        let gitFolder = repositoryToplevel + "/.git"
+        self.watchPlan = watchPlan ?? .repository(top: repositoryToplevel, gitFolder: gitFolder, commonFolder: gitFolder)
     }
 }
 
@@ -120,88 +132,6 @@ public protocol GitStatusScanning: Sendable {
     /// implements it (as a counted no-op) so a test can pin that the quit
     /// path actually reaches this call.
     nonisolated func waitForPendingTeardownSynchronously()
-}
-
-// MARK: - Production watcher
-
-/// Real `FSEventStream`-backed conformer of `GitStatusWatching`. Recurses
-/// into the whole directory tree under `path` by construction — FSEvents'
-/// own behavior, not something this type opts into — coalescing many rapid
-/// filesystem changes into batched callbacks at the OS level before this
-/// class ever sees them (`docs/design/git-status-view.md` §4). The
-/// stream's own `latency` (0.15s) is OS-level micro-batching, layered under
-/// `GitStatusPaneContent`'s own 400ms software debounce, not a replacement
-/// for it — the two guard against different noise sources.
-public nonisolated final class FSEventsGitStatusWatcher: GitStatusWatching, @unchecked Sendable {
-    private let path: String
-    private let onEvent: @MainActor () -> Void
-    private var stream: FSEventStreamRef?
-
-    public init(path: String, onEvent: @escaping @MainActor () -> Void) {
-        self.path = path
-        self.onEvent = onEvent
-    }
-
-    public func start() {
-        guard stream == nil else { return }
-        let pathsToWatch = [path] as CFArray
-        var context = FSEventStreamContext(
-            version: 0,
-            info: Unmanaged.passUnretained(self).toOpaque(),
-            retain: nil,
-            release: nil,
-            copyDescription: nil
-        )
-        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagNoDefer)
-        guard let created = FSEventStreamCreate(
-            kCFAllocatorDefault,
-            { _, clientCallBackInfo, _, _, _, _ in
-                guard let clientCallBackInfo else { return }
-                let watcher = Unmanaged<FSEventsGitStatusWatcher>.fromOpaque(clientCallBackInfo).takeUnretainedValue()
-                // FSEventStreamSetDispatchQueue below pins this callback to
-                // the main queue, so this is always already running on the
-                // main actor's executor — assumeIsolated documents that
-                // fact rather than hopping through a Task.
-                MainActor.assumeIsolated {
-                    watcher.onEvent()
-                }
-            },
-            &context,
-            pathsToWatch,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-            0.15,
-            flags
-        ) else {
-            logger.error("watcher: FSEventStreamCreate failed")
-            return
-        }
-        FSEventStreamSetDispatchQueue(created, DispatchQueue.main)
-        guard FSEventStreamStart(created) else {
-            logger.error("watcher: FSEventStreamStart failed")
-            FSEventStreamInvalidate(created)
-            FSEventStreamRelease(created)
-            return
-        }
-        stream = created
-        logger.info("watcher: started")
-    }
-
-    public func stop() {
-        guard let stream else { return }
-        FSEventStreamStop(stream)
-        FSEventStreamInvalidate(stream)
-        FSEventStreamRelease(stream)
-        self.stream = nil
-        logger.info("watcher: stopped")
-    }
-
-    deinit {
-        // Belt-and-suspenders: `GitStatusPaneContent.tearDown()` already
-        // calls `stop()` explicitly and synchronously (the #0289 lesson —
-        // a conformer must not depend on `deinit` timing), so this should
-        // always be a no-op by the time it runs.
-        stop()
-    }
 }
 
 // MARK: - Production scanner
@@ -588,8 +518,15 @@ public nonisolated final class ProcessGitStatusScanner: GitStatusScanning, @unch
             submoduleParentName: submoduleParentName,
             isWorktree: isWorktree,
             repositoryToplevel: toplevel,
-            worktreeListOutput: worktreeListOutput
+            worktreeListOutput: worktreeListOutput,
+            watchPlan: .repository(
+                top: Self.realPath(toplevel), gitFolder: Self.realPath(gitDir), commonFolder: Self.realPath(gitCommonDir))
         ))
+    }
+
+    /// Git keeps the letter case a folder was opened with; FSEvents doesn't.
+    private static func realPath(_ path: String) -> String {
+        StaticFilePathResolver.realPath(path) ?? path
     }
 
     private static func detectOperationMarker(absoluteGitDir: String) -> GitOperationMarker {
@@ -757,11 +694,11 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     public private(set) var state: GitStatusPaneState = .loading
     public private(set) var isRefreshing = false
 
-    /// Which file (by `GitStatusFileEntry.id`) has its inline diff peek
-    /// open, and the diff text once loaded. `docs/design/git-status-view.md`
+    /// Which row has its inline diff peek open, and the diff text once
+    /// loaded. `docs/design/git-status-view.md`
     /// §2.4: selecting a different file replaces the peek rather than
     /// stacking multiple.
-    public private(set) var selectedEntryID: String?
+    public private(set) var selection: GitStatusSelection?
     public private(set) var diffPeek: GitDiffPeek?
     public private(set) var isDiffLoading = false
 
@@ -832,10 +769,9 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     public convenience init(
         directoryPath: String,
         scanner: any GitStatusScanning = ProcessGitStatusScanner(),
-        watcherFactory: @escaping (String, @escaping @MainActor () -> Void) -> any GitStatusWatching = { path, onEvent in
-            FSEventsGitStatusWatcher(path: path, onEvent: onEvent)
+        watcherFactory: @escaping GitStatusWatcherFactory = { plan, since, onEvent in
+            GitRepositoryWatcher(plan: plan, since: since, onEvent: onEvent)
         },
-        debounceNanoseconds: UInt64 = 400_000_000,
         clock: SchedulingClock = SystemClock()
     ) {
         self.init(
@@ -843,7 +779,6 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
             source: LocalGitStatusSource(
                 scanner: scanner,
                 watcherFactory: watcherFactory,
-                debounceNanoseconds: debounceNanoseconds,
                 clock: clock
             )
         )
@@ -899,7 +834,7 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     // The phase guard backs up the source's own generation guard.
     private func receive(_ newState: GitStatusPaneState) {
         guard controller.phase == .active else { return }
-        state = newState
+        if !newState.shows(sameAs: state) { state = newState }
         recordRecentFolder(for: newState)
     }
 
@@ -935,7 +870,7 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
     }
 
     /// The rare-case "force a re-scan" button (`docs/design/git-status-view.md`
-    /// §2.1) — same coalescing path a debounced refresh uses.
+    /// §2.1) — at once, without the pause between scans.
     public func refreshNow() {
         guard lifecyclePhase == .active else { return }
         Task { [source] in await source.refresh() }
@@ -943,15 +878,21 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
 
     // MARK: Selection / diff peek
 
+    /// Whether the row for `entry` in this group has its diff open.
+    public func isSelected(_ entry: GitStatusFileEntry, staged: Bool) -> Bool {
+        selection == GitStatusSelection(entry: entry, staged: staged)
+    }
+
     public func selectEntry(_ entry: GitStatusFileEntry, staged: Bool) {
         diffTask?.cancel()
-        if selectedEntryID == entry.id {
-            selectedEntryID = nil
+        let clicked = GitStatusSelection(entry: entry, staged: staged)
+        if selection == clicked {
+            selection = nil
             diffPeek = nil
             isDiffLoading = false
             return
         }
-        selectedEntryID = entry.id
+        selection = clicked
         diffPeek = nil
         isDiffLoading = true
         // Review round 3, R1: `git diff`'s own path resolution follows
@@ -965,7 +906,7 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
         let requestGeneration = generation
         diffTask = Task { [weak self] in
             guard let peek = await self?.source.diff(atPath: path, entry: entry, staged: staged) else { return }
-            self?.handleDiffResult(peek, forEntryID: entry.id, generation: requestGeneration)
+            self?.handleDiffResult(peek, for: clicked, generation: requestGeneration)
         }
     }
 
@@ -999,13 +940,13 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
 
     public func clearSelection() {
         diffTask?.cancel()
-        selectedEntryID = nil
+        selection = nil
         diffPeek = nil
         isDiffLoading = false
     }
 
-    private func handleDiffResult(_ peek: GitDiffPeek, forEntryID entryID: String, generation resultGeneration: Int) {
-        guard resultGeneration == generation, selectedEntryID == entryID else { return }
+    private func handleDiffResult(_ peek: GitDiffPeek, for requested: GitStatusSelection, generation resultGeneration: Int) {
+        guard resultGeneration == generation, selection == requested else { return }
         diffPeek = peek
         isDiffLoading = false
     }
@@ -1025,7 +966,7 @@ public final class GitStatusPaneContent: PaneContentLifecycle, RemoteViewStatusR
         isRefreshing = false
         directoryPath = newPath
         state = .loading
-        selectedEntryID = nil
+        selection = nil
         diffPeek = nil
         isDiffLoading = false
         cancelFolderWait?()
