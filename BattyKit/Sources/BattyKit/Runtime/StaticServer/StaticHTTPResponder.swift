@@ -39,6 +39,15 @@ public nonisolated struct StaticResponse: Sendable {
 /// resolved file.
 public nonisolated enum StaticHTTPResponder {
     public static func respond(to head: HTTPRequestHead, resolver: StaticFilePathResolver, options: StaticResponderOptions) -> StaticResponse {
+        respond(to: head, resolver: resolver, options: options, read: StaticFileContents.systemRead)
+    }
+
+    static func respond(
+        to head: HTTPRequestHead,
+        resolver: StaticFilePathResolver,
+        options: StaticResponderOptions,
+        read: @escaping StaticFileContents.Read
+    ) -> StaticResponse {
         guard head.method == "GET" || head.method == "HEAD" else {
             var response = simple(405)
             response.headers.append(("Allow", "GET, HEAD"))
@@ -71,25 +80,45 @@ public nonisolated enum StaticHTTPResponder {
             if injects { body = ReloadScriptInjector.inject(into: body) }
             response = make(200, type: "text/html; charset=utf-8", body: body)
         case .file(let url):
-            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return simple(404) }
+            guard let file = StaticFileContents(path: url.path, read: read) else { return simple(404) }
             let type = StaticFileMIMEType.mimeType(forPathExtension: url.pathExtension)
             if injects, StaticFileMIMEType.isHTML(type) {
+                guard let data = file.bytes(in: 0..<file.size) else { return simple(404) }
                 response = make(200, type: type, body: ReloadScriptInjector.inject(into: data))
             } else {
-                switch ByteRange.parse(header: head.header("range"), size: data.count) {
-                case .full:
-                    response = make(200, type: type, body: data)
-                case .partial(let range):
-                    response = make(206, type: type, body: data.subdata(in: range.lowerBound..<(range.upperBound + 1)))
-                    response.headers.append(("Content-Range", "bytes \(range.lowerBound)-\(range.upperBound)/\(data.count)"))
-                case .unsatisfiable:
-                    response = simple(416)
-                    response.headers.append(("Content-Range", "bytes */\(data.count)"))
-                }
+                response = self.response(for: file, type: type, range: head.header("range"), isHead: isHead)
                 response.headers.append(("Accept-Ranges", "bytes"))
             }
         }
         if isHead { response.body = Data() }
+        return response
+    }
+
+    /// A HEAD request reads nothing: the size gives every header.
+    private static func response(for file: StaticFileContents, type: String, range: String?, isHead: Bool) -> StaticResponse {
+        switch ByteRange.parse(header: range, size: file.size) {
+        case .full:
+            if isHead { return make(200, type: type, body: Data(), length: file.size) }
+            guard let data = file.bytes(in: 0..<file.size) else { return simple(404) }
+            return make(200, type: type, body: data)
+        case .partial(let range):
+            var body = Data()
+            if !isHead {
+                guard let data = file.bytes(in: Range(range)) else { return simple(404) }
+                guard data.count == range.count else { return unsatisfiable(size: file.currentSize) }
+                body = data
+            }
+            var response = make(206, type: type, body: body, length: range.count)
+            response.headers.append(("Content-Range", "bytes \(range.lowerBound)-\(range.upperBound)/\(file.size)"))
+            return response
+        case .unsatisfiable:
+            return unsatisfiable(size: file.size)
+        }
+    }
+
+    private static func unsatisfiable(size: Int) -> StaticResponse {
+        var response = simple(416)
+        response.headers.append(("Content-Range", "bytes */\(size)"))
         return response
     }
 
@@ -102,10 +131,10 @@ public nonisolated enum StaticHTTPResponder {
         make(status, type: "text/plain; charset=utf-8", body: Data("\(status) \(reason(status))\n".utf8))
     }
 
-    static func make(_ status: Int, type: String, body: Data) -> StaticResponse {
+    static func make(_ status: Int, type: String, body: Data, length: Int? = nil) -> StaticResponse {
         StaticResponse(status: status, headers: [
             ("Content-Type", type),
-            ("Content-Length", String(body.count)),
+            ("Content-Length", String(length ?? body.count)),
             ("Cache-Control", "no-store"),
             ("X-Content-Type-Options", "nosniff"),
             ("Connection", "close"),
