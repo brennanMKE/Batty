@@ -495,9 +495,8 @@ extension AppStateStore {
     }
 
     public func showServerTerminal(_ entry: ServerEntry) {
-        guard let tabID = serverTerminalTabID(entry), let paneID = paneID(holdingTab: tabID),
-              let (_, session) = locate(paneID: paneID) else { return }
-        jumpToTab(sessionID: session.id, tabID: tabID)
+        guard let tabID = serverTerminalTabID(entry) else { return }
+        revealTab(id: tabID, from: nil)
     }
 
     private func wireState(_ entry: ServerEntry) -> (state: ServerState, pid: Int32?, exitCode: Int?) {

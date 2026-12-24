@@ -162,7 +162,7 @@ extension NotifyCommand: ChannelCommand {
         let place = "Batty on \(answer.mac ?? "the Mac showing this terminal")"
         switch (reply.result, reply.dropReason) {
         case (.recorded, _): return ["batty: shown in \(place)"]
-        case (.collapsed, _): return ["batty: shown in \(place), added to the same unread notification"]
+        case (.collapsed, _): return ["batty: shown in \(place), added to the same notification"]
         case (.dropped, .muted): return ["batty: not shown: this Session's notifications are muted in \(place)"]
         case (.dropped, .focused): return ["batty: not shown: the user is looking at that Tab in \(place)"]
         case (.dropped, nil), (nil, _): return nil

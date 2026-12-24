@@ -479,14 +479,7 @@ extension RemoteTerminalListModel {
                     request: .attach(terminalID: terminal.id, role: role), isAgreed: agreed, in: window) != nil
             },
             openInSplit: { server, request, agreed in store.openRemoteTerminalInSplit(on: server, request, isAgreed: agreed, in: window) != nil },
-            showTab: { tabID in
-                for window in store.windows {
-                    for session in window.sessions where session.tree.allPanes.contains(where: { $0.tabs.contains { $0.id == tabID } }) {
-                        store.jumpToTab(sessionID: session.id, tabID: tabID)
-                        return
-                    }
-                }
-            },
+            showTab: { tabID in store.revealTab(id: tabID, from: window) },
             tabOffers: { tabID in
                 store.remoteTabs().first { $0.id == tabID }.map { store.remoteTabOffers(for: $0) } ?? .none
             },

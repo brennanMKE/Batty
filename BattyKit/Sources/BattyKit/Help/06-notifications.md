@@ -22,11 +22,11 @@ Banners and feed rows drop status glyphs (such as Claude Code's ✳) from tab na
 
 A bell from a muted session appears in none of these places (see below).
 
-A bell in the tab you're looking at while Batty is in front shows nothing: no dot, no badge, no banner and no row in the feed — you saw it. If Batty is in the background, you get the banner and a row. A tab in a window that is minimized, covered or behind another Batty window (Settings included) counts as one you're not looking at; its bells are marked read when you come back to that window.
+A bell in the tab you're looking at while Batty is in front shows nothing: no dot, no badge, no banner and no row in the feed — you saw it. If Batty is in the background, you get the banner and a row; if it rings the same bell again before you come back, the row counts it and no second banner comes. A tab in a window that is minimized, covered or behind another Batty window (Settings included) counts as one you're not looking at; its bells are marked read when you come back to that window.
 
 ## Clearing notifications
 
-Bells clear automatically when you visit the tab they rang in. Clicking the terminal or the chip, hitting a tab or session hotkey, jumping panes with `Cmd-Option-←/→/↑/↓`, clicking a session in the sidebar, clicking a feed row, pressing `Cmd-Option-J`, or running `batty session|pane|tab focus` or `batty bell jump` removes that tab's rows from the bell feed and decrements the sidebar badge to match. When focus lands on a tab only because something else closed, its bells are marked read and their rows stay.
+Bells clear automatically when you visit the tab they rang in. Clicking the terminal or the chip, hitting a tab or session hotkey, jumping panes with `Cmd-Option-←/→/↑/↓`, clicking a session in the sidebar, clicking a feed row, pressing `Cmd-Option-J`, or running `batty session|pane|tab focus` or `batty bell jump` removes that tab's rows from the bell feed and decrements the sidebar badge to match. When focus lands on a tab only because something else closed, its bells are marked read and their rows stay. A bell's banner also leaves Notification Center once you have visited the tab, marked the bell read or closed the tab; clicking a banner that is still there opens its tab, or its session if the tab is closed.
 
 For a fresh slate, choose **Window > Mark All Bells Read** (or **Mark All Read** in the bell feed's header). Every unread count zeroes and every feed row is marked read in one shot; the rows stay in the feed.
 

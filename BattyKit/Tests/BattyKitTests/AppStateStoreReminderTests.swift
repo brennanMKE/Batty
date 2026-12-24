@@ -921,7 +921,7 @@ final class AppStateStoreReminderTests {
 
         #expect(store.firedReminders.unseenCount == 1)
         #expect(store.firedReminders.items.first?.seen == false)
-        #expect(target.unseenBellCount == 3)
+        #expect(target.unseenBellCount == 0, "a bell count goes even with no row behind it")
     }
 
     @Test func clearReadRemindersRemovesOnlyReadItemsAndNoPending() async throws {

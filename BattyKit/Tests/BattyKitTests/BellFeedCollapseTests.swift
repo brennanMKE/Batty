@@ -268,4 +268,70 @@ struct BellFeedCollapseTests {
             Issue.record("expected .recorded for a system entry, got \(outcome)")
         }
     }
+
+    // MARK: - Read repeats (#1161)
+
+    private func isCollapsed(_ outcome: BellFeedStore.RecordOutcome) -> Bool {
+        if case .collapsed = outcome { true } else { false }
+    }
+
+    @Test func readRepeatsMergeUntilTheUserReturns() {
+        let store = BellFeedStore()
+        let tabID = UUID()
+        store.recordOrCollapse(makeEntry(tabID: tabID, message: "waiting", seen: true, timestamp: Self.base))
+        for n in 1...3 {
+            #expect(isCollapsed(store.recordOrCollapse(makeEntry(tabID: tabID, message: "waiting", seen: true, timestamp: Self.base.addingTimeInterval(Double(n))))))
+        }
+        #expect(!isCollapsed(store.recordOrCollapse(makeEntry(tabID: tabID, message: "other", seen: true, timestamp: Self.base))))
+        #expect(store.entries.count == 2)
+        #expect(store.entries.map(\.repeatCount).sorted() == [1, 4])
+        #expect(store.unseenCount == 0)
+    }
+
+    @Test func theSameTextAfterAReturnIsANewRow() {
+        let store = BellFeedStore()
+        let tabID = UUID(), other = UUID()
+        store.recordOrCollapse(makeEntry(tabID: tabID, message: "waiting", seen: true, timestamp: Self.base))
+        store.recordOrCollapse(makeEntry(tabID: other, message: "waiting", seen: true, timestamp: Self.base))
+
+        store.userReturned(toTabID: tabID)
+
+        #expect(!isCollapsed(store.recordOrCollapse(makeEntry(tabID: tabID, message: "waiting", seen: true, timestamp: Self.base.addingTimeInterval(1)))))
+        #expect(isCollapsed(store.recordOrCollapse(makeEntry(tabID: other, message: "waiting", seen: true, timestamp: Self.base.addingTimeInterval(1)))),
+                "a return to one Tab leaves another Tab's row open")
+        #expect(isCollapsed(store.recordOrCollapse(makeEntry(tabID: tabID, message: "waiting", seen: true, timestamp: Self.base.addingTimeInterval(2)))),
+                "the new row takes repeats")
+    }
+
+    /// What ends a program's question marks its row read, also one that was
+    /// read from the start, so the next question alerts again.
+    @Test(arguments: [false, true])
+    func aReadRowMarkedReadTakesNoMoreRepeats(all: Bool) {
+        let store = BellFeedStore()
+        let first = makeEntry(tabID: UUID(), message: "asks", seen: true, timestamp: Self.base)
+        store.recordOrCollapse(first)
+        if all { store.markAllSeen() } else { _ = store.markSeen(id: first.id) }
+        #expect(!isCollapsed(store.recordOrCollapse(makeEntry(tabID: first.tabID, message: "asks", seen: true, timestamp: Self.base.addingTimeInterval(1)))))
+        #expect(store.entries.count == 2)
+    }
+
+    @Test func readAndUnreadNeverMerge() {
+        let store = BellFeedStore()
+        let tabID = UUID()
+        store.recordOrCollapse(makeEntry(tabID: tabID, message: "waiting", seen: true, timestamp: Self.base))
+        #expect(!isCollapsed(store.recordOrCollapse(makeEntry(tabID: tabID, message: "waiting", timestamp: Self.base.addingTimeInterval(1)))))
+        #expect(isCollapsed(store.recordOrCollapse(makeEntry(tabID: tabID, message: "waiting", seen: true, timestamp: Self.base.addingTimeInterval(2)))))
+        #expect(store.entries.count == 2)
+        #expect(store.entries.first { $0.seen }?.repeatCount == 2)
+        #expect(store.entries.first { !$0.seen }?.repeatCount == 1)
+    }
+
+    @Test func readRepeatsPastTheWindowAreANewRow() {
+        let store = BellFeedStore()
+        let tabID = UUID()
+        for minutes in [0, 29, 31] {
+            store.recordOrCollapse(makeEntry(tabID: tabID, message: "waiting", seen: true, timestamp: Self.base.addingTimeInterval(Double(minutes) * 60)))
+        }
+        #expect(store.entries.map(\.repeatCount) == [1, 2])
+    }
 }

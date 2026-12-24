@@ -64,7 +64,8 @@ extension AppStateStore {
     }
 
     /// Reattaches a remote terminal in the Pane `remoteReconnectPlacement`
-    /// picks, and selects its Session and Tab. A stopped slot Tab is
+    /// picks, selects its Session and Tab, and brings their Window forward if
+    /// it isn't `window`. A stopped slot Tab is
     /// replaced in place. `isAgreed`: the user chose this terminal, which a
     /// program in one of ours started, for this Tab. Call from user-event handlers.
     @discardableResult
@@ -83,9 +84,7 @@ extension AppStateStore {
             tab = openRemoteTerminal(spec, inPaneID: placement.paneID)
         }
         guard let tab else { return nil }
-        if let (owner, location) = windows.lazy.compactMap({ w in w.locate(tabID: tab.id).map { (w, $0) } }).first {
-            owner.jumpToTab(sessionID: location.session.id, tabID: tab.id)
-        }
+        revealTab(id: tab.id, from: window)
         logger.notice("reattached remote tab \(tab.id, privacy: .public) by \(placement.ruleName, privacy: .public) on \(server.logLabel, privacy: .public)")
         return tab
     }
@@ -123,9 +122,7 @@ extension AppStateStore {
     @discardableResult
     func reconnectRemoteTerminal(server: RemoteServerRef, terminalID: String, role: TerminalRole, in window: WindowRuntime?) -> TabRuntime? {
         if let open = remoteTabs().first(where: { $0.remote?.terminalID == terminalID && $0.remote?.server.pin == server.pin }) {
-            if let (owner, location) = windows.lazy.compactMap({ w in w.locate(tabID: open.id).map { (w, $0) } }).first {
-                owner.jumpToTab(sessionID: location.session.id, tabID: open.id)
-            }
+            revealTab(id: open.id, from: window)
             return open
         }
         return reattachRemoteTerminal(on: server, terminalID: terminalID, labels: nil,

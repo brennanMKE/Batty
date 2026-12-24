@@ -302,7 +302,9 @@ struct CommandPaletteView: View {
         if store.reconnectLastTarget() != nil, focusedPane != nil {
             reconnectLast = {
                 guard let window = store.keyWindowOrFirstRegistered() else { return }
-                store.reconnectLastRemoteTerminal(in: window)
+                // The terminal may be open in another Window, which must not
+                // come forward while this one's sheet is still closing.
+                runAfterDismiss { store.reconnectLastRemoteTerminal(in: window) }
             }
         }
         return RemoteTerminalsMenu.paletteCommands(
@@ -322,7 +324,7 @@ struct CommandPaletteView: View {
             disconnected: state.isVisible ? store.remotePaletteReconnects() : [],
             reconnect: { entry in
                 guard let window = store.keyWindowOrFirstRegistered() else { return }
-                store.reconnectRemoteTerminal(server: entry.server, terminalID: entry.terminalID, role: .controller, in: window)
+                runAfterDismiss { store.reconnectRemoteTerminal(server: entry.server, terminalID: entry.terminalID, role: .controller, in: window) }
             },
             keyHint: { command in
                 switch command {
@@ -580,7 +582,7 @@ struct CommandPaletteView: View {
         case .endRemoteTerminal:
             store.requestEndRemoteTerminal(in: window)
         case .reconnectLastRemoteTerminal:
-            store.reconnectLastRemoteTerminal(in: window)
+            runAfterDismiss { store.reconnectLastRemoteTerminal(in: window) }
         }
     }
 }

@@ -56,6 +56,10 @@ struct BellDecisionRecord: Sendable, Equatable {
         /// repeat never reaches `notifier.post` at all, so those gates
         /// were never evaluated for it.
         case collapsedIntoUnread
+        /// The same for a bell that counts as read (the front Tab, with Batty
+        /// in the background): folded into a read row the user hasn't come
+        /// back to, whose banner is still the alert.
+        case collapsedIntoRead
     }
 
     enum Outcome: Sendable, Equatable {

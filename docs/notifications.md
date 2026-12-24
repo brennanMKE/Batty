@@ -281,11 +281,19 @@ Editor holds it), saving stays frozen until the next Window registers
   Session title as of the last set or edit. While Batty runs, the in-app
   post uses the fire-time title; only a post-quit delivery shows the older
   one.
-- **Taps.** `AppStateStore.handleNotificationTap` routes a known Bell Feed
+- **Taps** (#1160). A bell banner's `userInfo` carries the row's id and the
+  ids of its Session and Tab (`BellNotifier.bellUserInfo(for:)`); a scheduled
+  Reminder's carries the Reminder's and Session's ids and any Project's.
+  `AppStateStore.handleNotificationTap` routes a known Bell Feed
   entry to the jump; otherwise a Reminder whose Session is still live opens
-  that Session (`.openReminderSession`); otherwise a `projectID` that still exists opens or
+  that Session (`.openReminderSession`; a banner scheduled by an older Batty
+  has no Session id, so the pending or fired Reminder with its id names it);
+  otherwise a Tab that is still open is visited in whichever Window has it
+  (`.openTab`), and a closed Tab's Session is opened (`.openSession`);
+  otherwise a `projectID` that still exists opens or
   focuses that Project (`requestOpenProject`, trust prompt included);
-  otherwise Batty is only activated and a `notice` is logged. The notifier
+  otherwise Batty is only activated and a `notice` is logged. Each jump ends
+  in `activateWindow(_:)`, which also brings a minimized Window back. The notifier
   and its delegate are installed in `applicationWillFinishLaunching`
   (`AppStateStore.installNotifier()`) so a tap that launched Batty reaches
   the delegate.
@@ -321,7 +329,8 @@ AppStateStore.recordBell(forTabID:count:at:)   AppStateStore.recordDesktopNotifi
           |   banner)                                        |
           |                                                  |
           +--> otherwise recorded into BellFeedStore         |
-          |   (BellFeedStore caps at 200, newest first)      |
+          |   (caps at 200, newest first; a repeat merges    |
+          |   into its open row and posts no banner)         |
           |                                                  |
           +--> propagateUnseenForced(at:) (skipped if seen) <+
           |   bumps tab/pane/session unseenBellCount         |
@@ -362,9 +371,19 @@ A few important properties of this flow:
   the #0523 capture log still record it. With Batty in the background and
   that Window the last used one and visible, the same bell lands as
   already-seen and the banner posts. Every other bell lands as unseen.
-- **`BellFeedStore` is capped at 200 entries.** Oldest entries are
-  evicted when the cap is exceeded; see section 5 on auto-clear for
-  how this interacts with `markActiveTabSeen()`.
+- **A repeat merges into its row and posts no banner** (#0298, #1161).
+  `BellFeedStore.recordOrCollapse` adds 1 to `repeatCount` when a row of the
+  same Tab has the same text (or neither has any) and began at most 30
+  minutes earlier. An unread bell merges into an unread row
+  (`suppressed:collapsedIntoUnread`), a read one into a read row that the
+  user hasn't come back to (`suppressed:collapsedIntoRead`); the two never
+  mix. Coming back to the Tab or marking the row read ends that, so the same
+  words after it are a new row with a new banner.
+- **`BellFeedStore` is capped at 200 entries.** Over it, the oldest read row
+  goes first. With none, the oldest unread row of the Tab with the most
+  unread rows goes, so a Tab that rings a lot pushes out its own rows
+  (#1161). The row just added always stays. `onUnreadEvicted` names the
+  unread rows that went, and `AppStateStore` lowers their counts.
 - **Views read the Feed's stored aggregates, not `entries`.**
   `unseenCount` and `readCount` are stored, refreshed from `entries`'
   `didSet`, and written only when their value changes, so the toolbar
@@ -423,7 +442,7 @@ state, so a Window with only a corner showing counts as visible. The
 export (Settings) shows both facts as `windowVisible=` and `windowInUse=`.
 
 An unread entry adds 1 to `tab.unseenBellCount`, `pane.unseenBellCount`
-and `session.unseenBellCount`.
+and `session.unseenBellCount`, also when it merges into a row.
 
 **Coming back.** When a Window becomes key, becomes visible, or Batty becomes
 active, `AppStateStore.noteUserLooked(at:)` marks its front Tab's bells read,
@@ -507,13 +526,13 @@ What the method does:
    flips the entry's `seen` flag and decrements
    tab/pane/session aggregates via the private `decrementUnseen(for:)`
    helper.
-3. **Zeroes any residual `tab.unseenBellCount`.** Because
-   `BellFeedStore` is capped at 200 entries, older entries can be
-   evicted from the feed before they've been seen. The aggregate
-   counters on `TabRuntime` / `PaneRuntime` / `SessionRuntime` would
-   then point at entries that no longer exist. The residual sweep
-   subtracts whatever `tab.unseenBellCount` was from the pane and
-   session aggregates and resets the tab to zero.
+3. **Zeroes any residual `tab.unseenBellCount`.** A guard only: an
+   unread row that the cap pushes out lowers its counts itself
+   (section 3). The sweep subtracts whatever `tab.unseenBellCount` was
+   from the pane and session aggregates and resets the tab to zero.
+   `markAllBellsSeen()` zeroes every count in the same way.
+4. **Closes the Tab's read rows to repeats**
+   (`BellFeedStore.userReturned(toTabID:)`, section 3).
 
 The walk happens on `AppStateStore` (main actor) and mutates
 observable counts that drive the chip dot and sidebar badge — both UI
@@ -554,9 +573,17 @@ closed Tabs' rows just before the close and report them in the `--json`
 reply as `removedBellCount` and `removedUnreadBellCount`
 (`BellFeedStore.rowCounts(matchingTabIDs:)`). An agent's own `notify` rows
 go with its Tab, so the `notify` and `pane_close` tool descriptions tell
-agents to notify a Tab they will keep open. A tap on a macOS banner whose
-row is gone only activates Batty (`notificationTapRoute` returns
-`.activateOnly`); the delivered banner itself is not withdrawn.
+agents to notify a Tab they will keep open.
+
+**Banners leave with their rows (#1160).** A row's banner is taken back from
+Notification Center when the row is visited, marked read or cleared, when its
+Tab closes, and when the user comes back to its front Tab
+(`BellFeedStore.onEntriesSettled` → `AppStateStore.withdrawBanners` →
+`BellNotifying.withdraw(entryIDs:)`). A row the cap pushes out keeps its
+banner, since that alert still waits. Only banners of this launch are
+withdrawn (`postedBannerIDs`), and a visit without one makes no call to macOS.
+Quitting leaves them, by closing the last Window too when the terminals keep
+running: what rang still waits, and a click finds its Tab after the relaunch.
 
 With "Summarize notifications with AI" on, only rows from a program's
 OSC 9 / OSC 777 notification that carry text are summarized; command exit
@@ -680,7 +707,9 @@ Each row renders the timestamp, the path label `Session › Pane N › Tab
 Label`, and the optional `entry.displayText`: the summary or message,
 cleaned for display only of a repeated agent prefix ("Claude Code: Claude
 …" becomes "Claude …") and Markdown markers (backticks, `**`, `__`). The
-stored message stays raw. Unseen entries are
+stored message stays raw. `BellText.cleanMessage` cuts a longer text to its
+first 300 characters before it cleans it, for a row and a banner alike
+(#1164). Unseen entries are
 highlighted; seen entries are dimmed.
 
 Interactions:

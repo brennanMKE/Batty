@@ -52,6 +52,8 @@ public final class AppStateStore {
     /// kernel-level process-start-time lookup.
     public let launchDate = Date()
     @ObservationIgnored public var notifier: BellNotifying?
+    /// Bell Feed rows whose banner this launch posted and hasn't withdrawn.
+    @ObservationIgnored private var postedBannerIDs: Set<UUID> = []
     /// Fires every Session's Reminder, across all windows (`AppStateStore
     /// +Reminders.swift`). Not started observing system events here: the
     /// app delegate calls `observeSystemEvents()`, so a store built in a
@@ -1913,6 +1915,16 @@ public final class AppStateStore {
         }
         bellFeed.onEntriesRemoved = { [weak self] ids in
             self?.cancelSummarizations(forEntryIDs: ids)
+            self?.postedBannerIDs.subtract(ids)
+        }
+        bellFeed.onEntriesSettled = { [weak self] ids in
+            self?.withdrawBanners(forEntryIDs: ids)
+        }
+        bellFeed.onUnreadEvicted = { [weak self] entries in
+            guard let self else { return }
+            for entry in entries {
+                for window in self.windows { window.decrementUnseen(for: entry) }
+            }
         }
         reminderScheduler.onFire = { [weak self] firing in
             self?.fireReminder(firing)
@@ -2918,11 +2930,9 @@ public final class AppStateStore {
     /// forward — the cross-window bring-forward half of the focus verbs'
     /// activation. The XPC focus verbs are always the out-of-app case (an
     /// agent runs `batty` from a shell while the human is in another app or
-    /// Space), unlike `jumpToBellEntry`'s in-app feed-click path, where
-    /// Batty is already frontmost and `makeKeyAndOrderFront` alone
-    /// suffices. The correct precedent is `BellNotifier`'s
-    /// notification-tap path, which pairs the jump with
-    /// `NSApp.activate(ignoringOtherApps:)` for exactly this reason.
+    /// Space), and so is a click on a banner (`jumpToBellEntry`,
+    /// `openReminderSession`, a banner's Tab), hence
+    /// `NSApp.activate(ignoringOtherApps:)`.
     /// Also deminiaturizes first — `makeKeyAndOrderFront` does not restore
     /// a minimized window, so `pane focus` into one would otherwise be a
     /// silent visual no-op. A responder/app-activation-changing AppKit
@@ -2947,6 +2957,18 @@ public final class AppStateStore {
         }
         nsWindow.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Shows Tab `tabID` wherever it is open, and brings its Window forward
+    /// when that isn't `window`, the one the user acted in. A nil `window` is
+    /// `defaultTargetWindow()`: while a popover is key, the Window it belongs
+    /// to. Only for the user's own actions, and event-origin only, like
+    /// `activateWindow`.
+    func revealTab(id tabID: UUID, from window: WindowRuntime?) {
+        guard let owner = self.window(holdingTab: tabID), let location = owner.locate(tabID: tabID) else { return }
+        let actedIn = window ?? defaultTargetWindow()
+        owner.jumpToTab(sessionID: location.session.id, tabID: tabID)
+        if owner !== actedIn { activateWindow(owner) }
     }
 
     // MARK: - Bell event routing (global — searches across all windows)
@@ -3011,8 +3033,8 @@ public final class AppStateStore {
 
     /// Outcome of `recordCLINotification` — #0284's XPC `notify` verb.
     public enum NotifyOutcome: Equatable, Sendable {
-        /// The reply says whether the row was recorded, collapsed into an
-        /// unread row, or dropped (muted Session, or a Tab the user is
+        /// The reply says whether the row was recorded, collapsed into the
+        /// row of the same text, or dropped (muted Session, or a Tab the user is
         /// looking at).
         case posted(NotifyReply)
         /// No tab with that id exists in any window — the stale/unknown-id
@@ -3289,7 +3311,9 @@ public final class AppStateStore {
     }
 
     public func markBellSeen(id: UUID) {
-        guard let entry = bellFeed.markSeen(id: id) else { return }
+        let wasUnread = bellFeed.entries.contains { $0.id == id && !$0.seen }
+        // A row that was read already has left every unseen counter.
+        guard let entry = bellFeed.markSeen(id: id), wasUnread else { return }
         for window in windows {
             window.decrementUnseen(for: entry)
         }
@@ -3302,6 +3326,16 @@ public final class AppStateStore {
                 window.decrementUnseen(for: entry)
             }
         }
+        // Nothing is unread now, so no count may stay, whatever it drifted to.
+        for window in windows {
+            for session in window.sessions {
+                if session.unseenBellCount != 0 { session.unseenBellCount = 0 }
+                for pane in session.tree.allPanes {
+                    if pane.unseenBellCount != 0 { pane.unseenBellCount = 0 }
+                    for tab in pane.tabs where tab.unseenBellCount != 0 { tab.unseenBellCount = 0 }
+                }
+            }
+        }
     }
 
     /// A read row has already left every unseen counter, so none changes.
@@ -3309,10 +3343,12 @@ public final class AppStateStore {
         bellFeed.removeReadEntries()
     }
 
-    /// Jumps to the bell feed entry's owning window, makes it key and front
+    /// Navigates to the bell feed entry's session/pane/tab in its owning
+    /// window, then brings that window forward, from the Dock too
     /// (event-origin call — legal only from a user gesture such as a feed
-    /// click or notification tap, never from view-update code), then navigates
-    /// to the session/pane/tab. If the entry's window is no longer registered
+    /// click or notification tap, never from view-update code). In this order,
+    /// because a window that becomes key marks its front Tab's bells read, and
+    /// the user goes to this Tab. If the entry's window is no longer registered
     /// (the window was closed), the entry is marked seen and the jump no-ops.
     /// A system entry (`BellFeedEntry.systemID`, e.g. the footprint warning)
     /// takes the same no-op path — it never had an owning window to begin
@@ -3329,15 +3365,9 @@ public final class AppStateStore {
             markBellSeen(id: entry.id)
             return
         }
-        // Bring the owning window forward. makeKeyAndOrderFront is a
-        // responder-changing AppKit call: legal here because jumpToBellEntry
-        // is only called from feed-click / notification-tap event handlers.
-        if let nsWindow = nsWindow(for: owningWindowID) {
-            logger.info("jumpToBellEntry: making window \(owningWindowID.value, privacy: .public) key and front")
-            nsWindow.makeKeyAndOrderFront(nil)
-        }
         owningWindow.jumpToBellEntry(entry)
         owningWindow.noteUserSelection()
+        activateWindow(owningWindow)
     }
 
     /// Visits the newest unread row the way a row click does (mark read, then
@@ -4197,13 +4227,7 @@ public final class AppStateStore {
             recordDroppedBell(entry, at: location, trigger: trigger, battyActive: battyActive)
             return .dropped(location.session.notificationsMuted ? .muted : .focused)
         }
-        // #0298: a seen-at-creation bell always becomes its own entry —
-        // collapse only applies to still-unread repeats, so
-        // `recordOrCollapse` is skipped entirely rather than relying on it
-        // to find no candidate.
-        let outcome: BellFeedStore.RecordOutcome = entry.seen
-            ? .recorded(bellFeed.record(entry))
-            : bellFeed.recordOrCollapse(entry)
+        let outcome = bellFeed.recordOrCollapse(entry)
         if !entry.seen {
             window.propagateUnseenForced(at: location)
         }
@@ -4298,8 +4322,22 @@ public final class AppStateStore {
 
         guard let notifier else { return decision }
         guard !location.session.notificationsMuted else { return decision }
+        postedBannerIDs.insert(entry.id)
         notifier.post(for: entry, banner: bellBannerText(for: entry, at: location), playSound: playSound)
         return decision
+    }
+
+    /// Takes back the banners of rows the user has dealt with, so Notification
+    /// Center holds only what still waits. No call to macOS for a row without
+    /// one: this runs on every click in a terminal. None during a quit that
+    /// keeps the terminals: closing the last Window clears its rows too, but
+    /// what rang still waits, and a click finds its Tab after the relaunch.
+    private func withdrawBanners(forEntryIDs ids: Set<UUID>) {
+        guard hostQuit.state == .running else { return }
+        let posted = postedBannerIDs.intersection(ids)
+        guard !posted.isEmpty else { return }
+        postedBannerIDs.subtract(posted)
+        notifier?.withdraw(entryIDs: Array(posted))
     }
 
     /// The banner `postNotification` posts and the capture log records. The
@@ -4350,7 +4388,7 @@ public final class AppStateStore {
     /// process lifetime, with nothing bounding an OSC 9/777 or CLI
     /// `notify` body upstream.
     /// `forcedOutcome`: #0298's collapsed-repeat path (`postNotification`'s
-    /// caller passes `.suppressed(.collapsedIntoUnread)` here rather than
+    /// caller passes `.suppressed(.collapsedIntoUnread)` or `…IntoRead` here rather than
     /// letting this method compute the gate outcome as usual) — a collapsed
     /// repeat never reaches `notifier.post`, so the notifier/mute/settings
     /// gates below were never evaluated for it and reporting their verdict
@@ -4405,10 +4443,10 @@ public final class AppStateStore {
     }
 
     /// #0298: called instead of `postNotification` when `entry` collapsed
-    /// into an existing unread `BellFeedEntry` rather than becoming its own
+    /// into an existing `BellFeedEntry` rather than becoming its own
     /// row (`BellFeedStore.recordOrCollapse`'s `.collapsed` case). Still
-    /// records a #0297 decision — `outcome=suppressed:collapsedIntoUnread`
-    /// — so the export accounts for every bell, including ones that never
+    /// records a #0297 decision — `outcome=suppressed:collapsedIntoUnread`,
+    /// or `suppressed:collapsedIntoRead` for a read one — so the export accounts for every bell, including ones that never
     /// reached the notifier gates at all, but deliberately never calls
     /// `notifier.post`: the entire point of collapsing is to not re-post a
     /// system notification for a repeat the user hasn't acknowledged yet.
@@ -4418,7 +4456,7 @@ public final class AppStateStore {
         trigger: BellTriggerKind,
         battyActive: Bool
     ) -> BellDecisionRecord {
-        let decision = makeBellDecisionRecord(for: entry, at: location, trigger: trigger, battyActive: battyActive, forcedOutcome: .suppressed(.collapsedIntoUnread))
+        let decision = makeBellDecisionRecord(for: entry, at: location, trigger: trigger, battyActive: battyActive, forcedOutcome: .suppressed(entry.seen ? .collapsedIntoRead : .collapsedIntoUnread))
         bellDecisionHistory.record(decision)
         return decision
     }

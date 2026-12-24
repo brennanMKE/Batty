@@ -1,5 +1,6 @@
 // AppStateStoreServerTests.swift
 
+import AppKit
 import BattyXPCCore
 import Foundation
 import Testing
@@ -1081,6 +1082,38 @@ struct ServerEntryActionsTests {
         fixture.store.showServerTerminal(result.entry)
         #expect(fixture.session.tree.focusedPaneID == terminalID)
         #expect(fixture.pane(terminalID)?.activeTabID == reply.terminalTabID)
+    }
+
+    @Test func showServerTerminalInAnotherWindowBringsItForward() throws {
+        let fixture = ServerStoreFixture()
+        let entry = try fixture.start().entry
+        let tabID = try #require(fixture.store.serverTerminalTabID(entry))
+        let owner = fixture.store.windows[0]
+        let other = fixture.store.openWindowRuntime(for: WindowID())
+        // Never shown. A registered Window is the one the user last used.
+        let nsWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        nsWindow.isReleasedWhenClosed = false
+        fixture.store.keyWindowProvider = { nil }
+        fixture.store.registerNSWindow(nsWindow, for: other.id)
+        #expect(fixture.store.defaultTargetWindow() === other, "precondition")
+        var activated: [WindowID] = []
+        fixture.store.windowActivationObserver = { activated.append($0.id) }
+        fixture.store.showServerTerminal(entry)
+        #expect(activated == [owner.id])
+        #expect(owner.locate(tabID: tabID)?.isFocused == true)
+    }
+
+    @Test func showServerTerminalInThisWindowActivatesNothing() throws {
+        let fixture = ServerStoreFixture()
+        let entry = try fixture.start().entry
+        let tabID = try #require(fixture.store.serverTerminalTabID(entry))
+        _ = fixture.store.openWindowRuntime(for: WindowID())
+        #expect(fixture.store.defaultTargetWindow() === fixture.store.windows[0], "precondition")
+        var activated: [WindowID] = []
+        fixture.store.windowActivationObserver = { activated.append($0.id) }
+        fixture.store.showServerTerminal(entry)
+        #expect(activated.isEmpty)
+        #expect(fixture.store.windows[0].locate(tabID: tabID)?.isFocused == true)
     }
 
     @Test func showTerminalIsANoOpForASharedServer() async throws {

@@ -152,7 +152,7 @@ struct RemoteNotifyRouteTests {
             let place = mac ?? "the Mac showing this terminal"
             for (reply, text) in [
                 (NotifyReply(result: .recorded, bellID: UUID()), "batty: shown in Batty on \(place)"),
-                (NotifyReply(result: .collapsed, bellID: UUID()), "batty: shown in Batty on \(place), added to the same unread notification"),
+                (NotifyReply(result: .collapsed, bellID: UUID()), "batty: shown in Batty on \(place), added to the same notification"),
                 (NotifyReply(result: .dropped, dropReason: .muted), "batty: not shown: this Session's notifications are muted in Batty on \(place)"),
                 (NotifyReply(result: .dropped, dropReason: .focused), "batty: not shown: the user is looking at that Tab in Batty on \(place)"),
             ] {

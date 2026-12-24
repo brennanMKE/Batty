@@ -80,4 +80,37 @@ struct BellJumpActionTests {
         #expect(f.row("o1")?.seen == false)
         #expect(f.store.bellFeed.unseenCount == unseenBefore - visitedRows)
     }
+
+    /// `activateWindow` also brings a minimized Window back.
+    @Test func aRowClickActivatesTheWindow() throws {
+        let f = try AppStateStoreBellCLITests.makeFixture()
+        f.window.selectedSessionID = f.other.id
+        let entry = try #require(f.row("a2"))
+        var activated: [WindowID] = []
+        var selectedThen: [UUID?] = []
+        f.store.windowActivationObserver = { activated.append($0.id); selectedThen.append($0.selectedSessionID) }
+        f.store.jumpToBellEntry(entry)
+        #expect(activated == [f.window.id])
+        #expect(selectedThen == [f.target.id], "the jump comes first: a Window that becomes key marks its front Tab read")
+    }
+
+    @Test func openReminderSessionActivatesTheWindow() throws {
+        let f = try AppStateStoreBellCLITests.makeFixture()
+        f.window.selectedSessionID = f.other.id
+        var activated: [WindowID] = []
+        var selectedThen: [UUID?] = []
+        f.store.windowActivationObserver = { activated.append($0.id); selectedThen.append($0.selectedSessionID) }
+        f.store.openReminderSession(sessionID: f.target.id)
+        #expect(activated == [f.window.id])
+        #expect(selectedThen == [f.target.id])
+    }
+
+    @Test func editingAReminderFromTheListActivatesTheWindow() throws {
+        let f = try AppStateStoreBellCLITests.makeFixture()
+        var activated: [WindowID] = []
+        f.store.windowActivationObserver = { activated.append($0.id) }
+        ReminderActions.openBarFromList(sessionID: f.target.id, store: f.store)
+        #expect(activated == [f.window.id])
+        #expect(f.window.reminderBarSessionID == f.target.id)
+    }
 }

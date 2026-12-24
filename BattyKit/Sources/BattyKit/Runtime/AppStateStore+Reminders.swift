@@ -195,6 +195,7 @@ extension AppStateStore {
             reminder: reminder,
             sessionTitle: session.title,
             projectID: session.projectID,
+            sessionID: session.id,
             playSound: SettingsPreference.resolvedBellSound(defaults: preferences)
         ))
     }
@@ -250,13 +251,27 @@ extension AppStateStore {
         if let entryID = payload.entryID, bellFeed.entries.contains(where: { $0.id == entryID }) {
             return .jumpToEntry(entryID)
         }
-        if payload.reminderID != nil, let sessionID = payload.sessionID, session(id: sessionID) != nil {
+        if let reminderID = payload.reminderID,
+           let sessionID = payload.sessionID ?? sessionID(ofReminder: reminderID), session(id: sessionID) != nil {
             return .openReminderSession(sessionID)
+        }
+        if let tabID = payload.tabID, window(holdingTab: tabID) != nil {
+            return .openTab(tabID)
+        }
+        if payload.reminderID == nil, let sessionID = payload.sessionID, session(id: sessionID) != nil {
+            return .openSession(sessionID)
         }
         if let projectID = payload.projectID, projectStore.project(id: projectID) != nil {
             return .openProject(projectID)
         }
         return .activateOnly
+    }
+
+    /// For a banner scheduled by a Batty that didn't put the Session's id in
+    /// it: the Session of the pending or fired Reminder with this id.
+    private func sessionID(ofReminder id: UUID) -> UUID? {
+        firedReminders.items.first { $0.id == id }?.sessionID
+            ?? windows.lazy.flatMap(\.sessions).first { $0.reminder?.id == id }?.id
     }
 
     /// A tap on any Batty notification. Batty itself is activated by the
@@ -271,8 +286,13 @@ extension AppStateStore {
             guard let entry = bellFeed.entries.first(where: { $0.id == id }) else { return }
             markBellSeen(id: id)
             jumpToBellEntry(entry)
-        case .openReminderSession(let sessionID):
+        case .openReminderSession(let sessionID), .openSession(let sessionID):
             openReminderSession(sessionID: sessionID)
+        case .openTab(let tabID):
+            guard let window = window(holdingTab: tabID), let location = window.locate(tabID: tabID) else { return }
+            window.jumpToTab(sessionID: location.session.id, tabID: tabID)
+            window.noteUserSelection()
+            activateWindow(window)
         case .openProject(let id):
             ProjectOpenPresenter.open(id: id, mode: .focusExistingOrOpen, in: self)
         case .activateOnly:
@@ -280,7 +300,7 @@ extension AppStateStore {
                 let why = payload.projectID == nil ? "no project" : "project gone"
                 logger.notice("handleNotificationTap: reminder \(reminderID, privacy: .public) has no live Session (\(why, privacy: .public)); activating only")
             } else if payload.entryID != nil {
-                logger.notice("handleNotificationTap: entry is no longer in the Bell Feed; activating only")
+                logger.notice("handleNotificationTap: the row, its Tab and its Session are gone; activating only")
             }
         }
     }
@@ -452,17 +472,15 @@ extension AppStateStore {
         firedReminders.remove(id: id)
     }
 
-    /// Makes the Session's Window key and front, then visits the Session as
-    /// the user left it. Event-origin only (a notification tap or a list
-    /// click): `makeKeyAndOrderFront` changes the responder chain.
+    /// Visits the Session as the user left it and brings its Window forward,
+    /// from the Dock too. Event-origin only (a notification tap or a list
+    /// click): `activateWindow` changes the responder chain.
     public func openReminderSession(sessionID: UUID) {
         guard let window = windowOwning(sessionID: sessionID) else {
             logger.notice("openReminderSession: session \(sessionID, privacy: .public) is gone")
             return
         }
-        if let nsWindow = nsWindow(for: window.id) {
-            nsWindow.makeKeyAndOrderFront(nil)
-        }
         window.jumpToReminderSession(sessionID)
+        activateWindow(window)
     }
 }

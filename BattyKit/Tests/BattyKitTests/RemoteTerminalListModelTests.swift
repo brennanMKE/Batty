@@ -618,4 +618,26 @@ struct RemoteTerminalListModelTests {
         await registry.refresh(pins: ["aa11"])
         #expect(f.access == ["aa11"])
     }
+
+    /// Show Tab, wired to the store as in the app (#1149).
+    @Test func showTabInAnotherWindowBringsItForward() async throws {
+        let (f, _) = await RemoteRelaunch.fixture(listing: [RemoteRelaunch.own("new", inputAt: 90)])
+        defer { f.tearDown() }
+        let server = try #require(f.store.remoteTerminalRegistry.serverRef(pin: "aa11"))
+        let other = f.store.openWindowRuntime(for: WindowID())
+        let pane = try #require(other.selectedSession?.focusedTerminalPane)
+        let spec = RemoteTabSpec(server: server, request: .attach(terminalID: "new", role: .observer), channel: FakeRemoteChannel(), clock: TestClock())
+        let open = try #require(f.store.openRemoteTerminal(spec, inPaneID: pane.id))
+        pane.activeTabID = pane.tabs[0].id
+        var activated: [WindowID] = []
+        f.store.windowActivationObserver = { activated.append($0.id) }
+
+        for window in [other, f.window] {
+            let model = RemoteTerminalListModel.live(store: f.store, window: window)
+            let row = try #require(model.sections(showAll: true).flatMap(\.groups).flatMap(\.rows).first { $0.openTabID == open.id })
+            #expect(await model.perform(.showTab, row: row, server: server))
+            #expect(pane.activeTabID == open.id)
+            #expect(activated == (window === other ? [] : [other.id]))
+        }
+    }
 }

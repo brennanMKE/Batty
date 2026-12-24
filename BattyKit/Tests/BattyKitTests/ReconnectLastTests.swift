@@ -103,4 +103,56 @@ struct ReconnectLastTests {
         #expect(f.store.remotePaletteReconnects().isEmpty)
         #expect(f.requests.isEmpty)
     }
+
+    // MARK: - A terminal in another Window (#1149)
+
+    private func observeActivations(_ f: RemoteCreateFixture) -> () -> [WindowID] {
+        final class Box { var ids: [WindowID] = [] }
+        let box = Box()
+        f.store.windowActivationObserver = { box.ids.append($0.id) }
+        return { box.ids }
+    }
+
+    @Test func showingARemoteTerminalOpenInAnotherWindowBringsThatWindowForward() async throws {
+        let (f, _) = await R.fixture(listing: [R.own("new", inputAt: 90)])
+        defer { f.tearDown() }
+        let server = try #require(f.store.remoteTerminalRegistry.serverRef(pin: "aa11"))
+        let other = f.store.openWindowRuntime(for: WindowID())
+        let spec = RemoteTabSpec(server: server, request: .attach(terminalID: "new", role: .observer), channel: FakeRemoteChannel(), clock: TestClock())
+        _ = try #require(f.store.openRemoteTerminal(spec, inPaneID: other.selectedSession!.tree.focusedPaneID))
+        let activated = observeActivations(f)
+        _ = f.store.reconnectRemoteTerminal(server: server, terminalID: "new", role: .controller, in: f.window)
+        #expect(activated() == [other.id])
+    }
+
+    @Test func showingARemoteTerminalOpenInThisWindowActivatesNothing() async throws {
+        let (f, _) = await R.fixture(listing: [R.own("new", inputAt: 90)])
+        defer { f.tearDown() }
+        let server = try #require(f.store.remoteTerminalRegistry.serverRef(pin: "aa11"))
+        _ = f.store.openWindowRuntime(for: WindowID())
+        let spec = RemoteTabSpec(server: server, request: .attach(terminalID: "new", role: .observer), channel: FakeRemoteChannel(), clock: TestClock())
+        let open = try #require(f.store.openRemoteTerminal(spec, inPaneID: f.firstPane.id))
+        f.firstPane.activeTabID = f.firstPane.tabs[0].id
+        let activated = observeActivations(f)
+        _ = f.store.reconnectRemoteTerminal(server: server, terminalID: "new", role: .controller, in: f.window)
+        #expect(f.firstPane.activeTabID == open.id)
+        #expect(activated().isEmpty)
+    }
+
+    /// The Pane that last showed it is in the other Window.
+    @Test func reattachingIntoAnotherWindowsSessionBringsThatWindowForward() async throws {
+        let (f, _) = await R.fixture(listing: [R.own("new", inputAt: 90)])
+        defer { f.tearDown() }
+        let server = try #require(f.store.remoteTerminalRegistry.serverRef(pin: "aa11"))
+        let other = f.store.openWindowRuntime(for: WindowID())
+        let pane = try #require(other.selectedSession?.focusedTerminalPane)
+        let spec = RemoteTabSpec(server: server, request: .attach(terminalID: "new", role: .controller), channel: FakeRemoteChannel(), clock: TestClock())
+        let shown = try #require(f.store.openRemoteTerminal(spec, inPaneID: pane.id))
+        f.store.closeTab(id: shown.id)
+        #expect(f.store.remoteReconnectPlacement(pin: "aa11", terminalID: "new", labels: nil, in: f.window) == .rememberedPane(paneID: pane.id), "precondition")
+        let activated = observeActivations(f)
+        let tab = try #require(f.store.reconnectRemoteTerminal(server: server, terminalID: "new", role: .controller, in: f.window))
+        #expect(pane.activeTabID == tab.id)
+        #expect(activated() == [other.id])
+    }
 }

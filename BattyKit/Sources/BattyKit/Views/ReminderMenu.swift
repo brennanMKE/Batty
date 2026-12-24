@@ -49,15 +49,13 @@ enum ReminderActions {
 
     /// Edit from the Reminders popover: brings the Session's Window to the
     /// front and opens the bar there, leaving the selected Session alone.
-    /// Event-origin only (a popover click or key): `makeKeyAndOrderFront`
+    /// Event-origin only (a popover click or key): `activateWindow`
     /// changes the responder chain.
     static func openBarFromList(sessionID: UUID, store: AppStateStore) {
         guard let window = store.windowOwning(sessionID: sessionID),
               let session = window.sessions.first(where: { $0.id == sessionID })
         else { return }
-        if let nsWindow = store.nsWindow(for: window.id), !nsWindow.isKeyWindow {
-            nsWindow.makeKeyAndOrderFront(nil)
-        }
+        store.activateWindow(window)
         openBar(for: session, in: window, windowHasAttachedSheet: store.windowHasAttachedSheet(window.id))
     }
 

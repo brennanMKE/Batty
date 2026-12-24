@@ -189,6 +189,73 @@ nonisolated final class MultiWindowCLITests: XCTestCase {
                       "navigating to the Session should clear its unseen badge: \(String(describing: unseenBadge()))")
     }
 
+    /// A row click only ordered the Window front, which leaves a minimized
+    /// one in the Dock (#1160).
+    @MainActor
+    func testBellFeedRowClickRestoresAMinimizedWindow() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer { app.terminate() }
+        let first = try XCTUnwrap(initial.selectedSession)
+        let tab = try XCTUnwrap(first.pane(first.focusedPaneID)?.activeTabID)
+        let identifiers = try openSecondWindow(in: app)
+        let windowA = BattyUITestHarness.window(withIdentifier: identifiers.original, in: app)
+        let windowB = BattyUITestHarness.window(withIdentifier: identifiers.added, in: app)
+
+        // `tab focus` brings window A forward, so its button can be clicked.
+        BattyCLI.runExpectingSuccess(["tab", "focus", tab.uuidString])
+        XCTAssertTrue(waitFor({ windowA.isHittable }, timeout: 10), "window A should be in front")
+        windowA.buttons[XCUIIdentifierMinimizeWindow].click()
+        XCTAssertTrue(waitFor({ !windowA.isHittable }, timeout: 10), "window A did not miniaturize")
+        BattyCLI.runExpectingSuccess(["notify", "--title", "need you", "--tab", tab.uuidString])
+
+        let bell = windowB.toolbars.buttons["Bell Feed"].firstMatch
+        XCTAssertTrue(bell.waitForExistence(timeout: 10), "window B has no Bell Feed toolbar button")
+        bell.click()
+        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count == 1 }, timeout: 10), "the bell added no row")
+        try XCTUnwrap(BattyScreen.elements(withPrefix: "bell-feed-entry.", in: app).first).click()
+
+        XCTAssertTrue(waitFor({ windowA.exists && windowA.isHittable }, timeout: 10), "the click did not bring window A back from the Dock")
+    }
+
+    // MARK: - A terminal in another Window
+
+    /// Show Terminal selected the Tab in the other Window and left that Window
+    /// in the Dock (#1149).
+    @MainActor
+    func testShowTerminalFromTheServerListBringsItsWindowForward() throws {
+        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
+        defer { app.terminate() }
+        let first = try XCTUnwrap(initial.selectedSession)
+        let identifiers = try openSecondWindow(in: app)
+        let windowA = BattyUITestHarness.window(withIdentifier: identifiers.original, in: app)
+        let windowB = BattyUITestHarness.window(withIdentifier: identifiers.added, in: app)
+
+        // The server needn't listen for its row to offer Show Terminal.
+        let result = BattyCLI.run(["server", "start", "--port", "18149", "--pane", first.focusedPaneID.uuidString, "--json", "--", "sleep", "600"])
+        XCTAssertEqual(result.status, 0, result.summary)
+        let json = try XCTUnwrap(CLITopology.jsonObject(in: result.output), result.summary)
+        let server = try XCTUnwrap(json["serverID"] as? String, result.summary)
+        let terminal = try XCTUnwrap((json["terminalPaneID"] as? String).flatMap(UUID.init(uuidString:)), result.summary)
+
+        BattyCLI.runExpectingSuccess(["session", "focus", first.id.uuidString])
+        XCTAssertTrue(waitFor({ windowA.isHittable }, timeout: 10), "window A should be in front")
+        windowA.buttons[XCUIIdentifierMinimizeWindow].click()
+        XCTAssertTrue(waitFor({ !windowA.isHittable }, timeout: 10), "window A did not miniaturize")
+
+        let servers = windowB.descendants(matching: .any)["toolbar.servers"].firstMatch
+        XCTAssertTrue(servers.waitForExistence(timeout: 10), "window B has no Servers toolbar button")
+        servers.click()
+        let row = BattyScreen.element("servers.row.\(server)", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "no Servers row")
+        row.descendants(matching: .any).matching(identifier: "servers.row-menu").firstMatch.click()
+        let item = app.menuItems["servers.row.show-terminal"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "the row offers no Show Terminal")
+        item.click()
+
+        XCTAssertTrue(waitFor({ windowA.exists && windowA.isHittable }, timeout: 10), "Show Terminal did not bring window A forward")
+        XCTAssertNotNil(BattyCLI.waitForTopology { $0.session(first.id)?.focusedPaneID == terminal }, "the server's terminal is not focused")
+    }
+
     // MARK: - Bell from a Window behind Settings
 
     /// With Settings in front, a notification from the front Tab of the

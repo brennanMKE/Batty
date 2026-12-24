@@ -26,7 +26,7 @@ public struct BellFeedEntry: Codable, Sendable, Hashable, Identifiable {
     /// represents. Starts at 1; `BellFeedStore.recordOrCollapse` increments
     /// it in place instead of appending a new entry when a repeat matches
     /// the collapse rule (same `tabID`, identical `message` including
-    /// `nil`-vs-`nil` for bare BEL, still unseen, within
+    /// `nil`-vs-`nil` for bare BEL, still unseen or not come back to, within
     /// `BellFeedStore.collapseWindow`). `BellFeedStore` itself is never
     /// restored from disk today, but `BellFeedEntry` is still exercised
     /// through raw `JSONDecoder` in tests simulating older data shapes
@@ -169,7 +169,7 @@ public final class BellFeedStore {
     public static let collapseWindow: TimeInterval = 30 * 60
 
     /// Result of `recordOrCollapse`: either a brand-new entry was appended
-    /// (`recorded`), or a repeat matched an existing unread entry and was
+    /// (`recorded`), or a repeat matched an existing entry and was
     /// folded into it in place (`collapsed`) — its `repeatCount`
     /// incremented and its `timestamp` refreshed to the repeat's own,
     /// rather than a new row appended.
@@ -215,25 +215,82 @@ public final class BellFeedStore {
     /// `updateSummary`. Set by `AppStateStore` to cancel those rows'
     /// summarizations.
     @ObservationIgnored var onEntriesRemoved: ((Set<UUID>) -> Void)?
+    /// Called with the ids of rows the user has dealt with: marked read,
+    /// cleared, their Tab visited, come back to, or closed. `AppStateStore`
+    /// withdraws their banners. A row the cap pushes out isn't among them,
+    /// since its alert still waits.
+    @ObservationIgnored var onEntriesSettled: ((Set<UUID>) -> Void)?
+    /// Called with the unread rows the cap pushed out, whose unseen counts
+    /// `AppStateStore` then lowers. `onEntriesRemoved` names them too.
+    @ObservationIgnored var onUnreadEvicted: (([BellFeedEntry]) -> Void)?
+
+    /// Rows recorded as read whose Tab the user hasn't come back to since: the
+    /// only read rows a repeat merges into. A row leaves the set when the user
+    /// returns or marks it read, so the same text after that alerts again.
+    @ObservationIgnored private var openReadIDs: Set<UUID> = []
 
     public init(entries: [BellFeedEntry] = []) {
-        self.entries = entries.sorted { $0.timestamp > $1.timestamp }
-        if self.entries.count > Self.cap {
-            self.entries.removeLast(self.entries.count - Self.cap)
-        }
+        var sorted = entries.sorted { $0.timestamp > $1.timestamp }
+        _ = Self.evictOverCap(&sorted)
+        self.entries = sorted
         refreshAggregates()
+    }
+
+    /// Brings `entries` down to `cap`: the oldest read row goes first. With
+    /// none, it is the oldest unread row of the Tab that has the most, so a
+    /// Tab that rings a lot pushes out its own rows and not the one row of a
+    /// Session that waits. `keeping` never goes.
+    private static func evictOverCap(_ entries: inout [BellFeedEntry], keeping newID: UUID? = nil) -> [BellFeedEntry] {
+        var evicted: [BellFeedEntry] = []
+        while entries.count > cap {
+            let candidates = entries.indices.filter { entries[$0].id != newID }
+            func oldest(_ indices: [Int]) -> Int? {
+                indices.min { entries[$0].timestamp < entries[$1].timestamp }
+            }
+            var index = oldest(candidates.filter { entries[$0].seen })
+            if index == nil {
+                let unreadPerTab = Dictionary(entries.lazy.filter { !$0.seen }.map { ($0.tabID, 1) }, uniquingKeysWith: +)
+                let most = candidates.map { unreadPerTab[entries[$0].tabID] ?? 0 }.max()
+                index = oldest(candidates.filter { unreadPerTab[entries[$0].tabID] == most })
+            }
+            guard let index else { break }
+            evicted.append(entries.remove(at: index))
+        }
+        return evicted
     }
 
     @discardableResult
     public func record(_ entry: BellFeedEntry) -> BellFeedEntry {
-        entries.insert(entry, at: 0)
-        if entries.count > Self.cap {
-            let evicted = Set(entries[Self.cap...].map(\.id))
-            entries.removeLast(entries.count - Self.cap)
-            pruneRatingState()
-            onEntriesRemoved?(evicted)
+        var updated = entries
+        updated.insert(entry, at: 0)
+        let evicted = Self.evictOverCap(&updated, keeping: entry.id)
+        entries = updated
+        if entry.seen, entry.tabID != BellFeedEntry.systemID { openReadIDs.insert(entry.id) }
+        if !evicted.isEmpty {
+            noteRemoved(evicted)
+            let unread = evicted.filter { !$0.seen }
+            if !unread.isEmpty { onUnreadEvicted?(unread) }
         }
         return entry
+    }
+
+    private func noteRemoved(_ removed: [BellFeedEntry]) {
+        let ids = Set(removed.map(\.id))
+        openReadIDs.subtract(ids)
+        pruneRatingState()
+        onEntriesRemoved?(ids)
+    }
+
+    /// The user came back to Tab `tabID`: its read rows take no more repeats.
+    /// Writes no observed state.
+    func userReturned(toTabID tabID: UUID) {
+        settle(Set(entries.lazy.filter { $0.tabID == tabID }.map(\.id)))
+    }
+
+    private func settle(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        openReadIDs.subtract(ids)
+        onEntriesSettled?(ids)
     }
 
     func markCaptured(_ id: UUID) {
@@ -262,8 +319,8 @@ public final class BellFeedStore {
     }
 
     /// #0298: records `entry` unless it is a redundant repeat of an
-    /// existing still-unread entry, in which case that entry absorbs it
-    /// instead of a duplicate row being appended.
+    /// existing entry, in which case that entry absorbs it instead of a
+    /// duplicate row being appended.
     ///
     /// Matching rule (the user's settled decision, see `issues/0298.md`):
     /// same `tabID` (never global — two unrelated Sessions can share
@@ -271,7 +328,7 @@ public final class BellFeedStore {
     /// input"), identical `message` including `nil == nil` for bare BEL
     /// (deliberate: a bare bell carries no information beyond "it rang
     /// again," and collapsing a BEL flood is this issue's motivating case),
-    /// the candidate still unseen, and within `collapseWindow` of the
+    /// the candidate still open (below), and within `collapseWindow` of the
     /// candidate's **`firstOccurrenceAt`** — deliberately not its current
     /// `timestamp`. Matching against `timestamp` lets the window slide
     /// forward on every collapse, so a chain of individually-compliant
@@ -293,20 +350,18 @@ public final class BellFeedStore {
     /// `summary` are left untouched: the point is this is still the *same*
     /// unread thing, just rung again.
     ///
-    /// Deliberately never attempts to match against `entry` itself being
-    /// seen-at-creation (i.e. call this only when the incoming occurrence
-    /// is not effectively seen) — a bell arriving while its tab is
-    /// currently focused is a distinct "seen" event, and in practice any
-    /// earlier unread entry for that tab would already have been marked seen by
-    /// `WindowRuntime.markActiveTabSeen` the moment focus moved there, or
-    /// removed by `WindowRuntime.visitFocusedTab` on a real visit.
+    /// Read and unread never merge with each other. An unread `entry` merges
+    /// into an unread row. A read one (the front Tab, with Batty in the
+    /// background) merges into a row in `openReadIDs`, so a run of the same
+    /// bell gives one row and one banner until the user comes back.
     @discardableResult
     public func recordOrCollapse(_ entry: BellFeedEntry, collapseWindow: TimeInterval = collapseWindow) -> RecordOutcome {
         guard entry.tabID != BellFeedEntry.systemID else {
             return .recorded(record(entry))
         }
         guard let matchIndex = entries.firstIndex(where: { candidate in
-            !candidate.seen
+            candidate.seen == entry.seen
+                && (!candidate.seen || openReadIDs.contains(candidate.id))
                 && candidate.tabID == entry.tabID
                 && candidate.message == entry.message
                 && abs(entry.timestamp.timeIntervalSince(candidate.firstOccurrenceAt)) <= collapseWindow
@@ -326,6 +381,7 @@ public final class BellFeedStore {
 
     public func markSeen(id: UUID) -> BellFeedEntry? {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return nil }
+        settle([id])
         guard !entries[index].seen else { return entries[index] }
         entries[index].seen = true
         return entries[index]
@@ -333,6 +389,7 @@ public final class BellFeedStore {
 
     @discardableResult
     public func markAllSeen() -> [BellFeedEntry] {
+        settle(Set(entries.map(\.id)))
         let touched = entries.enumerated().compactMap { idx, entry -> BellFeedEntry? in
             guard !entry.seen else { return nil }
             entries[idx].seen = true
@@ -379,8 +436,8 @@ public final class BellFeedStore {
         // notifies; this runs on every terminal click (#0556).
         guard !removed.isEmpty else { return [] }
         entries.removeAll { tabIDs.contains($0.tabID) }
-        pruneRatingState()
-        onEntriesRemoved?(Set(removed.map(\.id)))
+        settle(Set(removed.map(\.id)))
+        noteRemoved(removed)
         return removed
     }
 
@@ -392,8 +449,8 @@ public final class BellFeedStore {
         // notifies (#0556).
         guard !removed.isEmpty else { return [] }
         entries.removeAll(where: \.seen)
-        pruneRatingState()
-        onEntriesRemoved?(Set(removed.map(\.id)))
+        settle(Set(removed.map(\.id)))
+        noteRemoved(removed)
         return removed
     }
 }

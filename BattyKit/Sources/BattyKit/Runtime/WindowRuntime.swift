@@ -1730,6 +1730,7 @@ public final class WindowRuntime {
         // makes that explicit instead of incidental.
         guard let session = selectedSession, let pane = session.focusedTerminalPane else { return }
         let tabID = pane.activeTabID
+        bellFeed.userReturned(toTabID: tabID)
         let entriesToClear = bellFeed.entries.filter { $0.tabID == tabID && !$0.seen }
         for entry in entriesToClear {
             if let cleared = bellFeed.markSeen(id: entry.id) {

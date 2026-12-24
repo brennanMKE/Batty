@@ -60,4 +60,26 @@ struct CommandPaletteRemoteTests {
         closed.optIn = false
         #expect(commands(f, state: closed, disconnected: [RemotePaletteReconnect(server: server, terminalID: "t1", name: "zsh")]).isEmpty)
     }
+
+    /// The terminal may be in another Window, which can't come forward while
+    /// the palette's sheet is still closing (#1149).
+    @Test func reconnectRowsWaitForThePaletteToClose() async throws {
+        let (f, _) = await R.fixture(listing: [R.own("new", inputAt: 90), R.own("old", inputAt: 10)])
+        defer { f.tearDown() }
+        let menuState = state(f)
+        var waiting: [@MainActor () -> Void] = []
+        let view = CommandPaletteView(isPresented: .constant(true), store: f.store, afterDismiss: { waiting.append($0) }, remoteMenuState: { menuState })
+        let rows = view.allCommands
+        try #require(rows.first { $0.id == "remote.reconnect.aa11.old" }).action()
+        #expect(f.requests.isEmpty)
+        #expect(waiting.count == 1)
+        waiting.popLast()?()
+        #expect(f.requests.map(\.1) == [.restore(terminalID: "old", savedRole: .controller)])
+
+        view.dispatch(.reconnectLastRemoteTerminal)
+        #expect(f.requests.count == 1)
+        #expect(waiting.count == 1)
+        waiting.popLast()?()
+        #expect(f.requests.last?.1 == .restore(terminalID: "new", savedRole: .controller))
+    }
 }

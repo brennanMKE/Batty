@@ -121,4 +121,102 @@ struct AppStateStoreBellCollapseTests {
         #expect(store.bellFeed.entries[0].repeatCount == 3)
         #expect(notifier.postedEntries.count == 1)
     }
+
+    // MARK: - A front Tab that keeps ringing in the background (#1161)
+
+    private struct Noisy {
+        let store: AppStateStore
+        let notifier: SpyBellNotifier
+        let noisy: TabRuntime
+        let waiting: SessionRuntime
+        var waitingTab: TabRuntime { waiting.focusedPaneAnyKind.activeTab! }
+    }
+
+    /// Batty in the background: `noisy` is the front Tab, `waiting` a Session
+    /// behind it.
+    private func makeNoisy() -> Noisy {
+        let notifier = SpyBellNotifier()
+        let store = AppStateStore(notifier: notifier)
+        store.isBattyActiveProvider = { false }
+        let window = store.windows[0]
+        let waiting = window.addSession(title: "waiting")
+        window.selectedSessionID = window.sessions[0].id
+        return Noisy(store: store, notifier: notifier, noisy: window.sessions[0].focusedPaneAnyKind.activeTab!, waiting: waiting)
+    }
+
+    @Test func aNoisyTabDoesNotEraseOtherTabsUnreadRows() {
+        let f = makeNoisy()
+        f.store.requestDesktopNotification(in: f.waitingTab, title: "", body: "Claude needs your permission")
+        #expect(f.store.bellFeed.unseenCount == 1)
+
+        f.store.ringBell(in: f.noisy, times: BellFeedStore.cap)
+
+        #expect(f.store.bellFeed.unseenCount == 1)
+        #expect(f.waiting.unseenBellCount == f.store.bellFeed.unseenCount(forSessionID: f.waiting.id))
+        #expect(f.notifier.postedEntries.count == 2)
+        f.store.markAllBellsSeen()
+        #expect(f.waiting.unseenBellCount == 0)
+    }
+
+    @Test func aReadRepeatPostsOneBanner() {
+        let f = makeNoisy()
+        for _ in 0..<3 { f.store.requestDesktopNotification(in: f.noisy, title: "", body: "waiting") }
+        #expect(f.store.bellFeed.entries.map(\.repeatCount) == [3])
+        #expect(f.store.bellFeed.entries.first?.seen == true)
+        #expect(f.notifier.postedEntries.count == 1)
+        #expect(f.store.bellDecisionHistory.records.map(\.outcome)
+            == [.submitted, .suppressed(.collapsedIntoRead), .suppressed(.collapsedIntoRead)])
+        #expect(f.noisy.unseenBellCount == 0)
+    }
+
+    @Test func theSameTextAfterAReturnPostsAgain() {
+        let f = makeNoisy()
+        f.store.requestDesktopNotification(in: f.noisy, title: "", body: "waiting")
+        // What a return to the Window runs (`noteUserLooked(at:)`).
+        f.store.windows[0].markFrontTabBellsSeen()
+        f.store.requestDesktopNotification(in: f.noisy, title: "", body: "waiting")
+        #expect(f.store.bellFeed.entries.count == 2)
+        #expect(f.notifier.postedEntries.count == 2)
+    }
+
+    @Test func evictionLowersTheBadges() {
+        let f = makeNoisy()
+        let window = f.store.windows[0]
+        let pane = f.waiting.focusedPaneAnyKind
+        f.store.ringBell(in: f.waitingTab, times: 3)
+        #expect(f.store.bellFeed.entries.map(\.repeatCount) == [3])
+        for n in 0..<BellFeedStore.cap {
+            f.store.requestDesktopNotification(in: f.waitingTab, title: "", body: "text \(n)")
+        }
+        #expect(!f.store.bellFeed.entries.contains { $0.message == nil }, "precondition: the row of three is gone")
+        #expect(f.waitingTab.unseenBellCount == BellFeedStore.cap)
+        #expect(pane.unseenBellCount == BellFeedStore.cap)
+        #expect(f.waiting.unseenBellCount == BellFeedStore.cap)
+        #expect(window.sessions[0].unseenBellCount == 0)
+    }
+
+    @Test func markAllReadClearsEveryBadge() {
+        let f = makeNoisy()
+        f.store.ringBell(in: f.waitingTab, times: 3)
+        // Counts with no row behind them.
+        f.waitingTab.unseenBellCount += 2
+        f.waiting.focusedPaneAnyKind.unseenBellCount += 2
+        f.waiting.unseenBellCount += 2
+        f.store.markAllBellsSeen()
+        #expect(f.waitingTab.unseenBellCount == 0)
+        #expect(f.waiting.focusedPaneAnyKind.unseenBellCount == 0)
+        #expect(f.waiting.unseenBellCount == 0)
+    }
+
+    /// A click on a read row must not take other Tabs' counts with it.
+    @Test func markingAReadRowReadKeepsTheUnreadCounts() throws {
+        let f = makeNoisy()
+        let sibling = try #require(f.store.windows[0].sessions.first?.focusedPaneAnyKind.addTab())
+        f.store.windows[0].sessions[0].focusedPaneAnyKind.activeTabID = f.noisy.id
+        f.store.ringBell(in: f.noisy, times: 5)
+        f.store.requestDesktopNotification(in: sibling, title: "", body: "Claude needs your permission")
+        let read = try #require(f.store.bellFeed.entries.first { $0.seen })
+        f.store.markBellSeen(id: read.id)
+        #expect(f.store.windows[0].sessions[0].unseenBellCount == 1)
+    }
 }

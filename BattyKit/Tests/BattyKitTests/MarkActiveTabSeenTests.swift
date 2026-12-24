@@ -40,7 +40,7 @@ struct MarkActiveTabSeenTests {
         #expect(store.bellFeed.entries.allSatisfy { $0.seen })
     }
 
-    @Test func markActiveTabSeenZeroesTabEvenWhenEntryEvicted() async {
+    @Test func markActiveTabSeenZeroesCountsWithNoRowBehindThem() async {
         let store = AppStateStore()
         store.isBattyActiveProvider = { false }
         let focused = store.sessions[0]
@@ -54,15 +54,9 @@ struct MarkActiveTabSeenTests {
         store.ringBell(in: tab)
         #expect(tab.unseenBellCount == 1)
 
-        // ...then we overflow the feed cap with synthetic entries from a
-        // different tab so the original entry is evicted while the
-        // aggregates still hold the count.
-        let evictedSession = store.addSession(title: "Filler")!
-        let evictedPane = evictedSession.tree.allPanes[0]
-        let evictedTab = evictedPane.tabs[0]
-        for _ in 0..<(BellFeedStore.cap + 5) {
-            store.ringBell(in: evictedTab)
-        }
+        // ...then its row goes without lowering the counts. The cap can't do
+        // that any more (#1161); this pins the guard against drift.
+        store.bellFeed.removeEntries(matchingTabIDs: [tab.id])
 
         #expect(!store.bellFeed.entries.contains { $0.tabID == tab.id })
         #expect(tab.unseenBellCount == 1)

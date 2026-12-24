@@ -80,9 +80,27 @@ nonisolated enum BellText {
             .joined()
     }
 
+    /// The most characters of a message that a banner or a Bell Feed row
+    /// gets. Both show less.
+    static let displayLimit = 300
+
+    /// Cuts first: the Markdown patterns take time quadratic in the length of
+    /// a line with many unclosed markers.
     static func cleanMessage(_ text: String) -> String {
-        let cleaned = stripMarkdown(stripAgentPrefix(text)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? text : cleaned
+        let (shown, isCut) = cut(text)
+        let cleaned = stripMarkdown(stripAgentPrefix(shown)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (cleaned.isEmpty ? shown : cleaned) + (isCut ? "\u{2026}" : "")
+    }
+
+    /// The first `displayLimit` characters after any leading white space.
+    /// Unicode scalars are bounded too, since one character can be made of
+    /// thousands of them.
+    private static func cut(_ text: String) -> (text: String, isCut: Bool) {
+        let scalars = text.unicodeScalars[(text.firstIndex { !$0.isWhitespace } ?? text.startIndex)...]
+        let scalarEnd = scalars.index(scalars.startIndex, offsetBy: 4 * displayLimit, limitedBy: scalars.endIndex) ?? scalars.endIndex
+        let bounded = String(scalars[..<scalarEnd])
+        let end = bounded.index(bounded.startIndex, offsetBy: displayLimit, limitedBy: bounded.endIndex) ?? bounded.endIndex
+        return (String(bounded[..<end]), scalarEnd != scalars.endIndex || end != bounded.endIndex)
     }
 
     static func splitNotify(_ message: String) -> (title: String, body: String?) {

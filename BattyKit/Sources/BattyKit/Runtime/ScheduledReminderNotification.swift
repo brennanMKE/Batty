@@ -11,6 +11,7 @@ nonisolated public struct ScheduledReminderNotification: Sendable, Equatable {
     public static let reminderIDUserInfoKey = "co.sstools.Batty.reminderID"
     public static let projectIDUserInfoKey = "co.sstools.Batty.projectID"
     public static let sessionIDUserInfoKey = "co.sstools.Batty.sessionID"
+    public static let tabIDUserInfoKey = "co.sstools.Batty.tabID"
     public static let noteUserInfoKey = "co.sstools.Batty.reminderNote"
     public static let requesterNameUserInfoKey = "co.sstools.Batty.reminderRequesterName"
     public static let requesterPinUserInfoKey = "co.sstools.Batty.reminderRequesterPin"
@@ -21,6 +22,7 @@ nonisolated public struct ScheduledReminderNotification: Sendable, Equatable {
     public let body: String
     public let categoryIdentifier: String
     public let projectID: UUID?
+    public let sessionID: UUID
     public let playSound: Bool
     /// Trigger components. An instant Reminder is pinned to UTC so a time
     /// zone change does not move it; a Tomorrow Reminder carries no time
@@ -37,6 +39,7 @@ nonisolated public struct ScheduledReminderNotification: Sendable, Equatable {
         reminder: SessionReminder,
         sessionTitle: String,
         projectID: UUID?,
+        sessionID: UUID,
         playSound: Bool
     ) -> ScheduledReminderNotification {
         let components: DateComponents
@@ -65,13 +68,17 @@ nonisolated public struct ScheduledReminderNotification: Sendable, Equatable {
             body: text.body,
             categoryIdentifier: ReminderNotification.scheduledCategory,
             projectID: projectID,
+            sessionID: sessionID,
             playSound: playSound,
             dateComponents: components
         )
     }
 
     public var userInfo: [String: String] {
-        var info = [Self.reminderIDUserInfoKey: reminderID.uuidString]
+        var info = [
+            Self.reminderIDUserInfoKey: reminderID.uuidString,
+            Self.sessionIDUserInfoKey: sessionID.uuidString,
+        ]
         if let projectID {
             info[Self.projectIDUserInfoKey] = projectID.uuidString
         }
@@ -168,6 +175,7 @@ nonisolated public struct NotificationTapPayload: Sendable, Equatable {
     public var reminderID: UUID?
     public var projectID: UUID?
     public var sessionID: UUID?
+    public var tabID: UUID?
     public var note: String?
     public var requestedBy: ReminderRequester?
     public var action: NotificationAction
@@ -177,6 +185,7 @@ nonisolated public struct NotificationTapPayload: Sendable, Equatable {
         reminderID: UUID? = nil,
         projectID: UUID? = nil,
         sessionID: UUID? = nil,
+        tabID: UUID? = nil,
         note: String? = nil,
         requestedBy: ReminderRequester? = nil,
         action: NotificationAction = .default
@@ -185,6 +194,7 @@ nonisolated public struct NotificationTapPayload: Sendable, Equatable {
         self.reminderID = reminderID
         self.projectID = projectID
         self.sessionID = sessionID
+        self.tabID = tabID
         self.note = note
         self.requestedBy = requestedBy
         self.action = action
@@ -204,6 +214,7 @@ nonisolated public struct NotificationTapPayload: Sendable, Equatable {
             reminderID: uuid(ScheduledReminderNotification.reminderIDUserInfoKey),
             projectID: uuid(ScheduledReminderNotification.projectIDUserInfoKey),
             sessionID: uuid(ScheduledReminderNotification.sessionIDUserInfoKey),
+            tabID: uuid(ScheduledReminderNotification.tabIDUserInfoKey),
             note: userInfo[ScheduledReminderNotification.noteUserInfoKey] as? String,
             requestedBy: ReminderRequester(
                 storedName: userInfo[ScheduledReminderNotification.requesterNameUserInfoKey] as? String,
@@ -227,6 +238,10 @@ nonisolated public struct NotificationTapPayload: Sendable, Equatable {
 nonisolated public enum NotificationTapRoute: Equatable, Sendable {
     case jumpToEntry(UUID)
     case openReminderSession(UUID)
+    /// A bell banner whose row has left the Bell Feed: its Tab, else (the Tab
+    /// was closed) its Session.
+    case openTab(UUID)
+    case openSession(UUID)
     case openProject(UUID)
     case activateOnly
 }

@@ -47,7 +47,7 @@ public nonisolated struct NotifyRequest: Codable, Sendable, Equatable {
 
 /// Says what became of the notification. `bellID` is the Bell Feed row's
 /// `id` as `bell list` reports it: the new row, or for `collapsed` the
-/// unread row it merged into; nil when `dropped`. `dropReason` is set only
+/// row it merged into; nil when `dropped`. `dropReason` is set only
 /// when `dropped`. The ids name the Tab it was attributed to, which may be
 /// the app's fallback rather than one the caller named. Every field is
 /// optional so an older app's empty reply still decodes.

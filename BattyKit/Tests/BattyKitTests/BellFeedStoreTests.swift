@@ -91,6 +91,83 @@ struct BellFeedStoreTests {
         #expect(store.unseenCount(forTabID: tabA) == 2)
         #expect(store.unseenCount(forTabID: tabB) == 1)
     }
+
+    // MARK: - The cap
+
+    private func time(_ seconds: Int) -> Date { Date(timeIntervalSince1970: 1_000_000 + TimeInterval(seconds)) }
+
+    @Test func readRowsAreEvictedBeforeUnreadOnes() {
+        let store = BellFeedStore()
+        let waiting = makeEntry(timestamp: time(0))
+        store.record(waiting)
+        let read = (1..<BellFeedStore.cap).map { makeEntry(seen: true, timestamp: time($0)) }
+        read.forEach { store.record($0) }
+
+        store.record(makeEntry(timestamp: time(1_000)))
+        store.record(makeEntry(seen: true, timestamp: time(1_001)))
+
+        #expect(store.entries.count == BellFeedStore.cap)
+        #expect(store.entries.last?.id == waiting.id)
+        #expect(!store.entries.contains { $0.id == read[0].id || $0.id == read[1].id }, "the oldest read rows go")
+        #expect(store.entries.contains { $0.id == read[2].id })
+    }
+
+    @Test func aChattyTabEvictsItsOwnRows() {
+        let store = BellFeedStore()
+        let waiting = makeEntry(timestamp: time(0))
+        store.record(waiting)
+        let chatty = UUID()
+        let rows = (1...BellFeedStore.cap).map { makeEntry(tabID: chatty, timestamp: time($0)) }
+        rows.forEach { store.record($0) }
+
+        #expect(store.entries.count == BellFeedStore.cap)
+        #expect(store.entries.last?.id == waiting.id)
+        #expect(!store.entries.contains { $0.id == rows[0].id })
+        #expect(store.entries.contains { $0.id == rows[1].id })
+    }
+
+    @Test func theNewRowIsNeverEvicted() {
+        let store = BellFeedStore()
+        let first = makeEntry(timestamp: time(1))
+        store.record(first)
+        for n in 2...BellFeedStore.cap { store.record(makeEntry(timestamp: time(n))) }
+
+        // The only read row, and the oldest of all.
+        let new = makeEntry(seen: true, timestamp: time(0))
+        store.record(new)
+
+        #expect(store.entries.count == BellFeedStore.cap)
+        #expect(store.entries.first?.id == new.id)
+        #expect(!store.entries.contains { $0.id == first.id })
+    }
+
+    @Test func evictedUnreadRowsAreReported() {
+        let store = BellFeedStore()
+        var unread: [UUID] = [], removed: [UUID] = []
+        store.onUnreadEvicted = { unread += $0.map(\.id) }
+        store.onEntriesRemoved = { removed += $0 }
+        let read = makeEntry(seen: true, timestamp: time(0))
+        let oldest = makeEntry(timestamp: time(1))
+        store.record(read)
+        store.record(oldest)
+        for n in 2...BellFeedStore.cap { store.record(makeEntry(timestamp: time(n))) }
+        #expect(removed == [read.id])
+        #expect(unread.isEmpty)
+
+        store.record(makeEntry(timestamp: time(1_000)))
+        #expect(removed == [read.id, oldest.id])
+        #expect(unread == [oldest.id])
+    }
+
+    @Test func aFeedLoadedOverTheCapKeepsUnreadRows() {
+        let waiting = makeEntry(timestamp: time(0))
+        let read = (1...BellFeedStore.cap + 4).map { makeEntry(seen: true, timestamp: time($0)) }
+        let store = BellFeedStore(entries: [waiting] + read)
+        #expect(store.entries.count == BellFeedStore.cap)
+        #expect(store.entries.last?.id == waiting.id)
+        #expect(store.entries.first?.id == read.last?.id)
+        #expect(store.unseenCount == 1)
+    }
 }
 
 @MainActor

@@ -75,7 +75,7 @@ the current file; analysis should ignore a `summary` with no matching `event`.
 | `seenAtCreation` | bool | Tab was focused in the key window |
 | `battyActive`, `sessionMuted`, `systemNotificationsEnabled`, `notifierPresent` | bool | Gate facts from the `BellDecisionRecord` |
 | `collapse` | object | `{collapsed: bool, repeatCount: int, firstOccurrenceAt: ISO date}` of the surviving entry |
-| `notification` | object | `{outcome: "submitted" \| "suppressed", reason: string?}`; reasons are `nilNotifier`, `sessionMuted`, `systemNotificationsDisabled`, `frontmostAndSeen`, `collapsedIntoUnread` |
+| `notification` | object | `{outcome: "submitted" \| "suppressed", reason: string?}`; reasons are `nilNotifier`, `sessionMuted`, `systemNotificationsDisabled`, `frontmostAndSeen`, `collapsedIntoUnread`, `collapsedIntoRead` |
 | `notificationTitle`, `notificationSubtitle`, `notificationBody` | string, null | Exact strings `BellNotifier.post` uses; null when suppressed |
 | `feedRecorded` | bool | `false` when the bell was seen at creation while Batty was active, so no row was added (#0555), or when the Session was muted (#0558); `feedRowPath` and `feedRowText` are then what the row would have shown |
 | `feedRowPath` | string | Row path label |

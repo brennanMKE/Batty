@@ -120,4 +120,46 @@ nonisolated struct BellTextTests {
         #expect(banner(message: nil, source: .bell, program: nil).body == "Bell")
         #expect(banner(message: nil, source: .bell, program: "").body == "Bell")
     }
+
+    // MARK: - Long texts
+
+    @Test(arguments: [("_ __a ", 4_000, "_ __a _ __a"), ("- **a ", 4_000, "- a - a"), ("x ", 100_000, "x x x")])
+    func aVeryLongTextIsCutAndKeepsItsStart(unit: String, count: Int, start: String) {
+        let shown = BellText.cleanMessage(String(repeating: unit, count: count))
+        #expect(shown.count <= BellText.displayLimit + 1)
+        #expect(shown.count > BellText.displayLimit / 2)
+        #expect(shown.hasPrefix(start))
+        #expect(shown.hasSuffix("…"))
+    }
+
+    @Test func aTextAtTheLimitIsNotCut() {
+        let text = String(repeating: "a", count: BellText.displayLimit)
+        #expect(BellText.cleanMessage(text) == text)
+        #expect(BellText.cleanMessage(text + "b") == text + "…")
+    }
+
+    @Test func aCutInsideAMarkerLeavesNoCrash() {
+        let shown = BellText.cleanMessage("**" + String(repeating: "a", count: BellText.displayLimit) + "**")
+        #expect(shown == "**" + String(repeating: "a", count: BellText.displayLimit - 2) + "…")
+    }
+
+    @Test func aCharacterOfManyMarksIsBounded() {
+        let shown = BellText.cleanMessage("e" + String(repeating: "\u{301}", count: 50_000))
+        #expect(shown.unicodeScalars.count <= 4 * BellText.displayLimit + 1)
+        #expect(shown.unicodeScalars.first == "e")
+    }
+
+    @Test func longLeadingWhiteSpaceDoesNotHideTheText() {
+        #expect(BellText.cleanMessage(String(repeating: "\n", count: 5_000) + "done") == "done")
+    }
+
+    @Test func eachHalfOfANotifyTextIsCut() throws {
+        let title = String(repeating: "t", count: 1_000), body = String(repeating: "b", count: 1_000)
+        let cutTitle = String(repeating: "t", count: BellText.displayLimit) + "…"
+        let cutBody = String(repeating: "b", count: BellText.displayLimit) + "…"
+        let shown = banner(tabLabel: "zsh", message: title + "\n" + body, source: .cli)
+        #expect(shown.subtitle == cutTitle)
+        #expect(shown.body == cutBody)
+        #expect(BellText.feedRowText(message: title + "\n" + body, summary: nil, source: .cli) == cutTitle + " — " + cutBody)
+    }
 }

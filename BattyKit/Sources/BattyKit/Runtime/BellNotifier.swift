@@ -18,6 +18,10 @@ public protocol BellNotifying: AnyObject {
     /// cannot force sound past a disabled toggle.
     func post(for entry: BellFeedEntry, banner: BellBannerText, playSound: Bool)
 
+    /// Takes back the banners `post` sent for these Bell Feed rows, from
+    /// Notification Center too.
+    func withdraw(entryIDs: [UUID])
+
     /// Posts a system notification not tied to a real Terminal Session —
     /// currently only the memory-footprint warning (#0290). `identifier`
     /// should be the paired Bell Feed entry's id so a tap routes through the
@@ -42,6 +46,7 @@ public protocol BellNotifying: AnyObject {
 extension BellNotifying {
     /// Default no-op so test doubles that only exercise `post(for:...)`
     /// don't need updating for a path most of them don't touch.
+    public func withdraw(entryIDs: [UUID]) {}
     public func postFootprintWarning(title: String, body: String, identifier: String) {}
     public func postReminder(_ fired: FiredReminder, projectID: UUID?, sessionTitle: String) {}
     public func scheduleReminder(_ notification: ScheduledReminderNotification) {}
@@ -97,7 +102,7 @@ public final class BellNotifier: BellNotifying {
         if playSound && SettingsPreference.resolvedBellSound() {
             content.sound = .default
         }
-        content.userInfo = [Self.entryIdUserInfoKey: entry.id.uuidString]
+        content.userInfo = Self.bellUserInfo(for: entry)
 
         let request = UNNotificationRequest(
             identifier: entry.id.uuidString,
@@ -105,6 +110,22 @@ public final class BellNotifier: BellNotifying {
             trigger: nil
         )
         center.add(request, withCompletionHandler: nil)
+    }
+
+    public func withdraw(entryIDs: [UUID]) {
+        let ids = entryIDs.map(\.uuidString)
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
+
+    /// The Session's and Tab's ids let a click still find them once the row
+    /// has left the Bell Feed, or after a relaunch that kept the terminals.
+    static func bellUserInfo(for entry: BellFeedEntry) -> [String: String] {
+        [
+            entryIdUserInfoKey: entry.id.uuidString,
+            ScheduledReminderNotification.sessionIDUserInfoKey: entry.sessionID.uuidString,
+            ScheduledReminderNotification.tabIDUserInfoKey: entry.tabID.uuidString,
+        ]
     }
 
     private func shouldPost(for entry: BellFeedEntry) -> Bool {

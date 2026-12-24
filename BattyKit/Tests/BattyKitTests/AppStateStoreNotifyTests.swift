@@ -55,6 +55,16 @@ struct AppStateStoreNotifyTests {
 
     // MARK: - Message formatting
 
+    @Test func aLongNotifyKeepsItsWholeStoredMessage() throws {
+        let store = AppStateStore()
+        store.isBattyActiveProvider = { false }
+        let title = String(repeating: "_ __a ", count: 4_000), body = String(repeating: "b", count: 1_000)
+        _ = store.recordCLINotification(tabID: store.sessions[0].focusedPaneAnyKind.activeTabID, title: title, body: body, playSound: false)
+        let entry = try #require(store.bellFeed.entries.first)
+        #expect(entry.message == title + "\n" + body)
+        #expect(try #require(entry.displayText).count < 3 * BellText.displayLimit)
+    }
+
     @Test func messageIsTitleAloneWhenNoBody() {
         let store = AppStateStore()
         store.isBattyActiveProvider = { false }

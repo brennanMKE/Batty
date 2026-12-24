@@ -226,5 +226,18 @@
                 open, the server could refuse the last ones after quick drops, and they ended while saying that Batty would
                 try again. They now wait and open one after the other. Two Logs
                 Panes with different predicates come back too, where one drop could end both. (#1226)</li>
+                <li><strong>A terminal that keeps ringing no longer hides the others.</strong> With Batty in the background,
+                every bell of the Tab in front gave a banner and a row, and pushed out the rows of Sessions that waited for
+                you. Now a run of the same bell gives one banner and one row, and Mark All Read clears every badge.
+                (#1161)</li>
+                <li><strong>A very long notification can't freeze Batty.</strong> One long line, such as a log passed to
+                <code>batty notify</code>, could stop Batty for seconds. Banners and the Bell Feed now show its first 300
+                characters. (#1164)</li>
+                <li><strong>A click on a notification takes you to its Session.</strong> That failed for a Reminder that came
+                while Batty wasn't running and for a bell you had already looked at, and a minimized window stayed in the Dock.
+                A notification you have dealt with now also leaves Notification Center. (#1160)</li>
+                <li><strong>Showing a terminal that is open in another window brings that window forward.</strong> Reconnect, Show
+                Tab in the Remote Terminals list and Show Terminal in the server list selected it there, but left the window
+                behind the others or in the Dock. (#1149)</li>
             </ul>
         </article>
