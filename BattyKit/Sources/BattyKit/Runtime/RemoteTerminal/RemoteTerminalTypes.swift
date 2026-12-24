@@ -285,6 +285,39 @@ nonisolated enum RemoteRetryDecision: Sendable, Equatable {
     case reconnectNow
 }
 
+/// What a failed create means for the Tab that asked, the one place that
+/// decides it. Only for `hold` is it sent again without the user, and never
+/// for an answer that leaves open whether a terminal was started.
+nonisolated enum RemoteCreateFailure: Sendable, Equatable {
+    /// How long the server starts no new terminal.
+    enum Hold: Sendable, Equatable {
+        case rate(seconds: Int)
+        case restarting
+    }
+
+    /// Nothing was started, and waiting is enough.
+    case hold(Hold)
+    /// Nothing was started, and the user can change that: end a terminal, or
+    /// sign in. The Tab stops and offers Try Again.
+    case retryable
+    /// No answer came, so a terminal may have been started.
+    case unanswered
+    case refused
+
+    static func of(_ error: GatewayCallError) -> RemoteCreateFailure {
+        switch error {
+        case .belfry(.limit(.rateLimited(let seconds, _))): .hold(.rate(seconds: seconds))
+        case .belfry(.http(status: 409, message: BelfryCloseReason.serverRestarting)): .hold(.restarting)
+        // `atCapacity` isn't waited out: only ending a terminal helps, and
+        // each try costs the server's other Tabs a create.
+        case .belfry(.limit(.terminalLimit)), .belfry(.limit(.atCapacity)): .retryable
+        case .belfry(.unauthorized), .signInRequired: .retryable
+        case .transport, .gatewayUnavailable: .unanswered
+        default: .refused
+        }
+    }
+}
+
 /// A reconnect after which something the user typed may not have reached the
 /// program: it was sent and never confirmed, or typed while disconnected.
 public nonisolated struct RemoteLostInput: Sendable, Equatable {
@@ -364,11 +397,12 @@ public nonisolated enum RemoteTabStatusText {
     /// back to observing. `control` names who holds control. `forgetError`
     /// is a refused Forget, shown while the Tab stays ended, and
     /// `endedOutput` what became of the terminal's last output. `refusal` is
-    /// why the server refuses a Tab that keeps trying.
+    /// why the server refuses a Tab that keeps trying, and `createWait` why
+    /// its new terminal isn't started yet.
     public static func statusLine(
         _ state: RemoteConnectionState, server: String, observedSlot: ObservedSlot? = nil, startOwnError: GatewayCallError? = nil,
         takeControlError: RemoteStopReason? = nil, control: RemoteControlInfo? = nil, forgetError: GatewayCallError? = nil,
-        endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, hint: RemoteLocalNetworkHint? = nil
+        endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, createWait: RemoteCreateWait? = nil, hint: RemoteLocalNetworkHint? = nil
     ) -> String {
         if case .ended = state, let forgetError { return forgetText(forgetError, server: server) }
         if case .live(.observer) = state {
@@ -393,7 +427,7 @@ public nonisolated enum RemoteTabStatusText {
                 return String(localized: "Observing · \(agent.agent) in control")
             }
             return String(localized: "Observing · no one in control")
-        default: return strip(state, server: server, endedOutput: endedOutput, refusal: refusal, hint: hint)
+        default: return strip(state, server: server, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: hint)
         }
     }
 
@@ -404,7 +438,7 @@ public nonisolated enum RemoteTabStatusText {
 
     /// The remote chip's tooltip and accessibility label: the title, the
     /// server, and the Tab's role or connection, at every chip width.
-    public static func chipHelp(title: String, connection: RemoteConnectionState, server: String, control: RemoteControlInfo?) -> String {
+    public static func chipHelp(title: String, connection: RemoteConnectionState, server: String, control: RemoteControlInfo?, createWait: RemoteCreateWait? = nil) -> String {
         let agent = control?.agent
         let state: String = switch connection {
         case .live(.controller):
@@ -420,7 +454,7 @@ public nonisolated enum RemoteTabStatusText {
                 String(localized: "observing")
             }
         case .connecting: String(localized: "connecting")
-        case .reconnecting: String(localized: "reconnecting")
+        case .reconnecting: createWait == nil ? String(localized: "reconnecting") : String(localized: "waiting to start")
         case .stopped(.released): RemoteTerminalListStrings.releasedChipState
         case .stopped(.displaced): RemoteTerminalListStrings.displacedChipState
         case .unreachable, .stopped: String(localized: "can\u{2019}t connect")
@@ -489,7 +523,7 @@ public nonisolated enum RemoteTabStatusText {
 
     /// `hint` explains an unreachable server known only by a `.local` name.
     /// `endedOutput` says whether an ended terminal's last output is missing.
-    public static func strip(_ state: RemoteConnectionState, server: String, endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, hint: RemoteLocalNetworkHint? = nil) -> String {
+    public static func strip(_ state: RemoteConnectionState, server: String, endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, createWait: RemoteCreateWait? = nil, hint: RemoteLocalNetworkHint? = nil) -> String {
         if case .unreachable = state, let hint {
             let parked = String(localized: "\(server) isn't reachable on this network. \(hint.reason) Batty will reconnect when the network changes.",
                                 comment: "Remote Tab strip: parked Tab whose server is known only by a .local name")
@@ -500,7 +534,9 @@ public nonisolated enum RemoteTabStatusText {
         case .connecting: String(localized: "Connecting to \(server)…")
         case .live: ""
         case .reconnecting:
-            if let refusal {
+            if let createWait {
+                waitText(createWait, server: server)
+            } else if let refusal {
                 String(localized: "\(server) refused the connection (\(refusal)). Batty keeps trying.")
             } else {
                 String(localized: "Reconnecting to \(server)…")
@@ -516,6 +552,17 @@ public nonisolated enum RemoteTabStatusText {
         case .stopped(.released): RemoteTerminalListStrings.releasedStrip(server: server)
         case .stopped(.displaced): RemoteTerminalListStrings.displacedStrip(server: server)
         case .ended(let code): endedText(code, server: server, output: endedOutput)
+        }
+    }
+
+    private static func waitText(_ wait: RemoteCreateWait, server: String) -> String {
+        guard wait.reason == .rate else { return String(localized: "\(server) is restarting. This terminal starts as soon as it's back.") }
+        let minutes = (wait.seconds + 59) / 60
+        return switch wait.seconds {
+        case ..<5: String(localized: "\(server) starts only a few new terminals at a time. This one starts in a few seconds.")
+        case ..<60: String(localized: "\(server) starts only a few new terminals at a time. This one starts in about \(wait.seconds) seconds.")
+        case 60: String(localized: "\(server) starts only a few new terminals at a time. This one starts in about a minute.")
+        default: String(localized: "\(server) starts only a few new terminals at a time. This one starts in about \(minutes) minutes.")
         }
     }
 

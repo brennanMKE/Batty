@@ -229,7 +229,7 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
             }
             if let terminalID = model.terminalID {
                 followTerminal(terminalID)
-            } else if model.hasStoppedOrEnded {
+            } else if model.hasGivenUp {
                 tombstone()
             } else {
                 let token = model.whenTerminalIDKnown { [weak self] terminalID in

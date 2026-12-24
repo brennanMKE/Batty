@@ -130,6 +130,11 @@
                 number now appears only where that Mac really has two Projects with the name, never reaches the others,
                 and goes away with the clash. A Project that was already renamed on all Macs has to be renamed once.
                 (#1101)</li>
+                <li><strong>A Project on a server starts all of its terminals.</strong> A server starts only a few new
+                terminals at a time. When a Project needed more than three, the other Tabs stopped for good, and their
+                startup commands never ran. Now they wait for their turn, say about how long it takes, and start by
+                themselves, also when the server is restarting. If too many terminals are running or the server wants a
+                recent sign-in, the Tab offers Try Again. (#1224)</li>
                 <li><strong><code>batty server serve</code> no longer mistakes another program for your site.</strong> With
                 PhotonHTTP installed and <code>--port</code> set to a port that another program held, Batty said "listening"
                 and could open that program's page. It now says that the port is in use. (#1215)</li>

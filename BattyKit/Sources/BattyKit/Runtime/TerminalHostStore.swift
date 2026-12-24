@@ -628,6 +628,7 @@ public final class TerminalHostStore {
         } else {
             shownTabIDs.remove(id)
         }
+        (hostBridges[id]?.bridge as? RemoteTerminalBridge)?.setOnScreen(shown)
         guard let view = terminalViews[id] else { return false }
         if shown {
             guard let frame = frames[id] else { return false }

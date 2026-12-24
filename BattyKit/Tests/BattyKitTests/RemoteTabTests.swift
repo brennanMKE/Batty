@@ -122,6 +122,19 @@ struct RemoteTabTests {
         #expect(store.windows[0].closeFocusedItemTitle == "Disconnect")
     }
 
+    @Test func aWaitingTabIsNotCountedAsRunning() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let pane = store.sessions[0].tree.allPanes[0]
+        let tab = try #require(store.openRemoteTerminal(spec(.create(workingDirectory: nil, command: nil, labels: [:])), inPaneID: pane.id))
+        #expect(QuitConfirmation.terminalCount(store: store).remoteRunning == 1)
+        #expect(store.windows[0].closeFocusedItemTitle == "Disconnect")
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: nil, connection: .reconnecting(attempt: 0), createWait: RemoteCreateWait(reason: .rate, seconds: 20)))
+        #expect(QuitConfirmation.terminalCount(store: store).remoteRunning == 0)
+        #expect(WindowRuntime.remoteTerminalsKeepingRunning([tab]) == 0)
+        #expect(store.windows[0].closeFocusedItemTitle == "Close Tab")
+    }
+
     @Test func newTabDoesNotInheritARemoteWorkingDirectory() throws {
         defer { testDefaults.tearDown() }
         let pane = PaneRuntime(tabs: [TabRuntime(hostBridgeFactory: .disabled)])
@@ -487,6 +500,18 @@ struct RemoteTabModelTests {
         #expect(!model.hasWorkingDirectoryWaitersForTesting)
     }
 
+    /// A Git Status Pane that waits for this Tab's folder goes on after Try Again.
+    @Test func workingDirectoryWaiterOutlivesAStopThatOffersTryAgain() {
+        let model = model()
+        var answers: [String?] = []
+        _ = model.whenWorkingDirectoryKnown { answers.append($0) }
+        model.apply(RemoteTerminalSnapshot(terminalID: nil, connection: .stopped(.createFailed(.belfry(.limit(.atCapacity))))))
+        #expect(model.canRetry)
+        #expect(answers.isEmpty)
+        model.apply(report("/srv/repo"))
+        #expect(answers == ["/srv/repo"])
+    }
+
     @Test func cancelledWorkingDirectoryWaiterIsNotCalled() {
         let model = model()
         var answers: [String?] = []
@@ -511,6 +536,60 @@ struct RemoteTabModelTests {
         // A later attempt keeps it up.
         model.apply(snapshot(.reconnecting(attempt: 2)))
         #expect(model.stripText == "Reconnecting to gordon\u{2026}")
+    }
+
+    private func waiting(_ seconds: Int, _ reason: RemoteCreateWait.Reason = .rate) -> RemoteTerminalSnapshot {
+        RemoteTerminalSnapshot(terminalID: nil, connection: .reconnecting(attempt: 0), createWait: RemoteCreateWait(reason: reason, seconds: seconds))
+    }
+
+    @Test(arguments: [(1, "in a few seconds"), (4, "in a few seconds"), (5, "in about 5 seconds"), (59, "in about 59 seconds"),
+                      (60, "in about a minute"), (61, "in about 2 minutes"), (180, "in about 3 minutes")])
+    func aWaitingTabSaysHowLong(seconds: Int, text: String) {
+        let model = model()
+        model.apply(waiting(seconds))
+        #expect(model.stripText == "gordon starts only a few new terminals at a time. This one starts \(text).")
+        #expect(model.statusLine == model.stripText)
+        #expect(model.chipIndicator(title: "build").help == "build, on gordon, waiting to start")
+        model.apply(waiting(seconds, .restarting))
+        #expect(model.stripText == "gordon is restarting. This terminal starts as soon as it's back.")
+    }
+
+    @Test func theWaitShowsAtOnce() {
+        let clock = TestClock()
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)
+        model.apply(snapshot(.reconnecting(attempt: 0)))
+        #expect(model.stripText == nil)
+        model.apply(waiting(20))
+        #expect(model.stripText?.contains("20 seconds") == true)
+        model.apply(waiting(10))
+        #expect(model.stripText?.contains("10 seconds") == true)
+        #expect(!model.dimsScreen, "it has no last screen")
+        model.apply(snapshot(.live(.controller)))
+        #expect(model.createWait == nil && model.stripText == nil)
+    }
+
+    @Test func aWaitingTabOffersCloseAndNoTryAgain() {
+        let model = model()
+        model.apply(waiting(20))
+        #expect(!model.canRetry)
+        #expect(model.offers(gateOpen: true, canControlOnServer: true) == RemoteTabOffers())
+        #expect(model.chipIndicator(title: "build").closeHelp == nil)
+        model.apply(snapshot(.reconnecting(attempt: 1)))
+        #expect(model.offers(gateOpen: true, canControlOnServer: true) == RemoteTabOffers(tryAgain: true, disconnect: true))
+    }
+
+    @Test func aTabThatOffersTryAgainHasNotGivenUp() {
+        let model = model()
+        var resolutions: [SlotResolution?] = []
+        var ids: [String?] = []
+        model.whenSlotResolved { resolutions.append($0) }
+        _ = model.whenTerminalIDKnown { ids.append($0) }
+        model.apply(RemoteTerminalSnapshot(terminalID: nil, connection: .stopped(.createFailed(.belfry(.limit(.atCapacity))))))
+        #expect(model.canRetry && !model.hasGivenUp)
+        #expect(model.stripText == "gordon can't start more terminals right now.")
+        #expect(resolutions.isEmpty && ids.isEmpty)
+        model.apply(RemoteTerminalSnapshot(terminalID: "t9", connection: .connecting, slotResolution: .created))
+        #expect(resolutions == [.created] && ids == ["t9"])
     }
 
     @Test func theReconnectingStripSaysWhyTheServerRefuses() async {

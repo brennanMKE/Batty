@@ -145,6 +145,53 @@ struct TerminalHostStoreTabVisibilityTests {
         #expect(!firstView.isHidden, "the incoming terminal was not revealed by the write")
     }
 
+    /// Whether a remote Tab is on screen decides whose terminal its server
+    /// starts next (#1224).
+    @Test func switchingSessionOrTabReachesTheLineForNewTerminals() async throws {
+        let harness = Harness()
+        defer { harness.tearDown() }
+        let clock = TestClock()
+        let controls = RemoteControlRegistry(clock: clock)
+        let server = ScriptedCreateServer([.make(RemoteCreateQueueTests.usage(remaining: 0))])
+        func spec(_ index: Int) -> RemoteTabSpec {
+            var spec = RemoteTabSpec(server: RemoteTerminalBridgeTests.server, request: RemoteCreateWaitHarness.slot(index), channel: server, clock: TestClock())
+            spec.controls = controls
+            return spec
+        }
+        let session = try #require(harness.windowRuntime.selectedSession)
+        let pane = session.tree.focusedPane
+        let maker = try #require(pane.addRemoteTab(spec(9)))
+        maker.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
+        try #require(await clock.waitForSleepers(1))
+        var tabs: [TabRuntime] = []
+        for index in 0..<2 {
+            let tab = try #require(pane.addRemoteTab(spec(index)))
+            tabs.append(tab)
+            tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
+            #expect(await isTold(tab))
+        }
+        func order() -> [UUID] { controls.creates.waitingForTesting(pin: RemoteTerminalBridgeTests.server.pin) }
+        #expect(order() == [tabs[1].id, tabs[0].id], "the active Tab first")
+        pane.activeTabID = tabs[0].id
+        #expect(order() == [tabs[0].id, tabs[1].id])
+        pane.activeTabID = tabs[1].id
+        harness.windowRuntime.addSession()
+        #expect(order() == [tabs[0].id, tabs[1].id], "neither is on screen, so first come")
+        harness.windowRuntime.selectSession(at: 0)
+        #expect(order() == [tabs[1].id, tabs[0].id])
+    }
+
+    /// Once the Tab says that it waits for its terminal.
+    private func isTold(_ tab: TabRuntime) async -> Bool {
+        await awaitBounded { @MainActor in
+            while tab.remote?.createWait == nil {
+                await withCheckedContinuation { continuation in
+                    withObservationTracking { _ = tab.remote?.createWait } onChange: { continuation.resume() }
+                }
+            }
+        }
+    }
+
     /// Non-default control: Tabs switching in a background Session must not
     /// reveal anything, while the selected Session's terminal stays visible.
     @Test func switchingTabsInABackgroundSessionRevealsNothing() throws {

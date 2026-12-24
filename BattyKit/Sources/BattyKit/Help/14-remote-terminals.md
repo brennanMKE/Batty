@@ -136,7 +136,12 @@ With Remote Terminals on and a server paired, the Project Editor shows a **Serve
 
 ## Limits and permissions
 
-The server decides what each paired Mac may do: for example, a Mac may be allowed only to observe. The server also limits how many terminals each Mac and its agents may run, and how fast new ones start. When the server refuses, Batty shows the server's reason in the Tab's strip, in Settings or in the command's error, for example "gordon already has 64 of 64 terminals from this Mac running. End one to start another." or "Too many new terminals on gordon. Try again in 20 seconds."
+The server decides what each paired Mac may do: for example, a Mac may be allowed only to observe. The server also limits how many terminals each Mac and its agents may run, and how fast new ones start. When the server refuses, Batty shows the server's reason in the Tab's strip, in Settings or in the command's error, for example "gordon already has 64 of 64 terminals from this Mac running. End one to start another."
+
+- A server starts only a few new terminals at once, and then a few each minute. When you open a Project with more than that, the other Tabs wait for their turn by themselves and say about how long it takes. The Tabs on screen go first, and a New Remote Terminal goes before all of them. To cancel one, close its Tab: nothing runs on the server for it yet.
+- Tabs also wait while the server restarts.
+- Waiting doesn't help when too many terminals are running. End one, then choose **Try Again** from the Tab's menu. The Tab's startup command still runs.
+- Batty doesn't wait for its turn with **Start My Own** and `batty remote open`. They say "Too many new terminals on gordon. Try again in 20 seconds."
 
 ## Signing in to a server bound to an account
 

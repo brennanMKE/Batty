@@ -544,7 +544,8 @@ untruncated title is exposed via `accessibilityLabel` for assertions.
   frame.
   XCUITest can't see the open startup-command menu's items either, so pick them
   with the keyboard.
-  - Label: the full untruncated title, or for a remote Tab its tooltip text,
+  - Label: the full untruncated title, or for a remote Tab its tooltip text
+    ("waiting to start" while its server allows no new terminal yet, #1224),
     then "Startup command not run…" while one waits or was given up because the
     Tab isn't in its folder (#1207; the text names the folder), then the read-only hint
     while it shows.

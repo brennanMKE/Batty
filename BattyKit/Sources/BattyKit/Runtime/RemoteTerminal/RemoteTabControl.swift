@@ -143,11 +143,14 @@ public nonisolated enum RemoteTabControl {
         }
     }
 
-    /// The states Try Again can fix.
-    public static func canRetry(_ connection: RemoteConnectionState) -> Bool {
-        switch connection {
+    /// The states Try Again can fix. Not a Tab that waits for the server to
+    /// allow its new terminal: asking sooner gets the same answer.
+    public static func canRetry(_ connection: RemoteConnectionState, createWait: RemoteCreateWait? = nil) -> Bool {
+        guard createWait == nil else { return false }
+        return switch connection {
+        case .stopped(.createFailed(let error)): RemoteCreateFailure.of(error) == .retryable
         case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused), .stopped(.released), .stopped(.displaced): true
-        case .connecting, .live, .stopped(.gone), .stopped(.createFailed), .stopped(.notOwn), .ended: false
+        case .connecting, .live, .stopped(.gone), .stopped(.notOwn), .ended: false
         }
     }
 
@@ -175,10 +178,11 @@ public nonisolated enum RemoteTabControl {
         control: RemoteControlInfo?,
         serverName: String,
         gateOpen: Bool,
-        canControlOnServer: Bool
+        canControlOnServer: Bool,
+        createWait: RemoteCreateWait? = nil
     ) -> RemoteTabOffers {
         guard gateOpen else { return .none }
-        let tryAgain = canRetry(connection)
+        let tryAgain = canRetry(connection, createWait: createWait)
         var remedy: RemoteTabRemedy?
         if tryAgain, case .stopped(let reason) = connection {
             switch reason.remedy(serverName: serverName) {
@@ -195,7 +199,7 @@ public nonisolated enum RemoteTabControl {
             tryAgain: tryAgain,
             remedy: remedy,
             forget: ended && terminalID != nil && control?.creatorIsMine != false,
-            disconnect: connection.isConnectedOrConnecting,
+            disconnect: connection.isConnectedOrConnecting && createWait == nil,
             end: canEnd(connection, terminalID: terminalID)
         )
         offers.controlTitle = action?.title(agent: control?.agent)

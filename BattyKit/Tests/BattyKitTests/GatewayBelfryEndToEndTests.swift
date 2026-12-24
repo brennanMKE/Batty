@@ -234,7 +234,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
         case notConnected
     }
 
-    /// `limits` run on a fixed clock at `now`, so retry seconds are exact. With `account`, the
+    /// `limits` run on a fixed clock at `now`, so retry seconds are exact, or on `limiterNow`. With `account`, the
     /// server is bound to its owner's account.
     /// With `pairing`, the server can pair (its window shut until `open()`): by PIN unless
     /// `offersPIN` is false. `claimedPairingPin` is the key the server claims while pairing, when
@@ -243,7 +243,8 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits(),
          pairing: PairingCoordinator.Limits? = nil, offersPIN: Bool = true, claimedPairingPin: KeyPin? = nil,
          prepaired: Bool = true, dataHub: DataHub? = nil,
-         dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, account: AccountBinding? = nil) async throws {
+         dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, account: AccountBinding? = nil,
+         limiterNow: (@Sendable () -> Date)? = nil) async throws {
         self.dataClock = dataClock
         let provider = InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets)
         self.provider = provider
@@ -266,7 +267,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
             configuration: try .init(host: "127.0.0.1", port: 0, identity: serverIdentity,
                                      info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: serverIdentity.pin.hex,
                                                       platform: Self.platform, capabilities: Self.capabilities)),
-            provider: provider, devices: devices, pairing: coordinator, account: account, limiter: TerminalLimiter(limits: limits, now: { now }),
+            provider: provider, devices: devices, pairing: coordinator, account: account, limiter: TerminalLimiter(limits: limits, now: limiterNow ?? { now }),
             dataHub: dataHub
         )
         let (listening, listened) = AsyncStream<[String]>.makeStream()

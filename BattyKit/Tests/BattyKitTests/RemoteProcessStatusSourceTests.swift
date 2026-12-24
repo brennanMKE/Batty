@@ -144,6 +144,20 @@ struct RemoteProcessStatusSourceTests {
         #expect(recorder.last?.hasNoSelection == false)
     }
 
+    @Test(arguments: [false, true])
+    func aProcessStatusFollowsTheTabAfterTryAgain(stoppedFirst: Bool) throws {
+        let data = FakeRemoteData()
+        let model = remoteModel(terminalID: nil)
+        let limit = RemoteTerminalSnapshot(terminalID: nil, connection: .stopped(.createFailed(.belfry(.limit(.atCapacity)))))
+        if stoppedFirst { model.apply(limit) }
+        let (source, recorder) = start(data, target: .followingTab(tabID), remoteTab: { _ in model })
+        defer { source.stop() }
+        if !stoppedFirst { model.apply(limit) }
+        #expect(recorder.last?.runState == .waiting)
+        model.apply(RemoteTerminalSnapshot(terminalID: "term-7", connection: .connecting))
+        #expect(try params(data).target == .terminal(id: "term-7"))
+    }
+
     @Test func followingKeepsTheTerminalAfterTheTabIsGone() throws {
         let data = FakeRemoteData()
         final class Lookup { var model: RemoteTabModel? }
