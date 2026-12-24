@@ -24,7 +24,8 @@ typealias ProgramChangePreparer = @MainActor (ChannelAction, WindowRuntime.BellL
 /// only the Session of the Tab the request arrived on, and is built field by field, so nothing
 /// about other Sessions, other Tabs or this Mac's folders goes out.
 extension AppStateStore {
-    /// The verbs answered here; `hello` lists exactly these.
+    /// The verbs answered here; `hello` lists exactly these. `terminal.show` is built but left out,
+    /// so that it is `unsupported`; only tests pass a list with it.
     nonisolated static let programRequestVerbs: [ChannelVerb] = [
         .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename,
         .backgroundApply, .backgroundList, .sessionRemind, .reminderList, .reminderCancel,
@@ -69,7 +70,7 @@ extension AppStateStore {
     /// that nothing happens for a request that wasn't claimed: Belfry may have withdrawn it, or its
     /// stream may be gone, while it was on its way here. The setting is read for each request.
     /// Event-origin only.
-    func programRequestChanged(_ event: RemoteProgramRequestEvent, on tab: TabRuntime) {
+    func programRequestChanged(_ event: RemoteProgramRequestEvent, on tab: TabRuntime, verbs: [ChannelVerb] = programRequestVerbs) {
         switch event {
         case .ready(let request):
             guard let bridge = tab.remoteBridge, let pin = tab.remote?.server.pin, bridge.claimProgramRequest(request.key) else {
@@ -79,7 +80,7 @@ extension AppStateStore {
             receiveProgramRequest(
                 request.message, from: tab.id, key: request.key,
                 policy: RemoteHostRequestPolicyStore.programPolicy(pin: pin, defaults: preferences),
-                requester: request.requester
+                requester: request.requester, verbs: verbs
             ) { [weak bridge] data in bridge?.answerProgramRequest(request.key, data) }
         case .cancelled(let key, let byProgram):
             cancelProgramRequest(id: key, from: tab.id, byProgram: byProgram)
@@ -99,6 +100,7 @@ extension AppStateStore {
         policy: RemoteProgramRequestPolicy,
         requester: String?,
         mac: String = ServerShortName.thisMacName(),
+        verbs: [ChannelVerb] = programRequestVerbs,
         prepare: ProgramChangePreparer? = nil,
         answer: @escaping @MainActor (Data) -> Void
     ) {
@@ -122,12 +124,29 @@ extension AppStateStore {
             if let data = Self.encodedProgramAnswer(reply, verb: verb, tabID: tabID) { answer(data) }
         }
 
+        func pass(_ reply: RemoteRequestReply) {
+            switch reply {
+            case .outcome(.ok(let result, let message)): send(.ok, result: result, message: message)
+            case .outcome(.failed(let why)): send(.failed, message: why)
+            case .outcome(.declined): send(.declined)
+            case .waiting: send(.waiting)
+            case .busy: send(.busy)
+            case .off: send(.off)
+            }
+        }
+
+        if verb == .terminalShow, !verbs.contains(verb) { return send(.unsupported) }
+
         // Before anything else is looked at. Otherwise a program could try values while a question
         // is open, and learn from the answers which one is set.
         if let seconds = remote.requestOffers.pauseSeconds {
             return send(.failed, message: "the last question was withdrawn; try again in \(seconds) s")
         }
         guard !remote.requestOffers.isBusy else { return send(.busy) }
+
+        if case .terminalShow(let show) = validated.action {
+            return askToShow(show, requestID: key ?? validated.id, requester: requester, at: location, answer: { pass($0) })
+        }
 
         let prepare = prepare ?? { [weak self] action, location in
             self?.prepareProgramChange(action, at: location) ?? .unsupported
@@ -163,16 +182,7 @@ extension AppStateStore {
                 TerminalHostStore.shared.removeReleaseObserver(release)
                 remote?.hideRequestNotice()
             },
-            answer: { reply in
-                switch reply {
-                case .outcome(.ok(let result, let message)): send(.ok, result: result, message: message)
-                case .outcome(.failed(let why)): send(.failed, message: why)
-                case .outcome(.declined): send(.declined)
-                case .waiting: send(.waiting)
-                case .busy: send(.busy)
-                case .off: send(.off)
-                }
-            })
+            answer: { pass($0) })
         guard isOffered else {
             TerminalHostStore.shared.removeReleaseObserver(release)
             return
@@ -209,14 +219,14 @@ extension AppStateStore {
     }
 
     /// Where `tabID` is, when it is a remote Tab that controls its terminal.
-    private func controllingLocation(ofTab tabID: UUID) -> WindowRuntime.BellLocation? {
+    func controllingLocation(ofTab tabID: UUID) -> WindowRuntime.BellLocation? {
         guard let location = windows.lazy.compactMap({ $0.locate(tabID: tabID) }).first,
               location.tab.remote?.connection == .live(.controller)
         else { return nil }
         return location
     }
 
-    private func isShowing(_ location: WindowRuntime.BellLocation) -> Bool {
+    func isShowing(_ location: WindowRuntime.BellLocation) -> Bool {
         location.pane.activeTabID == location.tab.id && !location.pane.isHidden
             && windows.contains { $0.selectedSessionID == location.session.id }
     }
@@ -277,7 +287,7 @@ extension AppStateStore {
             else { return answer(.failed) }
             result = try? ChannelJSON(encoding: reply)
         case .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
-             .sessionMute:
+             .sessionMute, .terminalShow:
             return answer(.unsupported)
         }
         guard let result else { return answer(.failed) }

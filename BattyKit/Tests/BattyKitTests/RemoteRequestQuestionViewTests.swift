@@ -39,11 +39,12 @@ struct RemoteRequestQuestionViewTests {
         let host: NSHostingView<Probe>
         private let drawn = Drawn()
 
-        init(_ rows: [Row], requester: String? = "claude", action: RemoteRequestQuestion.Action = .allow, tabTitle: String? = nil, note: String? = nil) {
+        init(_ rows: [Row], requester: String? = "claude", action: RemoteRequestQuestion.Action = .allow, tabTitle: String? = nil, note: String? = nil,
+             title: String = "A program on cameron wants to change this Session", kind: RemoteRequestQuestion.Kind = .change) {
             let offer = RemoteRequestOffer(
                 id: UUID(), serverName: "cameron", requester: requester,
-                question: RemoteRequestQuestion(sessionID: UUID(), tabTitle: tabTitle, title: "A program on cameron wants to change this Session",
-                                                rows: rows, note: note, action: action))
+                question: RemoteRequestQuestion(sessionID: UUID(), tabTitle: tabTitle, title: title,
+                                                rows: rows, note: note, action: action, kind: kind).cleaned)
             host = NSHostingView(rootView: Probe(question: RemoteRequestQuestionView(offer: offer, paneID: UUID()) { _ in }, drawn: drawn))
             window = OffscreenTestWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize),
                                          styleMask: [.borderless], backing: .buffered, defer: false)
@@ -227,5 +228,57 @@ struct RemoteRequestQuestionViewTests {
         #expect(RemoteRequestQuestionView.spokenRow(.init(label: "Color", before: "blue", after: "")) == "Color: blue changes to None")
         #expect(RemoteRequestQuestionView.spokenRow(.init(label: "Theme", before: "", after: "Nord")) == "Theme: None changes to Nord")
         #expect(RemoteRequestQuestionView.spokenRow(.init(label: "Name", before: nil, after: "Help Desk")) == "Name: Help Desk")
+    }
+
+    // MARK: - Showing a terminal
+
+    private func showQuestion(command: String = "/bin/zsh -lic claude", reason: String? = "wants to edit files outside its folder") async throws -> RemoteRequestQuestion {
+        let fixture = ProgramShowFixture()
+        fixture.serve([ProgramShowFixture.terminal(command: command)])
+        try await fixture.ask(reason.map { ["reason": .string($0)] } ?? [:])
+        return try #require(fixture.question)
+    }
+
+    private func hosted(_ question: RemoteRequestQuestion) -> Hosted {
+        Hosted(question.rows, note: question.note, title: question.title, kind: question.kind)
+    }
+
+    @Test func aShowQuestionDrawsEveryFact() async throws {
+        let question = try await showQuestion()
+        let hosted = hosted(question)
+        #expect(hosted.scrollView == nil)
+        #expect(question.rows.count == 7)
+        for row in question.rows {
+            #expect(hosted.shows(row.label), "\(row.label)")
+            #expect(hosted.shows(row.after), "\(row.label)")
+        }
+        #expect(hosted.shows(try #require(question.note)))
+        #expect(hosted.shows("Allow") && hosted.shows("Don't Allow"))
+    }
+
+    @Test func theReasonIsLastAndLabeled() async throws {
+        let question = try await showQuestion()
+        let hosted = hosted(question)
+        #expect(question.rows.last?.label == "The program says")
+        let label = try #require(hosted.frame(of: "The program says"))
+        let reason = try #require(hosted.frame(of: "wants to edit files outside its folder"))
+        #expect(abs(label.minY - reason.minY) < 4)
+        #expect(label.maxX <= reason.minX)
+        for row in question.rows.dropLast() {
+            let frame = try #require(hosted.frame(of: row.after))
+            #expect(frame.maxY <= reason.minY)
+        }
+        #expect(!hosted.texts.contains { $0.text != "wants to edit files outside its folder" && $0.text.contains("wants to edit") })
+    }
+
+    /// The most that the server and the program can fill it with.
+    @Test func aShowQuestionThatDoesNotFitCountsLines() async throws {
+        let question = try await showQuestion(command: String(repeating: "W", count: 9_000), reason: String(repeating: "W", count: 200))
+        let hosted = hosted(question)
+        #expect(hosted.scrollView != nil)
+        for shown in ["7 lines. Scroll to see all of them.", try #require(question.note), "Allow", "Don't Allow"] {
+            #expect(hosted.shows(shown), "\(shown)")
+        }
+        #expect(RemoteRequestQuestionView.moreNote(count: 7) == "7 changes. Scroll to see all of them.")
     }
 }

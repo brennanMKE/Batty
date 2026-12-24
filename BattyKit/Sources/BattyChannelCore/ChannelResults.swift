@@ -238,6 +238,25 @@ public nonisolated struct ChannelMuteEdit: Codable, Sendable, Equatable {
     }
 }
 
+/// `terminal.show`: the Tab beside the requesting one that shows the terminal.
+public nonisolated struct ChannelTerminalShown: Codable, Sendable, Equatable {
+    public let terminalID: String
+    public let tabID: UUID
+    public let paneID: UUID
+    /// `controller` or `observer`: what the Tab was opened to be, or is when it was there already.
+    public let role: String
+    /// False when the requesting terminal's Session showed it already.
+    public let changed: Bool
+
+    public init(terminalID: String, tabID: UUID, paneID: UUID, role: String, changed: Bool) {
+        self.terminalID = terminalID
+        self.tabID = tabID
+        self.paneID = paneID
+        self.role = role
+        self.changed = changed
+    }
+}
+
 /// `list` and `session.info`: the requesting terminal's Session, with only the Tabs that are on
 /// its server.
 public nonisolated struct ChannelSession: Codable, Sendable, Equatable {

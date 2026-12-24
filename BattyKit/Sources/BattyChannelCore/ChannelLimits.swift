@@ -34,6 +34,8 @@ public nonisolated enum ChannelLimits {
     public static let reminderText = 500
     /// A duration or a time of day.
     public static let reminderTime = 32
+    public static let terminalID = 64
+    public static let showReason = 200
 
     /// What `ChannelSession.fitted` leaves for the rest of the answer.
     static let envelopeBytes = 1_024

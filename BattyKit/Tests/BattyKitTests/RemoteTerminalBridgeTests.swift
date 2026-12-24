@@ -119,9 +119,9 @@ nonisolated struct RemoteTerminalBridgeTests {
         let states = AsyncMailbox<RemoteTerminalSnapshot>()
         let bridge: RemoteTerminalBridge
 
-        init(request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.clientName(for: .prod), isAgreed: Bool = false) {
+        init(request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.clientName(for: .prod), isAgreed: Bool = false, isAgreedToControl: Bool = false) {
             let states = states
-            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request, channel: channel, clock: clock, controls: controls, network: network, clientName: clientName, isAgreed: isAgreed) { states.put($0) }
+            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request, channel: channel, clock: clock, controls: controls, network: network, clientName: clientName, isAgreed: isAgreed, isAgreedToControl: isAgreedToControl) { states.put($0) }
             bridge.setSink(sink)
         }
 

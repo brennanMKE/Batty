@@ -23,6 +23,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     case reminderCancel = "reminder.cancel"
     case sessionMute = "session.mute"
     case sessionUnmute = "session.unmute"
+    case terminalShow = "terminal.show"
 
     public enum Kind: Sendable, Equatable {
         /// Done without asking.
@@ -38,6 +39,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
         case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList: .tell
         case .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
              .sessionMute, .sessionUnmute: .change
+        case .terminalShow: .show
         }
     }
 
@@ -116,6 +118,13 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
             ]
         case .reminderCancel:
             [ChannelField("id", .id, required: true)]
+        case .terminalShow:
+            [
+                ChannelField("id", .terminalID, required: true),
+                ChannelField("mode", .oneOf(ChannelTerminalShow.Mode.allCases.map(\.rawValue))),
+                ChannelField("placement", .oneOf(ChannelTerminalShow.Placement.allCases.map(\.rawValue))),
+                ChannelField("reason", .text(ChannelLimits.showReason)),
+            ]
         }
     }
 
@@ -164,6 +173,8 @@ public nonisolated struct ChannelField: Sendable, Equatable {
         case integer(ClosedRange<Int>)
         case flag
         case id
+        /// Belfry's id of a terminal, taken as sent: plain letters, digits, `.`, `_` and `-`.
+        case terminalID
     }
 
     public let name: String

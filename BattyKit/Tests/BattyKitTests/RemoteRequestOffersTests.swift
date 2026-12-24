@@ -405,4 +405,82 @@ struct RemoteRequestOffersTests {
         #expect(offers.offer != nil)
         #expect(offers.offer?.requester == nil)
     }
+
+    // MARK: Looking up first
+
+    private func reserve(_ requestID: UUID = UUID()) -> RemoteRequestOffers.Reservation? {
+        let target = target
+        return offers.reserve(requestID: requestID, onEnd: { target.ended += 1 }, answer: { target.record($0) })
+    }
+
+    @discardableResult
+    private func ask(_ reservation: RemoteRequestOffers.Reservation) throws -> Bool {
+        let target = target
+        return offers.ask(reservation, serverName: "cameron", requester: "claude", change: try #require(target.prepare(.allow)),
+                          prepare: { target.again(.allow) })
+    }
+
+    @Test func aReservationMakesTheTabBusy() throws {
+        let reservation = try #require(reserve())
+        #expect(offers.isBusy)
+        #expect(offers.offer == nil)
+        #expect(reserve() == nil)
+        try ask()
+        #expect(target.replies == ["busy"])
+        #expect(offers.offer == nil)
+        #expect(try ask(reservation))
+        // Only once.
+        #expect(try !ask(reservation))
+        offers.finish(reservation, .off)
+        offers.allow(try #require(offers.offer).id)
+        #expect(target.name == "Help Desk")
+        expectEnded(["busy", "ok"], performed: 1)
+    }
+
+    @Test func aReservationCanEndWithoutAQuestion() throws {
+        let reservation = try #require(reserve())
+        offers.finish(reservation, .outcome(.failed("why")))
+        offers.finish(reservation, .outcome(.failed("again")))
+        #expect(target.reasons == ["why"])
+        expectEnded(["failed"], performed: 0)
+    }
+
+    @Test func aCancelDuringTheLookupEndsIt() throws {
+        let id = UUID()
+        let reservation = try #require(reserve(id))
+        offers.cancel(requestID: UUID())
+        #expect(offers.isBusy)
+        offers.cancel(requestID: id)
+        #expect(offers.pauseSeconds == nil)
+        #expect(try !ask(reservation))
+        expectEnded([], performed: 0)
+    }
+
+    /// Its place belongs to another request by then.
+    @Test func aLateLookupAsksNothing() throws {
+        let first = try #require(reserve())
+        offers.withdraw()
+        let second = try #require(reserve())
+        #expect(try !ask(first))
+        offers.finish(first, .off)
+        #expect(offers.offer == nil)
+        #expect(offers.isBusy)
+        #expect(target.replies.isEmpty)
+        #expect(target.ended == 1)
+        #expect(try ask(second))
+        #expect(offers.offer != nil)
+    }
+
+    @Test func theTimeUntilWaitingCountsTheLookup() async throws {
+        let reservation = try #require(reserve())
+        let timer = offers.answerTask
+        #expect(await clock.waitForSleepers(1))
+        await clock.advance(by: .seconds(8))
+        try ask(reservation)
+        #expect(await clock.advance(by: .seconds(91)) == 0)
+        #expect(await clock.advance(by: .seconds(1)) == 1)
+        await timer?.value
+        #expect(target.replies == ["waiting"])
+        #expect(offers.offer != nil)
+    }
 }

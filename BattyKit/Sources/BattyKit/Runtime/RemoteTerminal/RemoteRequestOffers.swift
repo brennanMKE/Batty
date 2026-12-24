@@ -8,6 +8,13 @@ import Observation
 struct RemoteRequestQuestion: Equatable {
     enum Action { case allow, review }
 
+    enum Kind: Equatable {
+        /// Every row is a change.
+        case change
+        /// Every row is a fact about a terminal that would be shown.
+        case show(terminalID: String)
+    }
+
     struct Row: Equatable {
         /// Batty's words.
         let label: String
@@ -32,6 +39,7 @@ struct RemoteRequestQuestion: Equatable {
     /// What Allow also means, in Batty's words. Never text from the request.
     var note: String?
     let action: Action
+    var kind = Kind.change
 
     /// The same question, safe to draw.
     var cleaned: RemoteRequestQuestion {
@@ -45,17 +53,19 @@ struct RemoteRequestQuestion: Equatable {
                     after: ChannelText.clean(row.after), isAutomatic: row.isAutomatic, isLive: row.isLive)
             },
             note: note.map(ChannelText.clean),
-            action: action)
+            action: action,
+            kind: kind)
     }
 
     /// Whether allowing either does the same. An old value counts, except a title that was live
     /// both times: a program that animates its title would otherwise make every Allow come too late.
+    /// What shows a terminal beside the Tab does so in whichever Session the Tab is by then.
     func asksTheSame(as other: RemoteRequestQuestion) -> Bool {
         guard rows.count == other.rows.count else { return false }
         func compared(_ row: Row, isLive: Bool) -> Row {
             isLive ? Row(label: row.label, before: nil, after: row.after, isAutomatic: row.isAutomatic, isLive: true) : row
         }
-        return sessionID == other.sessionID && tabID == other.tabID && title == other.title
+        return kind == other.kind && (kind != .change || sessionID == other.sessionID) && tabID == other.tabID && title == other.title
             && note == other.note && action == other.action
             && zip(rows, other.rows).allSatisfy { mine, theirs in
                 let isLive = mine.isLive && theirs.isLive
@@ -110,40 +120,54 @@ final class RemoteRequestOffers {
     /// How long the next question waits after the program withdrew one the user hadn't answered.
     /// Without it a program could try value after value and learn which one is set.
     static let withdrawalPause: Duration = .seconds(30)
+    /// After Don't Allow for a terminal: how long the Tab's programs may ask to show no terminal at
+    /// all, and not that one.
+    static let showDeclinePause: Duration = .seconds(60)
+    static let sameTerminalDeclinePause: Duration = .seconds(600)
+    /// Questions of one Tab ring at most once in this long.
+    static let bellInterval: Duration = .seconds(120)
     /// Batty's own command line, which says nothing about who is asking.
     private static let ownNames: Set<String> = ["batty", "batty-beta"]
 
     private(set) var offer: RemoteRequestOffer?
     private(set) var isQuestionOpen = false
 
-    /// The request being asked about or, after Allow, performed.
-    private final class Pending {
+    /// The request being looked up, asked about or, after Allow, performed.
+    fileprivate final class Pending {
         let requestID: UUID
-        var change: PreparedProgramChange
-        let prepare: @MainActor () -> RemoteRequestPreparation
+        /// Both nil until the question is asked.
+        var change: PreparedProgramChange?
+        var prepare: (@MainActor () -> RemoteRequestPreparation)?
         /// Nil once used, or once nobody is waiting for it.
         var answer: (@MainActor (RemoteRequestReply) -> Void)?
         let onEnd: @MainActor () -> Void
         var isPerforming = false
 
-        init(requestID: UUID, change: PreparedProgramChange, prepare: @escaping @MainActor () -> RemoteRequestPreparation,
-             answer: @escaping @MainActor (RemoteRequestReply) -> Void, onEnd: @escaping @MainActor () -> Void) {
+        init(requestID: UUID, answer: @escaping @MainActor (RemoteRequestReply) -> Void, onEnd: @escaping @MainActor () -> Void) {
             self.requestID = requestID
-            self.change = change
-            self.prepare = prepare
             self.answer = answer
             self.onEnd = onEnd
         }
     }
 
+    /// The Tab's one place for a request, held while the server is asked about it.
+    struct Reservation {
+        fileprivate let pending: Pending
+    }
+
     @ObservationIgnored private var pending: Pending?
     /// On the clock's uptime. Kept with the Tab, so a reconnect doesn't end it.
     @ObservationIgnored private var pausedUntil: Duration?
-    @ObservationIgnored private let clock: any SchedulingClock
+    /// When each terminal's question was declined. Kept as `pausedUntil` is.
+    @ObservationIgnored private var showDeclines: [String: Duration] = [:]
+    @ObservationIgnored private var lastBell: Duration?
+    @ObservationIgnored let clock: any SchedulingClock
+    /// The last one started for a question or an Allow; tests await it.
+    @ObservationIgnored var latestLookup: RemoteTerminalLookup?
     /// Answers `waiting`; tests await it.
     @ObservationIgnored private(set) var answerTask: Task<Void, Never>?
 
-    /// Whether a request is open or being performed, so that another one would be `busy`.
+    /// Whether a request is looked up, open or being performed, so that another one would be `busy`.
     var isBusy: Bool { pending != nil }
 
     init(clock: any SchedulingClock) {
@@ -166,23 +190,70 @@ final class RemoteRequestOffers {
         onEnd: @escaping @MainActor () -> Void = {},
         answer: @escaping @MainActor (RemoteRequestReply) -> Void
     ) -> Bool {
-        guard pending == nil else {
+        guard let reservation = reserve(requestID: requestID, onEnd: onEnd, answer: answer) else {
             answer(.busy)
             return false
         }
-        let pending = Pending(requestID: requestID, change: change, prepare: prepare, answer: answer, onEnd: onEnd)
+        return ask(reservation, serverName: serverName, requester: requester, change: change, prepare: prepare)
+    }
+
+    /// Takes the Tab's one place for a request whose question needs something from the server
+    /// first, or nil while it is taken. Everything that ends a question ends this too, so what was
+    /// looked up is worth nothing once `ask` says no. The time until `waiting` starts here.
+    func reserve(
+        requestID: UUID, onEnd: @escaping @MainActor () -> Void = {}, answer: @escaping @MainActor (RemoteRequestReply) -> Void
+    ) -> Reservation? {
+        guard pending == nil else { return nil }
+        let pending = Pending(requestID: requestID, answer: answer, onEnd: onEnd)
         self.pending = pending
-        let requester = requester.map { ChannelText.clip(ChannelText.clean($0), to: Self.requesterLimit) }
-        offer = RemoteRequestOffer(id: UUID(), serverName: serverName,
-                                   requester: requester.flatMap { $0.isEmpty || Self.ownNames.contains($0) ? nil : $0 },
-                                   question: change.question.cleaned)
         let clock = clock
         answerTask = Task { [weak self, weak pending] in
             await clock.sleep(for: Self.answerLimit)
             guard !Task.isCancelled, let self, let pending, self.pending === pending else { return }
             reply(.waiting, to: pending)
         }
+        return Reservation(pending: pending)
+    }
+
+    private func isLookingUp(_ reservation: Reservation) -> Bool {
+        pending === reservation.pending && reservation.pending.change == nil
+    }
+
+    /// Ends a reservation without a question; nothing when it has ended or was asked. A nil `reply`
+    /// tells the program nothing.
+    func finish(_ reservation: Reservation, _ reply: RemoteRequestReply?) {
+        guard isLookingUp(reservation) else { return }
+        end(reservation.pending, reply: reply)
+    }
+
+    /// Asks the question of a reservation, or returns false when that has ended.
+    @discardableResult
+    func ask(
+        _ reservation: Reservation, serverName: String, requester: String?, change: PreparedProgramChange,
+        prepare: @escaping @MainActor () -> RemoteRequestPreparation
+    ) -> Bool {
+        guard isLookingUp(reservation) else { return false }
+        reservation.pending.change = change
+        reservation.pending.prepare = prepare
+        let requester = requester.map { ChannelText.clip(ChannelText.clean($0), to: Self.requesterLimit) }
+        offer = RemoteRequestOffer(id: UUID(), serverName: serverName,
+                                   requester: requester.flatMap { $0.isEmpty || Self.ownNames.contains($0) ? nil : $0 },
+                                   question: change.question.cleaned)
         return true
+    }
+
+    /// Whether a request to show `terminalID` is declined without a question.
+    func declinesShow(of terminalID: String) -> Bool {
+        let now = clock.uptime
+        showDeclines = showDeclines.filter { now - $0.value < Self.sameTerminalDeclinePause }
+        return showDeclines[terminalID] != nil || showDeclines.values.contains { now - $0 < Self.showDeclinePause }
+    }
+
+    /// Whether a question may ring now. `noteRang` starts the time over.
+    var mayRing: Bool { lastBell.map { clock.uptime - $0 >= Self.bellInterval } ?? true }
+
+    func noteRang() {
+        lastBell = clock.uptime
     }
 
     func openQuestion() {
@@ -198,14 +269,14 @@ final class RemoteRequestOffers {
 
     /// Does what was shown, or nothing: a change that differs by now is offered again instead.
     func allow(_ id: UUID) {
-        guard let offer, offer.id == id, let pending, !pending.isPerforming else { return }
+        guard let offer, offer.id == id, let pending, !pending.isPerforming, let shown = pending.change, let prepare = pending.prepare else { return }
         let change: PreparedProgramChange
-        switch pending.prepare() {
+        switch prepare() {
         case .change(let prepared): change = prepared
         case .done(let result): return end(pending, reply: .outcome(.ok(result, message: nil)))
         case .gone(let why): return end(pending, reply: .outcome(.failed(why)))
         }
-        guard change.question.asksTheSame(as: pending.change.question) else {
+        guard change.question.asksTheSame(as: shown.question) else {
             pending.change = change
             closeQuestion()
             self.offer = RemoteRequestOffer(id: UUID(), serverName: offer.serverName, requester: offer.requester,
@@ -223,6 +294,7 @@ final class RemoteRequestOffers {
 
     func decline(_ id: UUID) {
         guard let offer, offer.id == id, let pending, !pending.isPerforming else { return }
+        if case .show(let terminalID) = offer.question.kind { showDeclines[terminalID] = clock.uptime }
         end(pending, reply: .outcome(.declined))
     }
 
@@ -241,7 +313,8 @@ final class RemoteRequestOffers {
     /// has its answer.
     func cancel(requestID: UUID, byProgram: Bool = true) {
         guard let pending, pending.requestID == requestID, pending.answer != nil else { return }
-        if byProgram, !pending.isPerforming { pausedUntil = clock.uptime + Self.withdrawalPause }
+        // Without a question there was nothing to learn.
+        if byProgram, !pending.isPerforming, pending.change != nil { pausedUntil = clock.uptime + Self.withdrawalPause }
         withdraw()
     }
 

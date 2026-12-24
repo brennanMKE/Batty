@@ -26,6 +26,7 @@ public final class RemoteTabModel {
     static let linkNotOpenedNoticeDuration: Duration = .seconds(10)
     static let signInNoticeDuration: Duration = .seconds(30)
     static let requestNoticeDuration: Duration = .seconds(8)
+    static let requestFailureNoticeDuration: Duration = .seconds(10)
     /// At most one request notice in this long, so a program that asks again and again can't keep it up.
     static let requestNoticeInterval: TimeInterval = 60
     /// How long the sentences about missed output and lost typing stay after
@@ -425,6 +426,11 @@ public final class RemoteTabModel {
         if let lastRequestNoticeAt, now.timeIntervalSince(lastRequestNoticeAt) < Self.requestNoticeInterval { return }
         lastRequestNoticeAt = now
         showNotice(RemoteTabStatusText.requestNotice(server: server.name), for: Self.requestNoticeDuration, kind: .request)
+    }
+
+    /// The user allowed something that couldn't be done. Event-origin only.
+    func showRequestFailure(_ text: String) {
+        showNotice(text, for: Self.requestFailureNoticeDuration)
     }
 
     /// Takes the request notice down early, once the bubble it points to is gone or was clicked.

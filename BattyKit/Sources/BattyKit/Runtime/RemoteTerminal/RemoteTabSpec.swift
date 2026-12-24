@@ -24,6 +24,8 @@ public struct RemoteTabSpec {
     /// attach or restore names, which another program may have started. Never
     /// says anything about another Tab, terminal or server.
     var isAgreed: Bool = false
+    /// The agreement was to type in the terminal, not only to watch it.
+    var isAgreedToControl: Bool = false
     /// Whether the server is told that programs may send this Tab requests.
     var acceptsProgramRequests = RemoteTerminalBridge.takesProgramRequests
     var localNetworkHint: @MainActor (String) -> RemoteLocalNetworkHint? = { RemoteLocalNetworkHint.forServer(pin: $0) }

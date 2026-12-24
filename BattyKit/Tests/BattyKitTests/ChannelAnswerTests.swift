@@ -108,6 +108,8 @@ nonisolated struct ChannelAnswerTests {
         case .reminderList: #expect(try roundTrip(ChannelReminderList(reminders: [Self.reminder])))
         case .sessionMute, .sessionUnmute:
             #expect(try roundTrip(ChannelMuteEdit(sessionID: ChannelFixture.session, muted: true, changed: true)))
+        case .terminalShow:
+            #expect(try roundTrip(ChannelTerminalShown(terminalID: "t1", tabID: ChannelFixture.tab, paneID: ChannelFixture.session, role: "observer", changed: true)))
         }
     }
 

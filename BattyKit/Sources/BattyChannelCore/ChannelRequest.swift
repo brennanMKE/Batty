@@ -100,6 +100,8 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             return .flag(flag)
         case (.id, .string(let raw)):
             if let uuid = uuid(raw) { return .id(uuid) }
+        case (.terminalID, .string(let raw)):
+            if isTerminalID(raw) { return .text(raw) }
         default:
             break
         }
@@ -199,6 +201,13 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             return .reminderCancel(id: reminder)
         case .sessionMute, .sessionUnmute:
             return .sessionMute(ChannelSessionMute(muted: verb == .sessionMute, session: values["session"]?.id))
+        case .terminalShow:
+            guard let terminalID = values["id"]?.text else { throw .invalid("id", id: id) }
+            return .terminalShow(ChannelTerminalShow(
+                terminalID: terminalID,
+                mode: values["mode"]?.text.flatMap(ChannelTerminalShow.Mode.init) ?? .control,
+                placement: values["placement"]?.text.flatMap(ChannelTerminalShow.Placement.init) ?? .tab,
+                reason: values["reason"]?.text))
         }
     }
 
@@ -305,6 +314,16 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
         text.utf8.count == 36 ? UUID(uuidString: text) : nil
     }
 
+    private static func isTerminalID(_ text: String) -> Bool {
+        (1...ChannelLimits.terminalID).contains(text.utf8.count) && text.utf8.allSatisfy { byte in
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "0")...UInt8(ascii: "9"),
+                 UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "-"): true
+            default: false
+            }
+        }
+    }
+
     private static func isPlainName(_ name: String) -> Bool {
         (1...32).contains(name.utf8.count) && name.utf8.allSatisfy { byte in
             switch byte {
@@ -342,6 +361,7 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
     case reminderCancel(id: UUID)
     /// Also `session.unmute`.
     case sessionMute(ChannelSessionMute)
+    case terminalShow(ChannelTerminalShow)
 
     public var verb: ChannelVerb {
         switch self {
@@ -361,6 +381,7 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
         case .reminderList: .reminderList
         case .reminderCancel: .reminderCancel
         case .sessionMute(let mute): mute.muted ? .sessionMute : .sessionUnmute
+        case .terminalShow: .terminalShow
         }
     }
 }
@@ -469,6 +490,21 @@ public nonisolated struct ChannelSessionMute: Sendable, Equatable {
     public let session: UUID?
 }
 
+/// Another terminal of the server that the request came from. There is no way to name a server, a
+/// Session or a Pane.
+public nonisolated struct ChannelTerminalShow: Sendable, Equatable {
+    public enum Mode: String, Sendable, CaseIterable { case control, observe }
+    /// Beside the requesting Tab.
+    public enum Placement: String, Sendable, CaseIterable { case tab, right, down }
+
+    /// Belfry's id. It says nothing about whether there is such a terminal.
+    public let terminalID: String
+    public let mode: Mode
+    public let placement: Placement
+    /// The program's claim. Shown only as a labeled value, never in a sentence of Batty's.
+    public let reason: String?
+}
+
 /// A request that passed every check. Outside this module, `ChannelRequest.validate` is the only
 /// way to get one.
 public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
@@ -493,7 +529,7 @@ public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
         func foreign(session given: UUID?) -> String? { given == nil || given == session ? nil : "session" }
         func foreign(tab given: UUID?) -> String? { given.map(tabs.contains) ?? true ? nil : "tab" }
         switch action {
-        case .hello, .id, .backgroundList, .reminderCancel:
+        case .hello, .id, .backgroundList, .reminderCancel, .terminalShow:
             return nil
         case .list(let target), .sessionInfo(let target), .reminderList(let target):
             return foreign(session: target.session)

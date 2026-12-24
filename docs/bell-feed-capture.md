@@ -62,7 +62,7 @@ the current file; analysis should ignore a `summary` with no matching `event`.
 |---|---|---|
 | `appVersion`, `appBuild` | string, null | Bundle short version and build |
 | `windowID`, `sessionID`, `paneID`, `tabID` | UUID | |
-| `trigger` | string | `bel`, `oscNotification`, `cliNotification` |
+| `trigger` | string | `bel`, `oscNotification`, `cliNotification`, `programRequest` |
 | `message` | string, null | Raw OSC 9/777 body or CLI `title\nbody`; null for a bare BEL. Capped at 16384 characters |
 | `messageTruncated` | bool | `message` was cut at the cap |
 | `tabTitle` | string | `TabRuntime.terminalTitle` |
@@ -80,7 +80,7 @@ the current file; analysis should ignore a `summary` with no matching `event`.
 | `feedRecorded` | bool | `false` when the bell was seen at creation while Batty was active, so no row was added (#0555), or when the Session was muted (#0558); `feedRowPath` and `feedRowText` are then what the row would have shown |
 | `feedRowPath` | string | Row path label |
 | `feedRowText` | string, null | `BellFeedEntry.displayText` at record time: the summary if any (not there yet for a new entry), else the message, cleaned of a repeated agent prefix and Markdown markers, and for `batty notify` joined as "title — body"; null when empty, as the row shows nothing then |
-| `summarization` | string | `scheduled`, `skippedNoSummarizer`, `skippedDisabled`, `skippedNoMessage` (plain BEL or blank message), `skippedAuthoredText` (`batty notify`), `notApplicableCollapsed`, `notApplicableNotRecorded` (no row was added) |
+| `summarization` | string | `scheduled`, `skippedNoSummarizer`, `skippedDisabled`, `skippedNoMessage` (plain BEL or blank message), `skippedAuthoredText` (`batty notify`, `programRequest`), `notApplicableCollapsed`, `notApplicableNotRecorded` (no row was added) |
 
 `notification` is taken from the same `BellDecisionRecord` that goes into the
 in-memory decision history; the gates are not recomputed.

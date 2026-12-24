@@ -11,12 +11,13 @@ struct ChannelVerbTableTests {
         CapabilitiesCommand.verbs().first { $0.name == name }.map { Set($0.inputSchema.properties.keys) }
     }
 
+    /// `terminal show` gets its command with #1234 part C.
     @Test func everyVerbButHelloIsACLIVerb() {
-        #expect(ChannelVerb.allCases.filter { parameters($0.commandPath) == nil } == [.hello])
+        #expect(ChannelVerb.allCases.filter { parameters($0.commandPath) == nil } == [.hello, .terminalShow])
     }
 
     @Test func everyFieldIsAParameterOfItsVerb() throws {
-        for verb in ChannelVerb.allCases where verb != .hello {
+        for verb in ChannelVerb.allCases where verb != .hello && verb != .terminalShow {
             let known = try #require(parameters(verb.commandPath))
             #expect(verb.fields.map(\.name).filter { !known.contains($0) } == [], "\(verb)")
         }
@@ -37,6 +38,6 @@ struct ChannelVerbTableTests {
 
     @Test func onlyVerbsThatChangeOrShowSomethingAsk() {
         #expect(ChannelVerb.allCases.filter { $0.kind != .tell } == [.projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply,
-                                                                          .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute])
+                                                                          .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute, .terminalShow])
     }
 }

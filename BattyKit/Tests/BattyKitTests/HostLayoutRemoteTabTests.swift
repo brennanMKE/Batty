@@ -161,18 +161,23 @@ struct HostLayoutRemoteTabTests {
     @Test func theAgreementIsSavedAndRestored() throws {
         var agreed = attachSpec("t7")
         agreed.isAgreed = true
-        let pane = remoteOnlyPane([agreed, attachSpec("t8")])
+        var toControl = attachSpec("t9")
+        (toControl.isAgreed, toControl.isAgreedToControl) = (true, true)
+        let pane = remoteOnlyPane([agreed, attachSpec("t8"), toControl])
         let snapshot = try roundTrip([window([SessionRuntime(tree: SplitTree(root: .leaf(pane)))])])
-        #expect(onlyPane(snapshot.windowsWithRemote)?.tabs.map { $0.remote?.agreed } == [true, nil])
+        #expect(onlyPane(snapshot.windowsWithRemote)?.tabs.map { $0.remote?.agreed } == [true, nil, true])
+        #expect(onlyPane(snapshot.windowsWithRemote)?.tabs.map { $0.remote?.agreedToControl } == [nil, nil, true])
         let json = try #require(String(data: try snapshot.encoded(), encoding: .utf8))
-        #expect(json.components(separatedBy: "\"agreed\"").count == 2)
+        #expect(json.components(separatedBy: "\"agreed\"").count == 3)
+        #expect(json.components(separatedBy: "\"agreedToControl\"").count == 2)
     }
 
-    @Test(arguments: ["", #","agreed":"yes""#])
+    @Test(arguments: ["", #","agreed":"yes","agreedToControl":"yes""#])
     func aLayoutWithoutItStillLoads(agreed: String) throws {
         let json = Data(#"{"serverPin":"\#(Self.pin)","terminalID":"t7","role":"controller"\#(agreed)}"#.utf8)
         let tab = try JSONDecoder().decode(HostLayoutSnapshot.RemoteTab.self, from: json)
         #expect(tab.agreed == nil)
+        #expect(tab.agreedToControl == nil)
         #expect(tab.record == .init(pin: Self.pin, terminalID: "t7", role: .controller))
     }
 

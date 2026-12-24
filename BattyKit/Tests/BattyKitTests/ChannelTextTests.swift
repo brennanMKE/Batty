@@ -131,4 +131,14 @@ nonisolated struct ChannelTextTests {
     @Test func aPathOrURLInATitleStaysPlainText() {
         #expect(title("see https://example.com/~a and /tmp/b") == .success("see https://example.com/~a and /tmp/b"))
     }
+
+    @Test func aCutInTheMiddleKeepsBothEnds() {
+        #expect(ChannelText.shortenedInMiddle("abcdef", to: 6) == "abcdef")
+        #expect(ChannelText.shortenedInMiddle("abcdefg", to: 6) == "ab…fg")
+        #expect(ChannelText.shortenedInMiddle("abcdefg", to: 5) == "ab…fg")
+        // Between whole characters: a cut never leaves half an emoji.
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+        #expect(ChannelText.shortenedInMiddle(family + "abcdefgh" + family, to: 9) == "…")
+        #expect(ChannelText.shortenedInMiddle(family + "abcdefgh" + family, to: 11) == family + "…" + family)
+    }
 }

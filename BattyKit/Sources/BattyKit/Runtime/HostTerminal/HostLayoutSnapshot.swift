@@ -389,14 +389,17 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// have started (`RemoteTabSpec.isAgreed`). Written only when true. An
         /// older Batty ignores it and stops such a Tab as not its own.
         var agreed: Bool?
+        /// That agreement was to type (`RemoteTabSpec.isAgreedToControl`). Written only when true.
+        var agreedToControl: Bool?
 
-        init(serverPin: String?, terminalID: String?, role: String?, modes: SavedTerminalModes? = nil, agreed: Bool? = nil, serverName: String? = nil) {
+        init(serverPin: String?, terminalID: String?, role: String?, modes: SavedTerminalModes? = nil, agreed: Bool? = nil, agreedToControl: Bool? = nil, serverName: String? = nil) {
             self.serverPin = serverPin
             self.serverName = serverName
             self.terminalID = terminalID
             self.role = role
             self.modes = modes
             self.agreed = agreed
+            self.agreedToControl = agreedToControl
         }
 
         init(from decoder: Decoder) throws {
@@ -407,6 +410,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             modes = try? container.decodeIfPresent(SavedTerminalModes.self, forKey: .modes)
             serverName = try? container.decodeIfPresent(String.self, forKey: .serverName)
             agreed = try? container.decodeIfPresent(Bool.self, forKey: .agreed)
+            agreedToControl = try? container.decodeIfPresent(Bool.self, forKey: .agreedToControl)
         }
 
         struct Record: Sendable, Equatable {
@@ -965,7 +969,8 @@ extension HostLayoutSnapshot {
             workingDirectory: nil,
             background: tab.backgroundOverride,
             projectSeed: tab.projectBackgroundSeed.map(Seed.init),
-            remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue, modes: bridge.persistedModes, agreed: record.agreed ? true : nil, serverName: tab.remote?.server.savedName),
+            remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue, modes: bridge.persistedModes, agreed: record.agreed ? true : nil,
+                              agreedToControl: record.agreedToControl ? true : nil, serverName: tab.remote?.server.savedName),
             startup: startup
         )
     }

@@ -351,4 +351,16 @@ nonisolated struct ChannelHostileInputTests {
             #expect(!String(decoding: answer, as: UTF8.self).contains(marker))
         }
     }
+
+    @Test func aReasonLosesControlAndDirectionCharacters() throws {
+        func reason(_ json: String) throws -> String? {
+            let body = ChannelFixture.body(verb: "terminal.show", args: #"{"id":"a","reason":"\#(json)"}"#)
+            guard case .terminalShow(let show) = try ChannelRequest.validate(body).action else { return nil }
+            return show.reason
+        }
+        #expect(try reason(#"a\u202eb\u001b[31mc\nd\u200be"#) == "ab[31mc de")
+        #expect(try reason(#"\u202e\u200b"#) == nil)
+        #expect(try reason(String(repeating: "x", count: 200))?.count == 200)
+        #expect(refusal(#"{"id":"a","reason":"\#(String(repeating: "x", count: 201))"}"#, verb: "terminal.show") == ChannelFixture.invalid("reason"))
+    }
 }

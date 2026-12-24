@@ -73,13 +73,18 @@ public nonisolated struct RemoteServerAccess: Equatable, Sendable {
         guard let deviceKeyHash, action != .create else { return false }
         if action == .control, !RemoteTerminalOwnership.isOwn(terminal, myKeyHash: deviceKeyHash, myClient: clientName) { return false }
         if action == .control || action == .observe, !terminal.isAttachable { return false }
+        if action == .observe { return maySee(terminal) }
+        guard case .device(_, deviceKeyHash) = terminal.creator else { return false }
+        return permissions.contains(.controlOwn)
+    }
+
+    /// Whether the permissions let this Mac observe `terminal`, whatever its kind and state are.
+    func maySee(_ terminal: TerminalInfo) -> Bool {
+        guard let deviceKeyHash else { return false }
         switch terminal.creator {
-        case .device(_, let keyHash) where keyHash == deviceKeyHash:
-            return action == .observe || permissions.contains(.controlOwn)
-        case .device, .unknown:
-            return action == .observe && permissions.contains(.observeOthers)
-        case .local, nil:
-            return action == .observe && permissions.contains(.observeLocal)
+        case .device(_, deviceKeyHash): return true
+        case .device, .unknown: return permissions.contains(.observeOthers)
+        case .local, nil: return permissions.contains(.observeLocal)
         }
     }
 

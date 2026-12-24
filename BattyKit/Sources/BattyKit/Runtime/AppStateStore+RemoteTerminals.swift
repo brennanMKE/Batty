@@ -1,6 +1,7 @@
 // AppStateStore+RemoteTerminals.swift
 
 import AppKit
+import BattyChannelCore
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
@@ -250,6 +251,33 @@ extension AppStateStore {
         wireProgramRequests(tab)
         window.focusPane(id: newPane.id)
         return tab
+    }
+
+    /// Opens a Tab the user allowed (`RemoteTabSpec.isAgreed`) on another terminal, next to `tabID`
+    /// or in a split beside its Pane, wherever that Tab is now. Selects and focuses nothing, and
+    /// isn't a Tab that local agents may read. Nil when the gate is off or `tabID` is gone.
+    func showRemoteTerminal(_ spec: RemoteTabSpec, beside tabID: UUID, placement: ChannelTerminalShow.Placement) -> WindowRuntime.BellLocation? {
+        guard remoteTerminalsEnabled, let window = windows.first(where: { $0.locate(tabID: tabID) != nil }),
+              let asking = window.locate(tabID: tabID) else { return nil }
+        var spec = stampingRemoteControl(spec)
+        spec.isAgreed = true
+        let tab: TabRuntime?
+        switch placement {
+        case .tab:
+            tab = asking.pane.addRemoteTab(spec, select: false, at: asking.pane.tabs.firstIndex { $0.id == tabID }.map { $0 + 1 })
+        case .right, .down:
+            let new = TabRuntime(remote: spec)
+            let isSessionSelected = window.selectedSessionID == asking.session.id && window.isWindowVisible
+            tab = asking.session.tree.splitPane(
+                id: asking.pane.id, direction: placement == .right ? .horizontal : .vertical, tabs: [new], movesFocus: false,
+                isSessionSelected: isSessionSelected) == nil ? nil : new
+        }
+        guard let tab else { return nil }
+        wireCreateRefusal(tab)
+        wireRegistry(tab, spec: spec)
+        wireDemotion(tab)
+        wireProgramRequests(tab)
+        return window.locate(tabID: tab.id)
     }
 
     /// A refusal for lack of create permission drops the server from every

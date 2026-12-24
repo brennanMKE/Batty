@@ -8,13 +8,19 @@ import Testing
 
 /// Holds the remote-terminal table and the channel's verbs to each other.
 nonisolated struct RemoteVerbChannelTests {
+    /// `terminal show` gets its command with #1234 part C.
     @Test func everyChannelVerbIsAClientVerb() {
-        for verb in ChannelVerb.allCases where verb != .hello {
+        for verb in ChannelVerb.allCases where verb != .hello && verb != .terminalShow {
             guard case .client = RemoteVerbTable.rules[verb.commandPath] else {
                 Issue.record("\(verb.commandPath) is not a client verb")
                 continue
             }
         }
+    }
+
+    @Test func terminalShowIsNotOfferedYet() {
+        #expect(RemoteVerbTable.rules["terminal show"] == nil)
+        #expect(!CapabilitiesCommand.verbs().contains { $0.name.hasPrefix("terminal") })
     }
 
     @Test func everyClientVerbHasAChannelVerbOrIsMarkedNotBuilt() {

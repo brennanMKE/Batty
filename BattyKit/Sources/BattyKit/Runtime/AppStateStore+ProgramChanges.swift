@@ -13,7 +13,8 @@ import Foundation
 extension AppStateStore {
     func prepareProgramChange(_ action: ChannelAction, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
         switch action {
-        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList:
+        // `terminal.show` changes nothing here and has its own path, `askToShow`.
+        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .terminalShow:
             .unsupported
         case .projectCreate(let project):
             prepareProjectCreate(project, at: location)

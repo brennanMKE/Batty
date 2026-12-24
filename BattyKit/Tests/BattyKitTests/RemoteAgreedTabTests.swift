@@ -26,9 +26,9 @@ nonisolated struct RemoteAgreedTabTests {
 
     static func harness(
         _ request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), _ list: [TerminalInfo] = [theirs()],
-        offered: Bool = true, controls: RemoteControlRegistry? = nil, isAgreed: Bool = true
+        offered: Bool = true, controls: RemoteControlRegistry? = nil, isAgreed: Bool = true, toControl: Bool = false
     ) -> Harness {
-        let harness = Harness(request: request, controls: controls, isAgreed: isAgreed)
+        let harness = Harness(request: request, controls: controls, isAgreed: isAgreed, isAgreedToControl: toControl)
         harness.channel.reply(Base.serving(list, capabilities: offered ? Base.offered : []))
         return harness
     }
@@ -225,11 +225,45 @@ nonisolated struct RemoteAgreedTabTests {
         #expect(Self.offer(harness) == nil)
     }
 
-    @Test func aTerminalOnlyItsCreatorControlsOffersNoTakeControl() {
-        var control = RemoteControlInfo.of(Self.theirs(), myKeyHash: Base.myKey, myClient: "batty", agreed: true)
-        #expect(control.mayControl == true)
-        control.creatorOnlyByOther = true
-        #expect(RemoteTabControl.available(connection: .live(.observer), observedSlot: nil, control: control, gateOpen: true, canControlOnServer: true) == nil)
+    private static func creatorOnly(creatorKey: String = Base.myKey) -> TerminalInfo {
+        var info = theirs(creatorKey: creatorKey)
+        info.controllerPolicy = .creatorOnly
+        return info
+    }
+
+    /// The user agreed to type there, or only to watch.
+    @Test(arguments: [true, false])
+    func onATerminalOnlyItsCreatorControlsTheAgreementDecides(toControl: Bool) async throws {
+        let harness = Self.harness(.attach(terminalID: "t1", role: .observer), [Self.creatorOnly()], toControl: toControl)
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        await harness.bridge.pendingControlLookup?.value
+        #expect(harness.bridge.snapshot.control?.creatorOnlyByOther == true)
+        #expect(Self.offer(harness) == (toControl ? .takeControl : nil))
+    }
+
+    @Test func afterObserveOnlyControlOfACreatorOnlyTerminalCanBeTakenBack() async throws {
+        let harness = Self.harness(.attach(terminalID: "t1", role: .controller), [Self.creatorOnly()], toControl: true)
+        _ = try await controlling(harness)
+        harness.bridge.observeOnly()
+        let watching = try await harness.nextOpen()
+        #expect(watching.role == .observer)
+        watching.events(.frame(.replayEnd))
+        await harness.bridge.pendingControlLookup?.value
+        #expect(Self.offer(harness) == .takeControl)
+        harness.bridge.takeControl()
+        #expect(try await harness.nextOpen().role == .controller)
+    }
+
+    /// Without the agreement, or for another key's terminal, the policy stands.
+    @Test func anAgreementToControlReachesNothingElse() {
+        func offer(_ info: TerminalInfo, agreed: Bool) -> RemoteTabControl.Action? {
+            let control = RemoteControlInfo.of(info, myKeyHash: Base.myKey, myClient: "batty", agreed: agreed, toControl: true)
+            return RemoteTabControl.available(connection: .live(.observer), observedSlot: nil, control: control, gateOpen: true, canControlOnServer: true)
+        }
+        #expect(offer(Self.creatorOnly(), agreed: true) == .takeControl)
+        #expect(offer(Self.creatorOnly(), agreed: false) == nil)
+        #expect(offer(Self.creatorOnly(creatorKey: "ffee"), agreed: true) == nil)
     }
 
     // MARK: - One Tab, one terminal

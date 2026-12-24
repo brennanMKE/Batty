@@ -267,6 +267,8 @@ public final class AppStateStore {
     @ObservationIgnored var remoteTabSpecFactory: @MainActor (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = {
         RemoteTabSpec(server: $0, request: $1)
     }
+    /// Whether the app is on its way out; tests pass their own.
+    @ObservationIgnored var isQuitting: () -> Bool = { HostTerminalLifecycle.isTerminating }
     /// The gateway the `batty remote` verbs call; tests pass a fake.
     @ObservationIgnored var remoteCalls: any GatewayCalling = GatewayClient.shared
     /// The latest Project rename's tag upkeep on remote terminals; each waits for
@@ -1863,6 +1865,7 @@ public final class AppStateStore {
                 if spec.controls == nil { spec.controls = remoteControl }
                 spec.savedModes = stored.remote?.modes
                 spec.isAgreed = stored.remote?.agreed == true
+                spec.isAgreedToControl = stored.remote?.agreedToControl == true
                 return TabRuntime(id: stored.id, titleOverride: stored.titleOverride, sessionThemeOverride: theme, remote: spec)
             }
             return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, localFolders: localFolders, checkBackground: check.callAsFunction, flags: featureFlags, remote: remote) {
@@ -3066,6 +3069,30 @@ public final class AppStateStore {
         }
     }
 
+    /// A question from a program is ready on remote Tab `tabID`. Rings as any bell does, so mute,
+    /// the front Tab and the banner setting apply. `message` is Batty's own words: nothing from
+    /// the request. Returns the unread row, or nil when there is none.
+    func recordProgramQuestion(tabID: UUID, message: String) -> UUID? {
+        guard let window = windows.first(where: { $0.locate(tabID: tabID) != nil }),
+              let location = window.locate(tabID: tabID) else { return nil }
+        let battyActive = isBattyActiveProvider()
+        let entry = BellFeedEntry(
+            timestamp: Date(),
+            windowID: window.id.value,
+            sessionID: location.session.id,
+            paneID: location.pane.id,
+            tabID: location.tab.id,
+            surfaceID: location.tab.id,
+            message: message,
+            seen: location.isFocused && userIsLooking(at: window, battyActive: battyActive),
+            source: .remote
+        )
+        switch routeRealTabBell(entry, in: window, at: location, trigger: .programRequest, battyActive: battyActive) {
+        case .recorded(let row), .collapsed(let row): return row.id
+        case .dropped: return nil
+        }
+    }
+
     private static func formatNotifyMessage(title: String, body: String?) -> String {
         guard let body, !body.isEmpty else { return title }
         return "\(title)\n\(body)"
@@ -4137,6 +4164,7 @@ public final class AppStateStore {
             let decision = postNotification(for: entry, at: location, trigger: trigger, playSound: playSound, battyActive: battyActive)
             let summarization = scheduleSummarization(
                 for: entry,
+                trigger: trigger,
                 tabTitle: location.tab.terminalTitle,
                 sessionTitle: location.session.title,
                 capturing: capturing
@@ -4338,12 +4366,15 @@ public final class AppStateStore {
     /// about to add — it was just recorded into `bellFeed` by the caller.
     private func scheduleSummarization(
         for entry: BellFeedEntry,
+        trigger: BellTriggerKind,
         tabTitle: String,
         sessionTitle: String,
         capturing: Bool
     ) -> BellCaptureSummarization {
         guard let summarizer = notificationSummarizer else { return .skippedNoSummarizer }
         guard SettingsPreference.resolvedSummarizeNotificationsWithAI(defaults: preferences) else { return .skippedDisabled }
+        // Batty's own sentence. The model also reads the Tab's title, which the asking program picks.
+        if trigger == .programRequest { return .skippedAuthoredText }
         if let skip = Self.summarizationSkipReason(for: entry) { return skip }
         let entryID = entry.id
         let message = entry.message

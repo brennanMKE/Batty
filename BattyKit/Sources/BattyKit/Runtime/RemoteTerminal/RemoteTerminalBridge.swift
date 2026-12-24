@@ -183,6 +183,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The terminal the user allowed this Tab for (`RemoteTabSpec.isAgreed`).
     /// Start My Own clears it, and it means nothing for any other terminal.
     private var agreedTerminalID: String?
+    /// Means nothing once `agreedTerminalID` isn't the Tab's terminal.
+    private let isAgreedToControl: Bool
     private var role: TerminalRole
     private var connection: RemoteConnectionState = .connecting
     private var grid: TerminalGrid?
@@ -372,7 +374,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The last description update started, so tests can await it.
     var pendingDescriptionUpdate: Task<Void, Never>? { lock.withLock { descriptionTask } }
 
-    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, knownDescription: String? = nil, savedModes: SavedTerminalModes? = nil, isAgreed: Bool = false, acceptsProgramRequests: Bool = RemoteTerminalBridge.takesProgramRequests, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }, onProgramRequest: @escaping @Sendable (RemoteProgramRequestEvent) -> Void = { _ in }) {
+    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, knownDescription: String? = nil, savedModes: SavedTerminalModes? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, acceptsProgramRequests: Bool = RemoteTerminalBridge.takesProgramRequests, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }, onProgramRequest: @escaping @Sendable (RemoteProgramRequestEvent) -> Void = { _ in }) {
         self.tabID = tabID
         self.savedModes = savedModes
         self.onLinkRequest = onLinkRequest
@@ -403,6 +405,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             role = .controller
         }
         if isAgreed { agreedTerminalID = terminalID }
+        self.isAgreedToControl = isAgreedToControl
         controls?.register(self)
         if let terminalID { controls?.noteTerminal(pin: server.pin, terminalID: terminalID) }
         if let network {
@@ -418,8 +421,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         streamHandle?.close()
     }
 
-    static func makeLive(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel = GatewayClient.shared, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, knownDescription: String? = nil, savedModes: SavedTerminalModes? = nil, isAgreed: Bool = false, acceptsProgramRequests: Bool = RemoteTerminalBridge.takesProgramRequests, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }, onProgramRequest: @escaping @Sendable (RemoteProgramRequestEvent) -> Void = { _ in }) -> (RemoteTerminalBridge, InMemoryTerminalSession) {
-        let bridge = RemoteTerminalBridge(tabID: tabID, server: server, request: request, channel: channel, clock: clock, controls: controls, network: network, knownDescription: knownDescription, savedModes: savedModes, isAgreed: isAgreed, acceptsProgramRequests: acceptsProgramRequests, onStateChange: onStateChange, onLinkRequest: onLinkRequest, onProgramRequest: onProgramRequest)
+    static func makeLive(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel = GatewayClient.shared, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, knownDescription: String? = nil, savedModes: SavedTerminalModes? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, acceptsProgramRequests: Bool = RemoteTerminalBridge.takesProgramRequests, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }, onProgramRequest: @escaping @Sendable (RemoteProgramRequestEvent) -> Void = { _ in }) -> (RemoteTerminalBridge, InMemoryTerminalSession) {
+        let bridge = RemoteTerminalBridge(tabID: tabID, server: server, request: request, channel: channel, clock: clock, controls: controls, network: network, knownDescription: knownDescription, savedModes: savedModes, isAgreed: isAgreed, isAgreedToControl: isAgreedToControl, acceptsProgramRequests: acceptsProgramRequests, onStateChange: onStateChange, onLinkRequest: onLinkRequest, onProgramRequest: onProgramRequest)
         let session = InMemoryTerminalSession(
             write: { [weak bridge] data in bridge?.handleWrite(data) },
             resize: { [weak bridge] viewport in bridge?.handleResize(viewport) }
@@ -982,14 +985,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// nothing to reattach to: no terminal id yet, or the terminal ended or
     /// is gone. The role is the current one, so a Tab demoted while open is
     /// saved as an observer, except when only restore demoted it.
-    var persistedRecord: (terminalID: String, role: TerminalRole, agreed: Bool)? {
+    var persistedRecord: (terminalID: String, role: TerminalRole, agreed: Bool, agreedToControl: Bool)? {
         lock.withLock {
             guard let terminalID else { return nil }
             switch connection {
             case .stopped(.gone), .stopped(.createFailed), .stopped(.notOwn), .stopped(.released), .stopped(.displaced), .ended:
                 return nil
             case .connecting, .live, .reconnecting, .unreachable, .stopped:
-                return (terminalID, keepsSavedController ? .controller : role, isAgreedLocked)
+                return (terminalID, keepsSavedController ? .controller : role, isAgreedLocked, isAgreedLocked && isAgreedToControl)
             }
         }
     }
@@ -1015,6 +1018,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let myKeyHash: String? = if case .ready(let key) = ack.key { key.pin } else { nil }
         let (known, agreed, firstAttach, neverOpened) = lock.withLock { (terminalID, isAgreedLocked, !wasLive, generation == 0) }
         guard let terminalID = known else { return .gone }
+        let toControl = isAgreedToControl
         let reply: GatewayReply
         do throws(GatewayCallError) {
             reply = try await channel.call(.terminals(server.target, labels: [:]))
@@ -1047,7 +1051,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             return .stop(.notOwn(RemoteSlotOrigin.of(info.creator)))
         }
         let control = RemoteAttachRole.control(of: info, myKeyHash: myKeyHash)
-        let controlInfo = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed)
+        let controlInfo = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed, toControl: toControl)
         let mayControl = myKeyHash == nil || RemoteTerminalOwnership.mayControl(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed)
         // Take Control, not Start My Own, where the user allowed it.
         let observed = mayControl ? nil : ObservedSlot.of(info, myKeyHash: myKeyHash, myClient: clientName)
@@ -2481,7 +2485,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let channel = channel
         let target = server.target
         let wanted = terminalID
-        let agreed = isAgreedLocked
+        let (agreed, toControl) = (isAgreedLocked, isAgreedToControl)
         let clientName = clientName
         controlLookup = Task { [weak self] in
             var found: RemoteControlInfo?
@@ -2490,7 +2494,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 let myKeyHash: String? = if case .ready(let key) = ack.key { key.pin } else { nil }
                 if case .terminals(let list)? = try? await channel.call(.terminals(target, labels: [:])),
                    let info = list.first(where: { $0.id == wanted }) {
-                    found = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed)
+                    found = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed, toControl: toControl)
                     foundInfo = info
                 }
             }

@@ -45,7 +45,7 @@ nonisolated enum ChannelFixture {
             ]
             if verb == .projectEdit { sets.append(with(["no-shared": .bool(true)], without: "shared")) }
             return sets
-        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute:
+        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute, .terminalShow:
             return [full]
         case .sessionRemind:
             return [
@@ -100,6 +100,8 @@ nonisolated enum ChannelFixture {
             ["note": .string("check the build"), "tomorrow": .bool(true), "at": .string("17:30"), "session": .string(session.uuidString)]
         case .reminderCancel:
             ["id": .string(tab.uuidString)]
+        case .terminalShow:
+            ["id": .string("Ab9._-"), "mode": .string("observe"), "placement": .string("down"), "reason": .string("wants to edit files")]
         }
     }
 
@@ -129,6 +131,7 @@ nonisolated enum ChannelFixture {
         case .reminderList: .reminderList(ChannelTarget(session: session))
         case .reminderCancel: .reminderCancel(id: tab)
         case .sessionMute, .sessionUnmute: .sessionMute(ChannelSessionMute(muted: verb == .sessionMute, session: session))
+        case .terminalShow: .terminalShow(ChannelTerminalShow(terminalID: "Ab9._-", mode: .observe, placement: .down, reason: "wants to edit files"))
         }
     }
 
@@ -448,5 +451,44 @@ nonisolated struct ChannelRequestTests {
         for data in [missing, ChannelFixture.body(verb: "list", args: "null")] {
             #expect(try ChannelRequest.validate(data).action == .list(ChannelTarget(session: nil)))
         }
+    }
+
+    // MARK: - terminal.show
+
+    private func show(_ args: String) throws -> ChannelTerminalShow? {
+        guard case .terminalShow(let show) = try ChannelRequest.validate(ChannelFixture.body(verb: "terminal.show", args: args)).action else { return nil }
+        return show
+    }
+
+    @Test func terminalShowTakesItsFourFields() throws {
+        #expect(ChannelVerb.terminalShow.fields.map(\.name) == ["id", "mode", "placement", "reason"])
+        #expect(ChannelVerb.terminalShow.kind == .show)
+        #expect(try show(#"{"id":"Ab9._-","mode":"observe","placement":"right","reason":"needs you"}"#)
+            == ChannelTerminalShow(terminalID: "Ab9._-", mode: .observe, placement: .right, reason: "needs you"))
+        for args in [#"{"id":"a","mode":"type"}"#, #"{"id":"a","placement":"window"}"#, #"{"id":"a","reason":3}"#] {
+            #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "terminal.show", args: args))?.status == .invalid)
+        }
+    }
+
+    @Test func controlAndATabAreTheDefaults() throws {
+        #expect(try show(#"{"id":"a"}"#) == ChannelTerminalShow(terminalID: "a", mode: .control, placement: .tab, reason: nil))
+        #expect(try show(#"{"id":"a","reason":"  "}"#)?.reason == nil)
+    }
+
+    @Test(arguments: ["", " ", "a b", "a/b", "../a", "a:b", "a\\n", "a\\u202e", "\u{E9}", "a\\u0000", String(repeating: "a", count: 65)])
+    func aTerminalIDWithOtherCharactersIsInvalid(_ id: String) {
+        #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "terminal.show", args: #"{"id":"\#(id)"}"#)) == ChannelFixture.invalid("id"))
+    }
+
+    @Test func theLongestTerminalIDAndNone() throws {
+        let longest = String(repeating: "Z", count: 64)
+        #expect(try show(#"{"id":"\#(longest)"}"#)?.terminalID == longest)
+        #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "terminal.show")) == ChannelFixture.invalid("id"))
+    }
+
+    @Test(arguments: ["server", "session", "pane", "tab", "window", "command", "remote", "cwd"])
+    func showRefusesAServerASessionAndAPane(_ name: String) {
+        let body = ChannelFixture.body(verb: "terminal.show", args: #"{"id":"a","\#(name)":"x"}"#)
+        #expect(ChannelFixture.refusal(body) == ChannelFixture.invalid(name))
     }
 }

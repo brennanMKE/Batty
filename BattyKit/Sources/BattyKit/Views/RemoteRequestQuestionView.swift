@@ -40,10 +40,12 @@ struct RemoteRequestQuestionView: View {
 
     /// Shown only when the rows don't fit. macOS hides scroll bars by default, and the program
     /// picks the length of its values, so without this line it could hide a change.
-    static func moreNote(count: Int) -> String {
-        count == 1
-            ? String(localized: "1 change. Scroll to see all of it.")
-            : String(localized: "\(count) changes. Scroll to see all of them.")
+    static func moreNote(count: Int, kind: RemoteRequestQuestion.Kind = .change) -> String {
+        switch (kind, count) {
+        case (.change, 1): String(localized: "1 change. Scroll to see all of it.")
+        case (.change, _): String(localized: "\(count) changes. Scroll to see all of them.")
+        case (.show, _): String(localized: "\(count) lines. Scroll to see all of them.")
+        }
     }
 
     static func settingsNote(server: String) -> String {
@@ -78,7 +80,7 @@ struct RemoteRequestQuestionView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         ScrollView { rows }
                         Label {
-                            drawn(Self.moreNote(count: offer.question.rows.count))
+                            drawn(Self.moreNote(count: offer.question.rows.count, kind: offer.question.kind))
                         } icon: {
                             Image(systemName: "arrow.up.arrow.down")
                         }
@@ -338,5 +340,27 @@ private func previewOffer(
         offer: previewOffer("A program on cameron wants to change this Session",
                             [.init(label: "Name", before: String(repeating: "Client work ", count: 8), after: String(repeating: "W", count: 100))]),
         paneID: UUID()) { _ in }
+}
+
+private func previewShow(_ access: String, command: String = "/bin/zsh -lic claude", reason: String?) -> RemoteRequestQuestionView {
+    let rows: [(String, String)] = [
+        ("Terminal", "Claude: website"), ("Runs", command), ("Folder", "~/Developer/website"), ("Started", "Dec 23 at 2:02 PM, by another program"),
+        ("Opens", "In a new Tab beside this one"), ("You can", access),
+    ] + (reason.map { [("The program says", $0)] } ?? [])
+    return RemoteRequestQuestionView(
+        offer: RemoteRequestOffer(id: UUID(), serverName: "cameron", requester: "claude", question: RemoteRequestQuestion(
+            sessionID: UUID(), title: "A program on cameron wants to show another terminal",
+            rows: rows.map { .init(label: $0.0, before: nil, after: $0.1) },
+            note: "Closing the new Tab doesn't end the terminal. Check what it shows before you type a password or approve anything.",
+            action: .allow, kind: .show(terminalID: "t1"))),
+        paneID: UUID()) { _ in }
+}
+
+#Preview("Show a terminal to type in") { previewShow("Type in it", reason: "wants to edit files outside its folder") }
+
+#Preview("Show a terminal to watch") { previewShow("Only watch it: another device controls it", reason: nil) }
+
+#Preview("Show, longest command and reason") {
+    previewShow("Type in it", command: String(repeating: "W", count: 99) + "\u{2026}" + String(repeating: "W", count: 99), reason: String(repeating: "please ", count: 28))
 }
 #endif

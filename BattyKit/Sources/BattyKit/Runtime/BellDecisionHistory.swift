@@ -2,7 +2,7 @@
 
 import Foundation
 
-/// #0297: which of the three real-bell trigger paths (or the #0290 system
+/// #0297: which of the real-bell trigger paths (or the #0290 system
 /// entry, which never reaches this history — it's routed separately by
 /// `AppStateStore.recordFootprintWarning` and never calls
 /// `postNotification`) produced a given `BellFeedEntry`. Not persisted on
@@ -12,6 +12,8 @@ enum BellTriggerKind: String, Sendable, Equatable {
     case bel
     case oscNotification
     case cliNotification
+    /// A program in a remote terminal asks the user something.
+    case programRequest
 }
 
 /// One bell-triggered notification decision, in a form a unit test can

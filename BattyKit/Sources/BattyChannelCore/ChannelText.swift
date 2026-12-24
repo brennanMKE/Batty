@@ -48,6 +48,19 @@ public nonisolated enum ChannelText {
         return kept + "…"
     }
 
+    /// `text` with its middle taken out, so that both ends stay in view. As `shortened` otherwise.
+    public static func shortenedInMiddle(_ text: String, to limit: Int) -> String {
+        guard text.unicodeScalars.count > limit else { return text }
+        func end(_ characters: some Sequence<Character>) -> [Character] {
+            var count = 0
+            return Array(characters.prefix { character in
+                count += character.unicodeScalars.count
+                return count <= (limit - 1) / 2
+            })
+        }
+        return String(end(text)) + "…" + String(end(text.reversed()).reversed())
+    }
+
     private static func trimmed(_ scalars: Substring.UnicodeScalarView) -> String {
         // A joiner at either end joins nothing, and text made only of joiners would look empty.
         func isEdge(_ scalar: Unicode.Scalar) -> Bool {
