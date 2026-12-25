@@ -168,7 +168,7 @@ UNIT_ISSUE_CASES = [
      0, PASSED_90, [], ["digest"], PASS_90),
     ("unit rc 0, two items left behind, one named twice (#1287)", "unit", 0,
      [LEFT + "/T/a b", DATE + LEFT + "/T/c", LEFT + "/T/c", RUN_PASSED, SUCCEEDED], [],
-     1, "CHECK UNIT: FAILED (0 tests, 0 compile errors, 2 items left in the temporary folder)",
+     1, "CHECK UNIT: FAILED (0 tests, 0 compile errors, 2 items left behind)",
      [HAIKU, "\n/T/a b\n/T/c\n"], [], PASS_90),
     ("unit rc 65, a failed test and an item left behind", "unit", 65,
      [OPENS_ISSUE, LEFT + "/T/c", RUN_FAILED], [],

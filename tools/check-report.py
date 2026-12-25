@@ -645,7 +645,7 @@ def _classify(stage, rc, compile_errors, tests, build_failed=False):
         if tests["run_line"]:
             return "FAILED", f"{counts}, Swift Testing reports a failed run", 1
         if tests["left"]:
-            return "FAILED", f"{counts}, {plural(len(tests['left']), 'item')} left in the temporary folder", 1
+            return "FAILED", f"{counts}, {plural(len(tests['left']), 'item')} left behind", 1
     # Without an .xcresult the counts come from the log, which cannot
     # overrule a zero exit status.
     elif failed and (rc != 0 or tests["from_xcresult"]):
