@@ -935,6 +935,7 @@ what `pane output` reads, also after a relaunch. Anything else that arrives on i
 | `needs-you` | A terminal made with `--as-parent` asks with `belfry-beta attention --level question`, stops, asks again and is ended. `remote set` on the main terminal makes Batty ask the server at once | The button (the app's `icon:` log line) turns the accent color with one more that needs you, then is as before, twice; `remote list` has the question, and the terminal isn't Batty's own, disconnected or in a Tab; no row in the Bell Feed, no Tab, never orange |
 | `needs-you-alone` | The same with the main terminal ended first, and nothing that prompts Batty | Its own poll finds the question and its end, each within 75 s; never orange, no row, no Tab |
 | `ended` | The program exits 7 while the relay is stopped | The Tab stays, `remote list` has exit code 7, no new terminal; closing the Tab removes the record |
+| `server-back` | Stops the relay until the Tab has given up, prints three lines, starts it, and touches nothing | The app's own poll finds the server, and the same Tab is live again within 130 s, in control, with every line once and no new terminal |
 | `server-gone` | Ends the server for good | After its last try the Tab stays and says so; `ping` answers; `unreachable`; the server left no folder and no shell |
 | `view-only` | A new server with `--permissions observeOthers,observeLocal` | `remote open` is refused with `cant-create` and makes nothing; `createDenied`; a terminal made on the server can be observed, not controlled |
 
@@ -965,7 +966,7 @@ Each scenario can run alone; together they always run in this order. Every scena
 app's pid is the same before and after (`off`, `relaunch` and `view-only`: that it changed), and the exit
 code of each call; the run checks that no crash report was written.
 
-**Time.** Each step has a bound for the case that it hangs. Together the bounds are longer than the 38 minutes
+**Time.** Each step has a bound for the case that it hangs. Together the bounds are longer than the 41 minutes
 a clone may live, so the runner also cuts a step at the clone's own limit, less the time to collect the
 results. A scenario that no longer fits is an ERROR, never left out silently.
 
@@ -1015,7 +1016,7 @@ of a batch, and for the scenarios with the stand-in. Both runners share `tools/r
 the checker, so a check means the same in both. `AGENTS.md` says who may run it.
 
 ```bash
-tools/run-remote-loop-beta.sh                       # all scenarios but the four that take two minutes
+tools/run-remote-loop-beta.sh                       # all scenarios but the five that take two minutes
 tools/run-remote-loop-beta.sh --full                # those too: before a release, or after a change to requests
 tools/run-remote-loop-beta.sh --scenario drop       # one
 tools/run-remote-loop-beta.sh --app <Batty Beta.app>  # install this build first; the old one is kept
@@ -1039,7 +1040,7 @@ temporary home on a port outside Belfry's own (7600 to 7699). It refuses to star
 - Keep terminals running is off, since a restart would end the terminals;
 - Batty Beta still has servers from before Belfry's client store, which the run's gateway would take over.
 
-**`ask-unanswered`, `show-unanswered`, `unshown-many` and `needs-you-alone` run only with `--full` or by name,**
+**`ask-unanswered`, `show-unanswered`, `unshown-many`, `needs-you-alone` and `server-back` run only with `--full` or by name,**
 since each takes about two minutes; a server makes only six new terminals a minute. The questions can't run beside the
 others: they restart the app and freeze or end the server, which ends an open question. `notRun` says that it was
 left out. The VM runner always runs them.

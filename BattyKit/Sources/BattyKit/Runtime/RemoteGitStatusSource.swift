@@ -270,7 +270,7 @@ public final class RemoteGitStatusSource: GitStatusSource {
             break
         case .interrupted(let error, _, _):
             onStatus?(.interrupted(error, lastUpdated: lastUpdated))
-        case .notPermitted(let error):
+        case .notPermitted(let error), .needsUser(let error):
             onStatus?(.stopped(error))
         case .ended(let error):
             git = nil
@@ -336,9 +336,9 @@ public final class RemoteGitStatusSource: GitStatusSource {
         case .opened:
             filesOpened = true
             sendStat()
-        case .notPermitted(let error), .ended(let error):
+        case .notPermitted(let error), .needsUser(let error), .ended(let error):
             logger.notice("files/1 on \(self.server.logLabel, privacy: .public) ended: \(error.kind.rawValue, privacy: .public)")
-            if case .notPermitted = event { files?.cancel() }
+            files?.cancel()
             files = nil
             filesOpened = false
             pendingStatPath = nil

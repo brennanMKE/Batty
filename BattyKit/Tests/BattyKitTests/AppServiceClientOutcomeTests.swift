@@ -36,8 +36,17 @@ nonisolated struct AppServiceClientOutcomeTests {
         listener.resume()
         defer { listener.invalidate() }
         let endpoint = listener.endpoint
-        if app == nil { listener.invalidate() }
-        return AppServiceClient.exchange(verb: XPCVerb.paneSplit, requestPayload: nil, endpoint: endpoint, timeout: timeout, grace: grace, logLabel: "test")
+        func send() -> AppServiceClient.Outcome<XPCResponse> {
+            AppServiceClient.exchange(verb: XPCVerb.paneSplit, requestPayload: nil, endpoint: endpoint, timeout: timeout, grace: grace, logLabel: "test")
+        }
+        if app == nil {
+            // `invalidate` returns before the endpoint is dead. A request sent
+            // in between is taken and lost, which is `noAnswer`, and its end
+            // says that the endpoint is dead.
+            listener.invalidate()
+            _ = send()
+        }
+        return send()
     }
 
     @Test func noReplyIsNoAnswerNotUnavailable() {

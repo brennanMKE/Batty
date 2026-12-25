@@ -362,6 +362,64 @@ struct ServerEntryJobTests {
         #expect(signaller.sent.map(\.0) == [.processGroup(FakeProcessTable.jobLeader)])
     }
 
+    /// A prompt that takes longer than any fixed wait for it.
+    @Test func restartWaitsForASlowPrompt() async {
+        let entry = await typed()
+        signaller.onDeath = { [table, sink] _ in
+            sink.finish(130)
+            table.startJob(Self.serve, name: "git", startSeconds: .max)
+        }
+        let restart = entry.restart()
+        for _ in 0..<40 {
+            await clock.waitForSleepers(2)
+            await clock.advance(by: .milliseconds(250))
+        }
+        await clock.waitForSleepers(2)
+        #expect(sink.ran.isEmpty)
+        table.endJob(Self.serve)
+        #expect(await finish(restart) == nil)
+        #expect(sink.ran == ["npm run dev"])
+        #expect(signaller.sent.map(\.0) == [.processGroup(FakeProcessTable.jobLeader)])
+    }
+
+    /// A program of the prompt can have ended without the shell being back in
+    /// front, just as Restart looks.
+    @Test func restartDoesNotGiveUpBetweenTwoProgramsOfThePrompt() async throws {
+        let entry = await typed()
+        signaller.onDeath = { [table, sink] _ in
+            sink.finish(130)
+            table.startJob(Self.serve, name: "git", startSeconds: .max)
+        }
+        let restart = entry.restart()
+        for step in 0..<20 {
+            try #require(await clock.waitForSleepers(2), "Restart gave up on the prompt")
+            table.records[Self.serve]?.isZombie = step >= 10
+            await clock.advance(by: .milliseconds(250))
+        }
+        await clock.waitForSleepers(2)
+        #expect(sink.ran.isEmpty)
+        table.endJob(Self.serve)
+        #expect(await finish(restart) == nil)
+        #expect(sink.ran == ["npm run dev"])
+    }
+
+    @Test func restartGivesUpOnAPromptThatNeverComes() async {
+        let entry = await typed()
+        signaller.onDeath = { [table, sink] _ in
+            sink.finish(130)
+            table.startJob(Self.serve, name: "git", startSeconds: .max)
+        }
+        let restart = entry.restart()
+        // 17 s; the `batty` command waits 20 s.
+        for _ in 0..<68 {
+            await clock.waitForSleepers(2)
+            await clock.advance(by: .milliseconds(250))
+        }
+        #expect(await awaitBoundedValue { await restart.value } == "restart failed: the server stopped, but its terminal isn't at a prompt, so the command wasn't typed")
+        #expect(sink.ran.isEmpty)
+        #expect(entry.state == .stopped(exitCode: 130, reason: .requested))
+    }
+
     @Test func restartBeforeTypingTypesTheCommandOnce() async {
         let entry = await entry()
         #expect(await finish(entry.restart(replacing: ServerLaunch(command: "npm run preview", workingDirectory: "/tmp"))) == nil)

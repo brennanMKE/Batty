@@ -355,9 +355,9 @@ public final class ServerFolderSuggestions {
         case .opened:
             filesOpened = true
             if inFlight == nil { requestPending() }
-        case .notPermitted(let error), .ended(let error):
+        case .notPermitted(let error), .needsUser(let error), .ended(let error):
             logger.info("files/1 for folder suggestions on \(self.server.logLabel, privacy: .public) ended: \(error.kind.rawValue, privacy: .public)")
-            if case .notPermitted = event { files?.cancel() }
+            files?.cancel()
             files = nil
             filesOpened = false
             filesUnavailable = true

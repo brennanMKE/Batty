@@ -405,6 +405,16 @@ def ended(s):
     s.check("forgotten-when-closed", mine[0].get("id") in on_server(s, "forgotten"), False)
 
 
+def server_back(s):
+    s.check("woken-by-answer", len(logged(s, "RemoteTerminalBridge", " the server answered; trying once")) >= 1, True)
+    s.check("live-once", [text.split()[0] for text in logged(s, "RemoteTerminalBridge", " live as ")], ["controller"])
+    away = s.reply("away")
+    s.check("away-kinds", [(e.get("error") or {}).get("kind") for e in rows(away.get("errors"))], ["unreachable"])
+    same_tab(s, "before", "after", "remote")
+    s.check("on-server", on_server(s, "server-after"), on_server(s, "server-before"))
+    screen(s)
+
+
 def server_gone(s):
     s.check("app-answers", s.text("ping.rc").strip(), "0")
     remote = s.reply("remote")
@@ -889,9 +899,9 @@ REAL = {"create": create, "drop": drop, "half-open": half_open, "relaunch": rela
         "show-ask": show_ask, "show-unanswered": show_unanswered,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
-        "server-gone": server_gone, "view-only": view_only}
+        "server-back": server_back, "server-gone": server_gone, "view-only": view_only}
 SCENARIOS = {**STAND_IN, **REAL}
-SLOW = {"ask-unanswered", "show-unanswered", "unshown-many", "needs-you-alone"}
+SLOW = {"ask-unanswered", "show-unanswered", "unshown-many", "needs-you-alone", "server-back"}
 RESTARTS = {"off", "relaunch", "unshown", "unshown-elsewhere", "unshown-many", "unshown-question", "view-only"}
 
 

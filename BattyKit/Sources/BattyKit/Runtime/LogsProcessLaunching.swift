@@ -47,19 +47,33 @@ public nonisolated final class FoundationLogsProcessLauncher: LogsProcessLaunchi
     private let reapRegistry: PendingTeardownReapRegistry
     private let reapClock: SchedulingClock
     private let reapBound: TimeInterval
+    private let makeGroup: @Sendable () -> DispatchGroup
 
     /// - Parameter holdsStandardInput: give the child a pipe nobody writes to instead of
     ///   `/dev/null`, so a test fixture that reads stdin lives until it is killed.
-    public init(
+    public convenience init(
         holdsStandardInput: Bool = false,
         reapRegistry: PendingTeardownReapRegistry = .shared,
         reapClock: SchedulingClock = SystemClock(),
         reapBound: TimeInterval = 1
     ) {
+        self.init(holdsStandardInput: holdsStandardInput, reapRegistry: reapRegistry, reapClock: reapClock, reapBound: reapBound,
+                  makeGroup: { DispatchGroup() })
+    }
+
+    /// `makeGroup` lets a test see when the group of a launch is released.
+    init(
+        holdsStandardInput: Bool,
+        reapRegistry: PendingTeardownReapRegistry,
+        reapClock: SchedulingClock,
+        reapBound: TimeInterval,
+        makeGroup: @escaping @Sendable () -> DispatchGroup
+    ) {
         self.holdsStandardInput = holdsStandardInput
         self.reapRegistry = reapRegistry
         self.reapClock = reapClock
         self.reapBound = reapBound
+        self.makeGroup = makeGroup
     }
 
     public func launch(
@@ -79,15 +93,15 @@ public nonisolated final class FoundationLogsProcessLauncher: LogsProcessLaunchi
         process.standardError = stderr
 
         let stderrText = StderrCollector(limit: Self.maxStderrBytes)
-        let finished = DispatchGroup()
-        finished.enter()
-        finished.enter()
-        finished.enter()
+        let finished = makeGroup()
+        let stdoutEnded = LeaveOnce(finished)
+        let stderrEnded = LeaveOnce(finished)
+        let exited = LeaveOnce(finished)
         stdout.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty {
                 handle.readabilityHandler = nil
-                finished.leave()
+                stdoutEnded.leave()
             } else {
                 onStdout(data)
             }
@@ -96,18 +110,21 @@ public nonisolated final class FoundationLogsProcessLauncher: LogsProcessLaunchi
             let data = handle.availableData
             if data.isEmpty {
                 handle.readabilityHandler = nil
-                finished.leave()
+                stderrEnded.leave()
             } else {
                 stderrText.append(data)
             }
         }
-        process.terminationHandler = { _ in finished.leave() }
+        process.terminationHandler = { _ in exited.leave() }
 
         do {
             try process.run()
         } catch {
             stdout.fileHandleForReading.readabilityHandler = nil
             stderr.fileHandleForReading.readabilityHandler = nil
+            process.terminationHandler = nil
+            // An entered group keeps itself, so it would stay for good.
+            for entry in [stdoutEnded, stderrEnded, exited] { entry.leave() }
             throw error
         }
         finished.notify(queue: .global(qos: .utility)) {
@@ -161,6 +178,26 @@ nonisolated final class FoundationLogsChild: LogsChildProcess, @unchecked Sendab
     func awaitReapForTesting() async {
         let task = lock.withLock { reapTask }
         await task?.value
+    }
+}
+
+/// One entry of a group. A failed start leaves it while a pipe's handler may do the same, and one
+/// `leave()` too many ends the process.
+nonisolated final class LeaveOnce: Sendable {
+    private let group: DispatchGroup
+    private let hasLeft = OSAllocatedUnfairLock(initialState: false)
+
+    init(_ group: DispatchGroup) {
+        self.group = group
+        group.enter()
+    }
+
+    func leave() {
+        let isFirst = hasLeft.withLock { left in
+            defer { left = true }
+            return !left
+        }
+        if isFirst { group.leave() }
     }
 }
 

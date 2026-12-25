@@ -29,7 +29,11 @@ struct TabRuntimeMouseButtonTests {
         }
     }
 
-    private static let clipboard = "SECRET\nrm -rf x"
+    /// Has its text at once, so a paste would come before the reply that ends the wait.
+    private nonisolated final class ReadyClipboard: TerminalClipboardReader {
+        let hasText = true
+        func readText(_ completion: @escaping @Sendable (String?) -> Void) { completion("SECRET\nrm -rf x") }
+    }
 
     /// What the program gets when `button` is pressed and released over a
     /// terminal in `modes`. The terminal answers `ESC[5n` after the click, so
@@ -55,13 +59,11 @@ struct TabRuntimeMouseButtonTests {
 
         session.receive(Data(modes.utf8))
         #expect(session.waitForPendingOutput())
-        try GeneralPasteboardGuard.place(Self.clipboard)
+        tab.terminal.controller.clipboardReader = ReadyClipboard()
         let down = try event(.otherMouseDown, button: button)
         let up = try event(.otherMouseUp, button: button)
-        GeneralPasteboardGuard.expectingUse {
-            view.otherMouseDown(with: down)
-            view.otherMouseUp(with: up)
-        }
+        view.otherMouseDown(with: down)
+        view.otherMouseUp(with: up)
         session.receive(Data("\u{1B}[5n".utf8))
         return try #require(await sent.text(upTo: "\u{1B}[0n"))
     }

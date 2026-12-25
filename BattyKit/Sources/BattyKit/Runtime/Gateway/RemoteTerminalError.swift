@@ -526,6 +526,11 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
 
     /// The gateway had no token for a bound server. Never carries a token: there is none.
     private static func mapSignInNeeded(_ needed: GatewaySignInNeeded, operation: RemoteOperation, server: String) -> RemoteTerminalError {
+        if needed.isTemporary {
+            return RemoteTerminalError(kind: .signInUnavailable, category: .retryable,
+                                       message: String(localized: "Batty can't renew your sign-in to \(server) right now: the account's service didn't answer."),
+                                       remedy: .tryAgain, retry: .backoff)
+        }
         let kind: RemoteErrorKind = needed.recent ? .recentSignInRequired : .signInRequired
         let message = needed.appUnavailable
             ? String(localized: "Batty needs to be running to sign in to \(server).")

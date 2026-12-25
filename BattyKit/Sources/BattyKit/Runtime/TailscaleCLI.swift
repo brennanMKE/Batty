@@ -1,5 +1,6 @@
 // TailscaleCLI.swift
 
+import Darwin
 import Foundation
 import OSLog
 
@@ -35,58 +36,159 @@ public nonisolated protocol TailscaleCommandRunning: Sendable {
 /// Runs the CLI with stdin on `/dev/null`, so an interactive prompt (the
 /// HTTPS-enable flow, the multi-handler `off` confirmation) reads EOF
 /// instead of waiting on the user.
+///
+/// The installed `tailscale` can be a script that starts the real program and
+/// waits, so a run is over only when the script has ended and nothing holds
+/// its output any more. After `timeout`, or once the caller is cancelled, the
+/// process that Batty started is ended, and the call returns at most `grace`
+/// twice later. What that process started is left alone: Batty has no number
+/// for it that is sure to be still its own.
 public nonisolated struct ProcessTailscaleCommandRunner: TailscaleCommandRunning {
-    public init() {}
+    /// Between SIGTERM and SIGKILL, and after SIGKILL.
+    static let grace: Duration = .seconds(1)
+    private let clock: any SchedulingClock
 
-    private final class Flag: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value = false
-        func set() { lock.withLock { value = true } }
-        var isSet: Bool { lock.withLock { value } }
+    public init() {
+        self.init(clock: SystemClock())
     }
 
-    private struct ProcessBox: @unchecked Sendable { let process: Process }
+    init(clock: any SchedulingClock) {
+        self.clock = clock
+    }
 
     public func run(executable: URL, arguments: [String], timeout: Duration) async -> TailscaleCommandResult {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
-        let out = Pipe(), err = Pipe()
-        process.standardOutput = out
-        process.standardError = err
-        let (exited, exitedContinuation) = AsyncStream<Int32>.makeStream()
-        process.terminationHandler = { finished in
-            exitedContinuation.yield(finished.terminationStatus)
-            exitedContinuation.finish()
-        }
+        guard !Task.isCancelled else { return TailscaleCommandResult(exitCode: -1, timedOut: true) }
+        let run = TailscaleRun(clock: clock)
         do {
-            try process.run()
+            try run.start(executable: executable, arguments: arguments)
         } catch {
             logger.error("tailscale launch failed: \(error.localizedDescription, privacy: .public)")
             return TailscaleCommandResult(exitCode: -1, stderr: error.localizedDescription)
         }
-        // Both pipes drain concurrently so a full pipe can't wedge the child.
-        let outReader = out.fileHandleForReading, errReader = err.fileHandleForReading
-        let stdoutTask = Task.detached { outReader.readDataToEndOfFile() }
-        let stderrTask = Task.detached { errReader.readDataToEndOfFile() }
-        let timedOut = Flag()
-        let box = ProcessBox(process: process)
-        let killer = Task.detached {
-            try? await Task.sleep(for: timeout)
+        let limit = Task.detached { [clock] in
+            await clock.sleep(for: timeout)
             guard !Task.isCancelled else { return }
-            timedOut.set()
-            ProcessSignal.send(SIGTERM, to: box.process)
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
-            ProcessSignal.send(SIGKILL, to: box.process)
+            run.end()
         }
-        var status: Int32 = -1
-        for await code in exited { status = code }
-        killer.cancel()
-        let stdout = String(decoding: await stdoutTask.value, as: UTF8.self)
-        let stderr = String(decoding: await stderrTask.value, as: UTF8.self)
-        return TailscaleCommandResult(exitCode: status, stdout: stdout, stderr: stderr, timedOut: timedOut.isSet)
+        defer { limit.cancel() }
+        return await withTaskCancellationHandler {
+            await run.result()
+        } onCancel: {
+            run.end()
+        }
+    }
+}
+
+/// One command. Its state is confined to `queue`, and reading its output
+/// blocks no thread.
+nonisolated private final class TailscaleRun: @unchecked Sendable {
+    private static let maxOutputBytes = 16 * 1024 * 1024
+
+    private let clock: any SchedulingClock
+    private let queue = DispatchQueue(label: "co.sstools.batty.tailscale-run", qos: .userInitiated)
+    private let process = Process()
+    private var readers: [DispatchSourceRead] = []
+    private var output = [Data(), Data()]
+    private var openPipes = 2
+    private var status: Int32?
+    private var ending: Task<Void, Never>?
+    private var finished: TailscaleCommandResult?
+    private var waiter: CheckedContinuation<TailscaleCommandResult, Never>?
+
+    init(clock: any SchedulingClock) {
+        self.clock = clock
+    }
+
+    func start(executable: URL, arguments: [String]) throws {
+        let pipes = [Pipe(), Pipe()]
+        process.executableURL = executable
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = pipes[0]
+        process.standardError = pipes[1]
+        process.terminationHandler = { [self] ended in
+            let status = ended.terminationStatus
+            queue.async { [self] in
+                self.status = status
+                finishIfDone()
+            }
+        }
+        try queue.sync {
+            do {
+                try process.run()
+            } catch {
+                process.terminationHandler = nil
+                throw error
+            }
+            readers = pipes.enumerated().map { index, pipe in reader(of: pipe.fileHandleForReading, index) }
+            readers.forEach { $0.activate() }
+        }
+    }
+
+    func result() async -> TailscaleCommandResult {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                if let finished { continuation.resume(returning: finished) } else { waiter = continuation }
+            }
+        }
+    }
+
+    /// Ends the command, unless it is over. Idempotent. `ProcessSignal` checks
+    /// before each send that the process still runs and is still Batty's child.
+    func end() {
+        queue.async { [self] in
+            guard finished == nil, ending == nil else { return }
+            logger.notice("tailscale \(self.process.processIdentifier, privacy: .public) didn't finish; ending it")
+            ProcessSignal.send(SIGTERM, to: process)
+            ending = Task.detached { [self] in
+                await clock.sleep(for: ProcessTailscaleCommandRunner.grace)
+                guard !Task.isCancelled else { return }
+                queue.async { [self] in
+                    if finished == nil { ProcessSignal.send(SIGKILL, to: process) }
+                }
+                await clock.sleep(for: ProcessTailscaleCommandRunner.grace)
+                guard !Task.isCancelled else { return }
+                queue.async { [self] in finish() }
+            }
+            finishIfDone()
+        }
+    }
+
+    private func reader(of handle: FileHandle, _ index: Int) -> DispatchSourceRead {
+        let fd = handle.fileDescriptor
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [self] in
+            var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+            if count > 0 {
+                let room = Self.maxOutputBytes - output[index].count
+                output[index].append(contentsOf: buffer[0..<min(count, room)])
+                return
+            }
+            if count < 0, errno == EAGAIN || errno == EINTR { return }
+            readers[index].cancel()
+            openPipes -= 1
+            finishIfDone()
+        }
+        source.setCancelHandler { try? handle.close() }
+        return source
+    }
+
+    private func finishIfDone() {
+        if status != nil, openPipes == 0 || ending != nil { finish() }
+    }
+
+    private func finish() {
+        guard finished == nil else { return }
+        let result = TailscaleCommandResult(
+            exitCode: status ?? -1, stdout: String(decoding: output[0], as: UTF8.self),
+            stderr: String(decoding: output[1], as: UTF8.self), timedOut: ending != nil)
+        finished = result
+        ending?.cancel()
+        // Closes this side of a pipe that something still holds.
+        readers.forEach { $0.cancel() }
+        waiter?.resume(returning: result)
+        waiter = nil
     }
 }
 

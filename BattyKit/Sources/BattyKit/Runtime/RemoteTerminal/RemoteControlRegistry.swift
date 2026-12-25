@@ -63,6 +63,7 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
     private var unseen: [TerminalKey: UnseenTerminal] = [:]
     private var unseenTerminal: (@Sendable (_ pin: String, _ terminalID: String) -> Void)?
     private var unansweredCreate: (@Sendable (_ pin: String) -> Void)?
+    private var waitingTab: (@Sendable (_ pin: String) -> Void)?
     private var entries: [Entry] = []
     private var afterDecide: (@Sendable () -> Void)?
 
@@ -86,6 +87,16 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
     /// terminal.
     func createStaysUnanswered(pin: String) {
         lock.withLock { unansweredCreate }?(pin)
+    }
+
+    /// Who hears that a Tab gave up on its server and waits for it. Called on
+    /// any thread, with no lock held.
+    func reportWaitingTabs(_ onWaitingTab: @escaping @Sendable (_ pin: String) -> Void) {
+        lock.withLock { waitingTab = onWaitingTab }
+    }
+
+    func tabWaitsForServer(pin: String) {
+        lock.withLock { waitingTab }?(pin)
     }
 
     func register(_ holder: any RemoteControlHolder) {

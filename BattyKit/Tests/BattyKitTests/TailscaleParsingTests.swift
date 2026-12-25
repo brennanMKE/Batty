@@ -113,11 +113,3 @@ struct TailscaleExecutableLocatorTests {
         #expect(TailscaleExecutableLocator.locate(environmentPATH: "/usr/bin") { _ in false } == nil)
     }
 }
-
-nonisolated struct ProcessTailscaleCommandRunnerTests {
-    @Test func capturesStdoutStderrAndExitCode() async {
-        let result = await ProcessTailscaleCommandRunner().run(
-            executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "echo out; echo err >&2; exit 3"], timeout: .seconds(30))
-        #expect(result == TailscaleCommandResult(exitCode: 3, stdout: "out\n", stderr: "err\n", timedOut: false))
-    }
-}

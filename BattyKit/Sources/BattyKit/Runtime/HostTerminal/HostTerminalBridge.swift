@@ -90,6 +90,18 @@ public nonisolated enum HostTerminalLifecycle {
     }
 }
 
+/// What happened to the program a Tab was started or restored with. A shell
+/// that took its place in the Tab is never meant.
+nonisolated enum HostProgramEvent: Sendable, Equatable {
+    /// The helper has it, and its end will be told.
+    case attached
+    /// `isLate`: it had ended before the Tab was attached, or attached again,
+    /// and nobody knows when.
+    case exited(status: Int32, isLate: Bool)
+    /// Nothing more is heard of it. `mayRun` when a helper held it.
+    case lost(mayRun: Bool, pid: Int32?)
+}
+
 /// Joins one Tab's `.inMemory` surface to a ``TerminalTransport``. The
 /// surface calls `handleWrite`/`handleResize` from its own threads, and the
 /// transport delivers events on its queue, so state is lock-guarded.
@@ -155,6 +167,11 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     private var restoreOutcome: RestoreOutcome?
     private var restartAfterExit = false
     private var receivedOutput = false
+    /// Output came since the last attach, so an exit now has just happened.
+    private var heardProgram = false
+    /// The Tab's program is gone or out of reach, and another one runs here.
+    private var programReplaced = false
+    private var onProgramEvent: (@Sendable (HostProgramEvent) -> Void)?
     /// Bumped on every start or attach; events from an earlier one (a
     /// transport given up for the fallback) are ignored.
     private var generation = 0
@@ -218,6 +235,22 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
 
     func setSink(_ sink: any HostSurfaceSink) {
         lock.withLock { self.sink = sink }
+    }
+
+    /// Called on the transport's queue, with no lock held.
+    func observeProgram(_ handler: @escaping @Sendable (HostProgramEvent) -> Void) {
+        lock.withLock { onProgramEvent = handler }
+    }
+
+    private func tellProgram(_ event: HostProgramEvent) {
+        let handler = lock.withLock { programReplaced ? nil : onProgramEvent }
+        handler?(event)
+    }
+
+    /// The process the helper runs or ran for the Tab's program; nil when
+    /// this process holds it, or another one took its place.
+    var programPID: pid_t? {
+        lock.withLock { programReplaced || !transport.keepsRunningAfterQuit ? nil : transport }?.startedPID
     }
 
     /// New Pane/Session ids before the first resize spawns the shell.
@@ -345,8 +378,10 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
                 action = .attach
             case .exited:
                 restartAfterExit = true
+                programReplaced = true
                 action = .attach
             case .fresh:
+                programReplaced = true
                 action = .start
             }
         }
@@ -434,6 +469,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             lock.withLock {
                 pendingSnapshot = Data()
                 replacesScreen = true
+                heardProgram = false
                 if awaitsScreen {
                     parsesScreen = false
                     screenParse += 1
@@ -446,12 +482,14 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             }
             flushSnapshot(sink: sink)
             awaitParse(sink: sink)
+            tellProgram(.attached)
             if wasReattaching { sendCurrentSize(generation: eventGeneration) }
         case .output(let data):
             flushSnapshot(sink: sink)
             sink.receive(data)
             let shouldWait = lock.withLock {
                 receivedOutput = true
+                heardProgram = true
                 endScreenWaitLocked()
                 unconfirmedInput = nil
                 bytesSinceWait += data.count
@@ -464,10 +502,11 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             }
         case .exited(let status, let runtimeMilliseconds):
             flushSnapshot(sink: sink)
-            let restart = lock.withLock {
+            let (restart, isLate) = lock.withLock {
                 endScreenWaitLocked()
-                return restartAfterExit
+                return (restartAfterExit, !heardProgram)
             }
+            tellProgram(.exited(status: status, isLate: isLate))
             if restart {
                 restartAfterShownExit(status: status, sink: sink)
             } else {
@@ -543,7 +582,11 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     }
 
     private func fail(_ message: String, sink: any HostSurfaceSink) {
-        lock.withLock { endScreenWaitLocked() }
+        let transport = lock.withLock {
+            endScreenWaitLocked()
+            return self.transport
+        }
+        tellProgram(.lost(mayRun: transport.keepsRunningAfterQuit, pid: transport.startedPID))
         sink.receive(Self.dimmedLine(message))
         sink.finish(exitCode: 127, runtimeMilliseconds: 0)
     }
@@ -600,6 +643,8 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             lock.unlock()
             return false
         }
+        let tellLost = currentMode == .restore && !programReplaced ? onProgramEvent : nil
+        if currentMode == .restore { programReplaced = true }
         fallbackUsed = true
         let previous = transport
         let mode = currentMode
@@ -616,6 +661,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         generation += 1
         lock.unlock()
         previous.detach()
+        tellLost?(.lost(mayRun: true, pid: previous.startedPID))
         logger.notice("helper unavailable (\(reason, privacy: .public)); tab=\(self.tabID, privacy: .public) mode=\(String(describing: mode), privacy: .public) falls back to an in-process PTY")
         sink.receive(Self.dimmedLine(mode == .restore ? Self.restoredFallbackMessage : Self.fallbackMessage))
         begin()

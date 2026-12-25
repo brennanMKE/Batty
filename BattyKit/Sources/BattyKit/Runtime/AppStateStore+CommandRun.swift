@@ -22,7 +22,7 @@ public enum CommandTabLookupError: Error, Equatable, Sendable {
         case .unknownTab: return "unknown tab id"
         case .notTerminal: return "pane is not a terminal pane"
         case let .tabNotInPane(tabID, paneID): return "tab \(tabID.uuidString) is not in pane \(paneID.uuidString)"
-        case let .noCommandTab(paneID): return "pane \(paneID.uuidString) has no command tab (start one with pane split -c or tab new -c); Batty forgets a tab's command when it is reopened"
+        case let .noCommandTab(paneID): return "pane \(paneID.uuidString) has no command tab that Batty knows of (start one with pane split -c or tab new -c)"
         case let .severalCommandTabs(paneID, count): return "pane \(paneID.uuidString) has \(count) command tabs; pass --tab"
         case let .notAgentTab(tabID): return "tab \(tabID.uuidString) isn't known to be opened with batty pane split, tab new, remote open or remote attach; pane output reads only those"
         case let .noAgentTab(paneID): return "pane \(paneID.uuidString) has no tab known to be opened with batty pane split, tab new, remote open or remote attach; pane output reads only those"

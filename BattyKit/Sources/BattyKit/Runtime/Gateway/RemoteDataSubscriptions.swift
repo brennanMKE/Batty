@@ -29,6 +29,10 @@ public nonisolated enum RemoteDataEvent: Sendable, Equatable {
     /// subscription stays, and `opened` follows if the server's permissions
     /// change to allow it.
     case notPermitted(RemoteTerminalError)
+    /// The server wants a sign-in, or this Mac isn't paired with it. Not
+    /// final: nothing is asked until the user signs in or pairs again, and
+    /// then `opened` follows.
+    case needsUser(RemoteTerminalError)
     /// Final; nothing follows.
     case ended(RemoteTerminalError)
 }
@@ -84,6 +88,11 @@ public final class GatewayRemoteData: RemoteDataSubscribing {
     private let client: GatewayClient
     private let network: RemoteNetworkCoordinator?
     private let isEnabled: @MainActor () -> Bool
+    private let subscriptions = NSHashTable<GatewayRemoteDataSubscription>.weakObjects()
+    /// What the user did so far, so that a subscription which asked before it
+    /// and hears the answer after it asks once more.
+    fileprivate var signIns = 0
+    fileprivate var pairedPins: (loads: Int, pins: Set<String>) = (0, [])
 
     init(client: GatewayClient, network: RemoteNetworkCoordinator? = nil, isEnabled: @escaping @MainActor () -> Bool) {
         self.client = client
@@ -94,7 +103,29 @@ public final class GatewayRemoteData: RemoteDataSubscribing {
     public func subscribe(server: RemoteServerRef, open: DataOpen, paused: Bool,
                           onEvent: @escaping @MainActor (RemoteDataEvent) -> Void) -> (any RemoteDataSubscription)? {
         guard isEnabled() else { return nil }
-        return GatewayRemoteDataSubscription(client: client, server: server, open: open, paused: paused, network: network, onEvent: onEvent)
+        let subscription = GatewayRemoteDataSubscription(client: client, server: server, open: open, paused: paused, network: network, owner: self, onEvent: onEvent)
+        subscriptions.add(subscription)
+        return subscription
+    }
+
+    /// The user signed in to `account`: opens what waited for that, once.
+    func signedIn(_ account: GatewayAccountKey) {
+        signIns += 1
+        reopen { $0 == .signIn(account) || $0 == .signIn(nil) }
+    }
+
+    /// The list of paired servers was loaded: opens what waited for one that
+    /// is in it, once for each load.
+    func serversLoaded(pins: Set<String>) {
+        pairedPins = (pairedPins.loads + 1, pins)
+        reopen { if case .pairing(let pin) = $0 { pins.contains(pin) } else { false } }
+    }
+
+    private func reopen(_ isMet: (GatewayRemoteDataSubscription.Wait) -> Bool) {
+        guard isEnabled() else { return }
+        for subscription in subscriptions.allObjects.sorted(by: { $0.subscriptionID < $1.subscriptionID }) {
+            if let wait = subscription.wait, isMet(wait) { subscription.reopen() }
+        }
     }
 }
 
@@ -107,14 +138,29 @@ final class GatewayRemoteDataSubscription: RemoteDataSubscription {
         weak var subscription: GatewayRemoteDataSubscription?
     }
 
-    let subscriptionID: UInt64
-    private let handle: GatewayDataHandle
-    private let serverName: String
-    private let label: String
+    /// What the user has to do before the server is asked again.
+    enum Wait: Equatable {
+        /// Nil when the server didn't say for which account.
+        case signIn(GatewayAccountKey?)
+        case pairing(pin: String)
+    }
+
+    /// Another one after each `reopen()`.
+    private(set) var subscriptionID: UInt64
+    private var handle: GatewayDataHandle
+    private let client: GatewayClient
+    private let server: RemoteServerRef
+    private let open: DataOpen
+    private var serverName: String { server.name }
+    private var label: String { "\(open.service)/\(open.version) #\(subscriptionID) on \(server.logLabel)" }
     private var onEvent: (@MainActor (RemoteDataEvent) -> Void)?
     private(set) var isPaused: Bool
     private(set) var isCancelled = false
     private var isEnded = false
+    private(set) var wait: Wait?
+    private weak var owner: GatewayRemoteData?
+    /// The owner's counts when this was last opened.
+    private var openedAfter: (signIns: Int, loads: Int) = (0, 0)
     /// Keeps the network watched while the subscription lives; the gateway
     /// reconnects it when the network comes back. A lost connection to the
     /// gateway itself is `GatewayClient`'s to retry.
@@ -122,22 +168,19 @@ final class GatewayRemoteDataSubscription: RemoteDataSubscription {
     private let presence = RemoteNetworkPresence()
 
     init(client: GatewayClient, server: RemoteServerRef, open: DataOpen, paused: Bool, network: RemoteNetworkCoordinator? = nil,
-         onEvent: @escaping @MainActor (RemoteDataEvent) -> Void) {
+         owner: GatewayRemoteData? = nil, onEvent: @escaping @MainActor (RemoteDataEvent) -> Void) {
         let target = Target()
-        // The client calls this on its queue, in order; main-queue hops keep
-        // that order. `target` is set below, before any hop can run.
-        handle = client.openData(target: server.target, open: open, paused: paused) { event in
-            DispatchQueue.main.async { MainActor.assumeIsolated { target.subscription?.receive(event) } }
-        }
+        handle = Self.openHandle(client, server, open, paused: paused, for: target)
         subscriptionID = handle.subscriptionID
-        serverName = server.name
-        label = "\(open.service)/\(open.version) #\(handle.subscriptionID) on \(server.logLabel)"
+        self.client = client
+        self.server = server
+        self.open = open
+        self.owner = owner
         self.onEvent = onEvent
         isPaused = paused
         self.network = network
         target.subscription = self
-        network?.register(presence)
-        logger.info("subscribe \(self.label, privacy: .public)\(paused ? " paused" : "", privacy: .public)")
+        noteOpened()
     }
 
     deinit {
@@ -145,9 +188,57 @@ final class GatewayRemoteDataSubscription: RemoteDataSubscription {
         network?.unregister(presence)
     }
 
+    /// The client calls the handler on its queue, in order; main-queue hops
+    /// keep that order. The caller sets `target`'s subscription before any hop
+    /// can run.
+    private static func openHandle(_ client: GatewayClient, _ server: RemoteServerRef, _ open: DataOpen, paused: Bool, for target: Target) -> GatewayDataHandle {
+        client.openData(target: server.target, open: open, paused: paused) { event in
+            DispatchQueue.main.async { MainActor.assumeIsolated { target.subscription?.receive(event) } }
+        }
+    }
+
+    private func noteOpened() {
+        openedAfter = (owner?.signIns ?? 0, owner?.pairedPins.loads ?? 0)
+        network?.register(presence)
+        logger.info("subscribe \(self.label, privacy: .public)\(self.isPaused ? " paused" : "", privacy: .public)")
+    }
+
+    /// Asks the server again, after the user did what `wait` names.
+    func reopen() {
+        guard !isCancelled, wait != nil else { return }
+        wait = nil
+        let target = Target()
+        target.subscription = self
+        handle = Self.openHandle(client, server, open, paused: isPaused, for: target)
+        subscriptionID = handle.subscriptionID
+        noteOpened()
+    }
+
+    /// Whether the user did what `wait` names since the last open.
+    private func isAlreadyMet(_ wait: Wait) -> Bool {
+        guard let owner else { return false }
+        return switch wait {
+        case .signIn: owner.signIns != openedAfter.signIns
+        case .pairing(let pin): owner.pairedPins.loads != openedAfter.loads && owner.pairedPins.pins.contains(pin)
+        }
+    }
+
+    private func wait(for reason: GatewayDataEnded.Reason, _ error: RemoteTerminalError) -> Wait? {
+        switch error.kind {
+        case .signInRequired, .signInRejected, .recentSignInRequired:
+            switch reason {
+            case .disconnected(.signInRequired(let needed)), .failed(.signInRequired(let needed)): .signIn(GatewayAccountKey(needed.account))
+            default: .signIn(nil)
+            }
+        case .notPaired: .pairing(pin: server.pin)
+        default: nil
+        }
+    }
+
     func setPaused(_ paused: Bool) {
         guard !isCancelled, !isEnded, paused != isPaused else { return }
         isPaused = paused
+        guard wait == nil else { return }
         paused ? handle.pause() : handle.resume()
     }
 
@@ -172,7 +263,7 @@ final class GatewayRemoteDataSubscription: RemoteDataSubscription {
     }
 
     private func receive(_ event: GatewayDataEvent) {
-        guard !isCancelled, !isEnded, let onEvent else { return }
+        guard !isCancelled, !isEnded, wait == nil, let onEvent else { return }
         switch event {
         case .opened(let opened, _):
             onEvent(.opened(opened))
@@ -199,10 +290,16 @@ final class GatewayRemoteDataSubscription: RemoteDataSubscription {
             logger.notice("interrupted \(self.label, privacy: .public): \(error.kind.rawValue, privacy: .public), attempt \(interrupted.attempt, privacy: .public)")
             onEvent(.interrupted(error, attempt: interrupted.attempt, retrying: interrupted.retrying))
         case .ended(let reason):
-            isEnded = true
-            self.onEvent = nil
             network?.unregister(presence)
             let error = RemoteTerminalError(dataEnded: reason, serverName: serverName)
+            if owner != nil, let wait = wait(for: reason, error) {
+                logger.notice("waiting for the user \(self.label, privacy: .public): \(error.kind.rawValue, privacy: .public)")
+                self.wait = wait
+                if isAlreadyMet(wait) { reopen() } else { onEvent(.needsUser(error)) }
+                return
+            }
+            isEnded = true
+            self.onEvent = nil
             logger.notice("ended \(self.label, privacy: .public): \(error.kind.rawValue, privacy: .public)")
             onEvent(.ended(error))
         }

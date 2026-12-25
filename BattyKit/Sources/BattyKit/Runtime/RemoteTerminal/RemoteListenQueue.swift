@@ -52,6 +52,7 @@ nonisolated final class RemoteListenQueue: @unchecked Sendable {
 
     private enum Pause {
         case backoff(UInt64, Task<Void, Never>)
+        /// Until the network changes or the server answers something else.
         case network
         /// Until the list loads again or the network changes.
         case refused
@@ -65,6 +66,10 @@ nonisolated final class RemoteListenQueue: @unchecked Sendable {
         var controllers = 0
         var observers = 0
         var failed = 0
+
+        var waitsForNetwork: Bool {
+            if case .network? = pause { !places.isEmpty } else { false }
+        }
     }
 
     private let clock: any SchedulingClock
@@ -139,6 +144,27 @@ nonisolated final class RemoteListenQueue: @unchecked Sendable {
             return Array(lines.keys)
         }
         for pin in waiting { change(pin) { resumeLocked(&$0) } }
+    }
+
+    /// The server answered another request. Only a line that gave up on it
+    /// goes on: one Tab tries, and once that one is live four at a time. If it
+    /// fails, the line waits again at once.
+    func serverAnswered(pin: String) {
+        guard lock.withLock({ online && lines[pin]?.waitsForNetwork == true }) else { return }
+        change(pin) { if $0.waitsForNetwork { $0.pause = nil } }
+    }
+
+    /// The servers whose line gave up until the network changes.
+    var waitingPins: Set<String> {
+        lock.withLock { Set(lines.filter(\.value.waitsForNetwork).keys) }
+    }
+
+    /// As after the last retry of a server that stayed away.
+    func giveUpForTesting(pin: String) {
+        change(pin) { line in
+            line.failures = RemoteTerminalBridge.backoff.count
+            line.pause = .network
+        }
     }
 
     /// The Tabs that wait on this server, in the order of their turns.

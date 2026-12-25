@@ -219,7 +219,7 @@ struct AppXPCServicePaneWaitTests {
         #expect(byPane.error?.contains("has no command tab") == true)
         let byTab = try await wait(service, tab: try #require(pane.tabs.first).id).value
         #expect(byTab.ok == false)
-        #expect(byTab.error?.hasSuffix("has no command to wait on; Batty forgets a tab's command when it is reopened") == true)
+        #expect(byTab.error?.hasSuffix("has no command that Batty knows of") == true)
     }
 
     @Test func paneWaitOnAnUnknownIdFails() async throws {
@@ -234,7 +234,7 @@ struct AppXPCServicePaneWaitTests {
         let store = AppStateStore()
         let service = makeService(store, factory: ObservedWaitTabFactory())
         let pane = store.sessions[0].focusedPaneAnyKind
-        #expect(try await wait(service, pane: pane.id).value.error == "pane \(pane.id.uuidString) has no command tab (start one with pane split -c or tab new -c); Batty forgets a tab's command when it is reopened")
+        #expect(try await wait(service, pane: pane.id).value.error == "pane \(pane.id.uuidString) has no command tab that Batty knows of (start one with pane split -c or tab new -c)")
         let byState = try decode(PaneStateReply.self, try await state(service, pane: pane.id))
         #expect(byState.state == .none)
         #expect(byState.tabID == pane.activeTabID)

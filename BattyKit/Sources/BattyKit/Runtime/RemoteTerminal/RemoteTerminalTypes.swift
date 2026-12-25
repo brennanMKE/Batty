@@ -322,7 +322,8 @@ public nonisolated enum RemoteConnectionState: Sendable, Equatable {
     case live(TerminalRole)
     case reconnecting(attempt: Int)
     /// The server can't be reached on the network this Mac is on, or the Mac
-    /// has no network: no retries until the network changes. The terminal
+    /// has no network: no retries until the network changes or the server
+    /// answers another request, such as the terminal list's. The terminal
     /// keeps running on the server.
     case unreachable
     case stopped(RemoteStopReason)
@@ -437,6 +438,8 @@ extension RemoteStopReason {
             if error.isServerRestarting { return .reconnectNow }
             if error.isUnpairedClose { return .stop(.notPaired) }
             switch error {
+            case .signInRequired(let needed) where needed.isTemporary:
+                return .retry
             case .notPaired:
                 return .stop(.notPaired)
             case .belfry(.http(let status, _)) where status == 404:
@@ -609,7 +612,7 @@ public nonisolated enum RemoteTabStatusText {
             return RemoteTerminalError(error, operation: .info, serverName: server).message
         }
         if case .unreachable = state, let hint {
-            let parked = String(localized: "\(server) isn't reachable on this network. \(hint.reason) Batty will reconnect when the network changes.",
+            let parked = String(localized: "\(server) isn't reachable on this network. \(hint.reason) Batty will reconnect when the network changes or \(server) is back.",
                                 comment: "Remote Tab strip: parked Tab whose server is known only by a .local name")
             guard let suggestion = hint.suggestion else { return parked }
             return "\(parked) \(suggestion)"
@@ -627,7 +630,7 @@ public nonisolated enum RemoteTabStatusText {
             } else {
                 String(localized: "Reconnecting to \(server)…")
             }
-        case .unreachable: String(localized: "\(server) isn't reachable on this network. Batty will reconnect when the network changes.")
+        case .unreachable: String(localized: "\(server) isn't reachable on this network. Batty will reconnect when the network changes or \(server) is back.")
         case .stopped(.gone): String(localized: "This terminal no longer exists on \(server).")
         case .stopped(.refused(let text)): String(localized: "\(server) refused the connection: \(text)")
         case .stopped(.notPaired): String(localized: "This Mac isn't paired with \(server).")

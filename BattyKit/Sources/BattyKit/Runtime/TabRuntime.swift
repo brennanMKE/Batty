@@ -85,8 +85,9 @@ public final class TabRuntime: Identifiable {
     let commandExitReport: CommandPaneLaunch.ExitReport?
 
     /// How this Tab's command ran, for `pane wait` and `pane state`. Lives as
-    /// long as the Tab. After `init` it changes only on libghostty callbacks
-    /// and startup-command delivery events (event origin).
+    /// long as the Tab, and over a relaunch in the saved layout. After `init`
+    /// it changes only on libghostty callbacks, startup-command delivery
+    /// events and what the terminal helper says (event origin).
     @ObservationIgnored
     public let commandRun: CommandRunTracker
 
@@ -460,6 +461,10 @@ public final class TabRuntime: Identifiable {
             self?.commandRun.commandFinished(exitCode: exitCode, durationNanos: durationNanos)
             self?.deliverTypedExitNotice(exitCode: exitCode)
             self?.notifyCommandFinishedObservers(exitCode: exitCode, durationNanos: durationNanos)
+        }
+        hostBridge?.observeProgram { [weak self] event in
+            // FIFO, so an exit is never applied before its attach.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.commandRun.programEvent(event) } }
         }
         if let model = self.remote {
             // With the model gone a link does nothing: the local opener
@@ -888,16 +893,18 @@ public final class TabRuntime: Identifiable {
     /// Whether closing this Tab would end a live process, so a close must
     /// ask (GUI) or be refused (CLI/MCP without force). The single choke
     /// point every close-confirmation call site reads (#0398). Live today
-    /// only for a command Batty tracks (`-c` or `--wait`) while it runs
-    /// (#0779); `terminal.needsConfirmClose` is still stubbed `false` by
+    /// only for a command Batty tracks (`-c` or `--wait`) while it runs, or
+    /// may run in a helper that hasn't answered (#0779);
+    /// `terminal.needsConfirmClose` is still stubbed `false` by
     /// `TerminalViewState+Polyfill.swift`, so a command typed by hand in
     /// the shell is not detected. `.pending` doesn't count: no process
     /// exists yet, and a never-viewed Tab may never mount one.
     public var needsConfirmClose: Bool {
-        needsConfirmCloseOverride ?? (terminal.needsConfirmClose || commandRun.phase.isRunning)
+        needsConfirmCloseOverride ?? (terminal.needsConfirmClose || commandRun.mayBeRunning)
     }
 
-    /// The command Batty tracks for this Tab while it runs, else nil.
+    /// The command Batty tracks for this Tab while it runs, else nil. Also nil
+    /// after a relaunch, since its text isn't saved.
     var runningTrackedCommand: String? {
         commandRun.phase.isRunning ? commandRun.command : nil
     }
@@ -996,8 +1003,8 @@ public final class TabRuntime: Identifiable {
     }
 
     /// The exit-reporting wrapper's report. One that isn't this Tab's, or a
-    /// second one, is dropped: a replay after a relaunch brings back reports
-    /// whose Tab no longer tracks the command.
+    /// second one, is dropped: a replay after a relaunch brings back reports,
+    /// and there the helper says how the command ended.
     func receiveExitReport(token: UUID, status: Int, at: Date) {
         guard commandRun.exitReported(token: token, status: status) else { return }
         guard case let .wrapper(_, label) = pendingExitNotice else { return }

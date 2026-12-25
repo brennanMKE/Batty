@@ -323,6 +323,29 @@ extension AppStateStore {
         }
     }
 
+    /// A Tab that gave up on its server has the registry ask that server, even
+    /// if nothing else would.
+    func wireWaitingTabs() {
+        remoteControl.reportWaitingTabs { [weak self] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.remoteTerminalRegistry.startPollIfNeeded() }
+            }
+        }
+    }
+
+    /// The servers whose Tabs, shown or not, gave up and wait for them.
+    private func remoteWaitingPins() -> Set<String> {
+        let shown = remoteTabs().compactMap(\.remoteBridge).filter { $0.currentConnection == .unreachable }.map(\.server.pin)
+        return remoteControl.listens.waitingPins.union(shown)
+    }
+
+    /// A server answered the registry: its Tabs that gave up on it, in every
+    /// Window, try once more.
+    private func remoteServerAnswered(pin: String) {
+        remoteControl.listens.serverAnswered(pin: pin)
+        remoteReturns.serverAnswered(pin: pin, tabs: remoteTabs().compactMap(\.remoteBridge).filter { $0.server.pin == pin })
+    }
+
     /// A demotion that interrupted typing records one Bell Feed row, when
     /// the Tab is still the focused Tab of the key Window.
     func wireDemotion(_ tab: TabRuntime) {
@@ -1124,12 +1147,14 @@ extension AppStateStore {
             gateOpen: { [weak self] in self?.remoteMenuState().isVisible ?? false },
             servers: { [weak self] in self?.remoteServerDirectory.servers ?? [] },
             openTabs: { [weak self] in self?.remoteCLIOpenTabs() ?? [] },
+            waitingPins: { [weak self] in self?.remoteWaitingPins() ?? [] },
             noteAccess: { [weak self] pin, access in self?.remoteServerDirectory.noteAccess(pin: pin, access: access) },
             capabilities: { [weak self] pin in self?.remoteServerDirectory.capabilities[pin] },
             wakeCenter: wakeCenter,
             clientName: belfryClientName
         )
         registry.onRefreshed = { [weak self] _ in self?.dropStaleListedEnds() }
+        registry.onAnswered = { [weak self] pin in self?.remoteServerAnswered(pin: pin) }
         return registry
     }
 
@@ -1140,7 +1165,9 @@ extension AppStateStore {
         guard featureFlags.remoteTerminals else { return }
         answerGatewayTokenRequests()
         let directory = remoteServerDirectory
+        accountSignIn.onSignedIn = { [weak self] account in self?.gatewayViewData?.signedIn(account) }
         directory.onLoaded = { [weak self] in
+            self?.tellViewsOfPairedServers()
             self?.remoteTerminalRegistry.start()
             self?.dropStaleListedEnds()
             self?.listenToRestoredRemoteTabs()
@@ -1148,14 +1175,22 @@ extension AppStateStore {
         directory.onCleared = { [weak self] in
             self?.remoteTerminalRegistry.stop()
             self?.remoteControl.listens.close()
+            self?.remoteReturns.close()
             self?.dropStaleListedEnds()
             NotificationCenter.default.post(name: .battyRemoteTerminalsGateClosed, object: nil)
         }
         if directory.hasLoaded {
+            tellViewsOfPairedServers()
             remoteTerminalRegistry.start()
             listenToRestoredRemoteTabs()
         }
     }
+
+    private func tellViewsOfPairedServers() {
+        gatewayViewData?.serversLoaded(pins: Set(remoteServerDirectory.servers.map(\.pin)))
+    }
+
+    private var gatewayViewData: GatewayRemoteData? { remoteViewData as? GatewayRemoteData }
 
     private func listenToRestoredRemoteTabs() {
         remoteControl.listens.open(pins: Set(remoteServerDirectory.servers.map(\.pin)))

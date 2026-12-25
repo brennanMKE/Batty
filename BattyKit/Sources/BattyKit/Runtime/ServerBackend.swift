@@ -505,6 +505,14 @@ public final class TerminalTabServerBackend: ServerBackend {
         return ServerJobResolver.foreground(of: shell) == .shell
     }
 
+    /// True while the program in front started after `moment`, as one that the
+    /// shell's own prompt runs does, or has just ended and the shell isn't
+    /// back in front yet.
+    func frontProgramStarted(after moment: ShellSpawnBaseline, table: ProcessTableReading) -> Bool {
+        guard let shell = keptShell(table: table), case .job(let group) = ServerJobResolver.foreground(of: shell) else { return false }
+        return table.snapshot().liveMembers(ofGroup: group).allSatisfy(moment.precedes)
+    }
+
     /// Whether another command of the typed line may come up after a job
     /// that Batty ended.
     var mayRunAnotherCommand: Bool {

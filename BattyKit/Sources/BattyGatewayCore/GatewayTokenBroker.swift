@@ -132,8 +132,9 @@ public nonisolated final class GatewayTokenBroker: @unchecked Sendable {
 
     private func fetch(_ ask: Ask?, account: AccountRequirements, serverName: String?, need: GatewayTokenNeed) async throws -> GatewayBearerToken {
         let host = GatewayAccountKey(account).issuerHost
-        func needed(appUnavailable: Bool) -> GatewaySignInError {
-            .signInRequired(GatewaySignInNeeded(account: account, serverName: serverName, recent: need.isRecent, appUnavailable: appUnavailable))
+        func needed(recent: Bool? = nil, appUnavailable: Bool, accountUnreachable: Bool? = nil) -> GatewaySignInError {
+            .signInRequired(GatewaySignInNeeded(account: account, serverName: serverName, recent: recent ?? need.isRecent,
+                                                appUnavailable: appUnavailable, accountUnreachable: accountUnreachable))
         }
         guard let ask else {
             logger.notice("token for \(host, privacy: .public) (\(need.kind, privacy: .public)): no app to ask")
@@ -142,6 +143,9 @@ public nonisolated final class GatewayTokenBroker: @unchecked Sendable {
         let result: GatewayTokenResponse.Result
         do {
             result = try await ask(account, serverName, need)
+        } catch GatewayService.TokenAskError.timedOut {
+            logger.notice("token for \(host, privacy: .public) (\(need.kind, privacy: .public)): the app didn't answer in time")
+            throw needed(appUnavailable: true, accountUnreachable: true)
         } catch {
             logger.notice("token for \(host, privacy: .public) (\(need.kind, privacy: .public)): the app isn't available")
             throw needed(appUnavailable: true)
@@ -150,9 +154,9 @@ public nonisolated final class GatewayTokenBroker: @unchecked Sendable {
         case .token(let token):
             logger.info("token for \(host, privacy: .public) (\(need.kind, privacy: .public)): from the app")
             return token
-        case .signInRequired(let recent):
-            logger.notice("token for \(host, privacy: .public) (\(need.kind, privacy: .public)): sign-in required, recent \(recent, privacy: .public)")
-            throw GatewaySignInError.signInRequired(GatewaySignInNeeded(account: account, serverName: serverName, recent: recent, appUnavailable: false))
+        case .signInRequired(let recent, let accountUnreachable):
+            logger.notice("token for \(host, privacy: .public) (\(need.kind, privacy: .public)): \(accountUnreachable == true ? "the account's service can't be reached" : "sign-in required", privacy: .public), recent \(recent, privacy: .public)")
+            throw needed(recent: recent, appUnavailable: false, accountUnreachable: accountUnreachable)
         }
     }
 }

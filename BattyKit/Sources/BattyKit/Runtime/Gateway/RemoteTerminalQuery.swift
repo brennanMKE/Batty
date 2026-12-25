@@ -18,6 +18,24 @@ nonisolated enum RemoteTerminalQuery {
         }
     }
 
+    /// Whether the server was reached: a reply, or an error of its own, a
+    /// refusal included.
+    static func isAnswer<Reply>(_ result: Result<Reply, GatewayCallError>) -> Bool {
+        switch result {
+        case .success, .failure(.belfry): true
+        case .failure: false
+        }
+    }
+
+    /// `info` is the one request that needs no sign-in.
+    static func answersInfo(_ calls: any GatewayCalling, _ target: GatewayServerTarget) async -> Bool {
+        do {
+            return isAnswer(.success(try await calls.call(.info(target))))
+        } catch {
+            return isAnswer(Result<GatewayReply, GatewayCallError>.failure(error))
+        }
+    }
+
     /// Asks in chunks of `TerminalStatusRequest.maxIDs`; any chunk failing fails the lookup.
     static func statuses(_ calls: any GatewayCalling, _ target: GatewayServerTarget, ids: [String]) async -> Result<[TerminalRecordStatus], GatewayCallError> {
         var all: [TerminalRecordStatus] = []

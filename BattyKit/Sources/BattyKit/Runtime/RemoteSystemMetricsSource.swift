@@ -154,7 +154,7 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
         case .interrupted(let error, _, _):
             isHostLive = false
             onStatus?(.interrupted(error, lastUpdated: lastUpdated))
-        case .notPermitted(let error):
+        case .notPermitted(let error), .needsUser(let error):
             isHostLive = false
             onStatus?(.stopped(error))
         case .ended(let error):
@@ -188,6 +188,9 @@ public final class RemoteSystemMetricsSource: SystemMetricsSource {
             break
         case .interrupted(let error, _, _):
             isListWaiting = error.kind == .rateLimited
+            dropOutdatedList()
+        case .needsUser:
+            isListWaiting = true
             dropOutdatedList()
         case .notPermitted:
             latestList = nil

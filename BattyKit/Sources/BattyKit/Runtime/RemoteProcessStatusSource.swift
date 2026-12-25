@@ -392,6 +392,8 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
             break
         case .interrupted(let error, _, _):
             onStatus?(.interrupted(error, lastUpdated: lastUpdated))
+        case .needsUser(let error):
+            onStatus?(.stopped(error))
         case .notPermitted(let error):
             logger.info("processes/1 process on \(self.server.logLabel, privacy: .public) not permitted; waiting")
             onStatus?(.stopped(error))
@@ -449,7 +451,7 @@ public final class RemoteProcessStatusSource: ProcessStatusSource {
         case .snapshot(_, let json):
             let list = try? BelfryJSON.decoder().decode(ProcessListSnapshot.self, from: json)
             finishPicker(token, list.map { $0.processes.map(ProcessSnapshotMapping.runningProcess(from:)) })
-        case .interrupted, .notPermitted, .ended:
+        case .interrupted, .notPermitted, .needsUser, .ended:
             finishPicker(token, nil)
         }
     }

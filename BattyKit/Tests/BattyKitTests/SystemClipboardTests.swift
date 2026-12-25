@@ -212,7 +212,7 @@ nonisolated struct SystemClipboardTests {
         let pasteboard = Self.privatePasteboard()
         defer { pasteboard.releaseGlobally() }
         let held = HeldRead()
-        let clipboard = SystemClipboard(name: pasteboard.name) { _ in held.run() }
+        let clipboard = SystemClipboard(name: pasteboard.name, readContent: { _ in held.run() }, afterTurnLimit: { $0() })
         var reads: [Task<ClipboardContent?, Never>] = []
         for _ in 0..<SystemClipboard.maximumWaitingReads {
             pasteboard.clearContents()
@@ -223,6 +223,52 @@ nonisolated struct SystemClipboardTests {
         #expect(await Self.text(from: clipboard) == nil)
         held.open(reads.count)
         for read in reads { #expect(await Self.text(of: read) == "late") }
+    }
+
+    /// Two reads of one pasteboard at once crash AppKit (#1096).
+    @Test func readsOfNewContentTakeTurns() async {
+        let pasteboard = Self.privatePasteboard()
+        defer { pasteboard.releaseGlobally() }
+        let held = HeldRead()
+        let queued = AsyncMailbox<Bool>()
+        let clipboard = SystemClipboard(name: pasteboard.name, readContent: { _ in held.run() }, didJoin: { queued.put(true) }, afterTurnLimit: { _ in })
+        let first = Task { await clipboard.read() }
+        #expect(await held.started.next() == false)
+        var later: [Task<ClipboardContent?, Never>] = []
+        for _ in 0..<6 {
+            pasteboard.clearContents()
+            later.append(Task { await clipboard.read() })
+            #expect(await queued.next() == true)
+        }
+        #expect(held.started.buffered.isEmpty)
+        held.open()
+        #expect(await Self.text(of: first) == "late")
+        #expect(await held.started.next() == false)
+        held.open()
+        // One read serves them all, and none is refused.
+        for read in later { #expect(await Self.text(of: read) == "late") }
+        #expect(held.started.buffered.isEmpty)
+    }
+
+    @Test func aLateReadLetsTheNextOneStart() async throws {
+        let pasteboard = Self.privatePasteboard()
+        defer { pasteboard.releaseGlobally() }
+        let held = HeldRead()
+        let queued = AsyncMailbox<Bool>()
+        let limits = AsyncMailbox<@Sendable () -> Void>()
+        let clipboard = SystemClipboard(name: pasteboard.name, readContent: { _ in held.run() }, didJoin: { queued.put(true) }, afterTurnLimit: { limits.put($0) })
+        let first = Task { await clipboard.read() }
+        #expect(await held.started.next() == false)
+        pasteboard.clearContents()
+        let second = Task { await clipboard.read() }
+        #expect(await queued.next() == true)
+        #expect(held.started.buffered.isEmpty)
+        let passLimit = try #require(await limits.next())
+        passLimit()
+        #expect(await held.started.next() == false)
+        held.open(2)
+        #expect(await Self.text(of: first) == "late")
+        #expect(await Self.text(of: second) == "late")
     }
 
     @Test func sameChangeCountSharesOneRead() async {

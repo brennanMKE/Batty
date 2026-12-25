@@ -301,6 +301,8 @@ public final class AppStateStore {
     /// Every live remote Tab's bridge, so a Tab doesn't take this Mac's own
     /// control from another Tab here.
     @ObservationIgnored let remoteControl: RemoteControlRegistry
+    /// The Tabs that try again because their server answered.
+    @ObservationIgnored let remoteReturns = RemoteReturnLine()
 
     /// Every tracked server, app-wide (#0691).
     public let servers = ServerRegistry()
@@ -2012,6 +2014,7 @@ public final class AppStateStore {
             self?.serverRemoved(entry)
         }
         wireLostCreates()
+        wireWaitingTabs()
         // At once, not when a Pane first shows: a program can ask from a Tab the user hasn't looked at yet.
         for tab in remoteTabs() {
             wireProgramRequests(tab)

@@ -787,8 +787,8 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol, Sendable {
             pendingRequests.resolve(requestID, with: Self.encode(Self.sessionNewResponse(payload: decoded.payload, store: storeProvider())))
 
         case XPCVerb.paneState:
-            Task { @MainActor [pendingRequests, storeProvider] in
-                pendingRequests.resolve(requestID, with: Self.encode(Self.paneStateResponse(payload: decoded.payload, store: storeProvider())))
+            Task { @MainActor [pendingRequests, storeProvider, clock] in
+                pendingRequests.resolve(requestID, with: Self.encode(await Self.currentPaneStateResponse(payload: decoded.payload, store: storeProvider(), clock: clock)))
             }
 
         case XPCVerb.paneOutput:
@@ -993,15 +993,81 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol, Sendable {
             case let .failure(error): return XPCResponse(ok: false, error: error.message)
             }
             guard found.tab.commandRun.phase != .none else {
-                return XPCResponse(ok: false, error: "tab \(found.tab.id.uuidString) has no command to wait on; Batty forgets a tab's command when it is reopened")
+                return XPCResponse(ok: false, error: "tab \(found.tab.id.uuidString) has no command that Batty knows of")
             }
-            let outcome = await CommandWaiter.wait(on: makeTab(found.tab), timeout: timeout, startTimeout: .seconds(CommandWaitDefaults.startTimeoutSeconds), clock: clock)
+            let run = found.tab.commandRun
+            if run.asksHelper {
+                await store.hostRestore.refreshCommands(store: store, limit: Self.helperAnswerLimit, clock: clock)
+            }
+            if run.phase == .unknown, !run.asksHelper {
+                return XPCResponse(ok: false, error: Self.unknownCommandMessage(found.tab))
+            }
+            let waitTab = makeTab(found.tab)
+            let waiting = Task { @MainActor in
+                await CommandWaiter.wait(on: waitTab, timeout: timeout, startTimeout: .seconds(CommandWaitDefaults.startTimeoutSeconds), clock: clock)
+            }
+            var follow: Task<Void, Never>?
+            func startFollowing() {
+                guard follow == nil else { return }
+                follow = followInHelper(found.tab, store: store, clock: clock) { waiting.cancel() }
+            }
+            if run.asksHelper { startFollowing() }
+            // The helper can also be lost during the wait.
+            let lost = run.addObserver { if $0 == .unknown { startFollowing() } }
+            defer {
+                run.removeObserver(lost)
+                follow?.cancel()
+            }
+            let outcome = await withTaskCancellationHandler { await waiting.value } onCancel: { waiting.cancel() }
+            if outcome == .timedOut || outcome == .cancelled, !Task.isCancelled, run.phase == .unknown {
+                return XPCResponse(ok: false, error: Self.unknownCommandMessage(found.tab))
+            }
             guard let fields = waitFields(outcome) else { return XPCResponse(ok: false, error: "wait cancelled: client disconnected") }
             logger.info("perform paneWait -> tab=\(found.tab.id, privacy: .public) result=\(fields.result.rawValue, privacy: .public)")
             return encodeReply(PaneWaitReply(sessionID: found.sessionID, paneID: found.paneID, tabID: found.tab.id, exitCode: fields.exitCode, durationMs: fields.durationMs, waitResult: fields.result, command: found.tab.commandRun.command))
         default:
             return XPCResponse(ok: false, error: "unknown verb: \(verb)")
         }
+    }
+
+    /// How long a reply waits for the terminal helper: less than the 3 s
+    /// `batty pane state` waits for its reply.
+    static let helperAnswerLimit: Duration = .seconds(2)
+    static let helperAskInterval: Duration = .seconds(2)
+
+    /// While a `pane wait` waits on a Tab that isn't attached, asks the helper
+    /// whether its command ended. `onNoAnswer` when that can't be learned any more.
+    @MainActor
+    private static func followInHelper(_ tab: TabRuntime, store: AppStateStore, clock: any SchedulingClock, onNoAnswer: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task { @MainActor [weak tab, weak store] in
+            while !Task.isCancelled {
+                await clock.sleep(for: helperAskInterval)
+                guard !Task.isCancelled, let store, let run = tab?.commandRun else { return }
+                if run.asksHelper { await store.hostRestore.refreshCommands(store: store, limit: helperAnswerLimit, clock: clock) }
+                if run.phase == .unknown, !run.asksHelper {
+                    onNoAnswer()
+                    return
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private static func unknownCommandMessage(_ tab: TabRuntime) -> String {
+        let message = "Batty can't tell whether the command of tab \(tab.id.uuidString) still runs"
+        return tab.commandRun.asksHelper ? message + ": its terminal helper hasn't answered yet; try again" : message + ", since Batty was reopened or lost its terminal helper"
+    }
+
+    /// ``paneStateResponse(payload:store:)``, after asking the helper about a
+    /// command that nothing else tells about.
+    @MainActor
+    static func currentPaneStateResponse(payload: Data?, store: AppStateStore, clock: any SchedulingClock) async -> XPCResponse {
+        if let request = payload.flatMap({ try? JSONDecoder().decode(PaneStateRequest.self, from: $0) }),
+           case let .success(found) = store.commandTab(paneID: request.paneID, tabID: request.tabID, forState: true),
+           found.tab.commandRun.asksHelper {
+            await store.hostRestore.refreshCommands(store: store, limit: helperAnswerLimit, clock: clock)
+        }
+        return paneStateResponse(payload: payload, store: store)
     }
 
     /// `pane state` (#0710): what `tab.commandRun` holds. Only reads.
@@ -1014,6 +1080,9 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol, Sendable {
         case let .failure(error):
             return XPCResponse(ok: false, error: error.message)
         case let .success(found):
+            guard found.tab.commandRun.phase != .unknown else {
+                return XPCResponse(ok: false, error: unknownCommandMessage(found.tab))
+            }
             let server = store.serverEntry(terminalTabID: found.tab.id).map(store.serverListItem)
             return encodeReply(paneStateReply(sessionID: found.sessionID, paneID: found.paneID, tab: found.tab, server: server))
         }
@@ -1063,7 +1132,8 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol, Sendable {
 
     static func commandRunState(_ phase: CommandRunPhase) -> (name: CommandRunStateName, exitCode: Int?) {
         switch phase {
-        case .none: return (.none, nil)
+        // `unknown` has no name of its own: an older `batty` couldn't read one.
+        case .none, .unknown: return (.none, nil)
         case .pending: return (.pending, nil)
         case .running: return (.running, nil)
         case let .exited(exitCode, _, _): return (.exited, exitCode)
@@ -1076,15 +1146,15 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol, Sendable {
         let format = Date.ISO8601FormatStyle()
         let command = tab.commandRun.command
         switch tab.commandRun.phase {
-        case .none:
+        case .none, .unknown:
             return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .none, server: server)
         case .pending:
             return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .pending, command: command)
         case let .running(startedAt):
             return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .running, command: command, startedAt: startedAt.formatted(format))
         case let .exited(exitCode, durationNanos, endedAt):
-            let startedAt = durationNanos.map { endedAt.addingTimeInterval(-Double($0) / 1_000_000_000).formatted(format) }
-            return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .exited, command: command, exitCode: exitCode, durationMs: durationNanos.map { Int($0 / 1_000_000) }, startedAt: startedAt, endedAt: endedAt.formatted(format))
+            let startedAt = endedAt.flatMap { endedAt in durationNanos.map { endedAt.addingTimeInterval(-Double($0) / 1_000_000_000).formatted(format) } }
+            return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .exited, command: command, exitCode: exitCode, durationMs: durationNanos.map { Int($0 / 1_000_000) }, startedAt: startedAt, endedAt: endedAt?.formatted(format))
         case .notRun:
             return PaneStateReply(sessionID: sessionID, paneID: paneID, tabID: tab.id, state: .notRun, command: command)
         }

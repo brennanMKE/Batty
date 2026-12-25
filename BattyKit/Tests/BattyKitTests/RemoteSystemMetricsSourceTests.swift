@@ -44,6 +44,25 @@ struct RemoteSystemMetricsSourceTests {
         try subscription(data).send(.snapshot(seq: seq, json: try RemoteDataFixtures.json(snapshot)))
     }
 
+    @Test func aSignInBringsBothPartsBack() throws {
+        let data = FakeRemoteData()
+        let (source, recorder) = start(data)
+        defer { source.stop() }
+        let needed = RemoteDataFixtures.error(.signInRequired)
+        try subscription(data).send(.needsUser(needed))
+        try processes(data).send(.needsUser(needed))
+        #expect(recorder.statuses.last == .stopped(needed))
+        #expect(data.subscriptions.map(\.cancelCount) == [0, 0])
+        try subscription(data).send(.opened(DataOpened(service: "host", version: 1)))
+        try processes(data).send(.opened(DataOpened(service: "processes", version: 1)))
+        try sendSnapshot(data)
+        try sendList(data)
+        #expect(recorder.statuses.last == .live)
+        #expect(recorder.listStatuses.last == .listed)
+        #expect(recorder.snapshots.last?.processes.isEmpty == false)
+        #expect(data.subscribes.count == 2)
+    }
+
     @Test func startSubscribesToHostMetricsWithTheIntervalInParams() throws {
         let data = FakeRemoteData()
         let (source, recorder) = start(data)

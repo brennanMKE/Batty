@@ -135,8 +135,27 @@ nonisolated final class RecordingGatewayNotifier: RemoteNetworkGatewayNotifying,
         }?.resume()
     }
 
+    /// While set, each refresh waits for its cancellation, as a hung `tailscale` does.
+    var refreshHangs: Bool {
+        get { lock.withLock { hangs } }
+        set { lock.withLock { hangs = newValue } }
+    }
+    private var hangs = false
+    let sentNotices = AsyncMailbox<Bool>()
+    let startedRefreshes = AsyncMailbox<Bool>()
+    let endedRefreshes = AsyncMailbox<Bool>()
+
     func refreshTailnetAddresses() async {
-        lock.withLock { log.append(.refresh) }
+        let hang = lock.withLock { () -> Bool in
+            log.append(.refresh)
+            return hangs
+        }
+        startedRefreshes.put(true)
+        guard hang else { return }
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        for await _ in stream {}
+        withExtendedLifetime(continuation) {}
+        endedRefreshes.put(true)
     }
 
     func networkChanged(online: Bool) async {
@@ -162,6 +181,7 @@ nonisolated final class RecordingGatewayNotifier: RemoteNetworkGatewayNotifying,
                 drop = false
             } else {
                 recorded.append(online)
+                sentNotices.put(online)
             }
         }
     }
@@ -242,27 +262,45 @@ nonisolated struct RemoteNetworkCoordinatorTests {
         #expect(harness.gateway.sent == [false])
     }
 
-    @Test func onlineNoticeRefreshesTailnetFirst() async {
+    @Test func onlineNoticeGoesOutBeforeTheTailnetIsRead() async {
         let harness = Harness()
         harness.source.emit(.path(Self.none))
         harness.source.emit(.path(Self.wifi))
         await harness.settle()
-        await harness.coordinator.pendingGatewayNotice?.value
-        #expect(harness.gateway.events == [.online(false), .refresh, .online(true)])
+        await harness.coordinator.pendingTailnetRefresh?.value
+        #expect(harness.gateway.events == [.online(false), .online(true), .refresh])
+    }
+
+    @Test func aHangingTailscaleDoesNotHoldUpAnyNotice() async {
+        let harness = Harness()
+        harness.gateway.refreshHangs = true
+        for _ in 0..<2 {
+            harness.source.emit(.willSleep)
+            #expect(await harness.gateway.sentNotices.next() == false)
+            harness.source.emit(.didWake)
+            await harness.settle()
+            #expect(await harness.gateway.sentNotices.next() == true)
+            #expect(await harness.gateway.startedRefreshes.next() != nil)
+        }
+        // The first sleep ended the first look; this one ends the second.
+        #expect(await harness.gateway.endedRefreshes.next() != nil)
+        harness.source.emit(.willSleep)
+        #expect(await harness.gateway.endedRefreshes.next() != nil)
     }
 
     @Test func offlineNoticeDoesNotRefreshTailnet() async {
         let harness = Harness()
         harness.source.emit(.path(Self.none))
         await harness.coordinator.pendingGatewayNotice?.value
+        #expect(harness.coordinator.pendingTailnetRefresh == nil)
         #expect(harness.gateway.events == [.online(false)])
     }
 
     @Test func gatewayConnectResendRefreshesTailnet() async {
         let harness = Harness()
         harness.gateway.simulateConnected()
-        await harness.coordinator.pendingGatewayNotice?.value
-        #expect(harness.gateway.events == [.refresh, .online(true)])
+        await harness.coordinator.pendingTailnetRefresh?.value
+        #expect(harness.gateway.events == [.online(true), .refresh])
     }
 
     @Test func willSleepTellsFollowersAtOnce() {

@@ -63,6 +63,20 @@ struct RemoteLogsSourceTests {
 
     // MARK: Open
 
+    @Test func aSignInBringsTheStreamBack() {
+        let (source, recorder) = make()
+        defer { source.stop() }
+        start(source, recorder)
+        subscription.send(Self.opened)
+        let needed = RemoteDataFixtures.error(.signInRequired)
+        subscription.send(.needsUser(needed))
+        #expect(recorder.statuses.last == .stopped(needed))
+        subscription.send(Self.opened)
+        #expect(recorder.statuses.last == .live)
+        #expect(recorder.events == [.started, .reconnected, .started])
+        #expect(data.subscriptions.count == 1)
+    }
+
     @Test func openIsByteStableForEqualSettings() throws {
         let a = RemoteLogsSource.open(settings)
         #expect(a == RemoteLogsSource.open(LogsStreamSettings(predicate: settings.predicate, level: .info)))

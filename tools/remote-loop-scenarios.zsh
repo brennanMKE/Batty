@@ -840,6 +840,28 @@ except Exception: print("")' "$D/created.json")
     limit=$(( SECONDS + 20 ))
     while record_belfry forgotten list --json; do WANT=$term test_json forgotten "not t(want)" && break; (( SECONDS < limit )) || break; sleep 1; done
     keep term "" ;;
+  server-back)
+    main_terminal
+    record before list --json
+    record_belfry server-before list --json
+    mark
+    relay_down
+    wait_event 30 "the Tab notices the dropped connection" "$term" 'dropped; reconnect'
+    # Six tries, and then nothing but the network or the server brings it back.
+    wait_event 110 "the Tab stops trying" "$term" 'unreachable; waiting for'
+    say "$dir" 3
+    record away remote list --json
+    # `remote list` asks by itself, so only the app's own poll can wake the Tab.
+    mark
+    relay_up
+    wait_event 130 "the Tab is live again by itself" "$term" 'live as '
+    events "$term" > "$D/events.txt"
+    wait_mine 20 remote
+    say "$dir" 1
+    wait_screen screen "$tab" "$dir"
+    probe "$dir"
+    record after list --json
+    record_belfry server-after list --json ;;
   server-gone)
     main_terminal
     record before list --json
@@ -848,7 +870,7 @@ except Exception: print("")' "$D/created.json")
     server_stop
     relay_down
     wait_event 30 "the Tab notices that the server is gone" "$term" 'dropped; reconnect|exited code=|ended while away'
-    wait_event 110 "the Tab stops trying" "$term" 'unreachable; waiting for a network change|exited code='
+    wait_event 110 "the Tab stops trying" "$term" 'unreachable; waiting for|exited code='
     events "$term" > "$D/events.txt"
     record ping ping
     record remote remote list --json

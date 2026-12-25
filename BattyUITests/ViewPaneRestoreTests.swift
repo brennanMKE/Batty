@@ -145,6 +145,41 @@ nonisolated final class ViewPaneRestoreTests: XCTestCase {
         XCTAssertTrue(users.output.contains("isn't known to be opened with batty"), users.summary)
     }
 
+    /// One command runs on and one ends while the app is closed; neither Tab
+    /// is in front after the relaunch.
+    @MainActor
+    func testACommandIsStillKnownAfterARelaunch() throws {
+        let end = scratch.appending(path: "end")
+        let (app, first) = try launchConnected()
+        let pane = try XCTUnwrap(first.selectedSession?.panes.first)
+        func open(_ command: String) throws -> String {
+            let created = BattyCLI.runExpectingSuccess(["tab", "new", "--pane", pane.id.uuidString, "--json", "-c", command])
+            return try XCTUnwrap(CLITopology.jsonObject(in: created.output)?["tabID"] as? String, created.summary)
+        }
+        func waitForState(_ tab: String, _ prefix: String) {
+            var last: CLIResult?
+            let matched = BattyUITestHarness.waitFor({
+                last = BattyCLI.run(["pane", "state", "--tab", tab])
+                return last?.output.hasPrefix(prefix) == true
+            }, timeout: 20)
+            XCTAssertTrue(matched, "expected \(prefix): \(last?.summary ?? "<none>")")
+        }
+        let long = try open("sleep 600")
+        let ending = try open("while [ ! -e '\(end.path)' ]; do sleep 0.2; done; exit 7")
+        waitForState(long, "running since")
+        waitForState(ending, "running since")
+        BattyCLI.runExpectingSuccess(["tab", "focus", pane.activeTabID.uuidString])
+        quit(app)
+        XCTAssertTrue(FileManager.default.createFile(atPath: end.path, contents: nil))
+
+        let (relaunched, _) = try launchConnected()
+        defer { relaunched.terminate() }
+        waitForState(ending, "exited 7")
+        waitForState(long, "running since")
+        let waited = BattyCLI.run(["pane", "wait", "--tab", ending])
+        XCTAssertEqual(waited.status, 9, waited.summary)
+    }
+
     /// The program switches to its own screen, so what was printed before it
     /// shows again only once it ends.
     @MainActor

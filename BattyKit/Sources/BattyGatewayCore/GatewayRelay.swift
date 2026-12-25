@@ -418,6 +418,7 @@ public nonisolated struct GatewayRelay: Sendable {
         case .transport(let domain, let code, _): "\(domain) \(code)"
         case .nameTaken: "name taken"
         case .invalidName: "invalid name"
+        case .signInRequired(let needed) where needed.isTemporary: "no token for now (app unavailable: \(needed.appUnavailable))"
         case .signInRequired(let needed): "sign-in required (recent: \(needed.recent), app unavailable: \(needed.appUnavailable))"
         default: "\(error)"
         }
