@@ -347,7 +347,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
 
     private func dataHub() -> GatewayDataHub {
         if let dataHubStorage { return dataHubStorage }
-        let hub = GatewayDataHub(queue: queue, clock: dataClock, linger: dataLinger, onDataPulled: onDataPulled)
+        let hub = GatewayDataHub(queue: queue, clock: dataClock, liveness: liveness, linger: dataLinger, onDataPulled: onDataPulled)
         dataHubStorage = hub
         return hub
     }

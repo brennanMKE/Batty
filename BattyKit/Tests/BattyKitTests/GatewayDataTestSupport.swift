@@ -19,6 +19,7 @@ nonisolated final class FakeBelfryDataLink: BelfryDataLinking, @unchecked Sendab
     /// Each subscription opened, in order.
     let opens = AsyncMailbox<FakeBelfryDataSubscription>()
     let closed = AsyncMailbox<Bool>()
+    let pinger = FakePinger()
     private let lock = NSLock()
     private var refusals: [DataError] = []
     private var serviceRefusals: [String: DataError] = [:]
@@ -35,6 +36,8 @@ nonisolated final class FakeBelfryDataLink: BelfryDataLinking, @unchecked Sendab
         self.epoch = epoch
         self.limits = limits
     }
+
+    func ping() async throws { try await pinger.ping() }
 
     var isClosed: Bool { lock.withLock { endedValue == .closed } }
     var openedCount: Int { lock.withLock { openCount } }

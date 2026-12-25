@@ -26,6 +26,10 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// A policy close (1008) ends every subscriber only for a reason that is final
 /// (`BelfryPolicyClose`); any other, such as Belfry 0.3.0 still counting this
 /// Mac's dead connections, backs off like a lost connection.
+/// An open connection whose server stops answering (`GatewayLiveness`) counts as
+/// lost after `silenceLimit`: it is closed and reconnected like any other. If that
+/// was a mistake, the next one gets twice the time, since a large snapshot on a
+/// slow link holds a pong back too.
 /// An open refused `notPermitted` for a service the server's `hello` doesn't
 /// offer is parked, not ended: it keeps the link open and is opened again on
 /// the link's next reconnect, which a grant causes (4001).
@@ -169,6 +173,13 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         var queueToken = 0
         /// Budget refusals in a row since a waiting share last opened.
         var queueRefusals = 0
+        /// Set while a connection is open.
+        var watch: GatewayLiveness.Watch? {
+            didSet { oldValue?.end() }
+        }
+        /// Connections closed as silent, one after the other, since the network changed or the
+        /// server really was away.
+        var silentLosses = 0
         /// The tail of the Belfry calls on this connection, so they go out in order.
         var chain: Task<Void, Never>?
 
@@ -204,6 +215,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
 
     private let queue: DispatchQueue
     private let clock: any GatewayClock
+    private let liveness: GatewayLiveness
     private let linger: Duration
     private let onDataPulled: (@Sendable (UInt64) -> Void)?
     private var links: [String: Link] = [:]
@@ -215,9 +227,10 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     /// waits for `networkChanged(online: true)` instead of backing off.
     private var offline = false
 
-    public init(queue: DispatchQueue, clock: any GatewayClock, linger: Duration = .seconds(30), onDataPulled: (@Sendable (UInt64) -> Void)? = nil) {
+    public init(queue: DispatchQueue, clock: any GatewayClock, liveness: GatewayLiveness, linger: Duration = .seconds(30), onDataPulled: (@Sendable (UInt64) -> Void)? = nil) {
         self.queue = queue
         self.clock = clock
+        self.liveness = liveness
         self.linger = linger
         self.onDataPulled = onDataPulled
     }
@@ -375,7 +388,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     /// if it has an unpaused subscriber; a try begun on the old network may wait
     /// at an address that is gone. A live link asks again now for its first waiting share and
     /// for each that waits for a place, their waits started over too. Other live
-    /// and lingering links are left alone.
+    /// and lingering links are left alone; `GatewayLiveness` asks whether they still work.
     public func networkChanged(online: Bool) {
         dispatchPrecondition(condition: .onQueue(queue))
         offline = !online
@@ -403,6 +416,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         var reconnecting = 0
         for link in links.values {
             link.unopened = []
+            link.silentLosses = 0
             guard hasUnpaused(link) else {
                 // A resume then connects, instead of waiting for this try.
                 if case .connecting(let task) = link.state {
@@ -628,6 +642,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
 
     private func received(_ update: BelfryDataUpdate<Data>, share: Share, link: Link, generation: Int) {
         guard isCurrent(share, on: link, generation: generation) else { return }
+        link.watch?.heard()
         guard update.epoch == link.epoch else {
             logger.debug("\(share.open.service, privacy: .public): a payload from an older epoch was dropped")
             return
@@ -872,6 +887,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
     /// Forgets `link`, closing its connection and cancelling what it waits on.
     private func remove(_ link: Link) {
         link.generation += 1
+        link.watch = nil
         clearQueue(link)
         switch link.state {
         case .live(let connection, let watch):
@@ -987,6 +1003,12 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             self?.hop { $0.connectionEnded(link, generation: generation, end: end) }
         }
         link.state = .live(connection, watch: watch)
+        link.watch = liveness.watch(
+            server: link.pin,
+            rule: .giveUp(after: Self.silenceLimit(losses: link.silentLosses)),
+            ping: { try await connection.ping() },
+            giveUp: { [weak self] in self?.hop { $0.connectionSilent(link, generation: generation, connection: connection) } }
+        )
         logger.info("data connection to \(link.prefix, privacy: .public) open")
         for share in Array(link.shares.values) where !unpaused(share).isEmpty {
             openShare(share, on: link)
@@ -1004,9 +1026,31 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         if let place = link.place, let answered = Self.serverAnswered(error) {
             note(link, serverAnswered: answered)
             link.unopened.removeAll { $0 == place.address }
-            if !answered { link.unopened.append(place.address) }
+            if !answered {
+                link.unopened.append(place.address)
+                link.silentLosses = 0
+            }
         }
         handle(Self.classify(error), on: link)
+    }
+
+    /// 10 s, and twice as long after each connection that was closed for nothing, to 160 s.
+    static func silenceLimit(losses: Int) -> Duration {
+        .seconds(10 << min(losses, 4))
+    }
+
+    /// The server doesn't answer on this connection. Closing it can't lose anything, and Belfry
+    /// counts it no longer than any other dead one.
+    private func connectionSilent(_ link: Link, generation: Int, connection: any BelfryDataLinking) {
+        guard links[link.pin] === link, link.generation == generation, link.connection != nil else { return }
+        logger.notice("data connection to \(link.prefix, privacy: .public): the server doesn't answer")
+        link.silentLosses += 1
+        switch link.state {
+        case .live(_, let watch), .lingering(_, let watch, _): watch.cancel()
+        default: break
+        }
+        connection.close()
+        connectionEnded(link, generation: generation, end: .failed(code: nil, reason: "no answer"))
     }
 
     private func connectionEnded(_ link: Link, generation: Int, end: BelfryDataConnectionEnd) {
@@ -1015,6 +1059,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         logger.notice("data connection to \(link.prefix, privacy: .public) ended: \(String(describing: end), privacy: .public)")
         if case .lingering(_, _, let timer) = link.state { timer.cancel() }
         note(link, serverAnswered: Self.serverAnswered(end))
+        link.watch = nil
         link.state = .idle
         clearQueue(link)
         for share in link.shares.values {

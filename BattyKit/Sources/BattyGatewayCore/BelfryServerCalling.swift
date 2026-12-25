@@ -47,6 +47,8 @@ public nonisolated protocol BelfryDataLinking: Sendable {
     func offers(_ open: DataOpen) -> Bool
     /// Returns once the connection has ended, with why.
     func ended() async -> BelfryDataConnectionEnd
+    /// As `BelfryStreaming.ping()`.
+    func ping() async throws
     func close()
 }
 
