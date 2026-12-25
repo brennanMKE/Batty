@@ -178,6 +178,10 @@ struct ProjectCLITests {
         let focused = ProjectOpenReply(status: .opened, name: "Batty", sessionID: UUID(), paneID: UUID(), created: false)
         #expect(ProjectOpenCommand.sentence(for: created) == "Opened Session \"Batty\"")
         #expect(ProjectOpenCommand.sentence(for: focused) == "Focused Session \"Batty\"")
+        for (server, text) in [(nil, ""), ("cameron", " on cameron")] {
+            let attached = ProjectOpenReply(status: .opened, name: "Batty", sessionID: UUID(), paneID: nil, created: true, server: server, attached: true)
+            #expect(ProjectOpenCommand.sentence(for: attached) == "Opened Session \"Batty\"\(text); it was already running, so nothing was started")
+        }
     }
 
     @Test func openedJSONCarriesSessionPaneAndCreated() throws {

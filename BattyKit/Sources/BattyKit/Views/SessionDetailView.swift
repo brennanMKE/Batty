@@ -184,6 +184,9 @@ public struct SessionDetailView: View {
                 onCancel: { store.resolveRunningProject(requestID: request.id, openSeparateCopy: false) }
             )
         }
+        .sheet(item: projectOpeningBinding) { request in
+            ProjectOpeningSheet(request: request, onCancel: { store.cancelProjectOpening(requestID: request.id) })
+        }
         .sheet(item: pendingRemoteEndBinding) { request in
             EndRemoteTerminalSheet(
                 request: request,
@@ -451,6 +454,18 @@ public struct SessionDetailView: View {
             set: { newValue in
                 if newValue == nil, let shown {
                     store.resolveRunningProject(requestID: shown.id, openSeparateCopy: false)
+                }
+            }
+        )
+    }
+
+    private var projectOpeningBinding: Binding<ProjectOpeningRequest?> {
+        let shown = windowRuntime.pendingProjectOpenings.first
+        return Binding(
+            get: { shown },
+            set: { newValue in
+                if newValue == nil, let shown {
+                    store.cancelProjectOpening(requestID: shown.id)
                 }
             }
         )

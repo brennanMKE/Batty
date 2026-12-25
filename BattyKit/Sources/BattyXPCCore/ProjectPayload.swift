@@ -183,8 +183,14 @@ public nonisolated struct ProjectOpenReply: Codable, Sendable, Equatable {
     /// run on this Mac (the server is this Mac's own). Nil from an app that
     /// predates it.
     public let onThisMac: Bool?
+    /// `true` when the Project was already running on its server: the new
+    /// Session shows that, and nothing was started. Otherwise nil.
+    public let attached: Bool?
+    /// What the user would be told about the Session, such as Tabs that
+    /// couldn't start.
+    public let note: String?
 
-    public init(status: Status, name: String, sessionID: UUID?, paneID: UUID?, created: Bool, server: String? = nil, onThisMac: Bool? = nil) {
+    public init(status: Status, name: String, sessionID: UUID?, paneID: UUID?, created: Bool, server: String? = nil, onThisMac: Bool? = nil, attached: Bool? = nil, note: String? = nil) {
         self.status = status
         self.name = name
         self.sessionID = sessionID
@@ -192,6 +198,8 @@ public nonisolated struct ProjectOpenReply: Codable, Sendable, Equatable {
         self.created = created
         self.server = server
         self.onThisMac = onThisMac
+        self.attached = attached
+        self.note = note
     }
 }
 

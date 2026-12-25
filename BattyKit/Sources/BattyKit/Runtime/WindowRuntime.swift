@@ -203,6 +203,9 @@ public final class WindowRuntime {
     /// to cancel or to open a separate copy, oldest first; the dialog shows the
     /// first. Written only by `AppStateStore`, as `pendingStartupTrusts` is.
     public internal(set) var pendingRunningProjects: [ProjectRunningRequest] = []
+    /// Projects whose server hasn't answered for a second, with Cancel, oldest
+    /// first; the sheet shows the first. Written only by `AppStateStore`.
+    public internal(set) var pendingProjectOpenings: [ProjectOpeningRequest] = []
     /// Called when `removeSession` empties `sessions`. Set by `AppStateStore`
     /// on new runtimes to close the owning window; `RootWindowView` replaces
     /// it with a closure that calls `NSWindow.performClose` on the live window.

@@ -448,6 +448,13 @@ public final class AppStateStore {
     /// Every open that `requestOpenProject` has started and that hasn't ended,
     /// by its id.
     @ObservationIgnored var pendingStartupOpens: [UUID: PendingStartupOpen] = [:]
+    /// Opens of one Project on one server go one at a time.
+    @ObservationIgnored var projectRunTurns = ProjectRunTurns()
+    /// The lasting notes about each Project's Sessions that the user has seen.
+    @ObservationIgnored var shownProjectNotes: [UUID: Set<String>] = [:]
+    /// Limits each question and start that an open sends to its server. Tests
+    /// inject their own.
+    @ObservationIgnored var projectRunClock: any SchedulingClock = SystemClock()
     /// Test seam: observes every request to bring a Window forward, including
     /// ones that find no `NSWindow` to act on (unit tests), so tests can pin
     /// when an activation is asked for. Nil in production.
@@ -2164,6 +2171,11 @@ public final class AppStateStore {
         public let session: SessionRuntime
         /// `false` when an existing Session was selected instead.
         public let wasCreated: Bool
+        /// The new Session shows what was already running on the server;
+        /// nothing was started.
+        public var attached = false
+        /// What the user should know about it.
+        var note: ProjectRunProblem?
     }
 
     /// Ids of Projects that currently have an open Session in any Window.
@@ -2315,15 +2327,16 @@ public final class AppStateStore {
         let matches = { (session: SessionRuntime) in
             Self.isFocusable(session, projectID: projectID, onServerPin: requested?.serverKeyHash)
         }
+        let effective = onServer.map(project.opening(on:)) ?? project
         if mode == .focusExistingOrOpen,
-           let existing = focusProjectSession(of: project, fromCli: fromCli, where: matches) {
+           let existing = focusProjectSession(of: project, fromCli: fromCli, where: { matches($0) && !showsNothingThatRuns($0, of: effective) })
+            ?? focusProjectSession(of: project, fromCli: fromCli, where: matches) {
             return ProjectOpenResult(session: existing, wasCreated: false)
         }
         guard let target = defaultTargetWindow() else {
             logger.error("openProject: no window available")
             throw ProjectOpenError.noWindow
         }
-        let effective = onServer.map(project.opening(on:)) ?? project
         let resolved = effective.tabImages.isEmpty ? (project: effective, cachedDigests: Set<String>()) : resolveTabImages(of: effective)
         // `resolveTabImages` returns the stored Project, which drops the
         // one-off server, so it is put back on here.

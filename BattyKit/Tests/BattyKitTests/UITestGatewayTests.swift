@@ -86,6 +86,22 @@ nonisolated struct UITestGatewayTests {
         #expect(GatewayClient.channelOpener(environment: environment, bundleIdentifier: "co.sstools.Batty.beta") is XPCGatewayChannelOpener)
     }
 
+    /// The answers that `ProjectRunOpenUITests` depends on.
+    @Test @MainActor func theStandInKeepsProjectsRunningWhenToldTo() async throws {
+        let id = UUID(), server = RemoteServerRef(pin: UITestGatewayFixture.pin(for: .empty), name: "UITest Server")
+        for (value, expected) in [("", "no runs"), ("unreachable", "failed"), ("idle", "not running"), ("running", "running, 3 terminals listed")] {
+            let options = UITestGatewayOptions(environment: [UITestGatewayOptions.projectRunEnvVar: value])
+            let client = GatewayClient(opener: UITestGatewayChannelOpener(scenario: .empty, options: options), clock: TestClock())
+            _ = await client.awaitConnected()
+            let outcome = await ProjectRunOpener(projectID: id, server: server, calls: client, clock: PollClock()) { _ in }.look()
+            #expect(outcome.logName == expected)
+            if case .running(let running) = outcome { #expect(running.terminals.map(\.description) == ["Server", "Tests", "Added"]) }
+            client.stop()
+        }
+        #expect(UITestGatewayOptions(environment: [:]).projectRun == nil)
+        #expect(UITestGatewayOptions(environment: [UITestGatewayOptions.projectRunEnvVar: "slow"]).projectRun == .slow)
+    }
+
     // MARK: - Calls
 
     @Test @MainActor func helloConnectsWithAReadyKey() async throws {

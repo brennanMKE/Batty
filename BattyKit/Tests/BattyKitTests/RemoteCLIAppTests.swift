@@ -25,12 +25,12 @@ final class RemoteCLIFixture {
     let store: AppStateStore
     private(set) var specs: [(RemoteServerRef, RemoteTerminalRequest)] = []
 
-    init(flag: Bool = true, optIn: Bool = true, agentControl: Bool = false, servers: [GatewayPairedServer] = [gordon, joe]) {
+    init(flag: Bool = true, optIn: Bool = true, agentControl: Bool = false, projectRuns: Bool = false, servers: [GatewayPairedServer] = [gordon, joe]) {
         let defaults = testDefaults.defaults
         defaults.set(optIn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
         defaults.set(agentControl, forKey: SettingsPreference.remoteAgentControlKey)
         defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
-        let flags = FeatureFlags(sharedProjectImages: false, remoteTerminals: flag)
+        let flags = FeatureFlags(sharedProjectImages: false, remoteTerminals: flag, projectRuns: projectRuns)
         let pane = PaneRuntime(tabs: [TabRuntime(workingDirectory: NSHomeDirectory(), hostBridgeFactory: .disabled)])
         store = AppStateStore(sessions: [SessionRuntime(tree: SplitTree(root: .leaf(pane)))], preferences: defaults, featureFlags: flags)
         store.isBattyActiveProvider = { false }
@@ -729,6 +729,27 @@ struct RemoteCLIAppTests {
         let reply = try await f.store.remoteAttachForCLI(RemoteAttachRequest(terminalID: "t1", observe: false, paneID: f.pane.id)).get()
         #expect(reply.role == "controller")
         #expect(f.specs.last?.1 == .attach(terminalID: "t1", role: .controller))
+    }
+
+    /// Batty and Batty Beta have one key, so the server lets either take a running Project's terminal
+    /// from the other. The Tab asks who has control, and then only watches.
+    @Test func attachNeverTakesARunningProjectsTerminalFromTheOtherApp() async throws {
+        let labels = ["batty.project": UUID().uuidString.lowercased(), "belfry.run": "run", "belfry.slot": "a"]
+        for (flag, labels, controlled, isMember, role) in [
+            (true, labels, true, true, "observer"), (true, labels, false, true, "controller"),
+            (true, ["belfry.run": "run"], true, false, "controller"), (true, [:], true, false, "controller"), (false, labels, true, false, "controller"),
+        ] {
+            let f = RemoteCLIFixture(agentControl: true, projectRuns: flag)
+            defer { f.tearDown() }
+            var info = RemoteCLIFixture.terminal("t1", controlledBy: controlled ? .device(name: "Batty", keyHash: RemoteCLIFixture.me) : nil,
+                                                 controller: controlled ? "Batty" : nil)
+            info.labels = labels
+            f.list([info])
+            f.device()
+            let reply = try await f.store.remoteAttachForCLI(RemoteAttachRequest(terminalID: "t1", observe: false, paneID: f.pane.id)).get()
+            #expect(f.specs.last?.1 == (isMember ? .runMember(terminalID: "t1") : .attach(terminalID: "t1", role: .controller)))
+            #expect(reply.role == role)
+        }
     }
 
     @Test func attachAsControllerWithoutDeviceInfoFails() async {

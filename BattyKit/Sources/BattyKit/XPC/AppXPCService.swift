@@ -710,9 +710,11 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol, Sendable {
                 let failForTheLimit = {
                     waiter.end()
                     logger.error("perform projectOpen: not open within the limit; ending it")
+                    let starting = waiter.openID.flatMap(store.serverStarting)
                     pendingRequests.resolve(requestID, with: Self.encode(XPCResponse(
                         ok: false,
-                        error: "\u{201C}\(waiter.name)\u{201D} didn\u{2019}t open within \(Int(ProjectOpenRequest.confirmationBoundSeconds)) seconds; nothing was opened")))
+                        error: "\u{201C}\(waiter.name)\u{201D} didn\u{2019}t open within \(Int(ProjectOpenRequest.confirmationBoundSeconds)) seconds; "
+                            + (starting.map { "it may still start on \($0), and opening it again shows it" } ?? "nothing was opened"))))
                 }
                 waiter.timeoutTask = Task { @MainActor in
                     await clock.sleep(for: .seconds(ProjectOpenRequest.confirmationBoundSeconds))

@@ -20,11 +20,15 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// `remoteTerminals`, its opt-in and a paired server, see
     /// `SettingsPreference.remoteViewsEnabled`. Deleted in a later release.
     public var remoteViews: Bool
+    /// #1023: opening a Project on a server asks it first what runs there, and
+    /// has it start the Project. Off in both variants until the last part.
+    public var projectRuns: Bool
 
-    public init(sharedProjectImages: Bool, remoteTerminals: Bool = false, remoteViews: Bool = false) {
+    public init(sharedProjectImages: Bool, remoteTerminals: Bool = false, remoteViews: Bool = false, projectRuns: Bool = false) {
         self.sharedProjectImages = sharedProjectImages
         self.remoteTerminals = remoteTerminals
         self.remoteViews = remoteViews
+        self.projectRuns = projectRuns
     }
 
     /// Whether the `batty remote` verbs and their MCP tools are listed. Listing
@@ -43,6 +47,10 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// It can never force a flag on.
     public static let uiTestForceRemoteViewsOffVar = "BATTY_UI_TEST_FORCE_REMOTE_VIEWS_OFF"
 
+    /// When "1" alongside `uiTestEnvironmentVar`, forces `projectRuns` off.
+    /// It can never force a flag on.
+    public static let uiTestForceProjectRunsOffVar = "BATTY_UI_TEST_FORCE_PROJECT_RUNS_OFF"
+
     /// A nil or unknown identifier fails closed.
     public static func resolved(
         bundleIdentifier: String? = Bundle.main.bundleIdentifier,
@@ -50,14 +58,14 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     ) -> FeatureFlags {
         guard let variant = ServiceNames.Variant(bundleIdentifier: bundleIdentifier) else {
             logger.error("feature flags off: bundle identifier \(bundleIdentifier ?? "<nil>", privacy: .public) is no known Batty variant")
-            return FeatureFlags(sharedProjectImages: false, remoteTerminals: false, remoteViews: false)
+            return FeatureFlags(sharedProjectImages: false, remoteTerminals: false, remoteViews: false, projectRuns: false)
         }
         return applyingUITestOverride(shipping(variant), environment: environment)
     }
 
     /// The flags each variant ships with, before the UI-test override.
     public static func shipping(_ variant: ServiceNames.Variant) -> FeatureFlags {
-        FeatureFlags(sharedProjectImages: variant == .beta, remoteTerminals: true, remoteViews: true)
+        FeatureFlags(sharedProjectImages: variant == .beta, remoteTerminals: true, remoteViews: true, projectRuns: false)
     }
 
     /// For the `batty` CLI, a bare Mach-O with no `Info.plist`: derived from
@@ -77,6 +85,9 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
         }
         if environment[uiTestForceRemoteViewsOffVar] == "1" {
             result.remoteViews = false
+        }
+        if environment[uiTestForceProjectRunsOffVar] == "1" {
+            result.projectRuns = false
         }
         return result
     }

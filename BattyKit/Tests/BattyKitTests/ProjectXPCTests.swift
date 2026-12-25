@@ -2,7 +2,9 @@
 
 import AppKit
 import BattyXPCCore
+import BelfryProtocol
 import Foundation
+import GatewayProtocol
 import Testing
 @testable import BattyKit
 
@@ -430,6 +432,65 @@ struct ProjectXPCTests {
         await awaitTaskBounded(f.store.projectOpenTask)
         #expect(f.store.openProjectIDs.isEmpty)
         #expect(f.store.windows.allSatisfy { $0.pendingStartupTrusts.isEmpty })
+    }
+
+    /// A server was told to start the Project and hasn't answered. "Nothing
+    /// was opened" alone would read as if nothing runs.
+    @Test func theLimitDuringAStartSaysThatItMayStillStart() async throws {
+        let sent = AsyncMailbox<Void>(), go = AsyncMailbox<Void>()
+        let world = try ProjectRunOpenWorld(pin: "aa11", calls: RunCallProxy { call in
+            switch call {
+            case .run: return .failure(.runRefused(RunRefusal(error: "", code: BelfryErrorCode.notFound)))
+            case .terminals: return .success(.terminals([]))
+            default:
+                sent.put(())
+                _ = await go.next()
+                return .failure(RunCallProxy.lost)
+            }
+        })
+        defer { world.tearDown() }
+        try world.approve()
+        let clock = TestClock()
+        let service = makeService(world.store, clock: clock)
+        let pending = Task { @MainActor in try await open(service, "Batty") }
+        #expect(await sent.next() != nil)
+        let task = world.store.projectOpenTask
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: .seconds(ProjectOpenRequest.confirmationBoundSeconds)) == 1)
+        let response = try await pending.value
+        #expect(!response.ok)
+        #expect(response.error == "\u{201C}Batty\u{201D} didn\u{2019}t open within 120 seconds; it may still start on cameron, and opening it again shows it")
+        go.put(())
+        await awaitTaskBounded(task)
+        #expect(world.sessions.isEmpty && world.store.pendingStartupOpens.isEmpty)
+    }
+
+    /// The reply of `batty project open --json` for what runs, and for what can't be reached.
+    @Test func anOpenOnAServerSaysWhetherItOnlyAttached() async throws {
+        let id = UUID().uuidString
+        let run = RunningProjectFixtures.run([RunningProjectFixtures.running("a", "Server", terminal: "t-a")])
+        let info = RunningProjectFixtures.info("t-a", description: "Server")
+        let world = try ProjectRunOpenWorld(pin: "aa11", calls: RunCallProxy { call in
+            switch call {
+            case .run(_, let project):
+                var run = run
+                run.projectId = project
+                return .success(.run(run))
+            case .terminals: return .success(.terminals([info]))
+            default: return .failure(.other(id))
+            }
+        })
+        defer { world.tearDown() }
+        let service = makeService(world.store)
+        let first = try reply(try await open(service, "Batty"))
+        #expect(first.status == .opened && first.created && first.attached == true && first.note == nil)
+        let again = try reply(try await open(service, "Batty", openNew: true))
+        #expect(!again.created && again.attached == nil && again.sessionID == first.sessionID)
+
+        let lost = try ProjectRunOpenWorld(pin: "aa11", calls: RunCallProxy { _ in .failure(RunCallProxy.lost) })
+        defer { lost.tearDown() }
+        let refused = try await open(makeService(lost.store), "Batty")
+        #expect(!refused.ok && refused.error == "Can't reach cameron. Nothing was opened or started.")
     }
 
     // MARK: - An answer just before the limit

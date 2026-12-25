@@ -208,6 +208,7 @@ struct ProjectOpenCommand: ParsableCommand {
                     try printJSON(OpenedJSON(reply), what: "opened Project")
                 } else {
                     print(Self.sentence(for: reply))
+                    if let note = reply.note { fputs("batty: \(note)\n", stderr) }
                 }
             case .awaitingConfirmation:
                 fputs("batty: Batty is waiting for you to approve the startup commands for \"\(reply.name)\"; the prompt went unanswered and was withdrawn, so nothing was opened. Answer it in Batty next time, or run the command again\n", stderr)
@@ -220,6 +221,9 @@ struct ProjectOpenCommand: ParsableCommand {
 
     static func sentence(for reply: ProjectOpenReply) -> String {
         let verb = reply.created ? "Opened" : "Focused"
+        if reply.attached == true {
+            return "\(verb) Session \"\(reply.name)\"\(reply.server.map { " on \($0)" } ?? ""); it was already running, so nothing was started"
+        }
         if reply.onThisMac == true { return "\(verb) Session \"\(reply.name)\" on this Mac" }
         return reply.server.map { "\(verb) Session \"\(reply.name)\" on \($0)" } ?? "\(verb) Session \"\(reply.name)\""
     }
@@ -243,6 +247,8 @@ struct ProjectOpenCommand: ParsableCommand {
         let created: Bool
         let server: String?
         let onThisMac: Bool?
+        let attached: Bool?
+        let note: String?
 
         init(_ reply: ProjectOpenReply) {
             name = reply.name
@@ -251,6 +257,8 @@ struct ProjectOpenCommand: ParsableCommand {
             created = reply.created
             server = reply.server
             onThisMac = reply.onThisMac
+            attached = reply.attached
+            note = reply.note
         }
     }
 }

@@ -114,6 +114,19 @@ struct PendingStartupOpen {
     /// Set once nobody waits for another answer: called in place of showing a
     /// sheet, and the open then ends.
     var endsInsteadOfAsking: (() -> Void)?
+    /// What the Project's server said (`FeatureFlags.projectRuns`). Asked again
+    /// after every question to the user.
+    var serverRun: ProjectServerRun?
+    /// The question or the start that the open waits for now.
+    var serverWork: Task<ProjectRunOutcome, Never>?
+    var serverLooks = 0
+    /// The server that was told to start the Project, by name.
+    var startSentTo: String?
+    /// Shows the sheet with Cancel once the server takes its time.
+    var openingSheet: Task<Void, Never>?
+
+    /// Its sheet is up, and its server said that nothing of the Project runs.
+    var asksAboutStarting: Bool { question != nil && serverRun != nil }
 
     func isSeparateCopy(of project: Project) -> Bool {
         guard let ownBelfry, ownBelfry.serverKeyHash == project.remote?.serverKeyHash else { return false }
@@ -133,6 +146,12 @@ private enum ProjectOpenStep {
     case awaitServers(for: Project)
     /// It opens on this server, which may need a recent sign-in.
     case signInFirst(RemoteServerRef)
+    /// It opens on this server, which may keep it running.
+    case askServerRun(RemoteServerRef)
+    /// Terminals of an older Batty run there: into a run with them.
+    case adoptOnServer(ProjectServerRun, RemoteServerRef, Project)
+    /// Nothing of it runs there, and the user allowed what this says.
+    case startOnServer(ProjectServerRun, RemoteServerRef, Project, ProjectStartupOutcome)
     /// No question before all the folders of the Project have answered.
     case open(Project)
 }
@@ -166,7 +185,12 @@ extension AppStateStore {
     /// already ended. `fromCli` marks the watch events as driven by a
     /// `batty` call. `onServer` opens on that server this one time; the
     /// commands are checked against the Project as it opens there, and that
-    /// approval is never remembered.
+    /// approval is never remembered. `withoutRunning` opens it without its
+    /// startup commands and asks nothing about them.
+    ///
+    /// On a server that keeps Projects running (`FeatureFlags.projectRuns`),
+    /// the server is asked first. What runs is shown, and otherwise the server
+    /// starts all of it, once the commands are allowed.
     @discardableResult
     public func requestOpenProject(
         id projectID: UUID,
@@ -174,15 +198,19 @@ extension AppStateStore {
         onServer requested: ProjectRemote? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
         fromCli: Bool = false,
+        withoutRunning: Bool = false,
         completion: ((Result<ProjectOpenResult, Error>) -> Void)? = nil
     ) -> UUID? {
         let openID = UUID()
         pendingStartupOpens[openID] = PendingStartupOpen(
             projectID: projectID, mode: mode, requestedServer: requested, fromCli: fromCli,
             contentFactory: contentFactory, completion: completion)
+        if withoutRunning {
+            pendingStartupOpens[openID]?.answer = PendingStartupOpen.Answer(choice: .openWithoutRunning, commandsHash: "", target: .thisMac(root: ""))
+        }
         let step = nextStep(of: openID)
         switch step {
-        case .askFolder, .askOwnBelfry, .signInFirst:
+        case .askFolder, .askOwnBelfry, .signInFirst, .askServerRun:
             if let waiting = joinWaitingOpen(openID) { return waiting }
         default: break
         }
@@ -190,9 +218,19 @@ extension AppStateStore {
         return pendingStartupOpens[openID] == nil ? nil : openID
     }
 
-    /// Ends an open wherever it is: its sheet goes away, and nothing opens.
+    /// Ends an open wherever it is: its sheet goes away, and nothing opens. A
+    /// start that was sent to a server can't be taken back, and the open fails
+    /// with that.
     public func cancelProjectOpen(id openID: UUID) {
-        endOpen(openID, with: .failure(ProjectOpenError.cancelled))
+        guard let open = pendingStartupOpens[openID] else { return }
+        open.serverWork?.cancel()
+        endOpen(openID, with: .failure(open.startSentTo.map { ProjectOpenError.onServer(.mayStillStart(server: $0)) } ?? .cancelled))
+    }
+
+    /// The server that was told to start the Project of this open, and hasn't
+    /// answered.
+    func serverStarting(openID: UUID) -> String? {
+        pendingStartupOpens[openID]?.startSentTo
     }
 
     /// Whether the open waits for the user's answer to its trust sheet.
@@ -218,6 +256,7 @@ extension AppStateStore {
             choice: choice, commandsHash: question.commandsHash, target: question.target)
         // The sheet may have been up for long; another Mac may have started it.
         if pendingStartupOpens[openID]?.ownBelfry?.state == .notRunning { pendingStartupOpens[openID]?.ownBelfry = nil }
+        pendingStartupOpens[openID]?.serverRun = nil
         carryOn(openID, from: nextStep(of: openID))
     }
 
@@ -266,10 +305,13 @@ extension AppStateStore {
         }
     }
 
-    private func endOpen(_ openID: UUID, with result: Result<ProjectOpenResult, Error>) {
+    func endOpen(_ openID: UUID, with result: Result<ProjectOpenResult, Error>) {
         withdrawSheet(of: openID)
         withdrawRunningQuestion(of: openID)
-        pendingStartupOpens.removeValue(forKey: openID)?.completion?(result)
+        withdrawOpeningSheet(of: openID)
+        let open = pendingStartupOpens.removeValue(forKey: openID)
+        projectRunTurns.leave(openID)
+        open?.completion?(result)
     }
 
     /// Adds a repeated open, such as a second click, to the same one that is
@@ -278,10 +320,14 @@ extension AppStateStore {
     private func joinWaitingOpen(_ openID: UUID) -> UUID? {
         guard let open = pendingStartupOpens[openID], !open.fromCli else { return nil }
         guard let (id, waiting) = pendingStartupOpens.first(where: { id, other in
-            id != openID && other.isWaitingForItsSheet && !other.fromCli && other.projectID == open.projectID
+            id != openID && (other.isWaitingForItsSheet || other.asksAboutStarting) && !other.fromCli && other.projectID == open.projectID
                 && other.mode == open.mode && other.requestedServer == open.requestedServer
         }) else { return nil }
+        // It may have asked the server already. Nobody else would take its sheet
+        // away, or give its turn to the open that it joins.
+        withdrawOpeningSheet(of: openID)
         pendingStartupOpens[openID] = nil
+        projectRunTurns.leave(openID)
         // Its dialog may be up in another window, or in a minimized one.
         if let window = windows.first(where: { $0.pendingRunningProjects.contains { $0.openID == id } }) { activateWindow(window) }
         if let completion = open.completion {
@@ -293,9 +339,12 @@ extension AppStateStore {
         return id
     }
 
-    private func focusesOpenSession(projectID: UUID, mode: ProjectOpenMode, requestedServer: ProjectRemote?) -> Bool {
-        mode == .focusExistingOrOpen && windows.contains { window in
-            window.sessions.contains { Self.isFocusable($0, projectID: projectID, onServerPin: requestedServer?.serverKeyHash) }
+    private func focusesOpenSession(of project: Project, for open: PendingStartupOpen) -> Bool {
+        open.mode == .focusExistingOrOpen && windows.contains { window in
+            window.sessions.contains { session in
+                Self.isFocusable(session, projectID: project.id, onServerPin: open.requestedServer?.serverKeyHash)
+                    && (open.serverRun?.outcome == .noRuns || !showsNothingThatRuns(session, of: project))
+            }
         }
     }
 
@@ -314,7 +363,7 @@ extension AppStateStore {
             return .none
         }
         let effective = Self.remoteOverride(open.requestedServer, for: project).map(project.opening(on:)) ?? project
-        if focusesOpenSession(projectID: project.id, mode: open.mode, requestedServer: open.requestedServer) {
+        if focusesOpenSession(of: effective, for: open) {
             // Another open was faster. What the user allowed is still remembered.
             let approval = open.answer.flatMap { answer in
                 answer.commandsHash == effective.startupCommandsHash
@@ -365,6 +414,7 @@ extension AppStateStore {
             case .success(let target):
                 guard ProjectStartupTrust.decide(effective, place: startupPlace(of: effective, at: target), ignoringApproval: isSeparateCopy) == .prompt else { return .open(effective) }
                 if let server = serverToSignIn(to: openID, project: effective, target: target) { return .signInFirst(server) }
+                if let step = stepBeforeAsking(openID, project: effective, target: target) { return step }
                 ask(openID, about: effective, target: target)
                 return .none
             }
@@ -383,11 +433,29 @@ extension AppStateStore {
         do {
             let target = try projectOpenTarget(for: effective, presence: presence)
             if let server = serverToSignIn(to: openID, project: effective, target: target) { return .signInFirst(server) }
+            if let step = stepBeforeAsking(openID, project: effective, target: target) { return step }
             ask(openID, about: effective, target: target)
         } catch {
             endOpen(openID, with: .failure(error))
         }
         return .none
+    }
+
+    /// What comes before the question about commands on the Project's server:
+    /// only a start runs them, and only what can be started is worth asking.
+    /// Nil when the question is next.
+    private func stepBeforeAsking(_ openID: UUID, project: Project, target: ProjectOpenTarget) -> ProjectOpenStep? {
+        switch serverRunState(of: openID, project: project, target: target) {
+        case .notForIt:
+            return nil
+        case .ask(let server):
+            return .askServerRun(server)
+        case .known(let run, let server):
+            guard case .notRunning = run.outcome else { return .open(project) }
+            guard let problem = problemOfStarting(project, on: server) else { return nil }
+            endOpen(openID, with: .failure(ProjectOpenError.onServer(problem)))
+            return ProjectOpenStep.none
+        }
     }
 
     /// The server to ask for a sign-in before the Project opens there, or nil
@@ -405,6 +473,9 @@ extension AppStateStore {
     /// open knew before may be out of date after it.
     private func signInFirst(_ openID: UUID, to server: RemoteServerRef) async -> Bool {
         pendingStartupOpens[openID]?.isWaitingForItsSheet = true
+        // The page may be up for long, and the server is asked again after it.
+        withdrawOpeningSheet(of: openID)
+        projectRunTurns.leave(openID)
         logger.notice("requestOpenProject: \(server.logLabel, privacy: .public) needs a recent sign-in; asking it first")
         let calls = remoteCalls
         let info = await RemoteServerDirectory.answer(within: Self.serverListWaitLimit, clock: remoteListWaitClock) { () -> ServerInfo? in
@@ -420,6 +491,7 @@ extension AppStateStore {
             }
         }
         pendingStartupOpens[openID]?.isPastSignIn = true
+        pendingStartupOpens[openID]?.serverRun = nil
         // The page may have been up for long; another Mac may have started it.
         if pendingStartupOpens[openID]?.ownBelfry?.state == .notRunning { pendingStartupOpens[openID]?.ownBelfry = nil }
         return pendingStartupOpens[openID] != nil
@@ -458,8 +530,11 @@ extension AppStateStore {
             sheetID: sheetID, commandsHash: project.startupCommandsHash, target: target)
         pendingStartupOpens[openID]?.answer = nil
         pendingStartupOpens[openID]?.isWaitingForItsSheet = false
+        // Others may go on meanwhile: the server is asked again after the answer.
+        let replacesSheet = withdrawOpeningSheet(of: openID)
+        projectRunTurns.leave(openID)
         let onServer = projectStore.project(id: project.id).flatMap { Self.remoteOverride(open.requestedServer, for: $0) }
-        window.pendingStartupTrusts.append(ProjectStartupTrustRequest(
+        let request = ProjectStartupTrustRequest(
             id: sheetID,
             openID: openID,
             projectID: project.id,
@@ -469,7 +544,18 @@ extension AppStateStore {
             canRemember: onServer == nil && !open.isSeparateCopy(of: project),
             serverName: onServer?.serverName,
             instead: opensHereInstead(project, at: target)
-        ))
+        )
+        guard replacesSheet else { return show(request, of: open, in: window) }
+        // A window shows one sheet: this one comes once the other is gone.
+        Task {
+            guard pendingStartupOpens[openID]?.question?.sheetID == sheetID else { return }
+            guard windows.contains(where: { $0 === window }) else { return cancelProjectOpen(id: openID) }
+            show(request, of: open, in: window)
+        }
+    }
+
+    private func show(_ request: ProjectStartupTrustRequest, of open: PendingStartupOpen, in window: WindowRuntime) {
+        window.pendingStartupTrusts.append(request)
         // The CLI caller is waiting on this sheet, which is invisible if
         // Batty is behind another app or minimized. The same holds for a
         // GUI request made while Settings, Help or the Project Editor is
@@ -504,7 +590,7 @@ extension AppStateStore {
     private func carryOn(_ openID: UUID, from step: ProjectOpenStep) {
         if case .none = step { return }
         switch step {
-        case .askFolder, .askOwnBelfry, .signInFirst: pendingStartupOpens[openID]?.isWaitingForItsSheet = true
+        case .askFolder, .askOwnBelfry, .signInFirst, .askServerRun: pendingStartupOpens[openID]?.isWaitingForItsSheet = true
         default: break
         }
         projectOpenTask = Task { await gatherAndOpen(openID) }
@@ -540,6 +626,13 @@ extension AppStateStore {
                 // From the start again after it: anything may have changed.
                 if joinWaitingOpen(openID) == nil, await signInFirst(openID, to: server) { await gatherAndOpen(openID) }
                 return
+            case .askServerRun(let server):
+                if pendingStartupOpens[openID]?.answer == nil, joinWaitingOpen(openID) != nil { return }
+                await askServerRun(openID, server)
+                continue
+            case .adoptOnServer, .startOnServer:
+                // Only `openOrAsk` says so.
+                return
             case .open(let project):
                 if serverList == nil { serverList = askForServers(deciding: project) }
                 // More than once only when the Project or the servers changed.
@@ -551,9 +644,23 @@ extension AppStateStore {
                 }
                 if waitedForServers || !projectNeedsServerList(project, presence: { folders[$0] ?? .noAnswer }) {
                     serverList?.cancel()
-                    guard let server = openOrAsk(openID, project: project, folders: folders) else { return }
-                    if joinWaitingOpen(openID) == nil, await signInFirst(openID, to: server) { await gatherAndOpen(openID) }
-                    return
+                    switch openOrAsk(openID, project: project, folders: folders) {
+                    case .signInFirst(let server):
+                        if joinWaitingOpen(openID) == nil, await signInFirst(openID, to: server) { await gatherAndOpen(openID) }
+                        return
+                    case .askServerRun(let server):
+                        if pendingStartupOpens[openID]?.answer == nil, joinWaitingOpen(openID) != nil { return }
+                        await askServerRun(openID, server)
+                        continue
+                    case .adoptOnServer(let run, let server, let project):
+                        await adoptOnServer(openID, run, server, project: project)
+                        continue
+                    case .startOnServer(let run, let server, let project, let allowed):
+                        await startOnServer(openID, run, server, project: project, folders: folders, allowed: allowed)
+                        continue
+                    case .none, .askFolder, .askOwnBelfry, .awaitServers, .open:
+                        return
+                    }
                 }
             }
             await serverList?.value
@@ -589,35 +696,62 @@ extension AppStateStore {
     /// The last look at the place, in the same turn as the Session is made: the
     /// commands run only where they were allowed, by an answer or by a stored
     /// approval. Anywhere else the open asks, and stores and opens nothing.
-    /// Nor does it when it returns a server, which needs a sign-in first.
-    private func openOrAsk(_ openID: UUID, project: Project, folders: [String: FolderPresence]) -> RemoteServerRef? {
-        guard let open = pendingStartupOpens[openID] else { return nil }
+    /// Nor does it when it returns a step: a sign-in, or something that the
+    /// Project's server does. For a server that keeps Projects running, a
+    /// start is all that needs an approval.
+    private func openOrAsk(_ openID: UUID, project: Project, folders: [String: FolderPresence]) -> ProjectOpenStep {
+        guard let open = pendingStartupOpens[openID] else { return .none }
         let target: ProjectOpenTarget
         do {
             target = try projectOpenTarget(for: project, presence: { folders[$0] ?? .noAnswer })
         } catch {
             endOpen(openID, with: .failure(error))
-            return nil
+            return .none
         }
-        if let server = serverToSignIn(to: openID, project: project, target: target) { return server }
+        if let server = serverToSignIn(to: openID, project: project, target: target) { return .signInFirst(server) }
+        var startsOn: (run: ProjectServerRun, server: RemoteServerRef)?
+        switch serverRunState(of: openID, project: project, target: target) {
+        case .notForIt:
+            break
+        case .ask(let server):
+            return .askServerRun(server)
+        case .known(let run, let server):
+            switch run.outcome {
+            case .notRunning:
+                startsOn = (run, server)
+            case .older:
+                return .adoptOnServer(run, server, project)
+            default:
+                show(openID, run, server, project: project, folders: folders)
+                return .none
+            }
+        }
+        func go(_ outcome: ProjectStartupOutcome) -> ProjectOpenStep {
+            if let startsOn { return .startOnServer(startsOn.run, startsOn.server, project, outcome) }
+            complete(openID, project: project, folders: folders, outcome: outcome)
+            return .none
+        }
         let place = startupPlace(of: project, at: target)
         if let answer = open.answer, answer.choice == .openWithoutRunning || target.isSamePlace(as: answer.target) {
-            complete(openID, project: project, folders: folders, outcome: outcome(for: answer, of: open, project: project, target: target))
-            return nil
+            return go(outcome(for: answer, of: open, project: project, target: target))
         }
         switch ProjectStartupTrust.decide(project, place: place, ignoringApproval: open.isSeparateCopy(of: project)) {
         case .skip:
-            complete(openID, project: project, folders: folders, outcome: ProjectStartupOutcome(runCommands: false, approval: nil))
+            return go(ProjectStartupOutcome(runCommands: false, approval: nil))
         case .runWithoutPrompt:
-            complete(openID, project: project, folders: folders, outcome: ProjectStartupOutcome(runCommands: true, approval: nil))
+            return go(ProjectStartupOutcome(runCommands: true, approval: nil))
         case .prompt:
             logger.notice("requestOpenProject: the commands aren't approved for where the Project opens now; asking")
+            if let startsOn, let problem = problemOfStarting(project, on: startsOn.server) {
+                endOpen(openID, with: .failure(ProjectOpenError.onServer(problem)))
+                return .none
+            }
             ask(openID, about: project, target: target)
+            return .none
         }
-        return nil
     }
 
-    private func outcome(
+    func outcome(
         for answer: PendingStartupOpen.Answer, of open: PendingStartupOpen, project: Project, target: ProjectOpenTarget
     ) -> ProjectStartupOutcome {
         let isOneTime = projectStore.project(id: project.id).flatMap { Self.remoteOverride(open.requestedServer, for: $0) } != nil
@@ -657,6 +791,12 @@ extension AppStateStore {
     /// isn't there gets the ``StartupCommandNotRun`` mark. Belfry refuses such
     /// a folder itself.
     func armStartupCommands(of project: Project, in session: SessionRuntime) {
+        // The server typed them. A second time is the worst that can happen here.
+        guard !session.showsWhatRuns else {
+            logger.fault("armStartupCommands: refused for a Session on what runs on a server")
+            assertionFailure("Batty types nothing into a Session on what runs on a server")
+            return
+        }
         session.startupCommandsHashRun = project.startupCommandsHash
         session.startupCommandsRanOnServer = session.remoteHome != nil
         let panes = session.tree.allPanes

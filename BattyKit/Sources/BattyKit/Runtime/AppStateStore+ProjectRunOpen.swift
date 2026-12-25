@@ -1,0 +1,373 @@
+// AppStateStore+ProjectRunOpen.swift
+
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+ProjectRunOpen")
+
+/// The small sheet of an open that waits for its server.
+public struct ProjectOpeningRequest: Identifiable, Sendable, Equatable {
+    /// The open's own id.
+    public let id: UUID
+    public let title: String
+}
+
+/// What an open learned from the Project's server. Good until a question to
+/// the user: it is asked again after that.
+struct ProjectServerRun {
+    /// The server's.
+    var pin: String
+    var opener: ProjectRunOpener
+    var outcome: ProjectRunOutcome
+    /// This Mac there, for what it may control. Nil when nothing runs that
+    /// this matters for, or when the server didn't say.
+    var device: DeviceInfo?
+}
+
+/// One Project on one server.
+struct ProjectRunKey: Hashable {
+    var projectID: UUID
+    var pin: String
+}
+
+/// Opens that wait for another open of the same Project on the same server.
+struct ProjectRunTurns {
+    private struct Waiter {
+        var key: ProjectRunKey
+        var openID: UUID
+        var continuation: CheckedContinuation<Void, Never>
+    }
+
+    private var holders: [ProjectRunKey: UUID] = [:]
+    private var waiters: [Waiter] = []
+
+    var waitingCount: Int { waiters.count }
+
+    /// False when another open has the turn. An open has one turn at most: one
+    /// whose Project moved to another server gives up the first, or two such
+    /// opens could wait for each other.
+    mutating func take(_ key: ProjectRunKey, for openID: UUID) -> Bool {
+        if holders.contains(where: { $0.value == openID && $0.key != key }) { leave(openID) }
+        if holders[key] == nil { holders[key] = openID }
+        return holders[key] == openID
+    }
+
+    mutating func wait(for key: ProjectRunKey, _ openID: UUID, _ continuation: CheckedContinuation<Void, Never>) {
+        waiters.append(Waiter(key: key, openID: openID, continuation: continuation))
+    }
+
+    /// The open is over, or asks the user something. Its turn goes to the next.
+    mutating func leave(_ openID: UUID) {
+        var resumed = waiters.filter { $0.openID == openID }
+        waiters.removeAll { $0.openID == openID }
+        for key in holders.filter({ $0.value == openID }).keys {
+            holders[key] = nil
+            guard let next = waiters.firstIndex(where: { $0.key == key }) else { continue }
+            holders[key] = waiters[next].openID
+            resumed.append(waiters.remove(at: next))
+        }
+        for waiter in resumed { waiter.continuation.resume() }
+    }
+}
+
+/// How an open of a Project on a server that keeps Projects running goes on.
+enum ProjectServerRunState {
+    /// Not for this open: today's way.
+    case notForIt
+    case ask(RemoteServerRef)
+    case known(ProjectServerRun, RemoteServerRef)
+}
+
+/// The part of `requestOpenProject` behind `FeatureFlags.projectRuns` (#1023):
+/// ask the server what runs, show that, or have the server start the Project.
+/// Batty itself types nothing here, and ends no terminal.
+extension AppStateStore {
+    /// How long an open shows nothing while it waits for its server.
+    static let openingSheetDelay: Duration = .seconds(1)
+    /// How often an open looks again after the server said that it changed.
+    static let mostServerLooks = 3
+
+    func serverRunState(of openID: UUID, project: Project, target: ProjectOpenTarget) -> ProjectServerRunState {
+        guard featureFlags.projectRuns, let open = pendingStartupOpens[openID], case .remote(let server, _, _) = target,
+              project.layout.panes.contains(where: { $0.kind == .terminal && !$0.tabs.isEmpty }) else { return .notForIt }
+        guard let known = open.serverRun, known.pin == server.pin else { return .ask(server) }
+        return known.outcome == .noRuns ? .notForIt : .known(known, server)
+    }
+
+    /// Whether none of the Project's terminals that `session` shows still
+    /// runs, as far as its Tabs know. An open then asks the server, instead of
+    /// leading to a Session where nothing can be done.
+    func showsNothingThatRuns(_ session: SessionRuntime, of project: Project) -> Bool {
+        guard featureFlags.projectRuns, remoteTerminalsEnabled, project.opensRemotely, let pin = project.remote?.serverKeyHash,
+              session.remoteHome?.server.pin == pin, ownServerKeyHash(for: project) == nil,
+              heldRemoteLayout?.holds(sessionID: session.id) != true,
+              project.layout.panes.contains(where: { $0.kind == .terminal && !$0.tabs.isEmpty }) else { return false }
+        return !session.tree.allPanes.lazy.flatMap(\.tabs).contains { tab in
+            guard let remote = tab.remote, remote.server.pin == pin else { return false }
+            return remote.connection.isConnectedOrConnecting
+                && (session.run == nil || tab.runSlot != nil || tab.remoteBridge?.isRunMember == true)
+        }
+    }
+
+    // MARK: - Asking
+
+    /// Asks the server what runs of the Project, and keeps the answer in the
+    /// open. The open is read again after it.
+    func askServerRun(_ openID: UUID, _ server: RemoteServerRef) async {
+        guard let projectID = pendingStartupOpens[openID]?.projectID else { return }
+        pendingStartupOpens[openID]?.isWaitingForItsSheet = true
+        showOpeningSheetSoon(openID, server: server)
+        let key = ProjectRunKey(projectID: projectID, pin: server.pin)
+        guard projectRunTurns.take(key, for: openID) else {
+            logger.notice("open of project \(projectID, privacy: .public) waits for another one")
+            await withCheckedContinuation { projectRunTurns.wait(for: key, openID, $0) }
+            return
+        }
+        // An ended Tab that was just closed gives up its place first.
+        if let task = runPlaceTask {
+            _ = await RemoteServerDirectory.answer(within: Self.ownBelfryWaitLimit, clock: remoteListWaitClock) { () -> Bool? in
+                await task.value
+                return true
+            }
+            guard pendingStartupOpens[openID] != nil else { return }
+        }
+        let registry = remoteTerminalRegistry
+        let opener = ProjectRunOpener(projectID: projectID, server: server, calls: remoteCalls, clientName: belfryClientName, clock: projectRunClock) {
+            registry.noteCreateUnanswered(pin: $0)
+        }
+        let outcome = await serverWork(openID) { await opener.look() }
+        await keep(outcome, from: opener, server, in: openID)
+    }
+
+    /// Has the server take the Project's older terminals into a run.
+    func adoptOnServer(_ openID: UUID, _ run: ProjectServerRun, _ server: RemoteServerRef, project: Project) async {
+        let outcome = await serverWork(openID) { await run.opener.adopt(project) }
+        await keep(outcome, from: run.opener, server, in: openID)
+    }
+
+    private func keep(_ outcome: ProjectRunOutcome, from opener: ProjectRunOpener, _ server: RemoteServerRef, in openID: UUID) async {
+        guard pendingStartupOpens[openID] != nil else { return }
+        guard outcome != .startOver else {
+            lookAgain(openID, server: server)
+            return
+        }
+        var run = ProjectServerRun(pin: server.pin, opener: opener, outcome: outcome)
+        switch outcome {
+        case .running, .watchOnly: run.device = await device(on: server)
+        default: break
+        }
+        pendingStartupOpens[openID]?.serverRun = run
+    }
+
+    private func device(on server: RemoteServerRef) async -> DeviceInfo? {
+        let calls = remoteCalls
+        return await RemoteServerDirectory.answer(within: Self.ownBelfryWaitLimit, clock: remoteListWaitClock) { () -> DeviceInfo? in
+            guard case .device(let device)? = try? await calls.call(.device(server.target)) else { return nil }
+            return device
+        }
+    }
+
+    /// The server started nothing, since it isn't as it was a moment ago.
+    private func lookAgain(_ openID: UUID, server: RemoteServerRef) {
+        guard let open = pendingStartupOpens[openID] else { return }
+        pendingStartupOpens[openID]?.serverRun = nil
+        pendingStartupOpens[openID]?.startSentTo = nil
+        pendingStartupOpens[openID]?.serverLooks += 1
+        if open.serverLooks + 1 >= Self.mostServerLooks { endOpen(openID, on: server, outcome: .startOver) }
+    }
+
+    /// Runs `work` so that `cancelProjectOpen(id:)` can cancel it.
+    private func serverWork(_ openID: UUID, _ work: @escaping @MainActor () async -> ProjectRunOutcome) async -> ProjectRunOutcome {
+        let task = Task { await work() }
+        pendingStartupOpens[openID]?.serverWork = task
+        let outcome = await task.value
+        pendingStartupOpens[openID]?.serverWork = nil
+        return outcome
+    }
+
+    // MARK: - Starting
+
+    /// Why the Project can't be started on `server`, whatever the user allows.
+    func problemOfStarting(_ project: Project, on server: RemoteServerRef) -> ProjectRunProblem? {
+        do throws(ProjectRunDefinition.Problem) {
+            _ = try ProjectRunDefinition.make(project)
+            return nil
+        } catch {
+            return .cannotStart(error, project: project, server: server.name)
+        }
+    }
+
+    /// Has the server start the Project, with its commands if `allowed` says
+    /// so. Call it in the turn in which `project` was compared with what the
+    /// user allowed: what is sent is made here, before anything is awaited.
+    func startOnServer(
+        _ openID: UUID, _ run: ProjectServerRun, _ server: RemoteServerRef, project: Project, folders: [String: FolderPresence], allowed: ProjectStartupOutcome
+    ) async {
+        var started = project
+        if !allowed.runCommands { started.runStartupCommandsOnOpen = false }
+        let definition: ProjectRunDefinition
+        do throws(ProjectRunDefinition.Problem) {
+            definition = try ProjectRunDefinition.make(started)
+        } catch {
+            endOpen(openID, with: .failure(ProjectOpenError.onServer(.cannotStart(error, project: project, server: server.name))))
+            return
+        }
+        guard let window = defaultTargetWindow() else {
+            endOpen(openID, with: .failure(ProjectOpenError.noWindow))
+            return
+        }
+        let grid = window.selectedSession?.tree.focusedPane.activeTab?.terminal.surfaceSize
+            .map { TerminalGrid(columns: $0.columns, rows: $0.rows) }
+        store(allowed.approval, of: project.id)
+        // A look allows one start, and the next step needs a new one.
+        pendingStartupOpens[openID]?.serverRun = nil
+        pendingStartupOpens[openID]?.startSentTo = server.name
+        let sent = started
+        let outcome = await serverWork(openID) { await run.opener.start(definition, of: sent, grid: grid) }
+        guard pendingStartupOpens[openID] != nil else { return }
+        switch outcome {
+        case .running(let running):
+            var known = ProjectServerRun(pin: server.pin, opener: run.opener, outcome: outcome)
+            if !running.startedHere { known.device = await device(on: server) }
+            show(openID, known, server, project: project, folders: folders,
+                 start: running.startedHere ? ProjectRunStart(definition: definition, layout: sent.layout) : nil)
+        case .watchOnly(let terminals, _) where !terminals.isEmpty:
+            let known = ProjectServerRun(pin: server.pin, opener: run.opener, outcome: outcome, device: await device(on: server))
+            show(openID, known, server, project: project, folders: folders)
+        case .startOver:
+            lookAgain(openID, server: server)
+        default:
+            endOpen(openID, on: server, outcome: outcome)
+        }
+    }
+
+    private func store(_ approval: ProjectStartupApproval?, of projectID: UUID) {
+        guard let approval else { return }
+        do {
+            try projectStore.recordApproval(id: projectID, approval)
+        } catch {
+            logger.error("could not store the approval hash: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    // MARK: - Showing
+
+    /// Ends the open with what the server said: a Session on what runs, or why
+    /// there is none. Starts nothing.
+    func show(
+        _ openID: UUID, _ run: ProjectServerRun, _ server: RemoteServerRef, project: Project, folders: [String: FolderPresence], start: ProjectRunStart? = nil
+    ) {
+        guard let open = pendingStartupOpens[openID] else { return }
+        let (status, terminals, reason): (RunStatus?, [TerminalInfo], ProjectRunWatchReason?)
+        var results: [GatewayRunSlotResult] = []
+        switch run.outcome {
+        case .running(let running):
+            (status, terminals, reason) = (running.run, running.terminals, nil)
+            results = running.results
+            if !running.notJoined.isEmpty {
+                logger.notice("\(running.notJoined.count, privacy: .public) terminals of project \(project.id, privacy: .public) didn't join its run")
+            }
+        case .watchOnly(let some, let why) where !some.isEmpty:
+            (status, terminals, reason) = (nil, some, why)
+        default:
+            endOpen(openID, on: server, outcome: run.outcome)
+            return
+        }
+        // What the user allowed is still remembered, as for a faster open.
+        if start == nil, let answer = open.answer, answer.commandsHash == project.startupCommandsHash {
+            store(outcome(for: answer, of: open, project: project, target: answer.target).approval, of: project.id)
+        }
+        let result: RunAttachResult
+        do {
+            result = try attachSession(
+                id: project.id, pin: server.pin, run: status, terminals: terminals, start: start, folders: folders,
+                onServer: open.requestedServer, contentFactory: open.contentFactory, fromCli: open.fromCli)
+        } catch {
+            logger.error("nothing shows project \(project.id, privacy: .public), which runs: \(error.localizedDescription, privacy: .public)")
+            endOpen(openID, with: .failure(open.startSentTo == nil ? error : ProjectOpenError.onServer(.notShown(server: server.name))))
+            return
+        }
+        switch result {
+        case .opened(let session, let notShown):
+            let watches = Self.watches(status, terminals, device: run.device)
+            let note = start.flatMap { ProjectRunProblem.notStarted(results, of: $0.definition, server: server.name) }
+                ?? .limitedView(notShown: notShown, watches: watches, reason: reason, server: server.name)
+            endOpen(openID, with: .success(ProjectOpenResult(session: session, wasCreated: true, attached: start == nil, note: note)))
+        case .focused(let session, let withoutTab):
+            if !withoutTab.isEmpty { logger.notice("\(withoutTab.count, privacy: .public) running terminals have no Tab in the open Session") }
+            endOpen(openID, with: .success(ProjectOpenResult(session: session, wasCreated: false)))
+        case .nothingToShow(let notShown):
+            let problem: ProjectRunProblem = notShown.hiddenFromThisMac > 0
+                ? .hidden(project: project.name, server: server.name) : .hasEnded(server: server.name)
+            endOpen(openID, with: .failure(ProjectOpenError.onServer(problem)))
+        case .opensElsewhere:
+            endOpen(openID, with: .failure(ProjectOpenError.onServer(.notShown(server: server.name))))
+        }
+    }
+
+    /// Whether some running terminal is another device's, and this Mac may
+    /// only watch those.
+    private static func watches(_ run: RunStatus?, _ terminals: [TerminalInfo], device: DeviceInfo?) -> Bool {
+        guard let device, !device.permissions.contains("controlOthers") else { return false }
+        let creators = run.map { $0.slots.filter { $0.visible && $0.state == .running }.map(\.creator) } ?? terminals.filter(\.isLive).map(\.creator)
+        return creators.contains { creator in
+            if case .device(_, let key)? = creator { key != device.keyHash } else { false }
+        }
+    }
+
+    private func endOpen(_ openID: UUID, on server: RemoteServerRef, outcome: ProjectRunOutcome) {
+        // The next open has the user sign in first.
+        if case .failed(.signInRequired(let needed)) = outcome, !needed.isTemporary {
+            remoteServerDirectory.noteAccount(pin: server.pin, needed.account)
+        }
+        let name = pendingStartupOpens[openID].flatMap { projectStore.project(id: $0.projectID)?.name } ?? ""
+        let problem = ProjectRunProblem.of(outcome, project: name, server: server.name)
+        endOpen(openID, with: .failure(problem.map(ProjectOpenError.onServer) ?? .cancelled))
+    }
+
+    /// Whether to show the user `note` about the Session that just opened. What
+    /// the server lets this Mac do is the same at every open, so that is said
+    /// once until Batty quits.
+    func shouldShow(_ note: ProjectRunProblem, of projectID: UUID) -> Bool {
+        !note.isLasting || shownProjectNotes[projectID, default: []].insert(note.title).inserted
+    }
+
+    // MARK: - The sheet while it waits
+
+    /// Not for a `batty` call: nobody at the Mac asked for that open, and its
+    /// caller has a time limit of its own.
+    private func showOpeningSheetSoon(_ openID: UUID, server: RemoteServerRef) {
+        guard let open = pendingStartupOpens[openID], !open.fromCli, open.openingSheet == nil else { return }
+        let clock = remoteListWaitClock
+        pendingStartupOpens[openID]?.openingSheet = Task {
+            await clock.sleep(for: Self.openingSheetDelay)
+            guard !Task.isCancelled, let open = pendingStartupOpens[openID], let project = projectStore.project(id: open.projectID),
+                  let window = defaultTargetWindow() else { return }
+            window.pendingProjectOpenings.append(ProjectOpeningRequest(
+                id: openID,
+                title: String(localized: "Opening \u{201C}\(project.name)\u{201D} on \(server.name)\u{2026}",
+                              comment: "A Project is opening on a server; the arguments are the Project's and the server's name")))
+        }
+    }
+
+    /// Whether the sheet was up.
+    @discardableResult
+    func withdrawOpeningSheet(of openID: UUID) -> Bool {
+        var wasUp = false
+        pendingStartupOpens[openID]?.openingSheet?.cancel()
+        pendingStartupOpens[openID]?.openingSheet = nil
+        for window in windows where window.pendingProjectOpenings.contains(where: { $0.id == openID }) {
+            window.pendingProjectOpenings.removeAll { $0.id == openID }
+            wasUp = true
+        }
+        return wasUp
+    }
+
+    /// The sheet's Cancel. A sheet that is no longer up is ignored.
+    func cancelProjectOpening(requestID: UUID) {
+        guard windows.contains(where: { $0.pendingProjectOpenings.contains { $0.id == requestID } }) else { return }
+        cancelProjectOpen(id: requestID)
+    }
+}

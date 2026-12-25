@@ -35,6 +35,44 @@ enum ProjectOpenPresenter {
         ModalAlert.run("an alert: \(error.localizedDescription)", inModes: [.default], runModal: runModal, alert: { NSAlert(error: error) })
     }
 
+    /// What the user chose in the alert of a ``ProjectRunProblem``.
+    enum ProblemAnswer: Equatable {
+        case tryAgain, editProject, openWithoutRunning, close
+    }
+
+    typealias ProblemAlert = @MainActor (ProjectRunProblem, @escaping @MainActor (ProblemAnswer) -> Void) -> Void
+
+    static let problemAlert: ProblemAlert = { problem, answer in showProblem(problem, answer: answer) }
+
+    static func showProblem(_ problem: ProjectRunProblem, runModal: ModalAlert.Runner? = nil, answer: @escaping @MainActor (ProblemAnswer) -> Void) {
+        let buttons = buttons(for: problem)
+        ModalAlert.run("an alert: \(problem.title)", inModes: [.default], runModal: runModal, alert: {
+            let alert = NSAlert()
+            alert.messageText = problem.title
+            alert.informativeText = problem.text
+            for button in buttons { alert.addButton(withTitle: button.title) }
+            return alert
+        }, answer: { response in
+            let index = (response?.rawValue ?? -1) - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            answer(buttons.indices.contains(index) ? buttons[index].answer : .close)
+        })
+    }
+
+    static func buttons(for problem: ProjectRunProblem) -> [(title: String, answer: ProblemAnswer)] {
+        let cancel = (String(localized: "Cancel"), ProblemAnswer.close)
+        return switch problem.step {
+        case .none:
+            [(String(localized: "OK"), .close)]
+        case .tryAgain:
+            [(String(localized: "Try Again"), .tryAgain), cancel]
+        case .signIn:
+            [(String(localized: "Sign In\u{2026}"), .tryAgain), cancel]
+        case .editProject(let orOpenWithoutRunning):
+            [(String(localized: "Edit Project\u{2026}"), .editProject), cancel]
+                + (orOpenWithoutRunning ? [(String(localized: "Open Without Running"), .openWithoutRunning)] : [])
+        }
+    }
+
     static func shouldAlert(for error: Error) -> Bool {
         (error as? ProjectOpenError) != .cancelled
     }
@@ -43,11 +81,31 @@ enum ProjectOpenPresenter {
         id: UUID,
         mode: AppStateStore.ProjectOpenMode,
         onServer: ProjectRemote? = nil,
+        withoutRunning: Bool = false,
         in store: AppStateStore,
         chooseFolder: @escaping FolderChooser = folderPanel,
+        showProblem: @escaping ProblemAlert = problemAlert,
+        editProject: @escaping @MainActor (AppStateStore, UUID) -> Void = { ProjectEditorWindowController.shared.show(store: $0, selecting: $1) },
         showError: @escaping @MainActor (Error) -> Void = { showErrorAlert($0) }
     ) {
-        store.requestOpenProject(id: id, mode: mode, onServer: onServer, completion: { result in
+        store.requestOpenProject(id: id, mode: mode, onServer: onServer, withoutRunning: withoutRunning, completion: { result in
+            if case .success(let opened) = result, let note = opened.note {
+                if store.shouldShow(note, of: id) { showProblem(note) { _ in } }
+                return
+            }
+            if case .failure(ProjectOpenError.onServer(let problem)) = result {
+                logger.error("open project failed: \(problem.title, privacy: .public)")
+                showProblem(problem) { answer in
+                    switch answer {
+                    case .close: break
+                    case .editProject: editProject(store, id)
+                    case .tryAgain, .openWithoutRunning:
+                        open(id: id, mode: mode, onServer: onServer, withoutRunning: withoutRunning || answer == .openWithoutRunning, in: store,
+                             chooseFolder: chooseFolder, showProblem: showProblem, editProject: editProject, showError: showError)
+                    }
+                }
+                return
+            }
             guard case .failure(let error) = result, shouldAlert(for: error) else { return }
             if case ProjectOpenError.noLocalFolder(let name) = error {
                 chooseFolder(name) { url in
@@ -59,7 +117,8 @@ enum ProjectOpenPresenter {
                         showError(error)
                         return
                     }
-                    open(id: id, mode: mode, onServer: onServer, in: store, chooseFolder: chooseFolder, showError: showError)
+                    open(id: id, mode: mode, onServer: onServer, withoutRunning: withoutRunning, in: store,
+                         chooseFolder: chooseFolder, showProblem: showProblem, editProject: editProject, showError: showError)
                 }
                 return
             }

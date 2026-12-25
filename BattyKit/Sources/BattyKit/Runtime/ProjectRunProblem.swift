@@ -1,0 +1,237 @@
+// ProjectRunProblem.swift
+
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+
+/// What the user reads when a Project didn't open on its server, or opened
+/// with less than they may expect. Never a server's own text.
+public struct ProjectRunProblem: Error, Sendable, Equatable {
+    /// The one next step that the alert offers as a button. With `none` the
+    /// text names it.
+    public enum Step: Sendable, Equatable {
+        case none
+        case tryAgain
+        /// The next open shows the server's sign-in page first.
+        case signIn
+        /// The Project has to change first.
+        case editProject(orOpenWithoutRunning: Bool)
+    }
+
+    public var title: String
+    public var text: String
+    public var step = Step.none
+    /// True of every open until somebody changes the server's settings.
+    var isLasting = false
+
+    /// For the CLI.
+    public var message: String { "\(title) \(text)" }
+}
+
+extension ProjectRunProblem {
+    private static var nothingDone: String {
+        String(localized: "Nothing was opened or started.", comment: "Opening a Project on a server failed; follows the reason")
+    }
+
+    private static func devices(_ server: String) -> String {
+        String(localized: "You can change that in Belfry on \(server), under Devices.",
+               comment: "Follows a sentence about something a server doesn't let this Mac do; Devices is a section in Belfry")
+    }
+
+    /// Why an open ended with `outcome`. Nil for an outcome that shows
+    /// terminals, or that isn't an end.
+    static func of(_ outcome: ProjectRunOutcome, project: String, server: String) -> ProjectRunProblem? {
+        switch outcome {
+        case .running, .older, .notRunning, .noRuns, .cancelled:
+            nil
+        case .watchOnly(let terminals, let reason):
+            terminals.isEmpty ? noneVisible(reason, project: project, server: server) : nil
+        case .ending:
+            ProjectRunProblem(
+                title: String(localized: "\(server) is still ending this Project.", comment: "Opening a Project failed; the argument is a server's name"),
+                text: String(localized: "Try again in a moment."), step: .tryAgain)
+        case .mayNotStart:
+            ProjectRunProblem(title: String(localized: "\(server) doesn't let this Mac create terminals."), text: "\(nothingDone) \(devices(server))")
+        case .limit(let error):
+            ProjectRunProblem(title: limitText(error, server: server), text: nothingDone, step: .tryAgain)
+        case .refused(let refusal):
+            refused(refusal, server: server)
+        case .startOver:
+            ProjectRunProblem(
+                title: String(localized: "\u{201C}\(project)\u{201D} kept changing on \(server) while it was opening.",
+                              comment: "Opening a Project failed; the arguments are the Project's and the server's name"),
+                text: nothingDone, step: .tryAgain)
+        case .startedAndEnded:
+            ProjectRunProblem(
+                title: String(localized: "The Project started on \(server) and has ended already.", comment: "Opening a Project failed; the argument is a server's name"),
+                text: String(localized: "Open it again to start it once more."))
+        case .unclear(let error):
+            ProjectRunProblem(
+                title: unclearText(error, server: server),
+                text: String(localized: "Open it again when \(server) answers.", comment: "Follows: Batty got no clear answer from the server, so the Project may have started there"))
+        case .helperTooOld:
+            // It says to quit and reopen Batty.
+            ProjectRunProblem(title: RemoteTerminalError(.helperTooOld, operation: .runs, serverName: server).message, text: nothingDone)
+        case .unknownState:
+            ProjectRunProblem(
+                title: String(localized: "This version of Batty doesn't understand what \(server) says about this Project.", comment: "Opening a Project failed; the argument is a server's name"),
+                text: "\(nothingDone) \(String(localized: "Update Batty, then open it again."))")
+        case .failed(let error):
+            failed(error, server: server)
+        }
+    }
+
+    /// `error` can be another question's, which says nothing of the start.
+    private static func unclearText(_ error: GatewayCallError?, server: String) -> String {
+        let shown = error.map { RemoteTerminalError($0, operation: .runStart, serverName: server) }
+        guard let shown, shown.kind == .unanswered else {
+            return RemoteTerminalError(ProjectRunOpenState.noAnswer, operation: .runStart, serverName: server).message
+        }
+        return shown.message
+    }
+
+    private static func failed(_ error: GatewayCallError, server: String) -> ProjectRunProblem {
+        let shown = RemoteTerminalError(error, operation: .runs, serverName: server)
+        if case .signInRequired(let needed) = error, !needed.isTemporary { return ProjectRunProblem(title: shown.message, text: nothingDone, step: .signIn) }
+        return inSettings(shown, nothingDone, server: server) ?? ProjectRunProblem(title: shown.message, text: nothingDone, step: .tryAgain)
+    }
+
+    /// Nil when trying again can help. A sign-in that the server didn't accept
+    /// is a recent one, so an open wouldn't ask for another.
+    private static func inSettings(_ error: RemoteTerminalError, _ done: String, server: String) -> ProjectRunProblem? {
+        guard error.remedy == .openSettings || error.remedy == .signIn else { return nil }
+        return ProjectRunProblem(title: error.message, text: "\(done) \(String(localized: "Look at \(server) in Settings, under Remote Terminals.", comment: "Opening a Project failed because of the pairing with this server, or the sign-in to it"))")
+    }
+
+    private static func refused(_ refusal: RunRefusal, server: String) -> ProjectRunProblem {
+        // `.runs`: a start's error would say that it may have started, and
+        // here it is known that nothing of it runs.
+        let shown = RemoteTerminalError(.runRefused(refusal), operation: .runs, serverName: server)
+        let done = String(localized: "Nothing was opened.")
+        return inSettings(shown, done, server: server) ?? ProjectRunProblem(
+            title: shown.message, text: done,
+            step: shown.kind == .folderMissing ? .editProject(orOpenWithoutRunning: false) : .tryAgain)
+    }
+
+    private static func limitText(_ error: GatewayCallError, server: String) -> String {
+        let shown = if case .belfry(.limit) = error { error } else { GatewayCallError.belfry(.limit(.atCapacity)) }
+        return RemoteTerminalError(shown, operation: .create, serverName: server).message
+    }
+
+    private static func noneVisible(_ reason: ProjectRunWatchReason, project: String, server: String) -> ProjectRunProblem {
+        if reason == .unprovenTerminals {
+            return ProjectRunProblem(
+                title: String(localized: "A program on \(server) started terminals for \u{201C}\(project)\u{201D}, so Batty can't start it there.",
+                              comment: "Opening a Project failed; the arguments are the server's and the Project's name"),
+                text: "\(nothingDone) \(String(localized: "End those terminals on \(server), then open it again."))")
+        }
+        return hidden(project: project, server: server)
+    }
+
+    /// It runs, and this Mac may see none of it.
+    static func hidden(project: String, server: String) -> ProjectRunProblem {
+        ProjectRunProblem(
+            title: String(localized: "\u{201C}\(project)\u{201D} is running on \(server), but \(server) doesn't let this Mac see its terminals.",
+                          comment: "Opening a Project failed; the arguments are the Project's name and the server's, twice"),
+            text: "\(nothingDone) \(devices(server))")
+    }
+
+    /// Its last program ended while it was opening.
+    static func hasEnded(server: String) -> ProjectRunProblem {
+        ProjectRunProblem(
+            title: String(localized: "This Project has just ended on \(server).", comment: "Opening a Project failed; the argument is a server's name"),
+            text: String(localized: "Open it again to start it."))
+    }
+
+    /// It started, or runs, and there is no Session to show it.
+    static func notShown(server: String) -> ProjectRunProblem {
+        ProjectRunProblem(
+            title: String(localized: "The Project is running on \(server), but Batty couldn't show it.", comment: "Opening a Project failed; the argument is a server's name"),
+            text: String(localized: "Open it again to see it."))
+    }
+
+    /// Cancelled after the start was sent.
+    static func mayStillStart(server: String) -> ProjectRunProblem {
+        ProjectRunProblem(
+            title: String(localized: "The Project may still start on \(server).", comment: "After Cancel, or when time ran out, while a Project was starting on this server"),
+            text: String(localized: "Open it again to see it."))
+    }
+
+    // MARK: - What can't be started
+
+    static func cannotStart(_ problem: ProjectRunDefinition.Problem, project: Project, server: String) -> ProjectRunProblem {
+        func edit(_ title: String, withoutRunning: Bool = false) -> ProjectRunProblem {
+            ProjectRunProblem(title: title, text: nothingDone, step: .editProject(orOpenWithoutRunning: withoutRunning))
+        }
+        switch problem {
+        case .commandTooLong(let tab):
+            return edit(String(localized: "The startup command of \(name(tab)) is too long to run on \(server). It can have \(ProjectRunDefinition.maxCommandBytes) bytes.",
+                               comment: "The arguments are a Tab's name in quotation marks, a server's name and a number"), withoutRunning: true)
+        case .commandHasTabCharacter(let tab):
+            return edit(String(localized: "The startup command of \(name(tab)) has a tab character, which can't be typed on \(server). Use spaces.",
+                               comment: "The arguments are a Tab's name in quotation marks and a server's name"), withoutRunning: true)
+        case .folder:
+            return edit(String(localized: "\(server) can't use this Project's Remote folder.", comment: "Opening a Project failed; the argument is a server's name"))
+        case .tooManyTabs(let count):
+            return edit(String(localized: "This Project has \(count) Tabs. \(server) can start \(BelfryProject.maxTabs).", comment: "Opening a Project failed; the arguments are a number, a server's name and a number"))
+        case .tooLarge:
+            return edit(String(localized: "This Project is too large to start on \(server). Shorten its startup commands.", comment: "Opening a Project failed; the argument is a server's name"), withoutRunning: true)
+        case .refused(_, let tab?):
+            return edit(String(localized: "\(server) can't use the name, folder or startup command of \(name(tab)).", comment: "Opening a Project failed; the arguments are a server's name and a Tab's name in quotation marks"))
+        case .refused(_, nil), .noServer, .noTerminalTabs:
+            return edit(String(localized: "\(server) can't use this Project as it is saved.", comment: "Opening a Project failed; the argument is a server's name"))
+        }
+    }
+
+    private static func name(_ tab: ProjectRunDefinition.TabReference) -> String {
+        "\u{201C}\(tabName(title: tab.title, tab: tab.tab))\u{201D}"
+    }
+
+    private static func tabName(title: String?, tab: Int) -> String { title ?? "Tab \(tab + 1)" }
+
+    // MARK: - What to know about a Session that did open
+
+    /// Tabs of a start that the server couldn't make. Nil when it made all.
+    static func notStarted(_ results: [GatewayRunSlotResult], of definition: ProjectRunDefinition, server: String) -> ProjectRunProblem? {
+        let missing = results.filter { $0.terminal == nil }
+        guard let first = missing.first else { return nil }
+        let names = missing.compactMap { result -> String? in
+            guard let origin = definition.origins.first(where: { $0.slot == result.slot }) else { return nil }
+            return tabName(title: definition.project.tabs.first { $0.id == result.slot }?.title, tab: origin.tab)
+        }
+        let error = GatewayCallError.runRefused(RunRefusal(error: first.error?.error ?? "", code: first.error?.code ?? BelfryErrorCode.internal))
+        let isLimit = [BelfryErrorCode.limitReached, BelfryErrorCode.rateLimited, BelfryErrorCode.atCapacity].contains(first.error?.code ?? "")
+        let shown = RemoteTerminalError(error, operation: .runs, serverName: server)
+        let reason = if isLimit {
+            limitText(error, server: server)
+        } else if shown.kind == .folderMissing {
+            String(localized: "The folder doesn't exist on \(server).", comment: "Why a Tab of a Project couldn't start; the argument is a server's name")
+        } else {
+            shown.message
+        }
+        return ProjectRunProblem(
+            title: String(localized: "\(missing.count) of \(results.count) Tabs couldn't start on \(server): \(names.formatted(.list(type: .and, width: .narrow))).",
+                          comment: "The arguments are two numbers, a server's name and a list of Tab names"),
+            text: "\(reason) \(String(localized: "The other Tabs are open."))")
+    }
+
+    /// Some of the Project's terminals aren't shown, or can only be watched.
+    static func limitedView(notShown: RunAttachPlan.NotShown, watches: Bool, reason: ProjectRunWatchReason?, server: String) -> ProjectRunProblem? {
+        if notShown.hiddenFromThisMac > 0 {
+            return ProjectRunProblem(
+                title: String(localized: "\(server) doesn't let this Mac see all of this Project's terminals.", comment: "A Project opened with less than it has; the argument is a server's name"),
+                text: devices(server), isLasting: true)
+        }
+        if watches {
+            return ProjectRunProblem(
+                title: String(localized: "\(server) doesn't let this Mac control another Mac's terminals.", comment: "A Project opened and some of its terminals can only be watched; the argument is a server's name"),
+                text: devices(server), isLasting: true)
+        }
+        if reason == .unprovenTerminals {
+            return ProjectRunProblem(
+                title: String(localized: "A program on \(server) started more terminals for this Project.", comment: "A Project opened without some of its terminals; the argument is a server's name"),
+                text: String(localized: "They aren't shown here. Look for them in Remote Terminals."))
+        }
+        return nil
+    }
+}

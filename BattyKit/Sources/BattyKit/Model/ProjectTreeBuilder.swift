@@ -21,6 +21,8 @@ public enum ProjectOpenError: Error, Equatable, LocalizedError {
     /// The Project, by name, already runs in this Mac's own Belfry, in so many
     /// terminals. For a `batty` call, which can't be asked.
     case runningInBelfry(String, terminals: Int)
+    /// The Project's server didn't open it.
+    case onServer(ProjectRunProblem)
 
     public var errorDescription: String? {
         switch self {
@@ -44,6 +46,8 @@ public enum ProjectOpenError: Error, Equatable, LocalizedError {
             String(localized: "This Project opens on \(server). Turn on Remote Terminals in Settings to open it here.", comment: "A Project that opens on a Belfry server can't open while Remote Terminals is off; the argument is the server's name")
         case .runningInBelfry(let name, _):
             ProjectRunningRequest.title(projectName: name)
+        case .onServer(let problem):
+            problem.message
         }
     }
 }

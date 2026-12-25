@@ -72,7 +72,13 @@ extension AppStateStore {
         } ?? terminals.filter(\.isLive).sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
             .map { RunSlot(slot: $0.id, terminal: $0.id, state: .running) }
 
-        if let existing = focusProjectSession(of: project, fromCli: fromCli, where: { Self.isFocusable($0, projectID: projectID, onServerPin: pin) }) {
+        let named = Self.remoteOverride(requested, for: project).map(project.opening(on:)) ?? project
+        // One on an earlier run, or on nothing that still runs, isn't in the way.
+        let showsThis = { (session: SessionRuntime) in
+            Self.isFocusable(session, projectID: projectID, onServerPin: pin) && !self.showsNothingThatRuns(session, of: named)
+                && (start == nil || session.run != nil) && (run == nil || session.run == nil || session.run?.runID == run?.id)
+        }
+        if let existing = focusProjectSession(of: project, fromCli: fromCli, where: showsThis) {
             let shown = Set(existing.tree.allPanes.flatMap(\.tabs).compactMap { $0.remote?.terminalID })
             let running = slots.filter { $0.visible && ![.exited, .lost, .empty].contains($0.state) }.compactMap(\.terminal)
             return .focused(existing, withoutTab: running.filter { !shown.contains($0) })
@@ -80,7 +86,7 @@ extension AppStateStore {
         guard let target = defaultTargetWindow() else { throw ProjectOpenError.noWindow }
 
         let onServer = Self.remoteOverride(requested, for: project)
-        let effective = onServer.map(project.opening(on:)) ?? project
+        let effective = named
         let presence = { (path: String) in folders[path] ?? .noAnswer }
         let openTarget = try projectOpenTarget(for: effective, presence: presence)
         guard case .remote(let server, _, _) = openTarget, server.pin == pin, let remote = effective.remote else { return .opensElsewhere }

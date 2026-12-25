@@ -45,6 +45,21 @@ nonisolated struct UITestGatewayOptions: Sendable, Equatable {
     static let secondServerEnvVar = "BATTY_UI_TEST_SECOND_SERVER"
     static let titleCountFileEnvVar = "BATTY_UI_TEST_REMOTE_TITLES"
     static let requestFolderEnvVar = "BATTY_UI_TEST_REMOTE_REQUESTS"
+    static let projectRunEnvVar = "BATTY_UI_TEST_PROJECT_RUN"
+
+    /// What the server says about every Project it is asked for (#1023).
+    enum ProjectRun: String, Sendable {
+        /// It can't be reached for that question.
+        case unreachable
+        /// It doesn't run there. A start gets no clear answer.
+        case idle
+        /// As `idle`, `slowAnswer` later: the "Opening…" sheet is up by then.
+        case slow
+        /// It runs, in `UITestGatewayFixture.projectTerminals`.
+        case running
+
+        static let slowAnswer: DispatchTimeInterval = .seconds(3)
+    }
 
     var secondServer = false
     /// An attached terminal keeps changing its title and writes how many it sent here.
@@ -52,6 +67,8 @@ nonisolated struct UITestGatewayOptions: Sendable, Equatable {
     /// Where a test leaves requests for the stand-in to send and reads the answers
     /// (`UITestGatewayRequests`).
     var requestFolder: String?
+    /// Nil: a server that is too old to keep Projects running.
+    var projectRun: ProjectRun?
 
     init() {}
 
@@ -59,6 +76,7 @@ nonisolated struct UITestGatewayOptions: Sendable, Equatable {
         secondServer = environment[Self.secondServerEnvVar] == "1"
         titleCountFile = environment[Self.titleCountFileEnvVar]
         requestFolder = environment[Self.requestFolderEnvVar].flatMap { $0.hasPrefix("/") ? $0 : nil }
+        projectRun = environment[Self.projectRunEnvVar].flatMap(ProjectRun.init)
     }
 }
 
@@ -119,6 +137,8 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
     static let requestCapabilities = capabilities + [ServerCapability.clientRequests, ServerCapability.openLink]
     static let askingTerminal = "uitest-asking"
     static let workerTerminal = "uitest-worker"
+    /// Of the running Project, by id, with the names that somebody gave them.
+    static let projectTerminals = ["uitest-run-1": "Server", "uitest-run-2": "Tests", "uitest-run-3": "Added"]
     static let me = TerminalCreator.device(name: deviceName, keyHash: deviceKeyHash)
 
     static func pin(for scenario: UITestGatewayScenario) -> String {
@@ -202,6 +222,31 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
             ]
             endsAfterFirstListing = []
         }
+        if options.projectRun == .running {
+            terminals += Self.projectTerminals.sorted { $0.key < $1.key }.map { id, name in
+                TerminalInfo(id: id, title: id, workingDirectory: "/srv/uitest", createdAt: now, columns: 80, rows: 24, creator: Self.me,
+                             client: BelfryTerminalTags.currentClientName, description: name)
+            }
+        }
+    }
+
+    private func run(ofProject projectID: String) -> GatewayResult {
+        switch options.projectRun {
+        case nil:
+            return .failure(.belfry(.http(status: 404, message: "not found")))
+        case .unreachable:
+            return .failure(.transport(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost, message: "unreachable"))
+        case .idle, .slow:
+            return .failure(.runRefused(RunRefusal(error: "no run", code: BelfryErrorCode.notFound)))
+        case .running:
+            let slots = Self.projectTerminals.sorted { $0.key < $1.key }.map { id, name in
+                RunSlot(slot: "slot-\(id)", terminal: id, state: .running, title: name, creator: Self.me)
+            }
+            return .success(.run(RunStatus(
+                id: "uitest-run", projectId: projectID, state: .running, membersRevision: 1,
+                snapshot: RunSnapshotSummary(name: "UITest", folder: "/srv/uitest", tabs: slots.count), slots: slots, connected: [],
+                arrangementRevision: 0, startedAt: Date(timeIntervalSince1970: 1_780_000_000), startedBy: .local("uitest"))))
+        }
     }
 
     func answer(_ call: GatewayCall) -> GatewayResult {
@@ -236,6 +281,8 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
             return .success(.terminals(listed.filter { info in labels.allSatisfy { info.labels[$0.key] == $0.value } }))
         case .terminalStatuses:
             return .success(.terminalStatuses([]))
+        case .run(_, let projectID):
+            return run(ofProject: projectID)
         case .rawOutput:
             return .success(.rawOutput(GatewayRawOutput(bytes: Data(), truncated: false)))
         case .networkChanged, .discoveryStart, .discoveryStop, .signOut, .setDefault:
@@ -362,8 +409,15 @@ nonisolated final class UITestGatewayConnection: @unchecked Sendable {
         switch message {
         case .hello:
             let key = GatewayKeyInfo(protection: .software, fallbackReason: nil, pin: UITestGatewayFixture.deviceKeyHash)
-            send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "uitest", pid: getpid(), key: .ready(key), readsRawOutput: true)))
+            send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "uitest", pid: getpid(), key: .ready(key), readsRawOutput: true, takesRunCalls: true)))
         case .request(let request):
+            if case .run = request.call, fixture.options.projectRun == .slow {
+                queue.asyncAfter(deadline: .now() + UITestGatewayOptions.ProjectRun.slowAnswer) { [weak self] in
+                    guard let self, !ended else { return }
+                    send(.response(GatewayResponse(id: request.id, result: fixture.answer(request.call))))
+                }
+                return
+            }
             send(.response(GatewayResponse(id: request.id, result: fixture.answer(request.call))))
         case .streamOpen(let open):
             openStream(open)
