@@ -140,8 +140,8 @@ public nonisolated enum RemoteVerbTable {
     /// Whether this build has a way to reach the Batty showing the terminal. A terminal can still
     /// lack one (`BelfryTerminalContext.hasChannel`).
     ///
-    /// Off in 1.6.7: requests need a Belfry server that isn't released yet, and the user hasn't
-    /// approved how the question looks. While it is false, `batty` sends no request, refuses the
+    /// Off in 1.6.7: the user hasn't approved how the question looks. Requests also need
+    /// Belfry 0.4.0 or later on the server. While it is false, `batty` sends no request, refuses the
     /// channel's verbs in a remote terminal and doesn't have `batty terminal`. The app's end is
     /// `RemoteTerminalBridge.takesProgramRequests`; turn both on together.
     public static let channelIsBuilt = false

@@ -207,7 +207,7 @@ says why.
 | Running Projects (1.6.x) | #1033: #1023, then #1034 | **Belfry 0182, 0184, 0185, 0186; 0016 for #1034** | The order is in #1033 |
 | Later | The client side of #0992 | not filed | |
 
-Belfry (its repo): 0187 is the channel, on Belfry's `main` since 2026-12-22 and not released; the changes
+Belfry (its repo): 0187 is the channel, in Belfry 0.4.0 (2026-12-24); the changes
 Batty asks to its outline are in the design, section 7. 0182's change events serve #1021's live
 updates. If 0187 slips, 1.6.x ships P0, P5 and
 whatever of P1 and P2 is ready, inert, and the channel follows in a later 1.6.x.

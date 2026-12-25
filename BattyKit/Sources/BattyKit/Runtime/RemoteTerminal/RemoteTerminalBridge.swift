@@ -180,8 +180,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// that sends them anyway is answered `unsupported`. The setting for them hides as well
     /// (`RemoteServersModel.offersProgramRequests`).
     ///
-    /// Off in 1.6.7: requests need a Belfry server that isn't released yet, and the user hasn't
-    /// approved how the question looks. `batty`'s end is `RemoteVerbTable.channelIsBuilt`; turn
+    /// Off in 1.6.7: the user hasn't approved how the question looks. Requests also need
+    /// Belfry 0.4.0 or later on the server. `batty`'s end is `RemoteVerbTable.channelIsBuilt`; turn
     /// both on together.
     static let takesProgramRequests = false
     private let acceptsProgramRequests: Bool
