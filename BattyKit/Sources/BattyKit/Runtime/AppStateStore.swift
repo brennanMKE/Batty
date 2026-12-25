@@ -342,6 +342,9 @@ public final class AppStateStore {
     /// Pastes waiting for the clipboard's text. Tests replace it.
     @ObservationIgnored lazy var pasteRequests = PasteRequests()
 
+    /// The servers' home folders, for files dropped or pasted into remote Tabs. Tests replace it.
+    @ObservationIgnored lazy var remoteServerHomes = RemoteServerHomes(data: remoteViewData)
+
     /// Builds the in-app static server backend for `batty server serve`
     /// (#0649). Tests replace it with one whose server never binds.
     @ObservationIgnored var makeInAppServerBackend: @MainActor (_ resolver: StaticFilePathResolver, _ injectsReloadScript: Bool) -> InAppStaticServerBackend = { resolver, injects in

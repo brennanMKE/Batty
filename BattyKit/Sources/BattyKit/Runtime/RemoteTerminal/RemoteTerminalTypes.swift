@@ -555,6 +555,10 @@ public nonisolated enum RemoteTabStatusText {
 
     static func pathCopied(server: String) -> String { String(localized: "Path on \(server) copied") }
 
+    static func fileOnlyOnThisMac(server: String) -> String {
+        String(localized: "This file is only on this Mac. Save it in a folder that syncs with \(server), then drop or paste it from there.")
+    }
+
     static func lookingForLocalhost(_ link: LoopbackLink, server: String) -> String {
         String(localized: "Looking for \(link.address) on \(server)…")
     }

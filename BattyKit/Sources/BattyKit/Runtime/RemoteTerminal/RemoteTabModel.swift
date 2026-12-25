@@ -27,6 +27,7 @@ public final class RemoteTabModel {
     static let readOnlyHintDuration: Duration = .seconds(4)
     static let linkNoticeDuration: Duration = .seconds(4)
     static let linkNotOpenedNoticeDuration: Duration = .seconds(10)
+    static let fileNoticeDuration: Duration = .seconds(10)
     static let signInNoticeDuration: Duration = .seconds(30)
     static let requestNoticeDuration: Duration = .seconds(8)
     static let requestFailureNoticeDuration: Duration = .seconds(10)
@@ -454,6 +455,11 @@ public final class RemoteTabModel {
     /// The user allowed something that couldn't be done. Event-origin only.
     func showRequestFailure(_ text: String) {
         showNotice(text, for: Self.requestFailureNoticeDuration)
+    }
+
+    /// A file for this Tab can't be on the server, so nothing was inserted. Event-origin only.
+    func fileIsOnlyOnThisMac() {
+        showNotice(RemoteTabStatusText.fileOnlyOnThisMac(server: server.name), for: Self.fileNoticeDuration)
     }
 
     /// Takes the request notice down early, once the bubble it points to is gone or was clicked.

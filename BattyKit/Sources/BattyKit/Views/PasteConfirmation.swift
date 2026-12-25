@@ -94,9 +94,16 @@ public enum PasteDispatcher {
 
     /// The content of a paste into `tab` is there.
     static func arrived(_ content: ClipboardContent, for tab: TabRuntime, store: AppStateStore) -> PasteRequests.Outcome {
-        let text = switch content {
-        case .text(let text): text
-        case .files(let files, let name): FilePathInsertion.pasted(files, name: name, isRemote: tab.isRemote)
+        let text: String
+        switch content {
+        case .text(let copied): text = copied
+        case .files(let files, _):
+            store.prepareServerHome(for: tab)
+            guard case .insert(let paths) = store.insertion(of: files, into: tab) else {
+                store.noteFileOnlyOnThisMac(in: tab)
+                return .refused(notice: nil)
+            }
+            text = paths
         }
         guard !text.isEmpty else { return .pasted }
         guard PasteAdmission.admits(text, to: tab) else { return .refused(notice: nil) }
@@ -132,9 +139,9 @@ public enum PasteDispatcher {
         deliver(tab, paste.text, store: store)
     }
 
-    /// A paste into a remote observer is refused by its bridge, so it is
+    /// A paste or drop into a remote observer is refused by its bridge, so it is
     /// noted first for the Tab's read-only cue.
-    private static func deliver(_ tab: TabRuntime, _ text: String, store: AppStateStore) {
+    static func deliver(_ tab: TabRuntime, _ text: String, store: AppStateStore) {
         if tab.isRemote { store.noteRemoteInput(tabID: tab.id) }
         (store.pasteRequests.sendText ?? sendText)(tab, text)
     }

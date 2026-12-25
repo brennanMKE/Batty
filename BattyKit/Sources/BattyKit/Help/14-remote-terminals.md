@@ -135,6 +135,17 @@ With Remote Terminals on and a server paired, the Project Editor shows a **Serve
 - A `localhost` link from a program works the same way as a ⌘-click. If there is nothing to open, the program is told that the link was declined, and **Ask First** doesn't ask.
 - A sign-in that returns to `localhost` on the server opens, but can't finish on this Mac, and a label says so. Use the tool's paste-the-code option instead.
 
+## Files from this Mac
+
+Drop a file on a remote terminal, or copy it in Finder and press ⌘V, and Batty inserts the path where the file belongs **on the server**. Batty never copies the file there: it has to get there by itself, through iCloud Drive or Syncthing for example.
+
+- **A file in your home folder** gives the same place in your home folder on the server. `/Users/me/Desktop/a.png` becomes `/Users/other/Desktop/a.png`, or `/home/other/Desktop/a.png` on Linux.
+- **A file in the folder of a Project that opens on that server** gives the same place in the Project's remote folder.
+- **Any other file** keeps its path. When the server is this Mac, every file does.
+- **A file that is only on this Mac** inserts nothing, and a label at the bottom of the Pane says so. That is a temporary file, such as the preview of a new screenshot, or something that isn't a file yet, such as a photo dragged out of Photos. Save it in a folder that syncs with the server, then drop or paste it from there.
+- Batty doesn't check whether the file has arrived. If a program says that it can't find the file, wait for the sync and try again.
+- On a Mac, the program can read a file on the Desktop, in Documents, Downloads or iCloud Drive only if Belfry has access to that folder there. Otherwise macOS asks on the server's screen.
+
 ## Requests from programs
 
 - With a server whose Belfry supports it, a program in a remote terminal, such as an agent running `batty`, can ask the Batty you are looking at for something. It can only ask about the Session its terminal is in, or to show another terminal of that server.

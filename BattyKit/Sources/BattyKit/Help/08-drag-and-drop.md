@@ -14,7 +14,11 @@ Multiple files at once: each path is quoted the same way and they're joined with
 
 ## Copy and paste instead
 
-You can also copy files in Finder and press `Cmd-V` in a terminal: their paths are inserted the same way. In a remote terminal, `Cmd-V` inserts only the file's name, because a path on this Mac doesn't exist on the server.
+You can also copy files in Finder and press `Cmd-V` in a terminal: their paths are inserted the same way.
+
+## Remote terminals
+
+In a [remote terminal](14-remote-terminals.md#files-from-this-mac), a dropped or pasted file gives the path where your own sync puts it on the server. Batty never copies the file there.
 
 ## The visual cue
 

@@ -79,6 +79,9 @@
                     <code>batty server serve</code> and Restart could refuse a port that no program uses. This is about the
                     server built into Batty, not PhotonHTTP. (#1295)</li>
                 <li><strong>Update Project can't crash Batty when the Session closes at that moment.</strong> (#1292)</li>
+                <li><strong>A file dropped on a remote terminal gives the server's path.</strong> It used to give this Mac's, and
+                ⌘V of a file copied in Finder only its name. Now both give the place in your home folder or the Project's folder
+                on the server. The file isn't copied there: your own sync does that. (#1055)</li>
                 <li><strong>A program that reads the clipboard can't freeze Batty any more.</strong> When the text was copied
                 on another Mac and hadn't arrived, one read stopped every window, even where Settings refuses such reads.
                 Now a refused program never reaches the clipboard, and an allowed one waits by itself. (#1096)</li>

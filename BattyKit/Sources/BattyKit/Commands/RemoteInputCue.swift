@@ -2,7 +2,7 @@
 
 import AppKit
 
-/// Routes the user's own keystrokes and file drops on a remote Tab to
+/// Routes the user's own keystrokes on a remote Tab to
 /// its read-only cue. Only events the user made reach it, never libghostty's
 /// replies to output, so the cue reports only what the user did.
 @MainActor
@@ -17,11 +17,5 @@ public enum RemoteInputCue {
         if view.hasMarkedText() { return }
         guard AppStateStore.shared.featureFlags.remoteTerminals, let tabID = TerminalHostStore.shared.tabID(for: view) else { return }
         AppStateStore.shared.noteRemoteInput(tabID: tabID)
-    }
-
-    /// A file drop aimed at `tab`.
-    static func note(tab: TabRuntime) {
-        guard tab.isRemote else { return }
-        AppStateStore.shared.noteRemoteInput(tabID: tab.id)
     }
 }

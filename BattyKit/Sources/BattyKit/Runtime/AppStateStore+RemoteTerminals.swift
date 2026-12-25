@@ -1171,6 +1171,7 @@ extension AppStateStore {
         accountSignIn.onSignedIn = { [weak self] account in self?.gatewayViewData?.signedIn(account) }
         directory.onLoaded = { [weak self] in
             self?.tellViewsOfPairedServers()
+            if let self { remoteServerHomes.keep(pins: Set(remoteServerDirectory.servers.map(\.pin))) }
             self?.remoteTerminalRegistry.start()
             self?.dropStaleListedEnds()
             self?.listenToRestoredRemoteTabs()
@@ -1179,6 +1180,7 @@ extension AppStateStore {
             self?.remoteTerminalRegistry.stop()
             self?.remoteControl.listens.close()
             self?.remoteReturns.close()
+            self?.remoteServerHomes.keep(pins: [])
             self?.dropStaleListedEnds()
             NotificationCenter.default.post(name: .battyRemoteTerminalsGateClosed, object: nil)
         }

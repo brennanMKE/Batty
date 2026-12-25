@@ -3,7 +3,6 @@
 import AppKit
 import GhosttyTerminal
 import OSLog
-import UniformTypeIdentifiers
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "TerminalHostView")
 
@@ -30,6 +29,12 @@ final class TerminalHostView: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// What a drag of something that isn't a file yet offers, such as a photo from Photos.
+    static let promiseTypes = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+
+    /// A test seam.
+    var appStore: @MainActor () -> AppStateStore = { .shared }
+
     /// Set by ``TerminalHostStore`` immediately after creation so
     /// `viewDidMoveToWindow` can include the window ID in its log line.
     var windowID: WindowID?
@@ -55,7 +60,7 @@ final class TerminalHostView: NSView {
         // at the cursor that has registered for the type — it does not
         // fall through an AppKit subview to a SwiftUI drop target below.
         // See #0102 for the dispatch-path mismatch this fixes.
-        let types: [NSPasteboard.PasteboardType] = [.fileURL]
+        let types: [NSPasteboard.PasteboardType] = [.fileURL] + Self.promiseTypes
         registerForDraggedTypes(types)
         logger.info("file-drop: registered types=\(types.map(\.rawValue).joined(separator: ","), privacy: .public)")
     }
@@ -105,22 +110,29 @@ final class TerminalHostView: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        let hasFile = hasFileURL(in: sender)
+        let operation = operation(for: sender)
         let types = sender.draggingPasteboard.types?.map(\.rawValue).joined(separator: ",") ?? ""
-        let pointInHost = convert(sender.draggingLocation, from: nil)
-        guard hasFile else {
-            logger.debug("file-drop: entered hasFile=N types=\(types, privacy: .public) op=none")
-            return []
-        }
-        updateHoverTab(for: sender)
-        let hoverDesc = dragHoverTabID?.uuidString ?? "nil"
-        logger.debug("file-drop: entered hasFile=Y types=\(types, privacy: .public) point=\(String(describing: pointInHost), privacy: .public) hover=\(hoverDesc, privacy: .public) op=copy")
-        return .copy
+        logger.debug("file-drop: entered types=\(types, privacy: .public) hover=\(self.dragHoverTabID?.uuidString ?? "nil", privacy: .public) op=\(operation == .copy ? "copy" : "none", privacy: .public)")
+        return operation
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard hasFileURL(in: sender) else { return [] }
-        updateHoverTab(for: sender)
+        operation(for: sender)
+    }
+
+    /// Also moves the highlight to the Tab that would take the drop.
+    private func operation(for sender: NSDraggingInfo) -> NSDragOperation {
+        let tab = terminalTab(at: convert(sender.draggingLocation, from: nil))
+        if hasFileURL(in: sender) {
+            if let tab, tab.id != dragHoverTabID { appStore().prepareServerHome(for: tab) }
+            updateHoverTab(to: tab)
+            return .copy
+        }
+        guard let tab, offersOnlyPromises(sender), appStore().takesFilePromises(tab) else {
+            updateHoverTab(to: nil)
+            return []
+        }
+        updateHoverTab(to: tab)
         return .copy
     }
 
@@ -131,9 +143,9 @@ final class TerminalHostView: NSView {
     }
 
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let hasFile = hasFileURL(in: sender)
-        logger.debug("file-drop: prepare hasFile=\(hasFile ? "Y" : "N", privacy: .public) accept=\(hasFile ? "Y" : "N", privacy: .public)")
-        return hasFile
+        let accepts = operation(for: sender) != []
+        logger.debug("file-drop: prepare accept=\(accepts ? "Y" : "N", privacy: .public)")
+        return accepts
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -141,10 +153,9 @@ final class TerminalHostView: NSView {
         let pasteboard = sender.draggingPasteboard
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         let pointInHost = convert(sender.draggingLocation, from: nil)
-        guard
-            let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
-            !urls.isEmpty
-        else {
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
+        let hasPromises = sender.draggingSource == nil && hasPromiseWithoutFile(pasteboard)
+        guard !urls.isEmpty || hasPromises else {
             logger.notice("file-drop: perform point=\(String(describing: pointInHost), privacy: .public) urls=0 success=false")
             return false
         }
@@ -152,17 +163,36 @@ final class TerminalHostView: NSView {
             logger.notice("file-drop: perform point=\(String(describing: pointInHost), privacy: .public) tab=nil urls=\(urls.count, privacy: .public) success=false reason=no-terminal-under-point")
             return false
         }
-        let joined = FilePathInsertion.dropped(urls)
+        let store = appStore()
+        guard case .insert(let joined) = store.insertion(of: urls, withPromises: hasPromises, into: tab) else {
+            logger.notice("file-drop: perform tab=\(tab.id, privacy: .public) urls=\(urls.count, privacy: .public) promises=\(hasPromises ? "Y" : "N", privacy: .public) success=false reason=only-on-this-mac")
+            store.noteFileOnlyOnThisMac(in: tab)
+            return false
+        }
         guard !joined.isEmpty else {
             logger.notice("file-drop: perform tab=\(tab.id, privacy: .public) urls=\(urls.count, privacy: .public) paths=0 success=false")
             return false
         }
         guard PasteAdmission.admits(joined, to: tab) else { return false }
-        // A remote observer's bridge drops the paste; this reports it.
-        RemoteInputCue.note(tab: tab)
-        tab.terminal.paste(text: joined)
+        PasteDispatcher.deliver(tab, joined, store: store)
         logger.info("file-drop: perform tab=\(tab.id, privacy: .public) urls=\(urls.count, privacy: .public) joinedLen=\(joined.count, privacy: .public) success=true")
         return true
+    }
+
+    /// Not a drag from Batty itself, such as a Pane's handle: SwiftUI can offer
+    /// what it drags as a promise too. And not text, which is always refused.
+    private func offersOnlyPromises(_ sender: NSDraggingInfo) -> Bool {
+        let pasteboard = sender.draggingPasteboard
+        return sender.draggingSource == nil
+            && pasteboard.availableType(from: Self.promiseTypes) != nil
+            && pasteboard.availableType(from: [.string]) == nil
+    }
+
+    /// Asks for types only, so no promise is kept.
+    private func hasPromiseWithoutFile(_ pasteboard: NSPasteboard) -> Bool {
+        (pasteboard.pasteboardItems ?? []).contains { item in
+            !item.types.contains(.fileURL) && !item.types.contains(.string) && item.availableType(from: Self.promiseTypes) != nil
+        }
     }
 
     private func hasFileURL(in sender: NSDraggingInfo) -> Bool {
@@ -171,9 +201,7 @@ final class TerminalHostView: NSView {
         return pasteboard.canReadObject(forClasses: [NSURL.self], options: options)
     }
 
-    private func updateHoverTab(for sender: NSDraggingInfo) {
-        let pointInHost = convert(sender.draggingLocation, from: nil)
-        let tab = terminalTab(at: pointInHost)
+    private func updateHoverTab(to tab: TabRuntime?) {
         let nextID = tab?.id
         if nextID == dragHoverTabID { return }
         let previousDesc = dragHoverTabID?.uuidString ?? "nil"

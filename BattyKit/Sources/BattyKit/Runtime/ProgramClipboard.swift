@@ -21,7 +21,7 @@ nonisolated final class ProgramClipboard: TerminalClipboardReader {
         Task { @MainActor [clipboard, isRemote] in
             let text: String? = switch await clipboard.read() {
             case .text(let text): text
-            case .files(let files, let name): FilePathInsertion.pasted(files, name: name, isRemote: isRemote)
+            case .files(let files, let name): FilePathInsertion.readByProgram(files, name: name, isRemote: isRemote)
             case nil: nil
             }
             completion(text)

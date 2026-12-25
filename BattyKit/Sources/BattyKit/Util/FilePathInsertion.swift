@@ -2,17 +2,21 @@
 
 import Foundation
 
-/// The text that files become in a terminal. The one place that decides it,
-/// for a drop and for a paste.
+/// The text that files become where this Mac's paths are right. What a Tab gets,
+/// `AppStateStore.insertion(of:withPromises:into:)` decides, for a drop and for ⌘V.
 enum FilePathInsertion {
     static func dropped(_ files: [URL]) -> String {
-        // An address that isn't UTF-8 has an empty path.
-        ShellQuote.joinPaths(files.filter(\.isFileURL).map(\.path).filter { !$0.isEmpty })
+        ShellQuote.joinPaths(paths(of: files))
     }
 
-    /// A path on this Mac means nothing on a server, so a remote Tab gets the
-    /// clipboard's text, which for a file is its name.
-    static func pasted(_ files: [URL], name: String?, isRemote: Bool) -> String {
+    /// An address that isn't UTF-8 has an empty path, and is left out.
+    static func paths(of files: [URL]) -> [String] {
+        files.filter(\.isFileURL).map(\.path).filter { !$0.isEmpty }
+    }
+
+    /// For a program that reads the clipboard itself (OSC 52). On a server it
+    /// gets the text beside the files, which is their names.
+    static func readByProgram(_ files: [URL], name: String?, isRemote: Bool) -> String {
         isRemote ? name ?? "" : dropped(files)
     }
 }
