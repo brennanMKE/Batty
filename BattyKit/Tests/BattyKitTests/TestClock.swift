@@ -55,7 +55,7 @@ nonisolated final class TestClock: SchedulingClock, @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private let epoch: Date
+    private var epoch: Date
     /// Virtual time since `epoch`, kept as exact integer nanoseconds rather
     /// than `Date`/`Double` arithmetic: repeated `Double` addition
     /// accumulates floating-point error, so a `Double`-seconds
@@ -75,6 +75,12 @@ nonisolated final class TestClock: SchedulingClock, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return epoch.addingTimeInterval(Double(elapsedNanoseconds) / 1_000_000_000)
+    }
+
+    /// Changes `now` alone, as when the user or a sleep moves the wall clock;
+    /// no sleeper is due sooner or later.
+    func setWallClock(_ date: Date) {
+        lock.withLock { epoch = date.addingTimeInterval(-Double(elapsedNanoseconds) / 1_000_000_000) }
     }
 
     var uptime: Duration {

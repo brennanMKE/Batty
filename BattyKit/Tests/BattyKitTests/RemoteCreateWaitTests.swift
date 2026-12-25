@@ -12,6 +12,11 @@ nonisolated final class ScriptedCreateServer: RemoteGatewayChannel, @unchecked S
     enum Answer: Sendable {
         case make(TerminalUsage?)
         case refuse(GatewayCallError)
+        /// Makes a terminal, and the answer is lost.
+        case lose
+        /// The first create hasn't begun when its answer is given up; it goes
+        /// on at `finishLate`.
+        case late
         /// No answer until `answerHeld`, or until its caller is cancelled.
         case hold
     }
@@ -26,6 +31,10 @@ nonisolated final class ScriptedCreateServer: RemoteGatewayChannel, @unchecked S
     private var running: [TerminalInfo] = []
     private var lookupError: GatewayCallError?
     private var createTotal = 0
+    private var info: ServerInfo?
+    private var remembered: [String: TerminalInfo] = [:]
+    private var lateBodies: [CreateTerminalRequest] = []
+    private var made = 0
     private var holdsNextLookup = false
     private let releasedLookup = AsyncMailbox<Bool>()
     /// `awaitConnected` was called and is held.
@@ -38,6 +47,40 @@ nonisolated final class ScriptedCreateServer: RemoteGatewayChannel, @unchecked S
     init(_ answers: [Answer] = []) {
         self.answers = answers
         (held, holding) = AsyncStream.makeStream()
+    }
+
+    /// How many terminals it ever started.
+    var madeCount: Int { lock.withLock { made } }
+
+    /// Offers `terminals.createOnce`, through a helper that passes the ids on.
+    func offerCreateOnce(instanceID: String? = "start1") {
+        inner.setStatus(Self.helper(passesCreateIDs: true))
+        lock.withLock { info = ServerInfo(name: "gordon", serverVersion: "0.4.1", keyHash: RemoteTerminalBridgeTests.server.pin, capabilities: [ServerCapability.terminalsCreateOnce, ServerCapability.streamIfUncontrolled], instanceID: instanceID) }
+    }
+
+    static func helper(passesCreateIDs: Bool) -> GatewayClient.Status {
+        .connected(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey, readsRawOutput: true, passesCreateIDs: passesCreateIDs))
+    }
+
+    func change(_ body: (inout ServerInfo) -> Void) { lock.withLock { if info != nil { body(&info!) } } }
+    /// Its answers are forgotten; its terminals stay.
+    func forgetAnswers() { lock.withLock { remembered = [:] } }
+    /// A create without an answer begins only now.
+    func finishLate() {
+        lock.withLock { for body in lateBodies { _ = makeLocked(body) }; lateBodies = [] }
+    }
+    func update(_ id: String, _ change: (inout TerminalInfo) -> Void) {
+        lock.withLock { if let index = running.firstIndex(where: { $0.id == id }) { change(&running[index]) } }
+    }
+
+    private func makeLocked(_ body: CreateTerminalRequest) -> TerminalInfo {
+        let knows = info?.offers(ServerCapability.terminalsCreateOnce) == true
+        if knows, let id = body.requestID, let first = remembered[id] { return first }
+        made += 1
+        let info = RemoteTerminalBridgeTests.slotInfo("new\(made)", labels: body.labels)
+        running.append(info)
+        if knows, let id = body.requestID { remembered[id] = info }
+        return info
     }
 
     var createCount: Int { lock.withLock { createTotal } }
@@ -98,15 +141,20 @@ nonisolated final class ScriptedCreateServer: RemoteGatewayChannel, @unchecked S
             }
             switch answer {
             case .make(let usage):
-                let made = lock.withLock { () -> TerminalInfo in
-                    let info = RemoteTerminalBridgeTests.slotInfo("new\(createTotal)", labels: body.labels)
-                    running.append(info)
-                    return info
-                }
-                return .created(made, usage: usage)
+                return .created(lock.withLock { makeLocked(body) }, usage: usage)
+            case .lose:
+                _ = lock.withLock { makeLocked(body) }
+                throw RemoteSlotCreateTests.noAnswer
+            case .late:
+                lock.withLock { lateBodies.append(body) }
+                throw RemoteSlotCreateTests.noAnswer
             case .refuse(let error): throw error
             case .hold: throw .other("held twice")
             }
+        case .info:
+            let (info, error) = lock.withLock { (info, lookupError) }
+            if let error { throw error }
+            return info.map { .info($0) } ?? .done
         default:
             return .done
         }
@@ -390,6 +438,11 @@ nonisolated struct RemoteCreateWaitTests {
             try await harness.pass(1)
         }
         let last = try #require(errors.last)
+        if last == Self.noAnswer {
+            // It looks once for the terminal it may have started.
+            try #require(await tab.clock.waitForSleepers(1))
+            await tab.clock.advance(by: .seconds(1))
+        }
         #expect(await tab.stopped()?.connection == .stopped(.createFailed(last)))
         #expect(server.createCount == errors.count)
     }

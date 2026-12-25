@@ -69,17 +69,22 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
     /// The gateway takes `GatewayCall.rawOutput`. An older one closes the
     /// connection on a call it can't decode, so it must not be sent there.
     public var readsRawOutput: Bool
+    /// The gateway passes a create's `requestID` on to the server. An older one drops it, so there
+    /// a repeated create could start a second terminal.
+    public var passesCreateIDs: Bool
 
-    public init(protocolVersion: Int, gatewayVersion: String, pid: Int32, key: GatewayKeyStatus, readsRawOutput: Bool = false) {
+    public init(protocolVersion: Int, gatewayVersion: String, pid: Int32, key: GatewayKeyStatus, readsRawOutput: Bool = false,
+                passesCreateIDs: Bool = false) {
         self.protocolVersion = protocolVersion
         self.gatewayVersion = gatewayVersion
         self.pid = pid
         self.key = key
         self.readsRawOutput = readsRawOutput
+        self.passesCreateIDs = passesCreateIDs
     }
 
     private enum CodingKeys: String, CodingKey {
-        case protocolVersion, gatewayVersion, pid, key, readsRawOutput
+        case protocolVersion, gatewayVersion, pid, key, readsRawOutput, passesCreateIDs
     }
 
     public init(from decoder: any Decoder) throws {
@@ -89,6 +94,7 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
         pid = try container.decode(Int32.self, forKey: .pid)
         key = try container.decode(GatewayKeyStatus.self, forKey: .key)
         readsRawOutput = try container.decodeIfPresent(Bool.self, forKey: .readsRawOutput) ?? false
+        passesCreateIDs = try container.decodeIfPresent(Bool.self, forKey: .passesCreateIDs) ?? false
     }
 }
 

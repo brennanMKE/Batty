@@ -207,7 +207,7 @@ struct RemoteSignInPreflightTests {
         #expect(kit.presenter.urls.count == 1)
         #expect(kit.presenter.query("max_age") == "300")
         try await settle(tab)
-        #expect(tab.remote?.terminalID == "new2")
+        #expect(tab.remote?.terminalID == "new1")
         #expect(sink.events.buffered.isEmpty)
         let open = try #require(await server.inner.opens.next())
         open.events(.frame(.replayEnd))

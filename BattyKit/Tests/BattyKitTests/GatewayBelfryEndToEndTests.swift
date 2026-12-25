@@ -274,7 +274,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
          pairing: PairingCoordinator.Limits? = nil, offersPIN: Bool = true, claimedPairingPin: KeyPin? = nil,
          prepaired: Bool = true, dataHub: DataHub? = nil,
          dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, account: AccountBinding? = nil,
-         limiterNow: (@Sendable () -> Date)? = nil) async throws {
+         instanceID: String? = nil, limiterNow: (@Sendable () -> Date)? = nil) async throws {
         self.dataClock = dataClock
         let provider = InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled)
         self.provider = provider
@@ -296,7 +296,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
         server = BelfryServer(
             configuration: try .init(host: "127.0.0.1", port: 0, identity: serverIdentity,
                                      info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: serverIdentity.pin.hex,
-                                                      platform: Self.platform, capabilities: Self.capabilities)),
+                                                      platform: Self.platform, capabilities: Self.capabilities, instanceID: instanceID)),
             provider: provider, devices: devices, pairing: coordinator, account: account, limiter: TerminalLimiter(limits: limits, now: limiterNow ?? { now }),
             dataHub: dataHub
         )

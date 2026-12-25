@@ -828,6 +828,9 @@ extension AppStateStore {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard terminalID != nil, runs, let command, let self, let tab, let remote = tab.remote else {
+                        if terminalID == nil, runs, let command, tab?.remote?.isNewTerminalUncertain == true {
+                            tab?.startupCommandDidNotRun(command, reason: .uncertainTerminal)
+                        }
                         completion?(terminalID != nil, false)
                         return
                     }

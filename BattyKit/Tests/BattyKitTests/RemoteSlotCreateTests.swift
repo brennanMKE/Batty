@@ -4,6 +4,7 @@
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
+import os
 import Testing
 
 /// Holds the first create until the test answers it or its caller is
@@ -101,11 +102,16 @@ nonisolated struct RemoteSlotCreateTests {
 
         /// The terminals the server lists; a create that isn't held makes `new2`.
         func serve(_ list: [TerminalInfo], capabilities: [String]? = nil) {
+            let made = OSAllocatedUnfairLock<[TerminalInfo]>(initialState: [])
             channel.inner.reply { call in
                 switch call {
                 case .device: .success(.device(DeviceInfo(deviceName: "Batty", keyHash: Fixtures.myKey, permissions: ["controlOwn"])))
-                case .terminals: .success(.terminals(list))
-                case .create: .success(.created(Fixtures.slotInfo("new2"), usage: nil))
+                case .terminals: .success(.terminals(list + made.withLock { $0 }))
+                case .create:
+                    made.withLock {
+                        $0 = [Fixtures.slotInfo("new2")]
+                        return .success(.created($0[0], usage: nil))
+                    }
                 case .info: capabilities.map { .success(.info(ServerInfo(name: "gordon", serverVersion: "1", keyHash: Fixtures.server.pin, capabilities: $0))) } ?? .success(.done)
                 default: .success(.done)
                 }
@@ -277,7 +283,7 @@ nonisolated struct RemoteSlotCreateTests {
         harness.expectLive(on: open, "new2")
         #expect(harness.channel.createCount == 2)
         let lists = harness.channel.inner.calls.buffered.filter { if case .terminals = $0 { true } else { false } }
-        #expect(lists.count == 2)
+        #expect(lists.count == 3, "before each create, and after the second")
     }
 
     @Test func aSlotsCreateLostRightAfterNetworkBackDoesNotPark() async throws {
@@ -354,6 +360,8 @@ nonisolated struct RemoteSlotCreateTests {
         #expect(harness.channel.createCount == 1)
     }
 
+    /// This server can't repeat it safely (`RemoteRepeatedCreateTests` has one
+    /// that can), so the Tab only looks for its terminal.
     @Test func aPlainCreateWithoutAnAnswerIsNeverSentAgain() async throws {
         let harness = Harness(request: .create(workingDirectory: "~", command: nil, labels: [:]))
         defer { harness.bridge.close() }
@@ -362,7 +370,10 @@ nonisolated struct RemoteSlotCreateTests {
         harness.bridge.networkAvailable(trigger: .network)
         harness.bridge.retryNow()
         harness.channel.answer(.failure(Self.noAnswer))
-        #expect(await harness.states.next { $0.connection != .connecting }?.connection == .stopped(.createFailed(Self.noAnswer)))
+        try #require(await harness.states.next { $0.connection != .connecting }?.connection == .reconnecting(attempt: 1))
+        try #require(await harness.clock.waitForSleepers(1))
+        await harness.clock.advance(by: .seconds(1))
+        #expect(await harness.states.next { $0.connection != .reconnecting(attempt: 1) }?.connection == .stopped(.createFailed(Self.noAnswer)))
         harness.bridge.networkAvailable(trigger: .network)
         harness.bridge.retryNow()
         #expect(harness.bridge.snapshot.connection == .stopped(.createFailed(Self.noAnswer)))

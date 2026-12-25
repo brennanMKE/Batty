@@ -101,6 +101,10 @@ nonisolated struct RemoteLostCreateTests {
         let server = ScriptedCreateServer([.refuse(Self.noAnswer)])
         let (harness, reports) = harness(server)
         let tab = harness.tab(Harness.byHand)
+        // This server can't repeat a create, so the Tab only looks for it.
+        try #require(await tab.clock.waitForSleepers(1))
+        #expect(reports.buffered.isEmpty)
+        await tab.clock.advance(by: .seconds(1))
         #expect(await tab.stopped()?.connection == .stopped(.createFailed(Self.noAnswer)))
         #expect(await reports.next() == .unanswered)
         tab.bridge.close()

@@ -691,7 +691,7 @@ struct GatewayBelfryRequestEndToEndTests {
         #expect(live.slotResolution == .created)
         #expect(live.observedSlot == nil)
         let listed = await world.harness.provider.terminals()
-        #expect(listed.count == 3 && listed.last?.labels == slot.labels && listed.last?.parent == nil)
+        #expect(listed.count == 3 && listed.last.map { RemoteTerminalBridgeTests.withoutCreateID($0.labels) } == slot.labels && listed.last?.parent == nil)
         #expect(!world.harness.provider.attachments.buffered.contains { $0.terminalID == child.id })
         bridge.close()
         tab.remoteBridge?.close()

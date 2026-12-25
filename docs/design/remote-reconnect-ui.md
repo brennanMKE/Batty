@@ -51,7 +51,7 @@ Not disconnected, and unchanged:
 
 ## 4. Where the user finds them
 
-No new surface. A terminal whose create got no answer, or got it after its Tab closed, is found here too: Batty remembers its id, or asks that server until a list settles it (#1204). In order of reach:
+No new surface. A terminal whose create got no answer, or got it after its Tab closed, is found here too: Batty remembers its id, or asks that server until a list settles it (#1204). A Tab that is still open looks for it first, by the `batty.create` label, and then sends the same create again, if the server is sure to start no second one (#1291). In order of reach:
 
 1. **Remote Terminals popover (⌘U).** A **Disconnected** group in each server's section, after Needs You and before Agents. Each row's bordered button is **Reconnect** (today's Control, renamed for these rows; same `.attach(terminalID:role: .controller)`). The "…" menu keeps Observe, Open in Split and End Remote Terminal. Return reconnects the selected row, as Return runs the primary button today.
 2. **Toolbar globe.** Unchanged. It already appears while a terminal this Mac started is running, so a disconnected one keeps it visible; it does not turn accent for it (accent stays for Needs You and a failed agent). Its accessibility value gains the count ("3 active, 2 disconnected").

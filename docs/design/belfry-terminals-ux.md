@@ -440,6 +440,8 @@ ProjectTab.runsOn: .projectDefault | .thisMac | .remote   // default .projectDef
 
 Labels on every terminal a Project creates: `batty.project=<Project id>` and
 `batty.slot=<pane index>.<tab index>`. Belfry labels fit (`[a-z0-9._-]` keys, 256-byte values).
+Every terminal that a remote Tab creates also has `batty.create=<random UUID>`, the create's
+`requestID`, by which the Tab finds it if the answer was lost (#1291). It says nothing about the user.
 
 ### What "default to remote" means in the open Session
 

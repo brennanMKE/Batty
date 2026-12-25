@@ -210,6 +210,8 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     /// presents UI. Unset, every request is answered `signInRequired`.
     private var tokenAnswerer: (@Sendable (GatewayTokenRequest) async -> GatewayTokenResponse.Result)?
     private let callIDs = CallIDs()
+    /// By the server's pin.
+    private let instances = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
     private let streamIDs = CallIDs()
     private let dataIDs = CallIDs()
 
@@ -384,9 +386,16 @@ nonisolated final class GatewayClient: @unchecked Sendable {
             }
         }
         switch result {
-        case .success(let reply): return reply
+        case .success(let reply):
+            if case .info(let target) = call, case .info(let info) = reply { instances.withLock { $0[target.pin] = info.instanceID } }
+            return reply
         case .failure(let error): throw error
         }
+    }
+
+    /// `ServerInfo.instanceID` as the server last said it, nil when nothing here has asked yet.
+    func lastInstanceID(pin: String) -> String? {
+        instances.withLock { $0[pin] }
     }
 
     /// Calls waiting for an answer; for tests.

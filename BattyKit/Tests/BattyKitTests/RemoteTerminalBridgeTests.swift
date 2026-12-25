@@ -573,7 +573,7 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(target == Self.server.target)
         #expect(body.columns == 100 && body.rows == 30)
         #expect(body.workingDirectory == "/srv")
-        #expect(body.labels == ["k": "v"])
+        #expect(Self.withoutCreateID(body.labels) == ["k": "v"])
         #expect(body.purpose == .interactive)
         #expect(open.terminalID == "new1")
         #expect(open.role == .controller)
@@ -610,7 +610,7 @@ nonisolated struct RemoteTerminalBridgeTests {
             return
         }
         #expect(body.tags == ["project.x"])
-        #expect(body.labels == ["batty.project": "p1"])
+        #expect(Self.withoutCreateID(body.labels) == ["batty.project": "p1"])
         #expect(body.client == "batty")
     }
 
@@ -1178,6 +1178,10 @@ nonisolated extension RemoteTerminalBridgeTests {
     /// The device call's key hash: this Mac's key, the same one the hello
     /// ack reports, so a slot's reconnect probe sees the terminal as own.
     static let myKey = ackKeyHash
+
+    /// Every create also has a label that names it.
+    static func withoutCreateID(_ labels: [String: String]) -> [String: String] { labels.filter { $0.key != RemoteSentCreate.label } }
+
     static let slot = ProjectSlotRequest(projectID: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!, paneIndex: 1, tabIndex: 0, workingDirectory: "~/Developer/Batty/src")
 
     static func slotInfo(_ id: String, creatorKey: String? = myKey, client: String? = "batty", controller: String? = nil, state: TerminalState = .running, created: TimeInterval = 0, labels: [String: String] = slot.labels) -> TerminalInfo {
@@ -1294,7 +1298,7 @@ nonisolated extension RemoteTerminalBridgeTests {
             Issue.record("expected a create")
             return
         }
-        #expect(body.labels == Self.slot.labels)
+        #expect(Self.withoutCreateID(body.labels) == Self.slot.labels)
         #expect(body.workingDirectory == "~/Developer/Batty/src")
     }
 
@@ -1312,7 +1316,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         }
         #expect(body.client == "batty-beta")
         #expect(body.tags == ["project.batty-app"])
-        #expect(body.labels == Self.taggedSlot.labels)
+        #expect(Self.withoutCreateID(body.labels) == Self.taggedSlot.labels)
     }
 
     @Test func projectSlotIgnoresExitedTerminals() async throws {
@@ -1711,7 +1715,7 @@ nonisolated extension RemoteTerminalBridgeTests {
             Issue.record("expected a create")
             return
         }
-        #expect(body.labels == Self.slot.labels)
+        #expect(Self.withoutCreateID(body.labels) == Self.slot.labels)
         #expect(body.workingDirectory == "~/Developer/Batty/src")
         let snapshot = harness.bridge.snapshot
         #expect(snapshot.slotResolution == .created)
@@ -1729,7 +1733,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         }
         #expect(body.client == "batty")
         #expect(body.tags == ["project.batty-app"])
-        #expect(body.labels == Self.slot.labels)
+        #expect(Self.withoutCreateID(body.labels) == Self.slot.labels)
     }
 
     @Test func startOwnCallsBackWithTheNewTerminalID() async throws {
