@@ -2,8 +2,8 @@
 
 import CoreServices
 import Foundation
-import Network
 import Testing
+import os
 @testable import BattyKit
 
 /// A real loopback listener per test. Every await is bounded by the hang
@@ -123,6 +123,107 @@ nonisolated struct StaticFileServerTests {
         await shutDown(second)
     }
 
+    /// The kernel's port table keeps a number for a while after nobody
+    /// listens on it: for a closed connection, as here, and for a virtual
+    /// machine's network. Nobody holds the port, so the server gets it.
+    @Test func aPortThatOnlyTheKernelStillRemembersCanBeServed() async throws {
+        let fixture = try StaticServerFixture()
+        defer { fixture.remove() }
+        let remembered = try RememberedLoopbackPort()
+        defer { remembered.reservation.release() }
+        let port = remembered.reservation.port
+        let server = try makeServer(fixture)
+        defer { server.stop() }
+        #expect(try await started(server, port: port) == port)
+        let response = try #require(await boundedValue { await RawHTTPTestClient.send(RawHTTPTestClient.get("/", port: port), port: port) } ?? nil)
+        #expect(response.status == 200)
+        await shutDown(server)
+    }
+
+    /// Larger than any socket buffer, so it takes many partial writes.
+    @Test func aLargeFileArrivesWhole() async throws {
+        let fixture = try StaticServerFixture()
+        defer { fixture.remove() }
+        let body = Data((0..<12_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        try body.write(to: fixture.root.appendingPathComponent("large.bin"))
+        let server = try makeServer(fixture)
+        defer { server.stop() }
+        let port = try await started(server)
+        let response = try #require(await boundedValue { await RawHTTPTestClient.send(RawHTTPTestClient.get("/large.bin", port: port), port: port) } ?? nil)
+        #expect(response.status == 200)
+        #expect(response.body == body)
+        await shutDown(server)
+    }
+
+    /// Browsers and dev tools leave at any moment: before the request, in the
+    /// middle of it, or with the answer under way.
+    @Test func clientsThatLeaveAtAnyMomentDoNotDisturbTheOthers() async throws {
+        let fixture = try StaticServerFixture()
+        defer { fixture.remove() }
+        try Data(count: 4_000_000).write(to: fixture.root.appendingPathComponent("large.bin"))
+        let server = try makeServer(fixture)
+        defer { server.stop() }
+        let port = try await started(server)
+        let requests = [
+            "", "GET / HT", RawHTTPTestClient.get("/large.bin", port: port), RawHTTPTestClient.get(ReloadScriptInjector.endpoint, port: port),
+        ]
+        for request in requests {
+            for resets in [true, false] {
+                let client = try #require(LoopbackBind.socket(type: SOCK_STREAM))
+                try #require(LoopbackBind.connect(client, port: port) == 0)
+                #expect(write(client, request, request.utf8.count) == request.utf8.count)
+                if resets { LoopbackBind.reset(client) } else { close(client) }
+            }
+        }
+        let response = try #require(await boundedValue { await RawHTTPTestClient.send(RawHTTPTestClient.get("/", port: port), port: port) } ?? nil)
+        #expect(response.status == 200)
+        await shutDown(server)
+    }
+
+    @Test func anAnswerReachesAClientThatHasClosedItsSide() async throws {
+        let fixture = try StaticServerFixture()
+        defer { fixture.remove() }
+        let server = try makeServer(fixture)
+        defer { server.stop() }
+        let port = try await started(server)
+        let received = await awaitBoundedValue { await HalfClosingClient.send(RawHTTPTestClient.get("/", port: port), port: port) }
+        #expect(String(decoding: received ?? Data(), as: UTF8.self).contains("<h1>index</h1>"))
+        await shutDown(server)
+    }
+
+    @Test func stopWhileStartingLeavesNoListener() async throws {
+        let fixture = try StaticServerFixture()
+        defer { fixture.remove() }
+        let stopper = OSAllocatedUnfairLock<StaticFileServer?>(initialState: nil)
+        let resolver = try #require(StaticFilePathResolver(root: fixture.root))
+        let server = StaticFileServer(resolver: resolver, injectsReloadScript: true) { _ in
+            stopper.withLock { $0 }?.stop()
+            return false
+        }
+        stopper.withLock { $0 = server }
+        let remembered = try RememberedLoopbackPort()
+        defer { remembered.reservation.release() }
+        let port = remembered.reservation.port
+        await #expect(throws: StaticServerError.bindFailed("stopped")) { try await started(server, port: port) }
+        #expect(await awaitBounded { await server.waitUntilStopped() })
+        #expect(!LoopbackListener.isAnswering(on: port))
+        stopper.withLock { $0 = nil }
+    }
+
+    @Test func aStoppedServerCanBeStartedAgainButARunningOneCannot() async throws {
+        let fixture = try StaticServerFixture()
+        defer { fixture.remove() }
+        let server = try makeServer(fixture)
+        defer { server.stop() }
+        _ = try await started(server)
+        await #expect(throws: StaticServerError.bindFailed("already started")) { try await started(server) }
+        await shutDown(server)
+        let port = try await started(server)
+        let response = try #require(await boundedValue { await RawHTTPTestClient.send(RawHTTPTestClient.get("/", port: port), port: port) } ?? nil)
+        #expect(response.status == 200)
+        await shutDown(server)
+    }
+
     @Test func requestCountCounts() async throws {
         let fixture = try StaticServerFixture()
         defer { fixture.remove() }
@@ -191,6 +292,25 @@ nonisolated struct StaticFileServerTests {
         #expect(await boundedValue { await RawHTTPTestClient.canConnect(host: address, port: port) } == false)
         #expect(await boundedValue { await RawHTTPTestClient.canConnect(host: "127.0.0.1", port: port) } == true)
         await shutDown(server)
+    }
+}
+
+/// Sends a request, closes its side, then reads to the end.
+nonisolated enum HalfClosingClient {
+    static func send(_ request: String, port: UInt16) async -> Data {
+        await withCheckedContinuation { continuation in
+            DispatchQueue(label: "HalfClosingClient").async {
+                var received = Data()
+                defer { continuation.resume(returning: received) }
+                guard let client = LoopbackBind.socket(type: SOCK_STREAM) else { return }
+                defer { close(client) }
+                guard LoopbackBind.connect(client, port: port) == 0 else { return }
+                _ = write(client, request, request.utf8.count)
+                shutdown(client, SHUT_WR)
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while case let count = read(client, &buffer, buffer.count), count > 0 { received.append(contentsOf: buffer[..<count]) }
+            }
+        }
     }
 }
 

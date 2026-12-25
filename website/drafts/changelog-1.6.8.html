@@ -69,6 +69,9 @@
                 <li><strong>“Needs your permission” right after “Done” isn't lost.</strong> Of two notifications that a program
                 sent within a second, only the first arrived. Now all do, up to five in five seconds, and the last one always.
                 With <strong>Keep terminals running when Batty quits</strong> off, it stays as it was. (#1174)</li>
+                <li><strong>A static server no longer finds a free port “in use”.</strong> With a virtual machine running,
+                    <code>batty server serve</code> and Restart could refuse a port that no program uses. This is about the
+                    server built into Batty, not PhotonHTTP. (#1295)</li>
                 <li><strong>Update Project can't crash Batty when the Session closes at that moment.</strong> (#1292)</li>
                 <li><strong>A program that reads the clipboard can't freeze Batty any more.</strong> When the text was copied
                 on another Mac and hadn't arrived, one read stopped every window, even where Settings refuses such reads.

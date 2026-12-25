@@ -23,7 +23,7 @@ public final class InAppStaticServerBackend: InProcessServerBackend {
     private let debouncer: StaticReloadDebouncer
     private var server: StaticServing?
     /// The server `stopServing()` stopped, until its listener has released
-    /// the port. `NWListener.cancel()` only requests the release.
+    /// the port. `stop()` only requests the release.
     private var releasingServer: StaticServing?
     private var watcher: DirectoryChangeWatching?
 
@@ -95,7 +95,7 @@ public final class InAppStaticServerBackend: InProcessServerBackend {
 
     /// Synchronous: the listener, every connection and the watcher are
     /// cancelled before this returns. The port is free only once the
-    /// listener reports `.cancelled`, which `resumeServing()` awaits.
+    /// listening socket is closed, which `resumeServing()` awaits.
     public func stopServing() {
         guard isServing || server != nil else { return }
         isServing = false
