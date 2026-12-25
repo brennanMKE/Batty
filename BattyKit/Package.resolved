@@ -23,7 +23,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/brennanMKE/libghostty-spm",
       "state" : {
-        "revision" : "6c08c6257ba3fe3e553bf110d308e85cfd15b44d"
+        "revision" : "ea1a575176cf89672a8d90c5cbb50294566d44c1"
       }
     },
     {

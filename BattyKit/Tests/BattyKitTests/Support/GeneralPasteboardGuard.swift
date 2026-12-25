@@ -20,17 +20,6 @@ nonisolated enum GeneralPasteboardGuard {
         try $isUseExpected.withValue(true, operation: body)
     }
 
-    /// For code outside Batty that reads the clipboard by itself. Throws rather
-    /// than write to the clipboard of whoever is using this Mac.
-    static func place(_ text: String) throws {
-        try expectingUse {
-            let pasteboard = NSPasteboard.general
-            try #require(pasteboard.name != .general)
-            pasteboard.clearContents()
-            pasteboard.setString(text, forType: .string)
-        }
-    }
-
     static func noteUse() {
         guard !isUseExpected else { return }
         let stack = Thread.callStackSymbols.dropFirst(3).prefix(25).joined(separator: "\n")

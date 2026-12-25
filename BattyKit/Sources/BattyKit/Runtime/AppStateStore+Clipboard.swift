@@ -34,12 +34,14 @@ extension AppStateStore {
 
     /// Routes `tab`'s clipboard confirmations through the app-wide read
     /// Setting, then the owning Session's per-kind policy (#0390, #0674).
-    /// Setting the route also forwards any request held before it ran. No
+    /// Setting the route also forwards any request held before it ran, so the
+    /// clipboard an allowed read takes its text from is set first. No
     /// resolvable store, tab or Session denies. `[weak tab]` avoids a retain
     /// cycle: the closure is stored on `tab.terminalDelegate`, which
     /// `TabRuntime` owns. Lives here rather than in `PaneView` so unit tests
     /// exercise the production closure (#0436).
     public func wireClipboardConfirmation(for tab: TabRuntime) {
+        tab.terminal.controller.clipboardReader = ProgramClipboard(clipboard: pasteRequests.clipboard, isRemote: tab.isRemote)
         tab.terminalDelegate.onClipboardReadConfirmationRequest = { [weak self, weak tab] kind, decide in
             guard let self, let tab else {
                 decide(false)

@@ -11,6 +11,7 @@ nonisolated final class FakeClipboard: ClipboardReading, @unchecked Sendable {
     private var callers: [Int: [CheckedContinuation<ClipboardContent?, Never>]] = [:]
     private var readCount = 0
     private var listsContent: Bool
+    private var listings = 0
     /// One value per read that started: the `changeCount` it is for.
     let started = AsyncMailbox<Int>()
 
@@ -21,7 +22,13 @@ nonisolated final class FakeClipboard: ClipboardReading, @unchecked Sendable {
     }
 
     var changeCount: Int { lock.withLock { count } }
-    var hasContent: Bool { lock.withLock { listsContent } }
+    var hasContent: Bool {
+        lock.withLock {
+            listings += 1
+            return listsContent
+        }
+    }
+    var isUntouched: Bool { lock.withLock { listings == 0 && readCount == 0 } }
     var reads: Int { lock.withLock { readCount } }
 
     func read() async -> ClipboardContent? {
