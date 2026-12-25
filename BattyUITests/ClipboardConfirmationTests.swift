@@ -20,9 +20,8 @@ nonisolated final class ClipboardConfirmationTests: XCTestCase {
         BattyUITestHarness.sweepSentinels()
     }
 
-    /// libghostty asks Batty to confirm a read only when the pasteboard holds
-    /// text; with it empty the read is answered "unavailable" upstream and the
-    /// delegate never runs. Seed it so every test exercises the confirmation path.
+    /// Batty's policy is asked before the pasteboard is looked at, so the tests
+    /// need no text for the dialog; an allowed read needs it for its answer.
     @MainActor
     private func seedPasteboard() {
         NSPasteboard.general.clearContents()

@@ -30,26 +30,51 @@ nonisolated final class SystemClipboard: ClipboardReading {
     /// cancelled, so their number is bounded.
     static let maximumWaitingReads = 4
 
-    private enum Admission { case start, join, refuse }
+    /// An ordinary read takes about a millisecond. One that takes longer than
+    /// this waits for a promise, and the next one no longer waits for it.
+    static let turnLimit: DispatchTimeInterval = .milliseconds(250)
+
+    private typealias Caller = CheckedContinuation<ClipboardContent?, Never>
+
+    private struct Read {
+        let id: UUID
+        var callers: [Caller]
+        var isLate = false
+    }
+
+    /// `NSPasteboard(name:)` returns one object per name, and two reads of it
+    /// at once crash AppKit. A program that writes and reads in turn would
+    /// cause that, so reads take turns, except behind one that is late.
+    private struct Reads {
+        /// By the `changeCount` each is for.
+        var running: [Int: Read] = [:]
+        /// Share the next read, of whatever the clipboard holds by then.
+        var next: [Caller] = []
+        var mayStart: Bool { running.values.allSatisfy(\.isLate) }
+    }
 
     private let name: NSPasteboard.Name?
     private let readContent: @Sendable (NSPasteboard.Name) -> ClipboardContent?
     private let didJoin: @Sendable () -> Void
-    /// The callers waiting for each read, by the `changeCount` it is for.
-    private let waiting = Mutex<[Int: [CheckedContinuation<ClipboardContent?, Never>]]>([:])
+    private let afterTurnLimit: @Sendable (@escaping @Sendable () -> Void) -> Void
+    private let reads = Mutex(Reads())
     /// Not Swift's cooperative pool: a blocked read would hold one of its few threads.
     private let queue = DispatchQueue(label: "co.sstools.Batty.clipboard-read", qos: .userInitiated, attributes: .concurrent)
 
-    /// `name` is nil for the general pasteboard. `readContent` and
-    /// `didJoin`, called when a caller shares a waiting read, are test seams.
+    /// `name` is nil for the general pasteboard. The others are test seams;
+    /// `didJoin` is called when a caller shares a read or waits for its turn.
     init(
         name: NSPasteboard.Name? = nil,
         readContent: @escaping @Sendable (NSPasteboard.Name) -> ClipboardContent? = { SystemClipboard.content(of: NSPasteboard(name: $0)) },
-        didJoin: @escaping @Sendable () -> Void = {}
+        didJoin: @escaping @Sendable () -> Void = {},
+        afterTurnLimit: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = {
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + SystemClipboard.turnLimit, execute: $0)
+        }
     ) {
         self.name = name
         self.readContent = readContent
         self.didJoin = didJoin
+        self.afterTurnLimit = afterTurnLimit
     }
 
     /// Goes through `NSPasteboard.general`, not `NSPasteboard(name: .general)`:
@@ -63,7 +88,7 @@ nonisolated final class SystemClipboard: ClipboardReading {
     /// isn't safe on two threads, so types are never asked for during a read.
     /// Asking under the lock keeps a read from starting meanwhile.
     var hasContent: Bool {
-        waiting.withLock { !$0.isEmpty || pasteboard.availableType(from: Self.types) != nil }
+        reads.withLock { !$0.running.isEmpty || pasteboard.availableType(from: Self.types) != nil }
     }
 
     /// Only files, not every URL: a copied link is pasted as its text.
@@ -83,32 +108,53 @@ nonisolated final class SystemClipboard: ClipboardReading {
 
     /// Calls for the same `changeCount` share one read.
     func read() async -> ClipboardContent? {
+        let count = NSPasteboard(name: resolvedName).changeCount
+        return await withCheckedContinuation { caller in
+            let joined = reads.withLock { reads in
+                if reads.running[count] != nil {
+                    reads.running[count]?.callers.append(caller)
+                    return true
+                }
+                reads.next.append(caller)
+                return !reads.mayStart
+            }
+            if joined { didJoin() } else { startNext() }
+        }
+    }
+
+    private func startNext() {
         let name = resolvedName
-        let count = NSPasteboard(name: name).changeCount
-        return await withCheckedContinuation { continuation in
-            let admission = waiting.withLock { waiting -> Admission in
-                if waiting[count] != nil {
-                    waiting[count]?.append(continuation)
-                    return .join
-                }
-                guard waiting.count < Self.maximumWaitingReads else { return .refuse }
-                waiting[count] = [continuation]
-                return .start
+        let (started, refused) = reads.withLock { reads -> ((count: Int, id: UUID)?, [Caller]) in
+            guard !reads.next.isEmpty, reads.mayStart else { return (nil, []) }
+            let callers = reads.next
+            reads.next = []
+            let count = NSPasteboard(name: name).changeCount
+            if reads.running[count] != nil {
+                reads.running[count]?.callers += callers
+                return (nil, [])
             }
-            switch admission {
-            case .join: didJoin()
-            case .refuse: continuation.resume(returning: nil)
-            case .start:
-                queue.async { [self] in
-                    var content = readContent(name)
-                    // Nothing was promised, so nothing is late. After a change it could be a
-                    // broken promise: keys typed behind that paste must not run without it.
-                    let pasteboard = NSPasteboard(name: name)
-                    if content == nil, pasteboard.availableType(from: Self.types) == nil, pasteboard.changeCount == count { content = .text("") }
-                    let callers = waiting.withLock { $0.removeValue(forKey: count) } ?? []
-                    for caller in callers { caller.resume(returning: content) }
-                }
+            guard reads.running.count < Self.maximumWaitingReads else { return (nil, callers) }
+            let id = UUID()
+            reads.running[count] = Read(id: id, callers: callers)
+            return ((count, id), [])
+        }
+        for caller in refused { caller.resume(returning: nil) }
+        guard let (count, id) = started else { return }
+        queue.async { [self] in
+            var content = readContent(name)
+            // Nothing was promised, so nothing is late. After a change it could be a
+            // broken promise: keys typed behind that paste must not run without it.
+            let pasteboard = NSPasteboard(name: name)
+            if content == nil, pasteboard.availableType(from: Self.types) == nil, pasteboard.changeCount == count { content = .text("") }
+            let callers = reads.withLock { $0.running.removeValue(forKey: count)?.callers } ?? []
+            for caller in callers { caller.resume(returning: content) }
+            startNext()
+        }
+        afterTurnLimit { [self] in
+            reads.withLock { reads in
+                if reads.running[count]?.id == id { reads.running[count]?.isLate = true }
             }
+            startNext()
         }
     }
 
