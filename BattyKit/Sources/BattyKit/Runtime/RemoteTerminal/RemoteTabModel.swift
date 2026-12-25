@@ -189,6 +189,8 @@ public final class RemoteTabModel {
     @ObservationIgnored var onProgramRequest: (@MainActor (RemoteProgramRequestEvent) -> Void)?
     /// The Tab's bridge found alerts while it listened. Set by `TabRuntime`.
     @ObservationIgnored var onAlerts: (@MainActor () -> Void)?
+    /// What rang while Batty was closed. Set by `TabRuntime`.
+    @ObservationIgnored var onMissedAlerts: (@MainActor (MissedAlertReport) -> Void)?
     /// Says *Read-only* to VoiceOver, once per burst.
     @ObservationIgnored var announceReadOnly: @MainActor () -> Void = {
         AccessibilityNotification.Announcement(String(localized: "Read-only")).post()

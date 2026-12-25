@@ -387,7 +387,7 @@ public final class TabRuntime: Identifiable {
                                        localhostResolver: remote.localhostResolver)
             let (bridge, session) = RemoteTerminalBridge.makeLive(
                 tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock, controls: remote.controls, network: remote.network,
-                knownDescription: remote.knownDescription, savedModes: remote.savedModes, isAgreed: remote.isAgreed, isAgreedToControl: remote.isAgreedToControl, acceptsProgramRequests: remote.acceptsProgramRequests
+                knownDescription: remote.knownDescription, savedModes: remote.savedModes, alertsReportedTo: remote.alertsReportedTo, isAgreed: remote.isAgreed, isAgreedToControl: remote.isAgreedToControl, acceptsProgramRequests: remote.acceptsProgramRequests
             ) { [weak model] snapshot in
                 DispatchQueue.main.async { MainActor.assumeIsolated { model?.apply(snapshot) } }
             } onLinkRequest: { [weak model] request in
@@ -404,6 +404,8 @@ public final class TabRuntime: Identifiable {
                 DispatchQueue.main.async { MainActor.assumeIsolated { model?.onProgramRequest?(event) } }
             } onAlerts: { [weak model] in
                 DispatchQueue.main.async { MainActor.assumeIsolated { model?.onAlerts?() } }
+            } onMissedAlerts: { [weak model] report in
+                DispatchQueue.main.async { MainActor.assumeIsolated { model?.onMissedAlerts?(report) } }
             }
             model.linkBridge = bridge
             self.remote = model
@@ -473,11 +475,15 @@ public final class TabRuntime: Identifiable {
         hostBridge?.observeAlerts { [weak self] in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.receiveListenedAlerts() } }
         }
+        hostBridge?.observeMissedAlerts { [weak self] missed in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.receiveMissedAlerts(.answered(missed)) } }
+        }
         if let model = self.remote {
             // With the model gone a link does nothing: the local opener
             // would open the server's path on this Mac.
             terminalDelegate.onOpenURL = { [weak model] text, kind in model?.openLink(text, kind: kind) }
             model.onAlerts = { [weak self] in self?.receiveListenedAlerts() }
+            model.onMissedAlerts = { [weak self] report in self?.receiveMissedAlerts(report) }
             model.onObservedGridChange = { [weak self] grid in self?.observedGridChanged(grid) }
             model.onDimsScreenChange = { [id] dimmed in TerminalHostStore.shared.setRemoteDimmed(dimmed, forTabID: id) }
             // Published from libghostty's delegate a main-queue turn later,
@@ -965,6 +971,33 @@ public final class TabRuntime: Identifiable {
             case .notification(let title, let body): receiveDesktopNotification(title: title, body: body, at: now)
             }
         }
+    }
+
+    /// Set with the other terminal signals (`AppStateStore.wireTerminalSignals(for:)`).
+    @ObservationIgnored var onMissedAlerts: ((TabRuntime, MissedAlertReport) -> Void)?
+
+    private func receiveMissedAlerts(_ report: MissedAlertReport) {
+        onMissedAlerts?(self, report)
+    }
+
+    /// What rang while Batty was closed counts as one alert: the last
+    /// notification, or a bell when there was none. Returns its text and time.
+    func noteMissedAlerts(_ missed: MissedAlerts, now: Date = Date()) -> (message: String?, source: BellSource, at: Date)? {
+        let (message, source, date): (String?, BellSource, Date)
+        if let notification = missed.notification {
+            (message, source, date) = (Self.formatNotification(title: notification.title, body: notification.body), .osc, notification.at)
+        } else if let bellAt = missed.bellAt {
+            (message, source, date) = (nil, .bell, bellAt)
+        } else {
+            return nil
+        }
+        let at = min(date, now)
+        bellCount += 1
+        if lastBellAt.map({ $0 <= at }) ?? true {
+            lastBellAt = at
+            lastBellMessage = message
+        }
+        return (message, source, at)
     }
 
     func receiveRingBell(at: Date) {

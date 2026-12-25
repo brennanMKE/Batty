@@ -198,9 +198,11 @@ struct RemoteTabRestoreTests {
 
     /// A launch with a local Session in front and remote Tabs `t1` and `t2`
     /// behind it, `t2` in a hidden Pane, on a server that is free to control.
-    private func launch(optIn: Bool = true) throws -> (AppStateStore, RemoteServerDirectory, FakeRemoteChannel) {
+    private func launch(optIn: Bool = true, alertsReportedTo: UInt64? = nil) throws -> (AppStateStore, RemoteServerDirectory, FakeRemoteChannel) {
         func pane(_ terminal: String, hidden: Bool) -> HostLayoutSnapshot.Node {
-            .pane(HostLayoutSnapshot.Pane(id: UUID(), isHidden: hidden, activeTabID: nil, tabs: [Self.remoteTab(UUID(), terminal: terminal)]))
+            var tab = Self.remoteTab(UUID(), terminal: terminal)
+            tab.remote?.alertsReportedTo = alertsReportedTo
+            return .pane(HostLayoutSnapshot.Pane(id: UUID(), isHidden: hidden, activeTabID: nil, tabs: [tab]))
         }
         let front = Self.session(.pane(HostLayoutSnapshot.Pane(id: UUID(), isHidden: false, activeTabID: nil, tabs: [HostLayoutSnapshot.Tab(id: UUID())])))
         let behind = Self.session(.split(id: UUID(), direction: .horizontal, ratio: 0.5, first: pane("t1", hidden: false), second: pane("t2", hidden: true)))
@@ -267,6 +269,26 @@ struct RemoteTabRestoreTests {
             #expect(rows.contains { $0.source == .osc && $0.message?.contains("done") == true })
             #expect(rows.allSatisfy { !$0.seen })
         }
+    }
+
+    /// Both rang while Batty was closed (#1008): a row each, one banner.
+    @Test func whatRangWhileBattyWasClosedArrivesOnce() async throws {
+        defer { testDefaults.tearDown() }
+        let (store, directory, channel) = try launch(alertsReportedTo: 3)
+        defer { store.remoteTerminalRegistry.stop() }
+        let notifier = SpyBellNotifier()
+        store.notifier = notifier
+        directory.replace(with: [Self.paired(shortName: "gordon")])
+        for _ in 0..<2 {
+            #expect(notifier.summaries.isEmpty)
+            let open = try #require(await channel.opens.next())
+            open.replay("$ \u{07}\u{1B}]9;ask \(open.terminalID)\u{07}")
+            await mainTurn()
+            #expect(store.bellFeed.entries.contains { $0.message == "ask \(open.terminalID)" && !$0.seen })
+        }
+        #expect(store.bellFeed.entries.count == 2)
+        #expect(notifier.postedEntries.isEmpty)
+        #expect(notifier.summaries.map(\.body) == ["2 tabs rang while Batty was closed."])
     }
 
     @Test func aMutedSessionsBellAddsNone() async throws {

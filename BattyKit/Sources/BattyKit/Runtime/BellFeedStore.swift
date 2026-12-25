@@ -267,10 +267,17 @@ public final class BellFeedStore {
         return evicted
     }
 
+    /// Above every row that isn't newer, for an alert from the time Batty was
+    /// closed. One that arrives now goes on top whatever the times say: with the
+    /// Mac's clock set back, the rows there would lie in the future.
+    private static func place(of entry: BellFeedEntry, in entries: [BellFeedEntry]) -> Int {
+        entries.firstIndex { $0.timestamp <= entry.timestamp } ?? entries.count
+    }
+
     @discardableResult
-    public func record(_ entry: BellFeedEntry) -> BellFeedEntry {
+    public func record(_ entry: BellFeedEntry, byTime: Bool = false) -> BellFeedEntry {
         var updated = entries
-        updated.insert(entry, at: 0)
+        updated.insert(entry, at: byTime ? Self.place(of: entry, in: updated) : 0)
         let evicted = Self.evictOverCap(&updated, keeping: entry.id)
         entries = updated
         if entry.seen, entry.tabID != BellFeedEntry.systemID { openReadIDs.insert(entry.id) }
@@ -370,14 +377,15 @@ public final class BellFeedStore {
     /// "collapse it to the latest one" means the feed row moves to the top
     /// with a refreshed time, not that it stays put. `seen`, `id`, and
     /// `summary` are left untouched: the point is this is still the *same*
-    /// unread thing, just rung again.
+    /// unread thing, just rung again. With `byTime`, for an alert from while
+    /// Batty was closed, the time never moves back and decides the place.
     ///
     /// Read and unread never merge with each other. An unread `entry` merges
     /// into an unread row. A read one (the front Tab, with Batty in the
     /// background) merges into a row in `openReadIDs`, so a run of the same
     /// bell gives one row and one banner until the user comes back.
     @discardableResult
-    public func recordOrCollapse(_ entry: BellFeedEntry, collapseWindow: TimeInterval = collapseWindow) -> RecordOutcome {
+    public func recordOrCollapse(_ entry: BellFeedEntry, byTime: Bool = false, collapseWindow: TimeInterval = collapseWindow) -> RecordOutcome {
         guard entry.tabID != BellFeedEntry.systemID else {
             return .recorded(record(entry))
         }
@@ -388,15 +396,15 @@ public final class BellFeedStore {
                 && candidate.message == entry.message
                 && abs(entry.timestamp.timeIntervalSince(candidate.firstOccurrenceAt)) <= collapseWindow
         }) else {
-            return .recorded(record(entry))
+            return .recorded(record(entry, byTime: byTime))
         }
         // One whole-array write: a remove-then-insert would pass through a
         // state without the row and flip the aggregates twice.
         var reordered = entries
         var collapsed = reordered.remove(at: matchIndex)
         collapsed.repeatCount += 1
-        collapsed.timestamp = entry.timestamp
-        reordered.insert(collapsed, at: 0)
+        collapsed.timestamp = byTime ? max(collapsed.timestamp, entry.timestamp) : entry.timestamp
+        reordered.insert(collapsed, at: byTime ? Self.place(of: collapsed, in: reordered) : 0)
         entries = reordered
         return .collapsed(collapsed)
     }

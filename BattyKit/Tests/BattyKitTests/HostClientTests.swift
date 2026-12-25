@@ -162,6 +162,11 @@ nonisolated struct HostClientTests {
         #expect(await events.next() == .snapshot(Data("b".utf8)))
         #expect(await events.next() == .attached)
         #expect(transport.shellPID == 31)
+        var ranMeanwhile = info
+        ranMeanwhile.missedAlerts = MissedAlerts(.notification(title: "", body: "ask"), at: Date(timeIntervalSince1970: 5))
+        helper.send(.attached(ranMeanwhile))
+        #expect(await events.next() == .missedAlerts(try #require(ranMeanwhile.missedAlerts)))
+        #expect(await events.next() == .attached)
         helper.close()
     }
 

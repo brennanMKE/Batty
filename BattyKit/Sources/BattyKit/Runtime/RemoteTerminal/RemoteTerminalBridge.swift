@@ -187,6 +187,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Alerts that the listener found. Of a drawn Tab only the notifications:
     /// its surface rings the bells, but drops notifications that come too fast.
     private let alerts: TerminalAlertRelay
+    /// Hears what rang while Batty was closed. Called under `lock`, so it must
+    /// only queue.
+    private let onMissedAlerts: @Sendable (MissedAlertReport) -> Void
+    /// A restored Tab still has to say whether there was anything.
+    private var owesMissedAlerts = false
+    /// When the terminal last printed, by the server's list. Belfry gives no
+    /// time for an alert, and a program that waits prints nothing after it.
+    private var lastOutputAt: Date?
     /// What a controller attach advertises (Belfry 0168, 0187).
     static let controllerAdvertisement = advertisement(acceptsProgramRequests: takesProgramRequests)
 
@@ -220,6 +228,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         didSet {
             overWasShown = Self.isOver(connection) && onScreen
             if case .live = connection {} else { isSilent = false }
+            switch connection {
+            case .unreachable, .reconnecting: missedAlertsWaitLocked()
+            case .stopped: tellMissedAlertsLocked()
+            case .connecting, .live, .ended: break
+            }
             endAnsweredTryLocked()
         }
     }
@@ -506,9 +519,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The last description update started, so tests can await it.
     var pendingDescriptionUpdate: Task<Void, Never>? { lock.withLock { descriptionTask } }
 
-    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, knownDescription: String? = nil, savedModes: SavedTerminalModes? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, acceptsProgramRequests: Bool = RemoteTerminalBridge.takesProgramRequests, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }, onProgramRequest: @escaping @Sendable (RemoteProgramRequestEvent) -> Void = { _ in }, onAlerts: @escaping @Sendable () -> Void = {}) {
+    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, knownDescription: String? = nil, savedModes: SavedTerminalModes? = nil, alertsReportedTo: UInt64? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, acceptsProgramRequests: Bool = RemoteTerminalBridge.takesProgramRequests, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }, onProgramRequest: @escaping @Sendable (RemoteProgramRequestEvent) -> Void = { _ in }, onAlerts: @escaping @Sendable () -> Void = {}, onMissedAlerts: @escaping @Sendable (MissedAlertReport) -> Void = { _ in }) {
         self.tabID = tabID
         self.alerts = TerminalAlertRelay(clock: clock, announce: onAlerts)
+        self.onMissedAlerts = onMissedAlerts
+        listener = RemoteOutputListener(alertsReportedTo: alertsReportedTo)
         self.savedModes = savedModes
         self.onLinkRequest = onLinkRequest
         self.acceptsProgramRequests = acceptsProgramRequests
@@ -534,6 +549,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             terminalID = id
             role = savedRole
             restoring = true
+            owesMissedAlerts = alertsReportedTo != nil
         case .projectSlot:
             role = .controller
         case .runMember(let id):
@@ -562,8 +578,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         answeredTryDone?()
     }
 
-    static func makeLive(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel = GatewayClient.shared, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, knownDescription: String? = nil, savedModes: SavedTerminalModes? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, acceptsProgramRequests: Bool = RemoteTerminalBridge.takesProgramRequests, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }, onProgramRequest: @escaping @Sendable (RemoteProgramRequestEvent) -> Void = { _ in }, onAlerts: @escaping @Sendable () -> Void = {}) -> (RemoteTerminalBridge, InMemoryTerminalSession) {
-        let bridge = RemoteTerminalBridge(tabID: tabID, server: server, request: request, channel: channel, clock: clock, controls: controls, network: network, knownDescription: knownDescription, savedModes: savedModes, isAgreed: isAgreed, isAgreedToControl: isAgreedToControl, acceptsProgramRequests: acceptsProgramRequests, onStateChange: onStateChange, onLinkRequest: onLinkRequest, onProgramRequest: onProgramRequest, onAlerts: onAlerts)
+    static func makeLive(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel = GatewayClient.shared, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, knownDescription: String? = nil, savedModes: SavedTerminalModes? = nil, alertsReportedTo: UInt64? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, acceptsProgramRequests: Bool = RemoteTerminalBridge.takesProgramRequests, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }, onProgramRequest: @escaping @Sendable (RemoteProgramRequestEvent) -> Void = { _ in }, onAlerts: @escaping @Sendable () -> Void = {}, onMissedAlerts: @escaping @Sendable (MissedAlertReport) -> Void = { _ in }) -> (RemoteTerminalBridge, InMemoryTerminalSession) {
+        let bridge = RemoteTerminalBridge(tabID: tabID, server: server, request: request, channel: channel, clock: clock, controls: controls, network: network, knownDescription: knownDescription, savedModes: savedModes, alertsReportedTo: alertsReportedTo, isAgreed: isAgreed, isAgreedToControl: isAgreedToControl, acceptsProgramRequests: acceptsProgramRequests, onStateChange: onStateChange, onLinkRequest: onLinkRequest, onProgramRequest: onProgramRequest, onAlerts: onAlerts, onMissedAlerts: onMissedAlerts)
         let session = InMemoryTerminalSession(
             write: { [weak bridge] data in bridge?.handleWrite(data) },
             resize: { [weak bridge] viewport in bridge?.handleResize(viewport) }
@@ -1438,6 +1454,17 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
+    /// For the layout snapshot: every alert up to here was reported.
+    var persistedAlertPosition: UInt64? {
+        lock.withLock { listener.alertsReportedTo }
+    }
+
+    /// The layout is saved for the last time: the next launch needs only the
+    /// output after this.
+    func noteAlertsHeard() {
+        lock.withLock { listener.noteAllHeard() }
+    }
+
     /// Asks the server for the terminal's state and who controls it, so an
     /// attach never takes control from another client: `wanted` controller
     /// becomes observer while someone else holds control. A server that
@@ -1504,6 +1531,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let observed = mayControl ? nil : ObservedSlot.of(info, myKeyHash: myKeyHash, myClient: clientName)
         lock.withLock {
             self.control = controlInfo
+            lastOutputAt = info.lastOutputAt
             // No stream is open yet and a new attach gets no metadata
             // replay, so the list's folder and description are the newest there are.
             seedFromInfoLocked(info)
@@ -1743,6 +1771,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case .gone:
             stop(.gone)
         case .exited(let code):
+            await hearEndedOutput()
+            guard !Task.isCancelled else { return }
             // One that ended before this Tab controlled it isn't this Tab's to forget.
             endedWhileAway(exitCode: code, savedRole: lock.withLock { mayForgetLocked } ? role : .observer)
         case .stop(let reason):
@@ -1789,6 +1819,27 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         guard let snapshot else { return }
         logger.notice("\(self.logLabel, privacy: .public) ended while away code=\(exitCode, privacy: .public)")
         onStateChange(snapshot)
+    }
+
+    /// Of a Tab that nobody has looked at, whose terminal ended while Batty was
+    /// closed: finds what rang before the end. Nothing is drawn; the first
+    /// showing reads the output again for that.
+    private func hearEndedOutput() async {
+        guard let (id, reportedTo) = lock.withLock({ () -> (String, UInt64)? in
+            guard listening == .opening, let terminalID, let position = listener.alertsReportedTo else { return nil }
+            return (terminalID, position)
+        }) else { return }
+        guard case .success(.terminalStatuses(let answers)) = await answer(to: .terminalStatuses(server.target, ids: [id])),
+              let end = answers.first(where: { $0.id == id })?.record?.outputOffset, end > reportedTo,
+              !Task.isCancelled, case .output(let output, let end?) = await readEndedOutput() else { return }
+        let count = UInt64(output.bytes.count)
+        lock.withLock {
+            guard !closed, !Task.isCancelled, listening == .opening, end >= count else { return }
+            listener.startStream()
+            listener.startReplay(at: ReplayPosition(start: end - count, end: end, truncated: false, droppedBytes: 0))
+            listener.replay(output.bytes)
+            _ = listener.endReplay()
+        }
     }
 
     private func startReadingEndedOutputLocked(savedRole: TerminalRole) {
@@ -1877,6 +1928,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             switch status {
             case .success(.terminalStatuses(let answers)):
                 let answer = answers.first { $0.id == id }
+                if let last = answer?.record?.lastOutputAt ?? answer?.record?.endedAt { lock.withLock { lastOutputAt = last } }
                 // A record written before the end has an older offset.
                 return .output(raw, end: answer?.state == .exited ? answer?.record?.outputOffset : nil)
             case .success:
@@ -1910,6 +1962,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             guard awaitsEndedOutputLocked(generation) else { return nil }
             endedOutput = outcome
             readsEndedOutput = false
+            missedAlertsWaitLocked()
             if outcome == .unavailable, readsEndedOutputAgain, let endedSavedRole {
                 startReadingEndedOutputLocked(savedRole: endedSavedRole)
             }
@@ -1944,6 +1997,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             if let position { listener.startReplay(at: position) }
             listener.replay(output.bytes)
             hearDrawnLocked(listener.endReplay(), ringsOnSurface: reply.unseenFrom != nil)
+            tellMissedAlertsLocked()
             hasAttached = true
             hasDrawn = true
             if join == .rebuild {
@@ -2431,6 +2485,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 let reply = replyLocked(pendingReplay, join: join, position: streamPosition, since: streamSince, sentSavedOffset: streamSentSavedOffset)
                 let (replay, unseenFrom, modes, skipped) = (reply.data, reply.unseenFrom, reply.modes, reply.skipped)
                 hearDrawnLocked(listener.endReplay(), ringsOnSurface: unseenFrom != nil)
+                tellMissedAlertsLocked()
                 pendingReplay = Data()
                 // The surface must have the controller's grid first; a
                 // controller's own grid is the surface's.
@@ -3736,7 +3791,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let starts = lock.withLock { () -> Bool in
             guard !closed, requested, !begun, listensUnshown, viewport == nil, listening == .none else { return false }
             listening = .opening
-            listener = RemoteOutputListener(savedModes: savedModes)
+            listener = RemoteOutputListener(savedModes: savedModes, alertsReportedTo: listener.alertsReportedTo)
             listenDone = done
             startTryLocked()
             return true
@@ -3753,6 +3808,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             listening = .none
             dropListeningStreamLocked()
             restoreSavedRoleLocked()
+            if outcome == .over { tellMissedAlertsLocked() } else { missedAlertsWaitLocked() }
             return done
         }
         guard let failed else { return false }
@@ -3766,6 +3822,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let live = lock.withLock { () -> (RemoteTerminalSnapshot, TerminalRole, (@Sendable (RemoteListenOutcome) -> Void)?)? in
             guard isCurrentLocked(generation), listening != .none else { return nil }
             alerts.add(listener.endReplay())
+            tellMissedAlertsLocked()
             listening = .on
             wasLive = true
             replayDone = true
@@ -4009,6 +4066,20 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// bells itself, but not in a replay that it takes for old.
     private func hearDrawnLocked(_ found: [TerminalAlert], ringsOnSurface: Bool = true) {
         alerts.add(ringsOnSurface ? found.filter { $0 != .bell } : found)
+    }
+
+    /// Under the lock, once the first replay has been read, or when there is none.
+    private func tellMissedAlertsLocked() {
+        let now = clock.now
+        let missed = listener.takeMissed(at: min(lastOutputAt ?? now, now))
+        guard owesMissedAlerts || missed != nil else { return }
+        owesMissedAlerts = false
+        onMissedAlerts(.answered(missed))
+    }
+
+    /// Under the lock: the server can't be asked now, so others needn't wait.
+    private func missedAlertsWaitLocked() {
+        if owesMissedAlerts { onMissedAlerts(.waits) }
     }
 
     /// The alerts found since the last call.

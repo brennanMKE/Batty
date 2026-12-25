@@ -120,6 +120,37 @@ nonisolated struct HostHandoffStateTests {
         #expect(try PropertyListDecoder().decode(HostHandoffState.self, from: older).sessions[1].inputReceived == nil)
     }
 
+    /// The first update to this version: 1.6.7's helper noted nothing.
+    @Test func stateWithoutMissedAlertsDecodes() throws {
+        let unchanged = Self.sampleState()
+        var state = unchanged
+        state.sessions[1].missedAlerts = MissedAlerts(.notification(title: "", body: "ask"), at: Date(timeIntervalSince1970: 7))
+        let encoded = try PropertyListEncoder().encode(state)
+        #expect(try PropertyListDecoder().decode(HostHandoffState.self, from: encoded) == state)
+        #expect(try PropertyListDecoder().decode(OlderState.self, from: encoded).sessions[1].pendingInput == Data("ls\n".utf8))
+        var plist = try #require(try PropertyListSerialization.propertyList(from: encoded, format: nil) as? [String: Any])
+        var sessions = try #require(plist["sessions"] as? [[String: Any]])
+        #expect(sessions[1].removeValue(forKey: "missedAlerts") != nil)
+        plist["sessions"] = sessions
+        let older = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+        #expect(try PropertyListDecoder().decode(HostHandoffState.self, from: older) == unchanged)
+    }
+
+    /// Notes that can't be read cost the notes, never the Sessions.
+    @Test(arguments: [true, false])
+    func damagedMissedAlertsDoNotFailTheState(isText: Bool) throws {
+        let damage: Any = isText ? "text" : ["bellAt": "soon", "notification": 5]
+        var state = Self.sampleState()
+        state.sessions[1].missedAlerts = MissedAlerts(.bell, at: Date(timeIntervalSince1970: 7))
+        var plist = try #require(try PropertyListSerialization.propertyList(from: PropertyListEncoder().encode(state), format: nil) as? [String: Any])
+        var sessions = try #require(plist["sessions"] as? [[String: Any]])
+        sessions[1]["missedAlerts"] = damage
+        plist["sessions"] = sessions
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+        state.sessions[1].missedAlerts = MissedAlerts()
+        #expect(try PropertyListDecoder().decode(HostHandoffState.self, from: data) == state)
+    }
+
     /// What a helper from before the field reads of a Session.
     private struct OlderState: Decodable {
         struct Session: Decodable {

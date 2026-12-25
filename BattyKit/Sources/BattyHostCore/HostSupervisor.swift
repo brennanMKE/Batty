@@ -322,6 +322,9 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
         var info = session.info()
         info.inputReceived = received
         client.send(.attached(info))
+        // In the same turn as the attach, so an alert is either in this or in
+        // the output that follows, never in both.
+        session.missedAlerts = nil
         if let status = session.exitStatus {
             client.send(.exited(HostExited(sessionID: session.id, status: status, runtimeMilliseconds: session.runtimeMilliseconds)))
         } else if session.modes.alternateScreenActive, session.masterFD >= 0 {
@@ -348,6 +351,7 @@ public nonisolated final class HostSupervisor: @unchecked Sendable {
     // MARK: - Output and backpressure
 
     private func forward(_ chunk: Data, from session: PTYSession) {
+        session.hear(chunk, at: dependencies.scheduler.now)
         guard let client = session.attachedClient else {
             observer?(.buffered(session.id, bytes: chunk.count))
             return

@@ -41,6 +41,7 @@ Press `Cmd-Shift-B` (or click the toolbar bell button) to open the bell feed pop
 - Click a row to jump to the tab — selection and focus follow automatically.
 - Entries for closed tabs, panes, or sessions disappear on their own. You won't see a stale row pointing at something that's gone.
 - With [Keep terminals running](13-keep-terminals-running.md) on, unread rows and their badges are back when Batty opens again. Read rows aren't.
+- What rang while Batty was closed is there too, one row for each tab, with the time it rang. If several tabs rang while Batty isn't in front, one macOS notification says how many.
 
 ## Muting a session
 

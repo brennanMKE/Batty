@@ -198,6 +198,11 @@ nonisolated struct TerminalAlertScannerTests {
             let whole = scan(data)
             let cut = Int(random.next() % UInt64(data.count + 1))
             #expect(scan(data.prefix(cut), data.dropFirst(cut)) == whole)
+            // Without the quick path for control sequences.
+            var slow = TerminalAlertScanner()
+            var found: [TerminalAlert] = []
+            for byte in data { slow.feed(Data([byte])) { alert, _ in found.append(alert) } }
+            #expect(found == whole.map(\.alert))
         }
     }
 }

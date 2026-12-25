@@ -28,6 +28,10 @@ public protocol BellNotifying: AnyObject {
     /// same tap path as every other notification.
     func postFootprintWarning(title: String, body: String, identifier: String)
 
+    /// Posts one notification for several Tabs that rang while Batty was
+    /// closed. A tap opens `newest`. `withdraw(entryIDs:)` takes it back by `id`.
+    func postMissedSummary(_ body: String, newest: BellFeedEntry, id: UUID)
+
     /// Posts the system notification for a Session Reminder that came due,
     /// under `ScheduledReminderNotification.identifier(for: reminderID)` so
     /// it replaces the Reminder's scheduled request. `userInfo` carries the
@@ -48,6 +52,7 @@ extension BellNotifying {
     /// don't need updating for a path most of them don't touch.
     public func withdraw(entryIDs: [UUID]) {}
     public func postFootprintWarning(title: String, body: String, identifier: String) {}
+    public func postMissedSummary(_ body: String, newest: BellFeedEntry, id: UUID) {}
     public func postReminder(_ fired: FiredReminder, projectID: UUID?, sessionTitle: String) {}
     public func scheduleReminder(_ notification: ScheduledReminderNotification) {}
     public func removeScheduledReminders(ids: [UUID]) {}
@@ -153,6 +158,16 @@ public final class BellNotifier: BellNotifying {
     /// while Batty is active would duplicate a warning the user can already
     /// see.
     public func postFootprintWarning(title: String, body: String, identifier: String) {
+        postFromBatty(title: title, body: body, identifier: identifier, userInfo: [Self.entryIdUserInfoKey: identifier])
+    }
+
+    /// Only with Batty in the background, like the footprint warning: in front,
+    /// the rows and badges are in view.
+    public func postMissedSummary(_ body: String, newest: BellFeedEntry, id: UUID) {
+        postFromBatty(title: "Batty", body: body, identifier: id.uuidString, userInfo: Self.bellUserInfo(for: newest))
+    }
+
+    private func postFromBatty(title: String, body: String, identifier: String, userInfo: [String: String]) {
         guard SettingsPreference.resolvedSystemNotifications() else { return }
         guard !NSApplication.shared.isActive else { return }
         let content = UNMutableNotificationContent()
@@ -161,7 +176,7 @@ public final class BellNotifier: BellNotifying {
         if SettingsPreference.resolvedBellSound() {
             content.sound = .default
         }
-        content.userInfo = [Self.entryIdUserInfoKey: identifier]
+        content.userInfo = userInfo
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         center.add(request, withCompletionHandler: nil)
     }

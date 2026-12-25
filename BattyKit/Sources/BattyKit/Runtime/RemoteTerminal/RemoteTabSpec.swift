@@ -20,6 +20,8 @@ public struct RemoteTabSpec {
     var knownDescription: String? = nil
     /// The modes a restored Tab's terminal had when Batty last saw it.
     var savedModes: SavedTerminalModes? = nil
+    /// Every alert up to this output offset was reported before the relaunch.
+    var alertsReportedTo: UInt64? = nil
     /// The user allowed this Tab to show and control the terminal that its
     /// attach or restore names, which another program may have started. Never
     /// says anything about another Tab, terminal or server.

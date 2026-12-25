@@ -644,6 +644,87 @@ nonisolated struct HostSupervisorTests {
         client.resumeReading()
         #expect(await harness.event { $0 == .readingResumed(created.id) } != nil)
     }
+
+    // MARK: - Alerts that nobody hears (#1008)
+
+    /// A Terminal Session whose client is gone.
+    private func detached(_ harness: SupervisorHarness, sending text: String = "") async throws -> (id: UUID, shell: Int32) {
+        let client = try #require(await harness.connectedClient())
+        let created = try #require(await harness.create(on: client))
+        let shell = try #require(harness.spawner.shell(0)).shellFD
+        if !text.isEmpty {
+            FakeShellReader.write(fd: shell, text)
+            #expect(await client.output(of: created.id, containing: String(text.suffix(1))) != nil)
+        }
+        client.close()
+        #expect(await harness.event { $0 == .clientClosed } != nil)
+        return (created.id, shell)
+    }
+
+    private func write(_ text: String, to session: (id: UUID, shell: Int32), _ harness: SupervisorHarness) async {
+        FakeShellReader.write(fd: session.shell, text)
+        var left = text.utf8.count
+        while left > 0, case .buffered(_, let bytes)? = await harness.event({ if case .buffered = $0 { true } else { false } }) { left -= bytes }
+    }
+
+    private func attach(_ client: TestFrameClient, _ id: UUID) async throws -> HostSessionInfo {
+        client.send(.attach(sessionID: id))
+        guard case .attached(let info)? = await client.next(where: isAttached) else { throw CancellationError() }
+        return info
+    }
+
+    @Test func anAlertWithoutAClientIsToldOnceWithItsTime() async throws {
+        let harness = SupervisorHarness()
+        let session = try await detached(harness, sending: "\u{07}\u{1B}]9;heard\u{07}$")
+        #expect(harness.supervisor.sessionInfos.first?.missedAlerts == nil, "the client had it")
+        harness.scheduler.moveClock(by: 60)
+        let bellAt = harness.scheduler.now
+        await write("\u{07}", to: session, harness)
+        harness.scheduler.moveClock(by: 60)
+        await write("\u{1B}]9;first\u{07}", to: session, harness)
+        harness.scheduler.moveClock(by: 60)
+        let at = harness.scheduler.now
+        await write("\u{1B}]777;notify;Claude;ask\u{07}", to: session, harness)
+        harness.scheduler.moveClock(by: 3600)
+        let missed = MissedAlerts(bellAt: bellAt, notification: .init(title: "Claude", body: "ask", at: at))
+        // Asking for the list takes nothing away.
+        for _ in 0..<2 { #expect(harness.supervisor.sessionInfos.first?.missedAlerts == missed) }
+
+        let client = try #require(await harness.connectedClient())
+        #expect(try await attach(client, session.id).missedAlerts == missed)
+        #expect(try await attach(client, session.id).missedAlerts == nil)
+        FakeShellReader.write(fd: session.shell, "\u{07}x")
+        #expect(await client.output(of: session.id, containing: "x") != nil)
+        client.close()
+        #expect(await harness.event { $0 == .clientClosed } != nil)
+        #expect(harness.supervisor.sessionInfos.first?.missedAlerts == nil)
+    }
+
+    @Test func aMissedAlertOutlivesTheKeptOutput() async throws {
+        let harness = SupervisorHarness { $0.ringCapacity = 16 }
+        let session = try await detached(harness)
+        await write("\u{1B}]9;ask\u{07}", to: session, harness)
+        await write(String(repeating: "x", count: 500), to: session, harness)
+        let info = try #require(harness.supervisor.sessionInfos.first)
+        #expect(info.bufferedBytes == 16)
+        #expect(info.missedAlerts?.notification?.body == "ask")
+    }
+
+    /// Its start went to the old client, which can't have rung.
+    @Test func anAlertSplitAroundTheDetachIsNoted() async throws {
+        let harness = SupervisorHarness()
+        let session = try await detached(harness, sending: "\u{1B}]9;as")
+        await write("k\u{07}", to: session, harness)
+        #expect(harness.supervisor.sessionInfos.first?.missedAlerts == MissedAlerts(.notification(title: "", body: "ask"), at: harness.scheduler.now))
+    }
+
+    /// The end of a title isn't a bell.
+    @Test func aTitleSplitAroundTheDetachIsNoBell() async throws {
+        let harness = SupervisorHarness()
+        let session = try await detached(harness, sending: "\u{1B}]0;tit")
+        await write("le\u{07}", to: session, harness)
+        #expect(harness.supervisor.sessionInfos.first?.missedAlerts == nil)
+    }
 }
 
 /// Writes to a non-blocking fd whenever it has room, until stopped.

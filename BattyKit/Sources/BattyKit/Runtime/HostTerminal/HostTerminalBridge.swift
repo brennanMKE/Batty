@@ -200,6 +200,9 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     private var rejoining = false
     private var scanner = TerminalAlertScanner()
     private var alerts: TerminalAlertRelay?
+    private var onMissedAlerts: (@Sendable (MissedAlerts?) -> Void)?
+    /// A restored Tab's first answer from the helper is still to come.
+    private var awaitsMissedAlerts: Bool
     /// The replay of a restored Tab is on its way through the parser; the
     /// number says which one, since a reconnect replaces it.
     private var parsesScreen = false
@@ -216,6 +219,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         self.transport = transport
         self.currentMode = mode
         self.awaitsScreen = mode == .restore
+        self.awaitsMissedAlerts = mode == .restore
         self.fallback = fallback
         self.unconfirmedInput = fallback == nil ? nil : Data()
     }
@@ -272,6 +276,22 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
 
     func takeAlerts() -> [TerminalAlert] {
         lock.withLock { alerts }?.take() ?? []
+    }
+
+    /// `handler` gets what rang while Batty wasn't attached: once for a restored
+    /// Tab, with nil when it is nothing or can't be known, and again only after
+    /// a lost connection. Called with no lock held; it must only queue.
+    func observeMissedAlerts(_ handler: @escaping @Sendable (MissedAlerts?) -> Void) {
+        lock.withLock { onMissedAlerts = handler }
+    }
+
+    private func tellMissedAlerts(_ missed: MissedAlerts?) {
+        let handler = lock.withLock { () -> (@Sendable (MissedAlerts?) -> Void)? in
+            guard missed != nil || awaitsMissedAlerts else { return nil }
+            awaitsMissedAlerts = false
+            return onMissedAlerts
+        }
+        handler?(missed)
     }
 
     private func tellProgram(_ event: HostProgramEvent) {
@@ -392,10 +412,16 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     /// Attaches a restored Tab that runs in the helper and hasn't been shown,
     /// without a size, so the program isn't resized. False when there is nothing
     /// to do; else `done` is called once. After a failure the Tab is as before:
-    /// it connects when it is shown.
-    func startListening(_ done: @escaping @Sendable (_ listens: Bool) -> Void) -> Bool {
+    /// it connects when it is shown. With `hasMissedAlerts` also one whose
+    /// program has ended, to fetch them.
+    func startListening(hasMissedAlerts: Bool = false, _ done: @escaping @Sendable (_ listens: Bool) -> Void) -> Bool {
         let current = lock.withLock { () -> Int? in
-            guard currentMode == .restore, restoreOutcome == .attach, !started, !closed, listening == .none, viewport == nil else { return nil }
+            let isWorthIt = switch restoreOutcome {
+            case .attach: true
+            case .exited: hasMissedAlerts
+            case .fresh, nil: false
+            }
+            guard currentMode == .restore, isWorthIt, !started, !closed, listening == .none, viewport == nil else { return nil }
             listening = .attaching
             listenDone = done
             scanner = TerminalAlertScanner()
@@ -466,6 +492,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         guard !wasClosed else { return }
         transport.close()
         stopListening()
+        tellMissedAlerts(nil)
     }
 
     /// The transport is closed, so no answer comes any more.
@@ -526,9 +553,21 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
 
     private func handle(_ event: TransportEvent, generation eventGeneration: Int) {
         let sink: (any HostSurfaceSink)? = lock.withLock { closed || eventGeneration != generation ? nil : self.sink }
-        guard let sink, !isHeardOnly(event, generation: eventGeneration) else { return }
+        guard let sink else { return }
+        switch event {
+        case .missedAlerts(let missed):
+            tellMissedAlerts(missed)
+            return
+        case .attached, .unavailable, .failed:
+            tellMissedAlerts(nil)
+        case .output, .snapshot, .exited, .inputRefused, .inputLost, .reattaching:
+            break
+        }
+        guard !isHeardOnly(event, generation: eventGeneration) else { return }
         clearWaiting(sink: sink)
         switch event {
+        case .missedAlerts:
+            break
         case .snapshot(let data):
             lock.withLock {
                 unconfirmedInput = nil
@@ -614,7 +653,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
             case .exited:
                 // The answer to the attach says it again.
                 return .done
-            case .inputRefused, .inputLost, .output:
+            case .inputRefused, .inputLost, .output, .missedAlerts:
                 return .draw
             case .snapshot, .attached, .reattaching, .unavailable, .failed:
                 rejoining = false
@@ -678,9 +717,11 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
                 // Before the first answer nobody counts on hearing the end from here.
                 if listenDone == nil { told = .lost(mayRun: transport.keepsRunningAfterQuit, pid: transport.startedPID) }
                 answer(false)
-            case .output, .inputRefused, .inputLost:
+            case .output, .inputRefused, .inputLost, .missedAlerts:
                 return false
             }
+            // Of one that had ended the restore pass has told.
+            if restoreOutcome != .attach { told = nil }
             return viewport != nil
         }
         if let told { tellProgram(told) }

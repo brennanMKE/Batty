@@ -130,6 +130,7 @@ nonisolated final class HostSocketTransport: TerminalTransport, @unchecked Senda
         case .attached(let info):
             let exited = if case .exited = info.state { true } else { false }
             reportPID(exited ? nil : info.pid)
+            if let missed = info.missedAlerts { events(.missedAlerts(missed)) }
             events(.attached)
         case .output(_, let bytes):
             events(.output(bytes))

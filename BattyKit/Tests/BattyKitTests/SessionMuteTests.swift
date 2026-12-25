@@ -12,7 +12,11 @@ final class SpyBellNotifier: BellNotifying {
     /// The ids of each `withdraw` call.
     private(set) var withdrawn: [[UUID]] = []
 
+    private(set) var summaries: [(body: String, newest: BellFeedEntry, id: UUID)] = []
+
     func withdraw(entryIDs: [UUID]) { withdrawn.append(entryIDs) }
+
+    func postMissedSummary(_ body: String, newest: BellFeedEntry, id: UUID) { summaries.append((body, newest, id)) }
 
     func post(for entry: BellFeedEntry, banner: BellBannerText, playSound: Bool) {
         postedEntries.append(entry)

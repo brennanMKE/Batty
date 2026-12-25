@@ -103,6 +103,8 @@ final class HostRestoreCoordinator {
     /// bring 2 MB.
     static let listenLimit = 2
     private var toListen: [HostTerminalBridge] = []
+    /// The terminals that rang while Batty was closed.
+    private var haveMissedAlerts: Set<UUID> = []
     private var listensUnderWay = 0
     private var listenCounts = (tabs: 0, failed: 0)
     private var listenBegan: Duration?
@@ -201,6 +203,10 @@ final class HostRestoreCoordinator {
         let exited = plan.outcomes.values.filter { if case .exited = $0 { true } else { false } }.count
         logger.info("restore: tabs=\(order.count, privacy: .public) attach=\(attached, privacy: .public) exited=\(exited, privacy: .public) fresh=\(order.count - attached - exited, privacy: .public) recovered=\(shown, privacy: .public) helperSessions=\(list.count, privacy: .public)")
         client.send(.restoreComplete(claimed: plan.claimed))
+        haveMissedAlerts = Set(list.lazy.filter { $0.missedAlerts != nil }.map(\.id))
+        // A Tab that starts afresh won't tell what the closing terminal before it said.
+        let asked = toListen.map(\.tabID).filter { plan.outcomes[$0] != .fresh }
+        store.expectMissedAlerts(fromHelper: haveMissedAlerts.intersection(asked))
         if layoutWasDamaged { store.recordLayoutProblem(recoveredCount: shown) }
         listenBegan = clock.uptime
         listenNext()
@@ -215,7 +221,7 @@ final class HostRestoreCoordinator {
     private func listenNext() {
         while listensUnderWay < Self.listenLimit, !toListen.isEmpty {
             let bridge = toListen.removeFirst()
-            let starts = bridge.startListening { [weak self] listens in
+            let starts = bridge.startListening(hasMissedAlerts: haveMissedAlerts.contains(bridge.tabID)) { [weak self] listens in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.listenAnswered(listens) } }
             }
             guard starts else { continue }
@@ -455,6 +461,7 @@ final class HostSessionPersistence {
     /// then no more.
     func writeFinal(store: AppStateStore) {
         guard !isFrozen else { return }
+        for tab in store.remoteTabs() { tab.remoteBridge?.noteAlertsHeard() }
         persist(store: store)
         if gate() { isFrozen = true }
         timer?.invalidate()

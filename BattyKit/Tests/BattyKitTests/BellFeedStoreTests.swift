@@ -547,4 +547,44 @@ extension BellFeedStoreTests {
         _ = store.recordOrCollapse(repeatEntry)
         #expect(store.latestUnreadEntry?.id == first.id)
     }
+
+    // MARK: - Alerts from while Batty was closed (#1008)
+
+    private func ring(_ text: String?, at seconds: TimeInterval, tab: UUID = UUID()) -> BellFeedEntry {
+        BellFeedEntry(timestamp: Date(timeIntervalSince1970: seconds), windowID: UUID(), sessionID: UUID(), paneID: UUID(), tabID: tab, surfaceID: UUID(), message: text)
+    }
+
+    @Test func anOlderRowGoesBelowNewerOnes() {
+        let feed = BellFeedStore()
+        for (text, time) in [("b", 20), ("d", 40), ("a", 10), ("c", 30)] { feed.record(ring(text, at: TimeInterval(time)), byTime: true) }
+        #expect(feed.entries.map(\.message) == ["d", "c", "b", "a"])
+        #expect(feed.latestUnreadEntry?.message == "d")
+    }
+
+    /// The Mac's clock was set back: the rows there lie in the future.
+    @Test func whatRingsNowGoesOnTopWhateverTheTimes() {
+        let feed = BellFeedStore()
+        let tab = UUID()
+        feed.record(ring("ahead", at: 900, tab: tab))
+        feed.record(ring("ahead too", at: 1000))
+        feed.recordOrCollapse(ring("now", at: 100))
+        #expect(feed.latestUnreadEntry?.message == "now")
+        feed.recordOrCollapse(ring("ahead", at: 110, tab: tab))
+        #expect(feed.entries.map(\.message) == ["ahead", "now", "ahead too"])
+        #expect(feed.entries.first?.timestamp == Date(timeIntervalSince1970: 110))
+    }
+
+    @Test func aCollapseNeverMovesTimeBack() {
+        let feed = BellFeedStore()
+        let tab = UUID()
+        feed.record(ring("ask", at: 100, tab: tab))
+        feed.record(ring("newer", at: 200))
+        guard case .collapsed(let row) = feed.recordOrCollapse(ring("ask", at: 50, tab: tab), byTime: true) else {
+            Issue.record("expected one row")
+            return
+        }
+        #expect(row.timestamp == Date(timeIntervalSince1970: 100))
+        #expect(row.repeatCount == 2)
+        #expect(feed.entries.map(\.message) == ["newer", "ask"])
+    }
 }

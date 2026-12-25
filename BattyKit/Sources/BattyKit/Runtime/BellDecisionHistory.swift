@@ -60,6 +60,10 @@ struct BellDecisionRecord: Sendable, Equatable {
         /// in the background): folded into a read row the user hasn't come
         /// back to, whose banner is still the alert.
         case collapsedIntoRead
+        /// It rang while Batty was closed. The launch posts one banner for all
+        /// such Tabs (`MissedAlertIntake`): this one's own if no other rang,
+        /// else a summary.
+        case groupedAtLaunch
     }
 
     enum Outcome: Sendable, Equatable {

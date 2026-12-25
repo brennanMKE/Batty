@@ -87,6 +87,43 @@ nonisolated struct HostSupervisorHandoffTests {
         bClient.close()
     }
 
+    @Test func missedAlertsCrossAnExec() async throws {
+        let missed = MissedAlerts(bellAt: Date(timeIntervalSince1970: 5), notification: .init(title: "", body: "ask", at: Date(timeIntervalSince1970: 6)))
+        var saved = Self.session(pid: 4000, masterFD: -1, exitStatus: 0)
+        saved.missedAlerts = missed
+        let harness = SupervisorHarness()
+        harness.supervisor.sync { harness.supervisor.resume(from: Self.state([saved]), fdControl: RecordingFDControl()) }
+        #expect(try harness.supervisor.sync { try harness.supervisor.exportHandoff() }.sessions[0].missedAlerts == missed)
+        let client = try #require(await harness.connectedClient())
+        client.send(.attach(sessionID: saved.id))
+        guard case .attached(let info)? = await client.next(where: { if case .attached = $0 { true } else { false } }) else {
+            Issue.record("expected attached")
+            return
+        }
+        #expect(info.missedAlerts == missed)
+        client.close()
+        _ = await harness.event { $0 == .clientClosed }
+        #expect(try harness.supervisor.sync { try harness.supervisor.exportHandoff() }.sessions[0].missedAlerts == nil)
+    }
+
+    /// The helper is replaced while a program prints a sequence: the end of a
+    /// title is no bell, and the end of a notification still is one.
+    @Test(arguments: [("\u{1B}]0;tit", "le\u{07}", nil), ("\u{1B}]9;as", "k\u{07}", "ask")] as [(String, String, String?)])
+    func aSequenceSplitAroundAnExecIsReadWhole(start: String, end: String, asked: String?) async throws {
+        let harness = SupervisorHarness()
+        let (master, shell) = Self.socketPair()
+        defer { close(shell) }
+        var saved = Self.session(pid: 4000, masterFD: master)
+        saved.ring = .init(capacity: 64, contents: Data(("old output\r\n" + start).utf8), totalWritten: UInt64(12 + start.utf8.count))
+        saved.modes.feed(Data(start.utf8))
+        harness.supervisor.sync { harness.supervisor.resume(from: Self.state([saved]), fdControl: RecordingFDControl()) }
+        FakeShellReader.write(fd: shell, end)
+        #expect(await harness.event { if case .buffered = $0 { true } else { false } } != nil)
+        let missed = harness.supervisor.sessionInfos.first?.missedAlerts
+        #expect(missed?.notification?.body == asked)
+        #expect(missed?.bellAt == nil)
+    }
+
     /// #1272: the helper is replaced while Batty connects again. An older one
     /// hands no count over, and 0 would make Batty send everything twice.
     @Test(arguments: [true, false])

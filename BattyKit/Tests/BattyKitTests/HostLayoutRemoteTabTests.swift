@@ -461,4 +461,37 @@ struct HostLayoutRemoteTabTests {
         #expect(log.made.isEmpty)
         #expect(channel.calls.buffered.isEmpty)
     }
+
+    // MARK: - Alerts already reported (#1008)
+
+    @Test func theAlertPositionRoundTripsAndOnlyAnAlertMovesIt() async throws {
+        var spec = attachSpec()
+        spec.alertsReportedTo = 7
+        let pane = remoteOnlyPane([spec])
+        let windows = [window([SessionRuntime(tree: SplitTree(root: .leaf(pane)))])]
+        func saved() throws -> UInt64? { onlyPane(try roundTrip(windows).windowsWithRemote)?.tabs.first?.remote?.alertsReportedTo }
+        #expect(try saved() == 7)
+        try #require(pane.tabs.first?.remoteBridge).handleResize(Self.grid)
+        let open = try #require(await channel.opens.next())
+        open.events(.frame(.replayPosition(ReplayPosition(start: 0, end: 10, truncated: false, droppedBytes: 0))))
+        open.events(.frame(.replay(Data("0123456789".utf8))))
+        open.events(.frame(.replayEnd))
+        #expect(try saved() == 10)
+        let before = HostLayoutSnapshot.capture(windows: windows) { _ in nil }
+        open.events(.frame(.output(Data("ordinary output".utf8))))
+        #expect(HostLayoutSnapshot.capture(windows: windows) { _ in nil } == before)
+        open.events(.frame(.output(Data("\u{07}ab".utf8))))
+        #expect(try saved() == 26)
+        // The last write before a quit has everything.
+        pane.tabs.first?.remoteBridge?.noteAlertsHeard()
+        #expect(try saved() == 28)
+    }
+
+    @Test(arguments: ["", #","alertsReportedTo":"far""#, #","alertsReportedTo":-3"#])
+    func aBadAlertPositionIsIgnored(field: String) throws {
+        let json = Data(#"{"serverPin":"\#(Self.pin)","terminalID":"t7","role":"controller"\#(field)}"#.utf8)
+        let tab = try JSONDecoder().decode(HostLayoutSnapshot.RemoteTab.self, from: json)
+        #expect(tab.alertsReportedTo == nil)
+        #expect(tab.record == .init(pin: Self.pin, terminalID: "t7", role: .controller))
+    }
 }

@@ -25,8 +25,11 @@ public nonisolated struct HostSessionInfo: Codable, Sendable, Equatable {
     /// Only in `attached`: the bytes received of the input stream that the
     /// request named. Nil means unknown, never none.
     public var inputReceived: UInt64?
+    /// What rang while no client was attached. The `attached` that carries it
+    /// is the last to: the helper then forgets it. Missing from an older helper.
+    public var missedAlerts: MissedAlerts?
 
-    public init(id: UUID, pid: Int32, title: String? = nil, cwd: String? = nil, cols: UInt16, rows: UInt16, createdAt: Date, state: State, clientMetadata: Data? = nil, bufferedBytes: Int = 0, attached: Bool = false, inputReceived: UInt64? = nil) {
+    public init(id: UUID, pid: Int32, title: String? = nil, cwd: String? = nil, cols: UInt16, rows: UInt16, createdAt: Date, state: State, clientMetadata: Data? = nil, bufferedBytes: Int = 0, attached: Bool = false, inputReceived: UInt64? = nil, missedAlerts: MissedAlerts? = nil) {
         self.id = id
         self.pid = pid
         self.title = title
@@ -39,6 +42,7 @@ public nonisolated struct HostSessionInfo: Codable, Sendable, Equatable {
         self.bufferedBytes = bufferedBytes
         self.attached = attached
         self.inputReceived = inputReceived
+        self.missedAlerts = missedAlerts
     }
 }
 

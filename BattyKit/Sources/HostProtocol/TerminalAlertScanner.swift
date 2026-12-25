@@ -44,6 +44,13 @@ public nonisolated struct TerminalAlertScanner: Sendable, Equatable {
 
     /// Bytes seen so far.
     public private(set) var position: UInt64 = 0
+    /// Where the sequence being read began, or its alert was reported.
+    private var sequenceStart: UInt64 = 0
+
+    /// Where another scanner can go on: it reports what follows, and nothing
+    /// that was reported. Behind `position` inside a sequence, whose rest alone
+    /// would read as something else.
+    public var resumePosition: UInt64 { state == .ground ? position : sequenceStart }
 
     public init() {}
 
@@ -71,13 +78,32 @@ public nonisolated struct TerminalAlertScanner: Sendable, Equatable {
                     if nextBell < index { nextBell = Self.index(of: Self.bell, in: bytes, from: index) }
                     index = min(nextEscape, nextBell)
                     guard index < bytes.count else { break }
+                    if let end = Self.endOfPlainCSI(in: bytes, from: index) {
+                        index = end
+                        continue
+                    }
+                    sequenceStart = start + UInt64(index)
                 }
                 let alert = step(bytes[index])
                 index += 1
-                if let alert { onAlert(alert, start + UInt64(index)) }
+                if let alert {
+                    sequenceStart = start + UInt64(index)
+                    onAlert(alert, start + UInt64(index))
+                }
             }
             position = start + UInt64(bytes.count)
         }
+    }
+
+    /// The quick path for colors and cursor moves, which are most of what a
+    /// program prints with an ESC: the index after a control sequence that
+    /// begins at `index` and has nothing in it but its parameters. Nil for
+    /// anything else, which `step` reads.
+    private static func endOfPlainCSI(in bytes: UnsafeRawBufferPointer, from index: Int) -> Int? {
+        guard index + 2 < bytes.count, bytes[index] == escape, bytes[index + 1] == UInt8(ascii: "[") else { return nil }
+        var end = index + 2
+        while end < bytes.count, (0x20...0x3F).contains(bytes[end]) { end += 1 }
+        return end < bytes.count && (0x40...0x7E).contains(bytes[end]) ? end + 1 : nil
     }
 
     /// The end of `bytes` when there is none.

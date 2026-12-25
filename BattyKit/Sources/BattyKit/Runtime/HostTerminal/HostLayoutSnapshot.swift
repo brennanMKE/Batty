@@ -470,6 +470,10 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// The modes the program had set; nil when none are known. Without
         /// them the server's buffer alone decides, as before.
         var modes: SavedTerminalModes?
+        /// Batty told the user of every alert up to this output offset, so what
+        /// rang after it is new to them. Absent in older files, and then all of
+        /// the server's kept output counts as told.
+        var alertsReportedTo: UInt64?
         /// The user's short name for the server when saved, shown until the
         /// paired servers load. Absent in older files.
         var serverName: String?
@@ -480,12 +484,13 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// That agreement was to type (`RemoteTabSpec.isAgreedToControl`). Written only when true.
         var agreedToControl: Bool?
 
-        init(serverPin: String?, terminalID: String?, role: String?, modes: SavedTerminalModes? = nil, agreed: Bool? = nil, agreedToControl: Bool? = nil, serverName: String? = nil) {
+        init(serverPin: String?, terminalID: String?, role: String?, modes: SavedTerminalModes? = nil, alertsReportedTo: UInt64? = nil, agreed: Bool? = nil, agreedToControl: Bool? = nil, serverName: String? = nil) {
             self.serverPin = serverPin
             self.serverName = serverName
             self.terminalID = terminalID
             self.role = role
             self.modes = modes
+            self.alertsReportedTo = alertsReportedTo
             self.agreed = agreed
             self.agreedToControl = agreedToControl
         }
@@ -496,6 +501,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             terminalID = try? container.decodeIfPresent(String.self, forKey: .terminalID)
             role = try? container.decodeIfPresent(String.self, forKey: .role)
             modes = try? container.decodeIfPresent(SavedTerminalModes.self, forKey: .modes)
+            alertsReportedTo = try? container.decodeIfPresent(UInt64.self, forKey: .alertsReportedTo)
             serverName = try? container.decodeIfPresent(String.self, forKey: .serverName)
             agreed = try? container.decodeIfPresent(Bool.self, forKey: .agreed)
             agreedToControl = try? container.decodeIfPresent(Bool.self, forKey: .agreedToControl)
@@ -1161,7 +1167,7 @@ extension HostLayoutSnapshot {
             workingDirectory: nil,
             background: tab.backgroundOverride,
             projectSeed: tab.projectBackgroundSeed.map(Seed.init),
-            remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue, modes: bridge.persistedModes, agreed: record.agreed ? true : nil,
+            remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue, modes: bridge.persistedModes, alertsReportedTo: bridge.persistedAlertPosition, agreed: record.agreed ? true : nil,
                               agreedToControl: record.agreedToControl ? true : nil, serverName: tab.remote?.server.savedName),
             startup: startup,
             openedByAgent: tab.openedByAgent ? true : nil

@@ -7,6 +7,9 @@ import HostProtocol
 /// Reads a remote terminal's output as it arrives and finds each alert once,
 /// whatever is sent again. For a Tab that hasn't been shown it also follows the
 /// modes. It keeps none of the output.
+///
+/// The first replay after a relaunch holds what rang while Batty was closed:
+/// everything past the offset that the layout saved (`alertsReportedTo`).
 nonisolated struct RemoteOutputListener {
     /// The output offset just past the last byte read; nil until a stream said
     /// where its replay starts.
@@ -28,19 +31,44 @@ nonisolated struct RemoteOutputListener {
     private var replayedBell = false
     private var replayedNotification: TerminalAlert?
     private var startsInUnknownPlace = false
+    /// Every alert up to this offset was reported. Moves only when one is, at a
+    /// replay's end and by `noteAllHeard`, so ordinary output doesn't change
+    /// the layout that it is saved in.
+    private var reportedTo: UInt64?
+    /// As saved by the last launch, until the first replay has ended.
+    private var savedReportedTo: UInt64?
+    private var missed: [TerminalAlert] = []
 
     /// For a Tab whose modes the bridge follows as it draws.
-    init() {
+    init(alertsReportedTo: UInt64? = nil) {
         followsModes = false
+        savedReportedTo = alertsReportedTo
     }
 
-    init(savedModes: SavedTerminalModes?) {
+    init(savedModes: SavedTerminalModes?, alertsReportedTo: UInt64? = nil) {
         followsModes = true
         modes = savedModes.map { OutputModeTracker($0) } ?? OutputModeTracker()
+        savedReportedTo = alertsReportedTo
     }
 
     /// Where the next stream's replay should start.
-    var since: UInt64 { offset ?? modes?.position ?? 0 }
+    var since: UInt64 { offset ?? min(modes?.position ?? 0, savedReportedTo ?? .max) }
+
+    /// For the layout; nil when the place isn't known.
+    var alertsReportedTo: UInt64? { reportedTo ?? savedReportedTo }
+
+    /// Everything read so far was reported: the next launch needs only what
+    /// comes after it.
+    mutating func noteAllHeard() {
+        if isPlaced, next != nil { reportedTo = scanner.resumePosition }
+    }
+
+    /// What rang while Batty was closed; once, after the first replay.
+    mutating func takeMissed(at date: Date) -> MissedAlerts? {
+        guard isPlaced, !missed.isEmpty else { return nil }
+        defer { missed = [] }
+        return missed.reduce(into: MissedAlerts()) { $0.note($1, at: date) }
+    }
 
     mutating func startStream() {
         next = nil
@@ -61,18 +89,23 @@ nonisolated struct RemoteOutputListener {
         isPlaced = false
         modes = nil
         scanner = TerminalAlertScanner()
+        reportedTo = nil
+        savedReportedTo = nil
+        missed = []
     }
 
     mutating func startReplay(at position: ReplayPosition) {
         replayBegan = true
         replayRings = isPlaced
         next = position.start
+        // The server counts anew, so the saved offset means nothing.
+        if let saved = savedReportedTo, saved > position.end { savedReportedTo = nil }
         let read = since
         if modes == nil, followsModes { modes = OutputModeTracker() }
         if position.start > read {
             // The output in between is gone.
             scanner.skip(to: position.start)
-            modes?.skip(to: position.start)
+            skipModes(to: position.start)
             startsInUnknownPlace = true
         } else if offset == nil {
             scanner.skip(to: read)
@@ -81,10 +114,14 @@ nonisolated struct RemoteOutputListener {
 
     mutating func replay(_ data: Data) {
         startUnplacedReplayIfNeeded()
-        let alerts = read(data)
-        guard replayRings else { return }
-        for alert in alerts {
-            if alert == .bell { replayedBell = true } else { replayedNotification = alert }
+        for (alert, end) in read(data) {
+            if replayRings {
+                if alert == .bell { replayedBell = true } else { replayedNotification = alert }
+            } else if !isPlaced, let savedReportedTo, end > savedReportedTo {
+                // The last of each kind counts.
+                missed.removeAll { ($0 == .bell) == (alert == .bell) }
+                missed.append(alert)
+            }
         }
     }
 
@@ -95,9 +132,12 @@ nonisolated struct RemoteOutputListener {
             // The end lies before what was read: the server counts anew.
             if offset == nil || next < scanner.position {
                 scanner.skip(to: next)
+                if let known = modes?.position, known > next { modes?.skip(to: next) }
                 offset = next
             }
             isPlaced = true
+            reportedTo = scanner.resumePosition
+            savedReportedTo = nil
         }
         defer {
             replayedBell = false
@@ -107,7 +147,13 @@ nonisolated struct RemoteOutputListener {
     }
 
     mutating func output(_ data: Data) -> [TerminalAlert] {
-        read(data)
+        let found = read(data)
+        if next != nil, isPlaced, let last = found.last { reportedTo = last.end }
+        return found.map(\.alert)
+    }
+
+    private mutating func skipModes(to position: UInt64) {
+        if let known = modes?.position, known < position { modes?.skip(to: position) }
     }
 
     /// A server that doesn't say where the replay starts: nothing in it can be
@@ -118,7 +164,7 @@ nonisolated struct RemoteOutputListener {
         forgetPlace()
     }
 
-    private mutating func read(_ data: Data) -> [TerminalAlert] {
+    private mutating func read(_ data: Data) -> [(alert: TerminalAlert, end: UInt64)] {
         var unread = data
         if let start = next {
             next = start + UInt64(data.count)
@@ -127,14 +173,17 @@ nonisolated struct RemoteOutputListener {
                 let dropped = ReplayBoundary.dropCount(data, newlineFallback: false)
                 unread = Data(data.dropFirst(dropped))
                 scanner.skip(to: start + UInt64(dropped))
-                modes?.skip(to: start + UInt64(dropped))
+                skipModes(to: start + UInt64(dropped))
             } else if start < scanner.position {
                 unread = Data(data.dropFirst(Int(clamping: scanner.position - start)))
             }
         }
-        var alerts: [TerminalAlert] = []
-        scanner.feed(unread) { alert, _ in alerts.append(alert) }
+        var alerts: [(alert: TerminalAlert, end: UInt64)] = []
+        let start = scanner.position
+        scanner.feed(unread) { alert, end in alerts.append((alert, end)) }
         if next != nil {
+            // A replay can start before the saved modes, for its alerts.
+            if let known = modes?.position, known > start { unread = Data(unread.dropFirst(Int(clamping: known - start))) }
             modes?.feed(unread)
             offset = scanner.position
         }

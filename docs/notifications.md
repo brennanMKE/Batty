@@ -127,11 +127,41 @@ the output and finds the same bells and notifications with
 `TerminalAlertScanner`. `TerminalAlertRelay` hands over at most one bell a
 second, and the notifications, through
 `TabRuntime.receiveRingBell(at:)` and `receiveDesktopNotification(title:body:at:)`,
-so the rules below are the same. Alerts in the first replay stay quiet. Those
+so the rules below are the same. Alerts in the first replay don't ring that way:
+what is new among them rang while Batty was closed (next paragraph). Those
 in a later reconnect's replay ring once for a remote Tab, shown or not: one
-bell and the last notification stand for all of them. A local one's
-stay quiet, since the helper doesn't say which part is new. Alerts from while
-Batty was closed are #1008.
+bell and the last notification stand for all of them.
+
+**What rang while Batty was closed (#1008)** comes as at most one row for each
+Tab: the last notification, or a bell when there was none.
+
+- **Local:** BattyHost reads the output of a terminal that no Batty is attached
+  to, and keeps the last bell and the last notification with their times
+  (`MissedAlerts`), also across its own replacement in an update. It tells them
+  in the answer to an attach and forgets them in the same step, so nothing is
+  told twice. This works however much was printed since. It is also how an alert
+  from a moment without a connection to the helper arrives. A Tab whose program
+  has ended is attached for it too, without being shown.
+- **Remote:** the layout file has the output offset up to which every alert was
+  reported (`RemoteTab.alertsReportedTo`). It moves only with an alert, a replay
+  and the last write before the quit, so ordinary output doesn't rewrite the file.
+  `RemoteOutputListener` takes what lies past it in the first replay. The time is
+  the terminal's last output, since Belfry gives none for an alert. What the
+  server no longer keeps is lost. With no saved offset (the first launch after
+  an update from 1.6.7) nothing rings.
+- **Only bells and notifications.** The replay itself stays quiet: no copy, no
+  link, no answer to a question runs again.
+
+`TabRuntime.onMissedAlerts` hands them to `AppStateStore.recordMissedAlerts`,
+which goes through `routeRealTabBell` like any alert, so mute, the front Tab and
+repeats work as below. The row has the time it rang and is put in its place by
+time. Its banner waits: `MissedAlertIntake` collects one batch for the helper and
+one for each server until all their Tabs have answered. One new row gets its own
+banner; more get a single "12 tabs rang while Batty was closed." A later server's
+batch replaces what is there with one banner for all rows that still wait. With
+Batty in front nothing is posted: the rows and badges are in view. A click on it
+opens the newest of them. The decision history says `suppressed:groupedAtLaunch`
+for each.
 
 **Command exit (`--notify`, #0709).** `pane split --notify` and
 `tab new --notify` (MCP `notify: true`) ring the feed when the Pane's
@@ -639,6 +669,7 @@ no banner, sound, decision record or AI summary.
 | Read before the quit | no | no | no |
 | Unread before the quit | back, with its time | yes | no |
 | Same text as a restored unread row, within 30 minutes | merges into it | counts up | no |
+| Rang while Batty was closed (#1008) | new, with the time it rang | yes | one for all Tabs |
 | After the relaunch | new | yes | yes |
 | In the front Tab of the Window in use | restored, then read at once | no | no |
 

@@ -41,6 +41,18 @@ nonisolated struct HostFrameTests {
         .restoreComplete(claimed: [id]),
     ]
 
+    /// An older helper's info, and what a newer one adds to it.
+    @Test func infoReadsWithoutMissedAlertsAndWithUnknownKeys() throws {
+        var info = Self.info
+        info.missedAlerts = MissedAlerts(bellAt: Date(timeIntervalSince1970: 5), notification: .init(title: "t", body: "b", at: Date(timeIntervalSince1970: 6)))
+        let encoded = try JSONEncoder().encode(info)
+        #expect(try JSONDecoder().decode(HostSessionInfo.self, from: encoded) == info)
+        var object = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(object.removeValue(forKey: "missedAlerts") != nil)
+        object["somethingNew"] = 1
+        #expect(try JSONDecoder().decode(HostSessionInfo.self, from: JSONSerialization.data(withJSONObject: object)) == Self.info)
+    }
+
     @Test func roundTripsEveryMessageType() throws {
         let covered = Set(Self.everyMessage.map(\.type))
         #expect(covered == Set(HostMessageType.allCases))

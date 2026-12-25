@@ -48,8 +48,10 @@ public nonisolated struct HostHandoffState: Codable, Equatable, Sendable {
         public var unclaimedDeadline: Date?
         public var ring: Ring
         public var modes: OutputModeTracker
+        /// Missing from an older helper, which ignores it too.
+        public var missedAlerts: MissedAlerts?
 
-        public init(id: UUID, pid: Int32, masterFD: Int32, cols: UInt16, rows: UInt16, createdAt: Date, startedUptimeNanoseconds: UInt64, clientMetadata: Data?, exitStatus: Int32?, closing: Bool, pendingInput: Data, writtenPaste: BracketedPasteScanner? = nil, inputStream: UUID? = nil, inputReceived: UInt64? = nil, unclaimedDeadline: Date?, ring: Ring, modes: OutputModeTracker) {
+        public init(id: UUID, pid: Int32, masterFD: Int32, cols: UInt16, rows: UInt16, createdAt: Date, startedUptimeNanoseconds: UInt64, clientMetadata: Data?, exitStatus: Int32?, closing: Bool, pendingInput: Data, writtenPaste: BracketedPasteScanner? = nil, inputStream: UUID? = nil, inputReceived: UInt64? = nil, unclaimedDeadline: Date?, ring: Ring, modes: OutputModeTracker, missedAlerts: MissedAlerts? = nil) {
             self.id = id
             self.pid = pid
             self.masterFD = masterFD
@@ -67,6 +69,7 @@ public nonisolated struct HostHandoffState: Codable, Equatable, Sendable {
             self.unclaimedDeadline = unclaimedDeadline
             self.ring = ring
             self.modes = modes
+            self.missedAlerts = missedAlerts
         }
     }
 

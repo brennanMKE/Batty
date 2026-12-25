@@ -7,6 +7,8 @@ nonisolated enum TransportEvent: Sendable, Equatable {
     case output(Data)
     /// Earlier output replayed on attach, parsed as history.
     case snapshot(Data)
+    /// Just before `attached`: what rang while no Batty was attached.
+    case missedAlerts(MissedAlerts)
     /// The helper finished an attach: every snapshot for it has arrived.
     case attached
     /// `status` is the shell's exit code, or 128 plus the signal.

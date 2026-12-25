@@ -60,6 +60,9 @@ public final class AppStateStore {
     /// Bell Feed rows that may have a banner: this launch posted it, or the
     /// row is from before a relaunch. Without those withdrawn since.
     @ObservationIgnored private var postedBannerIDs: Set<UUID> = []
+    @ObservationIgnored var missedAlerts = MissedAlertIntake()
+    /// The banner that stands for several rows, with those that still wait.
+    @ObservationIgnored private var missedSummary: (id: UUID, rows: Set<UUID>)?
     /// Fires every Session's Reminder, across all windows (`AppStateStore
     /// +Reminders.swift`). Not started observing system events here: the
     /// app delegate calls `observeSystemEvents()`, so a store built in a
@@ -1924,6 +1927,7 @@ public final class AppStateStore {
                 var spec = remoteRestoreSpec(server, .restore(terminalID: record.terminalID, savedRole: record.role))
                 if spec.controls == nil { spec.controls = remoteControl }
                 spec.savedModes = stored.remote?.modes
+                spec.alertsReportedTo = stored.remote?.alertsReportedTo
                 spec.isAgreed = stored.remote?.agreed == true
                 spec.isAgreedToControl = stored.remote?.agreedToControl == true
                 return TabRuntime(id: stored.id, titleOverride: stored.titleOverride, sessionThemeOverride: theme, remote: spec)
@@ -2019,6 +2023,7 @@ public final class AppStateStore {
         }
         wireLostCreates()
         wireWaitingTabs()
+        expectMissedAlertsFromServers()
         // At once, not when a Pane first shows: a program can ask from a Tab the user hasn't looked at yet.
         for tab in remoteTabs() {
             wireProgramRequests(tab)
@@ -3104,6 +3109,31 @@ public final class AppStateStore {
         }
     }
 
+    /// What rang in the Tab with `tabID` while Batty was closed, as one row with
+    /// the time it rang. Mute, the front Tab and repeats follow
+    /// ``recordBell(forTabID:count:at:surfaceID:)``. Returns the row it added.
+    /// `banner: false` leaves the banner to the caller.
+    func recordMissedAlerts(_ missed: MissedAlerts, forTabID tabID: UUID, banner: Bool) -> BellFeedEntry? {
+        guard let window = window(holdingTab: tabID), let location = window.locate(tabID: tabID),
+              let alert = location.tab.noteMissedAlerts(missed) else { return nil }
+        let battyActive = isBattyActiveProvider()
+        logger.info("missed while closed: tab=\(tabID.uuidString, privacy: .public) kind=\(alert.source.rawValue, privacy: .public)")
+        let entry = BellFeedEntry(
+            timestamp: alert.at,
+            windowID: window.id.value,
+            sessionID: location.session.id,
+            paneID: location.pane.id,
+            tabID: tabID,
+            surfaceID: tabID,
+            message: alert.message,
+            seen: location.isFocused && userIsLooking(at: window, battyActive: battyActive),
+            source: alert.source
+        )
+        let route = routeRealTabBell(entry, in: window, at: location, trigger: alert.source == .bell ? .bel : .oscNotification, battyActive: battyActive, banner: banner, byTime: true)
+        if case .recorded(let row) = route { return row }
+        return nil
+    }
+
     /// Outcome of `recordCLINotification` — #0284's XPC `notify` verb.
     public enum NotifyOutcome: Equatable, Sendable {
         /// The reply says whether the row was recorded, collapsed into the
@@ -3503,6 +3533,7 @@ public final class AppStateStore {
         }
         wireWorkingDirectoryReporting(for: tab)
         wireBellReporting(for: tab)
+        tab.onMissedAlerts = { [weak self] tab, report in self?.receiveMissedAlerts(report, from: tab) }
     }
 
     // MARK: - Bell intake wiring (#0561)
@@ -4278,7 +4309,9 @@ public final class AppStateStore {
         at location: WindowRuntime.BellLocation,
         trigger: BellTriggerKind,
         battyActive: Bool,
-        playSound: Bool = true
+        playSound: Bool = true,
+        banner: Bool = true,
+        byTime: Bool = false
     ) -> BellRoute {
         // An entry is dropped when its Session is muted or when the notifier
         // would decline the banner. Neither posts a banner, so no
@@ -4290,11 +4323,11 @@ public final class AppStateStore {
             recordDroppedBell(entry, at: location, trigger: trigger, battyActive: battyActive)
             return .dropped(location.session.notificationsMuted ? .muted : .focused)
         }
-        let outcome = bellFeed.recordOrCollapse(entry)
+        let outcome = bellFeed.recordOrCollapse(entry, byTime: byTime)
         if !entry.seen {
             window.propagateUnseenForced(at: location)
         }
-        handleBellOutcome(outcome, incoming: entry, at: location, trigger: trigger, playSound: playSound, battyActive: battyActive)
+        handleBellOutcome(outcome, incoming: entry, at: location, trigger: trigger, playSound: playSound, banner: banner, battyActive: battyActive)
         switch outcome {
         case .recorded(let row): return .recorded(row)
         case .collapsed(let row): return .collapsed(row)
@@ -4327,12 +4360,13 @@ public final class AppStateStore {
         at location: WindowRuntime.BellLocation,
         trigger: BellTriggerKind,
         playSound: Bool = true,
+        banner: Bool = true,
         battyActive: Bool
     ) {
         let capturing = isBellCaptureEnabled
         switch outcome {
         case .recorded:
-            let decision = postNotification(for: entry, at: location, trigger: trigger, playSound: playSound, battyActive: battyActive)
+            let decision = postNotification(for: entry, at: location, trigger: trigger, playSound: playSound, banner: banner, battyActive: battyActive)
             let summarization = scheduleSummarization(
                 for: entry,
                 trigger: trigger,
@@ -4378,16 +4412,44 @@ public final class AppStateStore {
         at location: WindowRuntime.BellLocation,
         trigger: BellTriggerKind,
         playSound: Bool = true,
+        banner: Bool = true,
         battyActive: Bool
     ) -> BellDecisionRecord {
-        let decision = makeBellDecisionRecord(for: entry, at: location, trigger: trigger, battyActive: battyActive)
+        var decision = makeBellDecisionRecord(for: entry, at: location, trigger: trigger, battyActive: battyActive)
+        if !banner, decision.outcome == .submitted {
+            decision = makeBellDecisionRecord(for: entry, at: location, trigger: trigger, battyActive: battyActive, forcedOutcome: .suppressed(.groupedAtLaunch))
+        }
         bellDecisionHistory.record(decision)
 
-        guard let notifier else { return decision }
+        guard banner, let notifier else { return decision }
         guard !location.session.notificationsMuted else { return decision }
         postedBannerIDs.insert(entry.id)
         notifier.post(for: entry, banner: bellBannerText(for: entry, at: location), playSound: playSound)
         return decision
+    }
+
+    /// The banner that ``recordMissedAlerts(_:forTabID:banner:)`` left out.
+    func postOwnBanner(for entry: BellFeedEntry) {
+        guard let notifier, let location = window(holdingTab: entry.tabID)?.locate(tabID: entry.tabID),
+              !location.session.notificationsMuted else { return }
+        postedBannerIDs.insert(entry.id)
+        notifier.post(for: entry, banner: bellBannerText(for: entry, at: location), playSound: true)
+    }
+
+    /// One banner for several rows. A click opens `newest`, and it leaves
+    /// Notification Center with the last of them.
+    func postMissedSummary(of entries: [BellFeedEntry], newest: BellFeedEntry) {
+        guard let notifier else { return }
+        let rows = Set(entries.map(\.id))
+        let own = postedBannerIDs.intersection(rows)
+        if !own.isEmpty {
+            postedBannerIDs.subtract(own)
+            notifier.withdraw(entryIDs: Array(own))
+        }
+        // The same id again replaces the banner.
+        let id = missedSummary?.id ?? UUID()
+        missedSummary = (id, rows)
+        notifier.postMissedSummary(Self.missedAlertsMessage(tabCount: Set(entries.map(\.tabID)).count), newest: newest, id: id)
     }
 
     /// Takes back the banners of rows the user has dealt with, so Notification
@@ -4397,6 +4459,11 @@ public final class AppStateStore {
     /// what rang still waits, and a click finds its Tab after the relaunch.
     private func withdrawBanners(forEntryIDs ids: Set<UUID>) {
         guard hostQuit.state == .running else { return }
+        if let (id, rows) = missedSummary {
+            let waiting = rows.subtracting(ids)
+            missedSummary = waiting.isEmpty ? nil : (id, waiting)
+            if waiting.isEmpty { notifier?.withdraw(entryIDs: [id]) }
+        }
         let posted = postedBannerIDs.intersection(ids)
         guard !posted.isEmpty else { return }
         postedBannerIDs.subtract(posted)

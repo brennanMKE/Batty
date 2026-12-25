@@ -25,6 +25,9 @@ nonisolated final class PTYSession: @unchecked Sendable {
     private var input: PTYInputQueue
     private(set) var ring: ByteRing
     private(set) var modes = OutputModeTracker()
+    private var scanner = TerminalAlertScanner()
+    /// What rang while no client was attached.
+    var missedAlerts: MissedAlerts?
     var cols: UInt16
     var rows: UInt16
     var clientMetadata: Data?
@@ -69,16 +72,20 @@ nonisolated final class PTYSession: @unchecked Sendable {
         self.startedUptime = state.startedUptimeNanoseconds
         self.ring = ByteRing(capacity: state.ring.capacity, restoring: state.ring.contents, totalWritten: state.ring.totalWritten)
         self.modes = state.modes
+        self.missedAlerts = state.missedAlerts
         self.clientMetadata = state.clientMetadata
         self.exitStatus = state.exitStatus
         self.closing = state.closing
         self.input = PTYInputQueue(waiting: state.pendingInput, written: state.writtenPaste)
         self.receipt = InputReceipt(stream: state.inputStream, count: state.inputReceived)
         self.queue = queue
+        // The output can go on in the middle of a sequence, whose end alone
+        // would read as a bell.
+        scanner.feed(state.ring.contents.suffix(ReplayBoundary.unfinishedCount(state.ring.contents))) { _, _ in }
     }
 
     func handoffState(unclaimedDeadline: Date?) -> HostHandoffState.Session {
-        HostHandoffState.Session(id: id, pid: pid, masterFD: masterFD, cols: cols, rows: rows, createdAt: createdAt, startedUptimeNanoseconds: startedUptime, clientMetadata: clientMetadata, exitStatus: exitStatus, closing: closing, pendingInput: input.waiting, writtenPaste: input.written, inputStream: receipt.stream, inputReceived: receipt.count, unclaimedDeadline: unclaimedDeadline, ring: HostHandoffState.Ring(capacity: ring.capacity, contents: ring.contents(), totalWritten: ring.totalWritten), modes: modes)
+        HostHandoffState.Session(id: id, pid: pid, masterFD: masterFD, cols: cols, rows: rows, createdAt: createdAt, startedUptimeNanoseconds: startedUptime, clientMetadata: clientMetadata, exitStatus: exitStatus, closing: closing, pendingInput: input.waiting, writtenPaste: input.written, inputStream: receipt.stream, inputReceived: receipt.count, unclaimedDeadline: unclaimedDeadline, ring: HostHandoffState.Ring(capacity: ring.capacity, contents: ring.contents(), totalWritten: ring.totalWritten), modes: modes, missedAlerts: missedAlerts)
     }
 
     /// Forgets the master without closing it, for a session whose
@@ -114,7 +121,16 @@ nonisolated final class PTYSession: @unchecked Sendable {
 
     func info() -> HostSessionInfo {
         let state: HostSessionInfo.State = if let exitStatus { .exited(status: exitStatus) } else if closing { .closing } else { .running }
-        return HostSessionInfo(id: id, pid: pid, title: modes.title, cwd: modes.workingDirectory, cols: cols, rows: rows, createdAt: createdAt, state: state, clientMetadata: clientMetadata, bufferedBytes: ring.count, attached: attachedClient != nil)
+        return HostSessionInfo(id: id, pid: pid, title: modes.title, cwd: modes.workingDirectory, cols: cols, rows: rows, createdAt: createdAt, state: state, clientMetadata: clientMetadata, bufferedBytes: ring.count, attached: attachedClient != nil, missedAlerts: missedAlerts)
+    }
+
+    /// Reads `chunk` for alerts, and keeps them while nobody else can hear them.
+    func hear(_ chunk: Data, at date: Date) {
+        scanner.feed(chunk) { alert, _ in
+            guard attachedClient == nil else { return }
+            missedAlerts = missedAlerts ?? MissedAlerts()
+            missedAlerts?.note(alert, at: date)
+        }
     }
 
     func start() {
