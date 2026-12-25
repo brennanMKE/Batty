@@ -48,32 +48,33 @@ First round: 1 to 4. Then 5 to 8, then 9 to 11, then again where most was found.
 
 ## Results
 
-As of 2026-12-24, 13:15, `main` at 87810d2cb2. An issue counts as fixed when its Status is `resolved`; the user hasn't closed any of them yet. None of these fixes is released.
+As of the end of the hunt, 2026-12-24, 21:30, `main` at d678416a23. An issue counts as fixed when its Status is `resolved`; the user hasn't closed any of them yet.
 
-- **1.6.6**: on `release/1.6`, not published. Its fixes are in the 1.6.7 state too.
-- **1.6.7**: in the state meant for 1.6.7, `cut/1.6.7` at 2b395fa74d (a local ref).
-- **1.6.8**: only on `main`, after that cut.
+- **1.6.6**: published on 2026-12-24 at 17:08, from `release/1.6` at 1e5873112b (tag `v1.6.6`). Its fixes are in 1.6.7 too.
+- **1.6.7**: in the branch `prep/1.6.7`. The candidate is 1517b22897, **being tested**, not released.
+- **1.6.8**: only on `main`.
 
 | Round | Issues filed | Fixed, 1.6.6 | Fixed, 1.6.7 | Fixed, 1.6.8 | Not finished |
 |---|---|---|---|---|---|
 | 1 (#1098 to #1126) | 29 | 0 | 22 | 1 | 6 |
-| 2 (#1127 to #1129, #1138 to #1174) | 40 | 1 | 19 | 6 | 14 |
-| 3 (#1175 to #1210, #1213 to #1233) | 57 | 1 | 42 | 0 | 14 |
-| After round 3 (#1234, #1235, #1237 to #1285) | 51 | 0 | 19 | 6 | 26 |
-| Together | 177 | 2 | 102 | 13 | 60 |
+| 2 (#1127 to #1129, #1138 to #1174) | 40 | 1 | 19 | 9 | 11 |
+| 3 (#1175 to #1210, #1213 to #1233) | 57 | 1 | 44 | 0 | 12 |
+| After round 3 (#1234, #1235, #1237 to #1287, #1289 to #1292, #1294, #1295) | 59 | 0 | 19 | 12 | 28 |
+| Together | 185 | 2 | 104 | 22 | 57 |
 
-The last row but one isn't only the hunt: it also has features the user asked for and what turned up while fixing and testing. Twelve of its 26 unfinished issues are the two background and view Tab features (#1239 to #1250), which are for 1.7.0 or later.
+The last row but one isn't only the hunt: it also has features the user asked for and what turned up while fixing and testing. Twelve of its 28 unfinished issues are the two background and view Tab features (#1239 to #1250), which are for 1.7.0 or later. #1293 is only on its own branch and isn't counted.
 
-Counting older issues as well, these were fixed since the release of 1.6.5:
+Counting older issues as well, these were fixed since the release of 1.6.5, 151 in all:
 
 | Day | 1.6.6 | 1.6.7 | 1.6.8 |
 |---|---|---|---|
 | 2026-12-22, evening | 10 | 10 | 0 |
 | 2026-12-23 | 3 | 53 | 0 |
 | 2026-12-24, to 13:15 | 0 | 49 | 13 |
-| Together | 13 | 112 | 13 |
+| 2026-12-24, from 13:15 | 0 | 2 | 11 |
+| Together | 13 | 114 | 24 |
 
-Of the 112 for 1.6.7, 99 are bugs, 12 are features and 1 is a task (UI tests). Two of the features, #1234 and #1235, have 1.7.0 as their Target but are in the cut's code. #1253 still says 1.6.8 and is in the cut too.
+Of the 114 for 1.6.7, 101 are bugs, 12 are features and 1 is a task (UI tests). They are counted by the code in the branch, not by the Target in the issue: #1234 and #1235 still say 1.7.0 there, and #1253 says 1.6.8. **Requests from programs in remote terminals are switched off in 1.6.7** (1e4517fe49) and come with 1.6.8. So the features of #1044, #1046 to #1048, #1050, #1051, #1234 and #1252 are in its code, but a user of 1.6.7 doesn't get them.
 
 ### What each round filed
 
@@ -125,7 +126,7 @@ No builds or tests from midnight to 04:00. After that the plans and code of the 
 
 ### 2026-12-24, to 13:15
 
-The 1.6.7 list was finished at 07:36 (c22d488808). The first combined hunt found one more fault that had to be in it, #1278, so the cut moved to 2b395fa74d at 09:24. Everything after that is for 1.6.8.
+The 1.6.7 list was finished at 07:36 (c22d488808). The first combined hunt found one more fault that had to be in it, #1278, so the cut moved to 2b395fa74d at 09:24. Everything after that, to 13:15, is for 1.6.8.
 
 **In the state meant for 1.6.7 (49):**
 
@@ -141,6 +142,22 @@ The 1.6.7 list was finished at 07:36 (c22d488808). The first combined hunt found
 - `batty` says what really happened: #1129, #1138, #1139, #1140, #1268.
 - The highlighted Pane has the keyboard, and unread rows survive a restart: #1144, #1159, #1280.
 - Remote Tabs and views come back by themselves: #1111, #1279, #1281, #1282, #1283.
+
+### 2026-12-24, from 13:15
+
+Batty 1.6.6 was published at 17:08. The 1.6.7 branch got the two diff fixes below, the version number, its changelog and Belfry 0.4.0, and requests from programs were switched off in it. The candidate, 1517b22897, was made at 17:28 and is being tested.
+
+**In 1.6.7 (2):** diffs of files with Windows line ends have their lines and colors again (#1190), and Batty no longer crashes when it can't start `log` (#1191). Both are on `main` too.
+
+**Only on `main` for 1.6.8 (11):**
+
+- Freezes and crashes: a program that reads the clipboard never freezes Batty (#1096, part B; part A is in 1.6.6), and Update Project does nothing for a Session that has just closed (#1292).
+- Bells: Tabs that haven't been opened yet, or are in a hidden Pane, still tell the user when an agent needs them (#1151, #1156), and two notifications at once both arrive (#1174).
+- Remote Tabs: a Tab says within seconds that its server isn't answering (#0921), and says when the server no longer has this Mac paired (#1290). A New Remote Terminal survives a lost connection while it starts (#1291). The last two use what is new in Belfry 0.4.1. `main` is pinned to its candidate, not yet to a release.
+- Servers: the built-in web server no longer says "in use" for a port nobody uses (#1295).
+- Tests and release: unit runs leave nothing in the temporary folder (#1287), and a website deploy stops when a file isn't readable by everyone (#1294).
+
+**Filed and still open:** #1286 and #1289, both low. #1293, an update test that starts from a released version, is in progress on its own branch. It was already used for the 1.6.7 candidate (see "Test evidence").
 
 ## The two combined hunts
 
@@ -161,7 +178,7 @@ After the rounds, two hunts on 2026-12-24 looked for faults where several of the
 - `batty server start` takes a server for finished when its line begins with a slow shell function. #1284, low, open.
 - Not proven: four Command Palette rows may ask nothing. #1285, medium, open; it needs a UI test.
 
-The first three of the second hunt are older faults. Their code is the same in the 1.6.7 cut, so 1.6.7 ships with them unless the fix is taken over.
+The first three of the second hunt are older faults. Their fixes aren't in the 1.6.7 candidate, so 1.6.7 ships with them.
 
 ## Test evidence
 
@@ -174,6 +191,14 @@ Unit tests, full runs. Three tests are skipped in each unless noted. Rows marked
 | `main`, 0ead77f8e9 | 11,943 | 0 | 20261223-154901-5882 |
 | 1.6.7 cut, 2b395fa74d * | 13,458 | 0 | 20261224-091809-53298 |
 | `main`, 87810d2cb2 * | 13,718 | 0 | 20261224-131119-59164 |
+| 1.6.7 branch, 8d445171c7 | 13,476 | 0 | 20261224-163200-28239 |
+| 1.6.7 candidate, 1517b22897 | 13,476 | 0 | 20261224-174857-47264 |
+| `main`, 0b9ccaed80 * | 13,889 | 0 | 20261224-182911-61964 |
+| `main`, 0ef8068f3e * | 13,902 | 0 | 20261224-193845-97944 |
+| `main`, 34e5854a3d * | 13,934 | 0 | 20261224-194928-73792 |
+| `main`, d678416a23 * | 13,973 | 0 | 20261224-204508-32239 |
+
+Two full runs on the 1.6.7 branch failed before these (20261224-154814-2133 and 20261224-160406-67495), while requests from programs were being switched off. On `main`, 20261224-175428-92029 failed in one test, `stopThenResumeRebindsTheSameFixedPortAndServes()`; the next full run passed (20261224-181912-23313, 13,828 tests).
 
 UI tests in the VM. The larger runs:
 
@@ -193,10 +218,14 @@ UI tests in the VM. The larger runs:
 | #1280, 4 classes | 20 | 0 | 0 | 20261224-104811-18650 |
 | #1268, first run | 67 | 0 | 0 | 20261224-123021-73744 |
 | #1268, after the review | 7 | 0 | 0 | 20261224-124259-91714 |
+| #1096 part B, a9377c37c2 | 11 | 0 | 0 | 20261224-152903-39351 |
+| #1096 part B, cabb11128c | 13 | 0 | 0 | 20261224-154028-70805 |
+| 1.6.7 branch, 8d445171c7, chosen classes | 71 | 0 | 4 | 20261224-164532-8327 |
+| 1.6.7 candidate, 1517b22897, 4 parts so far | 288 | 0 | 18 | 20261224-192959-40111, 20261224-194512-50615, 20261224-200904-6940, 20261224-204407-24342 |
 
-The whole UI suite hasn't run on the 1.6.7 cut itself; its last whole run was on d7330b5fd8.
+The 1.6.7 candidate is being tested: a fifth part (20261224-210232-45081, 70 tests) was running when this was written. Of the 18 skipped tests, at least 12 are about requests from programs, which 1.6.7 doesn't take. The last whole run of the suite was on d7330b5fd8. No whole run covers what came to `main` after that.
 
-The remote loop, Batty Beta with a throwaway Belfry server. Each run on the Mac has one known failure, #0921.
+The remote loop, Batty Beta with a throwaway Belfry server. Up to a37b3b92cb, each run on the Mac has one known failure, #0921. **`main` now passes 23 of 23 scenarios with Belfry's 0.4.1 candidate, with no known failure left.** The 12 that don't run on the Mac need the VM: 7 need its stand-in server and 5 need a click.
 
 | Commit | Scenarios passed | Not run | Run |
 |---|---|---|---|
@@ -208,20 +237,23 @@ The remote loop, Batty Beta with a throwaway Belfry server. Each run on the Mac 
 | c22d488808 | 21 | 12 | beta-20261224-074937-79387 |
 | 1.6.7 cut, 2b395fa74d | 21 | 12 | beta-20261224-092724-88019 |
 | 3c011d1048 | 22 | 12 | beta-20261224-114714-24104 |
+| 87810d2cb2 | 22 | 12 | beta-20261224-131711-75186 |
+| a37b3b92cb | 22 | 12 | beta-20261224-180306-76287 |
+| 0b9ccaed80, Belfry 0.4.0 | 23 | 12 | beta-20261224-185307-73901 |
+| 0b9ccaed80, Belfry 0.4.1 candidate | 23 | 12 | beta-20261224-191948-77408 |
+| 34e5854a3d, Belfry 0.4.1 candidate | 23 | 12 | beta-20261224-195808-39506 |
+| d678416a23, Belfry 0.4.1 candidate | 23 | 12 | beta-20261224-205027-72321 |
+| 1.6.7 candidate, 1517b22897, Belfry 0.4.1 candidate | 11 of 13 | 20 | beta-20261224-190753-86848 |
 
-The loop on 87810d2cb2 hadn't finished when this was written.
+The run on the 1.6.7 candidate ended as failed, with three checks in two scenarios. `create` expects that Batty takes requests from programs, which 1.6.7 doesn't. `unshown` expects a bell and a notification from a Tab that hasn't been shown, which is #1156, fixed for 1.6.8. It also has the known failure #0921.
 
-App updates in the VM, at c22d488808: update by relaunch, update on quit, a failed start and a helper crash passed (20261224-080415-94678), and so did the downgrade (20261224-081537-12842). They weren't repeated on 2b395fa74d. The stale helper scenario can't pass yet (20261223-225443-97342); the test runner is at fault, #0973.
+App updates in the VM, at c22d488808: update by relaunch, update on quit, a failed start and a helper crash passed (20261224-080415-94678), and so did the downgrade (20261224-081537-12842). On the 1.6.7 candidate, 1517b22897, these passed: the update from 1.6.5 (20261224-182919-62839) and from 1.6.6 (20261224-183414-93771), each by relaunch and on quit, and the downgrade (20261224-192815-29306). The failed start and the helper crash have no result on it yet. The stale helper scenario can't pass yet (20261223-225443-97342); the test runner is at fault, #0973.
 
 ## Still open for 1.6.x
 
-112 issues whose Target names a 1.6 release: 1 critical, 21 high, 49 medium, 32 low, and 9 older ones without a priority. 49 of them are #1098 or later, so filed during the hunt. "Planned" means that the issue has a `## Plan`.
+107 issues whose Target names a 1.6 release: none critical, 20 high, 46 medium, 33 low, and 8 older ones without a priority. 46 of them are #1098 or later, so filed during the hunt. "Planned" means that the issue has a `## Plan`.
 
-### Critical (1)
-
-- #1096 Batty freezes when it pastes a clipboard that another Mac hasn't delivered; part A is done, B and C are left. Planned, in progress.
-
-### High (21)
+### High (20)
 
 - #0987 Umbrella: what `batty` and MCP do in a remote terminal. Not planned.
 - #0989 Test: layout verbs from a remote terminal act on the server's Batty. Not planned.
@@ -240,12 +272,11 @@ App updates in the VM, at c22d488808: update by relaunch, update on quit, a fail
 - #1133 The menus have no Detach Project or Attach. Not planned.
 - #1134 Changes to a running Project's Panes and Tabs aren't saved on the server. Not planned.
 - #1135 Ended Tabs and a server restart look the same. Not planned.
-- #1156 No bells after a relaunch from a Tab that hasn't been shown; part A is done. Planned, in progress.
 - #1176 Wheel and side buttons paste; step 1 is in 1.6.7, step 2 is for 1.6.8. Planned, in progress.
 - #1197 Batty doesn't use what Belfry now sends on a reattach. Not planned.
 - #1251 The automated loop with a Belfry server; most parts are in use. Planned, in progress.
 
-### Medium (49)
+### Medium (46)
 
 - #0781 Commands typed in a shell close without a question. Not planned.
 - #0964 Two background image unit tests fail now and then. Not planned.
@@ -282,7 +313,6 @@ App updates in the VM, at c22d488808: update by relaunch, update on quit, a fail
 - #1131 Batty can't describe a Project to Belfry. Planned.
 - #1141 With `--wait`, a `!` in double quotes changes the command. Planned.
 - #1148 The Window stays open and empty when the last Session ends under a sheet. Planned.
-- #1151 A Tab started in a hidden Pane sends no bells. Planned.
 - #1152 A cancelled Pane drag can block clicks for up to 30 seconds. Planned.
 - #1154 `batty server start` reports the new folder but runs in the old one. Planned.
 - #1155 A server can go on after its Tab is closed, unlisted. Planned.
@@ -290,14 +320,12 @@ App updates in the VM, at c22d488808: update by relaunch, update on quit, a fail
 - #1163 Bells may be dropped while the screen is locked. Not planned.
 - #1169 Some Pane layouts reopen from a Project with other sizes or places. Planned.
 - #1171 Nothing tells the user that a server refused a paste. Planned.
-- #1174 A second notification within a second is lost. Planned.
 - #1180 Option keeps the old keyboard layout's meaning in used Tabs. Planned.
-- #1191 Batty can crash when it can't start `log`; Target 1.6.7, not in the cut. Planned.
 - #1216 Two Macs can stay different after edits at nearly the same time. Planned.
 - #1229 Remote Tabs stop instead of observing when only observing is allowed. Not planned.
 - #1285 Four Command Palette rows may ask nothing. Not planned.
 
-### Low (32)
+### Low (33)
 
 - #0760 `pane_state` can't tell that a command waits for input. Not planned.
 - #0774 Agent improvements from the 1.5.0 field test. Not planned.
@@ -317,11 +345,10 @@ App updates in the VM, at c22d488808: update by relaunch, update on quit, a fail
 - #1137 Another Mac can't tell whether a remote Tab was closed on purpose. Not planned.
 - #1153 A click on the selected Session leaves the keyboard in the Sidebar. Planned.
 - #1170 Three small Project faults. Planned.
-- #1190 No diff colors for files with Windows line ends; Target 1.6.7, not in the cut. Planned.
 - #1193 Hints that name the wrong place in Settings, and needless requests to dev servers. Planned.
 - #1203 The PID is hidden in a narrow System Metrics Pane. Not planned.
-- #1210 About 220 sockets are open at the end of a unit run; Target 1.6.7, not in the cut. Not planned.
-- #1214 A test in a child process has no time limit; Target 1.6.7, not in the cut. Not planned.
+- #1210 About 220 sockets are open at the end of a unit run; Target 1.6.7, but not in its branch. Not planned.
+- #1214 A test in a child process has no time limit; Target 1.6.7, but not in its branch. Not planned.
 - #1219 `batty project open` doesn't say that a startup command wasn't run. Not planned.
 - #1231 Batty goes by a server's old details after its update. Not planned.
 - #1232 Load Earlier Records finds nothing when the server's clock is behind. Not planned.
@@ -331,8 +358,10 @@ App updates in the VM, at c22d488808: update by relaunch, update on quit, a fail
 - #1271 Changes in ignored folders still make Git Status scan. Not planned.
 - #1273 An old sign-in page is shown again and again. Not planned.
 - #1284 `batty server start` and a slow shell function. Not planned.
+- #1286 No diff for a local file whose text isn't UTF-8. Not planned.
+- #1289 Batty can crash when a slow clipboard arrives just as another paste is read; Target "1.6.8 or later". Not planned.
 
-### No priority set (9)
+### No priority set (8)
 
 - #0726 No test plan for some cases of Keep terminals running; Target 1.6.0. Planned.
 - #0738 Codex gets no brief about Batty at its start. Not planned.
@@ -341,7 +370,6 @@ App updates in the VM, at c22d488808: update by relaunch, update on quit, a fail
 - #0850 One busy remote Tab can stall others. Not planned.
 - #0856 No keyboard bar for New Remote Terminal. Not planned.
 - #0920 Waiting remote Tabs don't react to Tailscale or Bonjour changes. Not planned.
-- #0921 A remote Tab can sit on a dead connection after a wake; the plan is on its branch and waits for Belfry. Planned.
 - #0956 Sessions often get no symbol from Apple Intelligence. Not planned.
 
-Not counted, because their Target isn't a 1.6 release: #1257 (low, after #1253), #1265 (low), #1266 (low) and #1267 (medium).
+Not counted, because their Target isn't a 1.6 release: #1239 to #1250 (1.7.0 or later), #1257 (low, after #1253), #1262 (medium, 1.7.0), #1263 (low, 1.7.0), #1265 (low), #1266 (low) and #1267 (medium). #1293 (high, 1.6.8) isn't counted either: its issue file is only on its branch.
