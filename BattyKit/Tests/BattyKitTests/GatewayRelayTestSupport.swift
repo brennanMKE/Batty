@@ -223,6 +223,53 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     }
 }
 
+/// The pings of a scripted connection. Each is answered at once, or from `hold()` on only by
+/// `answer()`. As Belfry's, a held one ends with an error when its task is cancelled.
+nonisolated final class FakePinger: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isHeld = false
+    private var held: [UUID: CheckedContinuation<Void, any Error>] = [:]
+    private var pinged = 0
+    /// The running count, with each ping.
+    let pings = AsyncMailbox<Int>()
+
+    var count: Int { lock.withLock { pinged } }
+    var openCount: Int { lock.withLock { held.count } }
+
+    func hold() { lock.withLock { isHeld = true } }
+
+    /// Answers what is open; later pings are answered at once again.
+    func answer() { take().forEach { $0.resume() } }
+
+    func fail(_ error: any Error = URLError(.networkConnectionLost)) { take().forEach { $0.resume(throwing: error) } }
+
+    private func take() -> [CheckedContinuation<Void, any Error>] {
+        lock.withLock {
+            defer { held = [:] }
+            isHeld = false
+            return Array(held.values)
+        }
+    }
+
+    func ping() async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                let (count, waits) = lock.withLock { () -> (Int, Bool) in
+                    pinged += 1
+                    guard isHeld, !Task.isCancelled else { return (pinged, false) }
+                    held[id] = continuation
+                    return (pinged, true)
+                }
+                pings.put(count)
+                if !waits { continuation.resume() }
+            }
+        } onCancel: {
+            lock.withLock { held.removeValue(forKey: id) }?.resume(throwing: CancellationError())
+        }
+    }
+}
+
 nonisolated struct OpenedStream: Sendable {
     var terminalID: String
     var role: TerminalRole
@@ -252,7 +299,10 @@ nonisolated final class FakeBelfryStream: BelfryStreaming, @unchecked Sendable {
     let pulls = AsyncMailbox<Int>()
     let sent = AsyncMailbox<StreamFrame>()
     let closed = AsyncMailbox<Bool>()
+    let pinger = FakePinger()
     let frames: AsyncThrowingStream<StreamFrame, any Error>
+
+    func ping() async throws { try await pinger.ping() }
 
     init() {
         let script = script
@@ -332,6 +382,8 @@ nonisolated final class RelayHarness: @unchecked Sendable {
     let opener = GatewaySocketPairOpener()
     /// Runs the gateway's data backoff and linger.
     let dataClock: TestClock
+    /// Runs the questions whether a server still answers.
+    let livenessClock = TestClock()
 
     init(
         keyFailure: String? = nil,
@@ -375,6 +427,7 @@ nonisolated final class RelayHarness: @unchecked Sendable {
             writerLowWater: writerLowWater,
             onStreamPaused: onStreamPaused,
             dataClock: dataClock,
+            livenessClock: livenessClock,
             dataBudget: dataBudget,
             maxEventBatches: maxEventBatches,
             onDataPulled: onDataPulled,

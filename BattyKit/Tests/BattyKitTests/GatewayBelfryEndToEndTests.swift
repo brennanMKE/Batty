@@ -447,6 +447,24 @@ nonisolated struct GatewayBelfryEndToEndTests {
         await harness.shutdown()
     }
 
+    /// Belfry's own `ping()` behind the seam, against a real server: also while nobody reads the
+    /// stream's frames, and as an error once it is closed.
+    @Test func aRealServerAnswersAPing() async throws {
+        let harness = try await EndToEndHarness()
+        harness.provider.add("t1", creator: .device(name: "Batty", keyHash: harness.gateway.pin.hex), replay: Data("$ ".utf8), outputOffset: 2)
+        let url = try #require(GatewayServerAddress(kind: .manual, host: "127.0.0.1", port: harness.port).baseURL)
+        // Its end would end the session before the stream opens in it.
+        let client = BelfryClients.live(url, harness.serverIdentity.pin, harness.gateway, nil)
+        defer { withExtendedLifetime(client) {} }
+        let stream = client.openStream("t1", role: .observer, ifUncontrolled: false, replay: nil, advertisement: nil)
+        let answered = await awaitBoundedValue { () -> Bool in (try? await stream.ping()) != nil }
+        #expect(answered == true)
+        stream.close()
+        let afterwards = await awaitBoundedValue { () -> Bool in (try? await stream.ping()) != nil }
+        #expect(afterwards == false)
+        await harness.shutdown()
+    }
+
     @Test func impostorPinFailsAsATransportError() async throws {
         let impostor = try DeviceIdentity.ephemeral(name: "impostor")
         let harness = try await EndToEndHarness(storedPin: impostor.pin)

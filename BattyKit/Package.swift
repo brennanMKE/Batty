@@ -51,7 +51,7 @@ let package = Package(
         // terminal's `parent` (Belfry 0208): change it to `exact:` before any Batty release.
         // BelfryClient brings BelfryPAKE and swift-crypto, which among shipping targets only
         // BattyGatewayCore links. The app and BattyKit link BelfryProtocol only.
-        .package(url: "https://github.com/brennanMKE/Belfry", revision: "a9cf63a907ee9f3a4f73c03b8ff8fa0bbfdf00f4"),
+        .package(url: "https://github.com/brennanMKE/Belfry", revision: "841d67ce4c06315b90b82eebf29acf79b3b3ff28"),
     ],
     targets: [
         // Foundation-only core (plus BattyXPCCore, also Foundation-only)

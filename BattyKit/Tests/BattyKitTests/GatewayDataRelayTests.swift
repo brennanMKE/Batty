@@ -1,7 +1,7 @@
 // GatewayDataRelayTests.swift
 
 @testable import BattyKit
-import BattyGatewayCore
+@testable import BattyGatewayCore
 import BelfryClient
 import BelfryIdentity
 import BelfryProtocol
@@ -81,6 +81,124 @@ nonisolated struct GatewayDataRelayTests {
         #expect(await belfry.resumes.next() == 1)
         belfry.snapshot(seq: 3, "{\"n\":3}")
         #expect(await subscribed.events.next() == snapshot(subscribed, seq: 3, "{\"n\":3}"))
+        harness.client.stop()
+    }
+
+    // MARK: - A server that stops answering (#0921)
+
+    /// Lets time pass for the questions; returns once their timer is set again.
+    private func pass(_ harness: RelayHarness, _ seconds: Int) async throws {
+        try #require(await harness.livenessClock.waitForSleepers(1))
+        await harness.livenessClock.advance(by: .seconds(seconds))
+    }
+
+    /// Waits out the backoff, and returns the connection that is opened then.
+    private func reopened(_ harness: RelayHarness, after seconds: Int = 1) async throws -> FakeBelfryDataLink {
+        try #require(await harness.dataClock.waitForSleepers(1))
+        #expect(await harness.dataClock.advance(by: .seconds(seconds)) == 1)
+        return try #require(await harness.fake.dataLinks.next())
+    }
+
+    @Test func aSilentDataConnectionIsReplacedByOne() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness)
+        link.pinger.hold()
+        try await pass(harness, 15)
+        #expect(await link.pinger.pings.next() == 1)
+        try await pass(harness, 9)
+        try #require(await harness.livenessClock.waitForSleepers(1))
+        #expect(!link.isClosed)
+        try await pass(harness, 1)
+        #expect(await interrupted(subscribed.events)?.retrying == true)
+        #expect(link.isClosed)
+        #expect(link.pinger.openCount == 0)
+        let next = try await reopened(harness)
+        _ = try #require(await next.opens.next())
+        #expect(await subscribed.events.next() == .opened(Self.opened, epoch: "e1"))
+        #expect(harness.fake.dataLinkOpenCount == 2)
+        harness.client.stop()
+    }
+
+    @Test func aDataConnectionThatAnswersIsLeftAlone() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness)
+        for round in 1...6 {
+            try await pass(harness, 15)
+            #expect(await link.pinger.pings.next() == round)
+        }
+        #expect(!link.isClosed)
+        #expect(subscribed.events.buffered.isEmpty)
+        #expect(harness.fake.dataLinkOpenCount == 1)
+        harness.client.stop()
+    }
+
+    @Test func aFrozenServerNeverGetsTwoOpensAtOnce() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, _) = try await openLive(harness)
+        #expect(await harness.fake.dataLinkOpens.next() == 1)
+        link.pinger.hold()
+        let gate = TestTeardownReapGate()
+        defer { gate.open() }
+        harness.fake.holdNextLink(at: gate)
+        for seconds in [15, 10] { try await pass(harness, seconds) }
+        #expect(await interrupted(subscribed.events)?.retrying == true)
+        try #require(await harness.dataClock.waitForSleepers(1))
+        #expect(await harness.dataClock.advance(by: .seconds(1)) == 1)
+        #expect(await harness.fake.dataLinkOpens.next() == 2)
+        #expect(await gate.waitForParkedWaiter())
+        for _ in 0..<3 { _ = try await harness.call(.networkChanged(online: true)).get() }
+        #expect(harness.fake.dataLinkOpenCount == 2)
+        gate.open()
+        #expect(await harness.fake.dataLinkOpens.next() == 3)
+        #expect(await subscribed.events.next(where: { if case .opened = $0 { true } else { false } }) != nil)
+        #expect(harness.fake.dataLinkOpenCount == 3)
+        harness.client.stop()
+    }
+
+    /// A large snapshot on a slow link holds the pong back every time. The limit grows until it fits.
+    @Test func aConnectionClosedForNothingGetsLongerTheNextTime() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, first, _) = try await openLive(harness)
+        first.pinger.hold()
+        for seconds in [15, 10] { try await pass(harness, seconds) }
+        #expect(await interrupted(subscribed.events) != nil)
+        let second = try await reopened(harness)
+        second.pinger.hold()
+        #expect(await subscribed.events.next() == .opened(Self.opened, epoch: "e1"))
+        try await pass(harness, 15)
+        #expect(await second.pinger.pings.next() == 1)
+        // The next round comes on the way, and asks nothing while the ping is open.
+        for seconds in [10, 5, 4] { try await pass(harness, seconds) }
+        try #require(await harness.livenessClock.waitForSleepers(1))
+        #expect(!second.isClosed)
+        try await pass(harness, 1)
+        #expect(await second.closed.next() == true)
+        harness.client.stop()
+    }
+
+    @Test func theLimitDoublesUpToAPoint() {
+        #expect((0...6).map { GatewayDataHub.silenceLimit(losses: $0) } == [10, 20, 40, 80, 160, 160, 160].map { .seconds($0) })
+    }
+
+    /// Nobody looks at it, so it isn't replaced.
+    @Test func aSilentConnectionOfHiddenViewsIsOnlyClosed() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let (subscribed, link, belfry) = try await openLive(harness)
+        subscribed.handle.pause()
+        #expect(await belfry.pauses.next() == 1)
+        link.pinger.hold()
+        for seconds in [15, 10] { try await pass(harness, seconds) }
+        #expect(await interrupted(subscribed.events)?.retrying == false)
+        #expect(link.isClosed)
+        #expect(harness.dataClock.pendingCount == 0)
+        #expect(harness.livenessClock.pendingCount == 0)
+        subscribed.handle.resume()
+        #expect(await harness.fake.dataLinks.next()?.isClosed == false)
         harness.client.stop()
     }
 

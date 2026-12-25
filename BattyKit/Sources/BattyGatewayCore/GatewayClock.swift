@@ -11,6 +11,8 @@ public nonisolated protocol GatewayClock: Sendable {
     /// When a data connection opened and ended, for the backoff's health check, and when an
     /// address answered.
     var now: Date { get }
+    /// Time this Mac was awake: how long a server gave no answer.
+    var uptime: Duration { get }
 }
 
 public nonisolated struct ContinuousGatewayClock: GatewayClock {
@@ -21,6 +23,8 @@ public nonisolated struct ContinuousGatewayClock: GatewayClock {
     }
 
     public var now: Date { Date() }
+
+    public var uptime: Duration { .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))) }
 }
 
 public nonisolated enum GatewayDataBackoff {

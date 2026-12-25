@@ -8,15 +8,19 @@ public nonisolated struct GatewayHello: Codable, Sendable, Equatable {
     public var clientKind: String
     /// The client answers `tokenRequest`s for bound servers.
     public var providesTokens: Bool
+    /// The client takes `streamSilence`. An older one closes the connection on
+    /// a message type it doesn't know, so it must not be sent there.
+    public var hearsSilence: Bool
 
-    public init(protocolVersion: Int, clientKind: String, providesTokens: Bool = false) {
+    public init(protocolVersion: Int, clientKind: String, providesTokens: Bool = false, hearsSilence: Bool = false) {
         self.protocolVersion = protocolVersion
         self.clientKind = clientKind
         self.providesTokens = providesTokens
+        self.hearsSilence = hearsSilence
     }
 
     private enum CodingKeys: String, CodingKey {
-        case protocolVersion, clientKind, providesTokens
+        case protocolVersion, clientKind, providesTokens, hearsSilence
     }
 
     public init(from decoder: any Decoder) throws {
@@ -24,6 +28,7 @@ public nonisolated struct GatewayHello: Codable, Sendable, Equatable {
         protocolVersion = try container.decode(Int.self, forKey: .protocolVersion)
         clientKind = try container.decode(String.self, forKey: .clientKind)
         providesTokens = try container.decodeIfPresent(Bool.self, forKey: .providesTokens) ?? false
+        hearsSilence = try container.decodeIfPresent(Bool.self, forKey: .hearsSilence) ?? false
     }
 }
 
@@ -128,6 +133,7 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
     case discovery(GatewayDiscoveryEvent)
     case tokenRequest(GatewayTokenRequest)
     case tokenResponse(GatewayTokenResponse)
+    case streamSilence(GatewayStreamSilence)
 
     public var type: GatewayMessageType {
         switch self {
@@ -152,6 +158,7 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
         case .discovery: .discovery
         case .tokenRequest: .tokenRequest
         case .tokenResponse: .tokenResponse
+        case .streamSilence: .streamSilence
         }
     }
 
@@ -185,6 +192,7 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
         case .discovery(let value): try encoder.encode(value)
         case .tokenRequest(let value): try encoder.encode(value)
         case .tokenResponse(let value): try encoder.encode(value)
+        case .streamSilence(let value): try encoder.encode(value)
         }
         return GatewayFrame(type: type, payload: payload)
     }
@@ -224,6 +232,7 @@ public nonisolated enum GatewayMessage: Sendable, Equatable {
             case .discovery: self = .discovery(try decoder.decode(GatewayDiscoveryEvent.self, from: frame.payload))
             case .tokenRequest: self = .tokenRequest(try decoder.decode(GatewayTokenRequest.self, from: frame.payload))
             case .tokenResponse: self = .tokenResponse(try decoder.decode(GatewayTokenResponse.self, from: frame.payload))
+            case .streamSilence: self = .streamSilence(try decoder.decode(GatewayStreamSilence.self, from: frame.payload))
             }
         } catch {
             throw .malformed(frame.type)

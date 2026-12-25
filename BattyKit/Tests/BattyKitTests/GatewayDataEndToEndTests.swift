@@ -55,6 +55,20 @@ nonisolated struct GatewayDataEndToEndTests {
         await harness.shutdown()
     }
 
+    /// Belfry's own `ping()` behind the seam: answered beside open subscriptions, and an error once closed.
+    @Test func aRealServerAnswersAPingOnADataConnection() async throws {
+        let harness = try await EndToEndHarness(dataHub: makeHub())
+        let url = try #require(GatewayServerAddress(kind: .manual, host: "127.0.0.1", port: harness.port).baseURL)
+        let link = try await BelfryClients.live(url, harness.serverIdentity.pin, harness.gateway, nil).openDataLink()
+        _ = try await link.open(CounterDataService.open(source: "a"))
+        let answered = await awaitBoundedValue { () -> Bool in (try? await link.ping()) != nil }
+        #expect(answered == true)
+        link.close()
+        let afterwards = await awaitBoundedValue { () -> Bool in (try? await link.ping()) != nil }
+        #expect(afterwards == false)
+        await harness.shutdown()
+    }
+
     @Test func pauseAndResumeAgainstTheInProcessServer() async throws {
         let harness = try await EndToEndHarness(dataHub: makeHub())
         let subscribed = subscribe(harness, CounterDataService.open(source: "a"))

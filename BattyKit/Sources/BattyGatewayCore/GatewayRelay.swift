@@ -129,6 +129,18 @@ public nonisolated struct GatewayRelay: Sendable {
         }
     }
 
+    /// Whether the server answers on a new connection, at any of its addresses, within
+    /// `searchBound`. A refusal is an answer.
+    func answers(_ target: GatewayServerTarget) async -> Bool {
+        guard case .success(let (pin, list)) = addresses(for: target),
+              case .success(let (_, result)) = await race(.info(target), pin: pin, addresses: list, bound: Self.searchBound),
+              !Task.isCancelled else { return false }
+        return switch result {
+        case .success, .failure(.belfry): true
+        case .failure: false
+        }
+    }
+
     /// When a failed attempt may be repeated at the next address.
     enum Fallback: Equatable {
         /// A read: asking several addresses at once is harmless.

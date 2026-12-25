@@ -113,7 +113,7 @@ public struct PaneView: View {
                 .allowsHitTesting(false)
         }
         .overlay(alignment: .bottomTrailing) {
-            if let notice = pane.activeTab?.clipboardNotice ?? pane.activeTab?.remote?.paneNotice {
+            if let notice = pane.activeTab?.clipboardNotice ?? pane.activeTab?.remote?.visibleNotice {
                 PaneNoticeView(notice: notice, paneID: pane.id)
                     .padding(10)
                     .allowsHitTesting(false)
@@ -248,8 +248,10 @@ public struct PaneView: View {
                 windowBackground: themeChrome?.windowBackground
             ))
 
-            // Laid out, not overlaid, so the terminal's frame makes room. No
-            // state that shows it has a controller stream, so no remote resize.
+            // Laid out, not overlaid, so the terminal's frame makes room. In a
+            // live Tab that resizes the terminal on its server, so only a
+            // sentence after a reconnect shows there; anything that can come and
+            // go with the link is a notice over the terminal.
             if let text = pane.activeTab?.remote?.stripText {
                 RemoteStatusStrip(text: text, paneID: pane.id)
             }

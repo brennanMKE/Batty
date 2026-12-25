@@ -40,9 +40,7 @@ MAX_BYTES = 5_000_000
 MISSING = object()
 
 # Check id: the open issue, or the fault, that makes it fail.
-KNOWN = {
-    "half-open/noticed": "#0921",
-}
+KNOWN = {}
 
 LATER = [(name, "needs a click: #1251 part E, in the VM") for name in ("background", "declined", "project", "show", "never")]
 
@@ -355,9 +353,24 @@ def drop(s):
 
 
 def half_open(s):
-    s.check("noticed", s.load("noticed.json").get("noticed", MISSING), True)
+    """The frozen server goes on, and so does the same stream."""
+    noticed = s.load("noticed.json")
+    s.check("noticed", noticed.get("noticed", MISSING), True)
+    s.check("answered", noticed.get("answered", MISSING), True)
     s.check("app-answers", s.text("ping.rc").strip(), "0")
+    s.check("same-stream", [len(logged(s, "RemoteTerminalBridge", text)) for text in (" dropped; reconnect", " opening as ")], [0, 0])
     same_tab(s, "before", "after", "remote")
+    s.check("on-server", on_server(s, "server-after"), on_server(s, "server-before"))
+    screen(s)
+
+
+def half_open_path(s):
+    """Only this connection is dead: it is given up, and a new one goes on where it was."""
+    s.check("noticed", len(logged(s, "RemoteTerminalBridge", " server silent")) >= 1, True)
+    s.check("dropped", len(logged(s, "RemoteTerminalBridge", " dropped; reconnect")), 1)
+    s.check("live-once", [text.split()[0] for text in logged(s, "RemoteTerminalBridge", " live as ")], ["controller"])
+    same_tab(s, "before", "after", "remote")
+    s.check("on-server", on_server(s, "server-after"), on_server(s, "server-before"))
     screen(s)
 
 
@@ -894,7 +907,7 @@ def unshown_question(s):
 
 
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
-REAL = {"create": create, "drop": drop, "half-open": half_open, "relaunch": relaunch, "requests": requests,
+REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "requests": requests,
         "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request,
         "show-ask": show_ask, "show-unanswered": show_unanswered,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child,

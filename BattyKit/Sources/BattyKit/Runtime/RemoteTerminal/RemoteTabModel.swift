@@ -21,6 +21,9 @@ public final class RemoteTabModel {
     static let stripDelay: Duration = .seconds(2)
     /// Refused input closes its burst after this long without more.
     static let burstQuiet: Duration = .seconds(3)
+    /// The notice about a server that doesn't answer stays at least this
+    /// long, so that a slow link doesn't make it flash.
+    static let silenceShown: Duration = .seconds(2)
     static let readOnlyHintDuration: Duration = .seconds(4)
     static let linkNoticeDuration: Duration = .seconds(4)
     static let linkNotOpenedNoticeDuration: Duration = .seconds(10)
@@ -87,10 +90,13 @@ public final class RemoteTabModel {
     public private(set) var refusal: String?
     /// Why the Tab can't get further by itself, when Batty knows it.
     public private(set) var trouble: RemoteTabTrouble?
+    /// The Tab is live, but its server has stopped answering.
+    public private(set) var isSilent = false
     /// Set while the server allows no new terminal yet, and this Tab waits
     /// for its own. Nothing runs on the server for it.
     public private(set) var createWait: RemoteCreateWait?
-    /// The Pane's one-line strip; nil while live.
+    /// The Pane's one-line strip; nil while live, except for a
+    /// sentence about the last reconnect.
     public private(set) var stripText: String?
     /// Bumped once per demotion and once per burst of refused input; the
     /// chip pulses its glyph on each change.
@@ -99,6 +105,7 @@ public final class RemoteTabModel {
     public private(set) var readOnlyHintVisible = false
     /// The last screen is dimmed: reconnecting, can't connect or gone, once
     /// the strip shows, so a quick reconnect doesn't flash. Clears with it.
+    /// Also with `silenceNotice`.
     public private(set) var dimsScreen = false
     /// A link a remote program asked to open, waiting for the user.
     private(set) var pendingLinkOffer: RemoteLinkOffer?
@@ -108,6 +115,11 @@ public final class RemoteTabModel {
     /// program is asking.
     private(set) var paneNotice: PaneNotice?
     var notice: String? { paneNotice?.text }
+    /// Says that the server of this live Tab has stopped answering. Not in the strip: that takes
+    /// a line, so each stutter of a link would resize a terminal this Tab controls, twice. It
+    /// stays through a quick reconnect, until the strip says more.
+    private(set) var silenceNotice: PaneNotice?
+    var visibleNotice: PaneNotice? { silenceNotice ?? paneNotice }
 
     @ObservationIgnored private let clock: any SchedulingClock
     @ObservationIgnored private let defaults: UserDefaults
@@ -141,6 +153,10 @@ public final class RemoteTabModel {
     @ObservationIgnored private var lastLostInput: RemoteLostInput?
     /// What a live Tab's strip says while it shows.
     @ObservationIgnored private var reconnectNotice: ReconnectNotice?
+    /// When `silenceNotice` came up.
+    @ObservationIgnored private var silenceShownAt: Duration = .zero
+    /// Takes `silenceNotice` down after an early answer; tests await it.
+    @ObservationIgnored private(set) var silenceTask: Task<Void, Never>?
     private struct ReconnectNotice {
         var lostInput: RemoteLostInput?
         var missedOutput: Bool
@@ -483,6 +499,7 @@ public final class RemoteTabModel {
     func updateServerName(_ name: String) {
         guard server.name != name else { return }
         server.name = name
+        if silenceNotice != nil { silenceNotice = PaneNotice(message: RemoteTabStatusText.silent(server: name)) }
         guard stripText != nil else { return }
         if case .live = connection {
             if let reconnectNotice { stripText = reconnectNotice.text(server: name) }
@@ -536,7 +553,7 @@ public final class RemoteTabModel {
     public var statusLine: String {
         RemoteTabStatusText.statusLine(
             connection, server: server.name, observedSlot: observedSlot, startOwnError: startOwnError,
-            takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: currentHint, trouble: trouble)
+            takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: currentHint, trouble: trouble, isSilent: isSilent)
     }
 
     /// What the terminal is for (its Belfry description), ready to show; nil
@@ -696,6 +713,8 @@ public final class RemoteTabModel {
         let troubleChanged = trouble != snapshot.trouble
         if troubleChanged { trouble = snapshot.trouble }
         if waitChanged { createWait = snapshot.createWait }
+        let silenceChanged = isSilent != snapshot.isSilent
+        if silenceChanged { isSilent = snapshot.isSilent }
         if connection != snapshot.connection {
             switch snapshot.connection {
             case .unreachable, .stopped: currentHint = localNetworkHint(server.pin)
@@ -712,6 +731,7 @@ public final class RemoteTabModel {
         } else if waitChanged || troubleChanged {
             updateStrip()
         }
+        if silenceChanged { updateSilence() }
         if missedOutput != nil || lostInput != nil, case .live = connection {
             showReconnectNotice(ReconnectNotice(lostInput: lostInput, missedOutput: missedOutput != nil))
         }
@@ -748,6 +768,40 @@ public final class RemoteTabModel {
         }
     }
 
+    /// The server of a live Tab stopped answering, or answers again.
+    private func updateSilence() {
+        silenceTask?.cancel()
+        silenceTask = nil
+        if isSilent {
+            guard silenceNotice == nil else { return }
+            silenceShownAt = clock.uptime
+            silenceNotice = PaneNotice(message: RemoteTabStatusText.silent(server: server.name))
+            updateDimsScreen()
+            return
+        }
+        // While it reconnects, `updateStrip` decides.
+        guard silenceNotice != nil, case .live = connection else { return }
+        let left = Self.silenceShown - (clock.uptime - silenceShownAt)
+        guard left > .zero else {
+            endSilence()
+            updateDimsScreen()
+            return
+        }
+        let clock = clock
+        silenceTask = Task { [weak self] in
+            await clock.sleep(for: left)
+            guard !Task.isCancelled, let self else { return }
+            endSilence()
+            updateDimsScreen()
+        }
+    }
+
+    private func endSilence() {
+        silenceTask?.cancel()
+        silenceTask = nil
+        silenceNotice = nil
+    }
+
     /// A key, paste or drop the user aimed at this Tab. On an observer it is
     /// refused: the glyph pulses and VoiceOver hears *Read-only* once per
     /// burst, which closes after `burstQuiet` without input; `showHint` is
@@ -762,6 +816,7 @@ public final class RemoteTabModel {
             stripTask?.cancel()
             stripTask = nil
             stripText = strip(for: connection)
+            endSilence()
             updateDimsScreen()
             return
         default: break
@@ -801,13 +856,17 @@ public final class RemoteTabModel {
         switch state {
         case .live:
             stripText = nil
+            // An answer that came early leaves it up for a moment.
+            if !isSilent, silenceTask == nil { endSilence() }
         case .stopped, .ended, .unreachable:
             stripText = strip(for: state)
+            endSilence()
         case .connecting, .reconnecting:
             // Already showing: a later attempt keeps the strip up. A wait is
             // no quick reconnect, so it shows at once.
             if stripText != nil || createWait != nil || trouble != nil {
                 stripText = strip(for: state)
+                endSilence()
                 return
             }
             let clock = clock
@@ -815,6 +874,7 @@ public final class RemoteTabModel {
                 await clock.sleep(for: Self.stripDelay)
                 guard !Task.isCancelled, let self, connection == state else { return }
                 stripText = strip(for: state)
+                endSilence()
                 updateDimsScreen()
             }
         }
@@ -824,8 +884,9 @@ public final class RemoteTabModel {
         let dims: Bool = switch connection {
         // Nothing was on screen yet.
         case .reconnecting where createWait != nil: false
-        case .reconnecting, .unreachable, .stopped: stripText != nil
-        case .connecting, .live, .ended: false
+        case .reconnecting, .unreachable, .stopped: stripText != nil || silenceNotice != nil
+        case .live, .connecting: silenceNotice != nil
+        case .ended: false
         }
         guard dims != dimsScreen else { return }
         dimsScreen = dims

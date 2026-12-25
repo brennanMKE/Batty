@@ -37,7 +37,7 @@
 #                                                     # prove that it can fail
 #
 # Scenarios: servers, list, refused, attach, observe, detach, off (stand-in);
-# create, drop, half-open, relaunch, requests, ask-dropped, ask-unanswered,
+# create, drop, half-open, half-open-path, relaunch, requests, ask-dropped, ask-unanswered,
 # no-client, child-request, show-ask, show-unanswered, unshown, unshown-elsewhere,
 # unshown-many, unshown-question, child, needs-you, needs-you-alone, ended,
 # server-back, server-gone, view-only (real server,
@@ -100,11 +100,11 @@ LOOP_DIR="$REPO/build/remote-loop"
 LAST_GREEN="$LOOP_DIR/last-green.json"
 GUEST_TOOL="/bin/zsh '/Volumes/My Shared Files/run/tools/vm-guest-remote.sh'"
 STAND_IN=(servers list refused attach observe detach off)
-REAL=(create drop half-open relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered unshown unshown-elsewhere unshown-many unshown-question child needs-you needs-you-alone ended server-back server-gone view-only)
+REAL=(create drop half-open half-open-path relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered unshown unshown-elsewhere unshown-many unshown-question child needs-you needs-you-alone ended server-back server-gone view-only)
 ALL_SCENARIOS=("${STAND_IN[@]}" "${REAL[@]}")
 typeset -A SCENARIO_SECS
 SCENARIO_SECS=(servers 60 list 60 refused 60 attach 100 observe 60 detach 130 off 160
-  create 180 drop 240 half-open 300 relaunch 300 requests 240 ask-dropped 300 ask-unanswered 300 no-client 240 child-request 240 show-ask 240 show-unanswered 300 unshown 300 unshown-elsewhere 300 unshown-many 420 unshown-question 300 child 240 needs-you 240 needs-you-alone 300 ended 240 server-back 360 server-gone 300 view-only 300)
+  create 180 drop 240 half-open 300 half-open-path 300 relaunch 300 requests 240 ask-dropped 300 ask-unanswered 300 no-client 240 child-request 240 show-ask 240 show-unanswered 300 unshown 300 unshown-elsewhere 300 unshown-many 420 unshown-question 300 child 240 needs-you 240 needs-you-alone 300 ended 240 server-back 360 server-gone 300 view-only 300)
 COLLECT_SECS=150
 
 REF="HEAD"; BELFRY_REF="main"; IF_NEEDED=0; DRY=0; SCENARIO_ARG=""; EXPECTS=()
