@@ -1,24 +1,37 @@
 #!/usr/bin/env python3
-"""Fail when a deployable website page links a path in website/.deploy-hold.
+"""Fail when a website page links a held path, or a file to deploy is private.
 
-    python3 -I tools/check-website-hold.py [--site DIR] [--hold FILE]
+    python3 -I tools/check-website-hold.py [--site DIR] [--hold FILE] [--skip-modes]
 
 Scans <site>/*.html (top level only), plus sitemap.xml and robots.txt when
-present. Exit 0 when clean, 1 when a page links a held path, 2 when the hold
-file is missing, unreadable or malformed.
+present, for links to a path in website/.deploy-hold.
+
+rsync keeps modes, and the web server answers 403 for a file it can't read. So
+every file that scripts/deploy-website.sh sends must be readable by everyone,
+and every folder readable and searchable. --skip-modes leaves this out, for
+self-tests in a checkout made with a private umask.
+
+Exit 0 when clean, 1 when a page links a held path or a mode is too private, 2
+when the hold file is missing, unreadable or malformed.
 """
 
 import argparse
+import os
 import posixpath
 import re
+import shlex
+import stat
 import sys
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
 SITE_HOST = "batty.sstools.co"
 SKIP_PREFIXES = ("#", "mailto:", "tel:", "javascript:", "data:")
+# The --exclude patterns of scripts/deploy-website.sh; the self-test compares them.
+DEPLOY_EXCLUDES = ("README.md", ".deploy-hold", ".DS_Store", "*.swp", "*.bak")
 
 
 class HoldFormatError(Exception):
@@ -142,11 +155,50 @@ def _escapes_root(path):
     return False
 
 
+def is_sent(rel, is_dir, entries):
+    """Whether rsync sends this path, given that it sends the parent folder."""
+    if any(fnmatchcase(posixpath.basename(rel), pattern) for pattern in DEPLOY_EXCLUDES):
+        return False
+    return not any(rel == e.path and (is_dir or not e.is_dir) for e in entries)
+
+
+def private_paths(site, entries):
+    """Return (path, chmod mode) for each sent file or folder that not everyone can read."""
+    found = []
+
+    def check(path, is_dir):
+        need, fix = (0o555, "a+rx") if is_dir else (0o444, "a+r")
+        if stat.S_IMODE(path.stat().st_mode) & need != need:
+            found.append((path, fix))
+
+    check(site, True)
+    for folder, dirs, files in os.walk(site):
+        folder = Path(folder)
+        if not os.access(folder, os.R_OK | os.X_OK):
+            # Already in found; what it holds can't be checked until it is repaired.
+            dirs[:] = []
+            continue
+
+        def sent(name, is_dir):
+            path = folder / name
+            # rsync -a sends a link as a link, whose own mode doesn't matter.
+            return not path.is_symlink() and is_sent(path.relative_to(site).as_posix(), is_dir, entries)
+
+        dirs[:] = sorted(d for d in dirs if sent(d, True))
+        for name in dirs:
+            check(folder / name, True)
+        for name in sorted(files):
+            if sent(name, False):
+                check(folder / name, False)
+    return found
+
+
 def main(argv=None):
     repo = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--site", type=Path, default=repo / "website")
     parser.add_argument("--hold", type=Path)
+    parser.add_argument("--skip-modes", action="store_true", help="don't check file modes")
     args = parser.parse_args(argv)
     site = args.site
     hold = args.hold or site / ".deploy-hold"
@@ -166,9 +218,20 @@ def main(argv=None):
             pages.append((site / name, kind))
 
     failures = 0
+    if not args.skip_modes:
+        for path, fix in private_paths(site, entries):
+            failures += 1
+            print(f"not readable by everyone: chmod {fix} {shlex.quote(str(path))}", file=sys.stderr)
+
     for page, kind in pages:
         page_rel = page.name
-        for ref, line in extract_refs(page.read_text(encoding="utf-8"), kind):
+        try:
+            text = page.read_text(encoding="utf-8")
+        except PermissionError as error:
+            failures += 1
+            print(f"error: cannot read {page}: {error.strerror}", file=sys.stderr)
+            continue
+        for ref, line in extract_refs(text, kind):
             target = resolve(ref, page_rel)
             if target is None:
                 continue

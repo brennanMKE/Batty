@@ -9,6 +9,8 @@ Builds small site fixtures in temporary folders. No rsync, no network.
 import contextlib
 import importlib.util
 import io
+import os
+import shlex
 import sys
 import tempfile
 from pathlib import Path
@@ -24,7 +26,7 @@ DEFAULT_HOLD = "/docs/\n/llms.txt\n/llms-full.txt\n"
 cases = 0
 
 
-def run(files, hold=DEFAULT_HOLD, extra=None):
+def run(files, hold=DEFAULT_HOLD, extra=None, modes=None):
     with tempfile.TemporaryDirectory() as tmp:
         site = Path(tmp)
         if hold is not None:
@@ -32,10 +34,18 @@ def run(files, hold=DEFAULT_HOLD, extra=None):
         for name, text in files.items():
             (site / name).parent.mkdir(parents=True, exist_ok=True)
             (site / name).write_text(text)
+        # Explicit modes, so the result doesn't depend on the umask.
+        site.chmod(0o755)
+        for path in site.rglob("*"):
+            path.chmod(0o755 if path.is_dir() else 0o644)
+        for name, mode in (modes or {}).items():
+            (site / name).chmod(mode)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cwh.main(["--site", str(site)] + (extra or []))
-        return code, out.getvalue(), err.getvalue()
+        for name in modes or {}:
+            (site / name).chmod(0o755)
+        return code, out.getvalue(), err.getvalue().replace(str(site), "SITE")
 
 
 def expect(name, files, want, **kwargs):
@@ -82,11 +92,53 @@ assert [e.raw for e in entries] == ["/docs/", "/llms.txt"], f"comments_and_blank
 assert cwh.is_held("docs", entries) and cwh.is_held("docs/a/b.md", entries) and not cwh.is_held("llms.txt.bak", entries)
 cases += 1
 
+OK_PAGE = {"index.html": page(""), "appcast.xml": "<rss/>", "css/a b.css": ""}
+err = expect("private_file_fails", OK_PAGE, 1, modes={"appcast.xml": 0o600})
+assert err == "not readable by everyone: chmod a+r SITE/appcast.xml\n", err
+err = expect("private_file_in_folder_fails", OK_PAGE, 1, modes={"css/a b.css": 0o640})
+assert "css/a b.css" in err and "chmod a+r '" in err, err
+err = expect("private_folder_and_file_both_named", OK_PAGE, 1, modes={"css": 0o700, "css/a b.css": 0o600})
+assert err.count("chmod") == 2 and "chmod a+rx SITE/css\n" in err, err
+err = expect("folder_not_searchable_by_owner_fails", OK_PAGE, 1, modes={"css": 0o644})
+assert err == "not readable by everyone: chmod a+rx SITE/css\n", err
+expect("folder_not_searchable_fails", OK_PAGE, 1, modes={"css": 0o744})
+err = expect("private_site_folder_fails", OK_PAGE, 1, modes={".": 0o700})
+assert err == "not readable by everyone: chmod a+rx SITE\n", err
+expect("private_page_and_held_link_both_fail", {"index.html": page('<a href="docs/">d</a>')}, 1, modes={"index.html": 0o600})
+expect("skip_modes_ignores_private_file", OK_PAGE, 0, modes={"appcast.xml": 0o600}, extra=["--skip-modes"])
+expect("unsent_private_files_ignored", {
+    **OK_PAGE, "docs/a.html": "", "llms.txt": "", "README.md": "", "css/README.md": "", "css/x.swp": "", "y.bak": "", ".DS_Store": "",
+}, 0, modes={name: 0o600 for name in (
+    "docs/a.html", "llms.txt", "README.md", "css/README.md", "css/x.swp", "y.bak", ".DS_Store", ".deploy-hold",
+)} | {"docs": 0o700})
+err = expect("only_the_anchored_path_is_held", {**OK_PAGE, "css/docs/a.html": ""}, 1, modes={"css/docs/a.html": 0o600})
+assert "css/docs/a.html" in err, err
+
+with tempfile.TemporaryDirectory() as tmp:
+    site = Path(tmp)
+    site.chmod(0o755)
+    (site / ".deploy-hold").write_text("")
+    os.symlink("nowhere", site / "link")
+    assert cwh.private_paths(site, []) == [], "symlink_ignored"
+cases += 1
+
+deploy = (HERE.parent / "scripts/deploy-website.sh").read_text()
+command = deploy[deploy.index("\nrsync "):].split('"$SITE_DIR/" "$DEST"')[0].replace("\\\n", " ")
+words = shlex.split(command)
+excludes = [w.split("=", 1)[1] for w in words if w.startswith("--exclude=")]
+excludes += [words[i + 1] for i, w in enumerate(words) if w == "--exclude"]
+assert sorted(excludes) == sorted(cwh.DEPLOY_EXCLUDES), f"excludes_match_deploy_script: {excludes}"
+cases += 1
+
+calls = [line for line in deploy.splitlines() if "python3" in line]
+assert calls == ['if ! (cd "$REPO_ROOT" && python3 -I tools/check-website-hold.py); then'], f"deploy_checks_modes: {calls}"
+cases += 1
+
 expect("missing_hold_file_errors", {"index.html": page("")}, 2, hold=None)
 
 out, err = io.StringIO(), io.StringIO()
 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-    code = cwh.main(["--site", str(REAL_SITE)])
+    code = cwh.main(["--site", str(REAL_SITE), "--skip-modes"])
 assert code == 0, f"real_repo_passes: exit {code}\n{err.getvalue()}"
 # A change that holds a file adds it here too, and the release that ships it
 # removes it. Empty since 1.6.0 shipped the Remote Terminals page (#0840).

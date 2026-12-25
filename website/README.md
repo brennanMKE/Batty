@@ -62,7 +62,7 @@ touched a `.html` page run `python3 -I tools/build-site-index.py --check` on
 
 Later generators add their `--check` here.
 
-**Held files.** `website/.deploy-hold` lists files that are on `main` but must not reach the server until the release that ships them. It is in rsync `--exclude-from` format: one entry per line, each anchored with a leading `/` relative to `website/` (`/docs/` means `website/docs/` only), a trailing `/` for a directory, no wildcards. It is empty since 1.6.0 shipped the Remote Terminals (Preview) page (#0840). A release's changelog draft waits in `drafts/changelog-<version>.html` (#0839); the change that adds one adds `/drafts/` to the hold; the release that ships a held file removes its entry once the DMG exists ("Per-release workflow" step 4). A file on `main` under a held path never reaches the server, and no deployable page (`website/*.html`, `sitemap.xml`, `robots.txt`) may link a held path; `tools/check-website-hold.py` enforces that.
+**Held files.** `website/.deploy-hold` lists files that are on `main` but must not reach the server until the release that ships them. It is in rsync `--exclude-from` format: one entry per line, each anchored with a leading `/` relative to `website/` (`/docs/` means `website/docs/` only), a trailing `/` for a directory, no wildcards. It is empty since 1.6.0 shipped the Remote Terminals (Preview) page (#0840). A release's changelog draft waits in `drafts/changelog-<version>.html` (#0839); the change that adds one adds `/drafts/` to the hold; the release that ships a held file removes its entry once the DMG exists ("Per-release workflow" step 4). A file on `main` under a held path never reaches the server, and no deployable page (`website/*.html`, `sitemap.xml`, `robots.txt`) may link a held path; `tools/check-website-hold.py` enforces that. It also fails when a file to be sent isn't readable by everyone, and prints the `chmod` command that repairs it (a shell with umask 077 makes such files, and rsync keeps the mode).
 
 **Deploy**, from the repo root:
 
@@ -75,7 +75,13 @@ The script runs `tools/check-website-hold.py` and stops if it fails, then rsyncs
 
 Never add `--delete`: older DMGs and catalog images exist only on the server, and it would remove them. A file removed from `website/` stays on the server until deleted there by hand.
 
-**Post-deploy checks**, with `curl -sI`:
+**Post-deploy checks.** First compare the live appcast with the local file by a real GET. A HEAD or the deploy's exit code isn't enough: the update feed once answered 403 after a deploy that succeeded (#1294). This must print `appcast OK`:
+
+```bash
+curl -fsS https://batty.sstools.co/appcast.xml | cmp - website/appcast.xml && echo "appcast OK"
+```
+
+Then, with `curl -sI`:
 
 - `https://batty.sstools.co/`, `/appcast.xml` and `/changelog.html` return 200.
 - `/backgrounds/catalog.json` returns 200 with `Content-Type: application/json` and an `ETag` or `Last-Modified` header; one full-size and one thumbnail URL return 200 with the expected `Content-Length`; `/backgrounds.html` returns 200. A 403 usually means a file was deployed without world read (`stat -f %Lp website/backgrounds.html` should print `644`).
@@ -139,7 +145,7 @@ When `scripts/release.sh` produces `dist/Batty-<sha>.dmg` and
     (`--dry-run` first), review the diff, then commit, tag `v<version>`
     and push it yourself.
 11. Deploy the site as described in [Deployment](#deployment) (pre-deploy
-    checks, dry run, real run, `curl -sI` checks). For a release that
+    checks, dry run, real run, post-deploy checks). For a release that
     released held pages, also check each of them and every link in
     `llms.txt` and `sitemap.xml` returns 200.
 12. Attach the same DMG, as `Batty-<version>.dmg`, to the GitHub release

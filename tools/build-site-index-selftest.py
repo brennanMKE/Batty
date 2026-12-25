@@ -269,7 +269,7 @@ def test_repo_files_current():
 def test_repo_hold_check_passes():
     assert (REPO / "website/robots.txt").exists() and (REPO / "website/sitemap.xml").exists()
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        assert holdcheck.main([]) == 0
+        assert holdcheck.main(["--skip-modes"]) == 0
 
 
 def main():

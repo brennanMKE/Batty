@@ -555,7 +555,9 @@ python3 -I tools/sync-claude-marketplace-selftest.py    # self-test, scratch rep
 
 Fails when a deployable website page links a path held back by `website/.deploy-hold` (#0681). It scans top-level `website/*.html`, plus `sitemap.xml` and `robots.txt` when present, resolving relative, root-relative and `https://batty.sstools.co/` links. The hold file is rsync `--exclude-from` format: entries anchored with a leading `/`, a trailing `/` for a directory, no wildcards or `+`/`-` prefixes.
 
-Exit 0 when clean, 1 when a page links a held path, 2 when the hold file is missing or malformed. Run it before every website deploy (see `website/README.md` "Deployment").
+It also fails when a file that the deploy sends isn't readable by everyone, or a folder isn't readable and searchable by everyone, and prints the `chmod` command for each (#1294). rsync keeps modes, so such a file answers 403 on the server. Held and excluded files aren't checked. A checkout made with umask 077 is private throughout, so the self-tests pass `--skip-modes` for the real `website/`; never use it before a deploy.
+
+Exit 0 when clean, 1 when a page links a held path or a mode is too private, 2 when the hold file is missing or malformed. Run it before every website deploy (see `website/README.md` "Deployment").
 
 ```bash
 python3 -I tools/check-website-hold.py
