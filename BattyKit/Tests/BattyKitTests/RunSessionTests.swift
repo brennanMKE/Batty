@@ -111,6 +111,7 @@ struct RunSessionTests {
                 remoteViewData: f.data)
             next.isBattyActiveProvider = { false }
             next.remoteServerDirectory = f.directory
+            next.remoteTabSpecFactory = f.store.remoteTabSpecFactory
             next.refreshRemoteHomes()
             launches.append(next)
             if projectIsLate { try next.projectStore.upsert(project) }
@@ -645,7 +646,9 @@ struct RunSessionTests {
     @Test func noAttachLetsAnUpdateLoseWhatIsSaved() throws {
         var random = RunningProjectRandom(state: 20261225)
         var kinds: [Int: Int] = [:], unasked = 0, relaunches = 0
-        for round in 0..<150 {
+        // Its own, so that the rounds stay the same without it.
+        var appearing = RunningProjectRandom(state: 1132), appeared = 0
+        for round in 0..<190 {
             // What is saved.
             var number = 0
             func savedTab() -> ProjectTab {
@@ -745,6 +748,22 @@ struct RunSessionTests {
             }
             try maybeRelaunch(at: 0, isTouched: false)
 
+            // The check after a relaunch finds a terminal that another Mac added.
+            func maybeAppear() -> Bool {
+                guard appearing.chance(35), tabs(session).contains(where: { $0.remote?.terminalID != nil }) else { return false }
+                appeared += 1
+                let name = appearing.chance(60) ? "appeared \(appeared)" : nil
+                let folder: String? = appearing.chance(80) ? Self.root0 + ["", "/src", "/docs"].randomElement(using: &appearing)! : nil
+                let (count, focus) = (tabs(session).count, session.tree.focusedPaneID)
+                w.store.addTab(for: Fixtures.running("n\(appeared)"), info: Self.info("t-n\(appeared)", name, folder: folder, at: 500), to: session, pin: "aa11")
+                #expect(tabs(session).count == count + 1 && session.tree.focusedPaneID == focus)
+                return true
+            }
+            if maybeAppear() {
+                let update = try w.update(session)
+                #expect(update.conflicts.isEmpty && !update.project.isDifferent(from: stored), "round \(round): a Tab that appears is no change; kind \(kind) \(update.conflicts)")
+            }
+
             // What the user does.
             let byTerminal = Dictionary(uniqueKeysWithValues: running.map { ("t-" + start.definition.origins[$0].slot, $0) })
             func index(_ tab: TabRuntime) -> Int? { tab.remote?.terminalID.flatMap { byTerminal[$0] } }
@@ -788,6 +807,7 @@ struct RunSessionTests {
                     }
                 }
                 try maybeRelaunch(at: 1 + step)
+                _ = maybeAppear()
                 let update = try w.update(session)
                 guard update.conflicts.isEmpty else { break }
                 var kept = update.project.layout.panes.flatMap(\.tabs)
@@ -831,7 +851,7 @@ struct RunSessionTests {
                 }
             }
         }
-        #expect(kinds.count == 5 && unasked > 100 && relaunches > 100)
+        #expect(kinds.count == 5 && unasked > 100 && relaunches > 100 && appeared > 100, "\(unasked) \(relaunches) \(appeared)")
     }
 
     // MARK: - The old way

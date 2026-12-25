@@ -1893,6 +1893,7 @@ enum HostLayoutRestorer {
             for session in sessions where session.projectID != nil {
                 session.lacksUnsavedTabs = snapshot.sessionsLackingTabs?.contains(session.id.uuidString) == true
                 runs[session.id.uuidString]?.restore(to: session)
+                session.isRunCheckDue = flags.projectRuns
                 if let base = snapshot.projectBases?[session.id.uuidString].flatMap(SessionProjectBase.init(text:)),
                    base.project.id == session.projectID {
                     session.projectBase = base

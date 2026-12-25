@@ -112,6 +112,8 @@ final class RemoteTerminalRegistry {
     /// Called with a server's pin as soon as it answers a refresh, whatever it
     /// says, and before slower servers have. Tabs that gave up on it try again.
     @ObservationIgnored var onAnswered: (@MainActor (String) -> Void)?
+    /// Called when this Mac woke, before the servers are asked.
+    @ObservationIgnored var onWake: (@MainActor () -> Void)?
     @ObservationIgnored private var wakeToken: NSObjectProtocol?
     /// What the last `icon:` log line said.
     @ObservationIgnored private var loggedSummary: Summary?
@@ -219,6 +221,7 @@ final class RemoteTerminalRegistry {
 
     func noteWake() {
         guard gateOpen() else { return }
+        onWake?()
         clearDrops()
         let pins = servers().map(\.pin)
         eventTask = Task { [weak self] in await self?.refresh(pins: pins) }

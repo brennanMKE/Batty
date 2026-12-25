@@ -88,6 +88,9 @@ public final class RemoteTabModel {
     /// What became of the last output of a terminal that ended while this
     /// Tab was away; nil until known.
     public private(set) var endedOutput: RemoteEndedOutput?
+    /// What became of the running Project whose terminal this Tab showed, when
+    /// the server said that it doesn't run any more.
+    private(set) var projectEnd: RemoteProjectEnd?
     /// Why the server refused the last try, while the Tab keeps trying.
     public private(set) var refusal: String?
     /// Why the Tab can't get further by itself, when Batty knows it.
@@ -521,7 +524,14 @@ public final class RemoteTabModel {
     /// one whose last output isn't all there says so.
     private func strip(for state: RemoteConnectionState) -> String {
         if case .ended = state, let forgetError { return RemoteTabStatusText.forgetText(forgetError, server: server.name) }
-        return RemoteTabStatusText.strip(state, server: server.name, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: currentHint, trouble: trouble)
+        return RemoteTabStatusText.strip(state, server: server.name, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: currentHint, trouble: trouble, projectEnd: projectEnd)
+    }
+
+    /// Nil when the Project runs. Event-origin only.
+    func noteProjectEnd(_ end: RemoteProjectEnd?) {
+        guard projectEnd != end else { return }
+        projectEnd = end
+        if hasStoppedOrEnded, stripText != nil { stripText = strip(for: connection) }
     }
 
     /// Calls `body` once with the server-reported folder, once the stream is
@@ -562,7 +572,7 @@ public final class RemoteTabModel {
     public var statusLine: String {
         RemoteTabStatusText.statusLine(
             connection, server: server.name, observedSlot: observedSlot, startOwnError: startOwnError,
-            takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: currentHint, trouble: trouble, isSilent: isSilent)
+            takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: currentHint, trouble: trouble, isSilent: isSilent, projectEnd: projectEnd)
     }
 
     /// What the terminal is for (its Belfry description), ready to show; nil

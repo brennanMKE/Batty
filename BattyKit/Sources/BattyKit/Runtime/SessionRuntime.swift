@@ -106,8 +106,8 @@ public final class SessionRuntime: Identifiable {
     /// Where what this Session shows runs, also without a `run`. Its new
     /// terminals open there, wherever its Project opens by now.
     @ObservationIgnored var runPlace: SessionRunPlace?
-    /// The terminals there whose Tabs the user closed here. One that is shown
-    /// again can still be in it. Nil when the layout file didn't say, which
+    /// The terminals there whose Tabs the user closed here, or the place of one
+    /// whose terminal wasn't known yet. One that is shown again can still be in it. Nil when the layout file didn't say, which
     /// must never be taken for "none".
     @ObservationIgnored var runClosed: Set<String>? = []
     /// The places in `run` of the terminals whose Tabs closed here, by terminal
@@ -117,6 +117,9 @@ public final class SessionRuntime: Identifiable {
     /// no `run` to change (`ProjectRunOutcome.watchOnly`), so a Tab without a
     /// known place in the Project may be no saved one.
     @ObservationIgnored var showsWhatRuns = false
+    /// What this Session shows has to be compared with its server when that
+    /// answers next (`AppStateStore.checkRuns(afterRefreshOf:)`).
+    @ObservationIgnored var isRunCheckDue = false
 
     /// The Session's layout was saved to a Project after its remote Tabs were
     /// held back at launch, so that Project no longer has them unknown to the

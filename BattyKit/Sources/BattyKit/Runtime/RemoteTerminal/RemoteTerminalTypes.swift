@@ -182,6 +182,17 @@ extension TerminalInfo {
     }
 }
 
+/// Why the running Project of an ended Tab isn't running any more.
+public nonisolated struct RemoteProjectEnd: Sendable, Equatable {
+    /// It runs again, with other terminals.
+    var isRunningAgain: Bool
+    /// False for a Project that isn't saved any more.
+    var canOpen: Bool
+
+    static let ended = RemoteProjectEnd(isRunningAgain: false, canOpen: true)
+    static let startedAgain = RemoteProjectEnd(isRunningAgain: true, canOpen: true)
+}
+
 /// How a Project slot found its terminal.
 public nonisolated enum SlotResolution: Sendable, Equatable {
     /// This Mac's own terminal, still running.
@@ -497,7 +508,8 @@ public nonisolated enum RemoteTabStatusText {
     public static func statusLine(
         _ state: RemoteConnectionState, server: String, observedSlot: ObservedSlot? = nil, startOwnError: GatewayCallError? = nil,
         takeControlError: RemoteStopReason? = nil, control: RemoteControlInfo? = nil, forgetError: GatewayCallError? = nil,
-        endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, createWait: RemoteCreateWait? = nil, hint: RemoteLocalNetworkHint? = nil, trouble: RemoteTabTrouble? = nil, isSilent: Bool = false
+        endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, createWait: RemoteCreateWait? = nil, hint: RemoteLocalNetworkHint? = nil, trouble: RemoteTabTrouble? = nil, isSilent: Bool = false,
+        projectEnd: RemoteProjectEnd? = nil
     ) -> String {
         if case .ended = state, let forgetError { return forgetText(forgetError, server: server) }
         if case .live = state, isSilent { return silent(server: server) }
@@ -523,7 +535,7 @@ public nonisolated enum RemoteTabStatusText {
                 return String(localized: "Observing · \(agent.agent) in control")
             }
             return String(localized: "Observing · no one in control")
-        default: return strip(state, server: server, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: hint, trouble: trouble)
+        default: return strip(state, server: server, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: hint, trouble: trouble, projectEnd: projectEnd)
         }
     }
 
@@ -631,8 +643,35 @@ public nonisolated enum RemoteTabStatusText {
     }
 
     /// `hint` explains an unreachable server known only by a `.local` name.
-    /// `endedOutput` says whether an ended terminal's last output is missing.
-    public static func strip(_ state: RemoteConnectionState, server: String, endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, createWait: RemoteCreateWait? = nil, hint: RemoteLocalNetworkHint? = nil, trouble: RemoteTabTrouble? = nil) -> String {
+    /// `endedOutput` says whether an ended terminal's last output is missing,
+    /// `projectEnd` that the Project it belonged to isn't running either.
+    public static func strip(_ state: RemoteConnectionState, server: String, endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, createWait: RemoteCreateWait? = nil, hint: RemoteLocalNetworkHint? = nil, trouble: RemoteTabTrouble? = nil, projectEnd: RemoteProjectEnd? = nil) -> String {
+        let text = strip(state, server: server, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: hint, trouble: trouble)
+        guard let projectEnd else { return text }
+        switch state {
+        case .ended, .stopped(.gone): return "\(text)\(text.hasSuffix(".") ? "" : ".") \(projectText(projectEnd, server: server))"
+        default: return text
+        }
+    }
+
+    private static func projectText(_ end: RemoteProjectEnd, server: String) -> String {
+        switch (end.isRunningAgain, end.canOpen) {
+        case (false, true):
+            String(localized: "This Project isn't running on \(server) any more. Open it again to start it.",
+                   comment: "Follows the sentence that a remote Tab's terminal ended or is gone; the argument is a server's name")
+        case (true, true):
+            String(localized: "This Project was started again on \(server). Open it to see it.",
+                   comment: "Follows the sentence that a remote Tab's terminal ended or is gone; the argument is a server's name")
+        case (false, false):
+            String(localized: "This Project isn't running on \(server) any more.",
+                   comment: "Follows the sentence that a remote Tab's terminal ended or is gone, when the Project was deleted; the argument is a server's name")
+        case (true, false):
+            String(localized: "This Project was started again on \(server).",
+                   comment: "Follows the sentence that a remote Tab's terminal ended or is gone, when the Project was deleted; the argument is a server's name")
+        }
+    }
+
+    private static func strip(_ state: RemoteConnectionState, server: String, endedOutput: RemoteEndedOutput?, refusal: String?, createWait: RemoteCreateWait?, hint: RemoteLocalNetworkHint?, trouble: RemoteTabTrouble?) -> String {
         if case .unreachable = state, case .untrusted(let error)? = trouble {
             return RemoteTerminalError(error, operation: .info, serverName: server).message
         }

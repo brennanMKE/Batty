@@ -191,6 +191,7 @@ extension AppStateStore {
         session.runPlace = SessionRunPlace(pin: pin, folder: run.flatMap { RemoteCreateRule.nonEmpty($0.snapshot.folder) } ?? remote.rootPath)
         if let run { session.run = SessionRun(pin: pin, projectID: projectID, runID: run.id) }
         if let home = homeOfRun(session) { session.remoteHome = home }
+        if let run = session.run { noteStartedAgain(run) }
         for tab in tabs.values {
             wireRegistry(tab, spec: RemoteTabSpec(server: server, request: .runMember(terminalID: tab.remote?.terminalID ?? "")))
         }
@@ -207,7 +208,7 @@ extension AppStateStore {
     /// Whether this terminal was certainly opened with ⌘T, so that it isn't one
     /// of the Tabs that the Project was started with: a single create made it,
     /// for no place of the saved Project. Never used to find the saved Tab.
-    private static func wasAdded(_ info: TerminalInfo?, command: String?) -> Bool {
+    static func wasAdded(_ info: TerminalInfo?, command: String?) -> Bool {
         guard command == nil, let labels = info?.labels, labels[RemoteSentCreate.label] != nil else { return false }
         return labels[ProjectRunOpenState.startLabel] == nil && labels[ProjectSlotRequest.slotLabel] == nil
     }
@@ -255,9 +256,6 @@ extension AppStateStore {
     private static func dressed(
         _ layout: ProjectLayout, plan: RunAttachPlan, saved: SavedRunTabs?, commands: [String: String?], stored: ProjectLayout
     ) -> ProjectLayout {
-        func text(_ command: String) -> String { StartupCommandDelivery.lines(from: command).joined(separator: "\n") }
-        let spelled = Dictionary(
-            stored.panes.flatMap(\.tabs).compactMap(\.startupCommand).map { (text($0), $0) }, uniquingKeysWith: { first, _ in first })
         var panes = layout.panes
         var savedPanes: [Int: Set<Int>] = [:]
         for tab in plan.tabs {
@@ -267,8 +265,8 @@ extension AppStateStore {
                 // Sent cleaned; another one is a new name.
                 if let title = shown.title, title != RunText.title(own.title) { own.title = title }
                 panes[tab.pane].tabs[tab.tab] = own
-            } else if let command = commands[tab.slot]?.map(text), !command.isEmpty {
-                panes[tab.pane].tabs[tab.tab].startupCommand = spelled[command] ?? command
+            } else if let command = spelled(commands[tab.slot] ?? nil, asIn: stored) {
+                panes[tab.pane].tabs[tab.tab].startupCommand = command
             }
         }
         for (pane, origins) in savedPanes where origins.count == 1 {
@@ -278,6 +276,13 @@ extension AppStateStore {
         var result = layout
         result.root = layout.root.withPanes(panes)
         return result
+    }
+
+    /// A slot's command as `layout` spells it, if it has it. Nil without one.
+    static func spelled(_ command: String?, asIn layout: ProjectLayout) -> String? {
+        func text(_ command: String) -> String { StartupCommandDelivery.lines(from: command).joined(separator: "\n") }
+        guard let command = command.map(text), !command.isEmpty else { return nil }
+        return layout.panes.flatMap(\.tabs).compactMap(\.startupCommand).first { text($0) == command } ?? command
     }
 
     /// What an Update captures from `session` as long as the user changes

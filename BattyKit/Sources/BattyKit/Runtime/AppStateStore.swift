@@ -270,6 +270,9 @@ public final class AppStateStore {
     /// Removes the places of ended Tabs from their running Projects, one after
     /// another; the last one, for tests to await.
     @ObservationIgnored var runPlaceTask: Task<Void, Never>?
+    /// Server pin → the check of the Sessions on what runs there, while it is
+    /// under way.
+    @ObservationIgnored var runCheckTasks: [String: Task<Void, Never>] = [:]
     /// End Remote Terminal's lookup or terminate still running, per Tab, so
     /// a second press doesn't start another.
     @ObservationIgnored var remoteEndsInFlight: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]

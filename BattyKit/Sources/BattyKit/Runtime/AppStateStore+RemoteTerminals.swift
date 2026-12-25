@@ -1179,7 +1179,11 @@ extension AppStateStore {
             wakeCenter: wakeCenter,
             clientName: belfryClientName
         )
-        registry.onRefreshed = { [weak self] _ in self?.dropStaleListedEnds() }
+        registry.onRefreshed = { [weak self] pins in
+            self?.dropStaleListedEnds()
+            self?.checkRuns(afterRefreshOf: pins)
+        }
+        registry.onWake = { [weak self] in self?.expectRunChecks() }
         registry.onAnswered = { [weak self] pin in self?.remoteServerAnswered(pin: pin) }
         return registry
     }
@@ -1194,13 +1198,18 @@ extension AppStateStore {
         accountSignIn.onSignedIn = { [weak self] account in self?.gatewayViewData?.signedIn(account) }
         directory.onLoaded = { [weak self] in
             self?.tellViewsOfPairedServers()
-            if let self { remoteServerHomes.keep(pins: Set(remoteServerDirectory.servers.map(\.pin))) }
+            if let self {
+                let pins = Set(remoteServerDirectory.servers.map(\.pin))
+                remoteServerHomes.keep(pins: pins)
+                expectRunChecks { !pins.contains($0) }
+            }
             self?.remoteTerminalRegistry.start()
             self?.dropStaleListedEnds()
             self?.listenToRestoredRemoteTabs()
         }
         directory.onCleared = { [weak self] in
             self?.remoteTerminalRegistry.stop()
+            self?.expectRunChecks()
             self?.remoteControl.listens.close()
             self?.remoteReturns.close()
             self?.remoteServerHomes.keep(pins: [])

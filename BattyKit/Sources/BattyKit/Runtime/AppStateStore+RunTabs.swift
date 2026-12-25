@@ -85,6 +85,7 @@ extension AppStateStore {
     func noteClosingRunTabs(_ ids: Set<UUID>, withSession: Bool) {
         for session in windows.flatMap(\.sessions) {
             if !withSession { noteClosedTerminals(ids, in: session) }
+            noteClosedElsewhere(ids, for: session)
             guard let run = session.run else { continue }
             for tab in session.tree.allPanes.flatMap(\.tabs) where ids.contains(tab.id) {
                 guard let remote = tab.remote, let bridge = tab.remoteBridge, remote.server.pin == run.pin,
@@ -104,7 +105,19 @@ extension AppStateStore {
         guard let pin = session.runPlace?.pin ?? session.run?.pin, session.runClosed != nil else { return }
         for tab in session.tree.allPanes.flatMap(\.tabs) where ids.contains(tab.id) && !remoteTabsBeingReplaced.contains(tab.id) {
             guard let remote = tab.remote, remote.server.pin == pin,
-                  let terminalID = remote.terminalID ?? tab.remoteBridge?.snapshot.terminalID else { continue }
+                  let terminalID = remote.terminalID ?? tab.remoteBridge?.snapshot.terminalID ?? tab.runSlot else { continue }
+            session.runClosed?.insert(terminalID)
+        }
+    }
+
+    /// A Tab on a terminal of `session`'s running Project can be in another
+    /// Session. Closed there, it doesn't come back here either.
+    private func noteClosedElsewhere(_ ids: Set<UUID>, for session: SessionRuntime) {
+        guard let run = session.run, session.runClosed != nil else { return }
+        let own = Set(session.tree.allPanes.flatMap(\.tabs).map(\.id))
+        for tab in remoteTabs() where ids.contains(tab.id) && !own.contains(tab.id) && !remoteTabsBeingReplaced.contains(tab.id) {
+            guard let remote = tab.remote, remote.server.pin == run.pin, let terminalID = remote.terminalID ?? tab.remoteBridge?.snapshot.terminalID,
+                  runMember(terminalID, pin: run.pin, labels: nil, among: [session]) != nil else { continue }
             session.runClosed?.insert(terminalID)
         }
     }

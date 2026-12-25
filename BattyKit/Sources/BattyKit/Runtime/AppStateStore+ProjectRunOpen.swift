@@ -106,6 +106,8 @@ extension AppStateStore {
               project.layout.panes.contains(where: { $0.kind == .terminal && !$0.tabs.isEmpty }) else { return false }
         return !session.tree.allPanes.lazy.flatMap(\.tabs).contains { tab in
             guard let remote = tab.remote, remote.server.pin == pin else { return false }
+            // A Tab that hasn't connected yet can't know what the server said.
+            if case .live = remote.connection {} else if remote.projectEnd != nil { return false }
             return remote.connection.isConnectedOrConnecting
                 && (session.run == nil || tab.runSlot != nil || tab.remoteBridge?.isRunMember == true)
         }

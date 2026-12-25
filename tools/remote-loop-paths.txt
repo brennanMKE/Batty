@@ -50,6 +50,7 @@ BattyKit/Sources/BattyKit/Runtime/RemoteTerminal
 BattyKit/Sources/BattyKit/Runtime/AppStateStore.swift
 BattyKit/Sources/BattyKit/Runtime/AppStateStore+ProgramRequests.swift
 :(glob)BattyKit/Sources/BattyKit/Runtime/AppStateStore+Project*.swift
+BattyKit/Sources/BattyKit/Runtime/AppStateStore+RunRestore.swift
 BattyKit/Sources/BattyKit/Runtime/AppStateStore+RunTabs.swift
 :(glob)BattyKit/Sources/BattyKit/Runtime/ProjectRun*.swift
 BattyKit/Sources/BattyKit/Runtime/PaneRuntime.swift

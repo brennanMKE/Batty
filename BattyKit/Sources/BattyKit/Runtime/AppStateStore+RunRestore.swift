@@ -1,0 +1,292 @@
+// AppStateStore+RunRestore.swift
+
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+RunRestore")
+
+/// Compares the Sessions of running Projects with their servers: after a
+/// relaunch, after a server was away or needed a sign-in, and after this Mac
+/// woke. It starts, ends and types nothing and takes no control. All of it is
+/// behind `FeatureFlags.projectRuns`, and it asks nothing before the server has
+/// answered the Remote Terminals list.
+extension AppStateStore {
+    /// `onRefreshed` of the registry. It has no timer: a check that couldn't be
+    /// made waits for the next one of these.
+    func checkRuns(afterRefreshOf pins: [String]) {
+        guard featureFlags.projectRuns else { return }
+        for pin in pins {
+            guard remoteTerminalRegistry.snapshots[pin]?.status == .connected else {
+                expectRunChecks { $0 == pin }
+                continue
+            }
+            guard runCheckTasks[pin] == nil else { continue }
+            let due = windows.flatMap(\.sessions).filter { $0.isRunCheckDue && heldRemoteLayout?.holds(sessionID: $0.id) != true }
+            let asking = due.filter { session in
+                let isAsked = isWorthAsking(session, pin: pin)
+                if isAsked || runPin(of: session) == pin { session.isRunCheckDue = false }
+                return isAsked
+            }.map(\.id)
+            guard !asking.isEmpty else { continue }
+            runCheckTasks[pin] = Task { [weak self] in
+                await self?.checkRuns(of: asking, pin: pin)
+                self?.runCheckTasks[pin] = nil
+            }
+        }
+    }
+
+    /// The Sessions on what runs on a server that `isAway` names have to be
+    /// compared again once it answers.
+    func expectRunChecks(where isAway: (String) -> Bool = { _ in true }) {
+        guard featureFlags.projectRuns else { return }
+        for session in windows.flatMap(\.sessions) where session.showsWhatRuns {
+            if let pin = runPin(of: session), isAway(pin) { session.isRunCheckDue = true }
+        }
+    }
+
+    private func runPin(of session: SessionRuntime) -> String? {
+        session.run?.pin ?? session.runPlace?.pin ?? session.remoteHome?.server.pin
+    }
+
+    /// A Session that knows no run is one to ask about only when the list says
+    /// that a terminal shown in it is in one.
+    private func isWorthAsking(_ session: SessionRuntime, pin: String) -> Bool {
+        guard let projectID = session.projectID, runPin(of: session) == pin else { return false }
+        if let run = session.run { return run.projectID == projectID }
+        let shown = shownRunTerminals(of: session, pin: pin)
+        return remoteTerminalRegistry.snapshots[pin]?.terminals.contains { terminal in
+            shown.contains(terminal.id) && terminal.labels[ProjectRuns.runLabel] != nil
+                && ProjectRuns.isLabelled(terminal.placementLabels, for: projectID.uuidString)
+        } == true
+    }
+
+    private func knownTerminalID(_ tab: TabRuntime) -> String? { tab.remote?.terminalID ?? tab.remoteBridge?.snapshot.terminalID }
+
+    /// With a run, only the Tabs on its terminals: another one of that server
+    /// says nothing about the Project.
+    private func shownRunTerminals(of session: SessionRuntime, pin: String) -> Set<String> {
+        Set(session.tree.allPanes.flatMap(\.tabs).filter { tab in
+            tab.remote?.server.pin == pin && (session.run == nil || tab.runSlot != nil || tab.remoteBridge?.isRunMember == true)
+        }.compactMap(knownTerminalID))
+    }
+
+    // MARK: - Asking
+
+    private func checkRuns(of sessionIDs: [UUID], pin: String) async {
+        let target = GatewayServerTarget(pin: pin)
+        var runs: [RunSummary]?
+        switch await askAboutRuns(.runs(target)) {
+        case .success(.runs(let list)): runs = list.runs
+        case .failure(let error) where error.meansNoRuns: break
+        case .success, .failure:
+            for id in sessionIDs { session(id: id)?.isRunCheckDue = true }
+            return
+        }
+        for id in sessionIDs {
+            guard let session = session(id: id), let projectID = session.projectID else { continue }
+            guard let runs else {
+                // The server went back to a Belfry without running Projects.
+                forgetRun(of: session)
+                continue
+            }
+            let run = runs.first { ProjectRuns.normalizedID($0.projectId) == projectID.uuidString.lowercased() }
+            await checkRun(of: id, projectID: projectID, pin: pin, found: run.map { .init(id: $0.id, state: $0.state) })
+        }
+    }
+
+    /// Everything is read again after each answer: the user can close, open or
+    /// add Tabs, or save the Session as another Project, at any time.
+    private func checkRun(of sessionID: UUID, projectID: UUID, pin: String, found: RunRestoreCheck.Found?) async {
+        let (target, project) = (GatewayServerTarget(pin: pin), projectID.uuidString.lowercased())
+        let run = session(id: sessionID)?.run
+        var found = found
+        var folder: String?
+        var fresh: [TerminalInfo]?
+        var refused: Set<String> = []
+        var asked: Set<String> = []
+        while true {
+            guard let session = session(id: sessionID), session.projectID == projectID, session.run == run,
+                  featureFlags.projectRuns, listedEndStillApplies(pin: pin), let snapshot = remoteTerminalRegistry.snapshots[pin] else { return }
+            let terminals = fresh ?? snapshot.terminals
+            let everyTab = remoteTabs().filter { $0.remote?.server.pin == pin }
+            let check = RunRestoreCheck(
+                projectID: project, runID: run?.runID, shown: shownRunTerminals(of: session, pin: pin),
+                shownAnywhere: Set(everyTab.compactMap(knownTerminalID)),
+                pendingSlots: Set(everyTab.filter { knownTerminalID($0) == nil }.compactMap(\.runSlot)),
+                closed: session.showsWhatRuns ? session.runClosed : nil, terminals: terminals, isListFresh: fresh != nil, found: found,
+                rights: snapshot.access.flatMap { access in access.deviceKeyHash.map { .init(keyHash: $0, permissions: access.permissions) } },
+                refused: refused)
+            func later() { session.isRunCheckDue = true }
+            switch check.result {
+            case .askRun:
+                guard asked.insert("run").inserted, case .success(.run(let status)) = await askAboutRuns(.run(target, projectID: project)),
+                      ProjectRuns.normalizedID(status.projectId) == project else { return later() }
+                (found, folder) = (.init(id: status.id, state: status.state, slots: status.slots), status.snapshot.folder)
+            case .askTerminals:
+                guard case .success(.terminals(let list)) = await askAboutRuns(.terminals(target, labels: [:])) else { return later() }
+                fresh = list
+            case .join(let ids):
+                // One at a time: Belfry refuses all when it refuses one. The
+                // user can close or unpair between two of them.
+                guard let id = ids.first else { return }
+                switch await askAboutRuns(.runAddMembers(target, projectID: project, terminals: [id])) {
+                case .success(.run(let status)) where status.id == found?.id:
+                    found = .init(id: status.id, state: status.state, slots: status.slots)
+                    // Also when the server left it out.
+                    refused.insert(id)
+                    logger.notice("terminal \(id, privacy: .public) joined its running Project")
+                case .failure(.runRefused(let refusal)) where refusal.reason != RunRefusal.Reason.notRunning && refusal.code != BelfryErrorCode.notFound:
+                    refused.insert(id)
+                    logger.notice("terminal \(id, privacy: .public) couldn't join its running Project")
+                // The run, or the terminal, isn't what it was, or nobody answered.
+                case .success, .failure:
+                    return later()
+                }
+            case .runs(let runID, let slots):
+                show(slots, ofRun: runID, places: found?.slots ?? [], folder: folder, terminals: terminals, in: session, pin: pin)
+                return
+            case .over(let startedAgain):
+                logger.notice("project \(project, privacy: .public) of session \(sessionID, privacy: .public) isn't running any more; started again \(startedAgain, privacy: .public)")
+                let canOpen = projectStore.project(id: projectID) != nil
+                noteProjectEnd(RemoteProjectEnd(isRunningAgain: startedAgain, canOpen: canOpen), in: session, pin: pin)
+                return
+            case .noRun:
+                forgetRun(of: session)
+                return
+            case .later:
+                return later()
+            case .unknown:
+                return
+            }
+        }
+    }
+
+    private func askAboutRuns(_ call: GatewayCall) async -> Result<GatewayReply, GatewayCallError> {
+        let calls = remoteCalls
+        return await RemoteServerDirectory.answer(within: ProjectRunOpener.answerLimit, clock: remoteListWaitClock) { () -> Result<GatewayReply, GatewayCallError>? in
+            do throws(GatewayCallError) {
+                return .success(try await calls.call(call))
+            } catch {
+                return .failure(error)
+            }
+        } ?? .failure(ProjectRunOpenState.noAnswer)
+    }
+
+    // MARK: - What follows
+
+    /// The terminals run, and the server has no run for them. New Tabs of the
+    /// Session belong to none then.
+    private func forgetRun(of session: SessionRuntime) {
+        guard let pin = session.run?.pin else { return }
+        logger.notice("session \(session.id, privacy: .public): the server has no run for its terminals")
+        session.run = nil
+        session.runSlots = [:]
+        noteProjectEnd(nil, in: session, pin: pin)
+    }
+
+    private func noteProjectEnd(_ end: RemoteProjectEnd?, in session: SessionRuntime, pin: String) {
+        for tab in session.tree.allPanes.flatMap(\.tabs) where tab.remote?.server.pin == pin && (tab.runSlot != nil || tab.remoteBridge?.isRunMember == true) {
+            tab.remote?.noteProjectEnd(end)
+        }
+    }
+
+    /// The Project `projectID` was just opened as run `run`: Sessions that say
+    /// that it isn't running lead to that one now.
+    func noteStartedAgain(_ run: SessionRun) {
+        for session in windows.flatMap(\.sessions) where session.projectID == run.projectID && session.run?.runID != run.runID {
+            for tab in session.tree.allPanes.flatMap(\.tabs) where tab.remote?.server.pin == run.pin && tab.remote?.projectEnd == .ended {
+                tab.remote?.noteProjectEnd(.startedAgain)
+            }
+        }
+    }
+
+    /// `slots` are the running ones that need a Tab, `places` all that the
+    /// server named, if it was asked.
+    private func show(_ slots: [RunSlot], ofRun runID: String, places: [RunSlot], folder: String?, terminals: [TerminalInfo], in session: SessionRuntime, pin: String) {
+        guard let projectID = session.projectID else { return }
+        if session.run?.runID != runID {
+            logger.notice("session \(session.id, privacy: .public) shows run \(runID, privacy: .public) now")
+            session.run = SessionRun(pin: pin, projectID: projectID, runID: runID)
+            session.runSlots = [:]
+        }
+        if !session.showsWhatRuns {
+            session.showsWhatRuns = true
+            // Nobody wrote down what the user closed.
+            session.runClosed = nil
+        }
+        if session.runPlace == nil, let folder = RemoteCreateRule.nonEmpty(folder) { session.runPlace = SessionRunPlace(pin: pin, folder: folder) }
+        let bySlot = Dictionary(places.compactMap { place in place.terminal.map { ($0, place.slot) } }, uniquingKeysWith: { first, _ in first })
+        for tab in session.tree.allPanes.flatMap(\.tabs) where tab.remote?.server.pin == pin {
+            if let slot = knownTerminalID(tab).flatMap({ bySlot[$0] }) { tab.runSlot = slot }
+        }
+        noteProjectEnd(nil, in: session, pin: pin)
+        updateRemoteHomes()
+        let infos = Dictionary(terminals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for slot in slots { addTab(for: slot, info: slot.terminal.flatMap { infos[$0] }, to: session, pin: pin) }
+    }
+
+    /// One more Tab, last in the first terminal Pane that the user can see. It
+    /// isn't selected and only watches: control stays the user's to take.
+    func addTab(for slot: RunSlot, info: TerminalInfo?, to session: SessionRuntime, pin: String) {
+        guard let terminalID = slot.terminal, let server = remoteServerDirectory.servers.first(where: { $0.pin == pin }) else { return }
+        let panes = session.tree.allPanes.filter { $0.kind == .terminal }
+        guard let pane = panes.first(where: { !$0.isHidden }) ?? panes.first else {
+            logger.notice("terminal \(terminalID, privacy: .public) of a running Project has no Pane to go to")
+            return
+        }
+        let base = session.projectID.flatMap { session.projectBase(for: $0) }
+        let isAsInBase = base.map { shows($0.layout, session: session, project: $0) } ?? false
+        var spec = remoteTabSpecFactory(server, .runMember(terminalID: terminalID))
+        spec.watchesRunMember = true
+        spec.knownFolder = info?.workingDirectory
+        spec.knownDescription = info?.description
+        spec = stampingRemoteControl(spec)
+        guard let tab = pane.addRemoteTab(spec, select: false) else { return }
+        // As an attach names it. `RunSlot.title` can be the program's.
+        tab.titleOverride = RunText.title(info?.description)
+        tab.runSlot = slot.slot
+        tab.isAddedToRun = Self.wasAdded(info, command: slot.command)
+        tab.startupCommandRecord = .unsure
+        if let saved = base ?? session.projectID.flatMap({ projectStore.project(id: $0) }) {
+            tab.projectStartupCommand = Self.spelled(slot.command, asIn: saved.layout)
+        }
+        wireCreateRefusal(tab)
+        wireRegistry(tab, spec: spec)
+        wireDemotion(tab)
+        wireProgramRequests(tab)
+        if isAsInBase, let base { takeIntoBase(tab, in: pane, of: session, base: base) }
+        logger.notice("added a tab for terminal \(terminalID, privacy: .public) of a running Project to session \(session.id, privacy: .public)")
+    }
+
+    // MARK: - Update Project
+
+    /// Whether `session` has the Panes and Tabs of `layout`, at their places.
+    /// What was changed in a Tab doesn't matter while it is certainly the same.
+    private func shows(_ layout: ProjectLayout, session: SessionRuntime, project base: Project) -> Bool {
+        let project = projectStore.project(id: base.id) ?? base
+        let shown = droppingStaleStartupCommands(startupCapture(of: session, for: project, links: FolderLinks()), of: session)
+            .keepingUnansweredFolders(of: session, base: base).layout
+        let (mine, theirs) = (shown.panes, layout.panes)
+        if shown.hasCertainlySameTabs(as: layout) { return true }
+        return shown.hasSameArrangement(as: layout)
+            && zip(mine, theirs).allSatisfy { $0.tabs.count == $1.tabs.count && zip($0.tabs, $1.tabs).allSatisfy { $0.isSamePlace(as: $1) && $0.commandText == $1.commandText } }
+    }
+
+    /// The user didn't add `tab`, the last one of `pane`, so an Update must not
+    /// find it as a change.
+    private func takeIntoBase(_ tab: TabRuntime, in pane: PaneRuntime, of session: SessionRuntime, base: Project) {
+        let project = projectStore.project(id: base.id) ?? base
+        let captured = startupCapture(of: session, for: project, links: FolderLinks())
+        guard let slot = captured.paneIDs.first(where: { $0.value == pane.id })?.key, let own = captured.layout.panes[slot].tabs.last else { return }
+        var base = base
+        base.layout.root = base.layout.root.mappingPanes { index, pane in
+            guard index == slot else { return pane }
+            var pane = pane
+            pane.tabs.append(own)
+            return pane
+        }
+        session.setProjectBase(base)
+    }
+}
