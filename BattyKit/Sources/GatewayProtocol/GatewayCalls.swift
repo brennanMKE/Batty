@@ -196,6 +196,22 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     /// Belfry's `PATCH /v1/terminals/{id}/tags`: removes `remove`, then adds `add`.
     /// Needs `terminals.tags`; answered with `.terminalTags`.
     case updateTags(GatewayServerTarget, id: String, add: [String], remove: [String])
+    /// The Projects whose terminals the server keeps together ("runs", Belfry 0186). This and the
+    /// other run calls are only for a gateway whose hello says `takesRunCalls`; for another one
+    /// `GatewayClient.call` fails with `.helperTooOld` and sends nothing. A server without
+    /// runs fails each with an error that `meansNoRuns`; its other refusals are `.runRefused`.
+    case runs(GatewayServerTarget)
+    case run(GatewayServerTarget, projectID: String)
+    /// Starts the Project's terminals and types their commands, or returns the live run with
+    /// `started: false`. Sent once: a lost answer fails with an error that `leavesOutcomeOpen`.
+    case runStart(GatewayServerTarget, projectID: String, RunStartRequest)
+    /// Ends every terminal of the run that this Mac may end.
+    case runEnd(GatewayServerTarget, projectID: String, membersRevision: UInt64)
+    case runAddMembers(GatewayServerTarget, projectID: String, terminals: [String])
+    case runPutArrangement(GatewayServerTarget, projectID: String, RunArrangementPut)
+    /// Starts the terminal of a slot that isn't running, and types its command.
+    case runRestartSlot(GatewayServerTarget, projectID: String, slot: String, RunRestartRequest)
+    case runRemoveSlot(GatewayServerTarget, projectID: String, slot: String)
     /// Store-only: sets the server's short name. Never reaches the server.
     case rename(pin: String, shortName: String)
     /// Store-only: unpairs the server on this Mac. Never reaches the server.
@@ -242,6 +258,14 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .rawOutput: "rawOutput"
         case .updateDescription: "updateDescription"
         case .updateTags: "updateTags"
+        case .runs: "runs"
+        case .run: "run"
+        case .runStart: "runStart"
+        case .runEnd: "runEnd"
+        case .runAddMembers: "runAddMembers"
+        case .runPutArrangement: "runPutArrangement"
+        case .runRestartSlot: "runRestartSlot"
+        case .runRemoveSlot: "runRemoveSlot"
         case .rename: "rename"
         case .remove: "remove"
         case .setDefault: "setDefault"
@@ -257,6 +281,27 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         }
     }
 
+    /// One of the calls about running Projects.
+    public var isRunCall: Bool {
+        switch self {
+        case .runs, .run, .runStart, .runEnd, .runAddMembers, .runPutArrangement, .runRestartSlot, .runRemoveSlot: true
+        default: false
+        }
+    }
+
+    /// False for a run call whose Project id or slot would change the request's path. The server
+    /// would answer another route's 404, which `meansNoRuns` takes for an old Belfry.
+    public var fitsItsPath: Bool {
+        switch self {
+        case .run(_, let project), .runStart(_, let project, _), .runEnd(_, let project, _), .runAddMembers(_, let project, _),
+             .runPutArrangement(_, let project, _): ProjectRuns.normalizedID(project) != nil
+        case .runRestartSlot(_, let project, let slot, _), .runRemoveSlot(_, let project, let slot):
+            ProjectRuns.normalizedID(project) != nil && !slot.isEmpty
+                && slot.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x41...0x5A).contains($0) || (0x61...0x7A).contains($0) || $0 == 0x2D || $0 == 0x5F }
+        default: true
+        }
+    }
+
     public var target: GatewayServerTarget? {
         switch self {
         case .servers, .rename, .remove, .setDefault, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
@@ -264,7 +309,10 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
              .terminate(let target, _), .forget(let target, _), .terminalStatuses(let target, _), .output(let target, _, _),
              .rawOutput(let target, _, _),
-             .updateDescription(let target, _, _), .updateTags(let target, _, _, _): target
+             .updateDescription(let target, _, _), .updateTags(let target, _, _, _),
+             .runs(let target), .run(let target, _), .runStart(let target, _, _), .runEnd(let target, _, _),
+             .runAddMembers(let target, _, _), .runPutArrangement(let target, _, _), .runRestartSlot(let target, _, _, _),
+             .runRemoveSlot(let target, _, _): target
         }
     }
 }
@@ -278,6 +326,46 @@ public nonisolated struct GatewayRawOutput: Codable, Sendable, Equatable {
     public init(bytes: Data, truncated: Bool) {
         self.bytes = bytes
         self.truncated = truncated
+    }
+}
+
+/// Belfry's `RunStartResponse` without the terminals' secrets, which stay in the gateway.
+public nonisolated struct GatewayRunStarted: Codable, Sendable, Equatable {
+    /// False when a live run was already there: nothing was started.
+    public var started: Bool
+    public var adopted: Bool
+    public var run: RunStatus
+    /// One per terminal the start created or failed to create, in slot order.
+    public var results: [GatewayRunSlotResult]
+
+    public init(started: Bool, adopted: Bool, run: RunStatus, results: [GatewayRunSlotResult]) {
+        self.started = started
+        self.adopted = adopted
+        self.run = run
+        self.results = results
+    }
+
+    public init(_ response: RunStartResponse) {
+        self.init(started: response.started, adopted: response.adopted, run: response.run, results: response.results.map(GatewayRunSlotResult.init))
+    }
+}
+
+public nonisolated struct GatewayRunSlotResult: Codable, Sendable, Equatable {
+    public var slot: String
+    /// 201, or the refusal's HTTP status.
+    public var status: Int
+    public var terminal: TerminalInfo?
+    public var error: ErrorBody?
+
+    public init(slot: String, status: Int, terminal: TerminalInfo?, error: ErrorBody?) {
+        self.slot = slot
+        self.status = status
+        self.terminal = terminal
+        self.error = error
+    }
+
+    public init(_ result: RunSlotResult) {
+        self.init(slot: result.slot, status: result.status, terminal: result.terminal?.terminal, error: result.error)
     }
 }
 
@@ -301,6 +389,12 @@ public nonisolated enum GatewayReply: Codable, Sendable, Equatable {
     case terminalDescription(String?)
     /// A terminal's full tag set after an `updateTags`.
     case terminalTags([String])
+    case runs(RunList)
+    /// A run after `run`, `runAddMembers`, `runRestartSlot` or `runRemoveSlot`.
+    case run(RunStatus)
+    case runStarted(GatewayRunStarted)
+    case runEnded(RunEndResponse)
+    case runArrangement(RunArrangementResult)
     /// The server's answer to a `dataRequest`, as it sent it.
     case dataResponse(JSONValue)
     case tailnet(GatewayTailnetCandidates)
@@ -365,6 +459,8 @@ public nonisolated enum GatewayPairingError: Codable, Sendable, Equatable {
 public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
     /// The server answered with a Belfry error.
     case belfry(GatewayBelfryError)
+    /// The server refused a run call and said why. "No run of this Project" is one too.
+    case runRefused(RunRefusal)
     /// Pairing failed on this side before or after the server answered.
     case pairing(GatewayPairingError)
     /// URL loading failed: TLS, a pin mismatch, a refused connection.
@@ -382,6 +478,8 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
     case responseTooLarge(bytes: Int)
     /// App side: not connected, or the channel closed while waiting.
     case gatewayUnavailable(reason: String)
+    /// App side: the helper is older than the app and doesn't know this call. Nothing was sent.
+    case helperTooOld
     /// The server answered a `dataRequest` with this error; its code, verbatim.
     case dataRequestFailed(DataError)
     /// A `dataRequest` named a subscription that isn't open, or is reconnecting.
@@ -389,6 +487,31 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
     /// A bound server needs a sign-in the app doesn't have.
     case signInRequired(GatewaySignInNeeded)
     case other(String)
+
+    /// App side: there was no connection to send the call on.
+    public static let helperNotConnected = GatewayCallError.gatewayUnavailable(reason: "The Remote Terminals helper isn't connected.")
+
+    /// For a run call: the server doesn't keep runs, because its Belfry is too old. It answers a
+    /// path it doesn't know with a 404 without a code; "no run of this Project" has one.
+    public var meansNoRuns: Bool {
+        if case .belfry(.http(status: 404, _)) = self { return true }
+        return false
+    }
+
+    /// For a call that changes the server and is sent once: whether the server may have done it all
+    /// the same. True for a lost or unreadable answer, and for a failure inside the server, which
+    /// can come after its terminals started.
+    public var leavesOutcomeOpen: Bool {
+        switch self {
+        case .transport: !provesNothingWasSent
+        case .gatewayUnavailable: self != .helperNotConnected
+        case .responseTooLarge, .other, .belfry(.invalidResponse): true
+        // 503: the server isn't ready to look at requests yet.
+        case .belfry(.http(let status, _)): status >= 500 && status != 503
+        case .runRefused(let refusal): refusal.code == BelfryErrorCode.internal
+        default: false
+        }
+    }
 
     /// The `transport` domain of a Belfry stream's close code.
     public static let belfryStreamDomain = "BelfryStream"

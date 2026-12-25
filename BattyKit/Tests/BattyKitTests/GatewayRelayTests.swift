@@ -677,6 +677,38 @@ nonisolated final class BoundFakeServer: @unchecked Sendable {
             return description
         }
 
+        func runs() async throws -> RunList {
+            try await authorize(.signedIn)
+            return RunList(runs: [])
+        }
+
+        func run(_ projectID: String) async throws -> RunStatus {
+            try await authorize(.signedIn)
+            return GatewayRunCallTests.run
+        }
+
+        func startRun(_ projectID: String, _ request: RunStartRequest) async throws -> RunStartResponse {
+            try await authorize(.recentSignIn(maxAge: nil))
+            return RunStartResponse(started: true, run: GatewayRunCallTests.run)
+        }
+
+        func endRun(_ projectID: String, membersRevision: UInt64) async throws -> RunEndResponse {
+            try await authorize(.recentSignIn(maxAge: nil))
+            return GatewayRunCallTests.ended
+        }
+
+        func addRunMembers(_ projectID: String, terminals: [String]) async throws -> RunStatus { try await changedRun() }
+        func putRunArrangement(_ projectID: String, _ put: RunArrangementPut) async throws -> RunArrangementResult {
+            RunArrangementResult(run: try await changedRun().id, arrangementRevision: 1)
+        }
+        func restartRunSlot(_ projectID: String, slot: String, _ request: RunRestartRequest) async throws -> RunStatus { try await changedRun() }
+        func removeRunSlot(_ projectID: String, slot: String) async throws -> RunStatus { try await changedRun() }
+
+        private func changedRun() async throws -> RunStatus {
+            try await authorize(.recentSignIn(maxAge: nil))
+            return GatewayRunCallTests.run
+        }
+
         func updateTags(_ id: String, add: [String], remove: [String]) async throws -> [String] {
             try await authorize(.recentSignIn(maxAge: nil))
             return add

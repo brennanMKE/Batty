@@ -23,6 +23,14 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         case rawOutput(String, bytes: Int)
         case updateDescription(String, String?)
         case updateTags(String, add: [String], remove: [String])
+        case runs
+        case run(String)
+        case startRun(String, RunStartRequest)
+        case endRun(String, membersRevision: UInt64)
+        case addRunMembers(String, [String])
+        case putRunArrangement(String, RunArrangementPut)
+        case restartRunSlot(String, String, RunRestartRequest)
+        case removeRunSlot(String, String)
     }
 
     private let lock = NSLock()
@@ -164,6 +172,48 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     func updateTags(_ id: String, add: [String], remove: [String]) async throws -> [String] {
         try await record(.updateTags(id, add: add, remove: remove))
         return add
+    }
+
+    var runStatus = GatewayRunCallTests.run
+
+    func runs() async throws -> RunList {
+        try await record(.runs)
+        return RunList(runs: [GatewayRunCallTests.summary])
+    }
+
+    func run(_ projectID: String) async throws -> RunStatus {
+        try await record(.run(projectID))
+        return runStatus
+    }
+
+    func startRun(_ projectID: String, _ request: RunStartRequest) async throws -> RunStartResponse {
+        try await record(.startRun(projectID, request))
+        return RunStartResponse(started: true, run: runStatus, results: [RunSlotResult(slot: "s1", status: 201, terminal: created)])
+    }
+
+    func endRun(_ projectID: String, membersRevision: UInt64) async throws -> RunEndResponse {
+        try await record(.endRun(projectID, membersRevision: membersRevision))
+        return GatewayRunCallTests.ended
+    }
+
+    func addRunMembers(_ projectID: String, terminals: [String]) async throws -> RunStatus {
+        try await record(.addRunMembers(projectID, terminals))
+        return runStatus
+    }
+
+    func putRunArrangement(_ projectID: String, _ put: RunArrangementPut) async throws -> RunArrangementResult {
+        try await record(.putRunArrangement(projectID, put))
+        return RunArrangementResult(run: runStatus.id, arrangementRevision: put.ifRevision + 1)
+    }
+
+    func restartRunSlot(_ projectID: String, slot: String, _ request: RunRestartRequest) async throws -> RunStatus {
+        try await record(.restartRunSlot(projectID, slot, request))
+        return runStatus
+    }
+
+    func removeRunSlot(_ projectID: String, slot: String) async throws -> RunStatus {
+        try await record(.removeRunSlot(projectID, slot))
+        return runStatus
     }
 
     /// Each stream the relay opens, in order.

@@ -363,8 +363,14 @@ nonisolated final class GatewayClient: @unchecked Sendable {
                         continuation.resume(returning: .failure(.gatewayUnavailable(reason: "cancelled")))
                         return
                     }
-                    guard case .connected = status, fd >= 0 else {
-                        continuation.resume(returning: .failure(.gatewayUnavailable(reason: "The Remote Terminals helper isn't connected.")))
+                    guard case .connected(let ack) = status, fd >= 0 else {
+                        continuation.resume(returning: .failure(.helperNotConnected))
+                        return
+                    }
+                    // It would close the connection of every Tab.
+                    guard ack.takesRunCalls || !call.isRunCall else {
+                        logger.notice("\(call.kind, privacy: .public) not sent: the helper is too old")
+                        continuation.resume(returning: .failure(.helperTooOld))
                         return
                     }
                     let data: Data

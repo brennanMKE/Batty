@@ -367,6 +367,7 @@ nonisolated struct RemoteTerminalErrorTests {
             (.gatewayUnavailable(reason: ""), .list),
             (.dataRequestFailed(DataError(code: .unknownService)), .data),
             (.dataRequestFailed(DataError(code: .timedOut)), .data),
+            (.transport(domain: NSURLErrorDomain, code: -1001, message: ""), .runStart),
             (.transport(domain: BelfryPolicyClose.dataConnectionDomain, code: BelfryCloseCode.policy, message: "x"), .data),
             (.other("cancelled"), .list),
             (.other("x"), .list),
@@ -494,7 +495,7 @@ nonisolated struct RemoteTerminalErrorTests {
             "pairing-wrong-pin", "pairing-new-pin", "pairing-not-open", "pairing-busy", "pairing-confirmation-failed",
             "pairing-server-too-old", "key-unavailable",
             "store-unreadable", "store-unwritable", "not-paired", "no-address", "name-taken", "invalid-name", "response-too-large", "gateway-unavailable",
-            "unsupported-service", "timed-out", "cancelled", "internal",
+            "unsupported-service", "timed-out", "unanswered", "cancelled", "internal",
         ])
     }
 

@@ -25,6 +25,15 @@ public nonisolated protocol BelfryServerCalling: Sendable {
     func updateDescription(_ id: String, to description: String?) async throws -> String?
     /// Removes `remove`, then adds `add`; returns the terminal's full tag set.
     func updateTags(_ id: String, add: [String], remove: [String]) async throws -> [String]
+    /// The run calls throw `RunRefusal` for a refusal with a code.
+    func runs() async throws -> RunList
+    func run(_ projectID: String) async throws -> RunStatus
+    func startRun(_ projectID: String, _ request: RunStartRequest) async throws -> RunStartResponse
+    func endRun(_ projectID: String, membersRevision: UInt64) async throws -> RunEndResponse
+    func addRunMembers(_ projectID: String, terminals: [String]) async throws -> RunStatus
+    func putRunArrangement(_ projectID: String, _ put: RunArrangementPut) async throws -> RunArrangementResult
+    func restartRunSlot(_ projectID: String, slot: String, _ request: RunRestartRequest) async throws -> RunStatus
+    func removeRunSlot(_ projectID: String, slot: String) async throws -> RunStatus
     /// Opens a terminal stream; the WebSocket connects in the background.
     /// With `ifUncontrolled`, a controller attach is refused (4002) while
     /// another client controls the terminal. With `replay`, the stream opens

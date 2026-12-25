@@ -447,7 +447,8 @@ extension RemoteStopReason {
             case .belfry(.http(let status, let message)) where status == 403 || status == 409:
                 return .stop(refusal(message))
             case .belfry(.unauthorized), .belfry(.protocolMismatch), .keyUnavailable, .storeUnreadable, .noAddress,
-                 .pairing, .nameTaken, .invalidName, .dataRequestFailed, .dataSubscriptionNotLive, .signInRequired:
+                 .pairing, .nameTaken, .invalidName, .dataRequestFailed, .dataSubscriptionNotLive, .signInRequired,
+                 .runRefused, .helperTooOld:
                 return .stop(.unavailable(error))
             case .belfry, .transport, .storeUnwritable, .responseTooLarge, .gatewayUnavailable, .other:
                 return .retry

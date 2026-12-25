@@ -328,7 +328,7 @@ nonisolated extension GatewayRelayTests {
         .create(target, CreateTerminalRequest()),
         .terminate(target, id: "t1"),
         .forget(target, id: "t1"),
-    ]
+    ] + GatewayRunCallTests.sentOnce
 
     @Test func createTimeoutDoesNotFallBack() async throws {
         let folder = PairedServerFolder()
@@ -596,7 +596,8 @@ nonisolated extension GatewayRelayTests {
         await silent.clock.advance(by: .seconds(1))
         #expect(await silent.tail.entered.next() == Self.silence)
         #expect(await silent.clock.advance(by: .seconds(14)) == 1)
-        #expect(await task.value == .failure(GatewayCallError(URLError(.timedOut))))
+        // A timeout would leave open whether a run was started or ended.
+        #expect(await task.value == .failure(GatewayCallError(URLError(call.isRunCall ? .cannotConnectToHost : .timedOut))))
         #expect(silent.lan.calls == [.info])
         #expect(silent.tail.calls == [.info])
     }

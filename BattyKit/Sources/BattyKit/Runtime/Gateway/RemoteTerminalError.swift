@@ -6,6 +6,7 @@ import GatewayProtocol
 
 public nonisolated enum RemoteOperation: String, Sendable {
     case info, device, list, create, terminate, forget, pair, rename, remove, data, output, describe, tag
+    case runs, runStart, runEnd, runRestart, runChange
 
     public init(_ call: GatewayCall) {
         switch call {
@@ -18,12 +19,25 @@ public nonisolated enum RemoteOperation: String, Sendable {
         case .output, .rawOutput: self = .output
         case .updateDescription: self = .describe
         case .updateTags: self = .tag
+        case .runs, .run: self = .runs
+        case .runStart: self = .runStart
+        case .runEnd: self = .runEnd
+        case .runRestartSlot: self = .runRestart
+        case .runAddMembers, .runPutArrangement, .runRemoveSlot: self = .runChange
         case .rename, .setDefault: self = .rename
         case .remove: self = .remove
         case .pairStart, .pairSubmitPIN, .pairCancel: self = .pair
         case .dataRequest, .networkChanged: self = .data
         case .discoveryStart, .discoveryStop, .tailnetCandidates: self = .list
         case .signOut: self = .info
+        }
+    }
+
+    /// On a running Project, not on one terminal.
+    var isRunCall: Bool {
+        switch self {
+        case .runs, .runStart, .runEnd, .runRestart, .runChange: true
+        default: false
         }
     }
 }
@@ -124,6 +138,9 @@ public nonisolated enum RemoteErrorKind: String, Sendable, CaseIterable {
     /// The server didn't answer a data request in time. For a folder read on
     /// a Mac, macOS may be asking for permission on the server's screen.
     case timedOut = "timed-out"
+    /// No clear answer came to a request that starts or ends a Project's terminals, so it may
+    /// have been done.
+    case unanswered
     case cancelled
     case `internal`
 }
@@ -190,7 +207,14 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
     public init(_ error: GatewayCallError, operation: RemoteOperation, serverName: String,
                 workingDirectory: String? = nil) {
         let server = serverName
+        if error.leavesOutcomeOpen, !error.isDeviceRefused, let message = Self.unansweredMessage(operation, server: server) {
+            let detail = RemoteTerminalError(error, operation: .runs, serverName: server).detail
+            self.init(kind: .unanswered, category: .serverProblem, message: message, detail: detail)
+            return
+        }
         switch error {
+        case .runRefused(let refusal):
+            self = Self.mapRunRefusal(refusal, operation: operation, server: server)
         case .belfry(let belfry):
             self = Self.map(belfry, operation: operation, server: server, workingDirectory: workingDirectory)
         case .pairing(let pairing):
@@ -264,6 +288,8 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             self.init(kind: .gatewayUnavailable, category: .retryable,
                       message: String(localized: "Batty's background helper isn't available: \(Self.unstopped(reason))."),
                       remedy: .tryAgain, retry: .backoff, detail: reason)
+        case .helperTooOld:
+            self.init(kind: .gatewayUnavailable, category: .localProblem, message: RemoteHelperOutage.otherVersion.message(server: server))
         case .dataRequestFailed(let error):
             self = Self.mapRefusal(error, server: server)
         case .signInRequired(let needed):
@@ -414,6 +440,66 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
         }
     }
 
+    // MARK: - Running Projects
+
+    /// Nil for an operation whose result is easy to read again and starts or ends nothing.
+    private static func unansweredMessage(_ operation: RemoteOperation, server: String) -> String? {
+        switch operation {
+        case .runStart: String(localized: "Batty got no clear answer from \(server), so the Project may have started there.")
+        case .runEnd: String(localized: "Batty got no clear answer from \(server), so the Project may have ended there.")
+        case .runRestart: String(localized: "Batty got no clear answer from \(server), so the terminal may have started again.")
+        default: nil
+        }
+    }
+
+    /// Belfry's own text goes in `detail` only.
+    private static func mapRunRefusal(_ refusal: RunRefusal, operation: RemoteOperation, server: String) -> RemoteTerminalError {
+        func make(_ kind: RemoteErrorKind, _ category: RemoteErrorCategory, _ text: String, remedy: RemoteErrorRemedy = .none) -> RemoteTerminalError {
+            RemoteTerminalError(kind: kind, category: category, message: text, remedy: remedy, detail: refusal.error,
+                                serverReason: refusal.reason, serverCode: refusal.code)
+        }
+        switch refusal.reason {
+        case RunRefusal.Reason.running?:
+            return make(.conflict, .notPermitted, String(localized: "Terminals of this Project already run on \(server)."))
+        case RunRefusal.Reason.changed?:
+            return make(.conflict, .notPermitted, String(localized: "This Project was changed on \(server) in the meantime."))
+        case RunRefusal.Reason.commands?:
+            return make(.conflict, .notPermitted, String(localized: "The startup commands on \(server) aren't the ones that were approved."))
+        case RunRefusal.Reason.members?:
+            return make(.conflict, .notPermitted, String(localized: "This Project's terminals on \(server) changed in the meantime."))
+        case RunRefusal.Reason.arrangement?:
+            return make(.conflict, .notPermitted, String(localized: "Another Mac changed this Project's layout on \(server) in the meantime."))
+        case RunRefusal.Reason.notRunning?:
+            return make(.conflict, .notPermitted, String(localized: "This Project isn't running on \(server)."))
+        case RunRefusal.Reason.notLost?:
+            return make(.conflict, .notPermitted, String(localized: "This Project can't be brought back on \(server); it can only be started again."))
+        case RunRefusal.Reason.slotRunning?:
+            return make(.conflict, .notPermitted, String(localized: "That terminal is still running on \(server)."))
+        default:
+            break
+        }
+        switch refusal.code {
+        case BelfryErrorCode.notPermitted:
+            switch refusal.error {
+            case BelfryText.cantIdentify, BelfryText.ownerNotSignedIn, BelfryText.notPaired:
+                return mapHTTP(status: 409, message: refusal.error, operation: operation, server: server, workingDirectory: nil)
+            default:
+                return make(.notPermitted, .notPermitted, String(localized: "\(server) doesn't let this Mac control these terminals."))
+            }
+        case BelfryErrorCode.notFound:
+            return make(.gone, .gone, String(localized: "\(server) has no such running Project or terminal."))
+        case BelfryErrorCode.invalidRequest, BelfryErrorCode.tooLarge:
+            if refusal.error == BelfryText.folderMissing {
+                return make(.folderMissing, .notPermitted, String(localized: "The Project's folder doesn't exist on \(server)."))
+            }
+            return make(.invalidRequest, .battyBug, String(localized: "\(server) couldn't use Batty's request for this Project."))
+        case BelfryErrorCode.conflict:
+            return make(.conflict, .notPermitted, String(localized: "\(server) can't do that with this Project now."), remedy: .tryAgain)
+        default:
+            return make(.serverError, .serverProblem, String(localized: "\(server) had a problem with this Project."), remedy: .tryAgain)
+        }
+    }
+
     // MARK: - Belfry
 
     /// Belfry's exact refusal texts at the pinned commit.
@@ -461,6 +547,10 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             RemoteTerminalError(kind: kind, category: category, message: text, remedy: remedy, retry: retry, detail: message)
         }
         switch status {
+        case 404 where operation.isRunCall:
+            return make(.unsupportedService, .serverProblem, String(localized: "\(server)'s Belfry can't keep Projects running. Update Belfry on \(server)."))
+        case 429 where operation.isRunCall:
+            return make(.rateLimited, .limitReached, String(localized: "\(server) reached a limit for running Projects."))
         case 409:
             if operation == .pair {
                 return make(.pairingRefused, .notPermitted, String(localized: "Pairing with \(server) didn't finish: \(message)."), remedy: .tryAgain)
@@ -487,7 +577,8 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
                 return make(.alreadyForgotten, .gone, String(localized: "That terminal is already gone from \(server)."))
             case .pair:
                 return make(.pairingExpired, .gone, String(localized: "That pairing request is gone from \(server). Start pairing again."), remedy: .tryAgain)
-            case .info, .device, .list, .create, .terminate, .rename, .remove, .data, .output, .describe, .tag:
+            case .info, .device, .list, .create, .terminate, .rename, .remove, .data, .output, .describe, .tag,
+                 .runs, .runStart, .runEnd, .runRestart, .runChange:
                 return make(.gone, .gone, String(localized: "That terminal is gone from \(server)."))
             }
         case 400:

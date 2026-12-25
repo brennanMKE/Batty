@@ -71,6 +71,10 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     /// Listed as `stream.ifUncontrolled`: an attach then takes only a terminal that nobody controls.
     /// Without it, every such attach finds another client in control.
     let attachesIfUncontrolled: Bool
+    /// Whether a create may carry `input`, which this provider only records.
+    let typesInput: Bool
+    /// Each create, once its terminal is in the list.
+    let created = AsyncMailbox<String>()
     /// Each attachment made, for a test to await.
     let attachments = AsyncMailbox<ScriptedTestAttachment>()
     private let lock = NSLock()
@@ -80,8 +84,19 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     private var controllers: [String: ScriptedTestAttachment] = [:]
     private var next = 0
     private var refuseAtCapacity = false
+    private var inputs: [String] = []
+    private var answerGate: TestTeardownReapGate?
 
-    init(tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false) {
+    /// What creates asked to type, in order.
+    var typed: [String] { lock.withLock { inputs } }
+
+    /// The next create starts its terminal, but answers only once `gate` opens.
+    func holdNextAnswer(at gate: TestTeardownReapGate) {
+        lock.withLock { answerGate = gate }
+    }
+
+    init(tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, typesInput: Bool = false) {
+        self.typesInput = typesInput
         self.tracksOutputOffsets = tracksOutputOffsets
         self.attachesIfUncontrolled = attachesIfUncontrolled
     }
@@ -145,15 +160,24 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
             let info = TerminalInfo(
                 id: "t\(next)", title: "zsh", workingDirectory: request.workingDirectory, command: request.command,
                 createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: request.columns, rows: request.rows,
-                creator: client.creator, labels: request.labels, kind: request.kind, controllerPolicy: request.controllerPolicy,
-                purpose: request.purpose ?? .interactive
+                creator: client.creator, client: request.client, labels: request.labels, tags: request.tags, description: request.description,
+                kind: request.kind, controllerPolicy: request.controllerPolicy, purpose: request.purpose ?? .interactive
             )
             list.append(info)
             let replay = Data("hello\r\n".utf8)
             scripts[info.id] = Script(replay: replay, outputOffset: UInt64(replay.count), grid: TerminalGrid(columns: UInt16(request.columns), rows: UInt16(request.rows)))
+            if let input = request.input { inputs.append(input) }
             return info
         }
-        return CreatedTerminal(terminal: info, secrets: .generate())
+        let held = lock.withLock { () -> TestTeardownReapGate? in
+            defer { answerGate = nil }
+            return answerGate
+        }
+        created.put(info.id)
+        await held?.waitUntilOpen()
+        let secrets = ProcessSecrets.generate()
+        lock.withLock { self.secrets[info.id] = secrets }
+        return CreatedTerminal(terminal: info, secrets: secrets)
     }
 
     /// As the shell provider: the creator's own client name, and the parent that Belfry found.
@@ -214,8 +238,12 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
         return try await attach(id, role: .controller, for: client)
     }
 
+    /// Only labels, which a run puts on the terminals it takes in.
     func annotate(_ id: String, _ annotation: TerminalAnnotation) async throws {
-        throw PTYProviderError.notFound(id)
+        try lock.withLock {
+            guard case .labels(let labels) = annotation, let index = list.firstIndex(where: { $0.id == id }) else { throw PTYProviderError.notFound(id) }
+            list[index].labels = labels
+        }
     }
 
     func secrets(for id: String) async -> ProcessSecrets? {
@@ -270,13 +298,14 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     /// `offersPIN` is false. `claimedPairingPin` is the key the server claims while pairing, when
     /// it isn't the one its TLS certificate carries.
     /// `prepaired: false` leaves both sides' stores without the other.
+    /// With `runs`, the server keeps running Projects, in memory, and may type their commands.
     init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits(),
          pairing: PairingCoordinator.Limits? = nil, offersPIN: Bool = true, claimedPairingPin: KeyPin? = nil,
          prepaired: Bool = true, dataHub: DataHub? = nil,
          dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, account: AccountBinding? = nil,
-         instanceID: String? = nil, limiterNow: (@Sendable () -> Date)? = nil) async throws {
+         instanceID: String? = nil, limiterNow: (@Sendable () -> Date)? = nil, runs: Bool = false) async throws {
         self.dataClock = dataClock
-        let provider = InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled)
+        let provider = InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled, typesInput: runs)
         self.provider = provider
         let gateway = try DeviceIdentity.ephemeral(name: "gateway")
         let serverIdentity = try DeviceIdentity.ephemeral(name: "server")
@@ -293,12 +322,13 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
                                now: { pairingClock.now }, schedulesExpiry: false)
         }
         self.coordinator = coordinator
+        let limiter = TerminalLimiter(limits: limits, now: limiterNow ?? { now })
         server = BelfryServer(
             configuration: try .init(host: "127.0.0.1", port: 0, identity: serverIdentity,
                                      info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: serverIdentity.pin.hex,
                                                       platform: Self.platform, capabilities: Self.capabilities, instanceID: instanceID)),
-            provider: provider, devices: devices, pairing: coordinator, account: account, limiter: TerminalLimiter(limits: limits, now: limiterNow ?? { now }),
-            dataHub: dataHub
+            provider: provider, devices: devices, pairing: coordinator, account: account, limiter: limiter,
+            dataHub: dataHub, runs: runs ? try RunStore(url: nil, provider: provider, limiter: limiter) : nil
         )
         let (listening, listened) = AsyncStream<[String]>.makeStream()
         let (stopSignal, stop) = AsyncStream<Void>.makeStream()
@@ -354,6 +384,33 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
 
     /// The gateway as the creator of a terminal, which `.standard` may control.
     var creator: TerminalCreator { .device(name: "Batty", keyHash: gateway.pin.hex) }
+
+    /// Another Mac paired with the server, with a gateway of its own.
+    func otherMac(permissions: DevicePermissions = .standard) throws -> OtherMac {
+        let identity = try DeviceIdentity.ephemeral(name: "other")
+        devices.save(PairedDevice(pin: identity.pin, name: "Other", pairedAt: Date(), permissions: permissions))
+        let folder = PairedServerFolder()
+        let store = try folder.store()
+        try store.save(PairedDevice(pin: serverIdentity.pin, name: "loopback", pairedAt: Date(timeIntervalSince1970: 1_800_000_000)),
+                       address: GatewayServerAddress(kind: .manual, host: "127.0.0.1", port: port))
+        return OtherMac(folder: folder, target: target, relay: GatewayRelay(identity: identity, store: store, makeClient: BelfryClients.live,
+                                                                            reachability: GatewayReachability(clock: UnpausedClock(base: TestClock()))))
+    }
+
+    struct OtherMac: Sendable {
+        let folder: PairedServerFolder
+        let target: GatewayServerTarget
+        let relay: GatewayRelay
+
+        func call(_ call: GatewayCall) async -> Result<GatewayReply, GatewayCallError> {
+            let result = await awaitBoundedValue { await relay.perform(call) }
+            return switch result {
+            case .success(let reply)?: .success(reply)
+            case .failure(let error)?: .failure(error)
+            case nil: .failure(.gatewayUnavailable(reason: EndToEndHarness.hangGuardReason))
+            }
+        }
+    }
 
     static let hangGuardReason = "no answer within the test's hang guard"
 

@@ -66,6 +66,8 @@ extension GatewayCallError {
             self = .signInRequired(error.needed)
         } else if let error = error as? BelfryClientError {
             self = .belfry(GatewayBelfryError(error))
+        } else if let refusal = error as? RunRefusal {
+            self = .runRefused(refusal)
         } else if let failure = error as? GatewayPINPairingFailure {
             self.init(failure)
         } else if let error = error as? FilePairedDeviceStore.Error {

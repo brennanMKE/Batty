@@ -16,9 +16,10 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// depends on the call (`fallback(for:)`). A read doesn't wait for a silent
 /// address, which can take a minute to fail: the next one is asked as well after
 /// `headStart`. Everything else goes to one address at a time, and first to one
-/// that is known to answer (`locate`). `create`, `terminate` and `forget` move on
-/// only after an error that proves the request never reached the server, so a
-/// timeout or a lost connection can't run them twice. Any answer from the
+/// that is known to answer (`locate`). `create`, `terminate`, `forget` and the run
+/// calls that start or end something move on only after an error that proves the
+/// request never reached the server, so a timeout or a lost connection can't run
+/// them twice. Any answer from the
 /// server, a `409 not permitted` among them, ends the call and is returned once.
 ///
 /// Logs carry the call kind, pin prefix, host and status only: never labels,
@@ -166,11 +167,14 @@ public nonisolated struct GatewayRelay: Sendable {
     /// No `default:`, so a new call has to choose.
     static func fallback(for call: GatewayCall) -> Fallback {
         switch call {
-        case .info, .device, .terminals, .terminalStatuses, .output, .rawOutput:
+        case .info, .device, .terminals, .terminalStatuses, .output, .rawOutput, .runs, .run:
             .sideBySide
-        case .updateDescription, .updateTags:
+        // An arrangement has a `writeId`: the server answers a second copy with the first's result.
+        case .updateDescription, .updateTags, .runAddMembers, .runPutArrangement:
             .afterAnyTransportError
-        case .create, .terminate, .forget:
+        // A second start finds the live run, but it starts everything again if the first run has
+        // ended by then. Its `started: false` would also hide that this Mac started the run.
+        case .create, .terminate, .forget, .runStart, .runEnd, .runRestartSlot, .runRemoveSlot:
             .onlyIfNothingWasSent
         case .servers, .rename, .remove, .setDefault, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
              .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut:
@@ -225,12 +229,18 @@ public nonisolated struct GatewayRelay: Sendable {
             break
         }
         guard let target = call.target else { return .success(.servers(store.servers())) }
+        guard call.fitsItsPath else {
+            logger.error("\(call.kind, privacy: .public) not sent: it doesn't fit its path")
+            return .failure(.runRefused(RunRefusal(error: "not a Project id or slot", code: BelfryErrorCode.invalidRequest)))
+        }
         let reads = Self.fallback(for: call) == .sideBySide
         let pin: KeyPin
         let addresses: [GatewayServerAddress]
         switch reads ? self.addresses(for: target) : await locate(target) {
         case .failure(let error):
             logger.notice("\(call.kind, privacy: .public) not sent: \(String(describing: error), privacy: .public)")
+            // Only `info` went out, so a search that timed out must not read as a lost answer.
+            if !reads, call.isRunCall, case .transport = error, !error.provesNothingWasSent, !error.isDeviceRefused { return .failure(GatewayCallError(URLError(.cannotConnectToHost))) }
             return .failure(error)
         case .success(let value):
             (pin, addresses) = value
@@ -331,7 +341,7 @@ public nonisolated struct GatewayRelay: Sendable {
             } catch {
                 logger.error("couldn't record the info for \(prefix, privacy: .public): \(String(describing: error), privacy: .public)")
             }
-        case .failure(.belfry):
+        case .failure(.belfry), .failure(.runRefused):
             reachability.answered(address, pin: pin)
         case .failure(.transport) where !Task.isCancelled:
             reachability.failed(address, pin: pin)
@@ -462,6 +472,35 @@ public nonisolated struct GatewayRelay: Sendable {
             return .terminalDescription(try await client.updateDescription(id, to: description))
         case .updateTags(_, let id, let add, let remove):
             return .terminalTags(try await client.updateTags(id, add: add, remove: remove))
+        case .runs, .run, .runStart, .runEnd, .runAddMembers, .runPutArrangement, .runRestartSlot, .runRemoveSlot:
+            do {
+                return try await runCall(call, on: client)
+            } catch is DecodingError {
+                // The server did what was asked, and the error could quote its answer.
+                throw BelfryClientError.invalidResponse
+            }
+        }
+    }
+
+    private func runCall(_ call: GatewayCall, on client: any BelfryServerCalling) async throws -> GatewayReply {
+        switch call {
+        case .run(_, let projectID):
+            .run(try await client.run(projectID))
+        case .runStart(_, let projectID, let request):
+            // As for `create`: the terminals' secrets stay here.
+            .runStarted(GatewayRunStarted(try await client.startRun(projectID, request)))
+        case .runEnd(_, let projectID, let membersRevision):
+            .runEnded(try await client.endRun(projectID, membersRevision: membersRevision))
+        case .runAddMembers(_, let projectID, let terminals):
+            .run(try await client.addRunMembers(projectID, terminals: terminals))
+        case .runPutArrangement(_, let projectID, let put):
+            .runArrangement(try await client.putRunArrangement(projectID, put))
+        case .runRestartSlot(_, let projectID, let slot, let request):
+            .run(try await client.restartRunSlot(projectID, slot: slot, request))
+        case .runRemoveSlot(_, let projectID, let slot):
+            .run(try await client.removeRunSlot(projectID, slot: slot))
+        default:
+            .runs(try await client.runs())
         }
     }
 
@@ -470,6 +509,7 @@ public nonisolated struct GatewayRelay: Sendable {
         case .belfry(.http(let status, _)): "http \(status)"
         case .belfry(.limit(let refusal)): "limit \(refusal.description)"
         case .belfry(let error): "\(error)"
+        case .runRefused(let refusal): "run refused: \(refusal.code) \(refusal.reason ?? "")"
         case .transport(let domain, let code, _): "\(domain) \(code)"
         case .nameTaken: "name taken"
         case .invalidName: "invalid name"
