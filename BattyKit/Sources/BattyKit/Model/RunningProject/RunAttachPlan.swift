@@ -28,7 +28,8 @@ struct RunAttachPlan: Sendable, Equatable {
     struct NotShown: Sendable, Equatable {
         /// Running, but this Mac may not see them.
         var hiddenFromThisMac = 0
-        /// Ended, and nobody keeps a place for them.
+        /// Ended, and nothing of the Project runs or shows, or this Mac may
+        /// not see them.
         var ended = 0
         var lost = 0
         var empty = 0
@@ -209,7 +210,11 @@ struct RunAttachPlan: Sendable, Equatable {
         }
         var placed = byTerminal(root)
 
-        let unplaced = waiting.filter(\.isRunning).map(\.id)
+        // The arrangement is as old as the start: it lacks what was added or
+        // adopted since. An ended one is still in the run until somebody closes
+        // its Tab, so it is shown too, but never alone.
+        let showsSomething = waiting.contains(where: \.isRunning) || placed?.leaves.contains { !$0.slots.isEmpty } == true
+        let unplaced = showsSomething ? waiting.map(\.id) : []
         if !unplaced.isEmpty {
             let panes: [RunArrangement.Terminals] = placed?.leaves.compactMap { if case .terminals(let terminals) = $0 { terminals } else { nil } } ?? []
             // A Pane that shows something already, and never one the user can't see.

@@ -73,15 +73,18 @@ struct RunAttachPlanTests {
         #expect(titles(plan) == ["zsh", "zsh"])
     }
 
-    @Test func exitedTabsShowOnlyWhereTheyHaveAPlace() {
+    @Test func exitedTabsShowWithWhatRuns() {
         let ended = RunSlot(slot: "b", terminal: "t-b", state: .exited, exitCode: 3, title: "Build")
         let kept = plan([Fixtures.running("a"), ended], Fixtures.terminals("b", "a", active: "b"))
         #expect(Fixtures.slots(kept) == [["b", "a"]])
         #expect(kept.tabs.map(\.ended) == [.init(exitCode: 3), nil])
         #expect(kept.notShown == .init())
-        let forgotten = plan([Fixtures.running("a"), ended], Fixtures.terminals("a"))
-        #expect(Fixtures.slots(forgotten) == [["a"]])
-        #expect(forgotten.notShown == .init(ended: 1))
+        // Added with ⌘T, or adopted: the arrangement doesn't have it, or there is none.
+        for added in [plan([Fixtures.running("a"), ended], Fixtures.terminals("a")), plan([Fixtures.running("a"), ended])] {
+            #expect(Fixtures.slots(added) == [["a", "b"]])
+            #expect(added.tabs.map(\.ended) == [nil, .init(exitCode: 3)])
+            #expect(added.notShown == .init())
+        }
         #expect(plan([ended]).layout == nil)
         #expect(plan([ended]).notShown == .init(ended: 1))
     }
@@ -260,7 +263,8 @@ struct RunAttachPlanTests {
             for pane in places {
                 #expect(Set(plan.tabs.filter { pane.contains($0.slot) }.map(\.pane)).count <= 1, "round \(round): together")
             }
-            #expect(plan.tabs.allSatisfy { $0.ended == nil || placed.contains($0.slot) }, "round \(round): an ended one has a place")
+            let ended = slots.filter { $0.state == .exited && $0.visible }.map(\.slot)
+            #expect(plan.tabs.isEmpty || plan.tabs.filter { $0.ended != nil }.map(\.slot).sorted() == ended, "round \(round): every ended one too")
 
             guard let layout = plan.layout else {
                 #expect(shown.isEmpty, "round \(round)")

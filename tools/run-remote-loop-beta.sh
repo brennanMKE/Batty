@@ -21,19 +21,29 @@
 #      Terminals and agent control. Restart Batty Beta in the background.
 #   5. Run the scenarios. Nothing is clicked and no picture of the screen is taken.
 #   6. Always, also after a failure or a signal: close the run's Tabs, stop the
-#      server and the gateway, put Batty Beta's settings and its gateway's files
-#      about remote servers back, restart Batty Beta or leave it closed, as it was.
+#      server and the gateway, put Batty Beta's settings, its saved Projects and its
+#      gateway's files about remote servers back, restart Batty Beta or leave it
+#      closed, as it was.
 #
 # Usage:
 #   tools/run-remote-loop-beta.sh [--scenario <list> | --full] [--app <Batty Beta.app>] \
 #       [--belfry <commit-ish>] [--expect <check-id>=<json>]... [--dry-run]
+#   tools/run-remote-loop-beta.sh --with-projects-in-batty-beta --scenario project-start[,...]
 #   tools/run-remote-loop-beta.sh --restore-app     # back to the app that --app replaced
 #
 # Scenarios: create, drop, half-open, half-open-path, relaunch, requests, ask-dropped,
 # ask-unanswered, show-unanswered, unshown-many, needs-you-alone and server-back
 # (two minutes each: only with --full or by name), no-client, child-request, show-ask, unshown,
-# unshown-elsewhere, unshown-question, child, needs-you, ended, server-gone,
+# unshown-elsewhere, unshown-ended, unshown-question, child, needs-you, ended, server-gone,
 # view-only.
+#
+# The project-... scenarios belong in the VM. They save Projects in Batty Beta and
+# bring it to the front, where what somebody types would go, and what the user has
+# allowed for this Mac doesn't cover that. So --full leaves them out, and one asked
+# for by name is refused without --with-projects-in-batty-beta. Give that only when
+# the user has said yes to it: project-start, project-again, project-relaunch,
+# project-ended, project-frozen, project-dropped, project-twice, project-elsewhere,
+# project-ended-tab.
 # The last line is CHECK REMOTE-BETA: PASSED|FAILED|ERROR (detail).
 # Exit 0, 1 or 2, 129/130/143 interrupted. Results: build/remote-loop/beta-<run-id>/.
 # --abort <scenario> stops that scenario half way, to see that the ones after it
@@ -64,13 +74,17 @@ LOOP_DIR="$REPO/build/remote-loop"
 KEPT="$HOME/Library/Application Support/Batty Remote Loop"
 # The gateway writes these whatever BELFRY_CLIENT_HOME says.
 GATEWAY_DIR="$HOME/Library/Application Support/$BUNDLE_ID/Belfry"
+# With what the user approved in each Project.
+PROJECTS="$HOME/Library/Application Support/Batty Beta/projects.json"
 GATEWAY_FILES=("$GATEWAY_DIR/paired-server-addresses.json" "$GATEWAY_DIR/shared-store-import.json")
 # Per user, not per worktree. What a killed run left to undo is in here.
 PRIVATE="${TMPDIR:A}/batty-remote-loop-beta"
 LOCK="$PRIVATE.lock"
 STATE="$PRIVATE/state"
 OPENED="$PRIVATE/tabs"
-REAL=(create drop half-open half-open-path relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered unshown unshown-elsewhere unshown-many unshown-question child needs-you needs-you-alone ended server-back server-gone view-only)
+# These save Projects in Batty Beta, and `batty project open` activates it, as a click would.
+FRONT=(project-start project-again project-relaunch project-ended project-frozen project-dropped project-twice project-elsewhere project-ended-tab)
+REAL=(create drop half-open half-open-path relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered unshown unshown-elsewhere unshown-ended unshown-many unshown-question child needs-you needs-you-alone ended server-back "${FRONT[@]}" server-gone view-only)
 # Batty gives an open question 100 s, and other scenarios restart the app or freeze
 # the server meanwhile, so these can't run beside them. needs-you-alone waits for
 # the app's own poll, twice, and server-back for its last try and then the poll. A
@@ -90,6 +104,9 @@ source "$REPO/tools/remote-loop-scenarios.zsh"
 # --- What the scenarios ask for ---------------------------------------------------
 
 shot() { :; }
+# macOS asks for a password before a program may look into another.
+app_sample() { :; }
+app_said() { :; }
 opening() { print -r -- "$1" > "$PRIVATE/opening"; }
 opened() { print -r -- "$1" >> "$PRIVATE/tabs"; /bin/rm -f "$PRIVATE/opening"; }
 
@@ -301,6 +318,13 @@ undo_parts() {
     [[ ! -s "$PRIVATE/tabs" || -s "$D/list.json" ]] || print -r -- "Batty Beta doesn't say whether the run's Tabs are closed"
   fi
   ( quit_app ) || print -r -- "Batty Beta didn't quit"
+  # The open app has them in memory, and would write the run's own back.
+  if [[ -n "$(app_pid)" ]]; then
+    print -r -- "Batty Beta still runs, so its Projects aren't restored"
+  else
+    # A killed run from before #1023 kept nothing of them.
+    [[ ! -d "$PRIVATE/projects" ]] || helper projects back "$PRIVATE/projects" "$PROJECTS" "$PRIVATE" || print -r -- "Batty Beta's Projects aren't restored"
+  fi
   if gateway_stop; then
     helper files back "$PRIVATE/files" "${GATEWAY_FILES[@]}" || print -r -- "the gateway's files in $GATEWAY_DIR aren't restored"
   else
@@ -353,11 +377,12 @@ EXIT_HANDLER=cleanup
 
 # --- Arguments and checks --------------------------------------------------------------
 
-SCENARIO_ARG=""; FULL=0; ABORT=""; BELFRY_REF=main; NEW_APP=""; RESTORE=0; DRY=0; EXPECTS=()
+SCENARIO_ARG=""; FULL=0; ABORT=""; BELFRY_REF=main; NEW_APP=""; RESTORE=0; PROJECTS_TOO=0; DRY=0; EXPECTS=()
 while (( $# )); do
   case "$1" in
     --scenario) SCENARIO_ARG="${2:?--scenario needs a value}"; shift 2 ;;
     --full) FULL=1; shift ;;
+    --with-projects-in-batty-beta) PROJECTS_TOO=1; shift ;;
     --app) NEW_APP="${${2:?--app needs a path}:A}"; shift 2 ;;
     --restore-app) RESTORE=1; shift ;;
     --belfry) BELFRY_REF="${2:?--belfry needs a value}"; shift 2 ;;
@@ -371,8 +396,12 @@ done
 asked=( ${(s:,:)SCENARIO_ARG} ); SCENARIOS=()
 for sc in "${asked[@]}"; do (( ${REAL[(Ie)$sc]} )) || fail "unknown scenario: $sc (known: ${REAL[*]})"; done
 (( ! FULL || ! ${#asked} )) || fail "--full and --scenario exclude each other"
+with_projects=( ${FRONT:*asked} )
+(( ! ${#with_projects} || PROJECTS_TOO )) || fail "refusing: ${with_projects[1]} saves a Project in Batty Beta and brings it to the front. Run it in the VM; here only if the user has said yes, with --with-projects-in-batty-beta"
+(( ! PROJECTS_TOO || ${#with_projects} )) || fail "--with-projects-in-batty-beta needs --scenario with a project-... scenario"
 for sc in "${REAL[@]}"; do
-  if (( ${#asked} )); then (( ${asked[(Ie)$sc]} )) || continue; else (( FULL || ! ${SLOW[(Ie)$sc]} )) || continue; fi
+  if (( ${#asked} )); then (( ${asked[(Ie)$sc]} )) || continue
+  else (( ! ${FRONT[(Ie)$sc]} && (FULL || ! ${SLOW[(Ie)$sc]}) )) || continue; fi
   SCENARIOS+=("$sc")
 done
 [[ -z "$ABORT" ]] || (( ${SCENARIOS[(Ie)$ABORT]} )) || fail "--abort names no scenario of this run: $ABORT"
@@ -495,12 +524,14 @@ judge() {
 
 built="$("$REPO/tools/remote-loop-belfry.sh" "$BELFRY_REF" 2> "$R/host/belfry.err")" || fail "Belfry $BELFRY_REF: $(/usr/bin/tail -1 "$R/host/belfry.err")"
 BELFRY="${built##*$'\n'}/belfry-beta"; BELFRY_SHA="${${BELFRY:h}##*-}"
+(( ! ${#with_projects} )) || log "Batty Beta comes to the front now and then: don't type until the run ends"
 log "Testing Batty Beta $APP_VERSION with Belfry ${BELFRY_SHA[1,10]}, scenarios ${SCENARIOS[*]}"
 
 /bin/rm -rf "$PRIVATE"; /bin/mkdir -m 700 -p "$PRIVATE" || fail "mkdir $PRIVATE"
 RELAY_PORT=$(/usr/bin/python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 helper settings save "$BUNDLE_ID" "$PRIVATE/settings.plist" || fail "saving Batty Beta's settings"
 helper files save "$PRIVATE/files" "${GATEWAY_FILES[@]}" || fail "saving the gateway's files"
+helper projects save "$PRIVATE/projects" "$PROJECTS" || fail "saving Batty Beta's Projects"
 # Last, and whole or not at all: with it, everything above is there to undo from.
 TOUCHED=1
 { [[ -n "$(app_pid)" ]] && print running || print closed; } > "$PRIVATE/before.part" && /bin/mv "$PRIVATE/before.part" "$PRIVATE/before" || fail "saving Batty Beta's state"

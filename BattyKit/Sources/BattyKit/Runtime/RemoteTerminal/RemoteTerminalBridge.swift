@@ -486,8 +486,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var runJoinTask: Task<Void, Never>?
     /// `close()` leaves the ended terminal's record on the server.
     private var keepsRecord = false
-    /// The user ended the terminal in this Tab.
+    /// The user ended the terminal, in this Tab or elsewhere in this app.
     private var endAsked = false
+    /// The server said that the terminal is over, and this Tab hasn't been
+    /// looked at since, so `connection` doesn't say it yet.
+    private var foundOver = false
     /// The terminal ended while this Tab had control, so the Tab closes by
     /// itself: whether it was on screen, or the user had ended it. Nil for any
     /// other end.
@@ -1843,7 +1846,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// is read from the server. `generation` is the stream whose failure told
     /// of the end; nil when the list did.
     private func endedWhileAway(exitCode: Int32, savedRole: TerminalRole, generation: Int? = nil) {
-        if listenFailed(.over, generation: generation) { return }
+        if listenFailed(.over, isOver: true, generation: generation) { return }
         let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
             guard isCurrentLocked(generation) else { return nil }
             retryTask?.cancel()
@@ -3135,7 +3138,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
 
     /// `generation` is the stream that ended; nil when no stream caused it.
     private func stop(_ reason: RemoteStopReason, generation: Int? = nil) {
-        if listenFailed(Self.listenOutcome(reason), generation: generation) { return }
+        if listenFailed(Self.listenOutcome(reason), isOver: reason == .gone, generation: generation) { return }
         let stopped = lock.withLock { () -> (RemoteTerminalSnapshot, Bool)? in
             guard isCurrentLocked(generation) else { return nil }
             creating = false
@@ -3639,6 +3642,16 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
+    /// Its terminal was ended here, but not in this Tab: in the Remote
+    /// Terminals list or by `batty remote terminate`. `false` when that failed.
+    func noteEndAsked(_ asked: Bool) { lock.withLock { endAsked = asked } }
+
+    /// The server listed the terminal as ended when this Tab was made for it.
+    func noteFoundOver() { lock.withLock { foundOver = true } }
+
+    /// Whether the user ended the terminal, which can take a moment to exit.
+    var isEndAsked: Bool { lock.withLock { endAsked } }
+
     /// Whether closing this Tab also gives up its place in a running Project:
     /// its terminal is over, and the user closes the Tab, ended the terminal or
     /// saw it end. A Tab that closes by itself behind another one keeps the
@@ -3648,7 +3661,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             switch connection {
             case .ended: ownExitWasSeen ?? true
             case .stopped(.gone): true
-            default: endAsked
+            default: endAsked || foundOver
             }
         }
     }
@@ -3879,13 +3892,15 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
 
     /// True when the first attach was for listening. Then the Tab is as it was
     /// before, nothing is shown, and the queue decides about another try.
-    private func listenFailed(_ outcome: RemoteListenOutcome, generation: Int?) -> Bool {
+    /// `isOver`: the terminal ended or is gone; `.over` is also said of one that runs and isn't this Mac's.
+    private func listenFailed(_ outcome: RemoteListenOutcome, isOver: Bool = false, generation: Int?) -> Bool {
         let failed = lock.withLock { () -> (@Sendable (RemoteListenOutcome) -> Void)? in
             guard isCurrentLocked(generation), listening == .opening else { return nil }
             let done = listenDone
             listening = .none
             dropListeningStreamLocked()
             restoreSavedRoleLocked()
+            if isOver { foundOver = true }
             if outcome == .over { tellMissedAlertsLocked() } else { missedAlertsWaitLocked() }
             return done
         }

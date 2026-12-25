@@ -24,6 +24,11 @@ spec.loader.exec_module(helper)
 
 def echo(connection):
     while data := connection.recv(100):
+        if data.startswith(b"short"):
+            left = helper.LARGE + len(b"short") - len(data)
+            while left:
+                left -= len(connection.recv(left))
+            data = b"refused"
         connection.sendall(data)
 
 
@@ -92,6 +97,56 @@ with tempfile.TemporaryDirectory() as folder:
     assert helper.session_tab(layout, "loop-elsewhere-1") == "T3"
     assert helper.session_tab(layout, "loop-elsewhere-2") == "" and helper.session_tab(layout, "") == ""
 
+    assert helper.sessions(layout)[0]["path"] == "/Users/x"
+    assert helper.tab_ids(helper.sessions(layout)[1]["root"]) == ["T2", "user"], "all Tabs of a Session"
+
+    # Batty Beta's saved Projects. `write` is what the app does: all of them, in its own format.
+    store, runs = root / "projects.json", "/private/var/folders/x/batty-remote-loop-beta"
+
+    def written(*projects, **more):
+        store.write_text(json.dumps({"version": 1, "projects": projects, **more}, indent=4))
+
+    def ours(ident, folder=f"{runs}/state/terminals/project-start-1", **more):
+        return {"id": ident, "name": f"Remote Loop {ident}", "remote": {"serverKeyHash": "pin", "rootPath": folder}, "approvedCommandsHash": "x", **more}
+    mine = {"id": "U1", "name": "Batty", "opacity": 0.3, "approvedCommandsHash": "abc", "lastOpenedAt": "2026-12-25T01:02:03.004Z"}
+    theirs = {"id": "U2", "name": "Caf\u00e9", "remote": {"serverKeyHash": "p", "rootPath": "~/Developer"}}
+    old = '{"projects" : [' + json.dumps(mine) + ",  " + json.dumps(theirs) + '], "version":1}\n'
+    for n, (label, change, wanted) in enumerate((
+            ("nothing was saved", lambda: None, None),
+            ("the app wrote the same Projects", lambda: written(mine, theirs), None),
+            ("the run's own", lambda: written(mine, ours("R1"), theirs, ours("R2", "/var/folders/x/batty-remote-loop-beta/state/y")), None),
+            ("the user changed one meanwhile", lambda: written({**mine, "name": "New"}, theirs, ours("R1")), [{**mine, "name": "New"}, theirs]),
+            ("the user opened one", lambda: written({**mine, "lastOpenedAt": "later"}, theirs), [{**mine, "lastOpenedAt": "later"}, theirs]),
+            ("the user added one", lambda: written(mine, theirs, ours("U3", "/srv/work"), ours("R1")), [mine, theirs, ours("U3", "/srv/work")]),
+            ("the user deleted one", lambda: written(mine, ours("R1")), [mine]),
+            ("one that somebody shared", lambda: written(mine, theirs, ours("R1", isShared=True)), [mine, theirs, ours("R1", isShared=True)]),
+            ("a folder that only begins like the run's", lambda: written(mine, theirs, ours("U4", runs + "-mine/x")), [mine, theirs, ours("U4", runs + "-mine/x")]),
+            ("the file has gone", lambda: store.unlink(), None))):
+        store.write_text(old)
+        store.chmod(0o600)
+        helper.projects("save", root / f"projects-{n}", store)
+        change()
+        for _ in range(2):  # a run that was killed while it undid
+            helper.projects("back", root / f"projects-{n}", store, runs)
+            assert store.read_text() == old if wanted is None else json.loads(store.read_text())["projects"] == wanted, label
+            assert store.stat().st_mode & 0o777 == 0o600, label
+        assert not list(root.glob("projects.json.part")), label
+    store.unlink()
+    helper.projects("save", root / "no-projects", store)
+    written(ours("R1"))
+    for _ in range(2):
+        helper.projects("back", root / "no-projects", store, runs)
+        assert not store.exists(), "there was no file"
+    written(ours("R1"), mine)
+    helper.projects("back", root / "no-projects", store, runs)
+    assert json.loads(store.read_text())["projects"] == [mine], "the user's first Project"
+    for unreadable in ("", "{", "[]", '{"projects": [{"name": "no id"}]}'):
+        store.write_text(unreadable)
+        assert refuses(helper.projects, "save", root / "unreadable", store), "a file that can't be read is left alone"
+        assert refuses(helper.projects, "back", root / "projects-0", store, runs) and store.read_text() == unreadable
+    store.write_text(old)
+    assert refuses(helper.projects, "back", root / "never-saved", store, runs) and store.read_text() == old
+
     # Only the create rate limit is waited out, as a program in a terminal saw it and as saved here.
     LIMIT, saved_answer = "belfry-beta: create rate limit; retry in 3 s\n", root / "created.json"
     for code, said, wanted in ((1, LIMIT, 3), (1, LIMIT.replace("3 s", "0 s"), 1), (0, LIMIT, None), (1, "", None),
@@ -141,7 +196,7 @@ with tempfile.TemporaryDirectory() as folder:
 
 # The relay in a process of its own, so its signal and its end are its own too.
 upstream = socket.create_server(("127.0.0.1", 0))
-threading.Thread(target=lambda: [threading.Thread(target=echo, args=(upstream.accept()[0],), daemon=True).start() for _ in range(2)], daemon=True).start()
+threading.Thread(target=lambda: [threading.Thread(target=echo, args=(upstream.accept()[0],), daemon=True).start() for _ in range(5)], daemon=True).start()
 with socket.create_server(("127.0.0.1", 0)) as free:
     port = free.getsockname()[1]
 with tempfile.TemporaryDirectory() as folder:
@@ -163,7 +218,54 @@ with tempfile.TemporaryDirectory() as folder:
             assert False, f"a lost path passed {first.recv(1)!r}"
         except socket.timeout:
             pass
+
+        # A large request fails once: its answer is lost, or the request itself. The marker
+        # is a pipe, so reading it says that the relay has it.
+        def lose(what):
+            os.mkfifo(f"{fifo}.lose")
+            relay.send_signal(signal.SIGUSR2)
+            Path(f"{fifo}.lose").write_text(what + "\n")
+            os.unlink(f"{fifo}.lose")
+        for what in ("answer", "request"):
+            lose(what)
+            other = socket.create_connection(("127.0.0.1", port), timeout=30)
+            other.sendall(b"question")
+            assert other.recv(100) == b"question", "a question passes"
+            other.sendall(b"x" * helper.LARGE)
+            try:
+                rest = other.recv(100)
+            except ConnectionResetError:
+                rest = b""
+            assert rest == b"", f"the {what} came through"
+            word, size = Path(f"{fifo}.lost").read_text().split()[-2:]
+            assert word == what and int(size) >= helper.LARGE, (word, size)
+            second.sendall(b"y" * helper.LARGE)
+            got = b""
+            while len(got) < helper.LARGE:
+                got += second.recv(helper.LARGE)
+            assert got == b"y" * helper.LARGE, "the next large one passes"
+
+        # A refusal: the request got there whole, and the number says how short its answer was.
+        lose("answer")
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as other:
+            other.sendall(b"short" + b"x" * helper.LARGE)
+            assert other.recv(100) == b"" and Path(f"{fifo}.lost").read_text().split()[-2:] == ["answer", "7"]
     finally:
         relay.terminate()
         relay.wait(30)
+
+
+def sampled(main, total=100, title="Thread_1: Main Thread   DispatchQueue_<multiple>"):
+    path = Path(tempfile.mkdtemp()) / "sample.txt"
+    path.write_text(f"Call graph:\n    {total} {title}\n{main}    {total} Thread_2: other\n    + {total} -[CAContext waitForCommitId:timeout:]  (in QuartzCore) + 80\n")
+    return helper.display_wait(path)
+
+
+WAIT = "    + ! : | {} -[CAContext waitForCommitId:timeout:]  (in QuartzCore) + 80  [0x1]\n"
+assert sampled(WAIT.format(98))
+assert sampled(WAIT.format(98), title="Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)")
+assert sampled(WAIT.format(40) + "    + 5 start  (in dyld)\n" + WAIT.format(12)), "two steps of one update"
+assert not sampled(WAIT.format(49)), "it did something else for longer"
+assert not sampled("    + 100 mach_msg  (in libsystem_kernel.dylib) + 24\n"), "only another thread waits for a frame"
+assert not helper.display_wait("/nonexistent")
 print("remote-loop-helper-selftest: passed")

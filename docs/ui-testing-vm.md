@@ -959,6 +959,7 @@ what `pane output` reads, also after a relaunch. Anything else that arrives on i
 | `show-unanswered` | The same question, left alone for 100 s | Exit 12 `waiting`; until the Tab is closed another request is `busy`; no Tab opens and the front Session stays |
 | `unshown` | Another Session in front, then quits and opens. The terminal's Tab isn't shown while its program sends an OSC 9 and runs `batty notify`; then it is | Belfry says that it is controlled again; the same grid and process; the other Session is still in front; one Bell Feed row for each; `pane output` fails before the Tab is shown and reads it afterwards; shown, every line once, the cursor is below the last one, and no further row |
 | `unshown-elsewhere` | As above, with a server of its own, and a second device takes control while Batty is closed. Then the Tab is shown | That device never loses control; Batty never asks for it; the Tab observes; the OSC 9 still makes a row |
+| `unshown-ended` | Another Session in front, quits; the terminal's program ends with code 7; opens. Then the Tab is looked at for the first time (in the VM with `batty tab focus`; on this Mac by closing the Session in front, since `tab focus` would bring Batty Beta forward), and `list` and `tab close` follow | The Tab is back, not in front, and then says that its terminal ended; `tab close` works; on this Mac no answer after the showing took over 1 s (`answers-over-1-s`), in the VM that is only noted. Works with Batty Beta 1.6.7 |
 | `unshown-many` | Twelve terminals, quits and opens | All controlled within 60 s; never more than four Tabs opening at once |
 | `unshown-question` | In a Tab that isn't shown after a relaunch, a program asks for a new name (`batty session rename`); then the Tab is shown | Before and after, Belfry has the same request, still waiting; another request is `busy`; the app's log has one attach as controller; `pane output` reads every line once; the cursor is below the last one; the program hears `pending` only when the Tab is closed; nothing renamed |
 | `child` | In the terminal, `belfry-beta create --as-parent` | Listed with its parent, not as Batty's own; `remote attach` is refused as controller and works with `--observe`; `remote terminate` closes that Tab and leaves the parent |
@@ -966,6 +967,16 @@ what `pane output` reads, also after a relaunch. Anything else that arrives on i
 | `needs-you-alone` | The same with the main terminal ended first, and nothing that prompts Batty | Its own poll finds the question and its end, each within 75 s; never orange, no row, no Tab |
 | `ended` | The program exits 7 while the relay is stopped | The Tab stays, `remote list` has exit code 7, no new terminal; closing the Tab removes the record |
 | `server-back` | Stops the relay until the Tab has given up, prints three lines, starts it, and touches nothing | The app's own poll finds the server, and the same Tab is live again within 130 s, in control, with every line once and no new terminal |
+| `project-start` | `project open` for a Project with three Tabs in two Panes, none with a command; once more; its Session is closed | One run with three terminals of one start, one Tab each, with the saved names in the saved Panes. The second Open leads to the same Session. The server's list stays the same through all of it |
+| `project-again` | Renames one Tab, ends another, closes the Session, opens | `attached`; the two that run, with the same ids and the new name; nothing new on the server |
+| `project-relaunch` | Quits and opens Batty Beta, closes the Session, opens | The same three ids each time, one Tab each; nothing new on the server |
+| `project-ended` | Ends all three terminals, opens | Another run with three new terminals; two starts and six terminals in all |
+| `project-frozen` | Opens while the server is frozen (`SIGSTOP`), and again after `SIGCONT` | Exit 4 and "Nothing was opened or started."; the same Sessions, no terminal on the server; then one start |
+| `project-dropped` | The relay loses the server's answer to the start (`SIGUSR2`), then for another Project the start itself | Both times one Session, one start and one set of twelve terminals. The relay says what it lost and how much; a lost refusal is too short, and fails the check |
+| `project-twice` | Two `batty project open` and a start by a second device, all at once | One run with three terminals; one Session, made by one of the calls, which says `attached` exactly when the other device was first |
+| `project-elsewhere` | A second device runs the Project and controls one Tab. The Project in Batty has a command in each Tab that nobody approved. Opens, closes, opens | No question; `attached`; the Tab of the other device is watched and it never loses control, the other two are controlled; each program ran once, and nothing arrived on its input |
+| `project-ended-tab` | A program of that Project exits 7 while its Session is closed; opens; its Tab is closed; opens | Three Tabs, one ended with exit code 7; then two. Each program ran once |
+| `project-commands` | Only in the VM. The second device starts the Project with commands, which the server types; Batty opens it twice | Each command wrote one line; Batty's own commands, which are others, wrote none |
 | `server-gone` | Ends the server for good | After its last try the Tab stays and says so; `ping` answers; `unreachable`; the server left no folder and no shell |
 | `view-only` | A new server with `--permissions observeOthers,observeLocal` | `remote open` is refused with `cant-create` and makes nothing; `createDenied`; a terminal made on the server can be observed, not controlled |
 
@@ -981,6 +992,21 @@ Batty's own rule is tested. `belfry-beta control` is for a person, so the second
 `tools/remote-loop-holder`, a small program with Belfry's client library that `remote-loop-belfry.sh` builds beside
 `belfry-beta`. It refuses every server but a `test-loop-` one on 127.0.0.1.
 
+**A Project that keeps running** (#1023). These need an app with `FeatureFlags.projectRuns` on, which is Batty Beta.
+How often something started is always counted on the server: every start makes new terminals, and each has the mark
+of its start (`batty.start`). A Project that Batty starts has no command here, because a command needs the user's
+approval and the loop never gives one. So Batty's own start with commands isn't covered: that is
+`RemoteProjectRunOpenTests`, on a real Belfry server that counts what it types, and `ProjectRunOpenUITests` for the
+question. Where commands count, the second device starts the Project (`remote-loop-holder start`), and its Tabs run
+`remote-loop-helper.py terminal` instead of a shell. That notes each of its starts and what is typed into it. It is
+counted only after Batty has let the Project go, so nothing can still be on its way. In `project-commands` each shell
+first runs one more command, sent by `belfry-beta send`, for the same reason.
+
+`SIGUSR2` makes the relay lose the next large request (over 4 KB) or its answer. All of it is encrypted, so size is what
+tells a start from a question; that is why those Projects have twelve Tabs with long names. **Not covered:** ⌘T
+(`batty tab new` makes a Tab on this Mac), and a server without running Projects, because no Belfry with
+`test-server` is that old (both came with 0.4.0). `RemoteProjectRunOpenTests` has both.
+
 What a Tab says about its connection isn't in the CLI's JSON yet (part B), so waits for "dropped" and "live"
 read the app's log stream (`server/stream.log`), by terminal id.
 
@@ -993,7 +1019,7 @@ Such a check doesn't fail the run, but the CHECK line counts it. When it passes,
 line is removed, so a fix can't go unnoticed.
 
 Each scenario can run alone; together they always run in this order. Every scenario also checks that the
-app's pid is the same before and after (`off`, `relaunch` and `view-only`: that it changed), and the exit
+app's pid is the same before and after (for those that restart the app: that it changed), and the exit
 code of each call; the run checks that no crash report was written.
 
 **Time.** Each step has a bound for the case that it hangs. Together the bounds are longer than the 41 minutes
@@ -1015,6 +1041,17 @@ results. A scenario that no longer fits is an ERROR, never left out silently.
 `tart-run.log`), `setup/` (`build.log`, `broker-diagnostics.log`), one folder per scenario (`<call>.json`,
 `.err`, `.rc`, `meta.json`, `screen.png`) and `collect/` (`app.log`, `crashes/`, `defaults.txt`).
 `result.json` lists the scenarios that didn't run, and why, under `notRun`.
+
+**An app that doesn't answer.** When Batty doesn't get to a `batty` call in time (exit 13), its main thread took no turn
+for about 5 s, and the scenario stops. In the VM its results then have `app-sample-waiting-<call>.txt` (what each thread of the
+app did from 2 s into the wait, for `list`, `tab` and `session`), `app-sample.txt` (the same after the exit, which can be
+too late) and `app-system.log` (the app's last minute, with macOS's own messages). On this Mac there are none, because
+macOS would ask for a password.
+
+**One exception, only in the VM.** It has no display, and macOS can make an app wait until a frame has been shown
+(#1023). When the sample from inside the wait shows the main thread in `waitForCommitId` for at least half of its time,
+the call is asked once more, and the scenario's entry says so (`note:`, and `notes` in `result.json`). Anything else, no
+sample, or a second exit 13 stops the scenario.
 
 **Screenshots.** Taking the first one makes the guest ask whether `tart-guest-agent` may record the screen.
 Nobody answers, so that dialog covers part of the later ones. It takes no input from the CLI, but clicks
@@ -1046,8 +1083,8 @@ of a batch, and for the scenarios with the stand-in. Both runners share `tools/r
 the checker, so a check means the same in both. `AGENTS.md` says who may run it.
 
 ```bash
-tools/run-remote-loop-beta.sh                       # all scenarios but the five that take two minutes
-tools/run-remote-loop-beta.sh --full                # those too: before a release, or after a change to requests
+tools/run-remote-loop-beta.sh                       # all scenarios but the slow ones and those with Projects
+tools/run-remote-loop-beta.sh --full                # the slow ones too: before a release, or after a change to requests
 tools/run-remote-loop-beta.sh --scenario drop       # one
 tools/run-remote-loop-beta.sh --app <Batty Beta.app>  # install this build first; the old one is kept
 tools/run-remote-loop-beta.sh --restore-app         # back to the kept one; always ends ERROR, nothing is tested
@@ -1075,6 +1112,18 @@ since each takes about two minutes; a server makes only six new terminals a minu
 others: they restart the app and freeze or end the server, which ends an open question. `notRun` says that it was
 left out. The VM runner always runs them.
 
+**The `project-…` scenarios run in the VM, not here.** They save Projects in Batty Beta and bring it to the front, and
+the user's authorization for this Mac (`AGENTS.md`) doesn't cover that. `--full` leaves them out, and one asked for by
+name is refused. Only when the user has said yes to it:
+
+```bash
+tools/run-remote-loop-beta.sh --with-projects-in-batty-beta --scenario project-start,project-again
+```
+
+**Don't type while they run:** it would go to their terminals. They start login shells on the test
+server, which read the user's `.zprofile` and `.zshrc`, as any new Tab does; nothing is typed into them, so nothing gets
+into the shell's history. `project-commands` types commands, so it runs only in the VM, whatever the option.
+
 **What it changes, and puts back** also after a failure or a signal; a second Ctrl-C is ignored meanwhile. After
 a `kill -9`, the next run does it first, from `$TMPDIR/batty-remote-loop-beta`. It waits until what the killed
 one left has ended, and opens Batty Beta again if `--app` had closed it:
@@ -1084,6 +1133,9 @@ one left has ended, and opens Batty Beta again if `--app` had closed it:
   itself, such as the default server and its own terminals;
 - the gateway's address file and import marker in `~/Library/Application Support/co.sstools.Batty.beta/Belfry/`.
   `BELFRY_CLIENT_HOME` doesn't move them;
+- Batty Beta's saved Projects, `projects.json`, which also has the approvals of their commands. While the app is closed
+  the file gets its old bytes back. If somebody changed a Project during the run, only the run's own are taken out:
+  those that weren't there before, aren't Shared, and have their folder on the server inside the run's;
 - the Tabs it opened, and the second Session of `requests`, which goes with its Tab. A run stopped while it
   opens finds it by its folder's name. It doesn't touch the others.
   The notification of `requests` can show on screen, under the user's settings for Batty Beta;

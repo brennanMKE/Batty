@@ -170,6 +170,7 @@ extension AppStateStore {
                 preconditionFailure("a terminal of the plan has no Tab")
             }
             if run != nil { tab.runSlot = planned.slot }
+            if planned.ended != nil { tab.remoteBridge?.noteFoundOver() }
             tab.isAddedToRun = !built.placesAreSaved && saved?.tab(ofSlot: planned.slot) == nil
                 && Self.wasAdded(infos[planned.terminalID], command: commands[planned.slot] ?? nil)
             tab.startupCommandRecord = built.placesAreSaved ? .sure : .unsure

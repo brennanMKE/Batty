@@ -1,11 +1,20 @@
 <!-- Held draft (website/.deploy-hold). At the 1.7.0 release, paste the
      article below at the top of changelog.html's list, set the date in its
      <h2>, and delete this file ("Per-release workflow" step 3 in
-     website/README.md). -->
+     website/README.md). The entry about Projects that keep running (#1023) goes
+     out only with FeatureFlags.projectRuns on in Batty: until then it is in Batty
+     Beta only. If 1.7.0 ships with the flag off, move it to the next draft. -->
         <article id="v1-7-0">
             <h2>1.7.0 — unreleased</h2>
             <h3>New</h3>
             <ul>
+                <li><strong>A Project on a server keeps running, and opening it again shows what runs.</strong> Batty asks the
+                server first. If the Project runs there, each running terminal gets its Tab back, with its name, also after you
+                changed the Project or opened it on another Mac, and no startup command runs again. If nothing runs, the server
+                starts every Tab once, also those you don&rsquo;t see yet. Tabs you add with ⌘T belong to the Project too. If the
+                server can&rsquo;t be reached, nothing opens or starts, and Batty says so. It needs Belfry 0.4.0 or later on the
+                server. <strong>Update Batty on every Mac that opens the Project:</strong> an older Batty can show a Tab&rsquo;s
+                terminal under another Tab&rsquo;s name, or start it a second time. (#1023)</li>
                 <li><strong>An agent in a remote terminal can bring you to another one that needs you.</strong> When an agent
                 there runs more agents on the same server and one of them needs you, it can ask Batty to show that terminal:
                 <code>batty terminal show</code>. Your Mac rings once, and a speech bubble appears on the Tab. The question
@@ -18,6 +27,10 @@
             </ul>
             <h3>Changed</h3>
             <ul>
+                <li>The server types a Project&rsquo;s startup commands as soon as the shell starts. If your login script asks a
+                question, it can take the command as its answer. A command can have 1,000 bytes and no tab characters. (#1023)</li>
+                <li>A Project that opens on a server has one Session: opening it with ⌥, or <code>batty project open --new</code>,
+                brings that one to the front. (#1023)</li>
                 <li><code>batty terminal</code> is a command now. To open a folder named <em>terminal</em>, use
                 <code>batty new terminal</code>. (#1234)</li>
             </ul>

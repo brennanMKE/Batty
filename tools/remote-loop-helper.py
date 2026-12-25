@@ -7,15 +7,23 @@
     remote-loop-helper.py guard <pid> <command...>
     remote-loop-helper.py busy <app-pid,...> <host-pid,...>
     remote-loop-helper.py session-tab <batty-list-json> <folder-name>
+    remote-loop-helper.py session-tabs <batty-list-json> <session>
+    remote-loop-helper.py session-of <batty-list-json> <tab>
     remote-loop-helper.py retry-after <saved-answer>
     remote-loop-helper.py settings save|back <defaults-domain> <file>
     remote-loop-helper.py files save|back <folder> <file>...
+    remote-loop-helper.py projects save <folder> <projects.json>
+    remote-loop-helper.py projects back <folder> <projects.json> <run-folder>
 
 `relay` passes bytes between 127.0.0.1:<listen-port> and the test server, so
 ending it is a dropped connection that leaves the server and its shells alone.
 SIGUSR1 loses the path of the connections open at that moment: they stay open,
 nothing passes any more, not even their end, and new ones work. <ready-file> has
-the relay's pid.
+the relay's pid. SIGUSR2 makes the next large request fail once, which is a Project's
+start: <ready-file>.lose says what gets lost, `answer` (the server gets it all and does
+it, and the connection ends without its answer) or `request` (the server never gets all
+of it). A line in <ready-file>.lost then has the word and how many bytes were lost. A
+refusal is a short answer, so the number tells whether the server did it.
 
 `terminal` is the program that runs in a remote terminal. It does one thing at a
 time, on request, so a scenario knows exactly what the terminal has printed:
@@ -32,19 +40,31 @@ time, on request, so a scenario knows exactly what the terminal has printed:
                           is there once the command has ended
     exit <code>           end
 
+Each start of it adds a line to <folder>/starts, which counts how often it ran.
+
 `guard` runs a command for as long as the process <pid> lives, so a runner that is
 killed leaves nothing behind. `busy` prints the names of the programs that run in
 Batty Beta's terminals, one a line; a shell that waits for input isn't one. BattyHost
 runs a Pane's own command without a shell, so anything else right below it counts.
 
 `session-tab` prints the first Tab of the Session whose folder has that name, which
-only the run's own can have.
+only the run's own can have. `session-tabs` prints every Tab of a Session, one a line,
+and `session-of` the Session that has a Tab.
+
+`display-wait` exits 0 when a `sample` of the app shows its main thread waiting for the
+window server to show a frame, and 1 for anything else.
 
 `retry-after` prints the seconds to wait when a saved `belfry create` was refused by the
 server's create rate limit, and nothing for any other answer.
 
 `settings` and `files` keep what Batty Beta and its gateway write about remote
 servers, and put it back exactly, including what wasn't there.
+
+`projects` does that for Batty Beta's saved Projects, while it is closed. The run's own
+are those that weren't there before, aren't shared and have their folder on the server
+inside <run-folder>. When nothing else changed, the file gets its old bytes back.
+Otherwise somebody else changed a Project meanwhile, and only the run's own are removed.
+Approvals of startup commands are in the same file, in each Project.
 """
 
 import json
@@ -63,21 +83,58 @@ import time
 from pathlib import Path
 
 
+# More than a connection's handshake or a question sends before the server speaks, and
+# less than the start of a Project with long names. TLS hides everything but the size.
+LARGE = 4096
+# After the first lost bytes of an answer: a short one has no more to come.
+REST = 10
+
+
 def relay(listen, target, ready):
     lost = 0  # how many of the first connections have lost their path
     made = 0
+    lose = None  # what the next large request loses
 
     def lose_path(*_):
         nonlocal lost
         lost = made
 
-    def pump(number, source, sink):
+    def lose_next(*_):
+        nonlocal lose
+        lose = Path(ready + ".lose").read_text().strip()
+
+    def note(what, size):
+        with open(ready + ".lost", "a") as file:
+            file.write(f"{what} {size}\n")
+
+    def pump(number, source, sink, upward, connection):
+        nonlocal lose
+        dropped = 0
         try:
             while data := source.recv(65536):
+                if upward:
+                    connection["sent"] += len(data)
+                    if lose and connection["sent"] >= LARGE:
+                        what, lose = lose, None
+                        if what == "request":
+                            note(what, connection["sent"])
+                            break
+                        connection["cut"] = True
+                elif connection["cut"]:
+                    # Not at its first bytes: the server may not have the whole request yet.
+                    dropped += len(data)
+                    if dropped >= LARGE:
+                        break
+                    source.settimeout(REST)
+                    continue
+                else:
+                    connection["sent"] = 0
                 if number > lost:
                     sink.sendall(data)
         except OSError:
             pass
+        if not upward and connection["cut"]:
+            note("answer", dropped)
         if number <= lost:
             return
         for end in (source, sink):
@@ -87,6 +144,7 @@ def relay(listen, target, ready):
                 pass
 
     signal.signal(signal.SIGUSR1, lose_path)
+    signal.signal(signal.SIGUSR2, lose_next)
     server = socket.socket()
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind(("127.0.0.1", listen))
@@ -101,8 +159,9 @@ def relay(listen, target, ready):
             client.close()
             continue
         made += 1
-        for pair in ((client, upstream), (upstream, client)):
-            threading.Thread(target=pump, args=(made, *pair), daemon=True).start()
+        connection = {"sent": 0, "cut": False}
+        for pair in ((client, upstream, True), (upstream, client, False)):
+            threading.Thread(target=pump, args=(made, *pair, connection), daemon=True).start()
 
 
 class Terminal:
@@ -172,6 +231,8 @@ class Terminal:
     def serve(self):
         for name in ("in", "out"):
             (self.folder / name).mkdir(parents=True, exist_ok=True)
+        with open(self.folder / "starts", "a") as starts:
+            starts.write(f"{os.getpid()}\n")
         save(self.folder / "info.json", {"pid": os.getpid(), "folder": os.getcwd(), "terminal": os.environ.get("BELFRY_TERMINAL_ID")})
         n = 1
         while True:
@@ -279,6 +340,16 @@ def session_tab(tree, folder):
     return next((first(s["root"]) for w in tree["windows"] for s in w["sessions"] if folder and Path(s.get("path") or "").name == folder), "")
 
 
+def tab_ids(node):
+    if isinstance(node, dict):
+        return [t["id"] for t in node.get("tabs") or []] + [i for key, value in node.items() if key != "tabs" for i in tab_ids(value)]
+    return [i for value in node for i in tab_ids(value)] if isinstance(node, list) else []
+
+
+def sessions(tree):
+    return [s for w in tree["windows"] for s in w["sessions"]]
+
+
 # All that Batty keeps about remote servers in its settings, the opt-in and the
 # agents' setting among it.
 REMOTE_SETTINGS = ("co.sstools.Batty.remote", "co.sstools.Batty.gitStatus.recentFoldersByServer")
@@ -343,6 +414,61 @@ def files(action, folder, *paths):
             sys.exit(f"nothing says what {path.name} was")
 
 
+def projects(action, folder, path, run_folder=""):
+    folder, path = Path(folder), Path(path)
+    kept, gone = folder / path.name, folder / (path.name + ".absent")
+
+    def read(file):
+        try:
+            data = json.loads(file.read_bytes())
+            if not all(isinstance(p.get("id"), str) for p in data["projects"]):
+                raise ValueError
+            return data
+        except (ValueError, KeyError, TypeError, AttributeError):
+            sys.exit(f"{path} can't be read")
+
+    if action == "save":
+        if path.exists():
+            read(path)
+        files("save", folder, path)
+        return
+    if not (kept.exists() or gone.exists()):
+        sys.exit(f"nothing says what {path.name} was")
+    before = read(kept) if kept.exists() else {"projects": []}
+    if path.exists():
+        now, known = read(path), {p["id"] for p in before["projects"]}
+
+        def own(project):
+            # Foundation writes /private/var as /var.
+            root, inside = (str(one).removeprefix("/private") for one in ((project.get("remote") or {}).get("rootPath"), run_folder))
+            return project["id"] not in known and not project.get("isShared") and len(inside) > 1 and root.startswith(inside + "/")
+        left = [p for p in now["projects"] if not own(p)]
+        same = left == before["projects"] and (gone.exists() or {**now, "projects": 0} == {**before, "projects": 0})
+        if not same:
+            if len(left) == len(now["projects"]):
+                return
+            part = path.with_name(path.name + ".part")
+            part.write_text(json.dumps({**now, "projects": left}, indent=2, sort_keys=True, ensure_ascii=False))
+            shutil.copymode(path, part)
+            part.replace(path)
+            return
+    files("back", folder, path)
+
+
+def display_wait(path):
+    """Whether a `sample` of the app shows a main thread that spent at least half of its time
+    waiting for the window server to show a frame, as in a VM without a display."""
+    try:
+        text = Path(path).read_text(errors="replace")
+    except OSError:
+        return False
+    main = re.search(r"^ {4}(\d+) Thread_\S+(?:: Main Thread| +DispatchQueue_1: com\.apple\.main-thread)[^\n]*\n((?: {4}\+[^\n]*\n)*)", text, re.M)
+    if not main:
+        return False
+    waits = re.findall(r"^[ +!:|]*(\d+) -\[CAContext waitForCommitId:timeout:\]", main[2], re.M)
+    return 2 * sum(map(int, waits)) >= int(main[1]) > 0
+
+
 if __name__ == "__main__":
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
         signal.signal(signal.SIGINT, signal.SIG_DFL)  # no traceback after the runner's last line
@@ -359,11 +485,19 @@ if __name__ == "__main__":
         busy(*rest)
     elif what == "session-tab":
         print(session_tab(json.loads(Path(rest[0]).read_text()), rest[1]))
+    elif what == "session-tabs":
+        print(*[i for s in sessions(json.loads(Path(rest[0]).read_text())) if s["id"] == rest[1] for i in tab_ids(s["root"])], sep="\n")
+    elif what == "session-of":
+        print(next((s["id"] for s in sessions(json.loads(Path(rest[0]).read_text())) if rest[1] in tab_ids(s["root"])), ""))
     elif what == "retry-after":
         print(retry_after(rest[0]) or "")
+    elif what == "display-wait":
+        sys.exit(0 if display_wait(rest[0]) else 1)
     elif what == "settings":
         settings(*rest)
     elif what == "files":
         files(*rest)
+    elif what == "projects":
+        projects(*rest)
     else:
         sys.exit(f"unknown: {what}")

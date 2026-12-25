@@ -74,6 +74,18 @@ A saved snapshot of a Session that the user restores repeatedly: what a Session 
 - **View Panes on a server:** Update Project (from the Project Editor or Save as Project › Update) keeps a view Pane that reads the server the Project opens on, and that Pane reopens reading it. Update Project leaves out a view Pane that reads any other server, so such a Pane never comes back reading this Mac. A new Project saved from a Session has no server yet, so it leaves out every view Pane that reads a server (#0879).
 - **Persisted:** the Project record itself, as above. A Session's membership in a Project is kept only by the terminal layout (see Terminal host).
 
+## Running Project
+
+A Project whose terminals run together on its server, whether a Mac shows them or not. **In Batty Beta only** (`FeatureFlags.projectRuns`, #1023); in Batty a Project on a server works as "Remote Terminal › Project slots" says.
+
+- **Where it lives:** in Belfry on the server (0.4.0 or later), which calls it a *run*. At most one for each Project. Batty saves nothing of it.
+- **Open** asks the server first. If any terminal of the Project runs, Batty **attaches**: one Tab for each running terminal, no startup command, no question. If none runs, the server **starts** all of it once and types the startup commands itself; Batty never does.
+- **Members:** the terminals of a start, those made with ⌘T or a Split in the Project's Session, and those that an older Batty left running, which are taken in (**adopted**) at the next Open. A member is found by its terminal id, never by its Tab's position in the saved Project.
+- **Place:** each member has one. An ended Tab keeps its place until the user closes it.
+- **Session:** at most one for each Project here. It holds the run it shows (`SessionRuntime.run`) until Batty quits.
+- **Control:** a free terminal is controlled at once. One that another Mac, or the other Batty on this Mac, has is watched until Take Control.
+- **Two Macs with different versions:** an older Batty finds the terminals by position and can start more beside them, so every Mac should be updated.
+
 ---
 
 ## Session

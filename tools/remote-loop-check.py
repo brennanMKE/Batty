@@ -43,6 +43,7 @@ MISSING = object()
 KNOWN = {}
 
 LATER = [(name, "needs a click: #1251 part E, in the VM") for name in ("background", "declined", "project", "show", "never")]
+LATER.append(("project-approved", "Batty has a Project's own commands started: needs a click on Run Commands, in the VM"))
 
 
 def quoted(value, limit=90):
@@ -61,9 +62,9 @@ class Stop(Exception):
 
 
 class Scenario:
-    def __init__(self, root, name, overrides):
-        self.root, self.name, self.overrides = root, name, overrides
-        self.checks = []
+    def __init__(self, root, name, overrides, level="vm"):
+        self.root, self.name, self.overrides, self.level = root, name, overrides, level
+        self.checks, self.notes = [], []
 
     def text(self, file):
         path = self.root / self.name / file
@@ -283,8 +284,8 @@ def shown(lines):
     return [line for line in text if line]
 
 
-def on_server(s, stem):
-    """The ids that Belfry's own CLI lists."""
+def server_rows(s, stem):
+    """The terminals that Belfry's own CLI lists."""
     file = worked(s, stem)
     text = s.text(file)
     try:
@@ -293,7 +294,11 @@ def on_server(s, stem):
         raise Unreadable(f"{s.name}/{file} isn't complete JSON") from None
     if not isinstance(data, list):
         raise Unreadable(f"{s.name}/{file} isn't a JSON array")
-    return sorted(str(row.get("id")) for row in rows(data))
+    return rows(data)
+
+
+def on_server(s, stem):
+    return sorted(str(row.get("id")) for row in server_rows(s, stem))
 
 
 def screen(s, controller=True):
@@ -877,6 +882,35 @@ def most_at_once(lines):
     return len(seen), most
 
 
+def took(s, stem):
+    seconds = s.load(f"{stem}-took.json").get("seconds")
+    if type(seconds) not in (int, float):
+        raise Unreadable(f"{s.name}/{stem}-took.json has no seconds")
+    return seconds
+
+
+def unshown_ended(s):
+    ids = s.load("ids.json")
+    row = terminals(s.reply("remote")).get(ids.get("terminal"), {})
+    s.check("ended", [row.get("state"), row.get("exitCode")], ["exited", 7], needed=True)
+    not_shown(s, ids)
+    s.check("tab-is-back", pane_of(s.load("after.json"), ids.get("tab")) != "no Pane", True)
+    s.check("shown-exit-code", s.text("show.rc").strip(), "0")
+    s.check("selected", ids.get("session") in [w.get("selectedSessionID") for w in rows(s.reply("answer-1").get("windows"))], True)
+    s.check("says-it-ended", len(logged(s, "RemoteTerminalBridge", " ended while away code=7")) >= 1, True)
+    s.reply("closed")
+    s.check("tab-closed", pane_of(s.reply("answer-6"), ids.get("tab")), "no Pane")
+    slow = [[stem, seconds] for stem in ("answer-1", "answer-2", "answer-3", "answer-4", "answer-5", "closed", "answer-6") if (seconds := took(s, stem)) > 1]
+    if s.level == "vm":
+        # Without a display macOS can hold up a frame, and with it the main thread.
+        s.notes += [f"{stem} took {seconds} s; judged only on a Mac with a display" for stem, seconds in slow]
+        return
+    idle = max(took(s, f"idle-{n}") for n in (1, 2, 3))
+    if slow and idle > 0.5:
+        raise Unreadable(f"this Mac is too busy to judge the answer times: {idle} s before anything was shown")
+    s.check("answers-over-1-s", slow, [])
+
+
 def unshown_many(s):
     ids = s.load("ids.json")
     mine = [row for row in rows(s.reply("remote").get("terminals")) if row.get("openTabID")]
@@ -906,21 +940,235 @@ def unshown_question(s):
     s.reply("terminated")
 
 
+# --- A Project that its server keeps running (#1023) -------------------------------
+#
+# The server's own lists count how often a Project was started: every start makes new
+# terminals, and an ended one stays listed until Batty forgets it. The other device's
+# programs count their own starts and keep what was typed into them.
+
+TITLES = ["Server", "Tests", "Shell"]
+
+
+def labelled(found, project):
+    return [row for row in found if project in ((row.get("labels") or {}).get("belfry.project"), (row.get("labels") or {}).get("batty.project"))]
+
+
+class ProjectRuns:
+    """One Project of a scenario, as Batty and the server saw it."""
+
+    def __init__(self, s, word):
+        self.s, self.id = s, s.load(f"project-{word}.json").get("project")
+        s.reply(f"saved-{word}")
+
+    def run(self, stem):
+        return self.s.load(worked(self.s, f"{stem}-run"))
+
+    def members(self, stem):
+        return sorted(str(slot.get("terminal")) for slot in rows(self.run(stem).get("slots")) if slot.get("terminal"))
+
+    def on_server(self, *stems):
+        """Every terminal that the server ever listed for it."""
+        return sorted({str(row.get("id")) for stem in stems for row in labelled(server_rows(self.s, f"{stem}-all"), self.id)})
+
+    def starts(self, *stems):
+        """How many starts of Batty made them."""
+        return len({(row.get("labels") or {}).get("batty.start") for stem in stems for row in labelled(server_rows(self.s, f"{stem}-all"), self.id)} - {None})
+
+    def opened(self, stem, attached):
+        """An Open that made a Session. Batty says `attached` when it started nothing."""
+        reply = self.s.reply(stem)
+        self.s.check(f"{stem}-opened", [reply.get("created"), reply.get("attached", False), reply.get("note")], [True, attached, None])
+        return reply
+
+    def names(self, stem):
+        """The names of the Tabs in the Session that `stem` opened, Pane by Pane."""
+        session = self.s.load(f"{stem}.json").get("sessionID")
+        tree = self.s.reply(f"{stem}-list")
+        inside_ = [one for w in rows(tree.get("windows")) for one in rows(w.get("sessions")) if one.get("id") == session]
+        return [[tab.get("title") for tab in rows(pane.get("tabs"))] for pane in panes({"windows": inside_})]
+
+    def in_tabs(self, stem):
+        return [row for row in labelled(rows(self.s.reply(stem).get("terminals")), self.id) if row.get("openTabID")]
+
+    def shown(self, stem, server):
+        """One Tab for each terminal of the run, and one terminal in each Tab."""
+        found = self.in_tabs(stem)
+        self.s.check(f"{stem}-one-tab-each", [sorted(str(row.get("id")) for row in found), len({row.get("openTabID") for row in found})],
+                     [self.members(server), len(found)])
+        return found
+
+    def started_once(self, open_, remote, server, count=3):
+        self.opened(open_, attached=False)
+        run = self.run(server)
+        self.s.check(f"{server}-runs", [run.get("state"), [slot.get("state") for slot in rows(run.get("slots"))]], ["running", ["running"] * count])
+        self.s.check(f"{server}-terminals", [len(self.on_server(server)), self.on_server(server) == self.members(server)], [count, True])
+        self.s.check(f"{server}-one-start", self.starts(server), 1)
+        self.shown(remote, server)
+
+    def same_run(self, before, *after, ended=0):
+        """Nothing was started since, whatever Batty showed."""
+        self.s.check("same-run", [self.run(stem).get("id") for stem in after], [self.run(before).get("id")] * len(after))
+        self.s.check("nothing-new-on-server", self.on_server(before, *after), self.on_server(before))
+        for stem in after:
+            self.s.check(f"{stem}-running", [slot.get("state") for slot in rows(self.run(stem).get("slots"))].count("running"), len(self.members(before)) - ended)
+
+    def counted(self, *numbers):
+        """Each program of the other device ran once, and nobody typed into it."""
+        self.s.check("each-ran-once", [len(self.s.text(f"starts-{n}.txt").split()) for n in (1, 2, 3)], [1, 1, 1])
+        self.s.check("nothing-typed", [self.s.load(f"stray-{n}.json").get("text") for n in numbers], [""] * len(numbers))
+
+
+def project_start(s):
+    p = ProjectRuns(s, "start")
+    p.started_once("first", "remote", "server")
+    s.check("names", p.names("first"), [TITLES[:2], TITLES[2:]])
+    again = s.reply("again")
+    s.check("again-focused", [again.get("created"), again.get("attached", False), again.get("sessionID")], [False, False, s.reply("first").get("sessionID")])
+    s.reply("closed")
+    p.same_run("server", "server-again", "server-closed")
+
+
+def project_again(s):
+    p = ProjectRuns(s, "again")
+    p.started_once("first", "remote", "server")
+    for stem in ("renamed", "terminated", "closed"):
+        s.reply(stem)
+    p.opened("again", attached=True)
+    p.same_run("server", "server-again", ended=1)
+    p.shown("remote-again", "server-again")
+    s.check("names", [name for pane in p.names("again") for name in pane], ["Server", "Renamed"])
+
+
+def project_relaunch(s):
+    p = ProjectRuns(s, "relaunch")
+    p.started_once("first", "remote", "server")
+    p.shown("remote-after", "server")
+    s.reply("closed")
+    p.opened("again", attached=True)
+    p.same_run("server", "server-again")
+    p.shown("remote-again", "server-again")
+    s.check("names", p.names("again"), [TITLES[:2], TITLES[2:]])
+
+
+def project_ended(s):
+    p = ProjectRuns(s, "ended")
+    p.started_once("first", "remote", "server")
+    for title in TITLES:
+        s.reply(f"terminated-{title}")
+    s.check("ended", p.run("ended").get("state", MISSING), "ended")
+    p.started_once("again", "remote-again", "server-again")
+    s.check("another-run", p.run("server").get("id") != p.run("server-again").get("id"), True)
+    s.check("two-starts-in-all", [p.starts("server", "server-again"), len(p.on_server("server", "server-again"))], [2, 6])
+
+
+def project_frozen(s):
+    p = ProjectRuns(s, "frozen")
+    s.check("frozen-exit-code", s.text("frozen.rc").strip(), "4")
+    s.check("frozen-says", "Nothing was opened or started." in s.text("frozen.err"), True)
+    s.check("nothing-opened", layout(s.reply("after")), layout(s.reply("before")))
+    s.check("nothing-started", [p.on_server("server-frozen"), s.text("server-frozen-run.rc").strip() != "0"], [[], True])
+    p.started_once("first", "remote", "server")
+
+
+def project_dropped(s):
+    for what in ("answer", "request"):
+        p = ProjectRuns(s, what)
+        # A short answer is a refusal, and then nothing that matters got lost.
+        word, size = (s.text(f"{what}-lost.txt").split() + ["", "0"])[:2]
+        s.check(f"{what}-lost", [word, int(size) >= 4096], [what, True], needed=True)
+        p.started_once(what, f"{what}-remote", f"{what}-server", count=12)
+
+
+def other_device(s):
+    s.check("other-exit-code", s.text("other.rc").strip(), "0", needed=True)
+    return s.load("other.json")
+
+
+def project_twice(s):
+    p = ProjectRuns(s, "twice")
+    other, both = other_device(s), [s.reply(stem) for stem in ("one", "two")]
+    s.check("one-session", len({reply.get("sessionID") for reply in both}), 1)
+    s.check("made-once", sorted(reply.get("created") is True for reply in both), [False, True])
+    made = next((reply for reply in both if reply.get("created")), {})
+    s.check("one-of-them-started-it", made.get("attached", False), other.get("started"))
+    s.check("same-run", p.run("server").get("id"), other.get("run"))
+    s.check("terminals", [len(p.on_server("server")), p.on_server("server") == p.members("server")], [3, True])
+    p.shown("remote", "server")
+
+
+def project_elsewhere(s):
+    p = ProjectRuns(s, "elsewhere")
+    s.check("other-started", [other_device(s).get(key) for key in ("started", "adopted")], [True, True])
+    p.opened("first", attached=True)
+    p.opened("again", attached=True)
+    p.same_run("server", "server-again")
+    for stem, server in (("remote", "server"), ("remote-again", "server-again")):
+        found = p.shown(stem, server)
+        s.check(f"{stem}-watches-the-other-device", sorted(row.get("controlledHere") is True for row in found), [False, True, True])
+    s.check("never-lost-control", s.text("holder.txt").split("\n")[:-1], ["controls"])
+    s.check("names", sorted(name for pane in p.names("again") for name in pane), sorted(TITLES))
+    p.counted(1, 2, 3)
+
+
+def project_ended_tab(s):
+    p = ProjectRuns(s, "endedtab")
+    other_device(s)
+    p.opened("first", attached=True)
+    p.opened("again", attached=True)
+    s.check("ended-tab", sorted([str(row.get("description")), row.get("state"), row.get("exitCode")] for row in p.in_tabs("remote-again")),
+            [["Server", "running", None], ["Shell", "running", None], ["Tests", "exited", 7]])
+    s.reply("tab-closed")
+    p.opened("third", attached=True)
+    s.check("names", sorted(name for pane in p.names("third") for name in pane), ["Server", "Shell"])
+    p.shown("remote-third", "server-third")
+    s.check("same-run", p.run("server-third").get("id"), p.run("server-again").get("id"))
+    s.check("nothing-new-on-server", len(p.on_server("server-again", "server-third")), 3)
+    p.counted(1, 3)
+
+
+def project_commands(s):
+    p = ProjectRuns(s, "commands")
+    s.check("other-started", [other_device(s).get(key) for key in ("started", "adopted")], [True, False])
+    p.opened("first", attached=True)
+    p.opened("again", attached=True)
+    s.check("each-command-ran-once", [s.text(f"starts-{n}.txt").split() for n in (1, 2, 3)], [["ran"]] * 3)
+    s.check("nothing-typed-again", s.load("typed.json").get("typedAgain", MISSING), False)
+    s.check("terminals", [len(p.on_server("server-again")), p.on_server("server-again") == p.members("server-again")], [3, True])
+    p.shown("remote-again", "server-again")
+
+
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "requests": requests,
         "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request,
         "show-ask": show_ask, "show-unanswered": show_unanswered,
-        "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child,
+        "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
-        "server-back": server_back, "server-gone": server_gone, "view-only": view_only}
+        "server-back": server_back, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch, "project-ended": project_ended,
+        "project-frozen": project_frozen, "project-dropped": project_dropped, "project-twice": project_twice, "project-elsewhere": project_elsewhere,
+        "project-ended-tab": project_ended_tab, "project-commands": project_commands, "server-gone": server_gone, "view-only": view_only}
 SCENARIOS = {**STAND_IN, **REAL}
 SLOW = {"ask-unanswered", "show-unanswered", "unshown-many", "needs-you-alone", "server-back"}
-RESTARTS = {"off", "relaunch", "unshown", "unshown-elsewhere", "unshown-many", "unshown-question", "view-only"}
+TYPES = {"project-commands"}  # into a login shell, whose history keeps it
+SAVES = {name for name in REAL if name.startswith("project-")} - TYPES
+RESTARTS = {"off", "project-relaunch", "project-twice", "project-elsewhere", "project-ended-tab", "project-commands", "relaunch", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
 
 
-def judge(root, name, overrides, step_error, pid):
+def display_waits(s):
+    """What the runner asked again, because macOS held the app up until its frame was shown."""
+    if not (s.root / s.name / "display-waits.txt").exists():
+        return
+    if s.level != "vm":
+        raise Unreadable(f"{s.name}/display-waits.txt: only the VM has no display")
+    for line in s.text("display-waits.txt").splitlines():
+        call = line.partition(":")[0]
+        if not re.fullmatch(r"[\w-]+", call) or s.text(f"{call}-first.rc").strip() != "13":
+            raise Unreadable(f"{s.name}/display-waits.txt names a call that wasn't refused: {quoted(line)}")
+        s.notes.append(f"asked twice, macOS waited for the display: {line}")
+
+
+def judge(root, name, overrides, step_error, pid, level="vm"):
     """The scenario's entry for result.json and the app's pid after it."""
-    s = Scenario(root, name, overrides)
+    s = Scenario(root, name, overrides, level)
     error, seconds = step_error, None
     try:
         if error is None:
@@ -938,6 +1186,7 @@ def judge(root, name, overrides, step_error, pid):
                 s.check("same-app", [before, after], [pid, pid])
         elif (root / name / "recovered.json").is_file():
             pid = s.load("recovered.json").get("pid") or pid
+        display_waits(s)
         SCENARIOS[name](s)
     except Stop:
         pass
@@ -948,6 +1197,8 @@ def judge(root, name, overrides, step_error, pid):
     broken = any(c["status"] == "failed" for c in s.checks)
     status = "error" if step_error or (error and not broken) else "failed" if broken else "passed"
     entry = {"name": name, "status": status, "seconds": seconds, "checks": s.checks, "evidence": evidence(root, name)}
+    if s.notes:
+        entry["notes"] = s.notes
     if error:
         entry["error"] = error
     return entry, pid
@@ -1005,9 +1256,14 @@ def main(argv):
             overrides[name] = value
     step_errors = dict(args.step_error)
 
-    here = SCENARIOS if args.level == "vm" else REAL
-    not_run = [{"name": n, "why": "only in the VM: needs the stand-in" if n not in here else "not asked for" + (": takes two minutes, --full runs it" if n in SLOW else "")}
-               for n in SCENARIOS if n not in asked]
+    def why(name):
+        if args.level == "vm":
+            return "not asked for"
+        for names, reason in ((STAND_IN, "needs the stand-in"), (TYPES, "types into a login shell"), (SAVES, "saves Projects in Batty Beta and brings it to the front")):
+            if name in names:
+                return "only in the VM: " + reason
+        return "not asked for" + (": takes two minutes, --full runs it" if name in SLOW else "")
+    not_run = [{"name": n, "why": why(n)} for n in SCENARIOS if n not in asked]
     not_run += [{"name": n, "why": w} for n, w in LATER]
     entries, checks, problems = [], [], []
     if args.error:
@@ -1032,7 +1288,7 @@ def main(argv):
                 not_run = [{"name": n, "why": f"the step before it stopped: {step}"} for n in names] + not_run
                 continue
             for name in names:
-                entry, pid = judge(args.results, name, overrides, step_errors.get(name), pid)
+                entry, pid = judge(args.results, name, overrides, step_errors.get(name), pid, args.level)
                 entries.append(entry)
         checks, problem = run_checks(args.results, overrides)
         if step_errors.get("collect") or problem:
@@ -1084,6 +1340,8 @@ def main(argv):
         print(f"{entry['status'].upper():7} {entry['name']} ({good} of {len(entry['checks'])} checks{seconds})")
         if "error" in entry:
             print(f"        error: {quoted(entry['error'], 300)}")
+        for note in entry.get("notes", []):
+            print(f"        note: {quoted(note, 300)}")
         for c in entry["checks"]:
             if c["status"] == "known":
                 print(f"        {c['id']}: known failure, {c['known']}")

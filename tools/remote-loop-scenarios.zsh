@@ -8,6 +8,8 @@
 # STREAM (the app's log, as `log stream --style compact` writes it), CLI, BELFRY,
 # HELPER, BUNDLE_ID, AGENT_CONTROL_KEY and RELAY_PORT, and defines:
 #   shot               a screenshot into $D, or nothing
+#   app_sample <name>  what the app's threads do, as $D/<name>.txt, or nothing
+#   app_said           what macOS and the app logged lately, as $D/app-system.log, or nothing
 #   app_pid, quit_app, open_real   the app, opened as a user would
 #   server_start <test-server arguments...>, server_stop
 #                      its ready line goes to $STATE/ready.json, stderr to server.err
@@ -30,12 +32,50 @@ err() {
 }
 
 # record <name> <batty args...>: one call, its output saved. A refusal is an
-# answer, not an error; only a call that never returns stops the step.
+# answer, not an error; only a call that never returns stops the step, and one that Batty
+# didn't get to (exit 13): its main thread took no turn for seconds.
 record() {
-  local name=$1 rc; shift
-  save "$name" "$CLI" "$@"; rc=$?
+  local name=$1 rc end; shift
+  if [[ -n "${WATCH_APP:-}" && "$1" == (list|tab|session) ]]; then
+    save_watched "$name" "$CLI" "$@"; rc=$?
+    # The VM has no display, and macOS can wait for one before it draws (#1023). Only that is
+    # asked again, once, and noted: exit 13 says that nothing was done.
+    if (( rc == 13 )) && /usr/bin/python3 -I "$HELPER" display-wait "$D/app-sample-waiting-$name.txt"; then
+      for end in json err rc; do /bin/mv -f "$D/$name.$end" "$D/$name-first.$end"; done
+      /bin/mv -f "$D/app-sample-waiting-$name.txt" "$D/app-sample-waiting-$name-first.txt"
+      print -r -- "$name: batty ${*[1,2]}" >> "$D/display-waits.txt"
+      save_watched "$name" "$CLI" "$@"; rc=$?
+    fi
+  else
+    save "$name" "$CLI" "$@"; rc=$?
+  fi
   (( rc != 142 )) || err "timeout: batty ${*[1,2]} gave no answer in 45 s ($name)"
+  (( rc != 13 )) || { app_sample app-sample; app_said; err "Batty Beta didn't get to \`batty ${*[1,2]}\` in time ($name)"; }
   return 0
+}
+
+# save_watched <name> <command...>: `save` for a call that Batty answers at once. When it
+# hasn't after 2 s, app-sample-waiting-<name>.txt says what the app does while the call waits:
+# a sample after exit 13 can come too late (#1023).
+save_watched() {
+  local name=$1 rc watcher
+  zmodload zsh/zselect
+  /bin/rm -f "$D/sampling" "$D/app-sample-waiting-$name.txt"
+  ( zselect -t 200; : > "$D/sampling"; app_sample "app-sample-waiting-$name" ) > /dev/null 2>&1 < /dev/null &
+  watcher=$!
+  save "$@"; rc=$?
+  [[ -e "$D/sampling" ]] || kill "$watcher" 2>/dev/null
+  wait "$watcher" 2>/dev/null
+  /bin/rm -f "$D/sampling"
+  return $rc
+}
+
+# timed <name> <batty args...>: `record`, and how long the answer took as <name>-took.json,
+# without a sample that was still being written after it.
+timed() {
+  local name=$1 from=$EPOCHREALTIME; shift
+  record "$name" "$@"
+  printf '{"seconds": %.3f}\n' $(( answered - from )) > "$D/$name-took.json"
 }
 
 # save <name> <command...>: its output and exit code, for anything but `batty`.
@@ -43,6 +83,7 @@ save() {
   local name=$1 rc; shift
   tmo 45 "$@" > "$D/$name.json" 2> "$D/$name.err" < /dev/null
   rc=$?
+  answered=$EPOCHREALTIME
   print -r -- "$rc" > "$D/$name.rc"
   return $rc
 }
@@ -366,14 +407,7 @@ unshown() {
 # take control from each other. So nothing but Batty's own rule keeps it from doing it.
 unshown_elsewhere() {
   local front_tab holder second="$STATE/second-client"
-  # The Tab that the other scenarios share belongs to the server that ends now.
-  [[ -z "$(state tab)" ]] || record left-tab tab close --tab "$(state tab)" --json
-  real_server elsewhere --devices 2 --permissions controlOwn,observeOthers,controlOthers,logs
-  # The codes work in their order; the first was Batty Beta's.
-  /bin/mkdir -m 700 "$second"
-  /usr/bin/python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["pairingCodes"][1])' "$STATE/ready.json" \
-    | BELFRY_CLIENT_HOME="$second" tmo 40 "$BELFRY" hosts pair "127.0.0.1:$RELAY_PORT" --pin - --key-pin "$(state pin)" --json > "$D/second.json" 2> "$D/second.err" \
-    || err "pairing the second device failed: $(/usr/bin/tail -1 "$D/second.err")"
+  second_device elsewhere
   main_terminal
   unshown_front
   record_belfry server-before info "$term" --json
@@ -400,6 +434,37 @@ unshown_elsewhere() {
   record cleared bell clear --tab "$tab" --json
   record close-tab tab close --tab "$tab" --json
   real_server loop
+}
+
+# Its program ends with a code while Batty Beta is closed, so no Tab of any version hears of
+# it. Then the Tab is looked at for the first time, and every call after that must be answered
+# at once (#1023). In the VM with `batty tab focus`. That would bring Batty Beta to the front,
+# so on this Mac the Session before it is closed, which shows the Tab as well.
+unshown_ended() {
+  local front_tab n home vm=""
+  [[ "$(/usr/sbin/sysctl -n kern.hv_vmm_present 2>/dev/null)" != 1 ]] || vm=1
+  main_terminal
+  unshown_front
+  home=$(field ids session)
+  quit_app
+  tell exit "$dir" exit 7
+  mark
+  open_real
+  WANT=$term wait_json 45 "Batty Beta lists the ended terminal" remote "t(want).get('state') == 'exited'" remote list --json
+  record after list --json
+  # How long an answer takes here while nothing happens.
+  for n in 1 2 3; do timed "idle-$n" list --json; done
+  if [[ -n "$vm" ]]; then timed show tab focus "$tab"; else timed show tab close --tab "$front_tab" --json; fi
+  timed answer-1 list --json
+  WANT=$home test_json answer-1 "want in [w.get('selectedSessionID') for w in d['windows']]" || err "the ended Tab didn't come to be shown"
+  wait_event 30 "the Tab says that its terminal ended" "$term" 'ended while away'
+  for n in 2 3 4 5; do timed "answer-$n" list --json; sleep 0.5; done
+  timed closed tab close --tab "$tab" --json
+  timed answer-6 list --json
+  events "$term" > "$D/events.txt"
+  [[ -z "$vm" ]] || record close-front tab close --tab "$front_tab" --json
+  # The next scenario needs a terminal of its own.
+  keep term ""
 }
 
 unshown_many() {
@@ -460,6 +525,329 @@ unshown_question() {
   record_belfry question-server info "$term" --json
   record end list --json
   drop_terminal
+}
+
+# --- A Project that its server keeps running (#1023) -----------------------------
+#
+# Each scenario saves a Project of its own. A startup command needs the user's approval,
+# and nothing here may give it, so the Projects that Batty starts have none: a second
+# start would show as more terminals on the server. Where commands count, the other
+# device starts the Project, and its Tabs run remote-loop-helper.py, which notes how
+# often it was started and what was typed into it.
+
+PROJECT_TABS='{"root": {"split": "horizontal", "children": [{"kind": "terminal", "tabs": [{"title": "Server"}, {"title": "Tests"}]}, {"kind": "terminal", "tabs": [{"title": "Shell"}]}]}}'
+
+# Pairs a second device with a new server that lets both control each other's terminals.
+# Its client folder is $STATE/second-client. The Tab that the other scenarios share goes
+# with the server that ends now.
+second_device() {  # second_device <kind>
+  local second="$STATE/second-client"
+  [[ -z "$(state tab)" ]] || record left-tab tab close --tab "$(state tab)" --json
+  real_server "$1" --devices 2 --permissions controlOwn,observeOthers,controlOthers,logs
+  # The codes work in their order; the first was Batty Beta's.
+  /bin/mkdir -m 700 "$second"
+  /usr/bin/python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["pairingCodes"][1])' "$STATE/ready.json" \
+    | BELFRY_CLIENT_HOME="$second" tmo 40 "$BELFRY" hosts pair "127.0.0.1:$RELAY_PORT" --pin - --key-pin "$(state pin)" --json > "$D/second.json" 2> "$D/second.err" \
+    || err "pairing the second device failed: $(/usr/bin/tail -1 "$D/second.err")"
+}
+
+# project_new <word> <layout>: saves it in Batty Beta, to open on the run's server. Sets
+# project, project_id and project_dir. Its folder there is what makes it the run's own
+# (`remote-loop-helper.py projects`).
+project_new() {
+  project="Remote Loop $1 $EPOCHSECONDS"
+  project_dir="$STATE/terminals/project-$1-$EPOCHSECONDS"
+  /bin/mkdir -p "$project_dir"
+  record "saved-$1" project create --name "$project" --remote "test-loop-$(state kind)" --remote-root "$project_dir" --opens-on remote --layout-json "$2" --json
+  project_id=${(L)$(field "saved-$1" id)}
+  [[ -n "$project_id" ]] || err "project create saved nothing: $(/usr/bin/head -c 200 "$D/saved-$1.err")"
+  print -r -- "{\"project\": \"$project_id\", \"name\": \"$project\", \"folder\": \"$project_dir\"}" > "$D/project-$1.json"
+}
+# project_open <name>: opens it as an agent would, and brings Batty Beta to the front.
+# Sets session, empty when nothing opened. The server's limit refuses before anything
+# is made, so only that is asked again.
+project_open() {
+  local deadline=$(( SECONDS + 90 )) one
+  while record "$1" project open "$project" --json; /usr/bin/grep -qE "Too many new terminals|can't start more terminals right now" "$D/$1.err"; do
+    (( SECONDS < deadline )) || err "timeout: the server's limits allow a new Project"
+    sleep 2
+  done
+  project_opened "$1"
+}
+project_opened() {  # project_opened <name>: notes the Tabs of the Session that <name>.json names
+  local one
+  session=$(field "$1" sessionID)
+  [[ -n "$session" ]] || return 0
+  record "$1-list" list --json
+  for one in $(/usr/bin/python3 -I "$HELPER" session-tabs "$D/$1-list.json" "$session"); do
+    /usr/bin/grep -qxF "$one" "$OPENED" 2>/dev/null || opened "$one"
+  done
+}
+# project_live <name> <count> [<watched>]: its Tabs are there, and Batty Beta controls
+# all but the watched ones.
+OF_PROJECT="[x for x in d['terminals'] if want in ((x.get('labels') or {}).get('belfry.project'), (x.get('labels') or {}).get('batty.project')) and x.get('openTabID')]"
+project_live() {
+  WANT=$project_id wait_json 45 "Batty Beta shows $2 terminals of the Project" "$1" \
+    "(len($OF_PROJECT), len([x for x in $OF_PROJECT if x.get('controlledHere')])) == ($2, $(( $2 - ${3:-0} )))" remote list --json
+}
+# project_server <name>: what the server itself has, as <name>-run and <name>-all. No run is an answer.
+project_server() { record_belfry "$1-run" project status "$project_id" --json; record_belfry "$1-all" list --json; }
+wait_run() {  # wait_run <secs> <state in words> <name> <expression>
+  local deadline=$(( SECONDS + $1 )) what=$2 name=$3 expr=$4
+  while :; do
+    record_belfry "$name" project status "$project_id" --json
+    test_json "$name" "$expr" && return 0
+    (( SECONDS < deadline )) || err "timeout: $what"
+    sleep 0.5
+  done
+}
+# project_close <name> [<others>]: closes its Session, which ends nothing, and waits until
+# the server has heard of it. <others> devices keep control of something. After it, all that
+# Batty Beta typed has reached the terminals.
+project_close() {
+  [[ -n "$session" ]] || err "no Session of the Project is known ($1)"
+  record "$1" session close --session "$session" --json
+  wait_run 20 "Batty Beta has let the Project go" "$1-run" "len(d['connected']) == ${2:-0}"
+}
+# Ends what runs of it, so that no later scenario meets it.
+project_over() { record_belfry "over-${1:-project}" project end "$project_id" --yes --json; }
+project_term() {  # project_term <list> <title>: the id and the Tab of the terminal with this name
+  /usr/bin/python3 -I -c 'import json, sys
+print(*next(((t["id"], t.get("openTabID") or "") for t in json.load(open(sys.argv[1]))["terminals"] if t.get("description") == sys.argv[2]), ()))' "$D/$1.json" "$2"
+}
+
+# The other device starts the Project, as another Mac's Batty would.
+# project_elsewhere <programs|commands|shells>: the saved Project's file for it, and its answer.
+project_file() {
+  /usr/bin/python3 -I -c 'import json, shlex, sys
+kind, project, name, folder, helper, out = sys.argv[1:]
+tabs = []
+for n, title in enumerate(("Server", "Tests", "Shell"), 1):
+    tab = {"title": title}
+    if kind == "programs": tab |= {"program": shlex.join(["/usr/bin/python3", "-I", helper, "terminal", f"{folder}/{n}"]), "command": f"echo loop-{n}"}
+    if kind == "commands": tab["command"] = f"echo ran >> {shlex.quote(folder)}/ran-{n}"
+    tabs.append(tab)
+json.dump({"id": project, "name": name, "folder": folder, "tabs": tabs}, open(out, "w"))' "$1" "$project_id" "$project" "$project_dir" "$HELPER" "$STATE/project.json"
+}
+other_device_starts() { save other "${BELFRY:h}/remote-loop-holder" start "$STATE/second-client" "$STATE/project.json"; return 0; }
+# The Tabs of the Project in Batty have the same commands, which nobody approved. So a
+# question here, or a line in a terminal, is one too many.
+project_with_commands() {  # project_with_commands <word> <command 1> <command 2> <command 3>
+  project_new "$1" "$(/usr/bin/python3 -I -c 'import json, sys
+print(json.dumps({"root": {"kind": "terminal", "tabs": [{"title": t, "command": c} for t, c in zip(("Server", "Tests", "Shell"), sys.argv[1:])]}}))' "${@[2,-1]}")"
+}
+project_of_programs() {  # project_of_programs <word>
+  local n
+  project_with_commands "$1" "echo loop-1" "echo loop-2" "echo loop-3"
+  project_file programs
+  other_device_starts
+  for n in 1 2 3; do wait_for 30 "program $n of the Project runs" test -s "$project_dir/$n/info.json"; done
+}
+# How often each program ran, and what was typed into those that still run.
+project_counted() {  # project_counted <numbers...>
+  local n
+  for n in 1 2 3; do /bin/cp "$project_dir/$n/starts" "$D/starts-$n.txt"; done
+  for n in "$@"; do tell "stray-$n" "$project_dir/$n" stray; done
+}
+
+project_scenario() {
+  local project project_id project_dir session one pid what holder n
+  case "$1" in
+  project-start)
+    project_new start "$PROJECT_TABS"
+    record before list --json
+    project_open first
+    project_live remote 3
+    project_server server
+    # A second Open leads to the same Session, and starts nothing.
+    project_open again
+    project_server server-again
+    project_close closed
+    project_server server-closed
+    project_over ;;
+  project-again)
+    project_new again "$PROJECT_TABS"
+    project_open first
+    project_live remote 3
+    project_server server
+    one=( $(project_term remote Tests) )
+    record renamed tab rename "Renamed" --tab "${one[2]}" --json
+    WANT=${one[1]} wait_json 20 "the server has the Tab's new name" named "t(want).get('description') == 'Renamed'" remote list --json
+    one=( $(project_term remote Shell) )
+    record terminated remote terminate "${one[1]}" --json
+    wait_run 20 "the ended Tab has lost its place" changed-run "len(d['slots']) == 2"
+    project_close closed
+    project_open again
+    project_live remote-again 2
+    project_server server-again
+    project_close closed-again
+    project_over ;;
+  project-relaunch)
+    project_new relaunch "$PROJECT_TABS"
+    project_open first
+    project_live remote 3
+    project_server server
+    quit_app
+    mark
+    open_real
+    project_live remote-after 3
+    record after list --json
+    # The Session that has them now; its id may be another one.
+    one=( $(project_term remote-after Server) )
+    session=$(/usr/bin/python3 -I "$HELPER" session-of "$D/after.json" "${one[2]}")
+    [[ -n "$session" ]] || err "no Session has the Project's Tab after the relaunch"
+    project_close closed
+    project_open again
+    project_live remote-again 3
+    project_server server-again
+    project_close closed-again
+    project_over ;;
+  project-ended)
+    project_new ended "$PROJECT_TABS"
+    project_open first
+    project_live remote 3
+    project_server server
+    for one in Server Tests Shell; do record "terminated-$one" remote terminate "${$(project_term remote $one)%% *}" --json; done
+    wait_run 20 "nothing of the Project runs" ended-run "d['state'] == 'ended'"
+    project_open again
+    project_live remote-again 3
+    project_server server-again
+    project_close closed
+    project_over ;;
+  project-frozen)
+    project_new frozen "$PROJECT_TABS"
+    record before list --json
+    pid=$(state pid)
+    trap "kill -CONT $pid" EXIT
+    kill -STOP "$pid" || err "SIGSTOP"
+    project_open frozen
+    kill -CONT "$pid"; trap - EXIT
+    record after list --json
+    wait_json 60 "Batty Beta reaches the server again" reached "not d.get('errors')" remote list --json
+    project_server server-frozen
+    project_open first
+    project_live remote 3
+    project_server server
+    project_close closed
+    project_over ;;
+  project-dropped)
+    pid=$(state relay-ready)
+    [[ "$pid" == <-> ]] || err "the relay's pid isn't known"
+    # What is lost is found by its size (`remote-loop-helper.py relay`), so these have long names.
+    for what in answer request; do
+      project_new "$what" "$(/usr/bin/python3 -I -c 'import json
+print(json.dumps({"root": {"kind": "terminal", "tabs": [{"title": f"Tab {n} " + "x" * 110} for n in range(1, 13)]}}))')"
+      # Once a device has used up its burst, the server lets it create once in 10 s. A
+      # refusal would be the answer that gets lost, or the one to the start that Batty
+      # repeats, after which it can only say that the Project may have started.
+      sleep 11
+      /bin/rm -f "$STATE/relay-ready.lost"
+      print -r -- "$what" > "$STATE/relay-ready.lose"
+      kill -USR2 "$pid" || err "SIGUSR2"
+      project_open "$what"
+      /bin/cp "$STATE/relay-ready.lost" "$D/$what-lost.txt" 2>/dev/null || : > "$D/$what-lost.txt"
+      [[ -z "$session" ]] || project_live "$what-remote" 12
+      project_server "$what-server"
+      [[ -z "$session" ]] || project_close "$what-closed"
+      project_over "$what"
+    done ;;
+  project-twice)
+    second_device twice
+    project_new twice "$PROJECT_TABS"
+    project_file shells
+    record before list --json
+    local running=()
+    ( record one project open "$project" --json ) & running+=($!)
+    ( record two project open "$project" --json ) & running+=($!)
+    ( other_device_starts ) & running+=($!)
+    wait $running
+    for one in one two other; do [[ -s "$D/$one.rc" ]] || err "timeout: three opens at once ($one)"; done
+    project_opened two
+    project_opened one
+    project_live remote 3
+    project_server server
+    project_close closed
+    project_over
+    real_server loop ;;
+  project-elsewhere)
+    second_device elsewhere
+    project_of_programs elsewhere
+    # What the other device shows is only watched.
+    one=$(/usr/bin/python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["terminal"])' "$project_dir/1/info.json")
+    /usr/bin/python3 -I "$HELPER" guard "$$" "${BELFRY:h}/remote-loop-holder" "$STATE/second-client" "$one" > "$D/holder.txt" 2> "$D/holder.err" < /dev/null &!
+    holder=$!
+    trap "kill -TERM $holder 2>/dev/null" EXIT
+    wait_run 20 "the other device controls its Tab" taken-run "len(d['connected']) == 1"
+    project_open first
+    project_live remote 3 1
+    project_server server
+    project_close closed 1
+    project_open again
+    project_live remote-again 3 1
+    project_server server-again
+    project_close closed-again 1
+    project_counted 1 2 3
+    kill -TERM "$holder"; trap - EXIT
+    project_over
+    real_server loop ;;
+  project-ended-tab)
+    second_device endedtab
+    project_of_programs endedtab
+    project_open first
+    project_live remote 3
+    project_close closed
+    # It ends while nobody looks.
+    tell exit "$project_dir/2" exit 7
+    wait_run 20 "the program has ended" exited-run "[s['state'] for s in d['slots']].count('exited') == 1"
+    mark
+    project_open again
+    WANT=$project_id wait_json 45 "Batty Beta shows the ended Tab too" remote-again "len($OF_PROJECT) == 3" remote list --json
+    project_server server-again
+    # A Tab that runs, shown for the first time in the same way, for comparison.
+    one=( $(project_term remote-again Shell) )
+    record focus-running tab focus "${one[2]}"
+    sleep 0.5
+    record focus-running-list list --json
+    one=( $(project_term remote-again Tests) )
+    record focus tab focus "${one[2]}"
+    wait_event 30 "the Tab says that its terminal ended" "${one[1]}" 'ended while away|exited code='
+    record tab-closed tab close --tab "${one[2]}" --json
+    wait_run 20 "the closed Tab has lost its place" removed-run "len(d['slots']) == 2"
+    project_close closed-again
+    project_open third
+    project_live remote-third 2
+    project_server server-third
+    project_close closed-third
+    project_counted 1 3
+    project_over
+    real_server loop ;;
+  project-commands)
+    # The server types into the login shell, whose history keeps it. So never on a Mac
+    # that somebody uses.
+    [[ "$(/usr/sbin/sysctl -n kern.hv_vmm_present 2>/dev/null)" == 1 ]] || err "refusing: only in the VM"
+    second_device commands
+    project_with_commands commands "echo ran >> '$STATE/typed-again'" "echo ran >> '$STATE/typed-again'" "echo ran >> '$STATE/typed-again'"
+    project_file commands
+    other_device_starts
+    for n in 1 2 3; do wait_for 30 "the server has typed command $n" test -s "$project_dir/ran-$n"; done
+    project_open first
+    project_live remote 3
+    project_close closed
+    project_open again
+    project_live remote-again 3
+    project_server server-again
+    project_close closed-again
+    # A shell runs what was typed in its order, so once it has run this, it has run all that
+    # Batty Beta may have typed.
+    for one in $(/usr/bin/python3 -I -c 'import json, sys; print(*json.load(open(sys.argv[1]))["terminals"])' "$D/other.json"); do
+      record_belfry "sent-$one" send "$one" "echo done > '$project_dir/done-$one'" --enter
+      wait_for 30 "the shell of $one has run all that was typed" test -s "$project_dir/done-$one"
+    done
+    for n in 1 2 3; do /bin/cp "$project_dir/ran-$n" "$D/starts-$n.txt"; done
+    print -r -- "{\"typedAgain\": $([[ -e "$STATE/typed-again" ]] && print true || print false)}" > "$D/typed.json"
+    project_over
+    real_server loop ;;
+  esac
 }
 
 # After a scenario that stopped, wherever that was: closes what the run opened, and the
@@ -775,8 +1163,10 @@ except Exception: print("")' "$D/created.json")
     drop_terminal ;;
   unshown) unshown ;;
   unshown-elsewhere) unshown_elsewhere ;;
+  unshown-ended) unshown_ended ;;
   unshown-many) unshown_many ;;
   unshown-question) unshown_question ;;
+  project-*) project_scenario "$1" ;;
   child)
     main_terminal
     child_dir="$STATE/terminals/child-$EPOCHSECONDS"

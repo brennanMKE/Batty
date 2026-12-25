@@ -105,6 +105,19 @@ struct ProjectCLITests {
         #expect(help.contains("exit status is 8"))
     }
 
+    /// Only where a Project can run on its server: the released `batty` says nothing of it.
+    @Test func openHelpDescribesRunningProjectsOnlyWithTheirFlag() {
+        for (variant, isOn) in [(ServiceNames.Variant.prod, false), (.beta, true)] {
+            let flags = FeatureFlags.shipping(variant)
+            let schema = ProjectOpenCommand.capabilitiesInputSchema(flags: flags).properties
+            let texts = [ProjectOpenCommand.helpDiscussion(flags: flags), schema["json"]?.description ?? ""]
+            for text in texts { #expect(text.contains("attached") == isOn && text.contains("note") == isOn) }
+            #expect(ProjectOpenCommand.helpDiscussion(flags: flags).contains("--new always opens another copy") == !isOn)
+            #expect(schema["new"]?.description.contains("unless it runs on a server") == isOn)
+        }
+        #expect(!ProjectOpenCommand.helpMessage().contains("attached"), "`swift test` builds the released `batty`")
+    }
+
     @Test func listParsesWithAndWithoutJSON() throws {
         #expect(try !ProjectListCommand.parse([]).json)
         #expect(try ProjectListCommand.parse(["--json"]).json)

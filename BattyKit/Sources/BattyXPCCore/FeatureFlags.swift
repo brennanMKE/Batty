@@ -21,7 +21,8 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// `SettingsPreference.remoteViewsEnabled`. Deleted in a later release.
     public var remoteViews: Bool
     /// #1023: opening a Project on a server asks it first what runs there, and
-    /// has it start the Project. Off in both variants until the last part.
+    /// has it start the Project. Batty Beta only, until the rest of running
+    /// Projects (#1033) is in.
     public var projectRuns: Bool
 
     public init(sharedProjectImages: Bool, remoteTerminals: Bool = false, remoteViews: Bool = false, projectRuns: Bool = false) {
@@ -65,7 +66,7 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
 
     /// The flags each variant ships with, before the UI-test override.
     public static func shipping(_ variant: ServiceNames.Variant) -> FeatureFlags {
-        FeatureFlags(sharedProjectImages: variant == .beta, remoteTerminals: true, remoteViews: true, projectRuns: false)
+        FeatureFlags(sharedProjectImages: variant == .beta, remoteTerminals: true, remoteViews: true, projectRuns: variant == .beta)
     }
 
     /// For the `batty` CLI, a bare Mach-O with no `Info.plist`: derived from

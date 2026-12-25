@@ -78,24 +78,41 @@ extension AppStateStore {
                 if withSession || !bridge.givesUpPlace {
                     bridge.keepRecordWhenClosed()
                 } else if !remoteTabsBeingReplaced.contains(tab.id) {
-                    removeRunPlace(of: terminalID, slot: tab.runSlot, in: run, on: remote.server)
+                    removeRunPlace(of: terminalID, slot: tab.runSlot, in: run, on: remote.server, isExiting: bridge.isEndAsked)
                 }
             }
         }
     }
 
+    /// An end that was asked for outside the Tab counts for its Tab too, or its
+    /// place would stay and the next Open would show the Tab as ended.
+    func noteEndAsked(_ asked: Bool, pin: String, terminalID: String) {
+        for tab in remoteTabs() where tab.remote?.server.pin == pin && tab.remote?.terminalID == terminalID {
+            tab.remoteBridge?.noteEndAsked(asked)
+        }
+    }
+
     /// Best effort. The run is read first: it can be another one by now, and
     /// the place can hold another terminal. The server refuses it for a
-    /// terminal that runs.
-    private func removeRunPlace(of terminalID: String, slot: String?, in run: SessionRun, on server: RemoteServerRef) {
-        let (calls, target, projectID, previous) = (remoteCalls, server.target, run.projectID.uuidString.lowercased(), runPlaceTask)
+    /// terminal that runs. `isExiting`: the user ended it, and the server
+    /// answers that before the program is gone, so it is asked again.
+    private func removeRunPlace(of terminalID: String, slot: String?, in run: SessionRun, on server: RemoteServerRef, isExiting: Bool) {
+        let (calls, target, projectID, previous, clock) = (remoteCalls, server.target, run.projectID.uuidString.lowercased(), runPlaceTask, remoteForgetClock)
         runPlaceTask = Task {
             await previous?.value
+            var looks = 1
             do throws(GatewayCallError) {
-                guard case .run(let status) = try await calls.call(.run(target, projectID: projectID)), status.id == run.runID,
-                      let place = status.slots.first(where: { $0.terminal == terminalID })
-                        ?? status.slots.first(where: { $0.slot == slot && $0.terminal == nil }),
-                      [.exited, .lost].contains(place.state) else { return }
+                func place() async throws(GatewayCallError) -> RunSlot? {
+                    guard case .run(let status) = try await calls.call(.run(target, projectID: projectID)), status.id == run.runID else { return nil }
+                    return status.slots.first(where: { $0.terminal == terminalID }) ?? status.slots.first(where: { $0.slot == slot && $0.terminal == nil })
+                }
+                var found = try await place()
+                while isExiting, found?.state == .running, looks < Self.remoteForgetAttempts {
+                    looks += 1
+                    await clock.sleep(for: Self.remoteForgetRetryInterval)
+                    found = try await place()
+                }
+                guard let place = found, [.exited, .lost].contains(place.state) else { return }
                 _ = try await calls.call(.runRemoveSlot(target, projectID: projectID, slot: place.slot))
                 logger.notice("removed the place of ended terminal \(terminalID, privacy: .public) from its running Project")
             } catch {

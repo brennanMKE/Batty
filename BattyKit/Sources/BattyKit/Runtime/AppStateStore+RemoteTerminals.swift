@@ -567,11 +567,13 @@ extension AppStateStore {
 
     private func terminateListed(server: RemoteServerRef, terminalID: String) async -> Result<Void, GatewayCallError> {
         let result: Result<Void, GatewayCallError>
+        noteEndAsked(true, pin: server.pin, terminalID: terminalID)
         do throws(GatewayCallError) {
             _ = try await remoteCalls.call(.terminate(server.target, id: terminalID))
             result = .success(())
             remoteTerminalRegistry.clearEndError(pin: server.pin)
         } catch {
+            noteEndAsked(false, pin: server.pin, terminalID: terminalID)
             logger.error("end listed remote terminal failed: \(String(describing: error), privacy: .public)")
             result = .failure(error)
         }

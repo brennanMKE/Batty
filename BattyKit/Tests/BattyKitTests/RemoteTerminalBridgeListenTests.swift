@@ -188,6 +188,7 @@ nonisolated struct RemoteTerminalBridgeListenTests {
             other.bridge.start()
             other.bridge.listen { [outcomes = other.outcomes] in outcomes.put($0) }
             #expect(await other.outcomes.next() == .over)
+            #expect(!other.bridge.givesUpPlace, "it runs")
             #expect(other.channel.opens.buffered.isEmpty)
             #expect(other.states.buffered.isEmpty)
         }

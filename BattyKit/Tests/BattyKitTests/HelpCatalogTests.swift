@@ -110,6 +110,22 @@ struct HelpCatalogTests {
         #expect(listed.last == "09-third-party-licenses")
     }
 
+    /// Help ships in Batty too, where Projects on a server open the old way.
+    @Test func runningProjectsArePageSixteenAndInBattyBetaOnly() throws {
+        func listed(_ variant: ServiceNames.Variant) -> [String] {
+            HelpCatalog.sections(flags: .resolved(bundleIdentifier: variant.appBundleIdentifier, environment: [:])).map(\.id)
+        }
+        #expect(listed(.beta).suffix(3) == ["15-remote-views", "16-running-projects", "09-third-party-licenses"])
+        #expect(!listed(.prod).contains("16-running-projects"))
+        for section in HelpCatalog.sections where section.id != "16-running-projects" {
+            let file = Self.helpFolder().appending(path: "\(section.resourceName).md", directoryHint: .notDirectory)
+            #expect(try !String(contentsOf: file, encoding: .utf8).contains("16-running-projects"), "\(section.id) links a page that Batty doesn't have")
+        }
+        let page = try String(contentsOf: Self.helpFolder().appending(path: "16-running-projects.md", directoryHint: .notDirectory), encoding: .utf8)
+        #expect(page.contains("This page is about Batty Beta."))
+        #expect(page.contains("\(ProjectRunDefinition.maxCommandBytes.formatted(.number.locale(Locale(identifier: "en_US")))) bytes"))
+    }
+
     @Test func panesPageDescribesTheLogsPane() throws {
         let file = Self.helpFolder().appending(path: "03-panes.md", directoryHint: .notDirectory)
         let text = try String(contentsOf: file, encoding: .utf8)

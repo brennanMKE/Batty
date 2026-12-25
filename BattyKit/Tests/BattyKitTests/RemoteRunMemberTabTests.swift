@@ -111,6 +111,26 @@ nonisolated struct RemoteRunMemberTabTests {
         }
     }
 
+    /// Measured for a Project with 20 Tabs: what each Tab asks before its stream and once it is
+    /// live, shown or not. The open's own questions are in `RemoteProjectRunOpenTests`.
+    @Test func whatTheTabsOfTwentyTerminalsAsk() async throws {
+        var asked: [String: Int] = [:], streams = 0
+        for n in 0..<20 {
+            let harness = Harness()
+            if n == 0 {
+                _ = try await harness.live()
+            } else {
+                try await harness.listen().replay("$ ")
+                #expect(await harness.outcomes.next() == .live(.controller))
+            }
+            await harness.bridge.pendingControlLookup?.value
+            for call in harness.channel.calls.buffered { asked[call.kind, default: 0] += 1 }
+            streams += 1
+            #expect(harness.channel.opens.buffered.isEmpty)
+        }
+        #expect(asked == ["device": 20, "terminals": 20, "info": 20] && streams == 20)
+    }
+
     @Test(arguments: [Info.otherKey, Info.myKey])
     func oneAnotherMacHoldsIsWatched(key: String) async throws {
         let harness = Harness(Info.info(holder: key))

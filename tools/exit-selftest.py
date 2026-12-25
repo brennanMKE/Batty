@@ -13,8 +13,9 @@ app, setting or file of the user is touched: run-remote-loop-beta.sh names its
 programs by absolute path, so the copy has the stand-ins' paths, and it isn't
 started when a real one is left in it.
 
-`loop-beta` interrupts a run, or kills it with SIGKILL and starts the next one, at
-every 7th call of a stand-in, or every <n>th. --step 1 takes an hour, the default
+`loop-beta` runs one scenario, and again one that saves a Project in Batty Beta. It
+interrupts a run, or kills it with SIGKILL and starts the next one, at every 7th call
+of a stand-in, or every <n>th. --step 1 takes an hour, the default
 ten minutes. After that everything has to be as it was.
 
 It ends what it started and removes its folders on every way out, also after a
@@ -516,20 +517,47 @@ os.execv("/bin/rm", ["rm", *args])
 """,
 }
 BETA_CLI = """
+def projects(new=None):
+    path = D + "/home/Library/Application Support/Batty Beta/projects.json"
+    if new is None: return json.load(open(path))
+    with open(path + ".part", "w") as f: f.write(json.dumps(new, indent=2))
+    os.rename(path + ".part", path)
 if not app(): sys.exit(3)
 verb = " ".join(args[:2])
 tabs = state("tabs")
 if verb == "tab close":
     state("tabs", [t for t in tabs if t["id"] != args[3]])
 elif args[0] == "list":
-    print(json.dumps({"windows": [{"sessions": [{"path": "/x", "root": {"tabs": tabs}}]}]}))
+    sessions = {}
+    for t in tabs: sessions.setdefault(t.get("session", "first"), []).append(t)
+    print(json.dumps({"windows": [{"selectedSessionID": "first", "sessions": [{"id": s, "path": "/x", "root": {"tabs": inside}} for s, inside in sessions.items()]}]}))
+elif verb == "project create":
+    # The app writes all Projects again, in its own format.
+    saved = projects()
+    saved["projects"].append({"id": f"P-{len(calls)}", "name": args[3], "remote": {"serverKeyHash": "PIN", "rootPath": args[7]}})
+    projects(saved)
+    print(json.dumps({"id": f"P-{len(calls)}", "created": True}))
+elif verb == "project open":
+    saved = projects()
+    project = next(p for p in saved["projects"] if p["name"] == args[2])
+    project["lastOpenedAt"] = str(len(calls))
+    projects(saved)
+    pid, session = project["id"].lower(), "session-" + project["id"]
+    created = not any(t.get("session") == session for t in tabs)
+    if created:
+        run = state("run") or state("run", {"id": "run", "project": pid, "terminals": [f"term-{len(calls)}-{n}" for n in range(3)]})
+        state("tabs", tabs + [{"id": f"tab-{one}", "title": one, "term": one, "session": session, "project": pid} for one in run["terminals"]])
+    print(json.dumps({"name": args[2], "sessionID": session, "created": created}))
+elif verb == "session close":
+    state("tabs", [t for t in tabs if t.get("session") != args[3]])
+    print(json.dumps({"sessionID": args[3]}))
 elif verb == "remote servers":
     print(json.dumps({"servers": [{"pin": "PIN"}]}))
 elif verb == "remote list":
     # A server that has gone gives an error and no terminals.
     try: os.kill(state("pinned") or -1 << 40, 0)
     except (OSError, OverflowError): tabs = []
-    print(json.dumps({"terminals": [{"id": t["term"], "openTabID": t["id"], "controlledHere": True, "state": "running"} for t in tabs if "term" in t]}))
+    print(json.dumps({"terminals": [{"id": t["term"], "openTabID": t["id"], "controlledHere": True, "state": "running", "labels": {"batty.project": t.get("project")}} for t in tabs if "term" in t]}))
 elif verb == "remote open":
     folder = args[-1]
     state("tabs", tabs + [{"id": f"remote-{len(calls)}", "title": "loop-ready", "term": f"term-{len(calls)}"}])
@@ -553,7 +581,17 @@ if args[0] == "test-server":
                       "socket": D + "/tmp/belfry-test-x/s", "pid": os.getpid(), "pin": "PIN", "pairingCode": "CODE"}), flush=True)
     open(D + "/state/pinned", "w").write(str(os.getpid()))
     os.execv(D + "/bin/linger", ["linger", *args])
-print("{}")
+run = state("run")
+if run and args[:2] == ["project", "status"]:
+    shown = any(t.get("project") for t in state("tabs"))
+    print(json.dumps({"id": "run", "state": "running", "slots": [{"terminal": t, "state": "running"} for t in run["terminals"]], "connected": [{}] if shown else []}))
+elif run and args[0] == "list":
+    print(json.dumps([{"id": t, "labels": {"batty.project": run["project"], "batty.start": "s"}, "state": {"running": {}}} for t in run["terminals"]]))
+elif args[:2] == ["project", "end"]:
+    state("run", False)
+    print("{}")
+else:
+    print("{}")
 """
 REAL_PROGRAMS = ["/usr/bin/open", "/usr/bin/pgrep", "/bin/ps", "/usr/bin/defaults", "/bin/launchctl", "/usr/bin/log", "/usr/bin/codesign", "/bin/mv", "/bin/rm"]
 
@@ -585,6 +623,10 @@ def beta_bench(scripts, running):
     gateway = b.home / "Library/Application Support/co.sstools.Batty.beta/Belfry"
     gateway.mkdir(parents=True)
     (gateway / "shared-store-import.json").write_text("the user's")
+    saved = b.home / "Library/Application Support/Batty Beta"
+    saved.mkdir()
+    # Not as the app writes it, so that only the same bytes are the same.
+    (saved / "projects.json").write_text('{ "version":1,"projects":[ {"name":"Batty",  "id":"U1","approvedCommandsHash":"approved"} ]}\n')
     b.state = b.dir / "state"
     b.state.mkdir()
     (b.dir / "count").write_text("")
@@ -603,6 +645,7 @@ def beta_state(b):
         "settings": json.loads((b.state / "defaults").read_text()),
         "gateway files": {f.name: f.read_text() for f in gateway.iterdir()},
         "gateway job": (b.state / "job").exists(),
+        "Projects": (b.home / "Library/Application Support/Batty Beta/projects.json").read_text(),
         "app runs": b.app_pid() is not None,
         "Tabs": [t["id"] for t in json.loads((b.state / "tabs").read_text())],
         "left in the temporary folder": sorted(f.name for f in b.tmp.iterdir()),
@@ -644,17 +687,29 @@ def beta_run(b, args, strike=None):
 
 
 def loop_beta(scripts, step):
-    plain = ["--scenario", "create"]
+    plain, projects = ["--scenario", "create"], ["--with-projects-in-batty-beta", "--scenario", "project-start"]
     jobs = []
+    for args, wanted in ((projects[1:], "refusing: project-start saves a Project"), (["--scenario", "create,project-dropped"], "refusing: project-dropped saves a Project"),
+                         (["--full", "--abort", "project-start"], "--abort names no scenario of this run: project-start"),
+                         ([projects[0], "--full"], "needs --scenario with a project-"), ([projects[0], *plain], "needs --scenario with a project-")):
+        with beta_bench(scripts, True) as b:
+            before = beta_state(b)
+            p, out = beta_run(b, args)
+            expect(f"loop-beta, {' '.join(args)}", [] if p.returncode == 2 and wanted in out[-1] and beta_state(b) == before and not (b.dir / "count").read_text() else [p.returncode, out[-2:]])
 
     def calls(args, running):
         with beta_bench(scripts, running) as b:
             before = beta_state(b)
             p, out = beta_run(b, args(b))
             after = beta_state(b)
-            expect(f"loop-beta, a whole run{', --app' if '--app' in args(b) else ''}, app {'open' if running else 'closed'}",
+            expect(f"loop-beta, a whole run{', --app' if '--app' in args(b) else ''}{', a Project' if 'project-start' in args(b) else ''}, app {'open' if running else 'closed'}",
                    {k: after[k] for k in after if after[k] != before[k]} or ("server —" not in "\n".join(out) and out) or ("NOT UNDONE" in "\n".join(out) and out))
-            return (b.dir / "count").read_text().splitlines()
+            made = (b.dir / "count").read_text().splitlines()
+            if "project-start" in args(b):
+                result = json.loads(next((b.repo / "build/remote-loop").glob("beta-*/result.json")).read_text())
+                saved = [call for call in made if call.startswith("batty project create")]
+                expect("loop-beta, a Project was saved, opened and closed", [] if len(saved) == 1 and "error" not in result["scenarios"][0] else [saved, result["scenarios"][0].get("error")])
+            return made
 
     def struck(at, how, args, running):
         with beta_bench(scripts, running) as b:
@@ -683,9 +738,9 @@ def loop_beta(scripts, step):
             kept = b.home / "Library/Application Support/Batty Remote Loop"
             if kept.exists() and [f.name for f in kept.iterdir() if f.name not in ("Batty Beta.app", "new.app", "old.app")]:
                 problems.append([f.name for f in kept.iterdir()])
-            expect(f"loop-beta{', --app' if '--app' in args(b) else ''}, {how.name} at call {call}", problems)
+            expect(f"loop-beta{', --app' if '--app' in args(b) else ''}{', a Project' if 'project-start' in args(b) else ''}, {how.name} at call {call}", problems)
 
-    plain_args, app_args = (lambda b: plain), (lambda b: ["--app", str(b.dir / "new/Batty Beta.app"), *plain])
+    plain_args, project_args, app_args = (lambda b: plain), (lambda b: projects), (lambda b: ["--app", str(b.dir / "new/Batty Beta.app"), *plain])
     with beta_bench(scripts, False) as b:
         (b.dir / "app-stays").touch()
         subprocess.run([str(b.bin / "open")], check=True)
@@ -708,6 +763,14 @@ def loop_beta(scripts, step):
     # The runner never hears of the Tab that this call opens.
     opens = next(n for n, call in enumerate(made, 1) if call.startswith("batty remote open"))
     jobs += [(opens, how, plain_args, True) for how in (signal.SIGINT, signal.SIGKILL)]
+    # With a Project of the run's own among the user's: at each call that saves, opens or
+    # closes it, and from there to the end of the cleanup.
+    with_project = calls(project_args, True)
+    first = next(n for n, call in enumerate(with_project, 1) if call.startswith("batty project create"))
+    at_project = {n for n, call in enumerate(with_project, 1) if call.startswith(("batty project", "batty session close", "belfry-beta project"))}
+    print(f"with a Project it makes {len(with_project)} calls, and saves it at the {first}th")
+    for at in sorted(at_project | set(range(first, len(with_project) + 1, step))):
+        jobs += [(at, how, project_args, True) for how in (INTERRUPTS[at % 3], signal.SIGKILL)]
     for at in range(1, swapped - whole + 20, min(step, 3)):
         jobs += [(at, how, app_args, True) for how in (signal.SIGINT, signal.SIGKILL)]
     with ThreadPoolExecutor(3) as pool:

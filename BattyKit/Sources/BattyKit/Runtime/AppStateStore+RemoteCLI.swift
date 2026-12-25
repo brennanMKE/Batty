@@ -445,9 +445,12 @@ extension AppStateStore {
         case .failure(let refusal): return .failure(refusal)
         case .success(let (found, _)): server = found
         }
+        // Its exit can arrive before the answer.
+        noteEndAsked(true, pin: server.pin, terminalID: request.terminalID)
         do {
             _ = try await remoteCalls.call(.terminate(server.target, id: request.terminalID))
         } catch {
+            noteEndAsked(false, pin: server.pin, terminalID: request.terminalID)
             return .failure(remoteError(error, .terminate, server))
         }
         let shown = remoteCLIOpenTabs().filter { $0.pin == server.pin && $0.terminalID == request.terminalID }.map(\.tabID)

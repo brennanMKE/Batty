@@ -49,6 +49,9 @@ source "${0:A:h}/remote-loop-scenarios.zsh"
 
 app_pid() { /usr/bin/pgrep -x "Batty Beta" | /usr/bin/head -1; }
 shot() { tmo 20 /usr/sbin/screencapture -x "$D/screen.png" >/dev/null 2>&1; return 0; }
+WATCH_APP=1
+app_sample() { tmo 40 /usr/bin/sample "$(app_pid)" 3 -file "$D/$1.txt" >/dev/null 2>&1; return 0; }
+app_said() { tmo 60 /usr/bin/log show --last 1m --info --debug --style compact --predicate "processID == $(app_pid)" > "$D/app-system.log" 2>/dev/null; return 0; }
 
 # open_app <YES|NO>: the stand-in gateway, with the opt-in set for this launch.
 open_app() {

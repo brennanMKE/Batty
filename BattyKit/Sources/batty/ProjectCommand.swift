@@ -146,10 +146,14 @@ struct ProjectOpenCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "open",
         abstract: "Open a saved Project as a Session, or focus its Session if one is open.",
-        discussion: """
+        discussion: helpDiscussion(flags: .current)
+    )
+
+    nonisolated static func helpDiscussion(flags: FeatureFlags) -> String {
+        """
         <name> matches a saved Project's name case-insensitively, exactly. \
         Prints `Opened Session "<name>"`, or `Focused Session "<name>"` when \
-        a Session from the Project was already open; --new always opens \
+        a Session from the Project was already open; --new \(flags.projectRuns ? "opens" : "always opens") \
         another copy. An unknown name exits 4 and lists the close matches.
 
         If the Project has startup commands Batty has not seen before, or \
@@ -158,16 +162,38 @@ struct ProjectOpenCommand: ParsableCommand {
         prompt). If nobody answers within \(ProjectOpenRequest.confirmationBoundSeconds) \
         seconds Batty withdraws the prompt, nothing is opened, and the exit \
         status is 8. Answer the prompt in Batty and run the command again.
+        """ + (flags.projectRuns ? "\n\n" + runningProjectsText : "")
+    }
+
+    /// Only where `FeatureFlags.projectRuns` is on: `--help` of the released
+    /// `batty` must not describe it.
+    nonisolated static let runningProjectsText = """
+        A Project that opens on a server with Belfry 0.4.0 or later can \
+        already run there. Then Batty shows what runs, runs no startup \
+        command and asks about none; the reply says that it was already \
+        running ("attached": true with --json), and --new focuses the \
+        Project's open Session, since two would show the same terminals. If \
+        nothing of it runs, the server starts every Tab, once. What didn't \
+        start or can only be watched is said on standard error ("note" with \
+        --json). If the message says that the Project may have started, run \
+        the command again once the server answers.
         """
-    )
+
+    nonisolated static func newHelp(flags: FeatureFlags) -> String {
+        "Open another Session even if one from this Project is already open\(flags.projectRuns ? ", unless it runs on a server" : "")."
+    }
+
+    nonisolated static func jsonHelp(flags: FeatureFlags) -> String {
+        "Emit JSON (sessionID, paneID, created, name\(flags.projectRuns ? ", on a server also attached, note" : "")) instead of a sentence."
+    }
 
     @Argument(help: "Name of the saved Project (case-insensitive).")
     var name: String
 
-    @Flag(name: .long, help: "Open another Session even if one from this Project is already open.")
+    @Flag(name: .long, help: ArgumentHelp(Self.newHelp(flags: .current)))
     var new = false
 
-    @Flag(name: .long, help: "Emit JSON (sessionID, paneID, created, name) instead of a sentence.")
+    @Flag(name: .long, help: ArgumentHelp(Self.jsonHelp(flags: .current)))
     var json = false
 
     /// #0930. Listed only where `batty remote` is.
@@ -268,17 +294,19 @@ extension ProjectOpenCommand: RemoteTargetCommand {}
 extension ProjectOpenCommand: CapabilitiesDescribable {
     nonisolated static var agentNotes: String? { "New or changed startup commands need the user's approval in Batty; unanswered within \(ProjectOpenRequest.confirmationBoundSeconds) seconds, nothing opens (exit 8)." }
 
-    nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
+    nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload { baseInputSchema(flags: .current) }
+
+    private nonisolated static func baseInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "name": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Name of the saved Project (case-insensitive).", required: true),
-            "new": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--new"], type: "boolean", description: "Open another Session even if one from this Project is already open.", required: false, defaultValue: "false"),
-            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (sessionID, paneID, created, name) instead of a sentence.", required: false, defaultValue: "false"),
+            "new": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--new"], type: "boolean", description: newHelp(flags: flags), required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: jsonHelp(flags: flags), required: false, defaultValue: "false"),
         ], required: ["name"])
     }
 
     /// Adds `server` only where `batty remote` is listed (#0930).
     nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
-        let base = capabilitiesInputSchema
+        let base = baseInputSchema(flags: flags)
         guard flags.listsRemoteCLI else { return base }
         var properties = base.properties
         properties["server"] = CapabilitiesPropertyPayload(cliKind: .option, names: ["--server"], type: "string", description: serverDescription, required: false)

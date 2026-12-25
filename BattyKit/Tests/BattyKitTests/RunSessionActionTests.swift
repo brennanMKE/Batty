@@ -237,6 +237,84 @@ struct RunSessionActionTests {
         #expect(await w.removals() == ["a"])
     }
 
+    /// The server answers before the program is gone, and the Tab closes at once.
+    @Test func endingItWithTheCLIRemovesItsPlaceOnceItHasExited() async throws {
+        let w = try World()
+        defer { w.tearDown() }
+        let clock = TestClock()
+        w.store.remoteForgetClock = clock
+        let session = try w.attach([Fixtures.running("a"), Fixtures.running("b")], [Self.info("t-a"), Self.info("t-b")])
+        let tab = tabs(session)[0]
+        _ = try await w.live(tab, Self.info("t-a"))
+        tab.remoteBridge?.setOnScreen(false)
+        w.serve([Fixtures.running("a"), Fixtures.running("b")])
+        w.calls.answer("terminals", pin: "aa11", with: .success(.terminals([Self.info("t-a"), Self.info("t-b")])))
+        _ = try await w.store.remoteTerminateForCLI(RemoteTerminateRequest(terminalID: "t-a")).get()
+        #expect(tabs(session).count == 1)
+        #expect(await clock.waitForSleepers(1))
+        var ended = Fixtures.running("a")
+        ended.state = .exited
+        w.serve([ended, Fixtures.running("b")])
+        await clock.advance(by: AppStateStore.remoteForgetRetryInterval)
+        #expect(await w.removals() == ["a"])
+    }
+
+    enum Closing: CaseIterable { case shortcut, cli, pane, otherTabs }
+
+    /// It had ended before this Mac opened the Project. The user closes its Tab, looked at or not.
+    @Test(arguments: Closing.allCases, [false, true])
+    func closingATabThatHadEndedBeforeTheOpenRemovesItsPlace(by closing: Closing, wasShown: Bool) async throws {
+        let w = try World()
+        defer { w.tearDown() }
+        var ended = Fixtures.running("a")
+        ended.state = .exited
+        let slots = [ended, Fixtures.running("b"), Fixtures.running("c")]
+        let info = Self.info("t-a", state: .exited(code: 7))
+        let session = try w.attach(slots, [info, Self.info("t-b"), Self.info("t-c")],
+                                   arrangement: RunArrangement(root: Fixtures.split(.horizontal, [closing == .pane ? Fixtures.terminals("a") : Fixtures.terminals("a", "c"), Fixtures.terminals("b")])))
+        w.serve(slots)
+        let pane = session.tree.allPanes[0]
+        let tab = pane.tabs[0]
+        if wasShown {
+            let serving = RemoteTerminalBridgeTests.serving([info], capabilities: RemoteTerminalBridgeTests.offered)
+            try #require(w.channels["t-a"]).reply { call in
+                if case .device = call { return .success(.device(RunMemberControlTests.device(["controlOwn"]))) }
+                return serving(call)
+            }
+            tab.remoteBridge?.setOnScreen(true)
+            tab.remoteBridge?.handleResize(Self.grid)
+            await tab.remoteBridge?.pendingAttach?.value
+            #expect(tab.remoteBridge?.snapshot.connection == .ended(exitCode: 7))
+        }
+        switch closing {
+        case .shortcut: w.store.closeTab(id: tab.id)
+        case .cli: _ = w.store.closeTabForXPC(id: tab.id)
+        case .pane: _ = w.store.closePane(id: pane.id)
+        case .otherTabs: try w.f.window(of: session).closeOtherTabs(in: pane, keeping: pane.tabs[1].id)
+        }
+        #expect(!tabs(session).contains { $0.id == tab.id })
+        #expect(await w.removals() == ["a"])
+    }
+
+    /// One that doesn't end keeps its place, and nothing asks for ever.
+    @Test func aTerminalThatSurvivesItsEndKeepsItsPlace() async throws {
+        let w = try World()
+        defer { w.tearDown() }
+        let clock = TestClock()
+        w.store.remoteForgetClock = clock
+        let session = try w.attach([Fixtures.running("a"), Fixtures.running("b")], [Self.info("t-a"), Self.info("t-b")])
+        let tab = tabs(session)[0]
+        _ = try await w.live(tab, Self.info("t-a"))
+        w.serve([Fixtures.running("a"), Fixtures.running("b")])
+        tab.remoteBridge?.noteEndAsked(true)
+        w.store.closeTab(id: tab.id)
+        for _ in 1..<AppStateStore.remoteForgetAttempts {
+            #expect(await clock.waitForSleepers(1))
+            await clock.advance(by: AppStateStore.remoteForgetRetryInterval)
+        }
+        #expect(await w.removals().isEmpty)
+    }
+
     /// Whatever the Tab believes, the place of a terminal that runs, of another
     /// one, or in another run stays.
     @Test func aPlaceThatIsNotThisEndedTabsStays() async throws {

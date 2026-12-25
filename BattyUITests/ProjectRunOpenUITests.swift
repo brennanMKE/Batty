@@ -5,9 +5,9 @@ import XCTest
 /// Opening a Project on a server that keeps it running (#1023), with the stand-in server's
 /// scripted answers (`UITestGatewayOptions.ProjectRun` in BattyKit).
 nonisolated final class ProjectRunOpenUITests: ProjectsUITestCase {
-    /// `FeatureFlags.projectRuns` in Batty Beta. Nothing can force a flag on, so these tests wait
-    /// for the change in `FeatureFlags.shipping(_:)`.
-    static let isOnInBeta = false
+    /// `FeatureFlags.projectRuns` in Batty Beta. Nothing can force a flag on, so these tests skip
+    /// themselves in a build where `FeatureFlags.shipping(_:)` has it off.
+    static let isOnInBeta = true
 
     private static let server = "UITest Server"
     /// `UITestGatewayFixture.pin(for: .empty)`.
