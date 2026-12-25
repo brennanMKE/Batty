@@ -82,6 +82,11 @@ enum ProjectTreeBuilder {
     /// `WindowRuntime.addProjectSession`. Each Terminal Pane and its stored
     /// Tabs are stamped with the slot they opened as and the value applied,
     /// so a later Project save can reach the ones still following it.
+    ///
+    /// `runTab` gives the Tab at a place of `project.layout` for a Project that
+    /// already runs on its server, in place of one found by its slot. Those
+    /// places are the saved ones only when `placesAreSaved`; without it nothing
+    /// is stamped. `canSplit` is a seam for a Split that fails.
     static func build(
         project: Project,
         contentFactory: ContentFactory? = nil,
@@ -93,7 +98,10 @@ enum ProjectTreeBuilder {
         checkBackground: (TerminalBackgroundSettings) -> TerminalBackgroundSettings = { $0 },
         target: ProjectOpenTarget? = nil,
         remoteTab: @escaping (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = { RemoteTabSpec(server: $0, request: $1) },
-        remoteViews requestedViews: RemoteViews? = nil
+        remoteViews requestedViews: RemoteViews? = nil,
+        runTab: ((_ pane: Int, _ tab: Int) -> RemoteTabSpec)? = nil,
+        placesAreSaved: Bool = true,
+        canSplit: () -> Bool = { true }
     ) throws -> SplitTree {
         // The server Mac rule can root a remote Project at its remote folder
         // here, so every local path resolves against the target's root.
@@ -158,6 +166,9 @@ enum ProjectTreeBuilder {
                 runtime.unopenedProjectFolder = folder.unopened
                 runtime.projectStartFolder = ProjectStartFolder(root: root, relative: tab.workingDirectory, path: folder.path)
                 return runtime
+            }
+            if let spec = runTab?(paneIndex, tabIndex) {
+                return TabRuntime(titleOverride: title, backgroundOverride: background, remote: spec)
             }
             let request = ProjectSlotRequest(
                 projectID: project.id, paneIndex: paneIndex, tabIndex: tabIndex,
@@ -335,6 +346,7 @@ enum ProjectTreeBuilder {
             defer { chains[chainIndex] = anchors }
             var previous = anchor
             for (childIndex, child) in children.enumerated().dropFirst() {
+                guard canSplit() else { return }
                 let spec = slot(for: child.firstPane, index: offsets[childIndex])
                 guard let created = tree.splitPane(
                     id: previous.id,
@@ -358,7 +370,7 @@ enum ProjectTreeBuilder {
         }
         expand(layoutRoot, anchor: firstPane, offset: 0)
 
-        let stampsSeeds = slotPanes.count == project.layout.paneCount
+        let stampsSeeds = placesAreSaved && slotPanes.count == project.layout.paneCount
         for (index, (stored, runtime)) in slotPanes.enumerated() where runtime.kind == .terminal {
             if let active = stored.activeTab, runtime.tabs.indices.contains(active) {
                 runtime.activeTabID = runtime.tabs[active].id

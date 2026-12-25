@@ -376,7 +376,8 @@ public final class TabRuntime: Identifiable {
             let requestedFolder: String? = switch remote.request {
             case .create(let folder, _, _, _, _): folder
             case .projectSlot(let slot): slot.workingDirectory
-            case .attach, .restore, .runMember: nil
+            case .runMember: remote.knownFolder
+            case .attach, .restore: nil
             }
             let knownTerminal: String? = switch remote.request {
             case .attach(let terminalID, _), .restore(let terminalID, _), .runMember(let terminalID): terminalID

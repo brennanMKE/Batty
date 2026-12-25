@@ -99,6 +99,9 @@ public final class SessionRuntime: Identifiable {
     /// What an Update of the Project compares this Session with. No view reads
     /// it. Kept over a relaunch only in the terminal layout.
     @ObservationIgnored var projectBase: SessionProjectBase?
+    /// Set while this Session shows a Project that runs on its server. No view
+    /// reads it, and it isn't kept over a relaunch.
+    @ObservationIgnored var run: SessionRun?
 
     /// The Session's layout was saved to a Project after its remote Tabs were
     /// held back at launch, so that Project no longer has them unknown to the
@@ -402,6 +405,7 @@ extension SessionRuntime {
         remoteOverride = nil
         landedHere = nil
         projectBase = nil
+        run = nil
         lacksUnsavedTabs = false
         projectSymbol = nil
         projectSymbolName = nil

@@ -2311,16 +2311,7 @@ public final class AppStateStore {
             Self.isFocusable(session, projectID: projectID, onServerPin: requested?.serverKeyHash)
         }
         if mode == .focusExistingOrOpen,
-           let window = windows.first(where: { $0.sessions.contains(where: matches) }),
-           let existing = window.sessions.first(where: matches) {
-            window.setSelectedSession(id: existing.id)
-            window.visitFocusedTab()
-            activateWindow(window)
-            let event = WatchEventPayload(type: "session_focused", sessionID: existing.id, fromCli: fromCli)
-            AppEventWatcher.shared.send(eventType: event.type, payload: event)
-            recordProjectOpen(projectStore, id: projectID)
-            reconcileSharedImage(of: project)
-            if !project.tabImages.isEmpty { requestTabImages(for: resolveTabImages(of: project).project) }
+           let existing = focusProjectSession(of: project, fromCli: fromCli, where: matches) {
             return ProjectOpenResult(session: existing, wasCreated: false)
         }
         guard let target = defaultTargetWindow() else {
@@ -2355,6 +2346,43 @@ public final class AppStateStore {
             },
             remoteViews: projectRemoteViews(for: openTarget)
         )
+        let session = makeProjectSession(
+            of: project, opened: opened, cachedDigests: resolved.cachedDigests, tree: tree, tabProblem: tabProblem,
+            openTarget: openTarget, onServer: onServer, in: target, fromCli: fromCli)
+        return ProjectOpenResult(session: session, wasCreated: true)
+    }
+
+    /// Brings the first Session that matches to the front, as an open of
+    /// `project`. Nil when there is none.
+    func focusProjectSession(of project: Project, fromCli: Bool, where matches: (SessionRuntime) -> Bool) -> SessionRuntime? {
+        guard let window = windows.first(where: { $0.sessions.contains(where: matches) }),
+              let existing = window.sessions.first(where: matches) else { return nil }
+        window.setSelectedSession(id: existing.id)
+        window.visitFocusedTab()
+        activateWindow(window)
+        let event = WatchEventPayload(type: "session_focused", sessionID: existing.id, fromCli: fromCli)
+        AppEventWatcher.shared.send(eventType: event.type, payload: event)
+        recordProjectOpen(projectStore, id: project.id)
+        reconcileSharedImage(of: project)
+        if !project.tabImages.isEmpty { requestTabImages(for: resolveTabImages(of: project).project) }
+        return existing
+    }
+
+    /// Makes `tree`, just built for `opened`, a Session of `project` in
+    /// `target` and selects it. `project` is as stored. `opened` is what the
+    /// tree was built from: with the one-off server `onServer`, if any, and
+    /// the image files that are here (`resolveTabImages`).
+    func makeProjectSession(
+        of project: Project,
+        opened: Project,
+        cachedDigests: Set<String>,
+        tree: SplitTree,
+        tabProblem: BackgroundImageState?,
+        openTarget: ProjectOpenTarget,
+        onServer: ProjectRemote?,
+        in target: WindowRuntime,
+        fromCli: Bool
+    ) -> SessionRuntime {
         let background = opened.background.map(projectBackgrounds.checked)
         let session = target.addProjectSession(opened, tree: tree, background: background?.settings)
         // As stored: a one-off server isn't part of the Project.
@@ -2386,10 +2414,10 @@ public final class AppStateStore {
         if fromCli || auxiliaryWindowIsKey { activateWindow(target) }
         let event = WatchEventPayload(type: "session_created", sessionID: session.id, fromCli: fromCli)
         AppEventWatcher.shared.send(eventType: event.type, payload: event)
-        recordProjectOpen(projectStore, id: projectID)
+        recordProjectOpen(projectStore, id: project.id)
         reconcileSharedImage(of: project)
-        if !opened.tabImages.isEmpty { requestTabImages(for: opened, touching: resolved.cachedDigests) }
-        return ProjectOpenResult(session: session, wasCreated: true)
+        if !opened.tabImages.isEmpty { requestTabImages(for: opened, touching: cachedDigests) }
+        return session
     }
 
     /// The one-off server of an Open on Server, or nil when it is where the

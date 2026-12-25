@@ -151,7 +151,8 @@ extension AppStateStore {
         return isLast ? [] : waiting
     }
 
-    private func startupCapture(of session: SessionRuntime, for project: Project, links: FolderLinks) -> SessionProjectCapture {
+    /// `session` as an Update of `project` captures it, without the backgrounds.
+    func startupCapture(of session: SessionRuntime, for project: Project, links: FolderLinks) -> SessionProjectCapture {
         SessionProjectCapture.capture(
             session: session, root: project.storedRootPath, localRoots: localRoots(of: session, for: project),
             remote: project.opensRemotely ? project.remote : nil, sessionRemote: session.oneOffRemote(for: project), links: links, savedIn: project)

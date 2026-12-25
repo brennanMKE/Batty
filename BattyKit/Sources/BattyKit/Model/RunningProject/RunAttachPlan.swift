@@ -48,8 +48,14 @@ struct RunAttachPlan: Sendable, Equatable {
     static func make(
         run: RunStatus, terminals: [TerminalInfo], arrangement: RunArrangement?, savedLayout: ProjectLayout?
     ) -> RunAttachPlan {
+        make(slots: run.slots, terminals: terminals, arrangement: arrangement, savedLayout: savedLayout)
+    }
+
+    static func make(
+        slots: [RunSlot], terminals: [TerminalInfo], arrangement: RunArrangement?, savedLayout: ProjectLayout?
+    ) -> RunAttachPlan {
         var plan = RunAttachPlan()
-        let shown = plan.sort(run.slots)
+        let shown = plan.sort(slots)
         let base = arrangement ?? savedLayout.map { RunArrangement(layout: $0) { _ in [] } } ?? RunArrangement(root: .terminals(.init(slots: [])))
         guard let root = place(shown, in: base.root) else {
             plan.notShown.ended += shown.count
@@ -112,6 +118,14 @@ struct RunAttachPlan: Sendable, Equatable {
         plan.layout = ProjectLayout(root: layoutRoot, focusedSlot: focused, splitFractions: hasSizes ? fractions : nil)
         plan.notShown.ended += shown.count - plan.tabs.count
         return plan
+    }
+
+    /// The same Tabs, all in one Pane, which needs no Split.
+    mutating func putInOnePane() {
+        guard let panes = layout?.panes else { return }
+        let saved = tabs.map { panes[$0.pane].tabs[$0.tab] }
+        layout = ProjectLayout(root: .pane(.terminal(tabs: saved)))
+        for index in tabs.indices { (tabs[index].pane, tabs[index].tab) = (0, index) }
     }
 
     // MARK: - Which terminals

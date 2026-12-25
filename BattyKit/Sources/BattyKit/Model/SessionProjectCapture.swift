@@ -407,8 +407,10 @@ struct SessionProjectCapture: Equatable {
             switch field {
             case .tabDirectory(let slot, let index):
                 // By the Tab's own place in the Project, since it may have moved.
-                guard let id = tabIDs[slot]?[index], let runtime = tabs.first(where: { $0.id == id }),
-                      let seed = runtime.projectBackgroundSeed, let tab = seed.tab else { return nil }
+                guard let id = tabIDs[slot]?[index], let runtime = tabs.first(where: { $0.id == id }) else { return nil }
+                guard let seed = runtime.projectBackgroundSeed, let tab = seed.tab else {
+                    return Self.folderOfUnplacedTab(runtime, among: tabs, in: base.layout, at: slotsMatch ? (slot, index) : nil)
+                }
                 // After a save that couldn't match the Tabs, the place can be
                 // another Tab's.
                 guard runtime.startupCommandRecord != .unsure || (slotsMatch && seed.slot == slot && tab == index) else { return nil }
@@ -430,6 +432,31 @@ struct SessionProjectCapture: Equatable {
             result.origins.unknownFolders.remove(field)
         }
         return result
+    }
+
+    /// The folder that `layout`, what the Session last showed, has for `tab`:
+    /// one that Batty didn't open at a place of the saved Project, as after an
+    /// attach to what runs of it. By its name, else as the only one that is
+    /// left, else by `place`, where it is now. Nil in doubt, and for a Tab that
+    /// the user opened.
+    @MainActor
+    private static func folderOfUnplacedTab(_ tab: TabRuntime, among tabs: [TabRuntime], in layout: ProjectLayout, at place: (slot: Int, tab: Int)?) -> String? {
+        func isUnplaced(_ tab: TabRuntime) -> Bool { tab.isRemote && tab.projectBackgroundSeed == nil && tab.startupCommandRecord == .unsure }
+        guard isUnplaced(tab) else { return nil }
+        let shown = layout.panes.flatMap(\.tabs)
+        let names = tabs.filter(isUnplaced).compactMap { StartupCommandText.normalized($0.titleOverride) }
+        func isCertain(_ name: String) -> Bool {
+            names.filter { $0 == name }.count == 1 && shown.filter { $0.titleText == name }.count == 1
+        }
+        if let name = StartupCommandText.normalized(tab.titleOverride), isCertain(name) {
+            return shown.first { $0.titleText == name }?.workingDirectory
+        }
+        func isLeft(_ tab: ProjectTab) -> Bool { !(tab.titleText.map(isCertain) ?? false) }
+        let folders = Set(shown.filter(isLeft).map(\.workingDirectory))
+        if folders.count == 1 { return folders.first }
+        guard let place else { return nil }
+        let there = layout.panes[place.slot].tabs[place.tab]
+        return isLeft(there) ? there.workingDirectory : nil
     }
 
     /// `path` relative to `root`. Compared as they are first; if that fails,
