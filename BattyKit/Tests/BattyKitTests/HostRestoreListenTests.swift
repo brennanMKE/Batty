@@ -134,13 +134,18 @@ final class HostRestoreListenTests {
         #expect(tabs[0].bellCount == 1)
     }
 
-    @Test func aShellThatEndsUnseenClosesItsTab() async throws {
+    /// Nobody has seen its last output. The Tab is only drawn and told the end
+    /// once it is shown.
+    @Test func aShellThatEndsUnseenKeepsItsTab() async throws {
         let (session, tabs) = try session(2)
         apply(tabs)
         await emit(.attached, tabs[0])
         await emit(.exited(status: 0, runtimeMilliseconds: 1), tabs[0])
+        #expect(session.tree.allPanes[0].tabs.map(\.id) == tabs.map(\.id))
+        #expect(transports[tabs[0].id]?.calls == [.attach(tabs[0].id)])
+        store.closeTab(id: tabs[0].id)
         #expect(session.tree.allPanes[0].tabs.map(\.id) == [tabs[1].id])
-        #expect(transports[tabs[0].id]?.calls.last == .close)
+        #expect(transports[tabs[0].id]?.calls.last == .close, "the helper forgets it with the Tab")
     }
 
     /// Its exit code can still be asked for (#1268).

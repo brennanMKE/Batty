@@ -17,7 +17,6 @@ nonisolated struct HostTerminalBridgeListenTests {
         let clock = TestClock()
         let announced = AsyncMailbox<Void>()
         let answers = AsyncMailbox<Bool>()
-        let ended = AsyncMailbox<Void>()
         let program = AsyncMailbox<HostProgramEvent>()
         let bridge: HostTerminalBridge
 
@@ -27,9 +26,8 @@ nonisolated struct HostTerminalBridgeListenTests {
             let inputs = HostSpawnInputs(tabID: tabID, paneID: nil, sessionID: nil, commandOverride: nil, shell: "/bin/zsh", workingDirectory: "/tmp", baseEnvironment: [:], resourcesDirectory: nil, homeDirectory: "/Users/me", bundlePath: "/App.app", cursorBlink: true, termProgramVersion: "v")
             bridge = HostTerminalBridge(tabID: tabID, inputs: inputs, transport: transport, mode: .restore, fallback: fallback ? shell : nil)
             bridge.setSink(sink)
-            let (announced, ended, program) = (announced, ended, program)
+            let (announced, program) = (announced, program)
             bridge.observeAlerts(clock: clock) { announced.put(()) }
-            bridge.observeUnseenEnd { ended.put(()) }
             bridge.observeProgram { program.put($0) }
             if let outcome { bridge.resolveRestore(outcome) }
         }
@@ -196,7 +194,6 @@ nonisolated struct HostTerminalBridgeListenTests {
         harness.listening()
         harness.output("bye")
         harness.emit(.exited(status: 3, runtimeMilliseconds: 9))
-        #expect(harness.ended.buffered.count == 1)
         #expect(harness.program.buffered == [.attached, .exited(status: 3, isLate: false)])
         #expect(harness.sink.calls.isEmpty)
         // Still there when the user comes: drawn as it always was.
@@ -205,7 +202,6 @@ nonisolated struct HostTerminalBridgeListenTests {
         harness.emit(.attached)
         harness.emit(.exited(status: 3, runtimeMilliseconds: 9))
         #expect(harness.sink.calls.filter { $0 != .wait } == [.replay(Data("bye".utf8)), .finish(3, 9)])
-        #expect(harness.ended.buffered.count == 1)
     }
 
     @Test func anExitInFlightAtTheFirstShowingIsReportedOnce() {
@@ -218,7 +214,6 @@ nonisolated struct HostTerminalBridgeListenTests {
         harness.emit(.attached)
         harness.emit(.exited(status: 0, runtimeMilliseconds: 9))
         #expect(harness.sink.calls.filter { $0 != .wait } == [.replay(Data("bye".utf8)), .finish(0, 9)])
-        #expect(harness.ended.buffered.isEmpty)
     }
 
     @Test(arguments: [TransportEvent.failed("lost"), .unavailable("no helper")], [false, true])

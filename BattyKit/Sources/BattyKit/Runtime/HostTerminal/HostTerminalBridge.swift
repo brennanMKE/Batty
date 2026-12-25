@@ -200,7 +200,6 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     private var rejoining = false
     private var scanner = TerminalAlertScanner()
     private var alerts: TerminalAlertRelay?
-    private var onEndedUnseen: (@Sendable () -> Void)?
     /// The replay of a restored Tab is on its way through the parser; the
     /// number says which one, since a reconnect replaces it.
     private var parsesScreen = false
@@ -273,12 +272,6 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
 
     func takeAlerts() -> [TerminalAlert] {
         lock.withLock { alerts }?.take() ?? []
-    }
-
-    /// Called on the transport's queue when the program ends while the Tab
-    /// listens. No surface can say so.
-    func observeUnseenEnd(_ handler: @escaping @Sendable () -> Void) {
-        lock.withLock { onEndedUnseen = handler }
     }
 
     private func tellProgram(_ event: HostProgramEvent) {
@@ -652,7 +645,6 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     private func listen(to event: TransportEvent, generation eventGeneration: Int) {
         var told: HostProgramEvent?
         var answered: (done: @Sendable (Bool) -> Void, listens: Bool)?
-        var ended: (@Sendable () -> Void)?
         let shows = lock.withLock { () -> Bool in
             guard !closed, eventGeneration == generation, listening != .none else { return false }
             func answer(_ listens: Bool) {
@@ -674,11 +666,12 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
                 told = .attached
                 answer(true)
             case .exited(let status, _):
+                // Nobody has seen its last output, so the Tab stays. The first
+                // showing attaches again and draws it with its end.
                 logger.notice("exited unseen tab=\(self.tabID, privacy: .public) status=\(status, privacy: .public)")
                 listening = .none
                 told = .exited(status: status, isLate: !heardProgram)
                 answer(false)
-                if viewport == nil { ended = onEndedUnseen }
             case .unavailable(let message), .failed(let message):
                 logger.notice("not listening tab=\(self.tabID, privacy: .public): \(message, privacy: .public)")
                 listening = .none
@@ -692,7 +685,6 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         }
         if let told { tellProgram(told) }
         if let answered { answered.done(answered.listens) }
-        ended?()
         if shows { begin() }
     }
 
