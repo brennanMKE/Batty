@@ -4,12 +4,26 @@
      website/README.md). -->
         <article id="v1-6-8">
             <h2>1.6.8 — unreleased</h2>
+            <h3>New</h3>
+            <ul>
+                <li><strong>An agent in a remote terminal can use the Batty you are looking at.</strong> Ask it to name the
+                Session, set its color, symbol, Theme or background, set a Reminder or mute it. A speech bubble on the Tab
+                shows that a program is asking. Click it to see each old and new value, then choose Allow or Don't Allow;
+                nothing changes without you. <code>batty id</code>, <code>list</code>, <code>session info</code> and
+                <code>background list</code> answer without asking, and <code>batty notify</code> says whether the
+                notification was shown. Settings &gt; Remote Terminals has Requests from programs for each server: Ask First
+                or Never. The agent can also list Batty's Background Sets and ask for a picture that you haven't downloaded yet:
+                Batty downloads it after you click Allow. It needs a Belfry on the server that can pass requests on, and this Batty on both Macs. (#1041,
+                #1042, #1043, #1044, #1046, #1048, #1050, #1051, #1252)</li>
+                <li><strong>An agent in a remote terminal can save the Session as a Project.</strong>
+                <code>batty project create --from-session</code>, with a name, color, symbol, background picture and
+                <code>--shared</code>, was refused there. Now you click the speech bubble and choose Review…, and the
+                Project Editor on your Mac opens with everything filled in. Nothing is saved until you click Save.
+                <code>batty project edit</code> changes the Session's own Project in the same way. A program can't give a
+                Project commands or a folder on your Mac. (#1047, #1051)</li>
+            </ul>
             <h3>Fixes</h3>
             <ul>
-                <li><strong>After a relaunch, remote Tabs connect again without being opened.</strong> Until you looked at
-                a remote Tab, nothing reached you from its program: no bell, no notification, no link and no question from
-                an agent. Batty now connects all of them, a few at a time, and takes control only where nobody else has it.
-                The programs aren't resized or redrawn until you open the Tab. (#1253)</li>
                 <li><strong>Typing goes where the highlight is.</strong> With a view Pane such as Git Status focused, what
                 you typed or pasted still ran in the terminal you had left. Now it goes to no terminal until you click one
                 or move to it with ⌥⌘ and an arrow key. (#1144)</li>
