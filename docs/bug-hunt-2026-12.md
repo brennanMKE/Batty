@@ -153,7 +153,7 @@ Batty 1.6.6 was published at 17:08. The 1.6.7 branch got the two diff fixes belo
 
 - Freezes and crashes: a program that reads the clipboard never freezes Batty (#1096, part B; part A is in 1.6.6), and Update Project does nothing for a Session that has just closed (#1292).
 - Bells: Tabs that haven't been opened yet, or are in a hidden Pane, still tell the user when an agent needs them (#1151, #1156), and two notifications at once both arrive (#1174).
-- Remote Tabs: a Tab says within seconds that its server isn't answering (#0921), and says when the server no longer has this Mac paired (#1290). A New Remote Terminal survives a lost connection while it starts (#1291). The last two use what is new in Belfry 0.4.1. `main` is pinned to its candidate, not yet to a release.
+- Remote Tabs: a Tab says within seconds that its server isn't answering (#0921), and says when the server no longer has this Mac paired (#1290). A New Remote Terminal survives a lost connection while it starts (#1291). The last two use what is new in Belfry 0.4.1. `main` was pinned to its candidate, 832de49, and is pinned to the release since #1296; the code is the same.
 - Servers: the built-in web server no longer says "in use" for a port nobody uses (#1295).
 - Tests and release: unit runs leave nothing in the temporary folder (#1287), and a website deploy stops when a file isn't readable by everyone (#1294).
 

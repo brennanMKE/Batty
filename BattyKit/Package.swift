@@ -47,11 +47,10 @@ let package = Package(
         ),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
         // Batty ships only with an exact Belfry release (0.x minors may change the wire protocol).
-        // This pushed commit, 0.4.1 before its tag, throws `BelfryDeviceRefused` (Belfry 0225),
-        // which GatewayRelay and GatewayDataHub handle: change it to `exact:` before any Batty release.
+        // GatewayRelay and GatewayDataHub handle `BelfryDeviceRefused`, which needs 0.4.1 or later.
         // BelfryClient brings BelfryPAKE and swift-crypto, which among shipping targets only
         // BattyGatewayCore links. The app and BattyKit link BelfryProtocol only.
-        .package(url: "https://github.com/brennanMKE/Belfry", revision: "832de4991c76969ae4a90669bcbfe0a277b39ac4"),
+        .package(url: "https://github.com/brennanMKE/Belfry", exact: "0.4.1"),
     ],
     targets: [
         // Foundation-only core (plus BattyXPCCore, also Foundation-only)
