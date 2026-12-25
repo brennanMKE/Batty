@@ -65,7 +65,10 @@ BASE_PS = [
 def write_snapshot(d, app_pid, version, hosts, ps, counter, final=None):
     d.mkdir(parents=True)
     (d / "terminal-layout.json").write_text(json.dumps(LAYOUT))
-    (d / "topology.json").write_text("{}")
+    (d / "topology.json").write_text(json.dumps({"pid": app_pid, "windows": [{"id": "W1", "sessions": [
+        {"id": "S1", "root": {"split": {"left": {"pane": {"id": "P1", "tabs": [{"id": "T1"}, {"id": "T2"}]}},
+                                        "right": {"pane": {"id": "P2", "tabs": [{"id": "T3"}]}}}}},
+        {"id": "S2", "root": {"leaf": {"pane": {"id": "P3", "tabs": [{"id": "T4"}, {"id": "T5"}]}}}}]}]}))
     (d / "app.txt").write_text(f"pid={app_pid}\nversion={version}\n")
     (d / "host.txt").write_text("".join(f"pid={p}\nExecutable=/x/BattyHost\nCDHash={h}\n" for p, h in hosts))
     (d / "ps.txt").write_text("\n".join(ps) + "\n")
@@ -88,6 +91,7 @@ def build(tmp, mutate=None):
         "write_after": True,
         "after_app": (800, "101"),
         "crash": None,
+        "crashes_folder": True,
         "broker": "fresh",
         "broker_pids": ("900", "901"),
         # #0726 D6/#0808: exiter Tabs T4 (x42) and T5 (x43), a Reminder on S2.
@@ -100,6 +104,7 @@ def build(tmp, mutate=None):
         "exitpids": {"x42": 660, "x43": 661},
         "reminders": '{"reminders": [{"id": "R1", "sessionID": "S2", "text": "sparkle-reminder"}]}',
         "quit": "exited secs=3",
+        "launches": ["counter 602", "p1b 601", "x42 660", "x43 661"],
     }
     if mutate:
         mutate(spec_)
@@ -107,13 +112,17 @@ def build(tmp, mutate=None):
     if spec_["write_after"]:
         write_snapshot(root / "after", *spec_["after_app"], spec_["after_hosts"], spec_["after_ps"], 10, spec_["final"])
         (root / "after" / "terminal-layout.json").write_text(json.dumps(spec_["after_layout"]))
+        for old, new in spec_.get("live", []):
+            f = root / "after" / "topology.json"
+            f.write_text(f.read_text().replace(old, new))
         if spec_["broker"] is not None:
             (root / "after" / "broker.txt").write_text(spec_["broker"] + "\n")
         (root / "after" / "broker-pid.txt").write_text(spec_["broker_pids"][1] + "\n")
     (root / "baseline" / "broker-pid.txt").write_text(spec_["broker_pids"][0] + "\n")
     (root / "logs").mkdir()
-    if spec_["crash"]:
+    if spec_["crashes_folder"]:
         (root / "crashes").mkdir()
+    if spec_["crash"]:
         (root / "crashes" / spec_["crash"]).write_text("{}")
     (root / "exittabs").mkdir()
     (root / "exittabs" / "x42").write_text("T4 42\n")
@@ -124,6 +133,8 @@ def build(tmp, mutate=None):
     (root / "reminder-session.txt").write_text("S2\n")
     (root / "quit.txt").write_text(spec_["quit"] + "\n")
     (root / "defaults.txt").write_text("{\n}\n")
+    if spec_["launches"] is not None:
+        (root / "launches.txt").write_text("\n".join(spec_["launches"]) + "\n")
     if spec_["write_after"]:
         (root / "after" / "reminders.json").write_text(spec_["reminders"])
     (root / "logs" / "stream.log").write_text("\n".join(spec_["exit_stream"]) + "\n")
@@ -133,13 +144,13 @@ def build(tmp, mutate=None):
     return root
 
 
-def run(mutate=None, mode="relaunch"):
+def run(mutate=None, mode="relaunch", extra=()):
     with tempfile.TemporaryDirectory() as tmp:
         root = build(tmp, mutate)
         out, err = io.StringIO(), io.StringIO()
         argv = ["--mode", mode, "--baseline", str(root / "baseline"), "--after", str(root / "after"),
                 "--logs", str(root / "logs"), "--expect-build", "101", "--b-host-cdhash", B_HASH,
-                "--trigger-time", TRIGGER, "--out", str(root / "out")]
+                "--trigger-time", TRIGGER, "--out", str(root / "out"), *extra]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = suc.main(argv)
         checks = json.loads((root / "out" / "checks.json").read_text()) if (root / "out" / "checks.json").exists() else None
@@ -383,9 +394,158 @@ code, out, _, checks = run(quit_stuck, mode="onquit")
 expect("quit_stuck_fails_quit_alert", code == 1 and first_fail(checks)["name"] == "quit-alert", out)
 
 
+# --- each program started once ---------------------------------------------------
+
+def program_twice(s):
+    s["launches"].append("p1b 690")
+code, out, _, checks = run(program_twice)
+expect("a_program_started_again_fails", code == 1 and first_fail(checks)["name"] == "launched-once" and "p1b started 2 times" in first_fail(checks)["detail"], out)
+
+
+def program_not_recorded(s):
+    s["launches"].remove("x42 660")
+code, out, _, checks = run(program_not_recorded)
+expect("a_program_without_a_recorded_start_fails", code == 1 and "no start recorded for x42" in first_fail(checks)["detail"], out)
+
+
+def launches_missing(s):
+    s["launches"] = None
+code, _, err, checks = run(launches_missing)
+expect("missing_launches_is_error_exit_2", code == 2 and "launches.txt" in err, err)
+
+
+def app_twice(s):
+    s["after_ps"].append(ps_row(801, 1, "S", "??", "/Applications/Batty Beta.app/Contents/MacOS/Batty Beta"))
+code, out, _, checks = run(app_twice)
+expect("two_running_apps_fail", code == 1 and first_fail(checks)["name"] == "launched-once", out)
+
+
+def app_reopened(s):
+    s["exit_stream"].append("2026-11-21 10:00:28.000 I  Batty Beta[790:1] [co.sstools.Batty.beta:HostRestore] launched")
+code, out, _, checks = run(app_reopened)
+expect("an_app_opened_twice_fails", code == 1 and first_fail(checks)["name"] == "launched-once", out)
+
+
+# --- an A of another version (#1293) ----------------------------------------------
+
+def live_tab_changed(s):
+    s["live"] = [('"T3"', '"T9"')]
+
+
+def live_tab_moved(s):
+    s["live"] = [('{"id": "T1"}, ', ""), ('{"id": "T3"}', '{"id": "T1"}, {"id": "T3"}')]
+
+
+def live_list_of_the_old_app(s):
+    s["live"] = [('"pid": 800', '"pid": 700')]
+
+
+def crashes_not_collected(s):
+    s["crashes_folder"] = False
+code, _, err, _ = run(crashes_not_collected)
+expect("no_crashes_folder_is_an_input_error", code == 2 and "crash reports" in err, err)
+
+
+def broker_pid_unknown(s):
+    s["broker_pids"] = ("900", "")
+code, out, _, checks = run(broker_pid_unknown)
+expect("an_unknown_broker_pid_fails", code == 1 and first_fail(checks)["name"] == "broker-fresh", out)
+
+
+def live_list_failed(s):
+    s["live"] = [('{"pid"', 'error {"pid"')]
+
+
+for change in (live_tab_changed, live_tab_moved, live_list_of_the_old_app):
+    code, out, _, checks = run(change)
+    expect(f"{change.__name__}_fails_topology_live", code == 1 and first_fail(checks)["name"] == "topology-live", out)
+code, _, err, _ = run(live_list_failed)
+expect("a_list_that_failed_is_an_input_error", code == 2 and "topology.json" in err, err)
+
+FROM = ("--from-version", "1.6.6", "--a-host-cdhash", A_HASH)
+
+
+def from_ok(s):
+    s["exit_stream"] += [
+        "2026-11-21 10:00:02.000 Df BattyHost[500:1] [co.sstools.Batty.beta:HostReexec] exec /x/BattyHost --resume 8 sessions=5 bytes=100",
+        "2026-11-21 10:00:02.100 Df BattyHost[500:2] [co.sstools.Batty.beta:HostSupervisor] resumed from handoff: sessions=5 version=1 previous=1"]
+
+
+def from_run(change=lambda s: None, extra=FROM, mode="relaunch"):
+    def both(s):
+        from_ok(s)
+        change(s)
+    return run(both, mode=mode, extra=extra)
+
+
+code, out, _, checks = from_run()
+expect("from_passes_with_the_handoff_checked", code == 0 and checks[1]["name"] == "old-helper-handoff" and checks[1]["passed"] is True and "N/A" not in out, out)
+code, out, _, checks = from_run(mode="onquit")
+expect("from_onquit_keeps_quit_alert", code == 0 and any(c["name"] == "quit-alert" and c["passed"] is True for c in checks), out)
+
+
+def only_b_saves(s):
+    s["after_layout"]["projectBases"] = {"S1": "text"}
+code, out, _, checks = from_run(only_b_saves)
+na = [c for c in checks if c["passed"] is None]
+expect("from_reports_a_new_field_as_not_applicable", code == 0 and [c["name"] for c in na] == ["topology/new-fields"]
+       and "1.6.6 doesn't save projectBases" in na[0]["detail"] and "N/A topology/new-fields" in out and "PASS topology/" not in out, out)
+code, out, _, checks = from_run(only_b_saves, extra=())
+expect("a_new_field_within_one_version_still_fails", code == 1 and first_fail(checks)["name"] == "topology", out)
+
+
+def windows_copy(s):
+    s["after_layout"]["windowsWithAllPanes"] = []
+code, out, _, checks = from_run(windows_copy)
+expect("from_another_copy_of_the_windows_fails_topology", code == 1 and first_fail(checks)["name"] == "topology", out)
+
+
+def tab_added(s):
+    s["after_layout"]["windows"][0]["sessions"][1]["layout"]["pane"]["_0"]["tabs"].append({"id": "T9"})
+
+
+def field_lost(s):
+    del s["after_layout"]["windows"][0]["sessions"][0]["background"]
+
+
+def tab_id_changed(s):
+    s["after_layout"]["windows"][0]["sessions"][1]["layout"]["pane"]["_0"]["tabs"][0]["id"] = "T9"
+
+
+for change, name in ((topology_changed, "topology"), (tab_added, "topology"), (field_lost, "topology"), (tab_id_changed, "topology"),
+                     (project_lost, "project-link"), (reparented, "shell-pids"), (counter_gap, "counter"), (counter_stuck, "counter"),
+                     (fresh_tabs, "restore-attach"), (program_twice, "launched-once"), (app_twice, "launched-once"),
+                     (cdhash_mismatch, "host-binary"), (crash, "crashes"), (reminder_lost, "reminder-kept"), (status_zero, "exit-status")):
+    code, out, _, checks = from_run(change)
+    expect(f"from_{change.__name__}_still_fails_{name}", code == 1 and first_fail(checks)["name"] == name, out)
+
+
+def shell_gone(s):
+    s["after_ps"] = [r for r in s["after_ps"] if not r.lstrip().startswith("601 ")]
+code, out, _, checks = from_run(shell_gone)
+expect("from_a_lost_shell_still_fails", code == 1 and first_fail(checks)["name"] == "shell-pids", out)
+
+
+def old_helper_ended_all(s):
+    s["exit_stream"] = ["2026-11-21 10:00:07.000 E  BattyHost[500:1] replacement can't take this host's state (writes 1, it reads nothing): shutting every Terminal Session down"]
+code, out, _, checks = from_run(old_helper_ended_all)
+expect("from_an_old_helper_that_ends_all_is_the_first_failure", code == 1 and first_fail(checks)["name"] == "old-helper-handoff"
+       and "ended every terminal" in first_fail(checks)["detail"] and "for 5 s" in first_fail(checks)["detail"], out)
+code, out, _, checks = run(extra=FROM)
+expect("from_without_a_handoff_line_fails", code == 1 and first_fail(checks)["name"] == "old-helper-handoff" and "never handed over" in out, out)
+
+
+code, out, _, checks = from_run(extra=("--from-version", "1.6.6", "--a-host-cdhash", "c" * 40))
+expect("from_a_baseline_with_another_helper_fails", code == 1 and first_fail(checks)["name"] == "old-helper-handoff" and "wasn't A's" in out, out)
+code, _, err, _ = from_run(extra=("--from-version", "1.6.6"))
+expect("from_without_as_cdhash_is_an_input_error", code == 2 and "--a-host-cdhash" in err, err)
+code, _, err, _ = run(extra=("--trigger-time", ""))
+expect("no_trigger_time_is_an_input_error", code == 2 and "trigger time" in err, err)
+
+
 # --- other scenarios ------------------------------------------------------------------
 
-def scenario_run(scenario, prep, after="after", expect_build="101", cdhash=B_HASH, mode="none"):
+def scenario_run(scenario, prep, after="after", expect_build="101", cdhash=B_HASH, mode="none", extra=()):
     """prep(root) adds the scenario's files on top of a fixture that passes `update`."""
     with tempfile.TemporaryDirectory() as tmp:
         root = build(tmp)
@@ -393,7 +553,7 @@ def scenario_run(scenario, prep, after="after", expect_build="101", cdhash=B_HAS
         out, err = io.StringIO(), io.StringIO()
         argv = ["--scenario", scenario, "--mode", mode, "--baseline", str(root / "baseline"),
                 "--after", str(root / after), "--logs", str(root / "logs"), "--expect-build", expect_build,
-                "--b-host-cdhash", cdhash, "--trigger-time", TRIGGER, "--out", str(root / "out")]
+                "--b-host-cdhash", cdhash, "--trigger-time", TRIGGER, "--out", str(root / "out"), *extra]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = suc.main(argv)
         p = root / "out" / "checks.json"
@@ -788,5 +948,8 @@ def load_rss_grew(root):
     (root / "rss.csv").write_text("epoch,host_kb,app_kb\n1000,50000,1\n1060,250000,1\n")
 code, out, checks, _ = scenario_run("load", load_rss_grew, mode="relaunch")
 expect("load_rss_growth_fails_rss_bounded", code == 1 and failing(checks) == ["rss-bounded"], out)
+
+code, out, _, _ = scenario_run("load", load_ok, mode="relaunch", extra=FROM)
+expect("from_with_another_scenario_is_an_input_error", code == 2 and "--from-version" in out, out)
 
 print(f"{cases} cases passed")

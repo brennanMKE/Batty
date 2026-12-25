@@ -4,7 +4,7 @@
     python3 -I tools/sparkle-update-check.py [--scenario update] --mode relaunch \\
         --baseline <guest>/baseline --after <guest>/after --logs <guest>/logs \\
         --expect-build <B> --b-host-cdhash <hash> --trigger-time 'YYYY-MM-DD HH:MM:SS' \\
-        [--crashes <guest>/crashes] [--guest <guest>] [--out <dir>]
+        [--crashes <guest>/crashes] [--guest <guest>] [--out <dir>] [--from-version 1.6.6 --a-host-cdhash <hash>]
 
 Scenarios: update (default), downgrade, protocol, exec-fail, host-crash,
 stale-host, load.
@@ -13,12 +13,21 @@ the non-update scenarios read their extra snapshots and time files from it.
 For the A-only scenarios (protocol, host-crash, stale-host) the runner passes A's build
 and BattyHost cdhash as --expect-build and --b-host-cdhash.
 
+--from-version says that A is another version than B (the runner's --from), which
+only `update` can be. `old-helper-handoff` is then checked too, with A's BattyHost
+cdhash, and what B saves
+and A didn't know has nothing to be compared with: it is reported as
+`N/A <name>: <reason>`, never as passed. A list or object that A saved and B
+doesn't still fails.
+
 Each snapshot folder is what tools/vm-guest-sparkle.sh `snapshot` writes:
 terminal-layout.json, ps.txt, host.txt, app.txt, pids/<label>, counter.txt,
 and in `after` also counter-final.txt (not in stale-host, which ends the counter).
 
-Prints one line per check (`PASS <name>` or `FAIL <name>: <detail>`), writes
-the same lines to <out>/checks.txt and a list to <out>/checks.json. The checks
+Prints one line per check (`PASS <name>`, `FAIL <name>: <detail>` or
+`N/A <name>: <reason>`), writes the same lines to <out>/checks.txt and a list to
+<out>/checks.json (`passed` is null for N/A) and the N/A ones to
+<out>/not-applicable.txt. The checks
 run in a fixed order and the first failure is the run's CHECK detail. Exit 0
 when every check passed, 1 when one failed, 2 when an input is missing or
 unreadable.
@@ -44,7 +53,7 @@ UPDATE_ORDER = [
     "crashes",
     "broker-fresh",
 ]
-CHECK_ORDER = UPDATE_ORDER + ["exit-status", "reminder-kept"]
+CHECK_ORDER = UPDATE_ORDER + ["exit-status", "reminder-kept", "launched-once", "topology-live"]
 
 # Focus, selection, sizes and titles legitimately change across a relaunch;
 # the topology check compares ids and nesting only.
@@ -56,6 +65,10 @@ EXEC_RE = re.compile(r"\bexec \S.* --resume \d+ sessions=(\d+) bytes=(\d+)")
 
 class InputError(Exception):
     pass
+
+
+class NotApplicable(str):
+    """In place of a check's detail: why there is nothing to check."""
 
 
 def read_text(path):
@@ -117,6 +130,35 @@ def structure(node):
     if isinstance(node, list):
         return [structure(v) for v in node]
     return node
+
+
+def new_fields(base, after, path=""):
+    """What `after`, written by a newer version, has more than `base`: the paths
+    of its new fields, or None when anything of `base` is gone or different.
+    Another copy of the Windows is never only a new field."""
+    if isinstance(base, dict) and isinstance(after, dict):
+        out = []
+        for k, v in base.items():
+            sub = new_fields(v, after[k], f"{path}{k}.") if k in after else None
+            if sub is None:
+                return None
+            out += sub
+        for k in after.keys() - base.keys():
+            if k in STRUCTURE_KEEP or k in ("pane", "split") or k.startswith("windows"):
+                return None
+            out.append(path + k)
+        return sorted(out)
+    if isinstance(base, list) and isinstance(after, list):
+        if len(base) != len(after):
+            return None
+        out = []
+        for b, a in zip(base, after):
+            sub = new_fields(b, a, path)
+            if sub is None:
+                return None
+            out += sub
+        return sorted(set(out))
+    return [] if base == after else None
 
 
 def walk(node):
@@ -240,9 +282,12 @@ class Ctx:
         self.stream = stream_lines_after(a.logs, since)
         self.pid_files = read_pid_dir(base.dir / "pids")
         crashes_dir = Path(a.crashes) if a.crashes else Path(a.logs).parent / "crashes"
-        self.crash_files = sorted(p.name for p in crashes_dir.glob("*.ips")) if crashes_dir.is_dir() else []
+        if not crashes_dir.is_dir():
+            raise InputError(f"missing crash reports folder {crashes_dir}")
+        self.crash_files = sorted(p.name for p in crashes_dir.glob("*.ips"))
         self.metrics = {}
         self.warnings = []
+        self.from_version = getattr(a, "from_version", None)
         # Tabs added after the baseline that restore fresh by design (the
         # protocol runner's in-process Tabs).
         self.extra_fresh = 0
@@ -337,8 +382,58 @@ def chk_host_pid(c):
 
 
 def chk_topology(c):
-    return None if structure(c.base.layout) == structure(c.after.layout) else (
-        "topology: Session, Pane, Tab ids or the split tree changed")
+    b, a = structure(c.base.layout), structure(c.after.layout)
+    same = b == a if not c.from_version else new_fields(b, a) is not None
+    return None if same else "topology: Session, Pane, Tab ids or the split tree changed"
+
+
+def live_ids(node, path=()):
+    """Every id in `batty list --json`, with those of what it is in."""
+    out = []
+    if isinstance(node, dict):
+        if isinstance(node.get("id"), str):
+            path += (node["id"],)
+            out.append(path)
+        for v in node.values():
+            out += live_ids(v, path)
+    elif isinstance(node, list):
+        for v in node:
+            out += live_ids(v, path)
+    return out
+
+
+def chk_topology_live(c):
+    """What B itself shows. The saved layout alone can still be the file that A wrote."""
+    b, a = read_json(c.base.dir / "topology.json"), read_json(c.after.dir / "topology.json")
+    if not live_ids(b) or str(a.get("pid")) != c.after.app.get("pid"):
+        return f"topology-live: no list of A's, or not from the app that runs after the update ({a.get('pid')})"
+    return None if live_ids(b) == live_ids(a) else (
+        "topology-live: the Sessions, Panes and Tabs that the app lists changed")
+
+
+def topology_new_fields(c):
+    """With --from-version: one N/A for what only B saves."""
+    new = new_fields(structure(c.base.layout), structure(c.after.layout))
+    if not new:
+        return []
+    return [("topology/new-fields", NotApplicable(
+        f"{c.from_version} doesn't save {', '.join(new)}, so there is nothing to compare"))]
+
+
+def chk_old_helper_handoff(c):
+    """The helper that hands over is the old one, with the old one's limits."""
+    ended = [l for l in c.stream if "shutting every Terminal Session down" in l]
+    if ended:
+        return (f"old-helper-handoff: the {c.from_version} helper ended every terminal instead of handing over "
+                f"(up to 1.6.6 it asks the new helper once, for 5 s): {ended[0]}")
+    if not c.base.hosts or c.base.hosts[0][1] != c.a.a_host_cdhash:
+        return f"old-helper-handoff: before the update the helper wasn't A's {c.a.a_host_cdhash}: {c.base.hosts}"
+    mine = [l for l in c.stream if f"BattyHost[{c.base.host_pid}:" in l]
+    if not any(EXEC_RE.search(l) for l in mine):
+        return f"old-helper-handoff: the {c.from_version} helper {c.base.host_pid} never handed over (no `exec ... --resume`)"
+    if not any("resumed from handoff" in l for l in mine):
+        return "old-helper-handoff: the new helper didn't resume (no `resumed from handoff`)"
+    return None
 
 
 def chk_project_link(c):
@@ -411,7 +506,9 @@ def chk_broker_fresh(c):
     a = read_optional(c.after.dir / "broker-pid.txt")
     if broker_state == "broker-stale":
         return "broker-stale: batty ping failed after the update until the broker was restarted"
-    if b and a and b == a:
+    if not b or not a:
+        return f"broker-fresh: no broker pid before ({b}) or after ({a}) the update"
+    if b == a:
         return f"broker pid unchanged ({a}): the old broker is still serving"
     return None
 
@@ -455,11 +552,28 @@ def chk_reminder_kept(c):
     return None
 
 
+def chk_launched_once(c):
+    """No Tab's program was started again, and Batty was opened once."""
+    counts = {}
+    for line in read_text(c.guest / "launches.txt").splitlines():
+        if line.split():
+            counts[line.split()[0]] = counts.get(line.split()[0], 0) + 1
+    bad = [f"{k} started {n} times" for k, n in sorted(counts.items()) if n != 1]
+    missing = sorted((set(c.pid_files) | set(exiter_tabs(c))) - set(counts))
+    if missing:
+        bad.append("no start recorded for " + ", ".join(missing))
+    running = [p for p, v in c.after.procs.items() if v[3].endswith("/Contents/MacOS/Batty Beta")]
+    logged = {m.group(1) for l in c.stream for m in [re.search(r" Batty Beta\[(\d+):", l)] if m} - {c.base.app.get("pid")}
+    if len(running) != 1 or len(logged) > 1:
+        bad.append(f"Batty Beta running as {running}, opened as {sorted(logged)} since the trigger")
+    return None if not bad else "launched-once: " + "; ".join(bad)
+
+
 def chk_quit_alert(c):
     q = read_optional(c.guest / "quit.txt")
     if not q.startswith("exited"):
         return f"quit-alert: A did not exit after the harness quit ({q or 'no quit.txt'})"
-    if "confirmQuit" in read_optional(c.guest / "defaults.txt"):
+    if "confirmQuit" in read_text(c.guest / "defaults.txt"):
         return "quit-alert: co.sstools.Batty.confirmQuit was not at its default"
     return None
 
@@ -775,6 +889,12 @@ def run_checks(a):
     if not Path(a.logs).is_dir():
         raise InputError(f"missing logs folder {a.logs}")
     sc = getattr(a, "scenario", "update") or "update"
+    if getattr(a, "from_version", None) and sc != "update":
+        raise InputError("--from-version works only with --scenario update")
+    if getattr(a, "from_version", None) and not getattr(a, "a_host_cdhash", None):
+        raise InputError("--from-version needs --a-host-cdhash")
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", a.trigger_time):
+        raise InputError(f"no trigger time: {a.trigger_time!r}")
     if sc == "protocol":
         return protocol_checks(a)
     if sc == "exec-fail":
@@ -797,14 +917,22 @@ def run_checks(a):
            "host-pid": chk_host_pid, "topology": chk_topology, "project-link": chk_project_link,
            "shell-pids": chk_shell_pids, "counter": chk_counter, "orphans": chk_orphans,
            "crashes": chk_crashes, "broker-fresh": chk_broker_fresh,
-           "exit-status": chk_exit_status, "reminder-kept": chk_reminder_kept}
+           "exit-status": chk_exit_status, "reminder-kept": chk_reminder_kept,
+           "launched-once": chk_launched_once, "topology-live": chk_topology_live}
     if sc == "load":
         res = [(n, fns[n](c)) for n in UPDATE_ORDER]
         d, m, w = load_extras(c)
         return res + [("rss-bounded", d)], m, w
     order = CHECK_ORDER + (["quit-alert"] if a.mode == "onquit" else [])
     fns["quit-alert"] = chk_quit_alert
-    return [(n, fns[n](c)) for n in order], {}, []
+    fns["old-helper-handoff"] = chk_old_helper_handoff
+    if c.from_version:
+        # Before the checks that a lost handoff fails, so it is the run's detail.
+        order = order[:1] + ["old-helper-handoff"] + order[1:]
+    res = [(n, fns[n](c)) for n in order]
+    if c.from_version:
+        res += topology_new_fields(c)
+    return res, {}, []
 
 
 def main(argv=None):
@@ -817,6 +945,8 @@ def main(argv=None):
     p.add_argument("--expect-build", required=True)
     p.add_argument("--b-host-cdhash", required=True)
     p.add_argument("--trigger-time", required=True)
+    p.add_argument("--from-version")
+    p.add_argument("--a-host-cdhash")
     p.add_argument("--crashes")
     p.add_argument("--guest")
     p.add_argument("--out")
@@ -826,20 +956,23 @@ def main(argv=None):
     except InputError as e:
         print(f"ERROR {a.scenario}/{a.mode}: {e}", file=sys.stderr)
         return 2
-    lines = [f"PASS {n}" if d is None else f"FAIL {n}: {d}" for n, d in results]
+    skipped = [f"{n}: {d}" for n, d in results if isinstance(d, NotApplicable)]
+    lines = [f"PASS {n}" if d is None else f"{'N/A' if isinstance(d, NotApplicable) else 'FAIL'} {n}: {d}" for n, d in results]
     print("\n".join(lines))
     if a.out:
         out = Path(a.out)
         out.mkdir(parents=True, exist_ok=True)
         (out / "checks.txt").write_text("\n".join(lines) + "\n")
         (out / "checks.json").write_text(json.dumps(
-            [{"name": n, "passed": d is None, "detail": d} for n, d in results], indent=2) + "\n")
+            [{"name": n, "passed": None if isinstance(d, NotApplicable) else d is None, "detail": d} for n, d in results], indent=2) + "\n")
+        if skipped:
+            (out / "not-applicable.txt").write_text("\n".join(skipped) + "\n")
         (out / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
         if warnings:
             (out / "warnings.txt").write_text("\n".join(warnings) + "\n")
     for w in warnings:
         print(f"WARN {w}")
-    return 0 if all(d is None for _, d in results) else 1
+    return 0 if all(d is None or isinstance(d, NotApplicable) for _, d in results) else 1
 
 
 if __name__ == "__main__":

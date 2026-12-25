@@ -232,10 +232,12 @@ populate)
   exec >> "$R/populate.log" 2>&1
   print -r -- '#!/bin/zsh
 print $$ > ~/sparkle/pids/$1
+print -r -- "$1 $$" >> ~/results/launches.txt
 print SPARKLE-MARK-$1
 exec /bin/zsh -il' > "$S/bin/mark"
   print -r -- '#!/bin/zsh
 print $$ > ~/sparkle/pids/counter
+print -r -- "counter $$" >> ~/results/launches.txt
 n=0
 while :; do (( n++ )); print $n >> ~/sparkle/counter.txt; print $n; sleep 1; done' > "$S/bin/counter"
   /bin/chmod +x "$S/bin/mark" "$S/bin/counter"
@@ -262,6 +264,7 @@ open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(
     # exiter <label> <code> <gate> <delay>: exits <code> <delay> s after the gate file appears.
     print -r -- '#!/bin/zsh
 print $$ > ~/results/exitpids/$1
+print -r -- "$1 $$" >> ~/results/launches.txt
 print SPARKLE-EXITER-$1
 until [[ -e ~/sparkle/gates/$3 ]]; do sleep 0.2; done
 sleep $4
@@ -633,6 +636,7 @@ collect)
     > "$L/security.log" 2>&1
   /bin/cp ~/Library/Logs/DiagnosticReports/Batty*.ips "$R/crashes/" 2>/dev/null
   tmo 20 /usr/bin/defaults read "$BUNDLE_ID" > "$R/defaults.txt" 2>&1
+  now > "$R/collected.txt"
   print -r -- "collected"
   ;;
 

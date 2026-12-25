@@ -827,7 +827,7 @@ SPARKLE:` line.
 
 | Scenario | Rows | Guest steps after `setup`, launch, populate, `snapshot baseline` | Checks |
 |---|---|---|---|
-| `update` | D6, #0805, #0808 | `populate full` (Session s4 with exiter Tabs x42/x43 gated on `replacement detected` / `resumed from handoff`, a 24 h Reminder on s3), `trigger <mode>` | the 12 above, `exit-status`, `reminder-kept`, and onquit `quit-alert` (`confirmQuit` stays at its default) |
+| `update` | D6, #0805, #0808 | `populate full` (Session s4 with exiter Tabs x42/x43 gated on `replacement detected` / `resumed from handoff`, a 24 h Reminder on s3), `trigger <mode>` | the 12 above, `exit-status`, `reminder-kept`, `launched-once`, `topology-live`, and onquit `quit-alert` (`confirmQuit` stays at its default) |
 | `downgrade` | D3 handoff | `trigger relaunch downgrade` (records B's `--handoff-versions` in `b-probe.txt`) | `incompatible-logged`, `no-exec`, `old-host-gone`, `old-shells-reaped`, `new-host`, `fresh-in-new-host`, `topology`, `project-link`, `app-version`, `crashes` |
 | `protocol` | D3 protocol | `mismatch` (`hostProtocolVersionOverride 2`, a new Tab `mm1`), `recover` | `mismatch-logged`, `no-crash`, `host-kept`, `new-tab-not-in-host`, `recovered/*` |
 | `exec-fail` | D4 | `swap-unexec` (B from the DMG, `chmod -x` BattyHost, swapped into `/Applications`), `recover-exec` (`chmod +x`, quit, reopen) | `refused-logged`, `no-exec-while-unexecutable`, `host-kept`, `probe-rate` (metric only), `recovered`, `crashes` |
@@ -845,6 +845,36 @@ before building (for example `load --yes-minutes 10`, hence the default of 4).
 line must match exactly once or the run is an ERROR. `packages.txt` and
 `run.txt` record `b_patch=`, and `--reuse-packages` refuses packages whose
 `b_patch` doesn't match the scenarios asked for.
+
+**From a shipped version (#1293).** `--from <commit-ish>` builds A from another commit than B, for
+example `--from v1.6.6 --ref release/1.6`, so that the update users get is what runs. Only `--scenario
+update`, in both modes.
+
+- **SlidingTabs.** A tree with #1015 (`5437b18d91`) builds with SlidingTabs' `HEAD`, which must contain
+  `74c6592`. An older one, so also every release up to 1.6.6, builds with `0b532f5`.
+- **Refused before anything is built:** the same tree twice, a version older than A's as B, and an A that
+  lacks something the guest steps or the checks use (a log line, a CLI verb, the update hook, a profile).
+- **One more check, `old-helper-handoff`.** The helper that hands over is the *old* one: before the update
+  the running helper has the cdhash of A's package. It must log its
+  `exec … --resume`, and the new one `resumed from handoff`. If it ended every terminal instead, that is
+  the run's detail: helpers up to 1.6.6 ask the new one once, for 5 seconds, and then give up.
+- **Not applicable.** B's layout file can have fields that A never wrote, such as `projectBases`. They are
+  listed as `N/A topology/new-fields: …`, also in the `CHECK SPARKLE:` line, and never count as passed.
+  Everything that A did save must still be there.
+
+`launched-once`, in every `update` run, fails when a Tab's program was started a second time or Batty was
+opened twice. `topology-live` compares what `batty list` says before and after: the saved layout alone could
+still be the file that A wrote.
+
+**One run at a time in the work folder.** A run that builds takes the lock `build/sparkle-tests/work.lock`,
+or ends with `CHECK SPARKLE: ERROR (another run, or a build that it left, uses …)`. The build inherits the
+lock, so after a `kill -9` of the runner it holds until that build has ended. An interrupted runner ends its
+build, by the process group that it started, before it exits. `tools/sparkle-runner-selftest.py` tests this
+with a stand-in for the build; it signs nothing.
+
+`--packages-only` builds and keeps the packages without a VM and ends with `CHECK SPARKLE: ERROR (packages
+only: …)`, exit 2. `--reuse-packages <run-id>` with the same `--from` and `--ref` then tests them;
+packages of other commits are refused.
 
 **Output.** `build/sparkle-tests/<run-id>/`: `run.txt`, `host/` (build logs,
 `packages.txt`, `appcast.xml`, `ed25519.pub`), `<mode>/` (`tart-run.log`,

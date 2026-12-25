@@ -19,6 +19,7 @@
 #      BattyHost (#0696).
 #   2. Generate a throwaway Ed25519 key into a temp folder
 #      (tools/sparkle-test-key.swift; never the Keychain).
+#      Take the lock on the work folder: one run builds in it at a time.
 #   3. Export the commit into build/sparkle-tests/work/{A,B}/Batty with
 #      SlidingTabs beside it, and build A then B (build number A+1) with the
 #      test feed URL and public key. Check both packages: feed, key, versions,
@@ -49,14 +50,23 @@
 # Each scenario's step bounds must sum to at most 38 minutes, or the run is
 # refused before anything is built or cloned. --dry-run prints the plan.
 #
+# --from <commit-ish> (#1293) builds A from another commit, for example the tag
+# of a shipped version, so the update that users get is what runs. --ref and
+# --merge then name B alone. Only with --scenario update. Each tree is built with
+# the SlidingTabs commit of its time (see slidingtabs_for).
+#
+# --packages-only builds and keeps the packages without touching a VM; a later
+# --reuse-packages <run-id> with the same --from and --ref tests them.
+#
 # Usage:
-#   tools/run-sparkle-update-vm.sh [--ref <commit-ish>] [--merge <ref>]... \
+#   tools/run-sparkle-update-vm.sh [--from <commit-ish>] [--ref <commit-ish>] [--merge <ref>]... \
 #       [--scenario <list>] [--mode relaunch|onquit|both] \
 #       [--b-handoff-version <n>] [--load-tabs <n>] [--yes-minutes <n>] \
-#       [--clean] [--keep-packages] [--reuse-packages <run-id>] [--dry-run]
+#       [--clean] [--keep-packages] [--packages-only] [--reuse-packages <run-id>] [--dry-run]
 #
 #   tools/run-sparkle-update-vm.sh --ref issue/0696 --merge main
-#   tools/run-sparkle-update-vm.sh --reuse-packages <run-id> --scenario protocol,exec-fail
+#   tools/run-sparkle-update-vm.sh --reuse-packages <run-id> --ref <the same> --scenario protocol,exec-fail
+#   tools/run-sparkle-update-vm.sh --from v1.6.6 --ref release/1.6
 #
 # Results: build/sparkle-tests/<run-id>/ (never the private key).
 
@@ -109,20 +119,35 @@ GUEST_MEM_MB=12288
 BOOT_TIMEOUT_SECS=120
 BUILD_HOST_SECS=3600
 SLIDINGTABS_REPO="${REPO:h}/SlidingTabs"
+# Batty needs SlidingTabs 74c6592 since #1015; before it, and on the releases up
+# to 1.6.6, it was built with 0b532f5 (issues/1015.md, docs/ui-testing-vm.md).
+SLIDINGTABS_ADOPTED_BY="5437b18d91"
+SLIDINGTABS_NEW="74c65924b84326a7ea38e3d7d8bc8f2c91bbeaea"
+SLIDINGTABS_OLD="0b532f5"
 WORK="$REPO/build/sparkle-tests/work"
+BUILD_CMD=(./build.sh package --sign)
+# tools/sparkle-runner-selftest.py only: another program in place of the signed
+# build, in a work folder of its own. Such a run ends as an ERROR after it.
+STAND_IN="${BATTY_SPARKLE_STAND_IN_BUILD:-}"
+if [[ -n "$STAND_IN" ]]; then
+  WORK="${BATTY_SPARKLE_STAND_IN_WORK:?BATTY_SPARKLE_STAND_IN_BUILD needs it}"
+  BUILD_CMD=("$STAND_IN")
+fi
 APP_NAME="Batty Beta.app"
 GUEST_TOOL="/bin/zsh '/Volumes/My Shared Files/run/tools/vm-guest-sparkle.sh'"
 
-REF="HEAD"; MERGES=(); MODE="both"; CLEAN=0; KEEP=0; REUSE=""; DRY=0
+REF="HEAD"; FROM=""; PACKAGES_ONLY=0; MERGES=(); MODE="both"; CLEAN=0; KEEP=0; REUSE=""; DRY=0
 SCENARIO_ARG="update"; B_HANDOFF=""; LOAD_TABS=40; YES_MINUTES=4
 BUDGET_SECS=$(( 38 * 60 ))
 while (( $# )); do
   case "$1" in
     --ref) REF="${2:?--ref needs a value}"; shift 2 ;;
+    --from) FROM="${2:?--from needs a value}"; shift 2 ;;
     --merge) MERGES+=("${2:?--merge needs a value}"); shift 2 ;;
     --mode) MODE="${2:?}"; shift 2 ;;
     --clean) CLEAN=1; shift ;;
     --keep-packages) KEEP=1; shift ;;
+    --packages-only) PACKAGES_ONLY=1; shift ;;
     --reuse-packages) REUSE="${2:?}"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --scenario) SCENARIO_ARG="${2:?--scenario needs a value}"; shift 2 ;;
@@ -153,6 +178,16 @@ if (( ${SCENARIOS[(Ie)downgrade]} )); then
 else
   [[ -z "$B_HANDOFF" ]] || fail "--b-handoff-version applies only to --scenario downgrade"
   B_PATCH=""
+fi
+
+if [[ -n "$FROM" ]]; then
+  # The other scenarios are about one version, or patch or swap in a B that
+  # their guest steps know.
+  [[ "${SCENARIOS[*]}" == update ]] || fail "--from works only with --scenario update"
+fi
+if (( PACKAGES_ONLY )); then
+  [[ -z "$REUSE" ]] || fail "--packages-only builds packages and --reuse-packages builds none: use one of them"
+  KEEP=1
 fi
 
 # Clone list: "<scenario>|<mode>|<checker --after>|<step:secs>..." (bounds in seconds).
@@ -197,11 +232,14 @@ STAGE=""
 SHARE=""
 LEASE_ID=""
 
+CLEANED=0
 cleanup() {
-  local rc=$?
+  local rc=${1:-$?}
+  (( CLEANED++ )) && return
   set +e
   trap - EXIT
   trap '' INT TERM HUP
+  vm_adopt_group
   log "Cleaning up (exit $rc)"
   vm_lease_release
   if [[ -n "${TEST_PID:-}" ]]; then vm_bounded_kill "$TEST_PID" "step"; unset TEST_PID; fi
@@ -216,12 +254,28 @@ cleanup() {
   exit $?
 }
 trap cleanup EXIT
+# Called here and not left to `exit`: zsh 5.9 skips the EXIT trap when a signal
+# trap exits while a function runs, and nearly all waiting is in functions.
+trap 'INTERRUPTED=1; cleanup 129' HUP
+trap 'INTERRUPTED=1; cleanup 130' INT
+trap 'INTERRUPTED=1; cleanup 143' TERM
 
 # --- 1. Ref, merges, preflight ------------------------------------------------
 
-command -v tart-golden >/dev/null 2>&1 || fail "tart-golden not found"
-GOLDEN="$(tart-golden require --xcode 27.0)" || fail "tart-golden require --xcode 27.0 failed"
-command -v tart >/dev/null || fail "Tart is not installed"
+GOLDEN="none"
+if (( ! PACKAGES_ONLY )); then
+  command -v tart-golden >/dev/null 2>&1 || fail "tart-golden not found"
+  # Its `tart list | grep -q` under pipefail now and then says that an image
+  # which is there is missing (#1293), so one refusal isn't an answer.
+  GOLDEN=""
+  for try in {1..5}; do
+    GOLDEN="$(tart-golden require --xcode 27.0 2>"$RESULTS_DIR/host/tart-golden.txt")" && break
+    GOLDEN=""
+  done
+  cat "$RESULTS_DIR/host/tart-golden.txt" >&2
+  [[ -n "$GOLDEN" ]] || fail "tart-golden require --xcode 27.0 failed"
+  command -v tart >/dev/null || fail "Tart is not installed"
+fi
 [[ -d "$SLIDINGTABS_REPO/.git" ]] || fail "SlidingTabs repo not found at $SLIDINGTABS_REPO"
 
 SHA="$(git -C "$REPO" rev-parse --verify "$REF^{commit}")" || fail "cannot resolve --ref $REF"
@@ -235,19 +289,70 @@ for m in "${MERGES[@]}"; do
 done
 log "Testing $SHA ($REF${MERGES:+ with ${MERGES[*]}})"
 
-git -C "$REPO" show "${SHA}:scripts/build-beta.sh" | grep -q BATTY_BETA_FEED_URL || fail "ref predates #0715"
-git -C "$REPO" grep -q BATTY_BETA_SPARKLE_AUTO "$SHA" -- BattyKit || fail "ref lacks the #0714 hook"
-git -C "$REPO" ls-tree -d "$SHA" BattyKit/Sources/BattyHost | grep -q . || fail "ref has no BattyHost (#0696)"
+marketing_version() { git -C "$REPO" show "$1:Configuration/App.xcconfig" | sed -n 's/^MARKETING_VERSION *= *//p' | head -1; }
+A_SHA="$SHA"
+[[ -z "$FROM" ]] || A_SHA="$(git -C "$REPO" rev-parse --verify "$FROM^{commit}")" || fail "cannot resolve --from $FROM"
+A_VERSION="$(marketing_version "$A_SHA")"; B_VERSION="$(marketing_version "$SHA")"
+[[ -n "$A_VERSION" && -n "$B_VERSION" ]] || fail "no MARKETING_VERSION in Configuration/App.xcconfig"
+A_TREE="$(git -C "$REPO" rev-parse "$A_SHA^{tree}")"; B_TREE="$(git -C "$REPO" rev-parse "$SHA^{tree}")"
+
+preflight_ref() {  # preflight_ref <commit> <name for messages>
+  git -C "$REPO" grep -q BATTY_BETA_FEED_URL "$1" -- scripts/build-beta.sh || fail "$2 predates #0715"
+  git -C "$REPO" grep -q BATTY_BETA_SPARKLE_AUTO "$1" -- BattyKit || fail "$2 lacks the #0714 hook"
+  git -C "$REPO" ls-tree -d "$1" BattyKit/Sources/BattyHost | grep -q . || fail "$2 has no BattyHost (#0696)"
+}
+preflight_ref "$SHA" ref
 log "Preflight: ref OK (#0715 variables, #0714 hook, BattyHost present)"
+
+# slidingtabs_for <commit>: the SlidingTabs commit that its tree builds with.
+slidingtabs_for() {
+  local st
+  if git -C "$REPO" merge-base --is-ancestor "$SLIDINGTABS_ADOPTED_BY" "$1"; then
+    st="$(git -C "$SLIDINGTABS_REPO" rev-parse HEAD)" || return 1
+    git -C "$SLIDINGTABS_REPO" merge-base --is-ancestor "$SLIDINGTABS_NEW" "$st" || return 1
+  else
+    st="$(git -C "$SLIDINGTABS_REPO" rev-parse --verify --quiet "$SLIDINGTABS_OLD^{commit}")" || return 1
+  fi
+  print -r -- "$st"
+}
+A_ST="$(slidingtabs_for "$A_SHA")" || fail "$SLIDINGTABS_REPO doesn't have the SlidingTabs commit that A needs ($SLIDINGTABS_OLD, or a HEAD with ${SLIDINGTABS_NEW[1,7]})"
+ST_SHA="$(slidingtabs_for "$SHA")" || fail "$SLIDINGTABS_REPO doesn't have the SlidingTabs commit that B needs ($SLIDINGTABS_OLD, or a HEAD with ${SLIDINGTABS_NEW[1,7]})"
+
+if [[ -n "$FROM" ]]; then
+  [[ "$A_TREE" != "$B_TREE" ]] || fail "--from $FROM and --ref $REF are the same: leave --from out"
+  [[ "$(print -l -- "$A_VERSION" "$B_VERSION" | sort -V | tail -1)" == "$B_VERSION" ]] \
+    || fail "--from is $A_VERSION and --ref is $B_VERSION: Sparkle never goes back to an older version"
+  preflight_ref "$A_SHA" "--from $FROM"
+  # What the guest steps and the checks use of A. An A without one of these is
+  # refused here, so that no check has to be left out.
+  while IFS='|' read -r what pattern; do
+    git -C "$REPO" grep -q -F -e "$pattern" "$A_SHA" -- BattyKit/Sources || fail "--from $FROM has no $what: this runner can't test it"
+  done <<'NEEDS'
+check notification|co.sstools.Batty.beta.sparkle-auto.check
+helper log line `replacement detected`|replacement detected
+helper log line `reaped session=`|reaped session=
+helper log line `exec ... --resume`| --resume \(
+saved layout|"terminal-layout.json"
+CLI verb `project create --background-file`|background-file
+CLI verb `session remind`|commandName: "remind"
+CLI verb `session focus`|commandName: "focus"
+CLI verb `ping`|commandName: "ping"
+NEEDS
+  for f in Configuration/Profiles/Batty_Beta.provisionprofile Configuration/co.sstools.Batty.beta.host.plist Configuration/co.sstools.Batty.beta.broker.plist; do
+    git -C "$REPO" cat-file -e "$A_SHA:$f" 2>/dev/null || fail "--from $FROM has no $f"
+  done
+  log "Updating from $A_VERSION ($A_SHA, SlidingTabs ${A_ST[1,7]}) to $B_VERSION ($SHA, SlidingTabs ${ST_SHA[1,7]})"
+  log "Preflight: --from OK"
+fi
 
 free_kb=$(df -k / | awk 'NR == 2 { print $4 }')
 (( free_kb / 1024 / 1024 >= 40 )) || fail "Only $((free_kb / 1024 / 1024)) GiB free on / — need at least 40 GiB"
 
-ST_SHA="$(git -C "$SLIDINGTABS_REPO" rev-parse HEAD)"
 {
   print "ref=$REF"; print "sha=$SHA"; print "parents=$PARENTS"; print "slidingtabs=$ST_SHA"
   print "feed=$FEED_URL"; print "golden=$GOLDEN"; print "modes=${MODES[*]}"
   print "scenarios=${SCENARIOS[*]}"; print "b_patch=$B_PATCH"
+  print "from=$FROM"; print "a_sha=$A_SHA"; print "a_slidingtabs=$A_ST"; print "a_version=$A_VERSION"; print "b_version=$B_VERSION"
 } > "$RESULTS_DIR/run.txt"
 
 if (( DRY )); then
@@ -265,7 +370,7 @@ if (( DRY )); then
       || fail "B patch: HostHandoffVersion lines not found exactly once at $SHA"
     log "Preflight: B patch target found exactly once"
   fi
-  log "Would build A and B${B_PATCH:+ (B patched: $B_PATCH)} from $SHA in $WORK/{A,B}, golden $GOLDEN, clones ${LABELS[*]}"
+  log "Would build A and B${B_PATCH:+ (B patched: $B_PATCH)} ${FROM:+(A $A_VERSION from $A_SHA) }from $SHA in $WORK/{A,B}, golden $GOLDEN, clones ${LABELS[*]}"
   CHECK_LINE="CHECK SPARKLE: ERROR (dry run: nothing tested)"
   exit 2
 fi
@@ -278,9 +383,27 @@ if [[ -n "$REUSE" ]]; then
   [[ -f "$PKG/A.zip" && -f "$PKG/B.dmg" && -f "$PKG/appcast.xml" && -f "$PKG/packages.txt" ]] || fail "no packages in run $REUSE (was it run with --keep-packages?)"
   have_patch="$(sed -n 's/^b_patch=//p' "$PKG/packages.txt" | head -1)"
   [[ "$have_patch" == "$B_PATCH" ]] || fail "run $REUSE has B patch '${have_patch}', these scenarios need '${B_PATCH}'"
+  # Packages kept before #1293 name no trees: both are of one commit.
+  have_a="$(sed -n 's/^a_tree=//p' "$PKG/packages.txt" | head -1)"; have_b="$(sed -n 's/^b_tree=//p' "$PKG/packages.txt" | head -1)"
+  if [[ -n "$FROM" ]]; then
+    [[ "$have_a" == "$A_TREE" && "$have_b" == "$B_TREE" ]] || fail "run $REUSE has packages of other commits than --from $FROM and --ref $REF"
+  else
+    [[ "$have_a" == "$have_b" ]] || fail "run $REUSE has an A of another version: name it with --from"
+    [[ -z "$have_b" || "$have_b" == "$B_TREE" ]] || fail "run $REUSE has packages of another commit than --ref $REF"
+    [[ -n "$have_b" ]] || log "WARNING: run $REUSE doesn't say which commit its packages are of; $SHA is only what was asked for"
+  fi
   cp "$PKG/appcast.xml" "$PKG/ed25519.pub" "$PKG/packages.txt" "$RESULTS_DIR/host/"
   log "Reusing packages from $REUSE"
 else
+  # Two runs in one work folder build over each other's sources. The lock is on
+  # an open file that the build inherits, so it also holds while the build of a
+  # run that was killed goes on, and it can't be left behind.
+  mkdir -p "${WORK:h}"
+  exec {LOCK_FD}>>"$WORK.lock"
+  if ! /usr/bin/perl -e 'use Fcntl ":flock"; open(my $h, ">>&=", $ARGV[0]) or die $!; exit(flock($h, LOCK_EX | LOCK_NB) ? 0 : 1)' "$LOCK_FD"; then
+    fail "another run, or a build that it left, uses $WORK ($(head -1 "$WORK.lock")): wait for it"
+  fi
+  print -r -- "runner pid $$, run $RUN_ID" > "$WORK.lock"
   (( CLEAN )) && rm -rf "$WORK"
   rm -rf "$PKG"; mkdir -p "$PKG"
   KEYDIR="$(mktemp -d "${TMPDIR:-/tmp}/sparkle-key.XXXXXX")"
@@ -298,8 +421,10 @@ else
     mkdir -p "$tree/Batty" "$tree/SlidingTabs"
     find "$tree/Batty" -mindepth 1 -maxdepth 1 ! -name beta-build -exec rm -rf {} +
     rm -rf "$tree/SlidingTabs"; mkdir -p "$tree/SlidingTabs"
-    git -C "$REPO" archive "$SHA" | tar -x -C "$tree/Batty"
-    git -C "$SLIDINGTABS_REPO" archive HEAD | tar -x -C "$tree/SlidingTabs"
+    commit="$SHA"; st="$ST_SHA"
+    [[ $v == A ]] && { commit="$A_SHA"; st="$A_ST"; }
+    git -C "$REPO" archive "$commit" | tar -x -C "$tree/Batty"
+    git -C "$SLIDINGTABS_REPO" archive "$st" | tar -x -C "$tree/SlidingTabs"
     if [[ $v == B && -n "$B_HANDOFF" ]]; then
       # Only this exported tree changes; each edit must match exactly once, so
       # a refactor breaks the run loudly instead of testing nothing.
@@ -313,13 +438,13 @@ else
       log "B patched: HostHandoffVersion current = readable = $B_HANDOFF"
     fi
     num=$BUILD_A; [[ $v == B ]] && num=$BUILD_B
-    log "Building $v (build $num) in $tree/Batty -- ./build.sh package --sign (log: host/build-$v.log)"
-    ( cd "$tree/Batty" && env BATTY_BETA_FEED_URL="$FEED_URL" BATTY_BETA_ED_PUBLIC_KEY="$PUB" \
-        BATTY_BETA_BUILD_NUMBER="$num" ./build.sh package --sign ) > "$RESULTS_DIR/host/build-$v.log" 2>&1 &
-    TEST_PID=$!
+    log "Building $v (build $num) in $tree/Batty -- ${BUILD_CMD[*]} (log: host/build-$v.log)"
+    vm_start_group /usr/bin/env BATTY_BETA_FEED_URL="$FEED_URL" BATTY_BETA_ED_PUBLIC_KEY="$PUB" BATTY_BETA_BUILD_NUMBER="$num" \
+      /bin/zsh -c 'cd "$1" && shift && exec "$@"' build "$tree/Batty" "${BUILD_CMD[@]}" > "$RESULTS_DIR/host/build-$v.log" 2>&1
     vm_wait_bounded $BUILD_HOST_SECS "build $v"
     (( step_rc == 0 )) || fail "build $v failed (rc=$step_rc, see host/build-$v.log)"
   done
+  [[ -z "$STAND_IN" ]] || fail "stand-in build: nothing was packaged"
 
   APP_A="$WORK/A/Batty/beta-build/Products/$APP_NAME"
   APP_B="$WORK/B/Batty/beta-build/Products/$APP_NAME"
@@ -327,10 +452,12 @@ else
   hostinfo() { codesign -dvvv "$1/Contents/Resources/bin/BattyHost" 2>&1; }
   {
     print "b_patch=$B_PATCH"
+    print "a_tree=$A_TREE"; print "b_tree=$B_TREE"
     for v in A B; do
       app="$WORK/$v/Batty/beta-build/Products/$APP_NAME"
       print "== $v: $app"
       print "CFBundleVersion=$(pl "$app" CFBundleVersion)"
+      print "CFBundleShortVersionString=$(pl "$app" CFBundleShortVersionString)"
       print "SUFeedURL=$(pl "$app" SUFeedURL)"
       print "SUPublicEDKey=$(pl "$app" SUPublicEDKey)"
       hostinfo "$app" | grep -E '^(Identifier|TeamIdentifier|CDHash|Authority)='
@@ -344,10 +471,11 @@ else
     codesign --verify --deep --strict "$app" || fail "codesign --verify failed for $app"
   done
   [[ "$(pl "$APP_A" CFBundleVersion)" == "$BUILD_A" && "$(pl "$APP_B" CFBundleVersion)" == "$BUILD_B" ]] || fail "package build numbers"
+  [[ "$(pl "$APP_A" CFBundleShortVersionString)" == "$A_VERSION" && "$(pl "$APP_B" CFBundleShortVersionString)" == "$B_VERSION" ]] || fail "package versions"
   HA="$(hostinfo "$APP_A" | awk -F= '/^CDHash=/ {print $2}')"
   HB="$(hostinfo "$APP_B" | awk -F= '/^CDHash=/ {print $2}')"
   [[ -n "$HA" && "$HA" != "$HB" ]] || fail "BattyHost cdhashes of A and B are identical"
-  log "Packages OK: A=$BUILD_A B=$BUILD_B, BattyHost cdhash A=$HA B=$HB"
+  log "Packages OK: A=$A_VERSION ($BUILD_A) B=$B_VERSION ($BUILD_B), BattyHost cdhash A=$HA B=$HB"
 
   STAGE="$(mktemp -d "${TMPDIR:-/tmp}/sparkle-b.XXXXXX")"
   ditto "$APP_B" "$STAGE/$APP_NAME"
@@ -380,6 +508,14 @@ B_HASH="$(awk -F= '/^== B/ {b=1} b && /^CDHash=/ {print $2; exit}' "$PKG/package
 A_BUILD="$(awk -F= '/^== A/ {a=1} /^== B/ {a=0} a && /^CFBundleVersion=/ {print $2; exit}' "$PKG/packages.txt")"
 A_HASH="$(awk -F= '/^== A/ {a=1} /^== B/ {a=0} a && /^CDHash=/ {print $2; exit}' "$PKG/packages.txt")"
 [[ -n "$B_BUILD" && -n "$B_HASH" && -n "$A_BUILD" && -n "$A_HASH" ]] || fail "cannot read A's and B's builds and host cdhashes from the packages"
+
+if (( PACKAGES_ONLY )); then
+  mkdir -p "$RESULTS_DIR/packages"
+  cp "$PKG"/{A.zip,B.dmg,appcast.xml,ed25519.pub,packages.txt} "$RESULTS_DIR/packages/"
+  log "Packages kept: --reuse-packages $RUN_ID"
+  CHECK_LINE="CHECK SPARKLE: ERROR (packages only: nothing tested; go on with --reuse-packages $RUN_ID)"
+  exit 2
+fi
 
 # --- 5. Slot, disk, memory, lease ------------------------------------------------
 
@@ -430,7 +566,15 @@ for cl in "${CLONES[@]}"; do
       gout="$out/step-${cmd// /-}.out"
       tart exec "$CLONE" /bin/zsh -lc "$GUEST_TOOL $cmd" > "$gout" 2>&1 &
       TEST_PID=$!; vm_wait_bounded "$secs" "$cmd"
-      if (( step_rc != 0 )) && [[ "$cmd" != collect ]]; then
+      if [[ "$cmd" == collect ]]; then
+        # Its files are read by checks that take a missing one for "nothing
+        # happened", such as the crash reports.
+        crc=$step_rc
+        pull
+        [[ $crc == 0 && -f "$out/guest/collected.txt" ]] || { mstatus=ERROR; detail="collect: exit $crc, or its files didn't arrive"; }
+        continue
+      fi
+      if (( step_rc != 0 )); then
         mstatus=ERROR
         detail="$(grep -h '^GUEST-ERROR: ' "$gout" | tail -1 | sed 's/^GUEST-ERROR: //')"
         [[ -n "$detail" ]] || { pull; detail="$(grep -h "^GUEST-ERROR: " "$out"/guest/*.log 2>/dev/null | tail -1 | sed "s/^GUEST-ERROR: //")"; }
@@ -460,16 +604,17 @@ for cl in "${CLONES[@]}"; do
     esac
     python3 -I "$REPO/tools/sparkle-update-check.py" --scenario "$sc" --mode "$cm" --baseline "$g/baseline" --after "$after_dir" \
       --logs "$g/logs" --crashes "$g/crashes" --guest "$g" --expect-build "$exp_build" --b-host-cdhash "$exp_hash" \
-      --trigger-time "$(cat "$g/trigger-time.txt" 2>/dev/null)" --out "$out" > "$out/checker.out" 2>&1
+      ${FROM:+--from-version} ${FROM:+$A_VERSION} --a-host-cdhash "$A_HASH" --trigger-time "$(cat "$g/trigger-time.txt" 2>/dev/null)" --out "$out" > "$out/checker.out" 2>&1
     crc=$?
     cat "$out/checker.out" | sed "s/^/    [$m] /"
     case $crc in
       0) mstatus=PASSED ;;
       1) mstatus=FAILED
-         detail="$(python3 -c 'import json,sys; print(next(c["detail"] for c in json.load(open(sys.argv[1])) if not c["passed"]))' "$out/checks.json")" ;;
+         detail="$(python3 -c 'import json,sys; print(next(c["detail"] for c in json.load(open(sys.argv[1])) if c["passed"] is False))' "$out/checks.json")" ;;
       *) mstatus=ERROR; detail="checker: $(tail -1 "$out/checker.out")" ;;
     esac
     [[ -f "$g/warnings.txt" ]] && log "[$m] WARNING: $(tr '\n' ' ' < "$g/warnings.txt")"
+    [[ -f "$out/not-applicable.txt" ]] && WARNS+=("$m: NOT APPLICABLE $(tr '\n' ' ' < "$out/not-applicable.txt" | sed 's/ $//')")
     [[ -f "$out/warnings.txt" ]] && WARNS+=("$m: WARN $(tr '\n' ' ' < "$out/warnings.txt" | sed 's/ $//')")
   fi
   log "[$m] $mstatus${detail:+ ($detail)}"
