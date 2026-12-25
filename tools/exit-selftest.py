@@ -306,6 +306,21 @@ def build(scripts):
             if "--verbose" in action and "** BUILD SUCCEEDED **" not in next((b.repo / "build/checks").glob("*.log")).read_text():
                 problems.append("the log isn't complete")
             expect(f"build.sh {' '.join(action)}, passed", problems)
+    for action in (["terminate"], ["clean", "terminate"]):
+        with bench() as b:
+            for name in ("pkill", "killall", "pgrep", "osascript", "xcodebuild"):
+                b.stand_in(name, '#!/bin/zsh -f\nprint -r -- "${0:t} $*" >> @DIR@/called\n')
+            before = b.active.stat().st_mtime_ns
+            rc, out = b.end(b.start("build.sh", *action))
+            called = b.dir / "called"
+            problems = wrong(b, None) + ([] if rc == 2 else [f"exit {rc}"])
+            if called.exists():
+                problems.append(f"called {called.read_text()!r}")
+            if b.active.stat().st_mtime_ns != before:
+                problems.append("Active.xcconfig was written")
+            if len(out) != 1 or "Cmd-Q" not in out[0]:
+                problems.append(out)
+            expect(f"build.sh {' '.join(action)}, which was removed, ends nothing", problems)
 
 
 # --- The VM runners --------------------------------------------------------------------

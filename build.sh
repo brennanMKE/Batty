@@ -22,7 +22,6 @@
 #                                  strict-concurrency errors before a VM run;
 #                                  builds nothing, signs nothing, runs no xctest
 #   ./build.sh run                 build, then launch the built Batty Beta.app
-#   ./build.sh terminate           quit a running Batty Beta (never touches Prod)
 #   ./build.sh release [args]      build with the Prod scheme, for release only
 #   ./build.sh package [--sign [--notarize]]
 #                                  package a Batty Beta.app to install alongside Prod;
@@ -183,6 +182,12 @@ run_check() {
     CHECK_STAGE=""
     return $check_rc
 }
+
+if (( ${ARGS[(Ie)terminate]} )); then
+    # At any position: xcodebuild would get the word as an action.
+    print -u2 "build.sh: terminate was removed: quit Batty Beta with Cmd-Q"
+    exit 2
+fi
 
 if [[ "$ACTION" == "ui-typecheck" ]]; then
     # #0442: the BattyUITests target refuses to build outside a Tart VM
@@ -354,16 +359,6 @@ case "$ACTION" in
             exit 1
         fi
         open "$APP_PATH/$BETA_APP_NAME.app"
-        ;;
-
-    terminate)
-        # Only ever the Beta app: the Prod app is the user's live session
-        # and this script must never signal it.
-        if pkill -x "$BETA_APP_NAME"; then
-            print "$BETA_APP_NAME terminated."
-        else
-            print -u2 "$BETA_APP_NAME is not running."
-        fi
         ;;
 
     *)
