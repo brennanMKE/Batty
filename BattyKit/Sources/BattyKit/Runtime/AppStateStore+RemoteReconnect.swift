@@ -42,10 +42,14 @@ extension AppStateStore {
     func remoteReconnectPlacement(pin: String, terminalID: String, labels: [String: String]?, in window: WindowRuntime?) -> RemoteReconnectPlacement? {
         let labels = labels ?? remoteTerminalRegistry.placementLabels(pin: pin, terminalID: terminalID) ?? [:]
         let projectID = labels[ProjectSlotRequest.projectLabel].flatMap(UUID.init(uuidString:))
+        let sessions = sessionsPreferring(window)
+        if let member = runMember(terminalID, pin: pin, labels: labels, among: sessions),
+           let placement = runPlacement(in: member.session, pin: pin, terminalID: terminalID) {
+            return placement
+        }
         if let projectID {
-            let sessions = sessionsPreferring(window)
             if let slot = labels[ProjectSlotRequest.slotLabel], let parsed = ProjectSlotRequest.parseSlot(slot),
-               let session = sessions.first(where: { $0.projectID == projectID && $0.remoteHome?.server.pin == pin }),
+               let session = sessions.first(where: { $0.projectID == projectID && $0.remoteHome?.server.pin == pin && $0.run == nil }),
                let placement = slotPlacement(in: session, pin: pin, projectID: projectID, slot: slot, paneIndex: parsed.pane) {
                 return placement
             }
@@ -67,23 +71,29 @@ extension AppStateStore {
     /// picks, selects its Session and Tab, and brings their Window forward if
     /// it isn't `window`. A stopped slot Tab is
     /// replaced in place. `isAgreed`: the user chose this terminal, which a
-    /// program in one of ours started, for this Tab. Call from user-event handlers.
+    /// program in one of ours started, for this Tab. `isRunMember`: it belongs to
+    /// a running Project, also when no open Session shows that. Call from user-event handlers.
     @discardableResult
-    func reattachRemoteTerminal(on server: RemoteServerRef, terminalID: String, labels: [String: String]?, request: RemoteTerminalRequest, isAgreed: Bool = false, in window: WindowRuntime?) -> TabRuntime? {
+    func reattachRemoteTerminal(on server: RemoteServerRef, terminalID: String, labels: [String: String]?, request: RemoteTerminalRequest, isAgreed: Bool = false, isRunMember: Bool = false, in window: WindowRuntime?) -> TabRuntime? {
         guard remoteTerminalsEnabled,
               let placement = remoteReconnectPlacement(pin: server.pin, terminalID: terminalID, labels: labels, in: window) else { return nil }
-        var spec = remoteTabSpecFactory(server, request)
-        spec.isAgreed = isAgreed
+        let member = runMember(terminalID, pin: server.pin, labels: labels, among: sessionsPreferring(window))
+        let spec = reopenSpec(server, request, isAgreed: isAgreed, isRunMember: isRunMember || member != nil)
         let tab: TabRuntime?
         if case .fillSlot(let paneID, let replacing?) = placement,
            let (_, pane) = locatePane(id: paneID), let index = pane.tabs.firstIndex(where: { $0.id == replacing }) {
             // Add first, close second, so the Pane never empties and collapses.
             tab = openRemoteTerminal(spec, inPaneID: paneID, at: index)
-            if tab != nil { closeTabUnrecorded(id: replacing) }
+            if tab != nil {
+                remoteTabsBeingReplaced.insert(replacing)
+                closeTabUnrecorded(id: replacing)
+                remoteTabsBeingReplaced.remove(replacing)
+            }
         } else {
             tab = openRemoteTerminal(spec, inPaneID: placement.paneID)
         }
         guard let tab else { return nil }
+        if let member { mark(tab, as: member) }
         revealTab(id: tab.id, from: window)
         logger.notice("reattached remote tab \(tab.id, privacy: .public) by \(placement.ruleName, privacy: .public) on \(server.logLabel, privacy: .public)")
         return tab
@@ -109,7 +119,7 @@ extension AppStateStore {
     func reconnectLastRemoteTerminal(in window: WindowRuntime) -> TabRuntime? {
         guard let target = reconnectLastTarget() else { return nil }
         let fromClosed = target == lastClosedRemoteTab
-        guard let tab = reconnectRemoteTerminal(server: target.server, terminalID: target.terminalID, role: target.role, in: window) else { return nil }
+        guard let tab = reconnectRemoteTerminal(server: target.server, terminalID: target.terminalID, role: target.role, isRunMember: target.isRunMember, in: window) else { return nil }
         if fromClosed { lastClosedRemoteTab = nil }
         logger.notice("reconnect last remote terminal from \(fromClosed ? "closed" : "disconnected", privacy: .public): tab \(tab.id, privacy: .public) as \(target.role.rawValue, privacy: .public) on \(target.server.logLabel, privacy: .public)")
         return tab
@@ -120,13 +130,13 @@ extension AppStateStore {
     /// never takes control from a client that took it meanwhile. Call from
     /// user-event handlers.
     @discardableResult
-    func reconnectRemoteTerminal(server: RemoteServerRef, terminalID: String, role: TerminalRole, in window: WindowRuntime?) -> TabRuntime? {
+    func reconnectRemoteTerminal(server: RemoteServerRef, terminalID: String, role: TerminalRole, isRunMember: Bool = false, in window: WindowRuntime?) -> TabRuntime? {
         if let open = remoteTabs().first(where: { $0.remote?.terminalID == terminalID && $0.remote?.server.pin == server.pin }) {
             revealTab(id: open.id, from: window)
             return open
         }
         return reattachRemoteTerminal(on: server, terminalID: terminalID, labels: nil,
-                                      request: .restore(terminalID: terminalID, savedRole: role), in: window)
+                                      request: .restore(terminalID: terminalID, savedRole: role), isRunMember: isRunMember, in: window)
     }
 
     /// The Command Palette's Reconnect entries: every disconnected terminal,
@@ -141,6 +151,22 @@ extension AppStateStore {
         let first = window.map(\.sessions) ?? []
         let rest = windows.filter { $0 !== window }.flatMap(\.sessions)
         return first + rest
+    }
+
+    /// In the Session of the running Project that has the terminal: where a
+    /// stopped Tab showed this very terminal, else where its Tab last was, else
+    /// the focused terminal Pane.
+    private func runPlacement(in session: SessionRuntime, pin: String, terminalID: String) -> RemoteReconnectPlacement? {
+        let panes = session.tree.allPanes.filter { $0.kind == .terminal }
+        for pane in panes {
+            for tab in pane.tabs where tab.remote?.server.pin == pin && tab.remote?.terminalID == terminalID {
+                if case .stopped? = tab.remote?.connection { return .fillSlot(paneID: pane.id, replacing: tab.id) }
+            }
+        }
+        if let last = remoteTerminalRegistry.lastPaneID(pin: pin, terminalID: terminalID), panes.contains(where: { $0.id == last }) {
+            return .rememberedPane(paneID: last)
+        }
+        return session.focusedTerminalPane.map { .projectSession(paneID: $0.id) }
     }
 
     /// Rule 1 in `session`: nil when the slot's Tab is there and not stopped.

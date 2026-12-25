@@ -469,6 +469,8 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             return make(.conflict, .notPermitted, String(localized: "This Project's terminals on \(server) changed in the meantime."))
         case RunRefusal.Reason.arrangement?:
             return make(.conflict, .notPermitted, String(localized: "Another Mac changed this Project's layout on \(server) in the meantime."))
+        case RunRefusal.Reason.notRunning? where operation == .create:
+            return make(.conflict, .notPermitted, String(localized: "This Project has ended on \(server). Open it again to start it."))
         case RunRefusal.Reason.notRunning?:
             return make(.conflict, .notPermitted, String(localized: "This Project isn't running on \(server)."))
         case RunRefusal.Reason.notLost?:

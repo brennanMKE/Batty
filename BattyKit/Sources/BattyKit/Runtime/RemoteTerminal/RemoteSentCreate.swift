@@ -41,7 +41,7 @@ nonisolated struct RemoteSentCreate: Sendable, Equatable {
     var body: CreateTerminalRequest
     let sentAt: Moment
     /// The helper passed the `requestID` on.
-    let carriesID: Bool
+    var carriesID: Bool
     /// `ServerInfo.instanceID` when it was sent: a server that restarted has forgotten the id.
     var instanceID: String?
     /// Why its answer is missing.

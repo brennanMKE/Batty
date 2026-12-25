@@ -164,12 +164,15 @@ extension AppStateStore {
                 preconditionFailure("a terminal of the plan has no Tab")
             }
             if run != nil { tab.runSlot = planned.slot }
+            tab.isAddedToRun = !built.placesAreSaved && saved?.tab(ofSlot: planned.slot) == nil
+                && Self.wasAdded(infos[planned.terminalID], command: commands[planned.slot] ?? nil)
             tab.startupCommandRecord = built.placesAreSaved ? .sure : .unsure
         }
 
         let session = makeProjectSession(
             of: project, opened: built.opened, cachedDigests: cachedDigests, tree: built.tree, tabProblem: tabProblem,
             openTarget: openTarget, onServer: onServer, in: target, fromCli: fromCli)
+        session.showsWhatRuns = true
         if let run { session.run = SessionRun(pin: pin, projectID: projectID, runID: run.id) }
         for tab in tabs.values {
             wireRegistry(tab, spec: RemoteTabSpec(server: server, request: .runMember(terminalID: tab.remote?.terminalID ?? "")))
@@ -182,6 +185,14 @@ extension AppStateStore {
         }
         logger.notice("run: attached project=\(projectID, privacy: .public) tabs=\(plan.tabs.count, privacy: .public) startedHere=\(start != nil, privacy: .public)")
         return .opened(session, notShown: plan.notShown)
+    }
+
+    /// Whether this terminal was certainly opened with ⌘T, so that it isn't one
+    /// of the Tabs that the Project was started with: a single create made it,
+    /// for no place of the saved Project. Never used to find the saved Tab.
+    private static func wasAdded(_ info: TerminalInfo?, command: String?) -> Bool {
+        guard command == nil, let labels = info?.labels, labels[RemoteSentCreate.label] != nil else { return false }
+        return labels[ProjectRunOpenState.startLabel] == nil && labels[ProjectSlotRequest.slotLabel] == nil
     }
 
     private struct PlannedPlace: Hashable {

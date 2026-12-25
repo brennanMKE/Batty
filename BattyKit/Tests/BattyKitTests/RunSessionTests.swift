@@ -712,6 +712,11 @@ struct RunSessionTests {
                 #expect(model.openConflicts.isEmpty)
                 guard model.isDirty else { continue }
                 #expect(model.save() != nil, "round \(round).\(step)")
+                // A Tab that isn't a saved one never becomes one.
+                for tab in tabs(session) where index(tab) == nil {
+                    #expect(tab.projectStartupCommand == nil, "round \(round).\(step) kind \(kind): \(String(describing: tab.titleOverride))")
+                    #expect([nil, 0.99].contains(tab.backgroundOverride?.terminalOpacity), "round \(round).\(step) kind \(kind)")
+                }
             }
         }
         #expect(kinds.count == 5 && unasked > 100)

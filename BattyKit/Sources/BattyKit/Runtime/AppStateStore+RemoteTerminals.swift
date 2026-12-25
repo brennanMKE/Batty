@@ -26,6 +26,8 @@ public struct ClosedRemoteTab: Equatable, Sendable {
     public var server: RemoteServerRef
     public var terminalID: String
     public var role: TerminalRole
+    /// A terminal of a running Project, which another Mac may have started.
+    var isRunMember = false
 }
 
 enum RemoteCreateOutcome: Equatable {
@@ -76,9 +78,12 @@ extension AppStateStore {
     @discardableResult
     func openRemoteTerminalInSplit(on server: RemoteServerRef, _ request: RemoteTerminalRequest, isAgreed: Bool = false, in window: WindowRuntime?) -> TabRuntime? {
         guard remoteTerminalsEnabled, let (_, pane) = remoteTargetPane(paneID: nil, in: window), pane.kind == .terminal else { return nil }
-        var spec = remoteTabSpecFactory(server, request)
-        spec.isAgreed = isAgreed
-        return splitRemoteTerminal(spec, from: pane.id, direction: .horizontal)
+        let own = locate(paneID: pane.id).map { [$0.1] } ?? []
+        let member = request.reopenedTerminalID.flatMap { runMember($0, pin: server.pin, labels: nil, among: own) }
+        let spec = reopenSpec(server, request, isAgreed: isAgreed, isRunMember: member != nil)
+        let tab = splitRemoteTerminal(spec, from: pane.id, direction: .horizontal)
+        if let tab, let member { mark(tab, as: member) }
+        return tab
     }
 
     /// Creates a remote terminal at once, with no sheet: on `server` (nil:
@@ -122,11 +127,15 @@ extension AppStateStore {
             serverPin: pick.pin, source: src, project: home,
             lastFolder: RemoteCreateMemory.lastFolder(forPin: pick.pin, defaults: preferences)
         )
-        // A Tab made in a Project's Session carries the Project but no slot.
+        // A Tab made in a Project's Session carries the Project but no slot,
+        // unless the Project runs on that server: then it gets a place there.
         var labels: [String: String] = [:]
         var tags: [String] = []
-        if let projectID = session?.projectID, home?.pin == pick.pin {
+        let run = Self.runToJoin(session, pin: pick.pin)
+        let runSlot = run.map { _ in UUID().uuidString.lowercased() }
+        if let projectID = session?.projectID, home?.pin == pick.pin || run != nil {
             labels[ProjectSlotRequest.projectLabel] = projectID.uuidString.lowercased()
+            if let run, let runSlot { labels = RunJoin.labels(run, slot: runSlot) }
             tags = projectStore.project(id: projectID).map { BelfryTerminalTags.project(named: $0.name) } ?? []
         }
         let spec = remoteTabSpecFactory(pick, .create(workingDirectory: folder, command: nil, labels: labels, tags: tags))
@@ -138,6 +147,8 @@ extension AppStateStore {
             tab = splitRemoteTerminal(spec, from: pane.id, direction: direction)
         }
         guard let tab else { return .unavailable }
+        tab.runSlot = runSlot
+        tab.isAddedToRun = run != nil
         RemoteCreateMemory.record(pin: pick.pin, folder: folder, defaults: preferences)
         logger.notice("created remote tab in pane \(pane.id, privacy: .public) (\(String(describing: placement), privacy: .public)) on \(pick.logLabel, privacy: .public)")
         return .created(tabID: tab.id)
@@ -735,8 +746,9 @@ extension AppStateStore {
     /// Records the last closing remote Tab whose terminal still runs, for
     /// Reconnect Last Remote Terminal. Called from every close path while
     /// the Tabs are still in the tree.
-    func noteClosingRemoteTabs(_ ids: Set<UUID>) {
+    func noteClosingRemoteTabs(_ ids: Set<UUID>, withSession: Bool = false) {
         guard !HostTerminalLifecycle.isTerminating else { return }
+        noteClosingRunTabs(ids, withSession: withSession)
         var record: ClosedRemoteTab?
         for tab in remoteTabs() where ids.contains(tab.id) && !remoteTabsClosingUnrecorded.contains(tab.id) {
             guard let remote = tab.remote, let terminalID = remote.terminalID else { continue }
@@ -746,14 +758,15 @@ extension AppStateStore {
             default: break
             }
             // A known non-own terminal isn't reconnected; an unknown owner is
-            // recorded, and the restore probe decides when it reopens.
-            if remote.control?.creatorIsMine == false { continue }
+            // recorded, and the restore probe decides when it reopens. One of a
+            // running Project counts when this Mac may control it.
+            if remote.control?.creatorIsMine == false, remote.control?.runMemberMayTake != true { continue }
             // Nobody controls a released terminal, so Reconnect Last asks for
             // control; a displaced Tab was the controller, and a person's
             // Reconnect Last takes control back as Reconnect does.
             let role: TerminalRole = connection == .live(.controller) || connection == .stopped(.released)
                 || connection == .stopped(.displaced) ? .controller : .observer
-            record = ClosedRemoteTab(server: remote.server, terminalID: terminalID, role: role)
+            record = ClosedRemoteTab(server: remote.server, terminalID: terminalID, role: role, isRunMember: tab.runSlot != nil || tab.remoteBridge?.isRunMember == true)
         }
         if let record, record != lastClosedRemoteTab { lastClosedRemoteTab = record }
         for window in windows {

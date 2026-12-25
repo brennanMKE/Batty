@@ -102,6 +102,13 @@ public final class SessionRuntime: Identifiable {
     /// Set while this Session shows a Project that runs on its server. No view
     /// reads it, and it isn't kept over a relaunch.
     @ObservationIgnored var run: SessionRun?
+    /// The places in `run` of the terminals whose Tabs closed here, by terminal
+    /// id, for a Reconnect.
+    @ObservationIgnored var runSlots: [String: String] = [:]
+    /// The Session was made from what runs on the server, also where there is
+    /// no `run` to change (`ProjectRunOutcome.watchOnly`), so a Tab without a
+    /// known place in the Project may be no saved one. Not kept over a relaunch.
+    @ObservationIgnored var showsWhatRuns = false
 
     /// The Session's layout was saved to a Project after its remote Tabs were
     /// held back at launch, so that Project no longer has them unknown to the
@@ -406,6 +413,8 @@ extension SessionRuntime {
         landedHere = nil
         projectBase = nil
         run = nil
+        runSlots = [:]
+        showsWhatRuns = false
         lacksUnsavedTabs = false
         projectSymbol = nil
         projectSymbolName = nil

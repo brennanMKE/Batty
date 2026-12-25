@@ -284,6 +284,9 @@ public final class TabRuntime: Identifiable {
     /// The Tab's place in a running Project on its server; nil for any other
     /// Tab. Never saved.
     @ObservationIgnored var runSlot: String?
+    /// The user opened this Tab in the running Project, so its place there
+    /// isn't one of a saved Tab, until an Update saves it.
+    @ObservationIgnored var isAddedToRun = false
 
     /// The Tab's folder when it is on this Mac: the live value, else the
     /// configured one. Nil for a remote Tab, whose folder is on its server.
@@ -388,7 +391,7 @@ public final class TabRuntime: Identifiable {
                                        localhostResolver: remote.localhostResolver)
             let (bridge, session) = RemoteTerminalBridge.makeLive(
                 tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock, controls: remote.controls, network: remote.network,
-                knownDescription: remote.knownDescription, savedModes: remote.savedModes, alertsReportedTo: remote.alertsReportedTo, isAgreed: remote.isAgreed, isAgreedToControl: remote.isAgreedToControl, acceptsProgramRequests: remote.acceptsProgramRequests
+                knownDescription: remote.knownDescription, savedModes: remote.savedModes, alertsReportedTo: remote.alertsReportedTo, isAgreed: remote.isAgreed, isAgreedToControl: remote.isAgreedToControl, watchesRunMember: remote.watchesRunMember, acceptsProgramRequests: remote.acceptsProgramRequests
             ) { [weak model] snapshot in
                 DispatchQueue.main.async { MainActor.assumeIsolated { model?.apply(snapshot) } }
             } onLinkRequest: { [weak model] request in

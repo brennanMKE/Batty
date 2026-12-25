@@ -265,6 +265,11 @@ public final class AppStateStore {
     /// Remote Tabs closing because their terminal was ended or forgotten,
     /// which Reconnect Last Remote Terminal must not record.
     @ObservationIgnored var remoteTabsClosingUnrecorded: Set<UUID> = []
+    /// Tabs closing because another one took over their terminal.
+    @ObservationIgnored var remoteTabsBeingReplaced: Set<UUID> = []
+    /// Removes the places of ended Tabs from their running Projects, one after
+    /// another; the last one, for tests to await.
+    @ObservationIgnored var runPlaceTask: Task<Void, Never>?
     /// End Remote Terminal's lookup or terminate still running, per Tab, so
     /// a second press doesn't start another.
     @ObservationIgnored var remoteEndsInFlight: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
@@ -3970,9 +3975,9 @@ public final class AppStateStore {
             guard let scheduler = self?.reminderScheduler else { return (Date(), .current) }
             return (scheduler.now, scheduler.calendar)
         }
-        window.tabsClosingHandler = { [weak self] ids in
+        window.tabsClosingHandler = { [weak self, weak window] ids in
             self?.cancelAIWork(forClosingTabIDs: ids)
-            self?.noteClosingRemoteTabs(ids)
+            self?.noteClosingRemoteTabs(ids, withSession: window?.isClosingSessions == true)
             self?.pasteRequests.forget(tabIDs: ids)
             for id in ids { self?.remoteEndsInFlight[id] = nil }
         }

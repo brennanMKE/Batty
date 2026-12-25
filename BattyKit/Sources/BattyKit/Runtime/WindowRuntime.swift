@@ -224,6 +224,9 @@ public final class WindowRuntime {
     /// close, so their in-flight AI Tab-name suggestions are cancelled. Set
     /// by `AppStateStore`; nil for a bare `WindowRuntime` in a unit test.
     @ObservationIgnored var tabsClosingHandler: ((Set<UUID>) -> Void)?
+    /// `tabsClosingHandler` runs for whole Sessions, not for Tabs that the user
+    /// closed one by one.
+    @ObservationIgnored private(set) var isClosingSessions = false
     /// Called at the end of `closeTab`, `closeOtherTabs(in:keeping:)` and
     /// `closePane` with the Session the Tabs left, when it survives: another
     /// Tab may now be its first. Set by `AppStateStore`; nil for a bare
@@ -624,7 +627,7 @@ public final class WindowRuntime {
         let sessionEvent = WatchEventPayload(type: "session_destroyed", sessionID: id, fromCli: fromCli)
         AppEventWatcher.shared.send(eventType: sessionEvent.type, payload: sessionEvent)
         let tabIDsToClear = Set(session.tree.allPanes.flatMap { $0.tabs.map(\.id) })
-        tearDownClosingTabs(tabIDsToClear)
+        tearDownClosingTabs(tabIDsToClear, withSessions: true)
         sessionClosingHandler?(id)
         // Silent: closing the Session was the user's own action, so a
         // pending Reminder is cancelled without a notification, and a fired
@@ -1859,8 +1862,10 @@ public final class WindowRuntime {
     /// teardown stay with each path's structural step. Called by `closeTab`,
     /// `closeOtherTabs(in:keeping:)`, `closePane`, `removeSession` and
     /// `tearDownForWindowClose()`.
-    func tearDownClosingTabs(_ tabIDs: Set<UUID>) {
+    func tearDownClosingTabs(_ tabIDs: Set<UUID>, withSessions: Bool = false) {
         guard !tabIDs.isEmpty else { return }
+        isClosingSessions = withSessions
+        defer { isClosingSessions = false }
         cleanUpBellState(forTabIDs: tabIDs)
         if let tabID = pendingRemoteEnd?.tabID, tabIDs.contains(tabID) {
             pendingRemoteEnd = nil
@@ -1880,7 +1885,7 @@ public final class WindowRuntime {
         let allTabIDs = Set(sessions.flatMap { session in
             session.tree.allPanes.flatMap { $0.tabs.map(\.id) }
         })
-        tearDownClosingTabs(allTabIDs)
+        tearDownClosingTabs(allTabIDs, withSessions: true)
         for session in sessions {
             sessionClosingHandler?(session.id)
         }

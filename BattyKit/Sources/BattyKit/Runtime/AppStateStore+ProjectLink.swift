@@ -5,7 +5,9 @@ import AppKit
 extension AppStateStore {
     /// Makes the live Session `source` names a Session of `project` without
     /// touching its terminals: link, symbol, name, color, Theme, mute and
-    /// every background level. Nil when that Session has closed.
+    /// every background level. Nil when that Session has closed. One that shows
+    /// a running Project stays that Project's, whose terminals it has: `project`
+    /// is then a separate one that doesn't run.
     @discardableResult
     func linkSession(_ source: ProjectSessionSource, to project: Project) -> SessionRuntime? {
         linkSession(source, to: project, isDark: NSApp?.effectiveAppearance.isDark ?? true)
@@ -18,12 +20,19 @@ extension AppStateStore {
         else { return nil }
         // Already linked: `applyProjectSave` brought it up to date.
         guard session.projectID != project.id else { return session }
+        if session.run != nil, let own = session.projectID, projectStore.project(id: own) != nil {
+            reconcileSharedImage(of: project)
+            return session
+        }
         let resolution = project.tabImages.isEmpty ? (project: project, cachedDigests: Set<String>()) : resolveTabImages(of: project)
         window.applyProjectIdentity(project, to: session)
         // All described the Project the Session came from, if any.
         session.remoteOverride = nil
         session.landedHere = nil
         session.projectBase = nil
+        session.run = nil
+        session.runSlots = [:]
+        session.showsWhatRuns = false
         session.remoteHome = nil
         refreshRemoteHomes()
         if project.opensRemotely, featureFlags.remoteTerminals { startFollowingRemoteServers() }

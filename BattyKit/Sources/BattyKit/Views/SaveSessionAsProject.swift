@@ -188,10 +188,26 @@ enum SaveSessionAsProject {
         if session.projectID == stored.id {
             draft.lacksHeldTabs = !session.wasSavedWithoutHeldTabs && store.heldRemoteLayout?.holds(sessionID: session.id) == true
             draft.lacksUnsavedTabs = session.lacksUnsavedTabs
+            draft.unplacedRunTabs = unplacedRunTabs(of: session, in: draft)
             draft.compareWithSession(base: session.projectBase(for: stored.id), stored: stored)
         }
         let project = draft.makeProject()
         draft.sessionSource?.captured = project
+    }
+
+    private static func unplacedRunTabs(of session: SessionRuntime, in draft: ProjectDraft) -> UnplacedRunTabs? {
+        guard session.showsWhatRuns, let source = draft.sessionSource else { return nil }
+        let tabs = Dictionary(session.tree.allPanes.flatMap(\.tabs).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var isAdded: [Int: Bool] = [:]
+        var first = 0
+        for (slot, pane) in draft.makeProject().layout.panes.enumerated() {
+            for (index, id) in (source.tabIDs[slot] ?? []).enumerated() where pane.tabs.indices.contains(index) {
+                guard let tab = tabs[id], tab.projectBackgroundSeed == nil else { continue }
+                isAdded[first + index] = tab.isAddedToRun
+            }
+            first += pane.tabs.count
+        }
+        return UnplacedRunTabs(isAdded: isAdded)
     }
 
     private static func capturedDraft(

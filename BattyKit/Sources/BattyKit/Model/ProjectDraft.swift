@@ -89,6 +89,9 @@ struct ProjectDraft: Equatable {
     /// Some of the captured Session's Tabs had nothing to come back to when
     /// Batty quit (`SessionRuntime.lacksUnsavedTabs`). Not part of the Project.
     var lacksUnsavedTabs = false
+    /// The captured Session's Tabs without a known place in the Project, when
+    /// it shows one that runs on a server. Not part of the Project.
+    var unplacedRunTabs: UnplacedRunTabs?
     /// Captured and not shown yet, so nothing in it is an edit.
     private var isFreshCapture = false
 
@@ -313,6 +316,7 @@ struct ProjectDraft: Equatable {
         sessionBaseIsUnknown = captured.sessionBaseIsUnknown
         lacksHeldTabs = captured.lacksHeldTabs
         lacksUnsavedTabs = captured.lacksUnsavedTabs
+        unplacedRunTabs = captured.unplacedRunTabs
         guard captured.comparesWithSession, let layout = captured.base?.layout else { return }
         base?.layout = layout
         sessionBase = base
@@ -330,6 +334,9 @@ struct ProjectDraft: Equatable {
         guard comparesWithSession, sessionSource != nil else { return own.rebased(from: base, onto: target) }
         let compared = own.withoutCaptureNoise(notes: Set(captureNotes.keys), isFresh: isFreshCapture, base: base, stored: target)
         var result = compared.rebased(from: base, onto: target)
+        if isFreshCapture, unplacedRunTabs?.mayMispair(compared.layout, base: base.layout, stored: target.layout) == true {
+            result.conflicts = result.conflicts.filter { !$0.isInLayout }.union([.layout])
+        }
         // What is kept in a conflict is what was captured, not what it was
         // compared as.
         if result.conflicts.contains(.layout) {

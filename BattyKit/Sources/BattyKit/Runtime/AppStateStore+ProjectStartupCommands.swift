@@ -194,11 +194,26 @@ extension AppStateStore {
         let slots = saved.layout.panes
         for (slot, _, tabs) in matched {
             for (index, tab) in tabs.enumerated() {
+                guard isSavedTab(tab, of: session, slots[slot].tabs[index], capturedAs: source.captured?.layout, slot: slot, index: index) else {
+                    tab.startupCommandRecord = .unsure
+                    continue
+                }
                 tab.projectStartupCommand = slots[slot].tabs[index].startupCommand
                 tab.startupCommandRecord = .sure
+                tab.isAddedToRun = false
             }
         }
         return true
+    }
+
+    /// Whether `saved`, at the place `tab` was captured at, is that Tab. In a
+    /// Session of a running Project a Tab without a known place is, only if it
+    /// was saved as it is: an Update can also have kept another one there,
+    /// which isn't running.
+    private func isSavedTab(_ tab: TabRuntime, of session: SessionRuntime, _ saved: ProjectTab, capturedAs captured: ProjectLayout?, slot: Int, index: Int) -> Bool {
+        guard session.showsWhatRuns, tab.projectBackgroundSeed == nil else { return true }
+        guard let panes = captured?.panes, panes.indices.contains(slot), panes[slot].tabs.indices.contains(index) else { return false }
+        return saved.isSameContent(as: panes[slot].tabs[index])
     }
 
     /// `recordStartupCommands`, and points each Pane's and Tab's seed at its
@@ -208,8 +223,17 @@ extension AppStateStore {
               let matched = matchedSlots(of: session, source: source, layout: saved.layout)
         else { return false }
         for (slot, pane, tabs) in matched {
-            pane.projectBackgroundSeed = ProjectBackgroundSeed(slot: slot, tab: nil, value: pane.projectBackgroundSeed?.value)
+            let stored = saved.layout.panes[slot]
+            func isSavedPane() -> Bool {
+                guard session.showsWhatRuns, pane.projectBackgroundSeed == nil else { return true }
+                guard let panes = source.captured?.layout.panes, panes.indices.contains(slot) else { return false }
+                let own = panes[slot]
+                return ProjectBackgroundEntry(background: own.background, image: own.image)
+                    .isSameLook(as: ProjectBackgroundEntry(background: stored.background, image: stored.image))
+            }
+            if isSavedPane() { pane.projectBackgroundSeed = ProjectBackgroundSeed(slot: slot, tab: nil, value: pane.projectBackgroundSeed?.value) }
             for (index, tab) in tabs.enumerated() {
+                guard isSavedTab(tab, of: session, stored.tabs[index], capturedAs: source.captured?.layout, slot: slot, index: index) else { continue }
                 tab.projectBackgroundSeed = ProjectBackgroundSeed(slot: slot, tab: index, value: tab.projectBackgroundSeed?.value)
             }
         }

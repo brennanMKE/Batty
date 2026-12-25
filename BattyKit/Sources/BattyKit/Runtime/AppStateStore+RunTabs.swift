@@ -1,0 +1,106 @@
+// AppStateStore+RunTabs.swift
+
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+RunTabs")
+
+/// What the Tabs of a Session that shows a running Project do differently.
+/// Nothing here ends a terminal.
+extension AppStateStore {
+    /// The run that a new terminal of `session` on the server `pin` joins.
+    static func runToJoin(_ session: SessionRuntime?, pin: String) -> SessionRun? {
+        guard let session, let run = session.run, run.pin == pin, run.projectID == session.projectID else { return nil }
+        return run
+    }
+
+    /// A terminal of a running Project that has an open Session here.
+    struct RunMember {
+        var session: SessionRuntime
+        var terminalID: String
+        /// Its place in the run, when known.
+        var slot: String?
+    }
+
+    /// `terminalID` as a member of a running Project, by its id or by its
+    /// labels, never by its place in the saved Project. `labels` are the
+    /// `TerminalInfo.placementLabels`: without a Project's a run's label proves
+    /// nothing, since a program can copy that. Nil uses the registry's last listing.
+    func runMember(_ terminalID: String, pin: String, labels: [String: String]?, among sessions: [SessionRuntime]) -> RunMember? {
+        let labels = labels ?? remoteTerminalRegistry.placementLabels(pin: pin, terminalID: terminalID) ?? [:]
+        for session in sessions {
+            guard let run = session.run, run.pin == pin else { continue }
+            let isLabelled = labels[ProjectRuns.runLabel] == run.runID && ProjectRuns.isLabelled(labels, for: run.projectID.uuidString)
+            let known = session.runSlots[terminalID] ?? session.tree.allPanes.lazy.flatMap(\.tabs).first {
+                $0.runSlot != nil && $0.remote?.terminalID == terminalID && $0.remote?.server.pin == pin
+            }?.runSlot
+            guard isLabelled || known != nil else { continue }
+            return RunMember(session: session, terminalID: terminalID, slot: known ?? labels[ProjectRuns.slotLabel])
+        }
+        return nil
+    }
+
+    /// The spec for a terminal that the user opens again. That of a running
+    /// Project gets the role that `RunMemberControl` allows, and an observer's
+    /// request only watches.
+    func reopenSpec(_ server: RemoteServerRef, _ request: RemoteTerminalRequest, isAgreed: Bool, isRunMember: Bool) -> RemoteTabSpec {
+        guard isRunMember, let terminalID = request.reopenedTerminalID else {
+            var spec = remoteTabSpecFactory(server, request)
+            spec.isAgreed = isAgreed
+            return spec
+        }
+        var spec = remoteTabSpecFactory(server, .runMember(terminalID: terminalID))
+        spec.watchesRunMember = switch request {
+        case .attach(_, let role), .restore(_, let role): role != .controller
+        case .create, .projectSlot, .runMember: false
+        }
+        return spec
+    }
+
+    func mark(_ tab: TabRuntime, as member: RunMember) {
+        tab.runSlot = member.slot
+        // Nothing says which saved Tab it is, if any.
+        tab.startupCommandRecord = .unsure
+    }
+
+    /// Before the Tabs `ids` close. An ended one that the user is done with
+    /// gives up its place in the running Project. When the whole Session
+    /// closes, nothing is asked or sent, and every place stays.
+    func noteClosingRunTabs(_ ids: Set<UUID>, withSession: Bool) {
+        for session in windows.flatMap(\.sessions) {
+            guard let run = session.run else { continue }
+            for tab in session.tree.allPanes.flatMap(\.tabs) where ids.contains(tab.id) {
+                guard let remote = tab.remote, let bridge = tab.remoteBridge, remote.server.pin == run.pin,
+                      tab.runSlot != nil || bridge.isRunMember, let terminalID = remote.terminalID ?? bridge.snapshot.terminalID else { continue }
+                if let slot = tab.runSlot { session.runSlots[terminalID] = slot }
+                if withSession || !bridge.givesUpPlace {
+                    bridge.keepRecordWhenClosed()
+                } else if !remoteTabsBeingReplaced.contains(tab.id) {
+                    removeRunPlace(of: terminalID, slot: tab.runSlot, in: run, on: remote.server)
+                }
+            }
+        }
+    }
+
+    /// Best effort. The run is read first: it can be another one by now, and
+    /// the place can hold another terminal. The server refuses it for a
+    /// terminal that runs.
+    private func removeRunPlace(of terminalID: String, slot: String?, in run: SessionRun, on server: RemoteServerRef) {
+        let (calls, target, projectID, previous) = (remoteCalls, server.target, run.projectID.uuidString.lowercased(), runPlaceTask)
+        runPlaceTask = Task {
+            await previous?.value
+            do throws(GatewayCallError) {
+                guard case .run(let status) = try await calls.call(.run(target, projectID: projectID)), status.id == run.runID,
+                      let place = status.slots.first(where: { $0.terminal == terminalID })
+                        ?? status.slots.first(where: { $0.slot == slot && $0.terminal == nil }),
+                      [.exited, .lost].contains(place.state) else { return }
+                _ = try await calls.call(.runRemoveSlot(target, projectID: projectID, slot: place.slot))
+                logger.notice("removed the place of ended terminal \(terminalID, privacy: .public) from its running Project")
+            } catch {
+                logger.notice("couldn't remove the place of ended terminal \(terminalID, privacy: .public)")
+            }
+        }
+    }
+}

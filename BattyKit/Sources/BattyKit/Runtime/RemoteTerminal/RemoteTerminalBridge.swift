@@ -223,6 +223,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var agreedTerminalID: String?
     /// Means nothing once `agreedTerminalID` isn't the Tab's terminal.
     private let isAgreedToControl: Bool
+    /// The user asked only to watch this terminal of a running Project.
+    private let watchesRunMember: Bool
     private var role: TerminalRole
     private var connection: RemoteConnectionState = .connecting {
         didSet {
@@ -480,6 +482,16 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// the one that drew the screen: nothing can be joined to it.
     private var needsCleanReplay = false
     private var closeForgetTask: Task<Void, Never>?
+    /// Makes sure that a terminal found after a lost answer joined its Project.
+    private var runJoinTask: Task<Void, Never>?
+    /// `close()` leaves the ended terminal's record on the server.
+    private var keepsRecord = false
+    /// The user ended the terminal in this Tab.
+    private var endAsked = false
+    /// The terminal ended while this Tab had control, so the Tab closes by
+    /// itself: whether it was on screen, or the user had ended it. Nil for any
+    /// other end.
+    private var ownExitWasSeen: Bool?
     /// The server's description as last heard (create or list reply, a
     /// `metadata` frame or an update's answer); nil while unknown,
     /// `.some(nil)` when it has none.
@@ -516,10 +528,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     var pendingHeldRelease: Task<Void, Never>? { lock.withLock { heldFallback } }
     /// The forget `close()` started, nil when it sent none, so tests can await it.
     var closeForget: Task<Void, Never>? { lock.withLock { closeForgetTask } }
+    var pendingRunJoin: Task<Void, Never>? { lock.withLock { runJoinTask } }
     /// The last description update started, so tests can await it.
     var pendingDescriptionUpdate: Task<Void, Never>? { lock.withLock { descriptionTask } }
 
-    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, knownDescription: String? = nil, savedModes: SavedTerminalModes? = nil, alertsReportedTo: UInt64? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, acceptsProgramRequests: Bool = RemoteTerminalBridge.takesProgramRequests, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }, onProgramRequest: @escaping @Sendable (RemoteProgramRequestEvent) -> Void = { _ in }, onAlerts: @escaping @Sendable () -> Void = {}, onMissedAlerts: @escaping @Sendable (MissedAlertReport) -> Void = { _ in }) {
+    init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, knownDescription: String? = nil, savedModes: SavedTerminalModes? = nil, alertsReportedTo: UInt64? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, watchesRunMember: Bool = false, acceptsProgramRequests: Bool = RemoteTerminalBridge.takesProgramRequests, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }, onProgramRequest: @escaping @Sendable (RemoteProgramRequestEvent) -> Void = { _ in }, onAlerts: @escaping @Sendable () -> Void = {}, onMissedAlerts: @escaping @Sendable (MissedAlertReport) -> Void = { _ in }) {
         self.tabID = tabID
         self.alerts = TerminalAlertRelay(clock: clock, announce: onAlerts)
         self.onMissedAlerts = onMissedAlerts
@@ -554,10 +567,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             role = .controller
         case .runMember(let id):
             terminalID = id
-            role = .controller
+            role = watchesRunMember ? .observer : .controller
         }
         if isAgreed { agreedTerminalID = terminalID }
         self.isAgreedToControl = isAgreedToControl
+        self.watchesRunMember = watchesRunMember
         controls?.register(self)
         if let terminalID { controls?.noteTerminal(pin: server.pin, terminalID: terminalID) }
         if let network {
@@ -578,8 +592,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         answeredTryDone?()
     }
 
-    static func makeLive(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel = GatewayClient.shared, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, knownDescription: String? = nil, savedModes: SavedTerminalModes? = nil, alertsReportedTo: UInt64? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, acceptsProgramRequests: Bool = RemoteTerminalBridge.takesProgramRequests, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }, onProgramRequest: @escaping @Sendable (RemoteProgramRequestEvent) -> Void = { _ in }, onAlerts: @escaping @Sendable () -> Void = {}, onMissedAlerts: @escaping @Sendable (MissedAlertReport) -> Void = { _ in }) -> (RemoteTerminalBridge, InMemoryTerminalSession) {
-        let bridge = RemoteTerminalBridge(tabID: tabID, server: server, request: request, channel: channel, clock: clock, controls: controls, network: network, knownDescription: knownDescription, savedModes: savedModes, alertsReportedTo: alertsReportedTo, isAgreed: isAgreed, isAgreedToControl: isAgreedToControl, acceptsProgramRequests: acceptsProgramRequests, onStateChange: onStateChange, onLinkRequest: onLinkRequest, onProgramRequest: onProgramRequest, onAlerts: onAlerts, onMissedAlerts: onMissedAlerts)
+    static func makeLive(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel = GatewayClient.shared, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, knownDescription: String? = nil, savedModes: SavedTerminalModes? = nil, alertsReportedTo: UInt64? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, watchesRunMember: Bool = false, acceptsProgramRequests: Bool = RemoteTerminalBridge.takesProgramRequests, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }, onProgramRequest: @escaping @Sendable (RemoteProgramRequestEvent) -> Void = { _ in }, onAlerts: @escaping @Sendable () -> Void = {}, onMissedAlerts: @escaping @Sendable (MissedAlertReport) -> Void = { _ in }) -> (RemoteTerminalBridge, InMemoryTerminalSession) {
+        let bridge = RemoteTerminalBridge(tabID: tabID, server: server, request: request, channel: channel, clock: clock, controls: controls, network: network, knownDescription: knownDescription, savedModes: savedModes, alertsReportedTo: alertsReportedTo, isAgreed: isAgreed, isAgreedToControl: isAgreedToControl, watchesRunMember: watchesRunMember, acceptsProgramRequests: acceptsProgramRequests, onStateChange: onStateChange, onLinkRequest: onLinkRequest, onProgramRequest: onProgramRequest, onAlerts: onAlerts, onMissedAlerts: onMissedAlerts)
         let session = InMemoryTerminalSession(
             write: { [weak bridge] data in bridge?.handleWrite(data) },
             resize: { [weak bridge] viewport in bridge?.handleResize(viewport) }
@@ -673,8 +687,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
-    private var isRunMember: Bool {
+    var isRunMember: Bool {
         if case .runMember = request { true } else { false }
+    }
+
+    /// The running Project that this Tab's create asks the server to add its
+    /// terminal to.
+    private var joinedRun: RunJoin? {
+        if case .create(_, _, let labels, _, _) = request { RunJoin(labels: labels) } else { nil }
     }
 
     private func begin() {
@@ -865,6 +885,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         lock.withLock {
             self.onScreen = onScreen
             if onScreen, Self.isOver(connection) { overWasShown = true }
+            if onScreen, ownExitWasSeen == false { ownExitWasSeen = true }
         }
         if listensUnshown { controls?.listens.setOnScreen(onScreen, pin: server.pin, tabID: tabID) }
         guard makesTerminal, lock.withLock({ !closed && terminalID == nil }) else { return }
@@ -952,7 +973,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             // Should the server have started a second one after all, it is found.
             if starts.repeats { controls?.createStaysUnanswered(pin: server.pin) }
             return .made(usage)
-        case .failure(let error):
+        case .failure(var error):
+            if let run = joinedRun, case .belfry(.http(let status, _)) = error {
+                if status >= 500 { return await lookAfterFailedJoin(error) }
+                if RemoteCreateFailure.of(error) == .refused, let ended = await run.refusal(of: error, on: server.target, channel) { error = ended }
+            }
             // The new server isn't up yet, and no terminal can be running
             // unseen. A slot looks again anyway.
             if slot == nil, error.provesNothingWasSent, lock.withLock({ waitsOutRestart }) {
@@ -975,6 +1000,29 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             }
             return .over
         }
+    }
+
+    /// The server failed after it may have started the terminal, for example
+    /// because it couldn't save that it belongs to the running Project. It is
+    /// looked for, and never asked for again: the server has forgotten the
+    /// create.
+    private func lookAfterFailedJoin(_ error: GatewayCallError) async -> CreateStep {
+        let lost = lock.withLock { () -> RemoteSentCreate? in
+            creating = false
+            guard var lost = lostCreate ?? sentCreate else { return nil }
+            lost.carriesID = false
+            lost.error = lost.error ?? error
+            lostCreate = lost
+            createUnanswered = true
+            unansweredReported = closed
+            return lost
+        }
+        guard let lost, !lock.withLock({ closed }) else {
+            controls?.createStaysUnanswered(pin: server.pin)
+            return .over
+        }
+        if case .found = await resolveLostCreate(lost) { return .made(nil) }
+        return .over
     }
 
     /// The create's terminal is there, but the Tab closed meanwhile or, for
@@ -1189,6 +1237,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             creates.leave(pin: server.pin, tabID: tabID)
             logger.notice("\(self.logLabel, privacy: .public) found the terminal of its unanswered create")
             onStateChange(snapshot)
+            if let run = joinedRun {
+                let (target, channel, clock) = (server.target, channel, clock)
+                // It goes on when the Tab closes: the terminal runs all the same.
+                let task = Task { await run.addIfMissing(found.id, on: target, channel, clock: clock) }
+                lock.withLock { runJoinTask = task }
+            }
             return .found
         }
         // Read again: the server may have said since which start of it that was.
@@ -1485,7 +1539,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         guard let terminalID = known else { return .gone }
         let toControl = isAgreedToControl
         var device: DeviceInfo?
-        if isRunMember {
+        if isRunMember || joinedRun != nil {
             // At each attach: the server's user can change what this Mac may do.
             switch await answer(to: .device(server.target)) {
             case .success(.device(let info)): device = info
@@ -2669,7 +2723,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 settleTypedInputLocked()
                 endProgramRequestsLocked()
                 connection = .ended(exitCode: code)
-                if exitedAsController { overWasShown = true }
+                if exitedAsController {
+                    overWasShown = true
+                    ownExitWasSeen = onScreen || endAsked
+                }
                 return (exitedAsController, snapshotLocked())
             }
             guard let (asController, snapshot) = exited else { return }
@@ -3571,13 +3628,34 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     func endOnServer() async -> Result<Void, GatewayCallError> {
         guard let terminalID = lock.withLock({ terminalID }) else { return .failure(.other("The terminal isn't known yet.")) }
         logger.notice("\(self.logLabel, privacy: .public) terminate")
+        // Its exit can arrive before the answer.
+        lock.withLock { endAsked = true }
         do throws(GatewayCallError) {
             _ = try await channel.call(.terminate(server.target, id: terminalID))
             return .success(())
         } catch {
+            if case .belfry(.http(404, _)) = error {} else { lock.withLock { endAsked = false } }
             return .failure(error)
         }
     }
+
+    /// Whether closing this Tab also gives up its place in a running Project:
+    /// its terminal is over, and the user closes the Tab, ended the terminal or
+    /// saw it end. A Tab that closes by itself behind another one keeps the
+    /// place, so the next Open says how it ended.
+    var givesUpPlace: Bool {
+        lock.withLock {
+            switch connection {
+            case .ended: ownExitWasSeen ?? true
+            case .stopped(.gone): true
+            default: endAsked
+            }
+        }
+    }
+
+    /// Closing the Tab leaves an ended terminal's record on the server, since
+    /// its place in a running Project stays.
+    func keepRecordWhenClosed() { lock.withLock { keepsRecord = true } }
 
     /// Forget: removes an ended terminal's record from the server. A record
     /// already gone counts as forgotten. A refusal stays in the snapshot for
@@ -3741,7 +3819,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             defer { streamHandle = nil }
             // Started under the lock, so `closeForget` is set before `close()` returns.
             let isOthers = (isAgreedLocked || isRunMember) && control?.creatorIsMine != true
-            if exitedAsController && !forgotten && !isOthers, let id = terminalID {
+            if exitedAsController && !forgotten && !isOthers && !keepsRecord, let id = terminalID {
                 closeForgetTask = Task { _ = try? await channel.call(.forget(target, id: id)) }
             }
             return (streamHandle, closeForgetTask != nil, takeUnansweredReportLocked())
@@ -4039,7 +4117,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private func restoreSavedRoleLocked() {
         switch request {
         case .restore(_, let savedRole): role = savedRole
-        case .runMember: role = .controller
+        case .runMember: role = watchesRunMember ? .observer : .controller
         case .create, .attach, .projectSlot: break
         }
         keepsSavedController = false

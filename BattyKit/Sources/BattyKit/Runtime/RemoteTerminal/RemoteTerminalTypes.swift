@@ -84,6 +84,14 @@ public nonisolated enum RemoteTerminalRequest: Sendable, Equatable {
     /// asked before every attach, and `RunMemberControl` decides the role.
     /// Never creates one.
     case runMember(terminalID: String)
+
+    /// The terminal that an attach or a restore names.
+    var reopenedTerminalID: String? {
+        switch self {
+        case .attach(let id, _), .restore(let id, _), .runMember(let id): id
+        case .create, .projectSlot: nil
+        }
+    }
 }
 
 /// A Project Tab's terminal on its server, found again by labels.
