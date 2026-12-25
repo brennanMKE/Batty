@@ -704,6 +704,10 @@ assert next(s for s in result["scenarios"] if s["name"] == "project-ended-tab")[
 assert not [s["name"] for s in result["scenarios"] if s["name"] != "project-ended-tab" and s.get("notes")]
 expect("asked again after another refusal", {**again, "project-ended-tab/tab-closed-first.rc": "4\n"}, 2, "names a call that wasn't refused")
 expect("asked again without its first answer", {k: v for k, v in again.items() if not k.endswith("-first.rc")}, 2, "tab-closed-first.rc is missing")
+unanswered = {**good(), "unshown-ended/display-waits.txt": "answer-1: batty list --json\n", "unshown-ended/answer-1-first.rc": "5\n"}
+result = expect("a list that got no answer", unanswered, 0, "PASSED")
+assert "asked twice, macOS waited for the display: answer-1: batty list --json" in next(s for s in result["scenarios"] if s["name"] == "unshown-ended")["notes"]
+expect("a change that got no answer", {**again, "project-ended-tab/tab-closed-first.rc": "5\n"}, 2, "names a call that wasn't refused")
 expect("asked again on this Mac", {**good(), **BY_ITSELF, "unshown-ended/display-waits.txt": "closed: batty tab close\n", "unshown-ended/closed-first.rc": "13\n"}, 2,
        "only the VM has no display", "--level", "beta", **BETA)
 

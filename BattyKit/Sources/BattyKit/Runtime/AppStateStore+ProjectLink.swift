@@ -30,9 +30,7 @@ extension AppStateStore {
         session.remoteOverride = nil
         session.landedHere = nil
         session.projectBase = nil
-        session.run = nil
-        session.runSlots = [:]
-        session.showsWhatRuns = false
+        session.forgetRun()
         session.remoteHome = nil
         refreshRemoteHomes()
         if project.opensRemotely, featureFlags.remoteTerminals { startFollowingRemoteServers() }

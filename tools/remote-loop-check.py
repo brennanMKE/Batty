@@ -1153,6 +1153,10 @@ SAVES = {name for name in REAL if name.startswith("project-")} - TYPES
 RESTARTS = {"off", "project-relaunch", "project-twice", "project-elsewhere", "project-ended-tab", "project-commands", "relaunch", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
 
 
+# `only_reads` in remote-loop-scenarios.zsh: calls that may be asked again though nothing says whether they were done.
+READS = re.compile(r"[\w-]+: batty (list|session info)( .*)?")
+
+
 def display_waits(s):
     """What the runner asked again, because macOS held the app up until its frame was shown."""
     if not (s.root / s.name / "display-waits.txt").exists():
@@ -1161,7 +1165,8 @@ def display_waits(s):
         raise Unreadable(f"{s.name}/display-waits.txt: only the VM has no display")
     for line in s.text("display-waits.txt").splitlines():
         call = line.partition(":")[0]
-        if not re.fullmatch(r"[\w-]+", call) or s.text(f"{call}-first.rc").strip() != "13":
+        first = s.text(f"{call}-first.rc").strip() if re.fullmatch(r"[\w-]+", call) else None
+        if first != "13" and not (first == "5" and READS.fullmatch(line)):
             raise Unreadable(f"{s.name}/display-waits.txt names a call that wasn't refused: {quoted(line)}")
         s.notes.append(f"asked twice, macOS waited for the display: {line}")
 

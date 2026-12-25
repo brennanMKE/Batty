@@ -15,6 +15,14 @@ struct SessionRun: Equatable, Sendable {
     var runID: String
 }
 
+/// The server and the folder there of what a Session shows.
+struct SessionRunPlace: Equatable, Sendable {
+    /// The server's pin.
+    var pin: String
+    /// As the start named it.
+    var folder: String
+}
+
 /// A start that this Mac just sent.
 struct ProjectRunStart: Equatable {
     var definition: ProjectRunDefinition
@@ -180,7 +188,9 @@ extension AppStateStore {
             of: project, opened: built.opened, cachedDigests: cachedDigests, tree: built.tree, tabProblem: tabProblem,
             openTarget: openTarget, onServer: onServer, in: target, fromCli: fromCli)
         session.showsWhatRuns = true
+        session.runPlace = SessionRunPlace(pin: pin, folder: run.flatMap { RemoteCreateRule.nonEmpty($0.snapshot.folder) } ?? remote.rootPath)
         if let run { session.run = SessionRun(pin: pin, projectID: projectID, runID: run.id) }
+        if let home = homeOfRun(session) { session.remoteHome = home }
         for tab in tabs.values {
             wireRegistry(tab, spec: RemoteTabSpec(server: server, request: .runMember(terminalID: tab.remote?.terminalID ?? "")))
         }

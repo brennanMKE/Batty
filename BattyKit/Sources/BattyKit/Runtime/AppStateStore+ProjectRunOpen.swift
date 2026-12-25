@@ -101,7 +101,7 @@ extension AppStateStore {
     /// leading to a Session where nothing can be done.
     func showsNothingThatRuns(_ session: SessionRuntime, of project: Project) -> Bool {
         guard featureFlags.projectRuns, remoteTerminalsEnabled, project.opensRemotely, let pin = project.remote?.serverKeyHash,
-              session.remoteHome?.server.pin == pin, ownServerKeyHash(for: project) == nil,
+              session.remoteHome?.server.pin == pin || session.runPlace != nil, ownServerKeyHash(for: project) == nil,
               heldRemoteLayout?.holds(sessionID: session.id) != true,
               project.layout.panes.contains(where: { $0.kind == .terminal && !$0.tabs.isEmpty }) else { return false }
         return !session.tree.allPanes.lazy.flatMap(\.tabs).contains { tab in

@@ -90,7 +90,8 @@ struct HostLayoutDamageTests {
                     reminders: [Layout.DueReminder(id: UUID(), sessionID: full.id, note: "n", createdAt: Date(timeIntervalSinceReferenceDate: 1),
                                                    dueAt: Date(timeIntervalSinceReferenceDate: 2), firedAt: Date(timeIntervalSinceReferenceDate: 3),
                                                    requesterName: "cameron", requesterPin: "aa11")]),
-                sessionsLackingTabs: [full.id.uuidString]
+                sessionsLackingTabs: [full.id.uuidString],
+                projectRuns: [full.id.uuidString: Layout.ProjectRun(serverPin: "aa11", projectID: "21111111-2222-4333-8444-555555555555", runID: "r", folder: "~/x", closed: ["t9"], pendingImages: [local.id.uuidString: .custom(digest: String(repeating: "a", count: 64), name: "A")])]
             )
         }
     }
@@ -190,6 +191,7 @@ struct HostLayoutDamageTests {
         #expect(unset(windows) == [])
         #expect(unset([fixture.full]) == [])
         #expect(unset(panes) == [])
+        #expect(unset((fixture.snapshot.projectRuns ?? [:]).values.map { $0 }) == [])
         #expect(unset(panes.flatMap(\.tabs)) == [])
         #expect(unset(panes.flatMap(\.tabs).compactMap(\.command)) == [])
         #expect(unset(fixture.snapshot.unread?.bells ?? []) == [])
@@ -395,6 +397,24 @@ struct HostLayoutDamageTests {
             var expected = snapshot
             expected.projectBases = nil
             #expect(loaded == .loaded(expected, losses: 0), "\(new)")
+        }
+    }
+
+    /// Every value in what a Session shows of a running Project, the same way.
+    @Test func aDamagedRunIsNoLoss() throws {
+        let snapshot = Fixture().snapshot
+        let root = try Self.json(snapshot)
+        let all = Self.paths(root).filter { $0.first == .key("projectRuns") }
+        #expect(all.count == 12)
+        for path in all {
+            for new in [NSNull(), 42, "text", [1], ["a": 1]] as [Any] {
+                let loaded = try Self.load(Self.setting(root, at: path[...], to: new))
+                #expect(loaded.isClean, "\(path) = \(new)")
+                var expected = snapshot
+                expected.projectRuns = Self.snapshot(loaded)?.projectRuns
+                #expect(loaded == .loaded(expected, losses: 0), "\(path) = \(new)")
+                if path.count > 1 { #expect(expected.projectRuns?.count == 1, "it still says that the Session shows one") }
+            }
         }
     }
 

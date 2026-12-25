@@ -24,6 +24,19 @@ extension AppStateStore {
         var slot: String?
     }
 
+    /// Where the new terminals of a Session on what runs open. Nil for any
+    /// other Session, and while Remote Terminals is off.
+    func homeOfRun(_ session: SessionRuntime) -> SessionRemoteHome? {
+        guard let place = session.runPlace, remoteTerminalsEnabled else { return nil }
+        let saved = session.projectID.flatMap { projectStore.project(id: $0) }.map { effectiveProject($0, for: session) }
+        let server = remoteServerDirectory.servers.first { $0.pin == place.pin }
+            ?? session.tree.allPanes.lazy.flatMap(\.tabs).compactMap(\.remote?.server).first { $0.pin == place.pin }
+            ?? RemoteServerRef(pin: place.pin, savedName: nil)
+        var localRoot: String?
+        if let saved, case .remote(_, _, let root)? = try? keptProjectOpenTarget(for: saved) { localRoot = root }
+        return SessionRemoteHome(server: server, folder: place.folder, localRoot: localRoot)
+    }
+
     /// `terminalID` as a member of a running Project, by its id or by its
     /// labels, never by its place in the saved Project. `labels` are the
     /// `TerminalInfo.placementLabels`: without a Project's a run's label proves
@@ -36,7 +49,7 @@ extension AppStateStore {
             let known = session.runSlots[terminalID] ?? session.tree.allPanes.lazy.flatMap(\.tabs).first {
                 $0.runSlot != nil && $0.remote?.terminalID == terminalID && $0.remote?.server.pin == pin
             }?.runSlot
-            guard isLabelled || known != nil else { continue }
+            guard isLabelled || known != nil || session.runClosed?.contains(terminalID) == true else { continue }
             return RunMember(session: session, terminalID: terminalID, slot: known ?? labels[ProjectRuns.slotLabel])
         }
         return nil
@@ -60,6 +73,7 @@ extension AppStateStore {
     }
 
     func mark(_ tab: TabRuntime, as member: RunMember) {
+        member.session.runClosed?.remove(member.terminalID)
         tab.runSlot = member.slot
         // Nothing says which saved Tab it is, if any.
         tab.startupCommandRecord = .unsure
@@ -70,6 +84,7 @@ extension AppStateStore {
     /// closes, nothing is asked or sent, and every place stays.
     func noteClosingRunTabs(_ ids: Set<UUID>, withSession: Bool) {
         for session in windows.flatMap(\.sessions) {
+            if !withSession { noteClosedTerminals(ids, in: session) }
             guard let run = session.run else { continue }
             for tab in session.tree.allPanes.flatMap(\.tabs) where ids.contains(tab.id) {
                 guard let remote = tab.remote, let bridge = tab.remoteBridge, remote.server.pin == run.pin,
@@ -78,9 +93,19 @@ extension AppStateStore {
                 if withSession || !bridge.givesUpPlace {
                     bridge.keepRecordWhenClosed()
                 } else if !remoteTabsBeingReplaced.contains(tab.id) {
-                    removeRunPlace(of: terminalID, slot: tab.runSlot, in: run, on: remote.server, isExiting: bridge.isEndAsked)
+                    removeRunPlace(of: terminalID, slot: tab.runSlot, in: run, of: session, on: remote.server, isExiting: bridge.isEndAsked)
                 }
             }
+        }
+    }
+
+    /// A Tab that another one takes the place of isn't closed.
+    private func noteClosedTerminals(_ ids: Set<UUID>, in session: SessionRuntime) {
+        guard let pin = session.runPlace?.pin ?? session.run?.pin, session.runClosed != nil else { return }
+        for tab in session.tree.allPanes.flatMap(\.tabs) where ids.contains(tab.id) && !remoteTabsBeingReplaced.contains(tab.id) {
+            guard let remote = tab.remote, remote.server.pin == pin,
+                  let terminalID = remote.terminalID ?? tab.remoteBridge?.snapshot.terminalID else { continue }
+            session.runClosed?.insert(terminalID)
         }
     }
 
@@ -96,9 +121,9 @@ extension AppStateStore {
     /// the place can hold another terminal. The server refuses it for a
     /// terminal that runs. `isExiting`: the user ended it, and the server
     /// answers that before the program is gone, so it is asked again.
-    private func removeRunPlace(of terminalID: String, slot: String?, in run: SessionRun, on server: RemoteServerRef, isExiting: Bool) {
+    private func removeRunPlace(of terminalID: String, slot: String?, in run: SessionRun, of session: SessionRuntime, on server: RemoteServerRef, isExiting: Bool) {
         let (calls, target, projectID, previous, clock) = (remoteCalls, server.target, run.projectID.uuidString.lowercased(), runPlaceTask, remoteForgetClock)
-        runPlaceTask = Task {
+        runPlaceTask = Task { [weak session] in
             await previous?.value
             var looks = 1
             do throws(GatewayCallError) {
@@ -114,6 +139,7 @@ extension AppStateStore {
                 }
                 guard let place = found, [.exited, .lost].contains(place.state) else { return }
                 _ = try await calls.call(.runRemoveSlot(target, projectID: projectID, slot: place.slot))
+                session?.runClosed?.remove(terminalID)
                 logger.notice("removed the place of ended terminal \(terminalID, privacy: .public) from its running Project")
             } catch {
                 logger.notice("couldn't remove the place of ended terminal \(terminalID, privacy: .public)")

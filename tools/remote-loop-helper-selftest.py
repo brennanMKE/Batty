@@ -268,4 +268,40 @@ assert sampled(WAIT.format(40) + "    + 5 start  (in dyld)\n" + WAIT.format(12))
 assert not sampled(WAIT.format(49)), "it did something else for longer"
 assert not sampled("    + 100 mach_msg  (in libsystem_kernel.dylib) + 24\n"), "only another thread waits for a frame"
 assert not helper.display_wait("/nonexistent")
+
+
+# `record` in the scenarios: what the VM asks twice. The stand-in for `batty` leaves its sample itself,
+# since the real one is taken 2 s into the wait.
+def recorded(call, codes, waits=True, watched=True):
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "codes").write_text("\n".join(map(str, codes)) + "\n")
+        body = WAIT.format(98) if waits else "    + 100 mach_msg  (in libsystem_kernel.dylib) + 24\n"
+        (root / "waiting").write_text(f"Call graph:\n    100 Thread_1: Main Thread   DispatchQueue_<multiple>\n{body}")
+        (root / "batty").write_text(f"""#!/bin/zsh -f
+            print x >> '{root}/calls'
+            /bin/cp '{root}/waiting' '{root}/app-sample-waiting-one.txt'
+            exit $(/usr/bin/sed -n "$(/usr/bin/grep -c x '{root}/calls')p" '{root}/codes')""")
+        (root / "batty").chmod(0o755)
+        script = f"""
+            source '{Path(__file__).with_name("remote-loop-scenarios.zsh")}'
+            D='{root}' HELPER='{Path(__file__).with_name("remote-loop-helper.py")}' CLI='{root}/batty' WATCH_APP={1 if watched else "''"}
+            err() {{ print -r -- "$*" > "$D/stopped"; exit 3; }}
+            app_sample() {{ :; }}; app_said() {{ :; }}
+            record one {call}"""
+        subprocess.run(["/bin/zsh", "-f", "-c", script], timeout=60)
+        text = lambda name: (root / name).read_text().strip() if (root / name).exists() else None
+        return text("calls").count("x"), text("one.rc"), text("display-waits.txt"), text("one-first.rc"), text("stopped") is not None
+
+
+assert recorded("list --json", [5, 0]) == (2, "0", "one: batty list --json", "5", False)
+assert recorded("session info --json", [5, 0])[:2] == (2, "0")
+assert recorded("tab close --tab T", [13, 0]) == (2, "0", "one: batty tab close", "13", False), "nothing was done"
+for change in ("tab close --tab T", "tab new", "tab focus --tab T", "session close", "session focus"):
+    assert recorded(change, [5, 0]) == (1, "5", None, None, False), f"{change} may have been done"
+assert recorded("list --json", [5, 0], waits=False) == (1, "5", None, None, False), "the app did something else"
+assert recorded("list --json", [5, 0], watched=False) == (1, "5", None, None, False), "not in the VM"
+for second in (5, 13):
+    assert recorded("list --json", [5, second]) == (2, str(second), "one: batty list --json", "5", True), "asked only once more"
+assert recorded("tab close --tab T", [13, 13])[4] and recorded("tab close --tab T", [13, 5])[4]
 print("remote-loop-helper-selftest: passed")

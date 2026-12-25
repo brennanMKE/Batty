@@ -100,14 +100,22 @@ public final class SessionRuntime: Identifiable {
     /// it. Kept over a relaunch only in the terminal layout.
     @ObservationIgnored var projectBase: SessionProjectBase?
     /// Set while this Session shows a Project that runs on its server. No view
-    /// reads it, and it isn't kept over a relaunch.
+    /// reads it. Kept over a relaunch only in the terminal layout, as are
+    /// `runPlace`, `runClosed` and `showsWhatRuns`.
     @ObservationIgnored var run: SessionRun?
+    /// Where what this Session shows runs, also without a `run`. Its new
+    /// terminals open there, wherever its Project opens by now.
+    @ObservationIgnored var runPlace: SessionRunPlace?
+    /// The terminals there whose Tabs the user closed here. One that is shown
+    /// again can still be in it. Nil when the layout file didn't say, which
+    /// must never be taken for "none".
+    @ObservationIgnored var runClosed: Set<String>? = []
     /// The places in `run` of the terminals whose Tabs closed here, by terminal
     /// id, for a Reconnect.
     @ObservationIgnored var runSlots: [String: String] = [:]
     /// The Session was made from what runs on the server, also where there is
     /// no `run` to change (`ProjectRunOutcome.watchOnly`), so a Tab without a
-    /// known place in the Project may be no saved one. Not kept over a relaunch.
+    /// known place in the Project may be no saved one.
     @ObservationIgnored var showsWhatRuns = false
 
     /// The Session's layout was saved to a Project after its remote Tabs were
@@ -395,6 +403,14 @@ extension SessionRuntime {
         projectSymbolName = symbolName
     }
 
+    func forgetRun() {
+        run = nil
+        runPlace = nil
+        runSlots = [:]
+        runClosed = []
+        showsWhatRuns = false
+    }
+
     /// The one-off server and folder this Session's folders are measured from,
     /// or nil when it has none or `project` opens on that server itself: the
     /// Session is then an ordinary one, and the Project's Remote folder counts.
@@ -412,9 +428,7 @@ extension SessionRuntime {
         remoteOverride = nil
         landedHere = nil
         projectBase = nil
-        run = nil
-        runSlots = [:]
-        showsWhatRuns = false
+        forgetRun()
         lacksUnsavedTabs = false
         projectSymbol = nil
         projectSymbolName = nil

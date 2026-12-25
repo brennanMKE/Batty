@@ -1923,7 +1923,7 @@ public final class AppStateStore {
             let holdsTabs = !remoteTerminalsOpen && panes.contains { $0.tabs.contains { $0.remote?.record != nil } }
             let holdsViews = !remoteViewsOpen && panes.contains { $0.remoteView?.record != nil }
             if holdsTabs || holdsViews {
-                self.heldRemoteLayout = HostLayoutSnapshot.HeldRemote(windows: layoutSnapshot.restorable, tabs: holdsTabs, views: holdsViews, projectBases: layoutSnapshot.projectBases ?? [:], sessionsLackingTabs: layoutSnapshot.sessionsLackingTabs ?? [])
+                self.heldRemoteLayout = HostLayoutSnapshot.HeldRemote(windows: layoutSnapshot.restorable, tabs: holdsTabs, views: holdsViews, projectBases: layoutSnapshot.projectBases ?? [:], sessionsLackingTabs: layoutSnapshot.sessionsLackingTabs ?? [], projectRuns: layoutSnapshot.shownRuns)
                 if !featureFlags.projectRuns { heldRemoteLayout?.dropRunMembers() }
                 logger.notice("holding the saved remote records: tabs=\(holdsTabs, privacy: .public) views=\(holdsViews, privacy: .public)")
             }
@@ -2065,6 +2065,8 @@ public final class AppStateStore {
     /// partly dropped or newer), no link is dropped: the next layout write
     /// would save the loss, and a stale link is harmless. A Session that keeps
     /// its link also has its Tabs' startup commands checked against the Project.
+    /// A Session on what runs on a server is that Project's also without it:
+    /// the Project can still arrive from another Mac.
     func unlinkDeletedProjects(in restored: [WindowRuntime]) {
         let linked = restored.flatMap(\.sessions).filter { $0.projectID != nil }
         guard !linked.isEmpty else { return }
@@ -2080,6 +2082,10 @@ public final class AppStateStore {
                 // By the paths alone: the first Window doesn't wait for a disk.
                 let tabs = settleRestoredStartupCommands(of: session, from: project, links: FolderLinks(), isLast: false)
                 if !tabs.isEmpty { waiting.append((session, tabs)) }
+                continue
+            }
+            guard !session.showsWhatRuns else {
+                logger.notice("restored session \(session.id, privacy: .public) shows a running project that isn't in the list here; keeping it")
                 continue
             }
             logger.notice("restored session \(session.id, privacy: .public) names a deleted project; restoring it as a plain session")
@@ -2541,6 +2547,11 @@ public final class AppStateStore {
     func restoreRemoteHomes(in restored: [WindowRuntime]) {
         var opensRemotely = false
         for session in restored.flatMap(\.sessions) {
+            if session.runPlace != nil {
+                opensRemotely = true
+                session.remoteHome = homeOfRun(session)
+                continue
+            }
             guard let id = session.projectID, let saved = projectStore.project(id: id) else { continue }
             let project = effectiveProject(saved, for: session)
             guard project.opensRemotely else { continue }

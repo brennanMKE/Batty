@@ -106,7 +106,10 @@ extension AppStateStore {
         let session = target.flatMap { locate(paneID: $0.1.id)?.1 }
         let unlistedHome: RemoteServerRef? = if let server, remoteTerminalsEnabled, !remoteServerDirectory.hasLoaded,
                                                server == session?.remoteHome?.server { server } else { nil }
-        guard state.isVisible || unlistedHome != nil else { return .gateClosed }
+        guard state.isVisible || unlistedHome != nil else {
+            // The last server isn't paired any more: no Tab on this Mac instead.
+            return remoteTerminalsEnabled && session?.runPlace != nil ? .unavailable : .gateClosed
+        }
         guard let (_, pane) = target, pane.kind == .terminal else { return .unavailable }
         let creatable = unlistedHome.map { [$0] } ?? RemoteTerminalsMenu.createServers(state.servers, denied: state.denied)
         let src = RemoteCreateRule.source(for: source ?? pane.activeTab)
@@ -1133,9 +1136,14 @@ extension AppStateStore {
         }
     }
 
-    /// Decides every open Session's home by what is known of the folders.
+    /// Decides every open Session's home by what is known of the folders. That
+    /// of one on what runs doesn't depend on its Project, which can be missing.
     func updateRemoteHomes() {
-        for (session, project) in remoteHomeProjects() {
+        for session in windows.flatMap(\.sessions) where session.runPlace != nil {
+            let home = homeOfRun(session)
+            if session.remoteHome != home { session.remoteHome = home }
+        }
+        for (session, project) in remoteHomeProjects() where session.runPlace == nil {
             let home: SessionRemoteHome?
             if case .remote(let server, let root, let localRoot)? = try? keptProjectOpenTarget(for: project) {
                 home = SessionRemoteHome(server: server, folder: root, localRoot: localRoot)

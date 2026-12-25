@@ -1051,7 +1051,9 @@ macOS would ask for a password.
 **One exception, only in the VM.** It has no display, and macOS can make an app wait until a frame has been shown
 (#1023). When the sample from inside the wait shows the main thread in `waitForCommitId` for at least half of its time,
 the call is asked once more, and the scenario's entry says so (`note:`, and `notes` in `result.json`). Anything else, no
-sample, or a second exit 13 stops the scenario.
+sample, or a second exit 13 stops the scenario. The same goes for exit 5 ("No answer came back"), but only for a call that
+changes nothing (`batty list`, `batty session info`), because exit 5 doesn't say whether the action happened. If that call
+gets no answer twice, the scenario stops.
 
 **Screenshots.** Taking the first one makes the guest ask whether `tart-guest-agent` may record the screen.
 Nobody answers, so that dialog covers part of the later ones. It takes no input from the CLI, but clicks

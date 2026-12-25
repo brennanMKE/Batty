@@ -546,6 +546,52 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         }
     }
 
+    /// What a Session shows of a Project that runs on a server
+    /// (`FeatureFlags.projectRuns`). Every field decodes on its own; a damaged
+    /// one costs only what it says.
+    struct ProjectRun: Codable, Sendable, Equatable {
+        /// Hex `KeyPin`, as `RemoteServerRef.pin`.
+        var serverPin: String?
+        /// The Session's Project. An entry of another one says nothing.
+        var projectID: String?
+        /// Absent for a Session that only watches (`SessionRuntime.showsWhatRuns`
+        /// without a `run`).
+        var runID: String?
+        /// `SessionRunPlace.folder`.
+        var folder: String?
+        /// `SessionRuntime.runClosed`; absent when that isn't known.
+        var closed: [String]?
+        /// The images that Panes and Tabs are still waiting for, by their ids.
+        /// Without them an Update would take each for one that the user removed.
+        /// Absent when that isn't known, which must never be taken for "none".
+        var pendingImages: [String: ProjectTabImage]?
+
+        init(serverPin: String? = nil, projectID: String? = nil, runID: String? = nil, folder: String? = nil, closed: [String]? = nil, pendingImages: [String: ProjectTabImage]? = nil) {
+            self.serverPin = serverPin
+            self.projectID = projectID
+            self.runID = runID
+            self.folder = folder
+            self.closed = closed
+            self.pendingImages = pendingImages
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            func text(_ key: CodingKeys) -> String? {
+                (try? container.decodeIfPresent(String.self, forKey: key)).flatMap { $0.isEmpty ? nil : $0 }
+            }
+            serverPin = text(.serverPin)
+            projectID = text(.projectID)
+            runID = text(.runID)
+            folder = text(.folder)
+            closed = try? container.decodeIfPresent([String].self, forKey: .closed)
+            if let stored = try? container.nestedContainer(keyedBy: SessionKey.self, forKey: .pendingImages) {
+                let images = stored.allKeys.compactMap { key in (try? stored.decode(ProjectTabImage.self, forKey: key)).map { (key.stringValue, $0) } }
+                if images.count == stored.allKeys.count { pendingImages = Dictionary(images, uniquingKeysWith: { first, _ in first }) }
+            }
+        }
+    }
+
     var schema: Int = Self.currentSchema
     var windows: [Window]
     var windowsWithViews: [Window]?
@@ -562,6 +608,18 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
     /// has, as `SessionRuntime.lacksUnsavedTabs`. Written only when there are
     /// any. An older Batty ignores it and drops it at its next write.
     var sessionsLackingTabs: [String]?
+    /// By Session id, once for all copies of the Windows. An empty one says
+    /// that no Session shows a running Project, though a Tab of one is in the
+    /// layout. Never written with the flag off. An older Batty ignores it.
+    var projectRuns: [String: ProjectRun]?
+
+    /// `projectRuns`. A file without it, from before the key or damaged, only
+    /// says by its Tabs which Project Sessions show something that runs.
+    var shownRuns: [String: ProjectRun] {
+        if let projectRuns { return projectRuns }
+        let marked = restorable.flatMap(\.sessions).filter { $0.projectID != nil && $0.hasRunMember }
+        return Dictionary(marked.map { ($0.id.uuidString, ProjectRun()) }, uniquingKeysWith: { first, _ in first })
+    }
 
     /// What a restore builds: the fullest copy there is.
     var restorable: [Window] {
@@ -665,6 +723,7 @@ nonisolated extension HostLayoutSnapshot {
         unread = (try? container.decode(Unread.self, forKey: .unread)).flatMap { $0.isEmpty ? nil : $0 }
         // Not a loss of the layout either.
         sessionsLackingTabs = try? container.decodeIfPresent([String].self, forKey: .sessionsLackingTabs)
+        projectRuns = Self.readableRuns(container)
     }
 
     /// One that can't be read costs nothing the user sees: the Session is only
@@ -676,6 +735,13 @@ nonisolated extension HostLayoutSnapshot {
             if let text = try? stored.decode(String.self, forKey: key) { texts[key.stringValue] = text }
         }
         return texts.isEmpty ? nil : texts
+    }
+
+    /// One that can't be read costs only the run, and still says that its
+    /// Session shows one. So it isn't a loss of the layout either.
+    private static func readableRuns(_ container: KeyedDecodingContainer<CodingKeys>) -> [String: ProjectRun]? {
+        guard let stored = try? container.nestedContainer(keyedBy: SessionKey.self, forKey: .projectRuns) else { return nil }
+        return Dictionary(stored.allKeys.map { ($0.stringValue, (try? stored.decode(ProjectRun.self, forKey: $0)) ?? ProjectRun()) }, uniquingKeysWith: { first, _ in first })
     }
 
     private nonisolated struct SessionKey: CodingKey {
@@ -991,6 +1057,7 @@ extension HostLayoutSnapshot {
         snapshot.projectBases = projectBases(of: windows, held: held, in: snapshot)
         snapshot.unread = Unread.capture(windows: windows, held: held?.unread, in: snapshot)
         snapshot.sessionsLackingTabs = sessionsLackingTabs(windows, held: held, in: snapshot)
+        snapshot.projectRuns = projectRuns(of: windows, held: held, in: snapshot)
         return snapshot
     }
 
@@ -1025,6 +1092,20 @@ extension HostLayoutSnapshot {
         let kept = Set(snapshot.restorable.flatMap(\.sessions).map(\.id.uuidString))
         bases = bases.filter { kept.contains($0.key) }
         return bases.isEmpty ? nil : bases
+    }
+
+    /// The same for what runs.
+    @MainActor
+    private static func projectRuns(of windows: [WindowRuntime], held: HeldRemote?, in snapshot: HostLayoutSnapshot) -> [String: ProjectRun]? {
+        var runs = held?.projectRuns ?? [:]
+        for session in windows.flatMap(\.sessions) {
+            var run = session.showsWhatRuns ? session.projectID.map { ProjectRun(session, of: $0) } : nil
+            if let held, held.holds(sessionID: session.id) { run?.addPendingImages(of: held.projectRuns[session.id.uuidString], besides: session) }
+            runs[session.id.uuidString] = run
+        }
+        let kept = snapshot.restorable.flatMap(\.sessions).filter { $0.projectID != nil }
+        runs = runs.filter { run in kept.contains { $0.id.uuidString == run.key } }
+        return runs.isEmpty && !kept.contains(where: \.hasRunMember) ? nil : runs
     }
 
     private struct Include {
@@ -1307,6 +1388,113 @@ extension HostLayoutSnapshot {
     }
 }
 
+extension HostLayoutSnapshot.Session {
+    /// Whether a Tab of it showed a running Project's terminal.
+    nonisolated var hasRunMember: Bool {
+        layout.panes.contains { $0.tabs.contains { $0.remote?.runMember != nil } }
+    }
+}
+
+extension HostLayoutSnapshot.ProjectRun {
+    /// What `session`, one of Project `projectID`, shows.
+    init(_ session: SessionRuntime, of projectID: UUID) {
+        let pin = session.runPlace?.pin ?? session.run?.pin
+        let panes = session.tree.allPanes, tabs = panes.flatMap(\.tabs)
+        let shown = tabs.filter { $0.remote?.server.pin == pin }.compactMap { $0.remote?.terminalID }
+        let images = panes.map { ($0.id, $0.pendingImage) } + tabs.map { ($0.id, $0.pendingTabImage) }
+        let pending = Dictionary(images.compactMap { id, image in image.map { (id.uuidString, $0) } }, uniquingKeysWith: { first, _ in first })
+        self.init(
+            serverPin: pin, projectID: projectID.uuidString, runID: session.run?.runID, folder: session.runPlace?.folder,
+            closed: session.runClosed.map { $0.subtracting(shown).sorted() }, pendingImages: pending)
+    }
+
+    /// Those of the Tabs and Panes of `session` that this launch didn't build.
+    mutating func addPendingImages(of held: Self?, besides session: SessionRuntime) {
+        guard let waiting = held?.pendingImages else {
+            pendingImages = nil
+            return
+        }
+        let panes = session.tree.allPanes
+        let shown = Set((panes.map(\.id) + panes.flatMap(\.tabs).map(\.id)).map(\.uuidString))
+        pendingImages?.merge(waiting.filter { !shown.contains($0.key) }) { own, _ in own }
+    }
+
+    /// Without a readable run of its own Project `session` has none, and still
+    /// shows what runs: an Update then asks rather than guesses.
+    func restore(to session: SessionRuntime) {
+        session.showsWhatRuns = true
+        guard let projectID = session.projectID, let serverPin, self.projectID.flatMap(UUID.init(uuidString:)) == projectID else {
+            session.runClosed = nil
+            return
+        }
+        session.runClosed = closed.map(Set.init)
+        session.runPlace = folder.map { SessionRunPlace(pin: serverPin, folder: $0) }
+        session.run = runID.map { SessionRun(pin: serverPin, projectID: projectID, runID: $0) }
+    }
+
+    /// `session` shows an image neither while it waits for it nor when its file
+    /// is gone. Nobody removed either, so the first is waited for again, and
+    /// the second is no difference from what the Session is compared with.
+    func restoreImages(of session: SessionRuntime, stored: HostLayoutSnapshot.Session, checkBackground: HostLayoutRestorer.CheckBackground) {
+        let entries = session.projectBase?.project.layout.backgroundEntries ?? []
+        let identities = Dictionary(entries.compactMap { entry -> (String, ProjectTabImage)? in
+            guard let image = entry.image,
+                  let digest = image.digest ?? entry.background?.imagePath.flatMap(TerminalBackgroundImageImporter.digest(ofPath:)) else { return nil }
+            return (digest, image)
+        }, uniquingKeysWith: { first, _ in first })
+        let known = projectID.flatMap(UUID.init(uuidString:)) == session.projectID ? pendingImages : nil
+        let places = known == nil ? UnsaidImages(session) : nil
+        func pending(_ id: UUID, _ was: TerminalBackgroundSettings?, _ own: TerminalBackgroundSettings, _ slot: Int, _ index: Int?) -> ProjectTabImage? {
+            if let image = known?[id.uuidString] { return image }
+            guard let path = was?.imagePath else { return places?.image(for: own, slot: slot, tab: index) }
+            return TerminalBackgroundImageImporter.digest(ofPath: path).flatMap { identities[$0] }
+        }
+        let stored = Dictionary(stored.layout.panes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (slot, pane) in session.tree.allPanes.enumerated() where pane.kind == .terminal {
+            guard let was = stored[pane.id] else { continue }
+            if let own = pane.backgroundOverride, own.imagePath == nil { pane.pendingImage = pending(pane.id, was.background, own, slot, nil) }
+            for (index, tab) in pane.tabs.enumerated() {
+                guard let own = tab.backgroundOverride, own.imagePath == nil else { continue }
+                tab.pendingTabImage = pending(tab.id, was.tabs.first { $0.id == tab.id }?.background, own, slot, index)
+            }
+        }
+        guard var base = session.projectBase?.project else { return }
+        base.layout = base.layout.mappingBackgroundEntries { entry in
+            guard entry.image == nil, let background = entry.background, background.imagePath != nil else { return entry }
+            return checkBackground(background).settings.imagePath == nil ? ProjectBackgroundEntry(background: background.withImagePath(nil)) : entry
+        }
+        session.setProjectBase(base)
+    }
+}
+
+/// What the Panes and Tabs of a Session wait for when the layout file doesn't
+/// say it: an image that hadn't arrived either when the Session was last
+/// compared, and whose background is otherwise as it was. A wrong guess keeps
+/// an image; none would remove it from the Project without a question.
+private struct UnsaidImages {
+    private let entries: [ProjectBackgroundEntry]
+    /// The compared Panes, if the Session still has the same places.
+    private let panes: [ProjectPane]?
+
+    init?(_ session: SessionRuntime) {
+        guard let layout = session.projectBase?.project.layout else { return nil }
+        entries = layout.backgroundEntries.filter { $0.image != nil && $0.background != nil && $0.background?.imagePath == nil }
+        guard !entries.isEmpty else { return nil }
+        let shown = session.tree.allPanes, compared = layout.panes
+        let isSame = shown.count == compared.count && zip(shown, compared).allSatisfy { $0.kind == $1.kind && ($0.kind != .terminal || $0.tabs.count == $1.tabs.count) }
+        panes = isSame ? compared : nil
+    }
+
+    func image(for own: TerminalBackgroundSettings, slot: Int, tab: Int?) -> ProjectTabImage? {
+        if let pane = panes?[slot] {
+            let (background, image) = tab.map { (pane.tabs[$0].background, pane.tabs[$0].image) } ?? (pane.background, pane.image)
+            return background == own ? image : nil
+        }
+        let images = Set(entries.filter { $0.background == own }.compactMap(\.image))
+        return images.count == 1 ? images.first : nil
+    }
+}
+
 // MARK: - Held remote records
 
 nonisolated extension HostLayoutSnapshot {
@@ -1326,10 +1514,13 @@ nonisolated extension HostLayoutSnapshot {
         var unread: Unread?
         /// `HostLayoutSnapshot.sessionsLackingTabs` of that launch.
         var sessionsLackingTabs: [String] = []
+        /// `HostLayoutSnapshot.shownRuns` of that launch.
+        var projectRuns: [String: ProjectRun] = [:]
 
         /// For a Batty that doesn't show running Projects, so that it writes
         /// no key of theirs back.
         mutating func dropRunMembers() {
+            projectRuns = [:]
             for (w, window) in windows.enumerated() {
                 for (s, session) in window.sessions.enumerated() {
                     for pane in session.layout.panes where pane.tabs.contains(where: { $0.remote?.runMember != nil }) {
@@ -1742,7 +1933,8 @@ enum HostLayoutRestorer {
         remote: RemoteRestore = .closed,
         makeTab: @escaping MakeTab
     ) -> [WindowRuntime] {
-        snapshot.restorable.compactMap { window in
+        let runs = flags.projectRuns ? snapshot.shownRuns : [:]
+        return snapshot.restorable.compactMap { window in
             // The Session that ends up selected, worked out first so only its
             // view Panes are resumed and every other Session's stay suspended.
             let buildable = window.sessions.filter { $0.layout.panes.contains { $0.standsAlone && isBuildable($0, flags: flags, remote: remote) } }
@@ -1753,9 +1945,15 @@ enum HostLayoutRestorer {
             guard !sessions.isEmpty else { return nil }
             for session in sessions where session.projectID != nil {
                 session.lacksUnsavedTabs = snapshot.sessionsLackingTabs?.contains(session.id.uuidString) == true
-                guard let base = snapshot.projectBases?[session.id.uuidString].flatMap(SessionProjectBase.init(text:)),
-                      base.project.id == session.projectID else { continue }
-                session.projectBase = base
+                let run = runs[session.id.uuidString]
+                run?.restore(to: session)
+                if let base = snapshot.projectBases?[session.id.uuidString].flatMap(SessionProjectBase.init(text:)),
+                   base.project.id == session.projectID {
+                    session.projectBase = base
+                }
+                if let run, let stored = window.sessions.first(where: { $0.id == session.id }) {
+                    run.restoreImages(of: session, stored: stored, checkBackground: checkBackground)
+                }
             }
             let runtime = WindowRuntime(id: WindowID(window.id), sessions: sessions, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, localFolders: localFolders)
             if let selected, sessions.contains(where: { $0.id == selected }) {

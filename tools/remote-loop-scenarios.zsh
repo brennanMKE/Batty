@@ -35,15 +35,17 @@ err() {
 # answer, not an error; only a call that never returns stops the step, and one that Batty
 # didn't get to (exit 13): its main thread took no turn for seconds.
 record() {
-  local name=$1 rc end; shift
+  local name=$1 rc end waited=0; shift
   if [[ -n "${WATCH_APP:-}" && "$1" == (list|tab|session) ]]; then
     save_watched "$name" "$CLI" "$@"; rc=$?
     # The VM has no display, and macOS can wait for one before it draws (#1023). Only that is
-    # asked again, once, and noted: exit 13 says that nothing was done.
-    if (( rc == 13 )) && /usr/bin/python3 -I "$HELPER" display-wait "$D/app-sample-waiting-$name.txt"; then
+    # asked again, once, and noted: exit 13 says that nothing was done. Exit 5 (no answer came
+    # back) doesn't, so there only a call that changes nothing is asked again.
+    if { (( rc == 13 )) || { (( rc == 5 )) && only_reads "$@"; } } && /usr/bin/python3 -I "$HELPER" display-wait "$D/app-sample-waiting-$name.txt"; then
       for end in json err rc; do /bin/mv -f "$D/$name.$end" "$D/$name-first.$end"; done
       /bin/mv -f "$D/app-sample-waiting-$name.txt" "$D/app-sample-waiting-$name-first.txt"
       print -r -- "$name: batty ${*[1,2]}" >> "$D/display-waits.txt"
+      waited=1
       save_watched "$name" "$CLI" "$@"; rc=$?
     fi
   else
@@ -51,8 +53,12 @@ record() {
   fi
   (( rc != 142 )) || err "timeout: batty ${*[1,2]} gave no answer in 45 s ($name)"
   (( rc != 13 )) || { app_sample app-sample; app_said; err "Batty Beta didn't get to \`batty ${*[1,2]}\` in time ($name)"; }
+  (( rc != 5 || ! waited )) || { app_sample app-sample; app_said; err "no answer came back to \`batty ${*[1,2]}\`, asked twice ($name)"; }
   return 0
 }
+
+# only_reads <batty args...>: whether the call changes nothing. remote-loop-check.py has the same list.
+only_reads() { [[ "$1" == list || "${*[1,2]}" == "session info" ]]; }
 
 # save_watched <name> <command...>: `save` for a call that Batty answers at once. When it
 # hasn't after 2 s, app-sample-waiting-<name>.txt says what the app does while the call waits:

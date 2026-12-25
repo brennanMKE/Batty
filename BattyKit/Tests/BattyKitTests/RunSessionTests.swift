@@ -21,7 +21,9 @@ struct RunSessionTests {
     @MainActor
     private final class World {
         let f: RemoteProjectFixture
-        var store: AppStateStore { f.store }
+        /// The store of the last launch.
+        var store: AppStateStore { launches.last ?? f.store }
+        private var launches: [AppStateStore] = []
         var id: UUID { f.project.id }
         private(set) var channels: [String: FakeRemoteChannel] = [:]
 
@@ -47,6 +49,7 @@ struct RunSessionTests {
             canSplit: () -> Bool = { true }
         ) throws -> RunAttachResult {
             var run = Fixtures.run(slots)
+            run.snapshot.folder = RunSessionTests.root
             run.arrangement = arrangement?.encoded()
             return try store.attachSession(
                 id: id, pin: "aa11", run: isRun ? run : nil, terminals: terminals, start: start, folders: [f.localRoot.path: .missing],
@@ -71,7 +74,8 @@ struct RunSessionTests {
             return (
                 ProjectRunStart(definition: definition, layout: project.layout),
                 tabs.map { RunSlot(slot: $0.id, terminal: "t-\($0.id)", state: .running, title: $0.title, command: $0.command) },
-                tabs.map { RunSessionTests.info("t-\($0.id)", $0.title, folder: RunSessionTests.root0 + ($0.folder.map { "/" + $0 } ?? "")) })
+                // Of different ages: without a run they are shown in that order, and the ids are random.
+                tabs.enumerated().map { RunSessionTests.info("t-\($1.id)", $1.title, folder: RunSessionTests.root0 + ($1.folder.map { "/" + $0 } ?? ""), at: TimeInterval($0)) })
         }
 
         /// The Update draft, rebased as a save does it.
@@ -89,8 +93,32 @@ struct RunSessionTests {
             return model
         }
 
+        /// Quits and starts Batty: a new store from the bytes of the layout file.
+        /// No Tab connects. Nil when nothing of the Project is open then.
+        /// `projectIsLate`: the list of Projects lacks it until after the launch.
+        @discardableResult
+        func relaunch(remoteTerminals: Bool = true, projectIsLate: Bool = false, projectRuns: Bool = true) throws -> SessionRuntime? {
+            let data = try HostLayoutSnapshot.capture(windows: store.windows, frame: { _ in nil }, held: store.heldRemoteLayout).encoded()
+            let project = try stored()
+            if projectIsLate { try store.projectStore.delete(id: id) }
+            guard case .loaded(let snapshot, losses: 0) = HostLayoutSnapshot.load(data) else { throw Unexpected() }
+            f.defaults.set(remoteTerminals, forKey: SettingsPreference.remoteTerminalsEnabledKey)
+            let next = AppStateStore(
+                nameCache: SessionNameCache(fileURL: nil, debounce: .zero), localFolders: .unhurried(), preferences: f.defaults,
+                projectsFileURL: f.base.appendingPathComponent("projects.json"),
+                featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: true, projectRuns: projectRuns), layoutSnapshot: snapshot,
+                remoteRestoreSpec: { RemoteTabSpec(server: $0, request: $1, channel: FakeRemoteChannel(), clock: TestClock()) },
+                remoteViewData: f.data)
+            next.isBattyActiveProvider = { false }
+            next.remoteServerDirectory = f.directory
+            next.refreshRemoteHomes()
+            launches.append(next)
+            if projectIsLate { try next.projectStore.upsert(project) }
+            return next.windows.flatMap(\.sessions).first { $0.projectID == id }
+        }
+
         func tearDown() {
-            for window in store.windows { window.tearDownAllPaneContent() }
+            for store in [f.store] + launches { for window in store.windows { window.tearDownAllPaneContent() } }
             f.tearDown()
         }
     }
@@ -134,7 +162,7 @@ struct RunSessionTests {
         #expect(w.f.requests.count == 4 && w.f.requests.allSatisfy { isMember($0.1) && $0.0.pin == "aa11" })
         #expect(session.run == SessionRun(pin: "aa11", projectID: w.id, runID: "run"))
         #expect(session.projectID == w.id && session.title == "Batty")
-        #expect(session.remoteHome?.folder == Self.root)
+        #expect(session.remoteHome?.folder == Self.root && session.runPlace == SessionRunPlace(pin: "aa11", folder: Self.root))
         #expect(w.store.windows[0].selectedSession === session)
     }
 
@@ -559,11 +587,64 @@ struct RunSessionTests {
         #expect(try w.update(session).conflicts == [.layout])
     }
 
+    /// An image that hasn't arrived, and one whose file is gone since the last launch.
+    @Test(arguments: [true, false], [true, false])
+    func noRelaunchTakesAnImageForARemovedOne(isComplete: Bool, hasIdentity: Bool) throws {
+        func look(_ opacity: Double, _ digit: Character) -> (background: TerminalBackgroundSettings, image: ProjectTabImage?) {
+            let digest = String(repeating: digit, count: 64)
+            return (TerminalBackgroundSettings(imagePath: "/nowhere/\(digest)/a.png", terminalOpacity: opacity), hasIdentity ? .custom(digest: digest, name: "a") : nil)
+        }
+        var build = Self.build, pane = ProjectPane(kind: .terminal)
+        (build.background, build.image) = look(0.4, "a")
+        (pane.background, pane.image) = look(0.5, "b")
+        pane.tabs = [build, Self.web, Self.docs]
+        let w = try World([pane])
+        defer { w.tearDown() }
+        var (start, slots, terminals) = try w.started()
+        if !isComplete {
+            slots[2].state = .empty
+            slots[2].terminal = nil
+            terminals.removeLast()
+        }
+        var session = try w.opened(slots, terminals, start: start)
+        for launch in 0..<3 {
+            session = try #require(try w.relaunch(remoteTerminals: true))
+            if launch == 0 {
+                // The files were there until now.
+                let (tab, pane) = (tabs(session)[0], session.tree.allPanes[0])
+                pane.restoreBackgroundOverride(look(0.5, "b").background)
+                pane.pendingImage = nil
+                tab.restoreBackgroundOverride(look(0.4, "a").background, pendingImage: nil)
+                var base = try #require(session.projectBase(for: w.id))
+                base.layout.root = base.layout.root.mappingPanes { _, pane in
+                    var pane = pane
+                    (pane.background, pane.image) = look(0.5, "b")
+                    (pane.tabs[0].background, pane.tabs[0].image) = look(0.4, "a")
+                    return pane
+                }
+                session.setProjectBase(base)
+                continue
+            }
+            let update = try w.update(session)
+            #expect(try update.conflicts.isEmpty && !update.project.isDifferent(from: ProjectDraft.normalized(w.stored())))
+        }
+        tabs(session)[1].titleOverride = "renamed"
+        let update = try w.update(session)
+        let own = update.project.layout.panes[0]
+        #expect(update.conflicts.isEmpty && own.tabs.map(\.title) == ["build", "renamed", "docs"])
+        #expect(own.background == pane.background && own.image == pane.image)
+        #expect(own.tabs[0].background == build.background && own.tabs[0].image == build.image)
+        // Taken away by the user, it goes.
+        tabs(session)[0].setBackgroundOverride(nil)
+        let removed = try w.update(session)
+        #expect(!removed.conflicts.isEmpty || removed.project.layout.panes[0].tabs[0].background == nil)
+    }
+
     /// Every way to attach, and whatever the user does then: what is saved and
     /// not shown, or shown and left alone, goes only with a question.
     @Test func noAttachLetsAnUpdateLoseWhatIsSaved() throws {
         var random = RunningProjectRandom(state: 20261225)
-        var kinds: [Int: Int] = [:], unasked = 0
+        var kinds: [Int: Int] = [:], unasked = 0, relaunches = 0
         for round in 0..<150 {
             // What is saved.
             var number = 0
@@ -573,7 +654,9 @@ struct RunSessionTests {
                     title: random.chance(75) ? "saved \(number)" : [nil, "same"].randomElement(using: &random)!,
                     workingDirectory: [".", "src", "docs"].randomElement(using: &random)!,
                     startupCommand: random.chance(60) ? (random.chance(80) ? "run \(number)" : "same") : nil,
-                    background: random.chance(30) ? look(Double(number + 1) / 100) : nil)
+                    background: random.chance(30) ? look(Double(number + 1) / 100) : nil,
+                    // One that hasn't arrived on this Mac.
+                    image: random.chance(50) ? .custom(digest: String(format: "%064x", number + 1), name: "image \(number)") : nil)
             }
             var panes: [ProjectPane] = [.terminal(tabs: (0..<Int.random(in: 1...3, using: &random)).map { _ in savedTab() })]
             for _ in 0..<Int.random(in: 0...3, using: &random) {
@@ -584,6 +667,8 @@ struct RunSessionTests {
                 default: ProjectPane(kind: .terminal, tabs: (0..<Int.random(in: 1...2, using: &random)).map { _ in savedTab() })
                 }
                 pane.isHidden = random.chance(20)
+                // As it is read from the file.
+                if pane.isHidden { pane.unrecognized?.object["isHidden"] = .bool(true) }
                 panes.append(pane)
             }
             for index in panes.indices where panes[index].kind == .terminal && random.chance(30) { panes[index].background = look(0.5 + Double(index) / 100) }
@@ -610,7 +695,7 @@ struct RunSessionTests {
             if kind >= 2 {
                 for extra in 0..<Int.random(in: 0...2, using: &random) {
                     slots.append(Fixtures.running("x\(extra)"))
-                    infos.append(Self.info("t-x\(extra)", random.chance(50) ? "extra \(extra)" : nil, folder: Self.root0 + ["", "/src"].randomElement(using: &random)!))
+                    infos.append(Self.info("t-x\(extra)", random.chance(50) ? "extra \(extra)" : nil, folder: Self.root0 + ["", "/src"].randomElement(using: &random)!, at: TimeInterval(100 + extra)))
                 }
                 if random.chance(30) { slots.shuffle(using: &random) }
                 switch Int.random(in: 0..<3, using: &random) {
@@ -630,13 +715,35 @@ struct RunSessionTests {
                 try w.store.projectStore.upsert(changed)
             }
             kinds[kind, default: 0] += 1
-            guard case .opened(let session, _) = try w.attach(
+            guard case .opened(var session, _) = try w.attach(
                 slots, infos, arrangement: arrangement, start: kind <= 1 ? start : nil, isRun: kind != 4,
                 canSplit: { splits -= 1; return splits >= 0 }) else { throw Unexpected() }
 
             let stored = ProjectDraft.normalized(try w.stored())
             let untouched = try w.update(session)
             #expect(untouched.conflicts.isEmpty && !untouched.project.isDifferent(from: stored), "round \(round): an attach is no change")
+
+            // Batty is quit and started, once at a random point and then now and then.
+            let firstRelaunch = Int.random(in: 0..<4, using: &random)
+            func maybeRelaunch(at point: Int, isTouched: Bool = true) throws {
+                guard point == firstRelaunch || random.chance(15) else { return }
+                let before = tabs(session).compactMap { $0.remote?.terminalID }
+                // Only a new Tab without a terminal is left, and nothing comes back.
+                guard !before.isEmpty else { return }
+                relaunches += 1
+                let (run, isWatched) = (session.run, session.showsWhatRuns)
+                // A launch with Remote Terminals off builds nothing of it.
+                let wasOff = random.chance(15)
+                if wasOff { try w.relaunch(remoteTerminals: false) }
+                let isLate = random.chance(25)
+                session = try #require(try w.relaunch(projectIsLate: isLate), "round \(round): the Session is gone")
+                #expect(tabs(session).compactMap { $0.remote?.terminalID } == before, "round \(round)")
+                #expect(session.run == run && session.showsWhatRuns == isWatched && session.runClosed != nil, "round \(round)")
+                guard !isTouched else { return }
+                let update = try w.update(session)
+                #expect(update.conflicts.isEmpty && !update.project.isDifferent(from: stored), "round \(round): a relaunch is no change; off \(wasOff) late \(isLate) kind \(kind) \(update.conflicts)")
+            }
+            try maybeRelaunch(at: 0, isTouched: false)
 
             // What the user does.
             let byTerminal = Dictionary(uniqueKeysWithValues: running.map { ("t-" + start.definition.origins[$0].slot, $0) })
@@ -645,9 +752,9 @@ struct RunSessionTests {
             func close(_ tab: TabRuntime) {
                 if let index = index(tab) { closed.insert(index) } else { closedOthers.insert(tab.titleOverride ?? "") }
             }
-            let window = w.store.windows[0]
             for step in 0..<2 {
                 for _ in 0..<Int.random(in: 1...3, using: &random) {
+                    let window = w.store.windows[0]
                     let terminalPanes = session.tree.allPanes.filter { $0.kind == .terminal }
                     let pane = try #require(terminalPanes.randomElement(using: &random))
                     let tab = try #require(pane.tabs.randomElement(using: &random))
@@ -680,16 +787,17 @@ struct RunSessionTests {
                         _ = pane.addRemoteTab(spec)
                     }
                 }
+                try maybeRelaunch(at: 1 + step)
                 let update = try w.update(session)
                 guard update.conflicts.isEmpty else { break }
                 var kept = update.project.layout.panes.flatMap(\.tabs)
                 let stored = ProjectDraft.normalized(try w.stored())
                 let normalized = stored.layout.panes.flatMap(\.tabs)
                 for tab in normalized {
-                    let same = saved.indices.filter { saved[$0].title == tab.title && saved[$0].workingDirectory == tab.workingDirectory && saved[$0].commandText == tab.commandText && saved[$0].background == tab.background }
+                    let same = saved.indices.filter { saved[$0].title == tab.title && saved[$0].workingDirectory == tab.workingDirectory && saved[$0].commandText == tab.commandText && saved[$0].background == tab.background && saved[$0].image == tab.image }
                     // One that isn't as it was saved first is the user's own by now.
                     if (step > 0 && same.isEmpty) || closedOthers.contains(tab.title ?? "") || same.contains(where: { closed.contains($0) || touched.contains($0) }) { continue }
-                    let found = kept.firstIndex { $0.title == tab.title && $0.workingDirectory == tab.workingDirectory && $0.commandText == tab.commandText && $0.background == tab.background }
+                    let found = kept.firstIndex { $0.title == tab.title && $0.workingDirectory == tab.workingDirectory && $0.commandText == tab.commandText && $0.background == tab.background && $0.image == tab.image }
                     #expect(found != nil, "round \(round).\(step) kind \(kind): \(tab) is gone; closed \(closed) touched \(touched)")
                     if let found { kept.remove(at: found) }
                 }
@@ -699,7 +807,7 @@ struct RunSessionTests {
                     if let command = saved[index].commandText { #expect(commands.contains(command), "round \(round).\(step) kind \(kind): \(command) is gone") }
                 }
                 if !closedViews {
-                    let views = { (project: Project) in project.layout.panes.filter { $0.kind != .terminal }.map { "\($0.kind) \(String(describing: $0.unrecognized)) \($0.repositoryPath ?? "")" }.sorted() }
+                    let views = { (project: Project) in project.layout.panes.filter { $0.kind != .terminal }.map { "\($0.kind) \(String(describing: $0.unrecognized?.object["n"])) \($0.repositoryPath ?? "")" }.sorted() }
                     #expect(Set(views(stored)).isSubset(of: Set(views(update.project))), "round \(round).\(step) kind \(kind)")
                 }
                 if closed.isEmpty, !lookedAt {
@@ -709,7 +817,11 @@ struct RunSessionTests {
                 // The next Update is compared with what this one saved.
                 unasked += 1
                 let model = w.editor(session)
-                #expect(model.openConflicts.isEmpty)
+                guard model.openConflicts.isEmpty else {
+                    // A Tab that never got a terminal isn't in the layout file.
+                    #expect(session.lacksUnsavedTabs, "round \(round).\(step)")
+                    break
+                }
                 guard model.isDirty else { continue }
                 #expect(model.save() != nil, "round \(round).\(step)")
                 // A Tab that isn't a saved one never becomes one.
@@ -719,7 +831,7 @@ struct RunSessionTests {
                 }
             }
         }
-        #expect(kinds.count == 5 && unasked > 100)
+        #expect(kinds.count == 5 && unasked > 100 && relaunches > 100)
     }
 
     // MARK: - The old way
