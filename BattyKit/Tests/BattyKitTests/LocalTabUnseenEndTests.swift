@@ -67,9 +67,9 @@ struct LocalTabUnseenEndTests {
     }
 
     /// The Tab's shell ends while the Tab only listens.
-    private func end(_ index: Int, _ run: Run) async throws {
-        let transport = try #require(run.transports.all[run.tabs[index].id])
-        #expect(transport.calls == [.attach(run.tabs[index].id)], "test setup: it listens")
+    private func end(_ id: UUID, _ run: Run) async throws {
+        let transport = try #require(run.transports.all[id])
+        #expect(transport.calls == [.attach(id)], "test setup: it listens")
         transport.emit(.attached)
         transport.emit(.output(Data("last words".utf8)))
         transport.emit(.exited(status: 0, runtimeMilliseconds: 60_000))
@@ -90,8 +90,9 @@ struct LocalTabUnseenEndTests {
         let f = try ProjectBackgroundFixture()
         let run = try start(f)
         let ids = run.tabs.map(\.id)
-        for index in 0..<2 { try await end(index, run) }
+        for id in ids { try await end(id, run) }
         let snapshot = try run.quit()
+        #expect(run.tabs.map(\.id) == ids)
         let saved = snapshot.restorable.flatMap(\.sessions).first { $0.id == run.session.id }
         #expect(saved?.layout.panes.flatMap(\.tabs).map(\.id) == ids)
         #expect(saved?.layout.panes.flatMap(\.tabs).map(\.titleOverride) == ["build", "shell"])
@@ -106,7 +107,7 @@ struct LocalTabUnseenEndTests {
         let f = try ProjectBackgroundFixture()
         var run = try start(f)
         let ids = run.tabs.map(\.id)
-        for index in 0..<2 { try await end(index, run) }
+        for id in ids { try await end(id, run) }
         if afterAnotherRelaunch { run = try relaunch(f, try run.quit(), ended: Set(ids)) }
         let tabs = try updated(run)
         #expect(tabs.map(\.title) == ["build", "shell"])
