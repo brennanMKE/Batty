@@ -25,13 +25,29 @@ The server types each startup command into its terminal as soon as the shell sta
 ## In the Session
 
 - **⌘T, ⌘D, ⇧⌘D and Duplicate Tab** make a terminal that belongs to the running Project. The next time you open the Project, here or on another Mac, it is there too, in the first terminal Pane, without changing the saved Project.
-- **⌘W** closes the Tab, and the terminal keeps running. So does everything when you close the Session or quit Batty Beta. Open the Project again to see it.
+- **⌘W** closes the Tab, and the terminal keeps running. So does everything when you close the Session or quit Batty Beta. To see it, open the Project again. After you quit, the Session also comes back by itself, as the next part says.
 - **End Remote Terminal**, or a program that ends in the Tab in front of you, takes the Tab out of the running Project.
 - **A program that ended while you didn't look** keeps its place. If something else of the Project still runs when you open it again, the Tab is back, says **Ended** with the exit code and shows the last output. It comes back until you close it.
 - **When everything has ended,** open the Project again to start it. If its old Session is still there, it stays beside the new one, with the last output. Close it when you no longer need it.
 - **A Project has one Session.** Opening it again brings that Session to the front, also with ⌥, since two Sessions would show the same terminals.
 - **Tab and Pane backgrounds** are missing when Batty shows a Project that already runs. The Project's own background is there.
 - **Update Project** saves only what you changed since the Session opened. **Save as Project** makes another Project; the Session stays with the running one.
+
+## When you quit and open Batty Beta again
+
+If **Keep terminals running when Batty quits** is on in **Settings › Advanced › Terminals**, the Session comes back with its Tabs, and they connect by themselves. Batty then asks the server what became of the Project. **It starts nothing, ends nothing and types nothing.** It asks again when the server was out of reach or your Mac was asleep.
+
+- **A Tab that you typed in** can be typed in again, unless another Mac, or Batty on this Mac, has control now. A Tab that only watched goes on watching.
+- **A terminal that was added elsewhere**, for example with ⌘T on another Mac, gets a Tab: the last one in the first terminal Pane. It isn't selected, and **it only watches at first,** also when it says "Observing · no one in control". You may be typing on the other Mac, so Batty takes control only when you ask for it. Choose **Tab › Take Control** to type there.
+- **A Tab that you closed** stays closed. Its terminal still runs: close the Session and open the Project again to see it.
+- **A program that ended meanwhile** has its Tab, with the exit code and the last output, until you close it.
+- **"This Project isn't running on *server* any more. Open it again to start it."** Everything of it ended meanwhile, or the server was restarted. The Tabs stay, with the last output if the server still has it. When you open the Project, it starts in a new Session; then close the old one.
+- **"This Project was started again on *server*. Open it to see it."** Somebody ended it and started it anew, for example on another Mac. Open it to see the new terminals.
+- **If the server can't be reached,** the Tabs say so and connect once it answers. Batty doesn't take the Project for ended.
+
+Both sentences are above the terminal of each of the Project's Tabs, in full also in a narrow Pane. Other text there can be cut; the Tab's context menu has all of it.
+
+If Keep terminals running is off, no Session comes back. The Project still runs on the server: open it again.
 
 ## From more than one Mac
 

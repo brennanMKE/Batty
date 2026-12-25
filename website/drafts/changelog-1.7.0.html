@@ -1,7 +1,7 @@
 <!-- Held draft (website/.deploy-hold). At the 1.7.0 release, paste the
      article below at the top of changelog.html's list, set the date in its
      <h2>, and delete this file ("Per-release workflow" step 3 in
-     website/README.md). The entry about Projects that keep running (#1023) goes
+     website/README.md). The entries about Projects that keep running (#1023, #1132) go
      out only with FeatureFlags.projectRuns on in Batty: until then it is in Batty
      Beta only. If 1.7.0 ships with the flag off, move it to the next draft. -->
         <article id="v1-7-0">
@@ -15,6 +15,10 @@
                 server can&rsquo;t be reached, nothing opens or starts, and Batty says so. It needs Belfry 0.4.0 or later on the
                 server. <strong>Update Batty on every Mac that opens the Project:</strong> an older Batty can show a Tab&rsquo;s
                 terminal under another Tab&rsquo;s name, or start it a second time. (#1023)</li>
+                <li><strong>After you quit and open Batty again, a running Project is as you left it.</strong> Its Tabs come back
+                and connect, those you closed stay closed, and a terminal that was added on another Mac gets a Tab. That one only
+                watches until you choose Take Control. If the Project ended meanwhile, its Tabs say so, and nothing starts by
+                itself. It needs Keep terminals running. (#1132)</li>
                 <li><strong>An agent in a remote terminal can bring you to another one that needs you.</strong> When an agent
                 there runs more agents on the same server and one of them needs you, it can ask Batty to show that terminal:
                 <code>batty terminal show</code>. Your Mac rings once, and a speech bubble appears on the Tab. The question

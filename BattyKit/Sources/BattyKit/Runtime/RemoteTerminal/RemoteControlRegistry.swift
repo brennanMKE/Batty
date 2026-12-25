@@ -55,6 +55,8 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
     let creates: RemoteCreateQueue
     /// The restored Tabs that listen before they are shown; also locked by itself.
     let listens: RemoteListenQueue
+    /// What the Tabs of running Projects ask their servers; also locked by itself.
+    let answers: RemoteAnswerShare
     private let lock = NSLock()
     /// Never emptied: a closed Tab's terminal runs on.
     private var known: Set<TerminalKey> = []
@@ -71,6 +73,7 @@ nonisolated final class RemoteControlRegistry: @unchecked Sendable {
     init(clock: any SchedulingClock = SystemClock()) {
         creates = RemoteCreateQueue(clock: clock)
         listens = RemoteListenQueue(clock: clock)
+        answers = RemoteAnswerShare(clock: clock)
     }
 
     /// Who hears of a terminal that no Tab here shows, though one asked for

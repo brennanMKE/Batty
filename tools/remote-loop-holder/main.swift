@@ -7,18 +7,22 @@ import Foundation
 
 /// The other device of the remote loop, on the run's own test server (#1253, #1023):
 ///
-///     remote-loop-holder <client folder> <terminal id>
+///     remote-loop-holder [take] <client folder> <terminal id>
 ///     remote-loop-holder start <client folder> <project file>
+///     remote-loop-holder add <client folder> <project file>
 ///
 /// The client folder is one that `belfry-beta hosts pair --pin` has paired with that
 /// server. The first form controls one terminal until it is ended. It takes control
-/// only where nobody has it, prints `controls` once it has it, and `lost` if another
-/// client takes it.
+/// only where nobody has it, or with `take` from whoever has it. It prints `controls` once
+/// it has it, and `lost` if another client takes it.
 ///
 /// The second starts a Project, as another Mac's Batty would, and prints one line of
 /// JSON. The file has the Project's id, name, folder and Tabs. A Tab with a `program`
 /// gets that instead of a login shell, so that nothing is typed into one; such
 /// terminals are made one by one and then taken into a run.
+///
+/// The third makes a terminal for each Tab of the file in the Project's run, as ⌘T on
+/// another Mac does (`RunJoin.labels` in BattyKit).
 func say(_ line: String) {
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
 }
@@ -66,11 +70,27 @@ func start(_ file: ProjectFile, on client: BelfryClient) async throws -> Started
     return Started(started: answer.started, adopted: answer.adopted, run: answer.run.id, terminals: answer.run.slots.compactMap(\.terminal))
 }
 
+struct Added: Encodable {
+    var run: String
+    var terminals: [String]
+}
+
+func add(_ file: ProjectFile, on client: BelfryClient) async throws -> Added {
+    let run = try await client.run(file.id)
+    var made: [String] = []
+    for tab in file.tabs {
+        let labels = [ProjectRuns.legacyProjectLabel: file.id, ProjectRuns.runLabel: run.id, ProjectRuns.slotLabel: UUID().uuidString.lowercased()]
+        made.append(try await client.create(CreateTerminalRequest(
+            workingDirectory: file.folder, command: tab.program, labels: labels, purpose: .interactive, client: "remote-loop", description: tab.title)).terminal.id)
+    }
+    return Added(run: run.id, terminals: made)
+}
+
 var arguments = Array(CommandLine.arguments.dropFirst())
-let starts = arguments.first == "start"
-if starts { arguments.removeFirst() }
+let verb = arguments.first.flatMap { ["start", "add", "take"].contains($0) ? $0 : nil }
+if verb != nil { arguments.removeFirst() }
 guard arguments.count == 2 else {
-    say("usage: remote-loop-holder [start] <client folder> <terminal id or project file>")
+    say("usage: remote-loop-holder [start | add | take] <client folder> <terminal id or project file>")
     exit(2)
 }
 do {
@@ -81,12 +101,13 @@ do {
         exit(2)
     }
     let client = BelfryClient(baseURL: host.url, serverPin: host.pin, identity: try store.identity(name: "loop-second-device"))
-    if starts {
+    if verb == "start" || verb == "add" {
         let file = try JSONDecoder().decode(ProjectFile.self, from: Data(contentsOf: URL(fileURLWithPath: arguments[1])))
-        say(String(decoding: try JSONEncoder().encode(await start(file, on: client)), as: UTF8.self))
+        let answer = verb == "add" ? try JSONEncoder().encode(await add(file, on: client)) : try JSONEncoder().encode(await start(file, on: client))
+        say(String(decoding: answer, as: UTF8.self))
         exit(0)
     }
-    for try await frame in client.stream(arguments[1], role: .controller, ifUncontrolled: true).frames {
+    for try await frame in client.stream(arguments[1], role: .controller, ifUncontrolled: verb != "take").frames {
         switch frame {
         case .replayEnd: say("controls")
         case .role(.observer): say("lost")

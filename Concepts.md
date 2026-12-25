@@ -82,7 +82,7 @@ A Project whose terminals run together on its server, whether a Mac shows them o
 - **Open** asks the server first. If any terminal of the Project runs, Batty **attaches**: one Tab for each running terminal, no startup command, no question. If none runs, the server **starts** all of it once and types the startup commands itself; Batty never does.
 - **Members:** the terminals of a start, those made with ⌘T or a Split in the Project's Session, and those that an older Batty left running, which are taken in (**adopted**) at the next Open. A member is found by its terminal id, never by its Tab's position in the saved Project.
 - **Place:** each member has one. An ended Tab keeps its place until the user closes it.
-- **Session:** at most one for each Project here. It holds the run it shows (`SessionRuntime.run`) until Batty quits.
+- **Session:** at most one for each Project here. It holds the run it shows (`SessionRuntime.run`), also after a relaunch, since the terminal layout keeps it (#1132). A relaunch attaches the saved Tabs again and compares them with the server; it never starts anything.
 - **Control:** a free terminal is controlled at once. One that another Mac, or the other Batty on this Mac, has is watched until Take Control.
 - **Two Macs with different versions:** an older Batty finds the terminals by position and can start more beside them, so every Mac should be updated.
 

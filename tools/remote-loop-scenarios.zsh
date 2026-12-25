@@ -656,8 +656,229 @@ project_counted() {  # project_counted <numbers...>
   for n in "$@"; do tell "stray-$n" "$project_dir/$n" stray; done
 }
 
+# What a relaunch does (#1132). Everything of it is counted on the server.
+
+# hold <client folder> <name> <terminal> [take]: that device controls the terminal until
+# `kill -TERM $holding`; its word is <name>.txt. With Batty Beta's own folder the server
+# can't tell it from Batty Beta: it is the old stream of a Batty that is gone, or the other
+# app of this Mac. `take` takes control from whoever has it.
+hold() {
+  /usr/bin/python3 -I "$HELPER" guard "$$" "${BELFRY:h}/remote-loop-holder" ${4:+$4} "$1" "$3" > "$D/$2.txt" 2> "$D/$2.err" < /dev/null &!
+  holding=$!
+  wait_for 20 "the second client controls the terminal ($2)" /usr/bin/grep -qx controls "$D/$2.txt"
+}
+# Batty Beta is closed, and the server has heard of it: <others> devices are still there.
+project_quit() {  # project_quit <name> [<others>]
+  quit_app
+  wait_run 20 "Batty Beta has let the Project go" "$1-run" "len(d['connected']) == ${2:-0}"
+}
+# project_session <list> <remote list> <title>: sets session to the one that has the Tab
+# of this terminal now.
+project_session() {
+  local one=( $(project_term "$2" "$3") )
+  session=$(/usr/bin/python3 -I "$HELPER" session-of "$D/$1.json" "${one[2]}")
+  [[ -n "$session" ]] || err "no Session has the Project's Tab after the relaunch"
+}
+# project_shown <list> <remote list>: a terminal whose Tab is in front in its Pane, in $session.
+project_shown() {
+  /usr/bin/python3 -I -c 'import json, sys
+def panes(n):
+    if isinstance(n, dict): return [n] if "tabs" in n else [p for v in n.values() for p in panes(v)]
+    return [p for v in n for p in panes(v)] if isinstance(n, list) else []
+tree, listed = (json.load(open(f)) for f in sys.argv[1:3])
+front = {p.get("activeTabID") for w in tree["windows"] for s in w["sessions"] if s["id"] == sys.argv[3] for p in panes(s["root"])}
+print(next((t["id"] for t in listed["terminals"] if t.get("openTabID") in front and t.get("controlledHere")), ""))' "$D/$1.json" "$D/$2.json" "$session"
+}
+# The app's own word that a check found the Project over. The CLI has no text of a Tab.
+project_said_over() { /usr/bin/tail -c "+$(( since + 1 ))" "$STREAM" | /usr/bin/grep -aF "project $project_id of session" | /usr/bin/grep -aqF "isn't running any more; started again false"; }
+OWN_KEY="(d.get('controlledBy') or {}).get('keyHash')"
+
+project_relaunch_elsewhere() {
+  local other own taker began shown
+  second_device relaunchelsewhere
+  project_of_programs relaunchelsewhere
+  one=$(/usr/bin/python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["terminal"])' "$project_dir/3/info.json")
+  hold "$STATE/second-client" holder "$one"; other=$holding
+  trap "kill -TERM $other 2>/dev/null" EXIT
+  project_open first
+  project_live remote 3 1
+  project_server server
+  project_quit free 1
+  # As ⌘T on the other Mac.
+  /usr/bin/python3 -I -c 'import json, shlex, sys
+project, folder, helper, out = sys.argv[1:]
+program = shlex.join(["/usr/bin/python3", "-I", helper, "terminal", f"{folder}/4"])
+json.dump({"id": project, "name": "", "folder": folder, "tabs": [{"title": "Elsewhere", "program": program}]}, open(out, "w"))' "$project_id" "$project_dir" "$HELPER" "$STATE/added.json"
+  save added "${BELFRY:h}/remote-loop-holder" add "$STATE/second-client" "$STATE/added.json"
+  wait_for 30 "the program in the added terminal runs" test -s "$project_dir/4/info.json"
+  mark
+  open_real
+  # The two that Batty Beta had, the one the other device has, and the new one, which it only watches.
+  project_live remote-after 4 2
+  record after list --json
+  project_server server-after
+  project_session after remote-after Server
+  # Once more, and now the server still counts Batty Beta's old stream, as after a crash. The
+  # Tab in front waits for its end. Meanwhile the other device takes control and lets go.
+  shown=$(project_shown after remote-after)
+  [[ -n "$shown" ]] || err "no Tab in front controls its terminal"
+  project_quit free-again 1
+  hold "$STATE/client" old "$shown"; own=$holding
+  trap "kill -TERM $other $own 2>/dev/null" EXIT
+  mark
+  began=$EPOCHREALTIME
+  open_real
+  unshown_until 30 waiting "d.get('observerCount') and $OWN_KEY" record_belfry info "$shown" --json || err "Batty Beta doesn't watch its terminal: $(/usr/bin/tail -1 "$D/old.txt")"
+  hold "$STATE/second-client" taker "$shown" take; taker=$holding
+  trap "kill -TERM $other $own $taker 2>/dev/null" EXIT
+  record_belfry taken info "$shown" --json
+  kill -TERM "$taker"
+  printf '{"seconds": %.1f, "terminal": "%s"}\n' $(( EPOCHREALTIME - began )) "$shown" > "$D/let-go.json"
+  # Control that Batty Beta takes now is the result, so these waits end quietly.
+  unshown_until 10 freed "not d.get('controlledBy')" record_belfry info "$shown" --json || :
+  # Its place as a watcher must not be taken for Batty Beta's.
+  kill -TERM "$own"
+  sleep 10
+  record_belfry left info "$shown" --json
+  record remote-left remote list --json
+  events "$shown" > "$D/events.txt"
+  record again-list list --json
+  project_session again-list remote-left Server
+  project_close closed 1
+  project_server server-again
+  project_counted 1 2 3
+  /bin/cp "$project_dir/4/starts" "$D/starts-4.txt"
+  tell stray-4 "$project_dir/4" stray
+  kill -TERM "$other"; trap - EXIT
+  project_over
+  real_server loop
+}
+
+project_relaunch_closed() {
+  second_device relaunchclosed
+  project_of_programs relaunchclosed
+  project_open first
+  project_live remote 3
+  project_server server
+  one=( $(project_term remote Tests) )
+  record tab-closed tab close --tab "${one[2]}" --json
+  project_live remote-closed 2
+  project_quit free
+  # And one ends while nobody looks.
+  tell exit "$project_dir/3" exit 7
+  wait_run 20 "the program has ended" exited-run "[s['state'] for s in d['slots']].count('exited') == 1"
+  mark
+  open_real
+  WANT=$project_id wait_json 45 "Batty Beta controls what it had" remote-live "len([x for x in $OF_PROJECT if x.get('controlledHere')]) == 1" remote list --json
+  # A Tab that comes back does so once the server has answered, a moment later.
+  sleep 10
+  record remote-after remote list --json
+  record after list --json
+  project_server server-after
+  project_session after remote-after Server
+  # The ended one gives up its place when it is closed, as before the relaunch.
+  one=( $(project_term remote-after Shell) )
+  if [[ -n "${one[2]:-}" ]]; then
+    record focus tab focus "${one[2]}"
+    wait_event 30 "the Tab says that its terminal ended" "${one[1]}" 'ended while away|exited code='
+    record ended-closed tab close --tab "${one[2]}" --json
+    wait_run 20 "the closed Tab has lost its place" removed-run "len(d['slots']) == 2"
+  fi
+  project_close closed
+  project_open again
+  project_live remote-again 2
+  project_server server-again
+  project_close closed-again
+  project_counted 1 2
+  project_over
+  real_server loop
+}
+
+project_relaunch_ended() {
+  local old
+  project_new relaunchended "$PROJECT_TABS"
+  project_open first
+  project_live remote 3
+  project_server server
+  project_quit free
+  project_over while-closed
+  wait_run 20 "nothing of the Project runs" ended-run "d['state'] == 'ended'"
+  mark
+  open_real
+  wait_for 45 "Batty Beta says that the Project isn't running any more" project_said_over
+  record remote-after remote list --json
+  record after list --json
+  project_server server-after
+  project_session after remote-after Server
+  old=$session
+  # As the Tabs advise. The old Session stays beside the new one.
+  project_open again
+  WANT=$project_id wait_json 45 "Batty Beta shows what was started" remote-again \
+    "len([x for x in $OF_PROJECT if x.get('state') == 'running' and x.get('controlledHere')]) == 3" remote list --json
+  project_server server-again
+  project_close closed
+  record closed-old session close --session "$old" --json
+  project_over
+}
+
+project_relaunch_away() {
+  local own shown froze pid=$(state pid)
+  project_new relaunchaway "$PROJECT_TABS"
+  project_open first
+  project_live remote 3
+  project_server server
+  # 1. The server stands still over two launches.
+  project_quit free
+  trap "kill -CONT $pid" EXIT
+  kill -STOP "$pid" || err "SIGSTOP"
+  mark
+  # `remote list` would wait for the server too, for longer than a call may take here.
+  for one in away away-again; do
+    open_real
+    sleep 12
+    record "$one-list" list --json
+    print -r -- "{\"server\": \"$(/bin/ps -o state= -p "$pid" | /usr/bin/cut -c1)\"}" > "$D/$one.json"
+    [[ "$one" == away-again ]] || quit_app
+  done
+  kill -CONT "$pid"
+  # A Tab that has stopped trying waits for the next poll of the list.
+  WANT=$project_id wait_json 150 "Batty Beta controls the three terminals again" remote-after \
+    "(len($OF_PROJECT), len([x for x in $OF_PROJECT if x.get('controlledHere')])) == (3, 3)" remote list --json
+  record after list --json
+  project_server server-after
+  # A server that is away says nothing about the Project.
+  print -r -- "{\"over\": $(project_said_over && print true || print false)}" > "$D/said.json"
+  project_session after remote-after Shell
+  # 2. It still counts Batty Beta's old stream at the launch, and stands still right after it
+  # for longer than a Tab waits for the end of one. The Tab gets its control back.
+  shown=$(project_shown after remote-after)
+  [[ -n "$shown" ]] || err "no Tab in front controls its terminal"
+  project_quit free-again
+  hold "$STATE/client" old "$shown"; own=$holding
+  trap "kill -CONT $pid; kill -TERM $own 2>/dev/null" EXIT
+  mark
+  open_real
+  unshown_until 30 waiting "d.get('observerCount') and $OWN_KEY" record_belfry info "$shown" --json || err "Batty Beta doesn't watch its terminal: $(/usr/bin/tail -1 "$D/old.txt")"
+  kill -STOP "$pid" || err "SIGSTOP"
+  froze=$EPOCHREALTIME
+  sleep 5
+  kill -TERM "$own"
+  sleep 50
+  kill -CONT "$pid"
+  printf '{"seconds": %.1f, "terminal": "%s"}\n' $(( EPOCHREALTIME - froze )) "$shown" > "$D/froze.json"
+  WANT=$shown unshown_until 90 remote-back "t(want).get('controlledHere')" record remote list --json || :
+  record_belfry back info "$shown" --json
+  events "$shown" > "$D/events.txt"
+  trap - EXIT
+  record back-list list --json
+  project_session back-list remote-back Shell
+  project_close closed
+  project_server server-again
+  project_over
+}
+
 project_scenario() {
-  local project project_id project_dir session one pid what holder n
+  local holding project project_id project_dir session one pid what holder n
   case "$1" in
   project-start)
     project_new start "$PROJECT_TABS"
@@ -708,6 +929,10 @@ project_scenario() {
     project_server server-again
     project_close closed-again
     project_over ;;
+  project-relaunch-elsewhere) project_relaunch_elsewhere ;;
+  project-relaunch-closed) project_relaunch_closed ;;
+  project-relaunch-ended) project_relaunch_ended ;;
+  project-relaunch-away) project_relaunch_away ;;
   project-ended)
     project_new ended "$PROJECT_TABS"
     project_open first

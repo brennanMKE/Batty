@@ -229,7 +229,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var connection: RemoteConnectionState = .connecting {
         didSet {
             overWasShown = Self.isOver(connection) && onScreen
-            if case .live = connection {} else { isSilent = false }
+            if case .live = connection {} else {
+                isSilent = false
+                waitsThroughSilence = false
+            }
             switch connection {
             case .unreachable, .reconnecting: missedAlertsWaitLocked()
             case .stopped: tellMissedAlertsLocked()
@@ -335,6 +338,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Belfry pings a stream every 20 s and drops it when no answer comes in
     /// 10 s, so it doesn't count a lost one for longer than this.
     static let lostStreamLimit: TimeInterval = 45
+    /// How long a server can have stood still before the helper says so: it asks
+    /// every 15 s, and waits 5 s for the answer.
+    static let silenceNoticeLimit: TimeInterval = 20
     /// Since when the server, back after a longer absence, says that this
     /// Mac's key has control. It may still count this Tab's old stream.
     private var ownKeySeenAt: RemoteSentCreate.Moment?
@@ -342,6 +348,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// control. If that was the lost stream of a Tab closed here, the server
     /// soon says that nobody has it.
     private var watchesOwnKeySince: RemoteSentCreate.Moment?
+    /// The server went silent during that time. One that stands still doesn't
+    /// notice that a stream was lost, so the time starts anew when it goes on.
+    private var waitsThroughSilence = false
     /// A Tab of a running Project that listens and found its terminal in use
     /// asks for control again when it is first shown.
     private var asksAgainWhenShown = false
@@ -1551,7 +1560,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         var device: DeviceInfo?
         if isRunMember || joinedRun != nil {
             // At each attach: the server's user can change what this Mac may do.
-            switch await answer(to: .device(server.target)) {
+            switch await answerForRun(to: .device) {
             case .success(.device(let info)): device = info
             case .success: return .stop(.unavailable(.other("The server answered a device request with something else.")))
             case .failure(let error): return probeFailed(error)
@@ -1559,7 +1568,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
         let reply: GatewayReply
         do throws(GatewayCallError) {
-            reply = try await channel.call(.terminals(server.target, labels: [:]))
+            reply = try await answerForRun(to: .terminals).get()
         } catch {
             if case .belfry(.http(403, _)) = error {
                 logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): listing not permitted; attaching as observer")
@@ -1674,7 +1683,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             lock.withLock { keepsRestoredControl = false }
             return .observeHeldHere
         }
-        switch await answer(to: .info(server.target)) {
+        switch await answerForRun(to: .info) {
         case .success(.info(let info)) where info.offers(ServerCapability.streamIfUncontrolled): return .attachIfUncontrolled
         case .success: return .attach(.observer)
         case .failure(let error): return probeFailed(error)
@@ -1696,7 +1705,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// that time, but not for longer than the server counts one. Only the time
     /// that this Mac was awake counts: asleep it hears nothing of the server.
     private var keepsRestoredControlLocked: Bool {
-        keepsRestoredControl && (asksAgainWhenShown || watchesOwnKeySince.map { (clock.uptime - $0.uptime) / .seconds(1) <= Self.lostStreamLimit } ?? true)
+        keepsRestoredControl && (asksAgainWhenShown || waitsThroughSilence || watchesOwnKeySince.map { (clock.uptime - $0.uptime) / .seconds(1) <= Self.lostStreamLimit } ?? true)
     }
 
     /// Under the lock: somebody else has control. A Tab that nobody has looked
@@ -1716,8 +1725,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     /// Under the lock: a stream lost at `moment` may still count on the server.
-    private func isRecentLocked(_ moment: RemoteSentCreate.Moment) -> Bool {
-        RemoteSentCreate.Moment(clock).seconds(since: moment).map { $0 <= Self.lostStreamLimit } ?? false
+    private func isRecentLocked(_ moment: RemoteSentCreate.Moment, limit: TimeInterval = lostStreamLimit) -> Bool {
+        RemoteSentCreate.Moment(clock).seconds(since: moment).map { $0 <= limit } ?? false
     }
 
     /// Under the lock, when this Mac's key has control long after this Tab
@@ -1788,6 +1797,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         lock.withLock {
             guard isCurrentLocked(generation), isRunMember, listening == .none, role == .observer else { return }
             watchesOwnKeySince = nil
+            waitsThroughSilence = false
             keepsRestoredControl = false
         }
     }
@@ -1800,7 +1810,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             guard onlyWatchesLocked(generation), let since = watchesOwnKeySince else { return }
             keepsRestoredControl = keepsRestoredControlLocked
             watchesOwnKeySince = nil
-            guard isRecentLocked(since) else { return }
+            guard isRecentLocked(since) || waitsThroughSilence else { return }
             retryTask?.cancel()
             retryTask = Task { [self] in
                 let outcome = await probeRole(wanted: .controller, restoring: false)
@@ -2054,6 +2064,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         } catch {
             return .failure(error)
         }
+    }
+
+    /// `answer`, shared with the other Tabs of running Projects that ask this
+    /// server now.
+    private func answerForRun(to question: RemoteAnswerShare.Question) async -> Result<GatewayReply, GatewayCallError> {
+        guard isRunMember, let controls else { return await answer(to: question.call(to: server.target)) }
+        return await controls.answers.answer(to: question, on: server.target, through: channel)
     }
 
     /// Under the lock: the Tab still shows the end of the terminal whose
@@ -2549,6 +2566,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
             guard isCurrentLocked(generation), case .live = connection, isSilent != silent else { return nil }
             isSilent = silent
+            if silent {
+                waitsThroughSilence = watchesOwnKeySince.map { isRecentLocked($0, limit: Self.lostStreamLimit + Self.silenceNoticeLimit) } ?? false
+            } else if waitsThroughSilence {
+                waitsThroughSilence = false
+                if watchesOwnKeySince != nil { watchesOwnKeySince = RemoteSentCreate.Moment(clock) }
+            }
             return snapshotLocked()
         }
         guard let snapshot else { return }
@@ -3021,6 +3044,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             endProgramRequestsLocked()
             noteStreamDroppedLocked()
         }
+        if isRunMember, reason != .controlled, reason != .gone { controls?.answers.connectionLost(pin: server.pin) }
         if case .refused(let text) = reason, retriedWithoutSince(text, generation: generation) { return }
         // The helper asks the server about a terminal it couldn't attach to.
         // One that ended is refused in every role, so nothing is tried again.
@@ -3595,17 +3619,21 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let wanted = terminalID
         let (agreed, toControl, isRunMember) = (isAgreedLocked, isAgreedToControl, isRunMember)
         let clientName = clientName
+        let answers = isRunMember ? controls?.answers : nil
+        @Sendable func ask(_ question: RemoteAnswerShare.Question) async -> GatewayReply? {
+            if let answers { return try? await answers.answer(to: question, on: target, through: channel).get() }
+            return try? await channel.call(question.call(to: target))
+        }
         controlLookup = Task { [weak self] in
             var found: RemoteControlInfo?
             var foundInfo: TerminalInfo?
             if case .connected(let ack) = await channel.awaitConnected() {
                 let myKeyHash: String? = if case .ready(let key) = ack.key { key.pin } else { nil }
-                if case .terminals(let list)? = try? await channel.call(.terminals(target, labels: [:])),
-                   let info = list.first(where: { $0.id == wanted }) {
+                if case .terminals(let list)? = await ask(.terminals), let info = list.first(where: { $0.id == wanted }) {
                     foundInfo = info
                     if !isRunMember {
                         found = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed, toControl: toControl)
-                    } else if case .device(let device)? = try? await channel.call(.device(target)) {
+                    } else if case .device(let device)? = await ask(.device) {
                         let rule = RunMemberControl.of(info, device: device, hadControl: false, ownStreamMayRemain: false)
                         found = RemoteControlInfo.of(info, myKeyHash: device.keyHash, myClient: clientName, runMember: rule)
                     }
@@ -4314,6 +4342,8 @@ nonisolated extension RemoteTerminalBridge: RemoteNetworkFollower {
     func networkAvailable(trigger: RemoteNetworkTrigger) {
         readEndedOutputAgain()
         if listensUnshown { controls?.listens.networkAvailable() }
+        // Before the Tabs ask again, so that they don't wait for an old request.
+        if isRunMember { controls?.answers.networkAvailable() }
         let (snapshot, startedOver) = lock.withLock { () -> (RemoteTerminalSnapshot?, Bool) in
             networkOnline = true
             guard !closed, !creating else { return (nil, false) }

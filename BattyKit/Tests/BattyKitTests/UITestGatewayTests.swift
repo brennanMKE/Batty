@@ -98,8 +98,39 @@ nonisolated struct UITestGatewayTests {
             if case .running(let running) = outcome { #expect(running.terminals.map(\.description) == ["Server", "Tests", "Added"]) }
             client.stop()
         }
-        #expect(UITestGatewayOptions(environment: [:]).projectRun == nil)
+        #expect(UITestGatewayOptions(environment: [:]).projectRun == nil && UITestGatewayOptions(environment: [:]).projectID == nil)
         #expect(UITestGatewayOptions(environment: [UITestGatewayOptions.projectRunEnvVar: "slow"]).projectRun == .slow)
+    }
+
+    /// `ProjectRunRelaunchUITests`: what the server says to a Session that comes back.
+    @Test func theStandInTellsOfItsRunningProjectAtALaunch() async throws {
+        let id = UUID(), target = GatewayServerTarget(pin: UITestGatewayFixture.pin(for: .empty)), project = id.uuidString.lowercased()
+        for (value, named, states) in [("running", 1, 3), ("grown", 1, 4), ("ended", 0, 3), ("idle", 0, 0)] {
+            let fixture = UITestGatewayFixture(scenario: .empty, options: UITestGatewayOptions(environment: [
+                UITestGatewayOptions.projectRunEnvVar: value, UITestGatewayOptions.projectIDEnvVar: id.uuidString,
+            ]))
+            guard case .success(.runs(let list)) = fixture.answer(.runs(target)), case .success(.terminals(let terminals)) = fixture.answer(.terminals(target, labels: [:])) else {
+                Issue.record("no answer (\(value))")
+                continue
+            }
+            #expect(list.runs.map(\.projectId) == Array(repeating: project, count: named), "\(value)")
+            #expect(terminals.count == states && terminals.allSatisfy { ($0.state == .running) == (value != "ended") }, "\(value)")
+            let rights = RunRestoreCheck.Rights(keyHash: UITestGatewayFixture.deviceKeyHash, permissions: RemoteDevicePermissions(names: ["controlOwn"]))
+            func check(_ found: RunRestoreCheck.Found?) -> RunRestoreCheck.Result {
+                let shown = Set(UITestGatewayFixture.projectTerminals.keys)
+                return RunRestoreCheck(projectID: project, runID: UITestGatewayFixture.runID, shown: shown, shownAnywhere: shown, closed: [], terminals: terminals, found: found, rights: rights).result
+            }
+            let first = check(list.runs.first.map { .init(id: $0.id, state: $0.state) })
+            switch value {
+            case "running": #expect(first == .runs(runID: UITestGatewayFixture.runID, adding: []))
+            case "grown":
+                #expect(first == .askRun)
+                guard case .success(.run(let status)) = fixture.answer(.run(target, projectID: project)) else { throw CancellationError() }
+                guard case .runs(_, let added) = check(.init(id: status.id, state: status.state, slots: status.slots)) else { throw CancellationError() }
+                #expect(added.map(\.terminal) == [UITestGatewayFixture.addedElsewhere.id])
+            default: #expect(first == .over(startedAgain: false))
+            }
+        }
     }
 
     // MARK: - Calls

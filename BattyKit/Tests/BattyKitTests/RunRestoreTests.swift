@@ -6,6 +6,7 @@ import BelfryIdentity
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
+import SwiftUI
 import Testing
 
 /// Lets a test act, or answer, when a call is sent.
@@ -29,6 +30,8 @@ final class RunRestoreWorld {
     let calls: RunCallProxy
     private(set) var requests: [RemoteTabSpec] = []
     private(set) var channels: [String: FakeRemoteChannel] = [:]
+    /// One channel for all Tabs of the next launches, and what they ask through.
+    var sharedChannel: (channel: FakeRemoteChannel, controls: RemoteControlRegistry)?
     private var launches: [AppStateStore] = []
 
     init(pin: String, tabs: [ProjectTab] = ProjectRunOpenWorld.tabs, _ forward: @escaping @Sendable (GatewayCall) async -> Result<GatewayReply, GatewayCallError>) throws {
@@ -75,9 +78,10 @@ final class RunRestoreWorld {
         requests = []
         channels = [:]
         func spec(_ server: RemoteServerRef, _ request: RemoteTerminalRequest) -> RemoteTabSpec {
-            let channel = FakeRemoteChannel()
+            let channel = sharedChannel?.channel ?? FakeRemoteChannel()
             if let id = request.reopenedTerminalID { channels[id] = channel } else if case .runMember(let id) = request { channels[id] = channel }
-            let spec = RemoteTabSpec(server: server, request: request, channel: channel, clock: TestClock())
+            var spec = RemoteTabSpec(server: server, request: request, channel: channel, clock: TestClock())
+            spec.controls = sharedChannel?.controls
             requests.append(spec)
             return spec
         }
@@ -249,6 +253,67 @@ struct RunRestoreTests {
         #expect(sessions.allSatisfy { terminals($0).count == 20 && $0.run != nil })
     }
 
+    /// What to do comes last in the sentence, so a narrow Pane must not cut it.
+    @Test func theEndOfAProjectIsReadableInANarrowPane() {
+        let text = "Ended on cameron (exit 1). \(Self.ended)"
+        func height(_ width: CGFloat, showsAll: Bool) -> CGFloat {
+            NSHostingView(rootView: RemoteStatusStrip(text: text, paneID: UUID(), showsAll: showsAll).frame(width: width)).fittingSize.height
+        }
+        #expect(height(260, showsAll: false) == 22 && height(900, showsAll: false) == 22)
+        #expect(height(900, showsAll: true) == 22)
+        #expect(height(260, showsAll: true) > 34)
+    }
+
+    /// All that a launch with 20 Tabs on one server asks, until each Tab is live again. None is on
+    /// screen, so four listen at a time.
+    @Test func twentyTabsAskAsLittleAsPlanned() async throws {
+        let pin = "aa11", id = RunningProjectFixtures.projectID
+        let list = (0..<20).map { TerminalInfo(id: "t-\($0)", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, creator: .device(name: "Mac", keyHash: "me"),
+                                               labels: ["batty.project": id.uuidString.lowercased(), "belfry.run": "run-1", "belfry.slot": "\($0)"]) }
+        @Sendable nonisolated func answer(_ call: GatewayCall) -> Result<GatewayReply, GatewayCallError> {
+            switch call {
+            case .terminals: .success(.terminals(list))
+            case .device: .success(.device(DeviceInfo(deviceName: "Mac", keyHash: "me", permissions: ["controlOwn"])))
+            case .info: .success(.info(ServerInfo(name: "cameron", serverVersion: "1", keyHash: pin, capabilities: RemoteTerminalBridgeTests.offered)))
+            case .runs: .success(.runs(RunList(runs: [RunSummary(id: "run-1", projectId: id.uuidString.lowercased(), name: "Batty", state: .running, members: RunMemberCounts(total: 20, running: 20), membersRevision: 1, arrangementRevision: 1)])))
+            default: .failure(RunCallProxy.lost)
+            }
+        }
+        let w = try World(pin: pin) { answer($0) }
+        defer { w.tearDown() }
+        var project = w.first.f.project
+        (project.id, project.name) = (id, "Site")
+        try w.store.projectStore.upsert(project)
+        var run = RunningProjectFixtures.run((0..<20).map { RunningProjectFixtures.running("\($0)", terminal: "t-\($0)") })
+        (run.id, run.projectId) = ("run-1", id.uuidString.lowercased())
+        guard case .opened = try w.store.attachSession(id: id, pin: pin, run: run, terminals: list, folders: [w.first.f.localRoot.path: .missing]) else { throw CancellationError() }
+        let data = try w.file()
+        // As if each Tab had had control when Batty quit.
+        let text = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\"observer\"", with: "\"controller\"")
+        let channel = FakeRemoteChannel()
+        channel.reply(answer)
+        let controls = RemoteControlRegistry(clock: TestClock())
+        w.sharedChannel = (channel, controls)
+        try w.relaunch(Data(text.utf8))
+        let session = try #require(w.store.windows.flatMap(\.sessions).first { $0.projectID == id })
+        #expect(tabs(session).count == 20)
+        for tab in tabs(session) { tab.remoteBridge?.start() }
+        #expect(channel.calls.buffered.isEmpty)
+        let registry = await w.asked { await w.answer() }
+        #expect(registry == ["terminals": 1, "device": 1, "runs": 1])
+        controls.listens.open(pins: [pin])
+        for _ in 0..<20 {
+            let open = try #require(await channel.opens.next())
+            #expect(open.role == .controller && open.ifUncontrolled)
+            open.replay("$ ")
+        }
+        let asked = Dictionary(channel.calls.buffered.map { ($0.kind, 1) }, uniquingKeysWith: +)
+        #expect(asked["device"] == 1 && asked["info"] == 1 && Set(asked.keys) == ["device", "info", "terminals"], "\(asked)")
+        #expect((5...20).contains(asked["terminals"] ?? 0), "\(asked)")
+        // Nor do the polls after it ask more.
+        #expect(await w.asked { await w.answer() } == Self.quiet)
+    }
+
     /// One Project runs as before, another one ended.
     @Test func twoSessionsOfOneServerAskForRunsOnce() async throws {
         try await withWorld { w, _ in
@@ -332,6 +397,7 @@ struct RunRestoreTests {
             await w.answer()
             see(tabs(session)[0], .ended(exitCode: 0))
             #expect(tabs(session)[0].remote?.stripText == "Ended on cameron (exit 0). This Project isn't running on cameron any more.")
+            #expect(tabs(session)[0].remote?.stripShowsAll == true)
         }
     }
 

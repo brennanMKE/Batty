@@ -436,6 +436,14 @@ each step).
    |  Tab, or a doubt about the join, opens a new stream that draws
    |  everything.
    |
+   |  Tabs of a running Project (projectRuns, #1132) are restored in the
+   |  same way. When the server then answers the Remote Terminals list,
+   |  AppStateStore+RunRestore compares the Session with it, and can add a
+   |  Tab for a terminal that was made elsewhere: PaneRuntime.addRemoteTab
+   |  with select: false, last in the first visible terminal Pane. It moves
+   |  no focus and makes no Pane, runs from the registry's completion and
+   |  never from a view, and its Tab listens like any other unshown one.
+   |
    |  A restored local Tab whose program runs in BattyHost listens too
    |  (#1156): HostRestoreCoordinator lets two at a time attach without a
    |  size, those on screen last. HostTerminalBridge reads the output for

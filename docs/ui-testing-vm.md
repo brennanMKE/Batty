@@ -970,6 +970,10 @@ what `pane output` reads, also after a relaunch. Anything else that arrives on i
 | `project-start` | `project open` for a Project with three Tabs in two Panes, none with a command; once more; its Session is closed | One run with three terminals of one start, one Tab each, with the saved names in the saved Panes. The second Open leads to the same Session. The server's list stays the same through all of it |
 | `project-again` | Renames one Tab, ends another, closes the Session, opens | `attached`; the two that run, with the same ids and the new name; nothing new on the server |
 | `project-relaunch` | Quits and opens Batty Beta, closes the Session, opens | The same three ids each time, one Tab each; nothing new on the server |
+| `project-relaunch-elsewhere` | A second device started the Project and controls one Tab. While Batty Beta is closed it adds a terminal. Then once more: a client with Batty Beta's key, as its lost stream, controls the terminal of the Tab in front, Batty Beta opens, and the second device takes control and lets go | One more Tab, the last one and not selected; Batty controls the two that it had and watches the other two. No start, nothing typed. After the second launch the Tab goes on watching, and nobody has control. The device must have let go within 45 s of the launch |
+| `project-relaunch-closed` | `tab close` for one of three Tabs; quits; another one's program exits 7; opens Batty Beta; closes the ended Tab; closes the Session, opens | The closed Tab stays closed and keeps its place on the server; the ended one is there with its code and gives up its place when it is closed; after the Open two Tabs, the closed one among them |
+| `project-relaunch-ended` | Quits, ends the Project on the server, opens Batty Beta, opens the Project | The app's log says that the Project isn't running any more; three ended Tabs, no new terminal. The Open starts it once |
+| `project-relaunch-away` | Freezes the server (`SIGSTOP`) over two launches. Then a launch that finds Batty Beta's old stream, after which the server stands still for 55 s and the old stream ends | The same Tabs through all of it, no start, and the Project never called ended; after `SIGCONT` all three are controlled, both times |
 | `project-ended` | Ends all three terminals, opens | Another run with three new terminals; two starts and six terminals in all |
 | `project-frozen` | Opens while the server is frozen (`SIGSTOP`), and again after `SIGCONT` | Exit 4 and "Nothing was opened or started."; the same Sessions, no terminal on the server; then one start |
 | `project-dropped` | The relay loses the server's answer to the start (`SIGUSR2`), then for another Project the start itself | Both times one Session, one start and one set of twelve terminals. The relay says what it lost and how much; a lost refusal is too short, and fails the check |
@@ -998,13 +1002,13 @@ of its start (`batty.start`). A Project that Batty starts has no command here, b
 approval and the loop never gives one. So Batty's own start with commands isn't covered: that is
 `RemoteProjectRunOpenTests`, on a real Belfry server that counts what it types, and `ProjectRunOpenUITests` for the
 question. Where commands count, the second device starts the Project (`remote-loop-holder start`), and its Tabs run
-`remote-loop-helper.py terminal` instead of a shell. That notes each of its starts and what is typed into it. It is
+`remote-loop-helper.py terminal` instead of a shell (`remote-loop-holder add` is ⌘T on that device). That notes each of its starts and what is typed into it. It is
 counted only after Batty has let the Project go, so nothing can still be on its way. In `project-commands` each shell
 first runs one more command, sent by `belfry-beta send`, for the same reason.
 
 `SIGUSR2` makes the relay lose the next large request (over 4 KB) or its answer. All of it is encrypted, so size is what
 tells a start from a question; that is why those Projects have twelve Tabs with long names. **Not covered:** ⌘T
-(`batty tab new` makes a Tab on this Mac), and a server without running Projects, because no Belfry with
+(neither `batty tab new` nor `batty remote open` makes a terminal of the Project), and a server without running Projects, because no Belfry with
 `test-server` is that old (both came with 0.4.0). `RemoteProjectRunOpenTests` has both.
 
 What a Tab says about its connection isn't in the CLI's JSON yet (part B), so waits for "dropped" and "live"
@@ -1024,7 +1028,8 @@ code of each call; the run checks that no crash report was written.
 
 **Time.** Each step has a bound for the case that it hangs. Together the bounds are longer than the 41 minutes
 a clone may live, so the runner also cuts a step at the clone's own limit, less the time to collect the
-results. A scenario that no longer fits is an ERROR, never left out silently.
+results. A scenario that no longer fits is an ERROR, never left out silently. With the `project-relaunch-…` scenarios a run of
+all of them can need more than that. Then run the `project-…` ones by name, in a second run.
 
 **The verdict** is made on the host by `tools/remote-loop-check.py`, from files the guest saved
 (`python3 -I tools/remote-loop-check-selftest.py` tests it without a VM). The guest only records.

@@ -46,6 +46,7 @@ nonisolated struct UITestGatewayOptions: Sendable, Equatable {
     static let titleCountFileEnvVar = "BATTY_UI_TEST_REMOTE_TITLES"
     static let requestFolderEnvVar = "BATTY_UI_TEST_REMOTE_REQUESTS"
     static let projectRunEnvVar = "BATTY_UI_TEST_PROJECT_RUN"
+    static let projectIDEnvVar = "BATTY_UI_TEST_PROJECT_ID"
 
     /// What the server says about every Project it is asked for (#1023).
     enum ProjectRun: String, Sendable {
@@ -57,6 +58,10 @@ nonisolated struct UITestGatewayOptions: Sendable, Equatable {
         case slow
         /// It runs, in `UITestGatewayFixture.projectTerminals`.
         case running
+        /// As `running`, with one more terminal: another Mac added it while Batty was closed.
+        case grown
+        /// Its terminals ended with code 1, and nothing of it runs.
+        case ended
 
         static let slowAnswer: DispatchTimeInterval = .seconds(3)
     }
@@ -69,6 +74,9 @@ nonisolated struct UITestGatewayOptions: Sendable, Equatable {
     var requestFolder: String?
     /// Nil: a server that is too old to keep Projects running.
     var projectRun: ProjectRun?
+    /// The Project that `projectRun` is about, for what the server says without being asked for
+    /// one: its list of running Projects, and the labels of the terminals.
+    var projectID: String?
 
     init() {}
 
@@ -77,6 +85,7 @@ nonisolated struct UITestGatewayOptions: Sendable, Equatable {
         titleCountFile = environment[Self.titleCountFileEnvVar]
         requestFolder = environment[Self.requestFolderEnvVar].flatMap { $0.hasPrefix("/") ? $0 : nil }
         projectRun = environment[Self.projectRunEnvVar].flatMap(ProjectRun.init)
+        projectID = environment[Self.projectIDEnvVar].flatMap(UUID.init).map { $0.uuidString.lowercased() }
     }
 }
 
@@ -139,6 +148,9 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
     static let workerTerminal = "uitest-worker"
     /// Of the running Project, by id, with the names that somebody gave them.
     static let projectTerminals = ["uitest-run-1": "Server", "uitest-run-2": "Tests", "uitest-run-3": "Added"]
+    /// The one that `ProjectRun.grown` adds.
+    static let addedElsewhere = (id: "uitest-run-4", name: "Elsewhere")
+    static let runID = "uitest-run"
     static let me = TerminalCreator.device(name: deviceName, keyHash: deviceKeyHash)
 
     static func pin(for scenario: UITestGatewayScenario) -> String {
@@ -222,11 +234,37 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
             ]
             endsAfterFirstListing = []
         }
-        if options.projectRun == .running {
-            terminals += Self.projectTerminals.sorted { $0.key < $1.key }.map { id, name in
-                TerminalInfo(id: id, title: id, workingDirectory: "/srv/uitest", createdAt: now, columns: 80, rows: 24, creator: Self.me,
-                             client: BelfryTerminalTags.currentClientName, description: name)
-            }
+        terminals += Self.members(of: options.projectRun).map { id, name in
+            let labels = options.projectID.map { [ProjectRuns.projectLabel: $0, ProjectRuns.runLabel: Self.runID, ProjectRuns.slotLabel: Self.slot(id)] }
+            return TerminalInfo(id: id, title: id, workingDirectory: "/srv/uitest", createdAt: now, columns: 80, rows: 24,
+                                state: options.projectRun == .ended ? .exited(code: 1) : .running, creator: Self.me,
+                                client: BelfryTerminalTags.currentClientName, labels: labels ?? [:], description: name)
+        }
+    }
+
+    private static func slot(_ terminalID: String) -> String { "slot-\(terminalID)" }
+
+    private static func members(of run: UITestGatewayOptions.ProjectRun?) -> [(id: String, name: String)] {
+        let saved = projectTerminals.sorted { $0.key < $1.key }.map { (id: $0.key, name: $0.value) }
+        return switch run {
+        case .running, .ended: saved
+        case .grown: saved + [addedElsewhere]
+        case .unreachable, .idle, .slow, nil: []
+        }
+    }
+
+    /// Every running Project, as `GET /v1/runs` has them.
+    private var runs: GatewayResult {
+        switch options.projectRun {
+        case nil: return .failure(.belfry(.http(status: 404, message: "not found")))
+        case .unreachable: return .failure(.transport(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost, message: "unreachable"))
+        case .idle, .slow, .ended: return .success(.runs(RunList(runs: [])))
+        case .running, .grown:
+            let count = Self.members(of: options.projectRun).count
+            return .success(.runs(RunList(runs: options.projectID.map {
+                [RunSummary(id: Self.runID, projectId: $0, name: "UITest", state: .running, members: RunMemberCounts(total: count, running: count),
+                            membersRevision: 1, arrangementRevision: 0)]
+            } ?? [])))
         }
     }
 
@@ -236,14 +274,14 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
             return .failure(.belfry(.http(status: 404, message: "not found")))
         case .unreachable:
             return .failure(.transport(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost, message: "unreachable"))
-        case .idle, .slow:
+        case .idle, .slow, .ended:
             return .failure(.runRefused(RunRefusal(error: "no run", code: BelfryErrorCode.notFound)))
-        case .running:
-            let slots = Self.projectTerminals.sorted { $0.key < $1.key }.map { id, name in
-                RunSlot(slot: "slot-\(id)", terminal: id, state: .running, title: name, creator: Self.me)
+        case .running, .grown:
+            let slots = Self.members(of: options.projectRun).map { id, name in
+                RunSlot(slot: Self.slot(id), terminal: id, state: .running, title: name, creator: Self.me)
             }
             return .success(.run(RunStatus(
-                id: "uitest-run", projectId: projectID, state: .running, membersRevision: 1,
+                id: Self.runID, projectId: projectID, state: .running, membersRevision: 1,
                 snapshot: RunSnapshotSummary(name: "UITest", folder: "/srv/uitest", tabs: slots.count), slots: slots, connected: [],
                 arrangementRevision: 0, startedAt: Date(timeIntervalSince1970: 1_780_000_000), startedBy: .local("uitest"))))
         }
@@ -283,6 +321,8 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
             return .success(.terminalStatuses([]))
         case .run(_, let projectID):
             return run(ofProject: projectID)
+        case .runs:
+            return runs
         case .rawOutput:
             return .success(.rawOutput(GatewayRawOutput(bytes: Data(), truncated: false)))
         case .networkChanged, .discoveryStart, .discoveryStop, .signOut, .setDefault:

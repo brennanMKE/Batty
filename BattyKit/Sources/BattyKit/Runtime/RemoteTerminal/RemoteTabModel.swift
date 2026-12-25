@@ -527,6 +527,10 @@ public final class RemoteTabModel {
         return RemoteTabStatusText.strip(state, server: server.name, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: currentHint, trouble: trouble, projectEnd: projectEnd)
     }
 
+    /// What became of a running Project comes last in the strip, with what to do
+    /// about it, so it must not be cut in a narrow Pane.
+    var stripShowsAll: Bool { projectEnd != nil && hasStoppedOrEnded }
+
     /// Nil when the Project runs. Event-origin only.
     func noteProjectEnd(_ end: RemoteProjectEnd?) {
         guard projectEnd != end else { return }

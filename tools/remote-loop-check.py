@@ -1050,6 +1050,97 @@ def project_relaunch(s):
     s.check("names", p.names("again"), [TITLES[:2], TITLES[2:]])
 
 
+def key_of(info):
+    return (info.get("controlledBy") or {}).get("keyHash")
+
+
+def rows_of(found, ident_):
+    return next((row for row in found if row.get("id") == ident_), {})
+
+
+def project_relaunch_elsewhere(s):
+    p = ProjectRuns(s, "relaunchelsewhere")
+    s.check("other-started", [other_device(s).get(key) for key in ("started", "adopted")], [True, True])
+    p.opened("first", attached=True)
+    p.shown("remote", "server")
+    s.check("added-exit-code", s.text("added.rc").strip(), "0", needed=True)
+    added = s.load("added.json").get("terminals")
+    s.check("run-after", [p.run("server-after").get("id"), s.load("added.json").get("run")], [p.run("server").get("id")] * 2)
+    s.check("one-more-place", p.members("server-after"), sorted([*p.members("server"), *map(str, added)]))
+    s.check("nothing-new-on-server", p.on_server("server", "server-after", "server-again"), p.members("server-after"))
+    found = p.shown("remote-after", "server-after")
+    s.check("controls-what-it-had", sorted(str(row.get("description")) for row in found if row.get("controlledHere") is True), ["Server", "Tests"])
+    session = [one for w in rows(s.reply("after").get("windows")) for one in rows(w.get("sessions"))]
+    placed = [[tab.get("id") for tab in rows(pane.get("tabs"))] for pane in panes({"windows": session})]
+    new = rows_of(found, added[0]).get("openTabID", MISSING)
+    s.check("new-tab-is-last", any(tabs_ and tabs_[-1] == new and len(tabs_) > 1 for tabs_ in placed), True)
+    s.check("new-tab-not-selected", new in [pane.get("activeTabID") for pane in panes({"windows": session})], False)
+    s.check("never-lost-control", s.text("holder.txt").split("\n")[:-1], ["controls"])
+    # The other device took control and let go while the Tab waited for its old stream's end.
+    waiting, taken = s.load(worked(s, "waiting")), s.load(worked(s, "taken"))
+    s.check("taken-by-another", bool(key_of(waiting)) and bool(key_of(taken)) and key_of(waiting) != key_of(taken), True, needed=True)
+    let_go = s.load("let-go.json")
+    s.check("let-go-in-time", 0 < let_go.get("seconds", 0) <= 45, True, needed=True)
+    s.check("goes-on-watching", [s.load(worked(s, "left")).get("controlledBy"), s.load("left.json").get("observerCount", MISSING)], [None, 1])
+    s.check("never-asked-for-control", logged(s, "RemoteTerminalBridge", " opening as controller"), [])
+    row = rows_of(p.in_tabs("remote-left"), let_go.get("terminal"))
+    s.check("offers-control", [row.get("controlledHere", MISSING), bool(row.get("openTabID"))], [False, True])
+    p.counted(1, 2, 3)
+    s.check("added-one", [len(s.text("starts-4.txt").split()), s.load("stray-4.json").get("text")], [1, ""])
+
+
+def project_relaunch_closed(s):
+    p = ProjectRuns(s, "relaunchclosed")
+    other_device(s)
+    p.opened("first", attached=True)
+    p.shown("remote", "server")
+    s.reply("tab-closed")
+    s.check("stays-closed", sorted([str(row.get("description")), row.get("state"), row.get("exitCode")] for row in p.in_tabs("remote-after")),
+            [["Server", "running", None], ["Shell", "exited", 7]])
+    s.check("still-has-its-place", p.members("server-after"), p.members("server"))
+    s.reply("ended-closed")
+    p.opened("again", attached=True)
+    s.check("names", sorted(name for pane in p.names("again") for name in pane), ["Server", "Tests"])
+    p.shown("remote-again", "server-again")
+    s.check("same-run", [p.run(stem).get("id") for stem in ("server-after", "server-again")], [p.run("server").get("id")] * 2)
+    s.check("nothing-new-on-server", p.on_server("server", "server-after", "server-again"), p.on_server("server"))
+    p.counted(1, 2)
+
+
+def project_relaunch_ended(s):
+    p = ProjectRuns(s, "relaunchended")
+    p.started_once("first", "remote", "server")
+    s.check("ended-exit-code", s.text("over-while-closed.rc").strip(), "0")
+    s.check("ended", p.run("ended").get("state", MISSING), "ended")
+    s.check("nothing-started", [p.on_server("server-after"), p.run("server-after").get("state")], [p.on_server("server"), "ended"])
+    s.check("tabs-stay", [sorted(str(row.get("description")) for row in p.in_tabs("remote-after")), {row.get("state") for row in p.in_tabs("remote-after")} == {"exited"}],
+            [sorted(TITLES), True])
+    p.opened("again", attached=False)
+    s.check("another-run", p.run("server").get("id") != p.run("server-again").get("id"), True)
+    s.check("two-starts-in-all", [p.starts("server", "server-again"), len(p.on_server("server", "server-again"))], [2, 6])
+    s.check("one-tab-each", sorted(str(row.get("id")) for row in p.in_tabs("remote-again") if row.get("state") == "running"), p.members("server-again"))
+    s.check("names", p.names("again"), [TITLES[:2], TITLES[2:]])
+
+
+def project_relaunch_away(s):
+    p = ProjectRuns(s, "relaunchaway")
+    p.started_once("first", "remote", "server")
+    s.check("away", [s.load(f"{stem}.json").get("server") for stem in ("away", "away-again")], ["T", "T"], needed=True)
+    tabs_ = sorted(str(row.get("openTabID")) for row in p.in_tabs("remote"))
+    for stem in ("away-list", "away-again-list", "after", "back-list"):
+        s.check(f"{stem}-tabs-stay", sorted(set(tabs_) & {str(one) for one in tab_ids(s.reply(stem))}), tabs_)
+    p.same_run("server", "server-after", "server-again")
+    s.check("not-called-over", s.load("said.json").get("over", MISSING), False)
+    s.check("controls-again", [row.get("controlledHere") for row in p.shown("remote-after", "server-after")], [True] * 3)
+    # The server stood still for longer than a Tab waits, while it still counted the old stream.
+    froze = s.load("froze.json")
+    s.check("froze-long-enough", froze.get("seconds", 0) > 45, True, needed=True)
+    waiting, back = s.load(worked(s, "waiting")), s.load(worked(s, "back"))
+    s.check("watched-first", [bool(key_of(waiting)), waiting.get("observerCount", 0) > 0], [True, True], needed=True)
+    row = rows_of(p.in_tabs("remote-back"), froze.get("terminal"))
+    s.check("control-comes-back", [row.get("controlledHere", MISSING), key_of(back) == key_of(waiting)], [True, True])
+
+
 def project_ended(s):
     p = ProjectRuns(s, "ended")
     p.started_once("first", "remote", "server")
@@ -1143,14 +1234,16 @@ REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path"
         "show-ask": show_ask, "show-unanswered": show_unanswered,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
-        "server-back": server_back, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch, "project-ended": project_ended,
+        "server-back": server_back, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,
+        "project-relaunch-elsewhere": project_relaunch_elsewhere, "project-relaunch-closed": project_relaunch_closed,
+        "project-relaunch-ended": project_relaunch_ended, "project-relaunch-away": project_relaunch_away, "project-ended": project_ended,
         "project-frozen": project_frozen, "project-dropped": project_dropped, "project-twice": project_twice, "project-elsewhere": project_elsewhere,
         "project-ended-tab": project_ended_tab, "project-commands": project_commands, "server-gone": server_gone, "view-only": view_only}
 SCENARIOS = {**STAND_IN, **REAL}
 SLOW = {"ask-unanswered", "show-unanswered", "unshown-many", "needs-you-alone", "server-back"}
 TYPES = {"project-commands"}  # into a login shell, whose history keeps it
 SAVES = {name for name in REAL if name.startswith("project-")} - TYPES
-RESTARTS = {"off", "project-relaunch", "project-twice", "project-elsewhere", "project-ended-tab", "project-commands", "relaunch", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
+RESTARTS = {"off", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-commands", "relaunch", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
 
 
 # `only_reads` in remote-loop-scenarios.zsh: calls that may be asked again though nothing says whether they were done.

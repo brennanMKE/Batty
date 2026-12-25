@@ -265,6 +265,82 @@ nonisolated struct RemoteRunMemberRestoreTests {
         #expect(try await harness.reopened(open).role == .controller)
     }
 
+    /// A frozen server keeps the connection, and drops the old stream only some time after it goes on.
+    @Test(arguments: [true, false])
+    func aServerThatStandsStillWhileItWaitsGivesControlBack(isOwnOldStream: Bool) async throws {
+        let harness = Harness(Info.info(holder: Info.myKey), restored: .controller)
+        let open = try await harness.live()
+        await harness.clock.advance(by: .seconds(10))
+        open.events(.silence(true))
+        await harness.clock.advance(by: .seconds(60))
+        #expect(saved(harness) == .controller)
+        open.events(.silence(false))
+        await harness.clock.advance(by: .seconds(isOwnOldStream ? 30 : 46))
+        // Whoever still has it by now is the other app.
+        #expect(saved(harness) == (isOwnOldStream ? .controller : .observer))
+        harness.serve(Info.info())
+        open.events(.frame(.control(.uncontrolled)))
+        if isOwnOldStream {
+            let second = try await harness.nextOpen()
+            #expect(second.role == .controller && second.ifUncontrolled)
+        } else {
+            await harness.bridge.pendingAttach?.value
+            #expect(harness.channel.opens.buffered.isEmpty)
+            #expect(harness.connection == .live(.observer))
+        }
+    }
+
+    /// The helper notices only up to 20 s later that a server stands still, so one that froze
+    /// within the 45 s can be said to be silent after them. Later it isn't this Tab's stream.
+    @Test(arguments: [(46.0, true), (64, true), (66, false)])
+    func aServerThatFrozeInTimeIsNoticedLater(after seconds: Double, waits: Bool) async throws {
+        let harness = Harness(Info.info(holder: Info.myKey), restored: .controller)
+        let open = try await harness.live()
+        await harness.clock.advance(by: .seconds(seconds))
+        open.events(.silence(true))
+        #expect(saved(harness) == (waits ? .controller : .observer))
+        await harness.clock.advance(by: .seconds(60))
+        open.events(.silence(false))
+        harness.serve(Info.info())
+        open.events(.frame(.control(.uncontrolled)))
+        if waits {
+            let second = try await harness.nextOpen()
+            #expect(second.role == .controller && second.ifUncontrolled)
+        } else {
+            await harness.bridge.pendingAttach?.value
+            #expect(harness.channel.opens.buffered.isEmpty)
+        }
+    }
+
+    /// The silence ends with the connection, long after the 45 s: whose control it was stays unknown.
+    @Test func aConnectionLostInTheSilenceLeavesTheControlSaved() async throws {
+        let harness = Harness(Info.info(holder: Info.myKey), restored: .controller)
+        let open = try await harness.live()
+        open.events(.silence(true))
+        await harness.clock.advance(by: .seconds(120))
+        harness.serve(Info.info())
+        open.events(.ended(Base.lost, terminal: nil))
+        #expect(saved(harness) == .controller)
+        try await harness.pass(1)
+        let second = try await harness.nextOpen()
+        #expect(second.role == .controller && second.ifUncontrolled)
+    }
+
+    /// Another Mac's control ends the wait, also right after the server goes on.
+    @Test func controlTakenAfterTheServerStoodStillIsNotTakenBack() async throws {
+        let harness = Harness(Info.info(holder: Info.myKey), restored: .controller)
+        let open = try await harness.live()
+        open.events(.silence(true))
+        open.events(.frame(.control(TerminalControl(controller: "Somebody", controlledBy: .device(name: "Somebody", keyHash: Info.otherKey)))))
+        #expect(saved(harness) == .observer)
+        open.events(.silence(false))
+        harness.serve(Info.info())
+        open.events(.frame(.control(.uncontrolled)))
+        await harness.bridge.pendingAttach?.value
+        #expect(harness.channel.opens.buffered.isEmpty)
+        #expect(saved(harness) == .observer)
+    }
+
     /// A first try to listen found the terminal in use, and the Tab is shown before or after it failed.
     @Test(arguments: [true, false])
     func theOtherAppKeepsControlAfterAFirstTryToListen(fails: Bool) async throws {

@@ -252,8 +252,8 @@ public struct PaneView: View {
             // live Tab that resizes the terminal on its server, so only a
             // sentence after a reconnect shows there; anything that can come and
             // go with the link is a notice over the terminal.
-            if let text = pane.activeTab?.remote?.stripText {
-                RemoteStatusStrip(text: text, paneID: pane.id)
+            if let remote = pane.activeTab?.remote, let text = remote.stripText {
+                RemoteStatusStrip(text: text, paneID: pane.id, showsAll: remote.stripShowsAll)
             }
 
             ZStack {
