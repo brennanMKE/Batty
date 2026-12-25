@@ -41,7 +41,10 @@ public enum PaneCloseOutcome: Equatable, Sendable {
 public final class WindowRuntime {
     public let id: WindowID
     public private(set) var sessions: [SessionRuntime] {
-        didSet { wireTerminalStarters() }
+        didSet {
+            wireTerminalStarters()
+            wireTabSignals(of: sessions.filter { session in !oldValue.contains { $0 === session } })
+        }
     }
     /// The model-level choke point for a selection change. Every write —
     /// `setSelectedSession(id:)` (sidebar click, and the CLI focus verbs),
@@ -247,6 +250,13 @@ public final class WindowRuntime {
     /// Applies the selected Session's Theme after a selection change. Set by
     /// `AppStateStore`; nil for a bare `WindowRuntime` in a unit test.
     @ObservationIgnored var selectionThemeHandler: ((WindowRuntime) -> Void)?
+    /// Connects a terminal Tab's signals to the app
+    /// (`AppStateStore.wireTerminalSignals(for:)`), for the Tabs this Window has
+    /// and for each one it gets, on screen or not. Set by `AppStateStore`; nil
+    /// for a bare `WindowRuntime`.
+    @ObservationIgnored var tabSignalWirer: ((TabRuntime) -> Void)? {
+        didSet { wireTabSignals(of: sessions) }
+    }
     /// Marks the newly focused Tab seen after a selection change, or a close
     /// or hide, moved focus. Set by `AppStateStore` so only a window the user
     /// is looking at, with Batty active, marks; nil for a bare `WindowRuntime`, which then marks
@@ -320,6 +330,17 @@ public final class WindowRuntime {
                 guard let self else { return }
                 TerminalHostStore.shared.startTerminal(for: tab, windowID: self.id, seed: seed)
             }
+            session.tree.terminalWirer = { [weak self] tab in self?.tabSignalWirer?(tab) }
+        }
+    }
+
+    /// Connecting delivers alerts that came before, which writes observed state.
+    /// Every caller is an action. A Window can also be made while a view is
+    /// built, but its Tabs are new then and have nothing waiting.
+    private func wireTabSignals(of joined: [SessionRuntime]) {
+        guard let tabSignalWirer else { return }
+        for pane in joined.flatMap({ $0.tree.allPanes }) where pane.kind == .terminal {
+            pane.tabs.forEach(tabSignalWirer)
         }
     }
 

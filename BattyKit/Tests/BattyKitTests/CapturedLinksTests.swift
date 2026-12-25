@@ -156,6 +156,38 @@ final class CapturedLinksTests {
         #expect(store.sessionSaveTasks.isEmpty)
     }
 
+    /// As when the shells of its last Tabs end: that leaves a Pane without Tabs (#1292).
+    @Test func closingTheLastTabsDuringAnUpdatesWaitOpensNothing() async throws {
+        let session = try session([app, dead])
+        let project = try link(session, folders: [".", "src"], commands: [nil, "make"])
+        begin(session, .update(project.id))
+        let task = try #require(store.sessionSaveTasks[session.id])
+        #expect(await held.disk.started.next() == dead)
+        for tab in session.tree.allPanes[0].tabs { store.closeTab(id: tab.id) }
+        try #require(store.session(id: session.id) == nil)
+        try #require(session.tree.allPanes.flatMap(\.tabs).isEmpty)
+        _ = await held.returned.next()
+        #expect(await held.clock.waitForSleepers(2))
+        await held.clock.advance(by: .seconds(1))
+        await task.value
+        #expect(opened.isEmpty)
+        #expect(store.sessionSaveTasks.isEmpty)
+    }
+
+    /// As from a context menu that was open when the Session closed (#1292).
+    @Test func aSessionThatHasClosedOpensNothing() throws {
+        let session = try session([app, app + "/src"])
+        let project = try link(session, folders: [".", "src"], commands: [nil, "make"])
+        for tab in session.tree.allPanes[0].tabs { store.closeTab(id: tab.id) }
+        try #require(store.session(id: session.id) == nil)
+        for destination in [SaveSessionAsProject.Destination.update(project.id), .newProject] {
+            let began = SaveSessionAsProject.begin(session: session, destination: destination, store: store, open: { self.opened.append($1) })
+            #expect(!began)
+        }
+        #expect(opened.isEmpty)
+        #expect(store.sessionSaveTasks.isEmpty)
+    }
+
     @Test func twoClicksOpenOneEditor() async throws {
         let session = try session([app, dead])
         begin(session)

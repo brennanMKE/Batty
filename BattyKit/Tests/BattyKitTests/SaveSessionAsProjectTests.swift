@@ -54,6 +54,15 @@ private final class Fixture {
         SessionRuntime(title: title, tree: SplitTree(root: node), colorIndex: SessionColor.pink.rawValue)
     }
 
+    /// The first Session of `store`, shown as `session` would make it.
+    func openSession(in store: AppStateStore, title: String = "Website", _ node: SplitTreeNode) throws -> SessionRuntime {
+        let session = try #require(store.windows.first?.sessions.first)
+        session.title = title
+        session.tree.root = node
+        session.colorIndex = SessionColor.pink.rawValue
+        return session
+    }
+
     /// Non-default throughout: a command, a title, a subfolder, color, toggle, approval.
     func storedProject(name: String = "Stored") -> Project {
         let layout = ProjectLayout(root: .split(direction: .vertical, children: [
@@ -243,7 +252,7 @@ struct SaveSessionAsProjectEntryTests {
         let other = fixture.storedProject(name: "Website")
         try store.projectStore.upsert(other)
         let before = try Data(contentsOf: fixture.projectsFile)
-        let session = fixture.session(.leaf(fixture.pane([fixture.tab(), fixture.tab("src")])))
+        let session = try fixture.openSession(in: store, .leaf(fixture.pane([fixture.tab(), fixture.tab("src")])))
         let opened = Opened()
 
         let began = SaveSessionAsProject.begin(session: session, destination: .newProject, store: store, open: { opened.record($1) })
@@ -328,7 +337,7 @@ struct SaveSessionAsProjectEntryTests {
         let stored = try #require(projectStore.project(id: seed.id))
         let openedTab = fixture.tab("src")
         openedTab.projectStartupCommand = "make"
-        let session = fixture.session(title: "Stored", .leaf(fixture.pane([openedTab])))
+        let session = try fixture.openSession(in: store, title: "Stored", .leaf(fixture.pane([openedTab])))
         session.colorIndex = SessionColor.teal.rawValue
         session.projectID = stored.id
         session.setProjectBase(stored)
@@ -368,7 +377,7 @@ struct SaveSessionAsProjectEntryTests {
         let stored = try #require(projectStore.project(id: seed.id))
         let openedTab = fixture.tab("src")
         openedTab.projectStartupCommand = "make"
-        let session = fixture.session(title: "Stored", .leaf(fixture.pane([openedTab])))
+        let session = try fixture.openSession(in: store, title: "Stored", .leaf(fixture.pane([openedTab])))
         session.colorIndex = SessionColor.teal.rawValue
         session.projectID = stored.id
         session.setProjectBase(stored)

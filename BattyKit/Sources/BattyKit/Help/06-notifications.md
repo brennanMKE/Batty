@@ -7,7 +7,7 @@ Long-running commands rarely finish in the tab you're staring at. Batty turns ba
 Two things ring Batty's bell:
 
 - **Plain `\a` BEL** — any program that writes the ASCII bell byte. Most shells ring at the prompt; many TUIs ring on completion. **Test it:** type `printf '\a'` at a prompt, switch tabs, and watch the chip light up.
-- **Desktop notifications via OSC 9** — a richer escape with a title and body. When the running program supports it, you get a real macOS notification with its own message. A terminal passes on at most one a second, so the second of two sent at once is lost.
+- **Desktop notifications via OSC 9** — a richer escape with a title and body. When the running program supports it, you get a real macOS notification with its own message. When a program sends many at once, Batty shows up to five within five seconds and then the last one. With **Keep terminals running when Batty quits** off, a terminal passes on at most one a second, so the second of two sent at once is lost.
 
 ## Where bells appear
 

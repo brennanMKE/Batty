@@ -1053,6 +1053,9 @@ nonisolated final class HostClient: @unchecked Sendable {
     }
 
     private func deliver(_ message: HostMessage, onFailure: (@Sendable () -> Void)? = nil) {
+        // Attached again anyway, also while the new connection's answer is on
+        // its way: a second one would send the screen twice.
+        if case .attach(let id, _) = message, attachments[id]?.isReattaching == true { return }
         switch status {
         case .connected:
             write(message)

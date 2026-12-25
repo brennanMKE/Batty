@@ -210,6 +210,13 @@ public final class SplitTree {
     @ObservationIgnored
     var terminalStarter: ((TabRuntime, TerminalSeedSource) -> Void)?
 
+    /// Connects a new terminal Tab's signals (its end, its folder, its alerts)
+    /// to the app, before ``terminalStarter`` runs, so that nothing a program
+    /// tells at once is missed. Set like the starter, but it also runs while the
+    /// window isn't on screen, and for Tabs that are only adopted.
+    @ObservationIgnored
+    var terminalWirer: ((TabRuntime) -> Void)?
+
     /// Held so a Pane created later starts in the Session's Theme. Only seeds
     /// new Tabs; existing ones are re-themed by whoever writes the override.
     @ObservationIgnored
@@ -327,7 +334,9 @@ public final class SplitTree {
     /// Starts the terminals of a Pane a split just inserted into the tree.
     /// Called after the insertion, so a split that fails creates no view.
     private func startTerminals(of newPane: PaneRuntime, splitFrom source: PaneRuntime?, direction: SplitDirection) {
-        guard newPane.kind == .terminal, let terminalStarter else { return }
+        guard newPane.kind == .terminal else { return }
+        for tab in newPane.tabs { terminalWirer?(tab) }
+        guard let terminalStarter else { return }
         let seed: TerminalSeedSource = source.flatMap { $0.kind == .terminal ? .split(sourceTabID: $0.activeTabID, direction: direction) : nil } ?? .none
         for tab in newPane.tabs {
             terminalStarter(tab, seed)
@@ -337,6 +346,7 @@ public final class SplitTree {
     /// Called by `PaneRuntime.addTab` once the new Tab is attached. `sibling`
     /// is the Pane's active Tab before the add.
     func terminalTabAdded(_ tab: TabRuntime, sibling: UUID?) {
+        terminalWirer?(tab)
         terminalStarter?(tab, sibling.map { .sibling(tabID: $0) } ?? .none)
     }
 

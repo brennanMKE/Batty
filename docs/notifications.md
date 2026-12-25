@@ -93,26 +93,45 @@ Two distinct event kinds enter the pipeline:
   `TerminalSurfaceDesktopNotificationDelegate` reports the title and
   body to `TerminalDelegateProxy`. libghostty passes on at most one a second
   for a terminal, and the same text not again within 5 seconds, so the second
-  of two notifications a program sends at once is lost.
+  of two notifications a program sends at once is lost. That holds only for a
+  Tab libghostty runs itself (Keep terminals running off).
+
+**Who tells what (#1174).** Each alert has one source, fixed when the Tab is
+made (`TabRuntime.notificationsComeFromBytes`):
+
+| Tab | Bells | Notifications |
+|---|---|---|
+| In BattyHost, on a server, or moved to a shell inside Batty because the helper is missing | its surface, once it is drawn; the bridge until then | the bridge |
+| Run by libghostty (Keep terminals running off) | surface | surface |
+
+The bridge finds them with `TerminalAlertScanner` in the output that it
+passes on. `TerminalAlertRelay` hands them to the Tab. Its limit
+(`AlertFlood`) is five notifications in 5 seconds; of more than that the
+last one comes when the 5 seconds are over, and the same text again within
+5 seconds counts once.
 
 `TerminalDelegateProxy` hands both event kinds synchronously to
 `TabRuntime` (`onRingBell` / `onDesktopNotification`), passing the ring
 instant and the title and body as arguments. `TabRuntime` routes them
 through the intake that `AppStateStore.wireBellReporting(for:)` installs
-(for a restored remote Tab at launch, for others when their view appears),
+(when the Tab is made or joins a Window, shown or not, #1151),
 into `recordBell` / `recordDesktopNotification`; until an intake is wired
 it buffers them. The proxy also forwards each event to
 `TerminalViewState`, whose published copies (`bellCount`, `lastBellAt`,
 `lastDesktopNotificationAt` / `Title` / `Body`) still update a main-queue
 turn later, but intake never reads them.
 
-**A restored remote Tab that hasn't been shown (#1253)** has no surface.
-Its `RemoteTerminalBridge` listens to the stream and finds the same bells and
-notifications with `TerminalAlertScanner`. It hands over at most one bell and
-the last notification per main-queue turn, through
+**A restored Tab that hasn't been shown** has no surface. Its bridge
+(`RemoteTerminalBridge`, #1253, or `HostTerminalBridge`, #1156) listens to
+the output and finds the same bells and notifications with
+`TerminalAlertScanner`. `TerminalAlertRelay` hands over at most one bell a
+second, and the notifications, through
 `TabRuntime.receiveRingBell(at:)` and `receiveDesktopNotification(title:body:at:)`,
-so the rules below are the same. Alerts in the first replay stay quiet; those
-in a later reconnect's replay ring once.
+so the rules below are the same. Alerts in the first replay stay quiet. Those
+in a later reconnect's replay ring once for a remote Tab, shown or not: one
+bell and the last notification stand for all of them. A local one's
+stay quiet, since the helper doesn't say which part is new. Alerts from while
+Batty was closed are #1008.
 
 **Command exit (`--notify`, #0709).** `pane split --notify` and
 `tab new --notify` (MCP `notify: true`) ring the feed when the Pane's
@@ -826,7 +845,7 @@ selection after a removal.
 | [`../BattyKit/Sources/BattyKit/BellFeedView.swift`](../BattyKit/Sources/BattyKit/BellFeedView.swift) | The popover and `BellFeedRow`. Path-label formatting lives here. |
 | [`../BattyKit/Sources/BattyKit/TabRuntime.swift`](../BattyKit/Sources/BattyKit/TabRuntime.swift) | `receiveRingBell(at:)` / `receiveDesktopNotification(title:body:at:)` (installed on its `TerminalDelegateProxy`), `setBellIntake(_:)` with its pre-wiring buffer, `bellCount` / `unseenBellCount` / `lastBellAt` / `lastBellMessage`. |
 | [`../BattyKit/Sources/BattyKit/Runtime/CommandExitNotice.swift`](../BattyKit/Sources/BattyKit/Runtime/CommandExitNotice.swift), [`CommandPaneLaunch.swift`](../BattyKit/Sources/BattyKit/Runtime/CommandPaneLaunch.swift) | `--notify` (#0709): the exit-report label, message and OSC 2 title, and the `/bin/sh` wrapper that reports the command's status. `TabRuntime.pendingExitNotice` matches the report or, with `--wait`, the first OSC 133 D after typing. |
-| [`../BattyKit/Sources/BattyKit/PaneView.swift`](../BattyKit/Sources/BattyKit/PaneView.swift) | `.task(id: tab.id)` calls `wireBellReporting(for:)`. |
+| [`../BattyKit/Sources/BattyKit/Runtime/WindowRuntime.swift`](../BattyKit/Sources/BattyKit/Runtime/WindowRuntime.swift) | `tabSignalWirer` connects every terminal Tab when it is made or joins the Window, shown or not. |
 | [`../BattyKit/Sources/BattyKit/SessionDetailView.swift`](../BattyKit/Sources/BattyKit/SessionDetailView.swift) | Receives the `.battyToggleBellFeed` notification to present the popover. Mark-seen moved to `WindowRuntime` (#0602). |
 | [`../BattyKit/Sources/BattyKit/BattyTabChip.swift`](../BattyKit/Sources/BattyKit/BattyTabChip.swift) | The unseen-bell dot on tab chips. `hasUnseen` + `showsUnseenDot = hasUnseen && !isActive`. |
 | [`../BattyKit/Sources/BattyKit/SessionRuntime.swift`](../BattyKit/Sources/BattyKit/SessionRuntime.swift) | `notificationsMuted` flag (observable). |

@@ -259,7 +259,8 @@ extension AppStateStore {
     func droppingStaleStartupCommands(_ captured: SessionProjectCapture, of session: SessionRuntime) -> SessionProjectCapture {
         guard let project = session.projectID.flatMap({ projectStore.project(id: $0) }) else { return captured }
         let sure = Set(session.tree.allPanes.flatMap(\.tabs).filter { $0.startupCommandRecord == .sure }.map(\.id))
-        func isSure(_ slot: Int, _ index: Int) -> Bool { captured.tabIDs[slot].map { sure.contains($0[index]) } ?? true }
+        // A Pane without Tabs, as a closed Session's, is captured with one that has no id.
+        func isSure(_ slot: Int, _ index: Int) -> Bool { captured.tabIDs[slot].map { $0.indices.contains(index) && sure.contains($0[index]) } ?? true }
         var spare: [String: Int] = [:]
         for command in project.layout.panes.flatMap(\.tabs).compactMap(\.commandText) { spare[command, default: 0] += 1 }
         for pane in captured.layout.panes {

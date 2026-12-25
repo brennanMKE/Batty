@@ -267,22 +267,25 @@ nonisolated struct RemoteTerminalBridgeListenTests {
         let open = try await harness.listening()
         for count in 0..<500 { open.events(.frame(.output(Data("\u{07}\u{1B}]9;n\(count)\u{07}".utf8)))) }
         #expect(harness.announced.buffered.count == 1)
-        #expect(harness.bridge.takeAlerts() == [.bell, .notification(title: "", body: "n499")])
+        #expect(harness.bridge.takeAlerts() == [.bell] + (0..<5).map { .notification(title: "", body: "n\($0)") })
         open.events(.frame(.output(Data("\u{07}".utf8))))
         #expect(harness.announced.buffered.count == 1)
     }
 
-    /// Each hand-over can post a macOS notification, so a second one waits.
-    @Test func alertsAreHandedOverOnceASecond() async throws {
+    /// Each can post a macOS notification, so not all of a burst go through, but
+    /// the last one does.
+    @Test func aBurstIsLimitedAndItsLastOneArrives() async throws {
         let harness = Harness()
         let open = try await harness.listening()
         open.events(.frame(.output(Data("\u{1B}]9;a\u{07}".utf8))))
         _ = await harness.announced.next()
         #expect(harness.bridge.takeAlerts() == [.notification(title: "", body: "a")])
         for count in 0..<50 { open.events(.frame(.output(Data("\u{1B}]9;n\(count)\u{07}".utf8)))) }
+        _ = await harness.announced.next()
+        #expect(harness.bridge.takeAlerts() == (0..<4).map { .notification(title: "", body: "n\($0)") })
         #expect(harness.announced.buffered.isEmpty)
         try #require(await harness.clock.waitForSleepers(1))
-        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        #expect(await harness.clock.advance(by: .seconds(5)) == 1)
         _ = await harness.announced.next()
         #expect(harness.bridge.takeAlerts() == [.notification(title: "", body: "n49")])
         // Nothing waits any more, and a later alert goes out at once.

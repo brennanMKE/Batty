@@ -141,10 +141,6 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The waits before the second and third read of an ended terminal's output.
     static let endedOutputRetries: [Duration] = [.seconds(1), .seconds(2)]
     static let reset = Data("\u{1B}c".utf8)
-    /// The least time between two hand-overs of a listening Tab's alerts, as
-    /// Ghostty has it between two notifications of a surface. Each can post a
-    /// macOS notification.
-    static let alertInterval: Duration = .seconds(1)
     /// The pinned libghostty-spm fork keeps at most this many bytes of live
     /// output for a surface not yet attached and drops the oldest
     /// (`InMemoryTerminalSurfaceAccess.pendingWriteByteLimit`); replays are
@@ -180,9 +176,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// that sends them anyway is answered `unsupported`.
     static let takesProgramRequests = true
     private let acceptsProgramRequests: Bool
-    /// Called when `takeAlerts` has something, once until it is called. Can be
-    /// called under `lock`, so it must only queue.
-    private let onAlerts: @Sendable () -> Void
+    /// Alerts that the listener found. Of a drawn Tab only the notifications:
+    /// its surface rings the bells, but drops notifications that come too fast.
+    private let alerts: TerminalAlertRelay
     /// What a controller attach advertises (Belfry 0168, 0187).
     static let controllerAdvertisement = advertisement(acceptsProgramRequests: takesProgramRequests)
 
@@ -234,8 +230,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// `opening` lasts until the first `replayEnd`: a failure before it leaves
     /// the Tab as it was, and only the queue hears of it.
     private enum Listening { case none, opening, on }
-    private var listening = Listening.none
-    private var listener = RemoteOutputListener(savedModes: nil)
+    private var listening = Listening.none {
+        didSet { if listening == .none { listener.stopFollowingModes() } }
+    }
+    private var listener = RemoteOutputListener()
     private var listenDone: (@Sendable (RemoteListenOutcome) -> Void)?
     /// Set while `listening` is `on` and the Tab is being shown.
     private var showing: RemoteShowing?
@@ -245,13 +243,6 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The user chose the role while the Tab listened, so its first showing
     /// comes back in that role instead of the saved one.
     private var roleIsChosen = false
-    /// Alerts found while listening: at most one bell and the last notification.
-    private var pendingBell = false
-    private var pendingNotification: TerminalAlert?
-    private var alertsAnnounced = false
-    /// The uptime at which `takeAlerts` last had something.
-    private var alertsTaken: Duration?
-    private var alertsTask: Task<Void, Never>?
     /// Closing forgets the terminal. For one that ended while the Tab was
     /// away, only once its last output is drawn: the server's is the only copy.
     private var exitedAsController = false
@@ -473,7 +464,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
 
     init(tabID: UUID, server: RemoteServerRef, request: RemoteTerminalRequest, channel: any RemoteGatewayChannel, clock: any SchedulingClock = SystemClock(), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.currentClientName, knownDescription: String? = nil, savedModes: SavedTerminalModes? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, acceptsProgramRequests: Bool = RemoteTerminalBridge.takesProgramRequests, onStateChange: @escaping @Sendable (RemoteTerminalSnapshot) -> Void = { _ in }, onLinkRequest: @escaping @Sendable (RemoteLinkRequest) -> Void = { _ in }, onProgramRequest: @escaping @Sendable (RemoteProgramRequestEvent) -> Void = { _ in }, onAlerts: @escaping @Sendable () -> Void = {}) {
         self.tabID = tabID
-        self.onAlerts = onAlerts
+        self.alerts = TerminalAlertRelay(clock: clock, announce: onAlerts)
         self.savedModes = savedModes
         self.onLinkRequest = onLinkRequest
         self.acceptsProgramRequests = acceptsProgramRequests
@@ -520,7 +511,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         retryTask?.cancel()
         streamHandle?.close()
         showing?.history?.close()
-        alertsTask?.cancel()
+        alerts.close()
         answeredTryDone?()
     }
 
@@ -1602,6 +1593,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             let missed = if let seen = outputOffset, let start = position?.start { start > seen } else { hasDrawn && output.truncated }
             var reply = replyLocked(output.bytes, join: join, position: position, since: since, sentSavedOffset: since != nil)
             if join == .gap, output.bytes.isEmpty { reply.data = Data() }
+            listener.startStream()
+            if let position { listener.startReplay(at: position) }
+            listener.replay(output.bytes)
+            hearDrawnLocked(listener.endReplay(), ringsOnSurface: reply.unseenFrom != nil)
             hasAttached = true
             hasDrawn = true
             if join == .rebuild {
@@ -1656,8 +1651,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             if listening != .none {
                 streamSince = sinceDisabled ? nil : listener.since
                 streamSentSavedOffset = false
-                listener.startStream()
             }
+            listener.startStream()
             streamPosition = nil
             streamDroppedBytes = nil
             streamOffset = nil
@@ -2043,24 +2038,21 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 guard isCurrentLocked(generation) else { return }
                 streamPosition = position
                 streamOffset = position.start
-                guard listening == .none else {
-                    listener.startReplay(at: position)
-                    return
-                }
+                listener.startReplay(at: position)
+                guard listening == .none else { return }
                 // Only an offset this Tab saw can be missed; a first attach's 0 can't.
                 if streamSentSavedOffset, let since = streamSince {
                     streamDroppedBytes = position.truncated ? position.droppedBytes : (position.start > since ? position.start - since : nil)
                 }
             }
         case .replay(let data):
-            let announces = lock.withLock { () -> Bool in
-                guard isCurrentLocked(generation) else { return false }
-                guard listening == .none else { return noteAlertsLocked(listener.replay(data)) }
+            lock.withLock {
+                guard isCurrentLocked(generation) else { return }
+                listener.replay(data)
+                guard listening == .none else { return }
                 pendingReplay.append(data)
                 if streamPosition != nil { streamOffset? += UInt64(data.count) }
-                return false
             }
-            if announces { onAlerts() }
         case .replayEnd:
             if listenReplayEnded(generation: generation) { return }
             deliveryLock.lock()
@@ -2070,6 +2062,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 let join = Self.join(since: streamSince, sentSavedOffset: streamSentSavedOffset, position: streamPosition, received: pendingReplay.count)
                 let reply = replyLocked(pendingReplay, join: join, position: streamPosition, since: streamSince, sentSavedOffset: streamSentSavedOffset)
                 let (replay, unseenFrom, modes, skipped) = (reply.data, reply.unseenFrom, reply.modes, reply.skipped)
+                hearDrawnLocked(listener.endReplay(), ringsOnSurface: unseenFrom != nil)
                 pendingReplay = Data()
                 // The surface must have the controller's grid first; a
                 // controller's own grid is the surface's.
@@ -2140,17 +2133,15 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             logger.notice("\(self.logLabel, privacy: .public) live as \(self.lock.withLock { self.role }.rawValue, privacy: .public) (\(String(describing: join), privacy: .public))")
             onStateChange(snapshot)
         case .output(var data):
-            enum Listened { case heard(announces: Bool), waits, tooMuch(showing: Int) }
+            enum Listened { case heard, waits, tooMuch(showing: Int) }
             let listened = lock.withLock { () -> Listened? in
                 guard isCurrentLocked(generation), listening != .none else { return nil }
                 if let id = showing?.id { return showing?.wait(data) == true ? .waits : .tooMuch(showing: id) }
-                return .heard(announces: noteAlertsLocked(listener.output(data)))
+                alerts.add(listener.output(data))
+                return .heard
             }
             switch listened {
-            case .heard(let announces):
-                if announces { onAlerts() }
-                return
-            case .waits:
+            case .heard, .waits:
                 return
             case .tooMuch(let id):
                 drawOnNewStream(showing: id, "too much output meanwhile")
@@ -2167,6 +2158,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                     data = Data(data.dropFirst(Int(drawn)))
                     if data.isEmpty { return nil }
                 }
+                hearDrawnLocked(listener.output(data))
                 guard holdsOutputLocked() else {
                     // Counted before it is handed over: an attach that starts
                     // in between must not ask for these bytes again. The next
@@ -2802,7 +2794,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             keepsSavedController = false
             roleIsChosen = true
             // The new terminal counts its output from 0.
-            listener = RemoteOutputListener(savedModes: nil)
+            listener = RemoteOutputListener()
             exitedAsController = false
             endedOutput = nil
             endedSavedRole = nil
@@ -3208,6 +3200,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let taken = lock.withLock { () -> (handle: (any RemoteStreamHandle)?, forgets: Bool, unanswered: Bool)? in
             guard !closed else { return nil }
             closed = true
+            alerts.close()
             endAnsweredTryLocked()
             if !createSent {
                 retryTask?.cancel()
@@ -3245,6 +3238,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     func detach() {
         let handle = lock.withLock { () -> (any RemoteStreamHandle)? in
             closed = true
+            alerts.close()
             quitting = true
             endAnsweredTryLocked()
             endProgramRequestsLocked()
@@ -3299,7 +3293,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private func listenReplayEnded(generation: Int) -> Bool {
         let live = lock.withLock { () -> (RemoteTerminalSnapshot, TerminalRole, (@Sendable (RemoteListenOutcome) -> Void)?)? in
             guard isCurrentLocked(generation), listening != .none else { return nil }
-            listener.endReplay()
+            alerts.add(listener.endReplay())
             listening = .on
             wasLive = true
             replayDone = true
@@ -3328,6 +3322,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// nothing to connect.
     private func endListeningLocked() -> Bool {
         let was = listening
+        if was == .on { adoptListenedModesLocked() }
         listening = .none
         switch was {
         case .none:
@@ -3337,7 +3332,6 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             restoreSavedRoleLocked()
             return true
         case .on:
-            adoptListenedModesLocked()
             // Start My Own is creating its terminal, and goes on by itself.
             guard terminalID != nil else { return false }
             // The user detached it, or another program took its place.
@@ -3427,7 +3421,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private func drawHistory(showing id: Int) -> Bool {
         deliveryLock.lock()
         defer { deliveryLock.unlock() }
-        enum Step { case newStream, draw(generation: Int, waits: Bool, announces: Bool), hold(announces: Bool) }
+        enum Step { case newStream, draw(generation: Int, waits: Bool), hold }
         let step = lock.withLock { () -> Step? in
             guard !closed, let showing, showing.id == id, sink != nil else { return nil }
             guard let join = showing.join() else { return .newStream }
@@ -3437,7 +3431,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             adoptListenedModesLocked()
             listening = .none
             let reply = replyLocked(join.replay, join: .rebuild, position: join.position, since: nil, sentSavedOffset: false)
-            let announces = noteAlertsLocked(listener.output(join.unheard))
+            alerts.add(listener.output(join.unheard))
+            hearDrawnLocked(listener.output(join.after))
             drawnAhead = join.overlap
             // Taken as a held replay is, so output that comes while it is drawn queues behind it.
             heldReplay = reply.data
@@ -3454,19 +3449,16 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             // Control may have gone meanwhile. Then the surface needs the grid first.
             if role == .observer, !Self.sameCells(viewport, grid) {
                 scheduleHeldFallbackLocked(generation: generation)
-                return .hold(announces: announces)
+                return .hold
             }
-            return .draw(generation: generation, waits: join.after.count >= Self.backpressureChunk, announces: announces)
+            return .draw(generation: generation, waits: join.after.count >= Self.backpressureChunk)
         }
         switch step {
-        case nil:
+        case nil, .hold:
             break
         case .newStream:
             drawOnNewStream(showing: id, "the streams don't meet")
-        case .hold(let announces):
-            if announces { onAlerts() }
-        case .draw(let generation, let waits, let announces):
-            if announces { onAlerts() }
+        case .draw(let generation, let waits):
             releaseHeldReplay()
             let resize = lock.withLock { () -> (TerminalGrid, any RemoteStreamHandle)? in
                 guard isCurrentLocked(generation), replayDone, role == .controller, let viewport, let streamHandle else { return nil }
@@ -3498,7 +3490,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         guard let over = showing else { return }
         showing = nil
         over.history?.close()
-        if noteAlertsLocked(listener.output(over.waiting)), !closed { onAlerts() }
+        alerts.add(listener.output(over.waiting))
     }
 
     /// Under the lock, when the Tab's own stream goes: the next one draws
@@ -3532,42 +3524,15 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
-    /// Under the lock: keeps at most one bell and one notification for
-    /// `takeAlerts`, so a flood can't pile up. True when `onAlerts` has to be
-    /// called now; within `alertInterval` of the last ones it is called later.
-    private func noteAlertsLocked(_ alerts: [TerminalAlert]) -> Bool {
-        for alert in alerts {
-            switch alert {
-            case .bell: pendingBell = true
-            case .notification: pendingNotification = alert
-            }
-        }
-        guard pendingBell || pendingNotification != nil, !alertsAnnounced else { return false }
-        alertsAnnounced = true
-        guard let alertsTaken, case let wait = alertsTaken + Self.alertInterval - clock.uptime, wait > .zero else { return true }
-        let clock = clock
-        alertsTask = Task { [weak self] in
-            await clock.sleep(for: wait)
-            guard !Task.isCancelled else { return }
-            self?.onAlerts()
-        }
-        return false
+    /// Under the lock: alerts in output that is drawn. The surface rings the
+    /// bells itself, but not in a replay that it takes for old.
+    private func hearDrawnLocked(_ found: [TerminalAlert], ringsOnSurface: Bool = true) {
+        alerts.add(ringsOnSurface ? found.filter { $0 != .bell } : found)
     }
 
     /// The alerts found since the last call.
     func takeAlerts() -> [TerminalAlert] {
-        lock.withLock {
-            defer {
-                pendingBell = false
-                pendingNotification = nil
-                alertsAnnounced = false
-                alertsTask?.cancel()
-                alertsTask = nil
-            }
-            guard !closed, pendingBell || pendingNotification != nil else { return [] }
-            alertsTaken = clock.uptime
-            return (pendingBell ? [.bell] : []) + (pendingNotification.map { [$0] } ?? [])
-        }
+        alerts.take()
     }
 }
 

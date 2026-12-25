@@ -444,7 +444,7 @@ public final class TabRuntime: Identifiable {
             self?.receiveRingBell(at: at)
         }
         terminalDelegate.onDesktopNotification = { [weak self] title, body, at in
-            self?.receiveDesktopNotification(title: title, body: body, at: at)
+            self?.receiveSurfaceNotification(title: title, body: body, at: at)
         }
         terminalDelegate.onTitleChange = { [weak self] title in
             self?.receiveTitleChange(title)
@@ -465,6 +465,9 @@ public final class TabRuntime: Identifiable {
         hostBridge?.observeProgram { [weak self] event in
             // FIFO, so an exit is never applied before its attach.
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.commandRun.programEvent(event) } }
+        }
+        hostBridge?.observeAlerts { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.receiveListenedAlerts() } }
         }
         if let model = self.remote {
             // With the model gone a link does nothing: the local opener
@@ -948,11 +951,11 @@ public final class TabRuntime: Identifiable {
         return true
     }
 
-    /// What the terminal's programs rang with while the Tab hasn't been shown,
-    /// so without a surface that could tell.
+    /// What a bridge found in the output: notifications, and bells while no
+    /// surface can tell them.
     private func receiveListenedAlerts() {
         let now = Date()
-        for alert in remoteBridge?.takeAlerts() ?? [] {
+        for alert in remoteBridge?.takeAlerts() ?? hostBridge?.takeAlerts() ?? [] {
             switch alert {
             case .bell: receiveRingBell(at: now)
             case .notification(let title, let body): receiveDesktopNotification(title: title, body: body, at: now)
@@ -990,6 +993,21 @@ public final class TabRuntime: Identifiable {
         guard case let .typed(label, true) = pendingExitNotice else { return }
         pendingExitNotice = nil
         deliverNotification(message: CommandExitNotice.message(label: label, exitCode: exitCode), at: Date())
+    }
+
+    /// Whether this Tab's output passes a bridge of Batty's, which finds the
+    /// notifications in it. libghostty drops one that follows another too fast.
+    var notificationsComeFromBytes: Bool { hostBridge != nil || remoteBridge != nil }
+
+    private func receiveSurfaceNotification(title: String, body: String, at: Date) {
+        guard notificationsComeFromBytes else {
+            receiveDesktopNotification(title: title, body: body, at: at)
+            return
+        }
+        // The one thing that the bridge leaves out.
+        if let report = CommandExitNotice.parseReport("\(title);\(body)") {
+            receiveExitReport(token: report.token, status: report.status, at: at)
+        }
     }
 
     func receiveDesktopNotification(title: String, body: String, at: Date) {

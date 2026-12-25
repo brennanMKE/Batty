@@ -405,7 +405,9 @@ enum SaveSessionAsProject {
 
     /// Opens the editor in this turn unless a folder has to be looked up; then
     /// within a second or so, from `AppStateStore.sessionSaveTasks`. Another
-    /// click meanwhile does nothing.
+    /// click meanwhile does nothing. Nor does a click for a Session that has
+    /// closed, as one can behind its open context menu: it is captured as one
+    /// empty Tab, which would replace the Project's Tabs.
     @discardableResult
     static func begin(
         session: SessionRuntime?,
@@ -415,16 +417,15 @@ enum SaveSessionAsProject {
             ProjectEditorWindowController.shared.show(store: store, newDraft: draft)
         }
     ) -> Bool {
-        guard let session else { return false }
+        guard let session, store.session(id: session.id) != nil else { return false }
         guard store.sessionSaveTasks[session.id] == nil else { return true }
-        let wasListed = store.session(id: session.id) != nil
         let task = store.withFolderLinks(answering: { [unowned store] links in
             questions(for: session, destination: destination, store: store, links: links)
         }, then: { [weak store] links in
             guard let store else { return }
             store.sessionSaveTasks[session.id] = nil
             // It may have closed during the wait.
-            guard !wasListed || store.session(id: session.id) != nil else { return }
+            guard store.session(id: session.id) != nil else { return }
             open(store, draft(for: session, destination: destination, store: store, links: links))
         })
         if let task { store.sessionSaveTasks[session.id] = task }

@@ -4,25 +4,38 @@ import BelfryProtocol
 import Foundation
 import HostProtocol
 
-/// Reads a remote terminal's output for a Tab that hasn't been shown: finds the
-/// alerts and follows the modes, and keeps none of the output.
+/// Reads a remote terminal's output as it arrives and finds each alert once,
+/// whatever is sent again. For a Tab that hasn't been shown it also follows the
+/// modes. It keeps none of the output.
 nonisolated struct RemoteOutputListener {
     /// The output offset just past the last byte read; nil until a stream said
     /// where its replay starts.
     private(set) var offset: UInt64?
     /// The terminal's modes at `offset`; nil when they can't be known.
     private(set) var modes: OutputModeTracker?
+    private var followsModes: Bool
     private var scanner = TerminalAlertScanner()
     /// The offset of the current stream's next byte; nil when the server
     /// doesn't say.
     private(set) var next: UInt64?
     private var replayBegan = false
-    /// The current replay continues what was read before, so an alert in it is
+    /// A replay has ended at a known offset, so an alert after that offset is
     /// one that nobody has heard.
+    private var isPlaced = false
+    /// The current replay continues what was read before.
     private var replayRings = false
+    /// Of the alerts in a replay, one bell and the last notification count.
+    private var replayedBell = false
+    private var replayedNotification: TerminalAlert?
     private var startsInUnknownPlace = false
 
+    /// For a Tab whose modes the bridge follows as it draws.
+    init() {
+        followsModes = false
+    }
+
     init(savedModes: SavedTerminalModes?) {
+        followsModes = true
         modes = savedModes.map { OutputModeTracker($0) } ?? OutputModeTracker()
     }
 
@@ -36,19 +49,26 @@ nonisolated struct RemoteOutputListener {
         startsInUnknownPlace = false
     }
 
+    /// The Tab is drawn from here on.
+    mutating func stopFollowingModes() {
+        followsModes = false
+        modes = nil
+    }
+
     /// The server counts its output from somewhere else now.
     mutating func forgetPlace() {
         offset = nil
+        isPlaced = false
         modes = nil
         scanner = TerminalAlertScanner()
     }
 
     mutating func startReplay(at position: ReplayPosition) {
         replayBegan = true
-        replayRings = offset != nil
+        replayRings = isPlaced
         next = position.start
         let read = since
-        if modes == nil { modes = OutputModeTracker() }
+        if modes == nil, followsModes { modes = OutputModeTracker() }
         if position.start > read {
             // The output in between is gone.
             scanner.skip(to: position.start)
@@ -59,15 +79,31 @@ nonisolated struct RemoteOutputListener {
         }
     }
 
-    mutating func replay(_ data: Data) -> [TerminalAlert] {
+    mutating func replay(_ data: Data) {
         startUnplacedReplayIfNeeded()
         let alerts = read(data)
-        return replayRings ? alerts : []
+        guard replayRings else { return }
+        for alert in alerts {
+            if alert == .bell { replayedBell = true } else { replayedNotification = alert }
+        }
     }
 
-    mutating func endReplay() {
+    /// The new alerts in the replay, also in one before it that broke off.
+    mutating func endReplay() -> [TerminalAlert] {
         startUnplacedReplayIfNeeded()
-        if let next, offset == nil { offset = next }
+        if let next {
+            // The end lies before what was read: the server counts anew.
+            if offset == nil || next < scanner.position {
+                scanner.skip(to: next)
+                offset = next
+            }
+            isPlaced = true
+        }
+        defer {
+            replayedBell = false
+            replayedNotification = nil
+        }
+        return (replayedBell ? [.bell] : []) + (replayedNotification.map { [$0] } ?? [])
     }
 
     mutating func output(_ data: Data) -> [TerminalAlert] {
