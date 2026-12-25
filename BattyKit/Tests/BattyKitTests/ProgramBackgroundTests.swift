@@ -640,6 +640,23 @@ struct ProgramBackgroundTests {
         #expect(mine.backgroundOverride == projectBackgroundValue(path: nil).withTerminalOpacity(0.5))
     }
 
+    /// The Project's image isn't on this Mac, and may arrive before the answer (#1304).
+    @Test func anOpacityLeavesAMissingImageAlone() async throws {
+        mine.restoreBackgroundOverride(projectBackgroundValue(path: nil), pending: true, problem: .missing)
+        try f.send(.backgroundApply, ["terminal-opacity": .int(50)], from: tab, to: store)
+        try f.allow(tab)
+        #expect(mine.backgroundOverride == projectBackgroundValue(path: nil).withTerminalOpacity(0.5))
+        #expect(mine.pendingProjectImage && mine.projectBackgroundImageProblem == .missing)
+        try f.send(.backgroundApply, ["terminal-opacity": .int(30)], from: tab, to: store)
+        let path = try await world.copy(in: world.paneFolder)
+        mine.setBackgroundOverride(mine.backgroundOverride?.withImagePath(path))
+        try f.allow(tab)
+        #expect(mine.backgroundOverride == projectBackgroundValue(path: path).withTerminalOpacity(0.3))
+        try f.send(.backgroundApply, ["none": .bool(true)], from: tab, to: store)
+        try f.allow(tab)
+        #expect(mine.backgroundOverride == nil)
+    }
+
     @Test func dontAllowKeepsTheBackground() async throws {
         try await loadCatalog()
         mine.setBackgroundOverride(projectBackgroundValue(path: nil))

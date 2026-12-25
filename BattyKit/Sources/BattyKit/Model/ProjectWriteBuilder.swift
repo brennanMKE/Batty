@@ -63,7 +63,8 @@ enum ProjectWriteBuilder {
             project.layout = .preset(preset)
         }
         project.background = try background(request, current: project.background, imagePath: imagePath)
-        if project.background?.imagePath == nil { project.sharedImage = nil }
+        // Without a path the image may only not be on this Mac.
+        if project.background == nil { project.sharedImage = nil }
         if let shared = request.shared { project.isShared = shared }
         return project
     }

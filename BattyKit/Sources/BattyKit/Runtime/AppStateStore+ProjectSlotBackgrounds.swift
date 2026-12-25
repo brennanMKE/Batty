@@ -9,6 +9,9 @@ struct ProjectBackgroundSeed: Equatable {
     /// nil for the Pane's own value.
     let tab: Int?
     var value: TerminalBackgroundSettings?
+    /// The user took the image away. For one that wasn't on this Mac the value
+    /// stays the same, so nothing else tells it from what the Project gave.
+    var imageRemoved = false
 }
 
 extension ProjectLayout {
@@ -51,10 +54,12 @@ extension AppStateStore {
         }
 
         // Returns the value to write, or nil when the level is left alone.
-        func resolve(current: TerminalBackgroundSettings?, seed: inout ProjectBackgroundSeed, entry: ProjectBackgroundEntry)
+        func resolve(current: TerminalBackgroundSettings?, waiting: ProjectTabImage?, seed: inout ProjectBackgroundSeed, entry: ProjectBackgroundEntry)
             -> (settings: TerminalBackgroundSettings?, pending: ProjectTabImage?)? {
             let checked = entry.background.map(projectBackgrounds.checked)
-            if current == seed.value {
+            let isRemoved = seed.imageRemoved && waiting == nil && current?.imagePath == nil
+            if current == seed.value, !isRemoved {
+                seed.imageRemoved = false
                 seed.value = checked?.settings
                 if let problem = checked?.problem, session.projectBackgroundImageProblem == nil {
                     session.projectBackgroundImageProblem = problem
@@ -62,13 +67,16 @@ extension AppStateStore {
                 let pending = entry.background != nil && checked?.settings.imagePath == nil ? entry.image : nil
                 return (checked?.settings, pending)
             }
-            if Self.sameBackground(current, checked?.settings) { seed.value = current }
+            if Self.sameBackground(current, checked?.settings) {
+                seed.value = current
+                if entry.image == nil { seed.imageRemoved = false }
+            }
             return nil
         }
 
         for pane in panes where pane.kind == .terminal {
             if var seed = pane.projectBackgroundSeed, let entry = entry(for: seed) {
-                if let write = resolve(current: pane.backgroundOverride, seed: &seed, entry: entry) {
+                if let write = resolve(current: pane.backgroundOverride, waiting: pane.pendingImage, seed: &seed, entry: entry) {
                     pane.restoreBackgroundOverride(write.settings)
                     pane.pendingImage = write.pending
                     if write.pending != nil { waiting = true }
@@ -77,7 +85,7 @@ extension AppStateStore {
             }
             for tab in pane.tabs {
                 guard var seed = tab.projectBackgroundSeed, let entry = entry(for: seed) else { continue }
-                if let write = resolve(current: tab.backgroundOverride, seed: &seed, entry: entry) {
+                if let write = resolve(current: tab.backgroundOverride, waiting: tab.pendingTabImage, seed: &seed, entry: entry) {
                     tab.restoreBackgroundOverride(write.settings, pendingImage: write.pending)
                     if write.pending != nil { waiting = true }
                 }

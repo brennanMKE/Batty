@@ -443,7 +443,13 @@ extension AppStateStore {
         return .change(PreparedProgramChange(question: question, perform: { [weak self] finish in
             guard let self, let holder = backgroundHolder(session: sessionID, tab: apply.tab) else { return finish(.failed(nil)) }
             guard let newPicture else {
-                holder.setBackgroundOverride(planned)
+                if let planned {
+                    // The image may have arrived, or been changed, since the question was made.
+                    let now = holder.backgroundOverride
+                    holder.adjustBackgroundOverride(now.map { planned.withImagePath($0.imagePath) } ?? planned, from: now)
+                } else {
+                    holder.setBackgroundOverride(nil)
+                }
                 return finish(.ok(answer(changed: true), message: nil))
             }
             Task {

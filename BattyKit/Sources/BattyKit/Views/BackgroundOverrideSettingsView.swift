@@ -6,7 +6,18 @@ import SwiftUI
 /// Session, or a Project Editor's draft or one of its Tabs.
 protocol BackgroundOverrideHolder: AnyObject {
     var backgroundOverride: TerminalBackgroundSettings? { get }
+    /// The name of an image that the value shown waits for because it isn't on
+    /// this Mac; empty when only that is known. Nil when it waits for none.
+    var missingImageName: String? { get }
+    /// Replaces the whole value. Ends the wait for an image that isn't on
+    /// this Mac.
     func setBackgroundOverride(_ newOverride: TerminalBackgroundSettings?)
+    /// Changes other settings than the image: one that isn't on this Mac is
+    /// still waited for, and comes with these. `shown` is the value that
+    /// `newValue` was made from.
+    func adjustBackgroundOverride(_ newValue: TerminalBackgroundSettings, from shown: TerminalBackgroundSettings?)
+    /// The user wants no image: `shown` without one, and none is waited for.
+    func removeBackgroundImage(from shown: TerminalBackgroundSettings)
     /// What the visible terminal shows for this level, and which level it
     /// comes from. The sheet displays it and seeds Custom from it.
     func effectiveBackground(appWide: TerminalBackgroundSettings) -> EffectiveBackground
@@ -35,12 +46,15 @@ struct BackgroundPendingSnapshot: Equatable {
     var sessionProblem: BackgroundImageState?
     var pane: ProjectTabImage?
     var tabs: [UUID: ProjectTabImage] = [:]
+    var sharedImage: ProjectSharedImage?
 
     static let empty = Self()
 }
 
 extension BackgroundOverrideHolder {
+    func adjustBackgroundOverride(_ newValue: TerminalBackgroundSettings, from shown: TerminalBackgroundSettings?) { setBackgroundOverride(newValue) }
     var isCustomized: Bool { backgroundOverride != nil }
+    var missingImageName: String? { nil }
     var narrowerLevelsNote: String? { nil }
     func isSavedImagePath(_ path: String) -> Bool { false }
     func replacedOverrides() -> [UUID: TerminalBackgroundSettings] { [:] }
@@ -160,7 +174,7 @@ struct BackgroundOverrideScope {
 }
 
 /// The sheet's edits, apart from its view so they can be tested. All writes go
-/// through the target's `setBackgroundOverride`, which is idempotent.
+/// through the target, whose verbs are idempotent.
 @MainActor
 struct BackgroundOverrideEditor {
     let target: any BackgroundOverrideHolder
@@ -168,12 +182,22 @@ struct BackgroundOverrideEditor {
     let originalOverride: TerminalBackgroundSettings?
     var replacedOverrides: [UUID: TerminalBackgroundSettings] = [:]
     var pending: BackgroundPendingSnapshot = .empty
+    /// Those of the target's images whose files were gone when the sheet opened.
+    var goneAtOpen: Set<String> = []
 
     var isFollowing: Bool { !target.isCustomized }
 
     var effective: EffectiveBackground { target.effectiveBackground(appWide: appWide) }
 
     var current: TerminalBackgroundSettings { effective.value }
+
+    /// As `TerminalBackgroundControls` shows it: waited for, or gone before the
+    /// sheet opened.
+    var missingImage: String? {
+        guard !isFollowing else { return nil }
+        guard let path = current.imagePath else { return target.missingImageName }
+        return goneAtOpen.contains(path) ? TerminalBackgroundControls.displayName(forPath: path) : nil
+    }
 
     func selectFollow() {
         target.setBackgroundOverride(nil)
@@ -185,8 +209,15 @@ struct BackgroundOverrideEditor {
         target.setBackgroundOverride(current)
     }
 
+    static func goneImages(of target: any BackgroundOverrideHolder) -> Set<String> {
+        let values = [target.backgroundOverride].compactMap { $0 } + target.replacedOverrides().values
+        return Set(values.compactMap(\.imagePath)).filter { !FileManager.default.fileExists(atPath: $0) }
+    }
+
     /// A copy-shaped path whose file is gone was removed in the Background
     /// Images picker while this sheet was open: new Tabs must not get it back.
+    /// One that was gone before is put back, so Cancel doesn't take the image
+    /// from the Project.
     func cancel() {
         target.cancelRestore(originalOverride.map(restorable), replaced: replacedOverrides.mapValues(restorable), pending: pending)
     }
@@ -194,7 +225,7 @@ struct BackgroundOverrideEditor {
     private func restorable(_ value: TerminalBackgroundSettings) -> TerminalBackgroundSettings {
         if let path = value.imagePath,
            TerminalBackgroundImageImporter.digest(ofPath: path) != nil,
-           !target.isSavedImagePath(path),
+           !target.isSavedImagePath(path), !goneAtOpen.contains(path),
            !FileManager.default.fileExists(atPath: path) {
             return value.withImagePath(nil)
         }
@@ -206,7 +237,13 @@ struct BackgroundOverrideEditor {
     /// shown, so a Pane customized only through its Tabs keeps their image.
     func update(_ transform: (TerminalBackgroundSettings) -> TerminalBackgroundSettings) {
         guard !isFollowing else { return }
-        target.setBackgroundOverride(transform(current))
+        let shown = current
+        target.adjustBackgroundOverride(transform(shown), from: shown)
+    }
+
+    func removeImage() {
+        guard !isFollowing else { return }
+        target.removeBackgroundImage(from: current)
     }
 }
 
@@ -230,6 +267,7 @@ struct BackgroundOverrideSettingsView: View {
     @State private var originalOverride: TerminalBackgroundSettings?
     @State private var replacedOverrides: [UUID: TerminalBackgroundSettings]
     @State private var pending: BackgroundPendingSnapshot
+    @State private var goneAtOpen: Set<String>
     @State private var importError: String?
     @State private var importTask: Task<Void, Never>?
 
@@ -250,10 +288,11 @@ struct BackgroundOverrideSettingsView: View {
         self._originalOverride = State(initialValue: target.backgroundOverride)
         self._replacedOverrides = State(initialValue: target.replacedOverrides())
         self._pending = State(initialValue: target.pendingSnapshot())
+        self._goneAtOpen = State(initialValue: BackgroundOverrideEditor.goneImages(of: target))
     }
 
     private var editor: BackgroundOverrideEditor {
-        BackgroundOverrideEditor(target: target, appWide: appWide, originalOverride: originalOverride, replacedOverrides: replacedOverrides, pending: pending)
+        BackgroundOverrideEditor(target: target, appWide: appWide, originalOverride: originalOverride, replacedOverrides: replacedOverrides, pending: pending, goneAtOpen: goneAtOpen)
     }
 
     var body: some View {
@@ -293,6 +332,7 @@ struct BackgroundOverrideSettingsView: View {
 
             TerminalBackgroundControls(
                 current: current,
+                missingImage: editor.missingImage,
                 isImporting: importTask != nil,
                 message: importError,
                 identifierPrefix: scope.identifierPrefix,
@@ -301,7 +341,7 @@ struct BackgroundOverrideSettingsView: View {
                 onPickedLibraryImage: startAdopt(ofLibraryPath:),
                 onRemoveImage: {
                     cancelImport()
-                    editor.update { $0.withImagePath(nil) }
+                    editor.removeImage()
                 }
             )
             .disabled(editor.isFollowing)

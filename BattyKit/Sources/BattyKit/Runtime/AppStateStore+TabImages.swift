@@ -79,7 +79,9 @@ extension AppStateStore {
         let cache = downloadedImages
         var pending: [ProjectTabImage] = []
         for tab in project.layout.backgroundEntries {
-            guard let image = tab.image, tab.background != nil, tab.background?.imagePath == nil, !pending.contains(image) else { continue }
+            guard let image = tab.image, let background = tab.background, !pending.contains(image) else { continue }
+            // Also one that was here and whose file has gone since.
+            if let path = background.imagePath, FileManager.default.fileExists(atPath: path) { continue }
             pending.append(image)
         }
         var started: [Task<Void, Never>] = []
@@ -195,6 +197,7 @@ extension AppStateStore {
                 tab.setBackgroundOverride(current.withImagePath(path))
                 if seeded { tab.projectBackgroundSeed?.value = current.withImagePath(path) }
             }
+            session.clearImageProblemIfNoneIsMissing()
         }
         openProjectEditorModel()?.tabImageArrived(projectID: projectID, identity: identity, path: path)
     }

@@ -96,9 +96,9 @@ public final class PaneRuntime: Identifiable {
     public private(set) var backgroundOverride: TerminalBackgroundSettings?
 
     /// The image this Pane opened without, because it was missing, rejected or
-    /// hadn't reached this Mac. Device state: any user write to this Pane's
-    /// background clears it.
-    @ObservationIgnored
+    /// hadn't reached this Mac. Device state: a user write to this Pane's
+    /// background clears it, but not one that changes only its other settings.
+    /// Observed, because the background sheet shows it.
     var pendingImage: ProjectTabImage?
     /// The Project slot this Pane opened as and the value it gave it, so a
     /// Project save can tell an inherited value from the user's.
@@ -312,6 +312,41 @@ public final class PaneRuntime: Identifiable {
         if newOverride != backgroundOverride { backgroundOverride = newOverride }
         pendingImage = nil
         pushOverridesToTabs(clearingOwn: true)
+    }
+
+    /// The sheet starts from what the active Tab shows, so the Pane then takes
+    /// over the image that Tab is waiting for.
+    func adjustBackgroundOverride(_ newValue: TerminalBackgroundSettings, from shown: TerminalBackgroundSettings?) {
+        guard kind == .terminal else { return }
+        var waiting: ProjectTabImage?
+        if newValue.imagePath == shown?.imagePath {
+            if let tab = activeTab, tab.backgroundOverride == shown { waiting = tab.pendingTabImage }
+            if waiting == nil, backgroundOverride == shown { waiting = pendingImage }
+        }
+        setBackgroundOverride(newValue)
+        if pendingImage != waiting { pendingImage = waiting }
+    }
+
+    /// The same from this Pane's own value, whatever its active Tab shows.
+    func adjustOwnBackgroundOverride(_ newValue: TerminalBackgroundSettings) {
+        guard kind == .terminal else { return }
+        let waiting = newValue.imagePath == backgroundOverride?.imagePath ? pendingImage : nil
+        setBackgroundOverride(newValue)
+        if pendingImage != waiting { pendingImage = waiting }
+    }
+
+    /// Of what the active Tab shows, as the sheet does.
+    var missingImageName: String? {
+        if let tab = activeTab, tab.backgroundOverride != nil { return tab.missingImageName }
+        guard let own = backgroundOverride, own.imagePath == nil else { return nil }
+        return pendingImage?.name
+    }
+
+    func removeBackgroundImage(from shown: TerminalBackgroundSettings) {
+        guard kind == .terminal else { return }
+        setBackgroundOverride(shown.withImagePath(nil))
+        if pendingImage != nil { pendingImage = nil }
+        projectBackgroundSeed?.imageRemoved = true
     }
 
     /// Sets this Pane's value without replacing the Tabs' own or ending their

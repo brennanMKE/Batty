@@ -251,7 +251,16 @@ extension AppStateStore {
         } catch {
             return .failure(error.message)
         }
-        holder.setBackgroundOverride(value)
+        // Without an image in the request, one that isn't on this Mac is still waited for.
+        if request.source == nil, let value {
+            if let pane = holder as? PaneRuntime {
+                pane.adjustOwnBackgroundOverride(value)
+            } else {
+                holder.adjustBackgroundOverride(value, from: holder.backgroundOverride)
+            }
+        } else {
+            holder.setBackgroundOverride(value)
+        }
         let applied = holder.backgroundOverride
         return .success(BackgroundApplyReply(
             level: levelName, id: id, imagePath: applied?.imagePath,

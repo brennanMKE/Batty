@@ -330,30 +330,58 @@ enum SaveSessionAsProject {
         draft.paneListExpanded = session.isPaneListExpanded
     }
 
-    /// An image the Session opened without (missing, rejected or still on
-    /// its way) is kept as stored, so Update doesn't erase it from the Project.
+    /// An image the Session opened without (missing, rejected or still on its
+    /// way), or whose file has gone since, is kept as the Project has it, with
+    /// the Session's other settings. Only the user takes it away.
     private static func captureBackground(
         of session: SessionRuntime,
         into draft: inout ProjectDraft,
         stored: Project?,
         store: AppStateStore
     ) {
-        if stored != nil, session.pendingProjectImage { return }
         var background = session.backgroundOverride
-        if let path = background?.imagePath {
+        let base = stored.flatMap { session.projectBase(for: $0.id) }
+        if let stored, session.pendingProjectImage {
+            guard let own = background?.withImagePath(nil), own != stored.background?.withImagePath(nil) else { return }
+            if let base, own == base.background?.withImagePath(nil) {
+                (draft.background, draft.sharedImage) = (base.background, base.sharedImage)
+            } else {
+                draft.background = own.withImagePath(stored.background?.imagePath)
+            }
+            return
+        }
+        if let own = background, let path = own.imagePath {
             let adopted = store.projectBackgrounds.adopt(path: path)
-            background = background?.withImagePath(adopted)
+            background = own.withImagePath(adopted)
             if adopted == nil {
+                let digest = TerminalBackgroundImageImporter.digest(ofPath: path)
+                func names(_ project: Project) -> Bool {
+                    project.background?.imagePath == path || digest != nil
+                        && (project.sharedImage?.digest == digest || project.background?.imagePath.flatMap(TerminalBackgroundImageImporter.digest(ofPath:)) == digest)
+                }
+                if let known = [stored, base].compactMap({ $0 }).first(where: names) {
+                    draft.background = own.withImagePath(known.background?.imagePath)
+                    draft.sharedImage = known.sharedImage
+                    return
+                }
+                if let stored, stored.background?.imagePath != nil || stored.sharedImage?.digest != nil {
+                    draft.background = own.withImagePath(stored.background?.imagePath)
+                    draft.captureNotes[.background] = String(localized: "The Session's image could not be copied, so the Project keeps the image it has. Choose it again.", comment: "Project Editor: Update Project could not copy the Session's new background image")
+                    return
+                }
                 draft.captureNotes[.background] = String(localized: "The Session's image could not be copied, so this Project has no image. Choose it again.", comment: "Project Editor: Save as Project could not copy the Session's background image")
             }
         }
         draft.background = background
-        if background?.imagePath == nil { draft.sharedImage = nil }
+        // A published removal stays one, for a Mac that hasn't seen it yet.
+        if background?.imagePath == nil, draft.sharedImage != .removed { draft.sharedImage = nil }
     }
 
     /// Each Pane and Tab takes its own value only: a Tab following its Pane
     /// stores nothing, and the Pane stores its own. A level still waiting
-    /// for its image keeps the identity it opened with, with no path.
+    /// for its image keeps the identity it opened with. In an Update, one whose
+    /// image file is gone keeps the Project's entry. Both keep the path that
+    /// the Project has.
     private static func captureLevelBackgrounds(
         of session: SessionRuntime,
         capture: SessionProjectCapture,
@@ -367,44 +395,41 @@ enum SaveSessionAsProject {
             panes[pane.id] = pane
             for tab in pane.tabs { tabs[tab.id] = tab }
         }
-        var storedIdentities: [String: (image: ProjectTabImage, path: String)] = [:]
-        let older = stored.flatMap { session.projectBase(for: $0.id) }
-        for entry in (stored?.layout.backgroundEntries ?? []) + (older?.layout.backgroundEntries ?? []) {
-            guard let image = entry.image, let path = entry.background?.imagePath,
-                  let digest = TerminalBackgroundImageImporter.digest(ofPath: path) else { continue }
-            storedIdentities[digest] = storedIdentities[digest] ?? (image, path)
-        }
+        let records = ProjectImageRecords(stored: stored?.layout, base: stored.flatMap { session.projectBase(for: $0.id) }?.layout)
         var adopted: [String: String?] = [:]
         var failed: [ProjectEditorField] = []
         let identity = store.tabImageIdentity
 
-        func entry(_ own: TerminalBackgroundSettings?, pending: ProjectTabImage?, field: ProjectEditorField) -> ProjectBackgroundEntry {
-            guard var value = own else { return ProjectBackgroundEntry() }
-            if value.imagePath == nil, let pending { return ProjectBackgroundEntry(background: value, image: pending) }
-            guard let path = value.imagePath else { return ProjectBackgroundEntry(background: value) }
+        func entry(_ own: TerminalBackgroundSettings?, pending: ProjectTabImage?, seed: ProjectBackgroundSeed?, field: ProjectEditorField) -> ProjectBackgroundEntry {
+            guard let value = own else { return ProjectBackgroundEntry() }
+            guard let path = value.imagePath else { return ProjectBackgroundEntry(background: value.withImagePath(pending.flatMap(records.storedPath(of:))), image: pending) }
             let copy = adopted[path] ?? store.projectBackgrounds.adopt(path: path)
             adopted[path] = copy
-            value = value.withImagePath(copy)
-            if copy == nil { failed.append(field) }
-            let kept = copy.flatMap(TerminalBackgroundImageImporter.digest(ofPath:)).flatMap { storedIdentities[$0] }
-            return ProjectBackgroundEntry(
-                background: value,
-                image: identity.identity(forPath: copy, keeping: kept?.image, previousPath: kept?.path)
-            )
+            if let copy {
+                let kept = records.entry(forPath: copy)
+                return ProjectBackgroundEntry(
+                    background: value.withImagePath(copy),
+                    image: identity.identity(forPath: copy, keeping: kept?.image, previousPath: kept?.background?.imagePath)
+                )
+            }
+            if stored != nil, let known = records.entry(forGone: value, seed: seed) { return known }
+            failed.append(field)
+            // In a Project that exists, a new picture that vanished is still named: nobody chose to have none.
+            return ProjectBackgroundEntry(background: value.withImagePath(nil), image: stored == nil ? nil : identity.identity(forPath: path, keeping: nil))
         }
 
         draft.layout.root = draft.layout.root.mappingPanes { slot, pane in
             guard pane.kind == .terminal else { return pane }
             var edited = pane
             if let id = capture.paneIDs[slot], let runtime = panes[id] {
-                let captured = entry(runtime.backgroundOverride, pending: runtime.pendingImage, field: .paneBackground(slot: slot))
+                let captured = entry(runtime.backgroundOverride, pending: runtime.pendingImage, seed: runtime.projectBackgroundSeed, field: .paneBackground(slot: slot))
                 edited.background = captured.background
                 edited.image = captured.image
             }
             guard let ids = capture.tabIDs[slot] else { return edited }
             for index in edited.tabs.indices where ids.indices.contains(index) {
                 guard let tab = tabs[ids[index]] else { continue }
-                let captured = entry(tab.backgroundOverride, pending: tab.pendingTabImage, field: .tabBackground(slot: slot, tab: index))
+                let captured = entry(tab.backgroundOverride, pending: tab.pendingTabImage, seed: tab.projectBackgroundSeed, field: .tabBackground(slot: slot, tab: index))
                 edited.tabs[index].background = captured.background
                 edited.tabs[index].image = captured.image
             }

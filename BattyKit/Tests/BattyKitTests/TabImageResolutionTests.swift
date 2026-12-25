@@ -148,6 +148,27 @@ struct TabImageResolutionTests {
         #expect(session.projectBackgroundImageProblem == .missing)
     }
 
+    /// Its file was deleted behind Batty's back.
+    @Test func aStoredPathWithoutAFileIsDownloadedAgain() async throws {
+        let store = store()
+        let url = try serve("canal")
+        let project = tabbed([.hosted(url: url, name: "Canal")])
+        store.removeSession(id: try open(store, project).id)
+        await settle(store)
+        let path = try #require(storedPaths(store, project.id).first ?? nil)
+        try f.removeFolder(of: path)
+        let again = try open(store, project, upsert: false)
+        #expect(again.projectBackgroundImageProblem != nil && tabs(again)[0].backgroundOverride?.imagePath == nil)
+        await settle(store)
+        #expect(f.catalogFetcher.count(url) == 2)
+        #expect(tabs(again)[0].backgroundOverride?.imagePath == path && FileManager.default.fileExists(atPath: path))
+        #expect(again.projectBackgroundImageProblem == nil)
+        // One that is here is left alone.
+        _ = try open(store, project, upsert: false)
+        await settle(store)
+        #expect(f.catalogFetcher.count(url) == 2)
+    }
+
     @Test func evictedImageIsRedownloadedOnNextOpen() async throws {
         let store = store(limits: .init(count: 1, bytes: .max))
         let a = try serve("a", width: 64)
@@ -351,7 +372,7 @@ struct TabImageResolutionTests {
         let runtime = session.tree.allPanes[0]
         let editor = sheet(runtime)
         editor.update { $0.withTerminalOpacity(0.4) }
-        #expect(runtime.pendingImage == nil, "test setup: the edit ended the wait")
+        #expect(runtime.pendingImage == image, "another setting doesn't end the wait")
         editor.cancel()
         #expect(runtime.pendingImage == image)
         #expect(runtime.backgroundOverride == projectBackgroundValue(path: nil))
@@ -367,7 +388,7 @@ struct TabImageResolutionTests {
         let tab = tabs(session)[0]
         let editor = sheet(tab)
         editor.update { $0.withTerminalOpacity(0.4) }
-        #expect(tab.pendingTabImage == nil, "test setup: the edit ended the wait")
+        #expect(tab.pendingTabImage == image, "another setting doesn't end the wait")
         editor.cancel()
         #expect(tab.pendingTabImage == image)
         #expect(tab.backgroundOverride == projectBackgroundValue(path: nil))

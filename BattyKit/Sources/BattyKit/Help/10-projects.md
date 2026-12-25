@@ -48,6 +48,8 @@ Each Terminal Pane in the editor, and each of its Tab cards, has its own **Backg
 
 If the image can't be used, the Project still opens, without the picture but with its other settings. An orange warning triangle shows on the session's row, and the editor says to choose the image again.
 
+An image whose file isn't on this Mac, because it was deleted or hasn't arrived from another Mac, stays in the Project: **Update "Name"…** saves your other changes and keeps it, on every Mac. To take it out, choose **None** in the background sheet of the Session, Pane or Tab, or another image, and update the Project.
+
 **Save Session as Project…** keeps the session's background and copies its image into the Project. Each Tab keeps its own background, or else its Pane's, so a Pane's background becomes the background of every Tab in it. **Update "Name"…** replaces a stored background, the Project's or a Tab's, only if it changed since the session opened. **Copy from current Session** leaves the Project's background alone and drops the Tabs' backgrounds with the Tabs it replaces.
 
 On a Shared Project, a Tab's choice of image syncs, but not the file. Another Mac uses its own copy if it has one, or downloads the image when you open the Project or show it in the editor, and shows the Tab without the picture until it arrives. Downloaded images are kept in a cache of at most 20 images and 500 MB; the least recently used go first, but never one in use. A Background Sets image downloads in every build. Any other image needs iCloud Drive image sharing, which is in Batty Beta only for now.

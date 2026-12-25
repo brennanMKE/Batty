@@ -21,7 +21,7 @@ Tab, Pane and Session backgrounds aren't saved. They end when you quit Batty, an
 
 ## The controls
 
-- **Image:** **Choose…** opens your images, and **Add from File…** there brings in a PNG or JPEG. **None** removes it. Animation isn't supported. Batty keeps its own copy, scaled down if its longest side is over 4096 pixels, so moving your file changes nothing. The first image you choose starts at 15% **Image Opacity**, as a tint.
+- **Image:** **Choose…** opens your images, and **Add from File…** there brings in a PNG or JPEG. **None** removes it, also when the row says that the image is "not on this Mac". Animation isn't supported. Batty keeps its own copy, scaled down if its longest side is over 4096 pixels, so moving your file changes nothing. The first image you choose starts at 15% **Image Opacity**, as a tint.
 - **Image Size:** **Fit** shows the whole image and can leave empty space. **Fill**, the default, covers the Pane, keeps the image's proportions and crops what overflows. **Stretch** covers the Pane and distorts the image to its shape. **Actual Size** draws the image unscaled.
 - **Position:** where the image sits.
 - **Image Opacity:** relative to **Terminal Opacity**.

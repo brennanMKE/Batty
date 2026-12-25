@@ -574,6 +574,23 @@ struct ProjectWriteXPCTests {
         #expect(session.title == "Rich")
     }
 
+    /// In Batty Beta, where the image of a Shared Project's whole background syncs.
+    @Test func aColorAloneKeepsAWaitingSharedImage() async throws {
+        let w = try SharedImageWorld()
+        let digest = String(repeating: "c", count: 64)
+        let id = w.receive(digest: digest)
+        let store = w.appStore
+        _ = try #require(reply(await store.editProjectForXPC(ProjectWriteRequest(target: id.uuidString, color: "red"))))
+        _ = try #require(reply(await store.editProjectForXPC(ProjectWriteRequest(target: id.uuidString, terminalOpacityPercent: 40))))
+        let saved = try #require(store.projectStore.project(id: id))
+        #expect(saved.color == .red && saved.background == projectBackgroundValue(path: nil).withTerminalOpacity(0.4))
+        #expect(saved.sharedImage == .named(digest: digest, name: "Harbor"))
+        guard case .record(let record)? = w.backend.snapshot()[id] else { throw ProjectWriteError("not published") }
+        #expect(record.background?.image == .named(digest: digest, name: "Harbor"))
+        _ = try #require(reply(await store.editProjectForXPC(ProjectWriteRequest(target: id.uuidString, background: ProjectWriteRequest.BackgroundChoice.none))))
+        #expect(store.projectStore.project(id: id)?.sharedImage == nil && store.projectStore.project(id: id)?.background == nil)
+    }
+
     // MARK: - From a Session older than the Project
 
     private static let old = [ProjectTab(title: "build", workingDirectory: "api", startupCommand: "make"), ProjectTab(title: "shell", workingDirectory: "web")]

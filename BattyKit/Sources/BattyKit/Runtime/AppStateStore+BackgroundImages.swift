@@ -137,9 +137,23 @@ extension AppStateStore {
     }
 
     /// In this order so a failed Projects write leaves every use as it was.
+    /// Only this Mac gives the image up: a Pane or Tab of a Project goes on
+    /// waiting for it, so an Update doesn't take it from the other Macs.
     func clearBackgroundImageUses(digest: String) throws {
         func names(_ settings: TerminalBackgroundSettings?) -> Bool {
             settings?.imagePath.flatMap(TerminalBackgroundImageImporter.digest(ofPath:)) == digest
+        }
+        let linked = windows.flatMap(\.sessions).filter { session in
+            session.projectID != nil && session.tree.allPanes.contains { pane in names(pane.backgroundOverride) || pane.tabs.contains { names($0.backgroundOverride) } }
+        }
+        // Read before the store forgets where the image was.
+        let records = Dictionary(uniqueKeysWithValues: linked.compactMap { session in
+            session.projectID.map { id in (session.id, ProjectImageRecords(stored: projectStore.project(id: id)?.layout, base: session.projectBase(for: id)?.layout)) }
+        })
+        func withoutImage(_ seed: ProjectBackgroundSeed?, _ own: TerminalBackgroundSettings?) -> ProjectBackgroundSeed? {
+            guard var seed, seed.value == own else { return seed }
+            seed.value = own?.withImagePath(nil)
+            return seed
         }
         try projectStore.clearBackgroundImage(digest: digest)
         openProjectEditorModel()?.backgroundImageWasRemoved(digest: digest)
@@ -155,14 +169,18 @@ extension AppStateStore {
             }
             for pane in session.tree.allPanes {
                 for tab in pane.tabs {
-                    if names(tab.backgroundOverride) {
-                        tab.setBackgroundOverride(tab.backgroundOverride?.withImagePath(nil))
+                    if let own = tab.backgroundOverride, names(own) {
+                        let image = records[session.id]?.entry(forGone: own, seed: tab.projectBackgroundSeed)?.image
+                        tab.projectBackgroundSeed = withoutImage(tab.projectBackgroundSeed, own)
+                        tab.restoreBackgroundOverride(own.withImagePath(nil), pendingImage: image)
                     }
                 }
                 // Removing an image is not a Pane edit, so it keeps the Tabs'
                 // own values and pending images that a Pane write would end.
-                if names(pane.backgroundOverride) {
-                    pane.restoreBackgroundOverride(pane.backgroundOverride?.withImagePath(nil))
+                if let own = pane.backgroundOverride, names(own) {
+                    pane.pendingImage = records[session.id]?.entry(forGone: own, seed: pane.projectBackgroundSeed)?.image
+                    pane.projectBackgroundSeed = withoutImage(pane.projectBackgroundSeed, own)
+                    pane.restoreBackgroundOverride(own.withImagePath(nil))
                 }
             }
         }

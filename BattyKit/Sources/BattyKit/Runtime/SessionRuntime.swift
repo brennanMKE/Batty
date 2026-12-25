@@ -36,9 +36,9 @@ public final class SessionRuntime: Identifiable {
     public private(set) var backgroundOverride: TerminalBackgroundSettings?
     /// The Session opened without its Project's image (missing, rejected or
     /// not yet downloaded). While set, Update Project keeps the stored image
-    /// and an arriving one is applied. Device state: any background write
-    /// clears it.
-    @ObservationIgnored var pendingProjectImage = false
+    /// and an arriving one is applied. Device state: a background write
+    /// clears it, but not one that changes only the other settings. Observed, because the background sheet shows it.
+    var pendingProjectImage = false
     @ObservationIgnored var arrivedProjectImagePath: String?
     /// The startup command set this Session's open approved and ran; nil
     /// for a restored Session or an open that ran none. Not persisted.
@@ -455,6 +455,31 @@ extension SessionRuntime: BackgroundOverrideHolder {
         pendingProjectImage = false
         if projectBackgroundImageProblem != nil { projectBackgroundImageProblem = nil }
         tree.setSessionBackgroundOverride(newOverride)
+    }
+
+    func adjustBackgroundOverride(_ newValue: TerminalBackgroundSettings, from shown: TerminalBackgroundSettings?) {
+        guard newValue != backgroundOverride else { return }
+        guard newValue.imagePath == backgroundOverride?.imagePath else { return setBackgroundOverride(newValue) }
+        restoreBackgroundOverride(newValue, pending: pendingProjectImage, problem: pendingProjectImage ? projectBackgroundImageProblem : nil)
+    }
+
+    var missingImageName: String? {
+        guard pendingProjectImage, let own = backgroundOverride, own.imagePath == nil else { return nil }
+        let project = projectBase?.project
+        if case .named(_, let name)? = project?.sharedImage { return name }
+        return project?.background?.imagePath.map(TerminalBackgroundControls.displayName(forPath:)) ?? ""
+    }
+
+    /// Ends the Sidebar row's mark once no level lacks its image any more.
+    func clearImageProblemIfNoneIsMissing() {
+        guard projectBackgroundImageProblem != nil, !pendingProjectImage else { return }
+        let panes = tree.allPanes
+        guard panes.allSatisfy({ $0.pendingImage == nil && $0.tabs.allSatisfy { $0.pendingTabImage == nil } }) else { return }
+        projectBackgroundImageProblem = nil
+    }
+
+    func removeBackgroundImage(from shown: TerminalBackgroundSettings) {
+        restoreBackgroundOverride(shown.withImagePath(nil), pending: false, problem: nil)
     }
 
     /// ``setBackgroundOverride(_:)`` that puts back the wait for a withheld

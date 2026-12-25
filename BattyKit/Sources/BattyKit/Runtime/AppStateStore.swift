@@ -1875,7 +1875,8 @@ public final class AppStateStore {
         reminderCalendar: @escaping () -> Calendar = { .current },
         restoredBridgeFactory: HostBridgeFactory? = nil,
         remoteRestoreSpec: @escaping @MainActor (RemoteServerRef, RemoteTerminalRequest) -> RemoteTabSpec = { RemoteTabSpec(server: $0, request: $1) },
-        remoteViewData: any RemoteDataSubscribing = GatewayRemoteData.shared
+        remoteViewData: any RemoteDataSubscribing = GatewayRemoteData.shared,
+        willReadProjects: @MainActor (AppStateStore) -> Void = { _ in }
     ) {
         UITestDriver.resetBackgroundPreferencesForFixture(defaults: preferences)
         self.featureFlags = featureFlags
@@ -1923,14 +1924,14 @@ public final class AppStateStore {
             let holdsTabs = !remoteTerminalsOpen && panes.contains { $0.tabs.contains { $0.remote?.record != nil } }
             let holdsViews = !remoteViewsOpen && panes.contains { $0.remoteView?.record != nil }
             if holdsTabs || holdsViews {
-                self.heldRemoteLayout = HostLayoutSnapshot.HeldRemote(windows: layoutSnapshot.restorable, tabs: holdsTabs, views: holdsViews, projectBases: layoutSnapshot.projectBases ?? [:], sessionsLackingTabs: layoutSnapshot.sessionsLackingTabs ?? [], projectRuns: layoutSnapshot.shownRuns)
+                self.heldRemoteLayout = HostLayoutSnapshot.HeldRemote(windows: layoutSnapshot.restorable, tabs: holdsTabs, views: holdsViews, projectBases: layoutSnapshot.projectBases ?? [:], sessionsLackingTabs: layoutSnapshot.sessionsLackingTabs ?? [], projectRuns: layoutSnapshot.shownRuns, pendingImages: layoutSnapshot.knownPendingImages)
                 if !featureFlags.projectRuns { heldRemoteLayout?.dropRunMembers() }
                 logger.notice("holding the saved remote records: tabs=\(holdsTabs, privacy: .public) views=\(holdsViews, privacy: .public)")
             }
         }
+        let checkBackground = HostLayoutImageCheck(library: projectBackgrounds, processFolder: TerminalBackgroundImageImporter.defaultDirectory())
         let restoredWindows: [WindowRuntime] = layoutSnapshot.map { snapshot in
             let factory = restoredBridgeFactory ?? .restoring(.shared)
-            let check = HostLayoutImageCheck(library: projectBackgrounds, processFolder: TerminalBackgroundImageImporter.defaultDirectory())
             // With the remote gate closed nothing remote is built or called.
             let remote = HostLayoutRestorer.RemoteRestore(terminalsOpen: remoteTerminalsOpen, viewsOpen: remoteViewsOpen, makeView: { restored, tabLookup in
                 RemoteViewRestoringPaneContent(restored: restored, tabLookup: tabLookup)
@@ -1950,7 +1951,7 @@ public final class AppStateStore {
                 tab.isAddedToRun = runMember?.added == true
                 return tab
             }
-            return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, localFolders: localFolders, checkBackground: check.callAsFunction, flags: featureFlags, remote: remote) {
+            return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, localFolders: localFolders, checkBackground: checkBackground.callAsFunction, flags: featureFlags, remote: remote) {
                 restore.makeTab($0, sessionTheme: $1, factory: factory)
             }
         } ?? []
@@ -2048,7 +2049,10 @@ public final class AppStateStore {
         }
         localFolders.foldersInUse = { [weak self] in self?.remoteHomeFolders() ?? [] }
         localFolders.presenceChanged = { [weak self] path in self?.folderPresenceChanged(path) }
+        // Reads the Projects, so this is a test's last chance for a sync of its own.
+        willReadProjects(self)
         unlinkDeletedProjects(in: restoredWindows)
+        if let layoutSnapshot { restorePendingImages(in: restoredWindows, from: layoutSnapshot, checkBackground: checkBackground.callAsFunction) }
         restoreRemoteHomes(in: restoredWindows)
         if restoredWindows.contains(where: { $0.sessions.contains { $0.tree.allPanes.contains { $0.tabs.contains(where: \.isRemote) || $0.content is RemoteViewRestoringPaneContent } } }) {
             startFollowingRemoteServers()
@@ -2268,6 +2272,7 @@ public final class AppStateStore {
                 }
                 let captured = [source, merged].compactMap { $0 }.first { $0.sessionID == session.id }?.captured
                 session.followProjectBase(captured: captured, applied: applied, saved: saved)
+                session.clearImageProblemIfNoneIsMissing()
             }
         }
         if forgotOneOff {
@@ -2296,6 +2301,8 @@ public final class AppStateStore {
     @discardableResult
     func seedProjectBackground(_ project: Project, on session: SessionRuntime) -> BackgroundImageState? {
         let checked = project.background.map(projectBackgrounds.checked)
+        // A write of the same settings doesn't end a wait.
+        session.pendingProjectImage = false
         session.setBackgroundOverride(checked?.settings)
         if let problem = checked?.problem { session.projectBackgroundImageProblem = problem }
         if project.background != nil, checked?.problem != nil || project.pendingSharedImage != nil {

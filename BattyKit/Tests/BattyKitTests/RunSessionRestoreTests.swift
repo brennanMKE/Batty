@@ -223,7 +223,7 @@ struct RunSessionRestoreTests {
         // Without the Tab that the user closed.
         let expected = try w.update(try w.relaunch(file))
         #expect(expected.conflicts.isEmpty && expected.project.layout.panes[0].tabs.map(\.title) == ["build"])
-        #expect(Set(good.keys) == ["serverPin", "projectID", "runID", "folder", "closed", "pendingImages"])
+        #expect(Set(good.keys) == ["serverPin", "projectID", "runID", "folder", "closed"])
         func without(_ key: String, _ value: Any? = nil) -> [String: Any] {
             var changed = good
             changed[key] = value
@@ -564,7 +564,12 @@ struct RunSessionRestoreTests {
         let w = try World(saved)
         defer { w.tearDown() }
         _ = try attachedWaiting(w, saved)
-        let file = try w.file()
+        // As that Batty Beta wrote it, in the run.
+        var root = try #require(JSONSerialization.jsonObject(with: try w.file()) as? [String: Any])
+        let waiting = try #require((root.removeValue(forKey: "pendingImages") as? [String: Any])?.values.first as? [String: Any])
+        root["projectRuns"] = try #require(root["projectRuns"] as? [String: [String: Any]]).mapValues { $0.merging(["pendingImages": waiting]) { $1 } }
+        let file = try JSONSerialization.data(withJSONObject: root)
+        #expect(tabs(try w.relaunch(file)).map(\.pendingTabImage) == saved.map(\.image))
         var older = try #require(JSONSerialization.jsonObject(with: file) as? [String: Any])
         older["projectRuns"] = nil
         var images = try entry(file)

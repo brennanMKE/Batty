@@ -528,7 +528,9 @@ the server's own Batty, add `--on host` (`new`, `project list`, `project open`,
   or `--tab` without a Project, with the same sources: `batty background
   apply --background-id "<id>"`, `--tab "$TAB" --background-file pic.png`,
   `--opacity 40` alone to change the current image, `--none` to follow the
-  next level again. A failed download changes nothing.
+  next level again. A failed download changes nothing. When the level's image
+  isn't on this Mac, `--terminal-opacity` alone leaves it in the Project; only
+  another image or `--none` takes it away.
 - `list --json` and `session info --json` show each level's current
   `background` (`own…` fields, absent when the level follows;
   `effectiveSource`; a Tab's `effective…` fields), absent when the terminal

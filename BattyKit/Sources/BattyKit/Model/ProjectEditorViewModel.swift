@@ -2139,7 +2139,8 @@ extension ProjectEditorViewModel {
 
     /// Writes nothing when the Tab has been removed since the sheet opened. A
     /// newly chosen path is copied into the Project folder, as the Project's is.
-    func setTabBackground(slot: Int, tabID: UUID, _ newValue: TerminalBackgroundSettings?) {
+    /// `removingImage` also gives up one that isn't on this Mac.
+    func setTabBackground(slot: Int, tabID: UUID, _ newValue: TerminalBackgroundSettings?, removingImage: Bool = false) {
         guard let current = draft, let index = tabIndex(slot: slot, tabID: tabID),
               panes[slot].kind == .terminal
         else { return }
@@ -2157,7 +2158,7 @@ extension ProjectEditorViewModel {
             ? String(localized: "That image could not be copied, so this Tab has no image. Choose it again.", comment: "Project Editor: a Tab background image could not be copied into the Project")
             : nil
         let existingImage = panes[slot].tabs[index].image
-        let image: ProjectTabImage? = if value == nil {
+        let image: ProjectTabImage? = if value == nil || (removingImage && value?.imagePath == nil) {
             nil
         } else if value?.imagePath == existing?.imagePath {
             existingImage
@@ -2211,7 +2212,8 @@ extension ProjectEditorViewModel {
 
     /// Like the runtime Pane gear, a write here replaces the Tabs' own values
     /// in this Pane. A newly chosen path is copied into the Project folder.
-    func setPaneBackground(slot: Int, _ newValue: TerminalBackgroundSettings?) {
+    /// `removingImage` also gives up one that isn't on this Mac.
+    func setPaneBackground(slot: Int, _ newValue: TerminalBackgroundSettings?, removingImage: Bool = false) {
         guard let current = draft, panes.indices.contains(slot), panes[slot].kind == .terminal else { return }
         let field = ProjectEditorField.paneBackground(slot: slot)
         let pane = panes[slot]
@@ -2232,8 +2234,15 @@ extension ProjectEditorViewModel {
         let levels = [ProjectBackgroundEntry(background: existing, image: pane.image)]
             + pane.tabs.map { ProjectBackgroundEntry(background: $0.background, image: $0.image) }
         let sameImage = levels.first { $0.image != nil && $0.background?.imagePath != nil && $0.background?.imagePath == value?.imagePath }?.image
-        let image: ProjectTabImage? = if value == nil {
+        // One that isn't on this Mac has no path to find it by. The sheet
+        // starts from the active Tab's value.
+        let activeIndex = pane.activeTab.flatMap { pane.tabs.indices.contains($0) ? $0 : nil } ?? 0
+        let active = pane.tabs.indices.contains(activeIndex) ? pane.tabs[activeIndex] : nil
+        let shown = active?.background != nil ? ProjectBackgroundEntry(background: active?.background, image: active?.image) : levels[0]
+        let image: ProjectTabImage? = if value == nil || (removingImage && value?.imagePath == nil) {
             nil
+        } else if value?.imagePath == nil {
+            shown.background?.imagePath == nil && !adoptFailed ? shown.image : nil
         } else if let sameImage {
             sameImage
         } else {
@@ -2257,6 +2266,38 @@ extension ProjectEditorViewModel {
         if note != current.captureNotes[field] { draft?.captureNotes[field] = note }
         refreshTabImageStates()
     }
+
+    /// The images of a Pane (without `tabID`) or one of its Tabs, for Cancel.
+    fileprivate func image(slot: Int, tabID: UUID? = nil) -> ProjectTabImage? {
+        guard panes.indices.contains(slot) else { return nil }
+        guard let tabID else { return panes[slot].image }
+        return tabIndex(slot: slot, tabID: tabID).flatMap { panes[slot].tabs[$0].image }
+    }
+
+    /// Cancel put the background back, and this is the image it had, which
+    /// may have arrived meanwhile.
+    fileprivate func putBackImage(_ image: ProjectTabImage?, slot: Int, tabID: UUID? = nil) {
+        guard let image, let current = draft, panes.indices.contains(slot), panes[slot].kind == .terminal else { return }
+        let index = tabID.flatMap { tabIndex(slot: slot, tabID: $0) }
+        guard tabID == nil || index != nil else { return }
+        let arrived = baseline?.layout.backgroundEntries.first { $0.image == image && $0.background?.imagePath != nil }?.background?.imagePath
+        let root = current.layout.root.mappingPanes { paneSlot, pane in
+            guard paneSlot == slot else { return pane }
+            var edited = pane
+            if let index {
+                guard let background = pane.tabs[index].background else { return pane }
+                edited.tabs[index].image = image
+                edited.tabs[index].background = background.withImagePath(background.imagePath ?? arrived)
+            } else if let background = pane.background {
+                edited.image = image
+                edited.background = background.withImagePath(background.imagePath ?? arrived)
+            }
+            return edited
+        }
+        guard root != current.layout.root else { return }
+        draft?.layout.root = root
+        refreshTabImageStates()
+    }
 }
 
 /// The sheet's target for one Tab of the draft. Holds no state of its own, so
@@ -2277,6 +2318,24 @@ final class ProjectTabBackgroundTarget: BackgroundOverrideHolder {
 
     func setBackgroundOverride(_ newOverride: TerminalBackgroundSettings?) {
         model?.setTabBackground(slot: slot, tabID: tabID, newOverride)
+    }
+
+    var missingImageName: String? {
+        guard let own = backgroundOverride, own.imagePath == nil else { return nil }
+        return model?.image(slot: slot, tabID: tabID)?.name
+    }
+
+    func removeBackgroundImage(from shown: TerminalBackgroundSettings) {
+        model?.setTabBackground(slot: slot, tabID: tabID, shown.withImagePath(nil), removingImage: true)
+    }
+
+    func pendingSnapshot() -> BackgroundPendingSnapshot {
+        BackgroundPendingSnapshot(tabs: model?.image(slot: slot, tabID: tabID).map { [tabID: $0] } ?? [:])
+    }
+
+    func cancelRestore(_ value: TerminalBackgroundSettings?, replaced: [UUID: TerminalBackgroundSettings], pending: BackgroundPendingSnapshot) {
+        setBackgroundOverride(value)
+        model?.putBackImage(pending.tabs[tabID], slot: slot, tabID: tabID)
     }
 
     func effectiveBackground(appWide: TerminalBackgroundSettings) -> EffectiveBackground {
@@ -2317,6 +2376,33 @@ final class ProjectPaneBackgroundTarget: BackgroundOverrideHolder {
     func setBackgroundOverride(_ newOverride: TerminalBackgroundSettings?) {
         guard let model, model.takenArrangements == arrangement else { return }
         model.setPaneBackground(slot: slot, newOverride)
+    }
+
+    var missingImageName: String? {
+        guard let pane else { return nil }
+        let index = pane.activeTab.flatMap { pane.tabs.indices.contains($0) ? $0 : nil } ?? 0
+        let tab = pane.tabs.indices.contains(index) ? pane.tabs[index] : nil
+        let (own, image) = tab?.background != nil ? (tab?.background, tab?.image) : (pane.background, pane.image)
+        return own != nil && own?.imagePath == nil ? image?.name : nil
+    }
+
+    func removeBackgroundImage(from shown: TerminalBackgroundSettings) {
+        guard let model, model.takenArrangements == arrangement else { return }
+        model.setPaneBackground(slot: slot, shown.withImagePath(nil), removingImage: true)
+    }
+
+    func pendingSnapshot() -> BackgroundPendingSnapshot {
+        guard let model else { return .empty }
+        let tabs = model.tabIDs(slot: slot).compactMap { id in model.image(slot: slot, tabID: id).map { (id, $0) } }
+        return BackgroundPendingSnapshot(pane: model.image(slot: slot), tabs: Dictionary(tabs, uniquingKeysWith: { first, _ in first }))
+    }
+
+    func cancelRestore(_ value: TerminalBackgroundSettings?, replaced: [UUID: TerminalBackgroundSettings], pending: BackgroundPendingSnapshot) {
+        setBackgroundOverride(value)
+        if !replaced.isEmpty { restoreReplacedOverrides(replaced) }
+        guard let model, model.takenArrangements == arrangement else { return }
+        model.putBackImage(pending.pane, slot: slot)
+        for id in model.tabIDs(slot: slot) { model.putBackImage(pending.tabs[id], slot: slot, tabID: id) }
     }
 
     func effectiveBackground(appWide: TerminalBackgroundSettings) -> EffectiveBackground {
@@ -2377,6 +2463,24 @@ extension ProjectEditorViewModel: BackgroundOverrideHolder {
         if value?.imagePath != current.background?.imagePath {
             backgroundImageState = imageState(of: value)
         }
+    }
+
+    var missingImageName: String? {
+        guard let own = draft?.background, own.imagePath == nil, case .named(_, let name)? = draft?.sharedImage else { return nil }
+        return name
+    }
+
+    func removeBackgroundImage(from shown: TerminalBackgroundSettings) {
+        // A published removal stays one, for a Mac that hasn't seen it yet.
+        if draft?.sharedImage?.digest != nil { draft?.sharedImage = nil }
+        setBackgroundOverride(shown.withImagePath(nil))
+    }
+
+    func pendingSnapshot() -> BackgroundPendingSnapshot { BackgroundPendingSnapshot(sharedImage: draft?.sharedImage) }
+
+    func cancelRestore(_ value: TerminalBackgroundSettings?, replaced: [UUID: TerminalBackgroundSettings], pending: BackgroundPendingSnapshot) {
+        setBackgroundOverride(value)
+        if draft != nil, draft?.sharedImage == nil, let image = pending.sharedImage { draft?.sharedImage = image }
     }
 
     func effectiveBackground(appWide: TerminalBackgroundSettings) -> EffectiveBackground {

@@ -7,6 +7,9 @@ import SwiftUI
 /// and says what to show while it does.
 struct TerminalBackgroundControls: View {
     let current: TerminalBackgroundSettings
+    /// The name of an image that is chosen here but isn't on this Mac; empty
+    /// when only that is known.
+    var missingImage: String?
     let isImporting: Bool
     let message: String?
     let identifierPrefix: String
@@ -44,14 +47,15 @@ struct TerminalBackgroundControls: View {
                         .controlSize(.small)
                         .accessibilityIdentifier("\(identifierPrefix).importing")
                 }
-                Text(current.imagePath.map(Self.displayName(forPath:)) ?? String(localized: "None"))
+                Text(Self.imageText(path: current.imagePath, missing: missingImage))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("\(identifierPrefix).image-name")
                 Button("Choose…") { isChoosingImage = true }
                     .accessibilityIdentifier("\(identifierPrefix).choose-image")
                 Button("None", action: onRemoveImage)
-                    .disabled(current.imagePath == nil && !isImporting)
+                    .disabled(!hasImage && !isImporting)
                     .accessibilityIdentifier("\(identifierPrefix).no-image")
             }
             if let message {
@@ -97,7 +101,7 @@ struct TerminalBackgroundControls: View {
                 identifier: "\(identifierPrefix).image-opacity"
             ) { value in update { $0.withImageOpacity(value) } }
         }
-        .disabled(current.imagePath == nil)
+        .disabled(!hasImage)
     }
 
     /// The `0.05` step caps a full drag at 20 config updates per Tab, each of
@@ -135,7 +139,18 @@ struct TerminalBackgroundControls: View {
         }
     }
 
-    private static func displayName(forPath path: String) -> String {
+    private var hasImage: Bool { current.imagePath != nil || missingImage != nil }
+
+    static func imageText(path: String?, missing: String?) -> String {
+        if let missing {
+            return missing.isEmpty
+                ? String(localized: "Not on this Mac", comment: "Background controls: an image is chosen, but its file isn't on this Mac and its name isn't known")
+                : String(localized: "\(missing) (not on this Mac)", comment: "Background controls: the chosen image's file isn't on this Mac; the argument is the image's name")
+        }
+        return path.map(Self.displayName(forPath:)) ?? String(localized: "None")
+    }
+
+    static func displayName(forPath path: String) -> String {
         ((path as NSString).lastPathComponent as NSString).deletingPathExtension
     }
 }

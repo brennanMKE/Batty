@@ -134,8 +134,9 @@ public final class TabRuntime: Identifiable {
 
     /// The image this Tab opened without because it was missing or hadn't
     /// reached this Mac. While set, Update Project keeps this identity and an
-    /// arriving image is applied. Any write to this Tab's own value clears it.
-    @ObservationIgnored
+    /// arriving image is applied. A write of this Tab's own value clears it, but
+    /// not one that changes only its other settings. Observed, because the
+    /// background sheet shows it.
     var pendingTabImage: ProjectTabImage?
     /// Images that arrived since the Project opened, so a sheet's Cancel
     /// doesn't undo one that landed while it was open.
@@ -734,6 +735,20 @@ public final class TabRuntime: Identifiable {
         pendingTabImage = nil
         guard (newOverride ?? paneBackgroundOverride ?? sessionBackgroundOverride) != previous else { return }
         render()
+    }
+
+    func adjustBackgroundOverride(_ newValue: TerminalBackgroundSettings, from shown: TerminalBackgroundSettings?) {
+        restoreBackgroundOverride(newValue, pendingImage: newValue.imagePath == backgroundOverride?.imagePath ? pendingTabImage : nil)
+    }
+
+    var missingImageName: String? {
+        guard let own = backgroundOverride, own.imagePath == nil else { return nil }
+        return pendingTabImage?.name
+    }
+
+    func removeBackgroundImage(from shown: TerminalBackgroundSettings) {
+        restoreBackgroundOverride(shown.withImagePath(nil), pendingImage: nil)
+        projectBackgroundSeed?.imageRemoved = true
     }
 
     /// ``setBackgroundOverride(_:)`` without ending the wait for an image:

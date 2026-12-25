@@ -931,7 +931,7 @@ struct SaveSessionAsProjectBackgroundTests {
     private func editThenCancel(_ session: SessionRuntime) {
         let editor = BackgroundOverrideEditor(target: session, appWide: secondBackgroundValue(path: nil), originalOverride: session.backgroundOverride, pending: session.pendingSnapshot())
         editor.update { $0.withTerminalOpacity(0.4) }
-        #expect(!session.pendingProjectImage, "test setup: the edit ended the wait")
+        #expect(session.pendingProjectImage, "another setting doesn't end the wait")
         editor.cancel()
     }
 

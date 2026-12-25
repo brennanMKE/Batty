@@ -66,10 +66,21 @@ final class ProjectBackgroundLibrary {
         return (settings.withImagePath(nil), state)
     }
 
-    /// A cached copy stays where it is: the cache owns it.
+    /// A cached copy stays where it is: the cache owns it. When the file at
+    /// `path` can't be used, another copy of the same image does.
     func adopt(path: String) -> String? {
         if isCached(path) { return path }
-        return TerminalBackgroundImageImporter.adopt(path: path, from: adoptableFrom, into: directory)
+        return TerminalBackgroundImageImporter.adopt(path: path, from: adoptableFrom, into: directory) ?? otherCopy(ofPath: path)
+    }
+
+    /// An intact copy of the image that `path` named, wherever this Mac has one.
+    func otherCopy(ofPath path: String) -> String? {
+        guard let digest = TerminalBackgroundImageImporter.digest(ofPath: path) else { return nil }
+        for source in [directory] + adoptableFrom {
+            if let copy = TerminalBackgroundImageImporter.existingCopy(digest: digest, in: source),
+               let adopted = TerminalBackgroundImageImporter.adopt(path: copy, from: [source], into: directory) { return adopted }
+        }
+        return downloadedDirectory.flatMap { TerminalBackgroundImageImporter.existingCopy(digest: digest, in: $0) }
     }
 
     /// Removes copies that this store's list, `projects.json` as it is now and

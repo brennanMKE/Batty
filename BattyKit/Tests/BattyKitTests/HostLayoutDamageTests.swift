@@ -30,7 +30,7 @@ struct HostLayoutDamageTests {
 
         init() {
             let background = TerminalBackgroundSettings(imagePath: nil, imageOpacity: 0.3, terminalOpacity: 0.8, opacityAffectsCells: true)
-            let seed = Layout.Seed(slot: 1, tab: 0, value: background)
+            let seed = Layout.Seed(slot: 1, tab: 0, value: background, imageRemoved: true)
             let local = Layout.Tab(id: UUID(), titleOverride: "build", workingDirectory: "/tmp/work", background: background, projectSeed: seed, startup: Layout.Startup(command: "make", unsure: nil),
                                    unopenedFolder: UnopenedProjectFolder(root: "/tmp", relative: "work", problem: .shellElsewhere("/x"), openedAt: "/tmp"), openedByAgent: true,
                                    command: Layout.Command(state: .exited, typed: true, startedAt: Date(timeIntervalSinceReferenceDate: 1), endedAt: Date(timeIntervalSinceReferenceDate: 2), durationNanos: 3, exitCode: 4, pid: 5))
@@ -91,7 +91,8 @@ struct HostLayoutDamageTests {
                                                    dueAt: Date(timeIntervalSinceReferenceDate: 2), firedAt: Date(timeIntervalSinceReferenceDate: 3),
                                                    requesterName: "cameron", requesterPin: "aa11")]),
                 sessionsLackingTabs: [full.id.uuidString],
-                projectRuns: [full.id.uuidString: Layout.ProjectRun(serverPin: "aa11", projectID: "21111111-2222-4333-8444-555555555555", runID: "r", folder: "~/x", closed: ["t9"], pendingImages: [local.id.uuidString: .custom(digest: String(repeating: "a", count: 64), name: "A")])]
+                projectRuns: [full.id.uuidString: Layout.ProjectRun(serverPin: "aa11", projectID: "21111111-2222-4333-8444-555555555555", runID: "r", folder: "~/x", closed: ["t9"], pendingImages: [local.id.uuidString: .custom(digest: String(repeating: "a", count: 64), name: "A")])],
+                pendingImages: [full.id.uuidString: [local.id.uuidString: .custom(digest: String(repeating: "b", count: 64), name: "B")]]
             )
         }
     }
