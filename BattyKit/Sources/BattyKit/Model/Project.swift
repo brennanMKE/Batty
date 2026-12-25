@@ -568,6 +568,13 @@ public struct ProjectRemote: Codable, Sendable, Hashable {
     /// Lexical join of the root and a Tab's relative folder. `.` is the root
     /// itself, and `..` never climbs above it.
     public func directory(_ relative: String) -> String {
+        guard let folder = Self.relativeFolder(relative) else { return rootPath }
+        let base = rootPath.hasSuffix("/") ? String(rootPath.dropLast()) : rootPath
+        return base + "/" + folder
+    }
+
+    /// `relative` without `.` and `..` parts, or nil for the root itself.
+    static func relativeFolder(_ relative: String) -> String? {
         var parts: [Substring] = []
         for part in relative.split(separator: "/", omittingEmptySubsequences: true) {
             switch part {
@@ -576,9 +583,7 @@ public struct ProjectRemote: Codable, Sendable, Hashable {
             default: parts.append(part)
             }
         }
-        guard !parts.isEmpty else { return rootPath }
-        let base = rootPath.hasSuffix("/") ? String(rootPath.dropLast()) : rootPath
-        return base + "/" + parts.joined(separator: "/")
+        return parts.isEmpty ? nil : parts.joined(separator: "/")
     }
 }
 
