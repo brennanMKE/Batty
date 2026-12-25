@@ -328,6 +328,64 @@ nonisolated struct GatewayStreamRelayTests {
         harness.client.stop()
     }
 
+    // MARK: - A server that refuses this Mac's certificate (#1290)
+
+    @Test func aStreamRefusedTwiceEndsAsRefusedDevice() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        harness.fake.fail(with: GatewayRelayTests.deviceRefusal)
+        attached.opened.stream.finish(throwing: GatewayRelayTests.deviceRefusal)
+        try await harness.passConfirmPause()
+        let end = try #require(await ended(attached.events))
+        #expect(end.0 == .failed(GatewayCallCodingTests.deviceRefused()))
+        #expect(end.1 == nil)
+        #expect(harness.fake.calls == [.terminals([:]), .info])
+        harness.client.stop()
+    }
+
+    @Test func aStreamRefusedOnceEndsWithItsTerminal() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        harness.fake.list = [TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: 80, rows: 24)]
+        attached.opened.stream.finish(throwing: GatewayRelayTests.deviceRefusal)
+        let end = try #require(await ended(attached.events))
+        #expect(end.0 == .failed(GatewayCallError(URLError(.networkConnectionLost))))
+        #expect(end.1?.id == "t1")
+        harness.client.stop()
+    }
+
+    /// Belfry says so only for a handshake, but no end of a live stream may read as one.
+    @Test func theEndOfALiveStreamIsNeverARefusal() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.yield(.replayEnd)
+        #expect(await attached.events.next() == .frame(.replayEnd))
+        harness.fake.fail(with: GatewayRelayTests.deviceRefusal)
+        attached.opened.stream.finish(throwing: GatewayRelayTests.deviceRefusal)
+        #expect(await ended(attached.events)?.0 == .failed(GatewayCallError(URLError(.networkConnectionLost))))
+        #expect(harness.fake.calls.isEmpty)
+        harness.client.stop()
+    }
+
+    /// The Mac slept, was unpaired meanwhile, and its old connection leads nowhere (#0921): the
+    /// refusal elsewhere ends the stream as a lost one, and the next try says why.
+    @Test func aSilentStreamOfAnUnpairedMacIsGivenUp() async throws {
+        let moved = try MovedAway()
+        moved.lan.fail(with: GatewayRelayTests.deviceRefusal)
+        moved.tail.gate(FakeBelfryServer.silence)
+        async let silent = silentStream(moved)
+        // The search's bound, the first address's head start, and the pause.
+        try #require(await moved.clock.waitForSleepers(3))
+        await moved.clock.advance(by: GatewayRelay.confirmPause)
+        let (stream, _) = try await silent
+        await moved.livenessClock.advance(by: .seconds(5))
+        #expect(await moved.ends.next()?.reason == .failed(GatewayCallError(URLError(.timedOut))))
+        stream.close()
+    }
+
     // MARK: - An address that gets no answer (#1121)
 
     @Test func aStreamOpensAtTheAddressThatAnswers() async throws {

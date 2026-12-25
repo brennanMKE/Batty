@@ -39,6 +39,12 @@ public nonisolated struct GatewayRelay: Sendable {
     static let headStart: Duration = .seconds(1)
     /// How long `locate` looks for an address that answers.
     static let searchBound: Duration = .seconds(15)
+    /// How long a server that seems to refuse this Mac is left alone before it is asked again. Long
+    /// enough for the link or a restart that dropped the first connection to be over, short enough
+    /// that the answer is still quick for `GatewayLiveness`.
+    static let confirmPause: Duration = .seconds(3)
+    /// How long that second question may take.
+    static let confirmBound: Duration = .seconds(5)
 
     public init(identity: DeviceIdentity, store: PairedServerStore, makeClient: @escaping BelfryClientFactory, reachability: GatewayReachability, now: @escaping @Sendable () -> Date = Date.init,
                 liveAddresses: @escaping @Sendable (KeyPin) -> [GatewayServerAddress] = { _ in [] }, broker: GatewayTokenBroker? = nil) {
@@ -130,14 +136,15 @@ public nonisolated struct GatewayRelay: Sendable {
     }
 
     /// Whether the server answers on a new connection, at any of its addresses, within
-    /// `searchBound`. A refusal is an answer.
+    /// `searchBound`. A refusal is an answer, also one of this Mac's certificate: only the right
+    /// key gets that far.
     func answers(_ target: GatewayServerTarget) async -> Bool {
-        guard case .success(let (pin, list)) = addresses(for: target),
-              case .success(let (_, result)) = await race(.info(target), pin: pin, addresses: list, bound: Self.searchBound),
-              !Task.isCancelled else { return false }
-        return switch result {
-        case .success, .failure(.belfry): true
-        case .failure: false
+        guard case .success(let (pin, list)) = addresses(for: target) else { return false }
+        let found = await race(.info(target), pin: pin, addresses: list, bound: Self.searchBound, endsAtRefusal: true)
+        guard !Task.isCancelled else { return false }
+        return switch found {
+        case .success((_, .success)), .success((_, .failure(.belfry))): true
+        case .success((_, .failure(let error))), .failure(let error): error.isDeviceRefused
         }
     }
 
@@ -183,9 +190,15 @@ public nonisolated struct GatewayRelay: Sendable {
 
     /// What the app hears when every address failed, `failures` being in the order of the
     /// addresses: the last one, but an identity error only if all of them gave one. Otherwise
-    /// another device may have the server's old address, while the server itself is off.
+    /// another device may have the server's old address, while the server itself is off. A refused
+    /// device comes first: only the server itself, with the right key, can say that.
     static func reported(_ failures: [GatewayCallError]) -> GatewayCallError {
-        failures.last { !$0.isIdentityFailure } ?? failures[failures.count - 1]
+        failures.last(where: \.isDeviceRefused) ?? failures.last { !$0.isIdentityFailure } ?? failures[failures.count - 1]
+    }
+
+    /// The same when time ran out with addresses still silent.
+    static func reportedAtBound(_ failures: [GatewayCallError]) -> GatewayCallError {
+        failures.last(where: \.isDeviceRefused) ?? GatewayCallError(URLError(.timedOut))
     }
 
     public func perform(_ call: GatewayCall) async -> GatewayResult {
@@ -249,8 +262,9 @@ public nonisolated struct GatewayRelay: Sendable {
     /// Asks the first address, and the next one whenever the newest attempt failed or has had its
     /// `headStart`. The first answer wins, a refusal from the server included, and the other
     /// attempts are cancelled; only the winner is recorded. Fails when no address answered, or
-    /// none did within `bound`.
-    private func race(_ call: GatewayCall, pin: KeyPin, addresses: [GatewayServerAddress], bound: Duration? = nil) async -> Result<(index: Int, result: GatewayResult), GatewayCallError> {
+    /// none did within `bound`. With `endsAtRefusal` a refused device is enough too, instead of
+    /// waiting for an address that may never say anything.
+    private func race(_ call: GatewayCall, pin: KeyPin, addresses: [GatewayServerAddress], bound: Duration? = nil, endsAtRefusal: Bool = false) async -> Result<(index: Int, result: GatewayResult), GatewayCallError> {
         let clock = reachability.clock
         return await withTaskGroup(of: RaceEvent.self) { group in
             defer { group.cancelAll() }
@@ -281,6 +295,7 @@ public nonisolated struct GatewayRelay: Sendable {
                         return .success((index, result))
                     }
                     reachability.failed(addresses[index], pin: pin)
+                    if endsAtRefusal, error.isDeviceRefused { return .failure(error) }
                     failures[index] = error
                     let failed = failures.compactMap(\.self)
                     if failed.count == addresses.count { return .failure(Self.reported(failed)) }
@@ -291,7 +306,7 @@ public nonisolated struct GatewayRelay: Sendable {
                     startNext()
                 case .boundReached:
                     guard !Task.isCancelled else { continue }
-                    return .failure(GatewayCallError(URLError(.timedOut)))
+                    return .failure(Self.reportedAtBound(failures.compactMap(\.self)))
                 }
             }
             return .failure(.other("cancelled"))
@@ -343,13 +358,41 @@ public nonisolated struct GatewayRelay: Sendable {
             logger.info("\(call.kind, privacy: .public) \(prefix, privacy: .public) at \(address.host, privacy: .public): ok")
             return .success(reply)
         } catch {
-            let mapped = GatewayCallError(error)
+            let mapped = await confirmed(error, pin: pin, address: address)
             if Task.isCancelled {
                 logger.info("\(call.kind, privacy: .public) \(prefix, privacy: .public) at \(address.host, privacy: .public): given up")
             } else {
                 logger.notice("\(call.kind, privacy: .public) \(prefix, privacy: .public) at \(address.host, privacy: .public) failed: \(Self.summary(mapped), privacy: .public)")
             }
             return .failure(mapped)
+        }
+    }
+
+    /// What `error` at `address` means. That the server refuses this Mac's certificate is only
+    /// said when it does so again on another connection after `confirmPause`: a connection that
+    /// drops at the wrong moment looks the same. Asks for `info`, which changes nothing on the
+    /// server; what failed is never sent again here.
+    func confirmed(_ error: any Error, pin: KeyPin, address: GatewayServerAddress) async -> GatewayCallError {
+        guard let refusal = error as? BelfryDeviceRefused, let baseURL = address.baseURL, await isRefusedAgain(baseURL, pin) else { return GatewayCallError(error) }
+        return .deviceRefused(refusal)
+    }
+
+    private func isRefusedAgain(_ baseURL: URL, _ pin: KeyPin) async -> Bool {
+        let clock = reachability.clock
+        await clock.sleep(for: Self.confirmPause)
+        guard !Task.isCancelled else { return false }
+        let client = client(baseURL, pin)
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                do { _ = try await client.info() } catch { return error is BelfryDeviceRefused }
+                return false
+            }
+            group.addTask {
+                await clock.sleep(for: Self.confirmBound)
+                return false
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? false
         }
     }
 

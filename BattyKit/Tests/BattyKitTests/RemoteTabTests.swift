@@ -982,6 +982,18 @@ struct RemoteTabModelTests {
         #expect(model.offers(gateOpen: true, canControlOnServer: true).remedy == nil)
     }
 
+    /// The server refused this Mac's certificate (#1290).
+    @Test func theStripSaysNotPaired() {
+        let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: TestClock())
+        var refused = snapshot(.unreachable)
+        refused.trouble = .untrusted(GatewayCallCodingTests.deviceRefused())
+        model.apply(refused)
+        #expect(model.stripText == "This Mac isn't paired with gordon.")
+        #expect(model.statusLine == model.stripText)
+        #expect(model.offers(gateOpen: true, canControlOnServer: true).remedy == .openSettings)
+        #expect(model.canRetry)
+    }
+
     @Test func unreachableOffersTryAgain() {
         let model = model()
         model.apply(snapshot(.unreachable))

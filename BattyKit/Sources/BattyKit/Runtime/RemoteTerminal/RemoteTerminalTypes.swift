@@ -463,7 +463,8 @@ extension RemoteStopReason {
 /// Why a Tab that isn't connected can't get further by itself, when Batty knows it.
 public nonisolated enum RemoteTabTrouble: Sendable, Equatable {
     /// Unreachable: something answers at each address, but not with a key and certificates both
-    /// sides trust. Batty still looks every 30 s, as the cause can pass.
+    /// sides trust, or the server itself refuses this Mac's certificate. Batty still looks every
+    /// 30 s, as the cause can pass.
     case untrusted(GatewayCallError)
     /// Reconnecting, and Batty's own helper has been out of reach for a while.
     case helperUnavailable(RemoteHelperOutage)

@@ -1,7 +1,7 @@
 // GatewayRelayTestSupport.swift
 
 @testable import BattyKit
-import BattyGatewayCore
+@testable import BattyGatewayCore
 import BelfryIdentity
 import BelfryProtocol
 import Foundation
@@ -28,6 +28,7 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     private let lock = NSLock()
     private var recorded: [Recorded] = []
     private var failure: (any Error)?
+    private var nextFailures: [any Error] = []
     private var gates: [String: AsyncMailbox<Bool>] = [:]
     /// Each gated id, when its call arrives.
     let entered = AsyncMailbox<String>()
@@ -49,6 +50,11 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         lock.withLock { failure = error }
     }
 
+    /// Fails the next calls with one of these each; what comes after goes on as before.
+    func failNext(with errors: any Error...) {
+        lock.withLock { nextFailures += errors }
+    }
+
     /// Names `info` for `gate`.
     static let infoGate = "info"
     /// Names the opening of a data connection for `gate`.
@@ -66,14 +72,18 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     /// Names every call for `gate`, for an address that doesn't answer.
     static let silence = "silence"
 
+    /// How a call ends whose task was cancelled, instead of with a `CancellationError`.
+    var cancelledFailure: (any Error)?
+
     /// Fails only `create`, which `info` before it survives.
     var createFailure: (any Error)?
 
     private func record(_ call: Recorded) async throws {
         lock.withLock { recorded.append(call) }
         await wait(Self.silence)
+        if Task.isCancelled, let cancelledFailure { throw cancelledFailure }
         try Task.checkCancellation()
-        if let failure = lock.withLock({ self.failure }) { throw failure }
+        if let failure = lock.withLock({ nextFailures.isEmpty ? self.failure : nextFailures.removeFirst() }) { throw failure }
     }
 
     private func wait(_ id: String) async {
@@ -440,6 +450,9 @@ nonisolated final class RelayHarness: @unchecked Sendable {
         client.observeStatus { statuses.put($0) }
     }
 
+    /// Lets the wait before a refusal's second question pass.
+    func passConfirmPause() async throws { try await dataClock.passConfirmPause() }
+
     /// Starts the client and waits for the hello exchange.
     func connect() async throws {
         client.start()
@@ -464,5 +477,24 @@ nonisolated final class RelayHarness: @unchecked Sendable {
 
     enum HarnessError: Error {
         case notConnected(String)
+    }
+}
+
+extension TestClock {
+    /// Lets the wait before a refusal's second question pass, which must be the only one.
+    nonisolated func passConfirmPause() async throws {
+        try #require(await waitForSleepers(1))
+        #expect(await advance(by: GatewayRelay.confirmPause) == 1)
+    }
+}
+
+/// A clock on which a refusal's second question comes at once.
+nonisolated struct UnpausedClock: GatewayClock {
+    let base: TestClock
+    var now: Date { base.now }
+    var uptime: Duration { base.uptime }
+
+    func sleep(for duration: Duration) async {
+        if duration != GatewayRelay.confirmPause { await base.sleep(for: duration) }
     }
 }

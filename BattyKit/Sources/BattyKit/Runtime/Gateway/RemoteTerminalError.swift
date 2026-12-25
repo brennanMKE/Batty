@@ -590,7 +590,12 @@ public nonisolated struct RemoteTerminalError: Error, Equatable, Sendable {
             return RemoteTerminalError(kind: .unreachable, category: .retryable, message: String(localized: "Can't reach \(server)."),
                                        remedy: .tryAgain, retry: .backoff, detail: detail)
         }
-        if GatewayCallError.transport(domain: domain, code: code, message: message).isIdentityFailure {
+        let error = GatewayCallError.transport(domain: domain, code: code, message: message)
+        if error.isDeviceRefused {
+            return RemoteTerminalError(kind: .notPaired, category: .notPermitted,
+                                       message: String(localized: "This Mac isn't paired with \(server)."), remedy: .openSettings, detail: detail)
+        }
+        if error.isIdentityFailure {
             if operation == .pair {
                 return RemoteTerminalError(kind: .serverIdentity, category: .notPermitted,
                                            message: String(localized: "Batty couldn't make a secure connection to \(server): there's a problem with its certificate.",

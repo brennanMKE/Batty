@@ -118,7 +118,8 @@ nonisolated extension RemoteTerminalBridgeTests {
     }
 
     /// A Tab that gave up because every try since the network came back failed the server's identity.
-    static func parkedUntrusted() async throws -> Harness {
+    static func parkedUntrusted(_ error: GatewayCallError = otherKeyError) async throws -> Harness {
+        let otherKey = GatewayStreamEnded.Reason.failed(error)
         let (harness, first) = try await liveController()
         harness.bridge.networkUnavailable()
         first.events(.ended(lost, terminal: nil))
@@ -134,7 +135,7 @@ nonisolated extension RemoteTerminalBridgeTests {
         }
         open.events(.ended(otherKey, terminal: nil))
         #expect(harness.bridge.snapshot.connection == .unreachable)
-        #expect(harness.bridge.snapshot.trouble == .untrusted(otherKeyError))
+        #expect(harness.bridge.snapshot.trouble == .untrusted(error))
         return harness
     }
 
@@ -161,6 +162,36 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.bridge.snapshot.connection == .live(.controller))
         #expect(harness.bridge.snapshot.trouble == nil)
         #expect(harness.clock.pendingCount == 0)
+    }
+
+    // The server refuses this Mac's certificate: unpaired while Batty was closed (#1290).
+
+    @Test func aRefusedDeviceSaysSoWhenItParks() async throws {
+        let harness = try await Self.parkedUntrusted(GatewayCallCodingTests.deviceRefused())
+        #expect(RemoteTabStatusText.strip(.unreachable, server: "gordon", trouble: harness.bridge.snapshot.trouble) == "This Mac isn't paired with gordon.")
+        #expect(harness.bridge.persistedRecord?.terminalID == "t1")
+    }
+
+    /// Nobody has to press Try Again after pairing again.
+    @Test func aRefusedDeviceComesBackAfterPairingAgain() async throws {
+        let harness = try await Self.parkedUntrusted(GatewayCallCodingTests.deviceRefused())
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(30)) == 1)
+        try await harness.nextOpen().events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+        #expect(harness.bridge.snapshot.trouble == nil)
+        #expect(harness.clock.pendingCount == 0)
+    }
+
+    @Test func oneRefusalOnlyReconnects() async throws {
+        let (harness, open) = try await Self.liveController()
+        open.events(.ended(.failed(GatewayCallCodingTests.deviceRefused()), terminal: nil))
+        #expect(harness.bridge.snapshot.connection == .reconnecting(attempt: 1))
+        #expect(harness.bridge.snapshot.trouble == nil)
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        try await harness.nextOpen().events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
     }
 
     @Test func closingATabWithAnIdentityErrorEndsItsTries() async throws {

@@ -1,7 +1,7 @@
 // GatewayRelayTests.swift
 
 @testable import BattyKit
-import BattyGatewayCore
+@testable import BattyGatewayCore
 import BelfryClient
 import BelfryIdentity
 import BelfryProtocol
@@ -230,6 +230,107 @@ nonisolated struct GatewayRelayTests {
         #expect(domain == NSURLErrorDomain)
         #expect(code == -1206)
         harness.client.stop()
+    }
+
+    // MARK: - A server that refuses this Mac's certificate (#1290)
+
+    static let deviceRefusal = BelfryDeviceRefused(code: .networkConnectionLost)
+
+    @Test func aRefusedDeviceIsAskedTwice() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        harness.fake.fail(with: Self.deviceRefusal)
+        async let result = harness.call(.terminals(RelayHarness.target, labels: [:]))
+        try #require(await harness.dataClock.waitForSleepers(1))
+        // Not in the same moment, when the same restart or bad link would drop it too.
+        await harness.dataClock.advance(by: GatewayRelay.confirmPause - .milliseconds(1))
+        #expect(harness.fake.calls == [.terminals([:])])
+        await harness.dataClock.advance(by: .milliseconds(1))
+        #expect(await result == .failure(.deviceRefused(Self.deviceRefusal)))
+        #expect(harness.fake.calls == [.terminals([:]), .info])
+        harness.client.stop()
+    }
+
+    /// With an answer the second time, or with any other error.
+    @Test(arguments: [nil, URLError(.networkConnectionLost), URLError(.timedOut), URLError(.cannotConnectToHost)] as [URLError?])
+    func aRefusalThatPassesIsALostConnection(_ second: URLError?) async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        harness.fake.failNext(with: Self.deviceRefusal)
+        if let second { harness.fake.failNext(with: second) }
+        async let result = harness.call(.terminals(RelayHarness.target, labels: [:]))
+        try await harness.passConfirmPause()
+        #expect(await result == .failure(GatewayCallError(URLError(.networkConnectionLost))))
+        #expect(harness.fake.calls == [.terminals([:]), .info])
+        harness.client.stop()
+    }
+
+    /// It may have started a terminal although its answer was lost.
+    @Test(arguments: [true, false])
+    func aRefusedCreateIsSentOnce(refusedAgain: Bool) async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        harness.fake.failNext(with: Self.deviceRefusal)
+        if refusedAgain { harness.fake.failNext(with: Self.deviceRefusal) }
+        let request = CreateTerminalRequest()
+        async let result = harness.call(.create(RelayHarness.target, request))
+        try await harness.passConfirmPause()
+        guard case .failure(let error) = await result else {
+            Issue.record("expected a failure")
+            harness.client.stop()
+            return
+        }
+        #expect(error == (refusedAgain ? .deviceRefused(Self.deviceRefusal) : GatewayCallError(URLError(.networkConnectionLost))))
+        #expect(!error.provesNothingWasSent)
+        #expect(harness.fake.calls == [.create(request), .info])
+        harness.client.stop()
+    }
+
+    private func relay(_ fake: FakeBelfryServer, _ folder: PairedServerFolder, clock: TestClock) throws -> GatewayRelay {
+        let store = try folder.store()
+        try store.save(PairedDevice(pin: RelayHarness.serverPin, name: "mini", pairedAt: RelayHarness.now), address: RelayHarness.address)
+        return GatewayRelay(identity: try DeviceIdentity.ephemeral(name: "gateway"), store: store, makeClient: { _, _, _, _ in fake },
+                            reachability: GatewayReachability(clock: clock), now: { RelayHarness.now })
+    }
+
+    /// The network went away after the first drop: the call doesn't wait a minute more.
+    @Test func aSecondQuestionWithoutAnAnswerIsGivenUp() async throws {
+        let (fake, folder, clock) = (FakeBelfryServer(), PairedServerFolder(), TestClock())
+        let relay = try relay(fake, folder, clock: clock)
+        fake.failNext(with: Self.deviceRefusal)
+        fake.gate(FakeBelfryServer.infoGate)
+        let task = Task { await relay.perform(.terminals(RelayHarness.target, labels: [:])) }
+        try await clock.passConfirmPause()
+        #expect(await fake.entered.next() == FakeBelfryServer.infoGate)
+        try #require(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: GatewayRelay.confirmBound) == 1)
+        #expect(await task.value == .failure(GatewayCallError(URLError(.networkConnectionLost))))
+        #expect(await fake.cancelled.next() == FakeBelfryServer.infoGate)
+    }
+
+    @Test func aCancelledCallDoesNotAskAgain() async throws {
+        let (fake, folder, clock) = (FakeBelfryServer(), PairedServerFolder(), TestClock())
+        let relay = try relay(fake, folder, clock: clock)
+        fake.cancelledFailure = Self.deviceRefusal
+        fake.gate(FakeBelfryServer.silence)
+        let task = Task { await relay.perform(.terminals(RelayHarness.target, labels: [:])) }
+        #expect(await fake.entered.next() == FakeBelfryServer.silence)
+        task.cancel()
+        #expect(await task.value == .failure(GatewayCallError(URLError(.networkConnectionLost))))
+        #expect(fake.calls == [.terminals([:])])
+        #expect(clock.pendingCount == 0)
+    }
+
+    @Test func aCallCancelledDuringThePauseDoesNotAskAgain() async throws {
+        let (fake, folder, clock) = (FakeBelfryServer(), PairedServerFolder(), TestClock())
+        let relay = try relay(fake, folder, clock: clock)
+        fake.fail(with: Self.deviceRefusal)
+        let task = Task { await relay.perform(.terminals(RelayHarness.target, labels: [:])) }
+        try #require(await clock.waitForSleepers(1))
+        task.cancel()
+        #expect(await task.value == .failure(GatewayCallError(URLError(.networkConnectionLost))))
+        #expect(fake.calls == [.terminals([:])])
+        #expect(clock.pendingCount == 0)
     }
 
     @Test func refusalIsReturnedOnceWithoutRetry() async throws {

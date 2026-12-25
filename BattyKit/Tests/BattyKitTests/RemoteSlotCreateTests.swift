@@ -251,6 +251,18 @@ nonisolated struct RemoteSlotCreateTests {
         #expect(harness.channel.createCount == 1)
     }
 
+    /// The create started its terminal, then its connection dropped and the server refused this Mac (#1290).
+    @Test func aCreateLostAsARefusalIsStillLookedFor() async throws {
+        let harness = Harness()
+        defer { harness.bridge.close() }
+        try await harness.loseCreate(GatewayCallCodingTests.deviceRefused())
+        harness.serve([Fixtures.slotInfo("new1")], capabilities: Fixtures.offered)
+        await harness.clock.advance(by: .seconds(1))
+        let open = try #require(await harness.openedOrStopped())
+        harness.expectLive(on: open, "new1")
+        #expect(harness.channel.createCount == 1)
+    }
+
     @Test func aSlotsCreateWithoutAnAnswerCreatesOnceMoreWhenNothingIsThere() async throws {
         let harness = Harness()
         defer { harness.bridge.close() }

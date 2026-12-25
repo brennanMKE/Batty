@@ -235,7 +235,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     static let servedCapabilities = [
         ServerCapability.streamGeometryFirst, ServerCapability.terminalStatus,
         ServerCapability.terminalTags, ServerCapability.terminalClient, ServerCapability.terminalDescription, ServerCapability.openLink, ServerCapability.clientRequests,
-        ServerCapability.terminalsBatch,
+        ServerCapability.terminalsBatch, ServerCapability.terminalsCreateOnce,
     ]
 
     let gateway: DeviceIdentity
@@ -249,7 +249,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     let pairingClock: NowBox
     let folder = PairedServerFolder()
     let opener = GatewaySocketPairOpener()
-    /// Runs the gateway's data backoff and linger.
+    /// Runs the gateway's data backoff and linger. A refusal's second question comes at once.
     let dataClock: TestClock
     let service: GatewayService
     let opened = AsyncMailbox<PairedServerStore>()
@@ -330,7 +330,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
         }
         let folder = folder
         let key = GatewayLoadedKey(status: .ready(GatewayKeyInfo(protection: .software, fallbackReason: nil, pin: gateway.pin.hex)), identity: gateway)
-        service = GatewayService(loadKey: { key }, openStore: { [opened] in let result = folder.open(); if case .success(let store) = result { opened.put(store) }; return result }, now: { Self.now }, dataClock: dataClock, onIdle: {})
+        service = GatewayService(loadKey: { key }, openStore: { [opened] in let result = folder.open(); if case .success(let store) = result { opened.put(store) }; return result }, now: { Self.now }, dataClock: UnpausedClock(base: dataClock), onIdle: {})
         service.addClient(fd: opener.peerFD)
         client = GatewayClient(opener: opener, clock: TestClock())
         let statuses = AsyncMailbox<GatewayClient.Status>()
@@ -538,7 +538,7 @@ nonisolated struct GatewayBelfryEndToEndTests {
             return
         }
         let mapped = RemoteTerminalError(error, operation: .list, serverName: "gordon")
-        #expect([.serverIdentity, .unreachable].contains(mapped.kind), "\(String(describing: mapped.detail))")
+        #expect(mapped.kind == .notPaired, "\(String(describing: mapped.detail))")
         await harness.shutdown()
     }
 
@@ -932,6 +932,24 @@ nonisolated struct GatewayBelfryEndToEndTests {
         #expect(await tab.states.next { $0.connection == .live(.controller) } != nil)
         try harness.server.unpair(harness.gateway.pin)
         #expect(await tab.settled()?.connection == .stopped(.notPaired))
+        tab.bridge.close()
+        await harness.shutdown()
+    }
+
+    /// Unpaired before the Tab connects, so the server only refuses the handshake; and paired again.
+    @Test func aMacUnpairedWhileAwayIsToldSo() async throws {
+        let harness = try await EndToEndHarness()
+        harness.provider.add("t1", creator: harness.creator, replay: Data("hello".utf8), outputOffset: 5)
+        try harness.server.unpair(harness.gateway.pin)
+        let tab = LiveTab(harness)
+        let settled = try #require(await tab.settled())
+        #expect(settled.connection == .unreachable)
+        #expect(RemoteTabStatusText.strip(settled.connection, server: "loopback", trouble: settled.trouble) == "This Mac isn't paired with loopback.")
+        harness.devices.save(PairedDevice(pin: harness.gateway.pin, name: "Batty", pairedAt: Date(), permissions: .standard))
+        #expect(await tab.clock.waitForSleepers(1))
+        #expect(await tab.clock.advance(by: .seconds(30)) == 1)
+        #expect(await tab.states.next { $0.connection == .live(.controller) } != nil)
+        #expect(tab.bridge.snapshot.trouble == nil)
         tab.bridge.close()
         await harness.shutdown()
     }

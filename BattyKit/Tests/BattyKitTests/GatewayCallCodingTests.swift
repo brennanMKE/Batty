@@ -1,6 +1,7 @@
 // GatewayCallCodingTests.swift
 
-import BattyGatewayCore
+@testable import BattyGatewayCore
+@testable import BattyKit
 import BelfryClient
 import BelfryIdentity
 import BelfryProtocol
@@ -345,6 +346,41 @@ nonisolated struct GatewayCallCodingTests {
             #expect(domain == NSURLErrorDomain)
             #expect(mapped == code)
         }
+    }
+
+    /// A server that refused this Mac's certificate (#1290).
+    static func deviceRefused(_ code: URLError.Code = .networkConnectionLost) -> GatewayCallError {
+        .deviceRefused(BelfryDeviceRefused(code: code))
+    }
+
+    @Test func aRefusedDeviceIsATransportErrorOfItsOwn() {
+        let error = Self.deviceRefused()
+        guard case .transport(GatewayCallError.deviceRefusedDomain, NSURLErrorNetworkConnectionLost, _) = error else {
+            Issue.record("expected a transport error of its own, got \(error)")
+            return
+        }
+        #expect(error.isDeviceRefused)
+        #expect(error.isIdentityFailure)
+        #expect(!error.isUnpairedClose)
+        #expect(!GatewayCallError(URLError(.networkConnectionLost)).isDeviceRefused)
+        #expect(!GatewayCallError(URLError(.networkConnectionLost)).isIdentityFailure)
+    }
+
+    /// One alone may be a connection that dropped, so only the relay and the hub name it.
+    @Test(arguments: [URLError.Code.networkConnectionLost, .secureConnectionFailed, .clientCertificateRejected])
+    func aSingleRefusalIsMappedToItsURLError(_ code: URLError.Code) {
+        #expect(GatewayCallError(BelfryDeviceRefused(code: code)) == GatewayCallError(URLError(code)))
+    }
+
+    /// The request may have gone out on that connection, and only the answer was lost.
+    @Test func aRefusedDeviceWithALostConnectionDoesNotProveThatNothingWasSent() {
+        #expect(!Self.deviceRefused().provesNothingWasSent)
+        #expect(RemoteCreateFailure.of(Self.deviceRefused()) == .unanswered)
+    }
+
+    @Test(arguments: [URLError.Code.secureConnectionFailed, .clientCertificateRejected])
+    func aRefusedCertificateProvesThatNothingWasSent(_ code: URLError.Code) {
+        #expect(Self.deviceRefused(code).provesNothingWasSent)
     }
 
     @Test func createdTerminalIsRelayedWithoutSecrets() async throws {

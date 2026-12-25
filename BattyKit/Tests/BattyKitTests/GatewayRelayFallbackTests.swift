@@ -220,6 +220,95 @@ nonisolated extension GatewayRelayTests {
         #expect(servers.attempts == [Self.lan.host, Self.tail.host])
     }
 
+    // MARK: - A server that refuses this Mac's certificate (#1290)
+
+    /// Only the server itself can refuse it, whatever happens at its other addresses.
+    @Test(arguments: [true, false], [URLError(.timedOut), otherKey, URLError(.networkConnectionLost)])
+    func aRefusalWinsOverAnotherError(refusedFirst: Bool, other: URLError) async throws {
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let clock = TestClock()
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail], clock: clock)
+        servers.server(Self.lan.host).fail(with: refusedFirst ? Self.deviceRefusal : other)
+        servers.server(Self.tail.host).fail(with: refusedFirst ? other : Self.deviceRefusal)
+        async let read = relay.perform(.terminals(Self.target, labels: [:]))
+        // The first address's head start, and the pause.
+        try #require(await clock.waitForSleepers(2))
+        await clock.advance(by: GatewayRelay.confirmPause)
+        #expect(await read == .failure(.deviceRefused(Self.deviceRefusal)))
+        async let found = relay.locate(Self.target)
+        // And the bound.
+        try #require(await clock.waitForSleepers(3))
+        await clock.advance(by: GatewayRelay.confirmPause)
+        guard case .failure(let error) = await found else {
+            Issue.record("expected no address")
+            return
+        }
+        #expect(error == .deviceRefused(Self.deviceRefusal))
+    }
+
+    @Test func anAddressThatAnswersWinsOverARefusal() async throws {
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let clock = TestClock()
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail], clock: clock)
+        servers.server(Self.lan.host).fail(with: Self.deviceRefusal)
+        async let read = relay.perform(.device(Self.target))
+        try #require(await clock.waitForSleepers(2))
+        // It doesn't wait for the pause either.
+        await clock.advance(by: GatewayRelay.headStart)
+        #expect(await read == .success(.device(servers.server(Self.tail.host).deviceInfo)))
+    }
+
+    /// The create's connection dropped, and its answer with it: no second one at the next address.
+    @Test func aRefusedCreateIsNotSentToTheNextAddress() async throws {
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let clock = TestClock()
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail], answered: Self.lan, clock: clock)
+        servers.server(Self.lan.host).fail(with: Self.deviceRefusal)
+        async let created = relay.perform(.create(Self.target, CreateTerminalRequest()))
+        try await clock.passConfirmPause()
+        #expect(await created == .failure(.deviceRefused(Self.deviceRefusal)))
+        #expect(servers.server(Self.tail.host).calls.isEmpty)
+    }
+
+    /// The question of a silent stream: only the server's own key gets as far as a refusal.
+    @Test func aConfirmedRefusalIsAnAnswer() async throws {
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let clock = TestClock()
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan], clock: clock)
+        let server = servers.server(Self.lan.host)
+        for (second, isAnswer) in [(Self.deviceRefusal, true), (URLError(.timedOut), false)] as [(any Error, Bool)] {
+            server.failNext(with: Self.deviceRefusal, second)
+            async let answers = relay.answers(Self.target)
+            // The bound, and the pause.
+            try #require(await clock.waitForSleepers(2))
+            await clock.advance(by: GatewayRelay.confirmPause)
+            #expect(await answers == isAnswer)
+        }
+        server.failNext(with: Self.otherKey)
+        #expect(await !relay.answers(Self.target))
+    }
+
+    /// An answer after `quickAnswer` proves nothing, so the other address isn't waited for.
+    @Test func aConfirmedRefusalIsAQuickAnswerBesideASilentAddress() async throws {
+        let folder = PairedServerFolder()
+        let servers = AddressedServers()
+        let clock = TestClock()
+        let relay = try makeRelay(folder, servers, addresses: [Self.lan, Self.tail], clock: clock)
+        servers.server(Self.lan.host).fail(with: Self.deviceRefusal)
+        servers.server(Self.tail.host).gate(Self.silence)
+        let answered = AsyncMailbox<Bool>()
+        let task = Task { answered.put(await relay.answers(Self.target)) }
+        try #require(await clock.waitForSleepers(3))
+        await clock.advance(by: GatewayRelay.confirmPause)
+        #expect(await answered.next() == true)
+        #expect(GatewayRelay.confirmPause < GatewayLiveness.quickAnswer)
+        task.cancel()
+    }
+
     @Test func explicitTargetAddressIsTheOnlyAttempt() async throws {
         let folder = PairedServerFolder()
         let servers = AddressedServers()
@@ -447,6 +536,14 @@ nonisolated extension GatewayRelayTests {
             return
         }
         #expect(error == GatewayCallError(URLError(.timedOut)))
+    }
+
+    /// The other addresses are still silent.
+    @Test func aRefusalIsReportedWhenTheSearchRunsOut() {
+        let refused = GatewayCallError.deviceRefused(Self.deviceRefusal)
+        #expect(GatewayRelay.reportedAtBound([refused, GatewayCallError(Self.refused)]) == refused)
+        #expect(GatewayRelay.reportedAtBound([GatewayCallError(Self.otherKey)]) == GatewayCallError(URLError(.timedOut)))
+        #expect(GatewayRelay.reportedAtBound([]) == GatewayCallError(URLError(.timedOut)))
     }
 
     @Test func aCancelledReadAsksNoFurtherAddress() async throws {

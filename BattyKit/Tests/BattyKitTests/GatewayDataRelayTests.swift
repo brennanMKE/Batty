@@ -416,6 +416,71 @@ nonisolated struct GatewayDataRelayTests {
         harness.client.stop()
     }
 
+    // MARK: - A server that refuses this Mac's certificate (#1290)
+
+    private static let lost = GatewayCallError(URLError(.networkConnectionLost))
+
+    /// The view's interruption, and its next try.
+    private func refusedTry(_ harness: RelayHarness, _ subscribed: Subscribed, delay: Duration) async throws -> GatewayCallError {
+        let interruption = try #require(await interrupted(subscribed.events))
+        #expect(interruption.retrying)
+        try #require(await harness.dataClock.waitForSleepers(1))
+        #expect(await harness.dataClock.advance(by: delay) == 1)
+        return interruption.error
+    }
+
+    /// The server answers between two drops, so neither is a refusal.
+    @Test func aRefusedDataConnectionIsRetried() async throws {
+        let harness = try RelayHarness()
+        for _ in 0..<2 { harness.fake.failNextLink(with: GatewayRelayTests.deviceRefusal) }
+        try await harness.connect()
+        let subscribed = subscribe(harness)
+        for delay in [1, 2] {
+            try await harness.passConfirmPause()
+            #expect(try await refusedTry(harness, subscribed, delay: .seconds(delay)) == Self.lost)
+        }
+        _ = try await nextLive(harness, subscribed)
+        harness.client.stop()
+    }
+
+    /// And never the end: the view is back after a new pairing.
+    @Test func aConfirmedRefusalIsNamedAndRetried() async throws {
+        let harness = try RelayHarness()
+        for _ in 0..<2 { harness.fake.failNextLink(with: GatewayRelayTests.deviceRefusal) }
+        try await harness.connect()
+        harness.fake.fail(with: GatewayRelayTests.deviceRefusal)
+        let subscribed = subscribe(harness)
+        for delay in [1, 2] {
+            try await harness.passConfirmPause()
+            #expect(try await refusedTry(harness, subscribed, delay: .seconds(delay)) == GatewayCallCodingTests.deviceRefused())
+        }
+        _ = try await nextLive(harness, subscribed)
+        harness.client.stop()
+    }
+
+    /// Without a network nothing says that anymore, also when the network went during the pause.
+    @Test(arguments: [true, false])
+    func goingOfflineTakesTheRefusalBack(duringThePause: Bool) async throws {
+        let harness = try RelayHarness()
+        harness.fake.failNextLink(with: GatewayRelayTests.deviceRefusal)
+        try await harness.connect()
+        harness.fake.fail(with: GatewayRelayTests.deviceRefusal)
+        let subscribed = subscribe(harness)
+        try #require(await harness.dataClock.waitForSleepers(1))
+        if duringThePause {
+            _ = await harness.call(.networkChanged(online: false))
+            try await harness.passConfirmPause()
+        } else {
+            try await harness.passConfirmPause()
+            #expect(try #require(await interrupted(subscribed.events)).error == GatewayCallCodingTests.deviceRefused())
+            _ = await harness.call(.networkChanged(online: false))
+        }
+        let offline = try #require(await interrupted(subscribed.events))
+        #expect(offline.error == GatewayCallError(URLError(.notConnectedToInternet)))
+        #expect(!offline.retrying)
+        harness.client.stop()
+    }
+
     /// Takes the next connection and its Belfry subscription, after `opened`.
     private func nextLive(_ harness: RelayHarness, _ subscribed: Subscribed) async throws -> (FakeBelfryDataLink, FakeBelfryDataSubscription) {
         let link = try #require(await harness.fake.dataLinks.next())

@@ -418,6 +418,16 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
         return false
     }
 
+    /// The `transport` domain for a server that refused this Mac's certificate, though its own key
+    /// was the right one: this Mac was most likely unpaired there. The code is the URL error's.
+    public static let deviceRefusedDomain = "BelfryDeviceRefused"
+    /// One such failure can also be a connection that dropped at the wrong moment. Only the
+    /// gateway makes this error, and only from two in a row.
+    public var isDeviceRefused: Bool {
+        if case .transport(Self.deviceRefusedDomain, _, _) = self { return true }
+        return false
+    }
+
     /// -999 is Belfry's `PinningDelegate` cancelling the TLS challenge on a pin mismatch: a refused
     /// server identity. A user cancel never reaches the app as a transport error. -1200…-1206 are
     /// TLS failures: -1205 is a client certificate the server rejected, -1206 one it required, and
@@ -427,6 +437,7 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
 
     /// Something answered, but not with a key and certificates both sides trust.
     public var isIdentityFailure: Bool {
+        if isDeviceRefused { return true }
         guard case .transport(let domain, let code, _) = self else { return false }
         if domain == NSURLErrorDomain || domain == kCFErrorDomainCFNetwork as String { return Self.identityURLCodes.contains(code) }
         return domain == NSOSStatusErrorDomain && (-9899 ... -9800).contains(code)
@@ -451,10 +462,11 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
     /// POSIX connect failures: no connection, so nothing was sent.
     private static let posixCodesBeforeSending: Set<Int> = [Int(ECONNREFUSED), Int(EHOSTUNREACH), Int(ENETUNREACH)]
 
-    /// The request provably never reached the server.
+    /// The request provably never reached the server. A refused device with a lost connection
+    /// (-1005) proves nothing: the server may have acted before the answer was lost.
     public var provesNothingWasSent: Bool {
         guard case .transport(let domain, let code, _) = self else { return false }
-        if domain == NSURLErrorDomain || domain == kCFErrorDomainCFNetwork as String { return Self.urlCodesBeforeSending.contains(code) }
+        if domain == NSURLErrorDomain || domain == Self.deviceRefusedDomain || domain == kCFErrorDomainCFNetwork as String { return Self.urlCodesBeforeSending.contains(code) }
         if domain == NSPOSIXErrorDomain { return Self.posixCodesBeforeSending.contains(code) }
         return false
     }

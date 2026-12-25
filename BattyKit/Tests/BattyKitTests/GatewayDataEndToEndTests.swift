@@ -498,6 +498,29 @@ nonisolated struct GatewayDataEndToEndTests {
         await harness.shutdown()
     }
 
+    /// Unpaired before the view connects (#1290): it says so, keeps trying, and is back once paired again.
+    @Test func aViewOfAMacUnpairedWhileAwayKeepsTrying() async throws {
+        let harness = try await EndToEndHarness(dataHub: makeHub())
+        try harness.server.unpair(harness.gateway.pin)
+        let counter = subscribe(harness, CounterDataService.open(source: "a"))
+        for attempt in 0..<3 {
+            guard case .interrupted(let interruption)? = await counter.events.next() else {
+                Issue.record("expected an interruption")
+                await harness.shutdown()
+                return
+            }
+            #expect(interruption.retrying)
+            #expect(RemoteTerminalError(interruption.error, operation: .data, serverName: "loopback").kind == .notPaired)
+            if attempt == 2 {
+                harness.devices.save(PairedDevice(pin: harness.gateway.pin, name: "Batty", pairedAt: Date(), permissions: .standard))
+            }
+            #expect(await harness.dataClock.waitForSleepers(1))
+            #expect(await harness.dataClock.advance(by: .seconds(1 << attempt)) == 1)
+        }
+        #expect(await counter.events.next() == .opened(Self.opened, epoch: "e1"))
+        await harness.shutdown()
+    }
+
     @Test func requestEchoesThroughTheGateway() async throws {
         let harness = try await EndToEndHarness(dataHub: makeHub())
         let subscribed = subscribe(harness, CounterDataService.open(source: "a"))

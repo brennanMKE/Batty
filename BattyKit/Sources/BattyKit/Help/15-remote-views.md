@@ -26,7 +26,7 @@ If the connection drops, the view keeps its last data, dimmed, with a strip such
 
 The same happens if Batty's background helper stops, for example while Batty is updated: the view reconnects by itself. A hidden view reconnects when you show it.
 
-- If this Mac isn't paired with the server any more, the view says so.
+- If this Mac isn't paired with the server any more, the view says so. Pair again in Settings, and it comes back by itself.
 - If the server doesn't let this Mac read something, the view says so, and starts showing it if the server allows it later.
 - A folder that macOS guards on the server, such as Desktop or Documents, may need permission there: the view says "macOS on gordon needs to allow Belfry to read this folder." Answer the prompt on the server's screen, or allow it in System Settings › Privacy & Security on the server.
 

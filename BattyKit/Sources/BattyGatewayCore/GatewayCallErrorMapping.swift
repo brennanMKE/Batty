@@ -45,15 +45,23 @@ extension GatewayCallError {
         }
     }
 
+    /// A `BelfryDeviceRefused` that was confirmed by a second one.
+    nonisolated static func deviceRefused(_ error: BelfryDeviceRefused) -> GatewayCallError {
+        .transport(domain: deviceRefusedDomain, code: error.code.rawValue, message: URLError(error.code).localizedDescription)
+    }
+
     /// URL loading's errors arrive as `URLError`/`NSError`; those domains are
     /// transport failures.
     nonisolated static let transportDomains: Set<String> = [
         NSURLErrorDomain, NSPOSIXErrorDomain, NSOSStatusErrorDomain, kCFErrorDomainCFNetwork as String,
     ]
 
+    /// A single `BelfryDeviceRefused` is mapped to the lost connection that it may be.
     public nonisolated init(_ error: any Error) {
         if let error = error as? GatewayCallError {
             self = error
+        } else if let error = error as? BelfryDeviceRefused {
+            self.init(URLError(error.code))
         } else if let error = error as? GatewaySignInError {
             self = .signInRequired(error.needed)
         } else if let error = error as? BelfryClientError {

@@ -55,10 +55,10 @@ public nonisolated enum RemoteViewStatusText {
         case .interrupted(let error, nil) where error.kind == .rateLimited:
             return String(localized: "This view is waiting for \(server).",
                           comment: "Remote view strip: too many views opened at once, so this one waits its turn")
-        case .interrupted(let error, let lastUpdated?) where error.kind == .signInUnavailable:
+        case .interrupted(let error, let lastUpdated?) where error.kind == .signInUnavailable || error.kind == .notPaired:
             return String(localized: "\(error.message) Updated \(lastUpdated.formatted(timeStyle)).",
-                          comment: "Remote view strip: why no sign-in can be used for now, a whole sentence; the time the last snapshot arrived")
-        case .interrupted(let error, nil) where error.kind == .signInUnavailable:
+                          comment: "Remote view strip: why the server can't be used for now (no sign-in, or this Mac isn't paired), a whole sentence; the time the last snapshot arrived")
+        case .interrupted(let error, nil) where error.kind == .signInUnavailable || error.kind == .notPaired:
             return error.message
         case .interrupted(_, let lastUpdated?):
             return String(localized: "Can't reach \(server). Updated \(lastUpdated.formatted(timeStyle)).",

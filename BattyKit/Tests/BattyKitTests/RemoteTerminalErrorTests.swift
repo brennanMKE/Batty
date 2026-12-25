@@ -430,6 +430,27 @@ nonisolated struct RemoteTerminalErrorTests {
         #expect(policy.serverMessage == nil)
     }
 
+    /// The server refused this Mac's certificate (#1290).
+    @Test(arguments: [URLError.Code.networkConnectionLost, .secureConnectionFailed, .clientCertificateRejected])
+    func aRefusedDeviceReadsAsNotPaired(_ code: URLError.Code) {
+        for operation in [RemoteOperation.info, .list, .create, .data] {
+            let error = RemoteTerminalError(GatewayCallCodingTests.deviceRefused(code), operation: operation, serverName: "gordon")
+            #expect(error.kind == .notPaired)
+            #expect(error.message == "This Mac isn't paired with gordon.")
+            #expect(error.remedy == .openSettings)
+        }
+        #expect(RemoteTerminalError(GatewayCallError(URLError(.networkConnectionLost)), operation: .info, serverName: "gordon").kind == .unreachable)
+    }
+
+    @Test func aViewOfARefusingServerSaysNotPaired() {
+        let error = RemoteTerminalError(GatewayCallCodingTests.deviceRefused(), operation: .data, serverName: "gordon")
+        let updated = Date(timeIntervalSince1970: 1_800_000_000)
+        let style = Date.FormatStyle(date: .omitted, time: .shortened)
+        #expect(RemoteViewStatusText.strip(.interrupted(error, lastUpdated: nil), server: "gordon") == "This Mac isn't paired with gordon.")
+        #expect(RemoteViewStatusText.strip(.interrupted(error, lastUpdated: updated), server: "gordon", timeStyle: style)
+            == "This Mac isn't paired with gordon. Updated \(updated.formatted(style)).")
+    }
+
     /// As a Tab on that server says it.
     @Test(arguments: ["device unpaired", "this device is not paired"])
     func aViewOfAServerThatUnpairedThisMacSaysSo(_ reason: String) {

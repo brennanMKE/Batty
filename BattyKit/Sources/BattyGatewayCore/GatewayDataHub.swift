@@ -30,6 +30,9 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// lost after `silenceLimit`: it is closed and reconnected like any other. If that
 /// was a mistake, the next one gets twice the time, since a large snapshot on a
 /// slow link holds a pong back too.
+/// A server that refuses this Mac's certificate is asked again like one that can't be
+/// reached, so a new pairing is noticed. The app hears of the refusal once it is
+/// confirmed (`GatewayRelay.confirmed`).
 /// An open refused `notPermitted` for a service the server's `hello` doesn't
 /// offer is parked, not ended: it keeps the link open and is opened again on
 /// the link's next reconnect, which a grant causes (4001).
@@ -395,6 +398,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         if !online {
             var parked = 0
             for link in links.values {
+                if link.lastError?.isDeviceRefused == true { link.lastError = GatewayCallError(URLError(.notConnectedToInternet)) }
                 switch link.state {
                 case .waiting(let task):
                     task.cancel()
@@ -947,6 +951,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         link.generation += 1
         let generation = link.generation
         let client = resolved.client
+        let relay = link.relay
         let previous = openings[link.pin]
         let task = Task { [weak self] in
             await previous?.value
@@ -959,6 +964,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
                 }
                 await hopAndWait { $0.connected(link, generation: generation, connection: connection, resolved: resolved) }
             } catch {
+                let error: any Error = error is BelfryDeviceRefused ? await relay.confirmed(error, pin: resolved.pin, address: resolved.address) : error
                 await self?.hopAndWait { $0.connectFailed(link, generation: generation, error: error) }
             }
         }
@@ -1110,7 +1116,7 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
             connect(link)
         case .retry(let error), .reconnectNow(let error):
             link.attempt += 1
-            link.lastError = error
+            link.lastError = offline && error.isDeviceRefused ? GatewayCallError(URLError(.notConnectedToInternet)) : error
             let retrying = hasUnpaused(link) && !offline
             if offline {
                 link.state = .idle
