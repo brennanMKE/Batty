@@ -27,6 +27,28 @@
         Newest item must come first — Sparkle ranks by sparkle:version.
     -->
     <item>
+      <title>1.6.7</title>
+      <pubDate>Fri, 25 Dec 2026 04:00:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://batty.sstools.co/changelog.html#v1-6-7</sparkle:releaseNotesLink>
+      <description><![CDATA[
+        <h2>Your terminals are safer</h2>
+        <p>Terminals go on after the Mac sleeps. A damaged layout file, or moving or renaming the app, no longer ends them.</p>
+        <p>The Tab bar scrolls when there are more Tabs than fit. A mouse's wheel or side button no longer pastes, and a folder on a disk that doesn't answer no longer freezes Batty.</p>
+        <p>A Project's startup command runs only in its own folder, and Batty shows you that folder before you allow it. Changes made to a Project on another Mac are kept when you save or update it.</p>
+        <p>Git Status follows commits in worktrees and subfolders, and shows the right diffs.</p>
+        <p>Remote Tabs connect again after a relaunch without being opened, and within seconds after you change networks.</p>
+        <p><strong>Updating from 1.6.6:</strong> quit programs that matter first. The old terminal helper still leads this one update, and in a very rare case running terminals could end.</p>
+      ]]></description>
+      <enclosure
+        url="https://batty.sstools.co/downloads/Batty-1.6.7.dmg"
+        sparkle:version="202612250332"
+        sparkle:shortVersionString="1.6.7"
+        sparkle:edSignature="VFvNnpR00bcyxevVghToZYEgsjf++ETA8j8lrIsErk7PM/kfe/Vd44mSBCN1z1rYpD4DWuqUAJhl+2Go84hwAA=="
+        length="58655616"
+        type="application/octet-stream" />
+    </item>
+    <item>
       <title>1.6.6</title>
       <pubDate>Fri, 25 Dec 2026 01:15:00 +0000</pubDate>
       <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>

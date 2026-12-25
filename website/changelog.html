@@ -15,6 +15,250 @@
         <h1>Changelog</h1>
     </header>
     <main class="changelog">
+        <article id="v1-6-7">
+            <h2>1.6.7 — 2026-12-24</h2>
+            <p class="meta">Terminals survive sleep, a damaged layout and more, full Tab bars scroll, and slow disks no longer freeze Batty.</p>
+            <p><strong>Updating from 1.6.6:</strong> quit programs that matter before you update, because the old terminal
+            helper still leads this one update, and in a very rare case running terminals could end.</p>
+            <h3>New</h3>
+            <ul>
+                <li><strong>The Tab bar scrolls.</strong> When a Pane has more Tabs than fit, the bar scrolls sideways
+                instead of squeezing them. While you drag a Tab, hold it at either edge to scroll. VoiceOver reads each
+                Tab as one item with its own actions. (#1015)</li>
+                <li><strong>The Remote Terminals icon shows terminals without a Tab.</strong> It turns orange when a
+                terminal you started has been running on a server without a Tab for about half a minute. Click it to
+                find the terminal under <strong>Disconnected</strong> and choose <strong>Reconnect</strong>.
+                (#1196)</li>
+                <li><strong>AI agents know what the background images look like.</strong> Ask for "something calm and
+                dark", and an agent can choose by a description of each picture. Batty itself doesn't show the
+                descriptions. Your own catalog can have them too. (#1238)</li>
+                <li><strong>Use the other Mac's Batty from a remote terminal.</strong> There, <code>batty new</code>,
+                <code>batty project list</code>, <code>open</code>, <code>create</code> and <code>edit</code> are
+                refused, because they would act on that Mac's Batty and not on the one you are looking at. Add
+                <code>--on host</code> when that is what you want. The command names the Mac it acts on and doesn't
+                start Batty there. (#1045)</li>
+            </ul>
+            <h3>Terminals that keep running</h3>
+            <ul>
+                <li><strong>Terminals go on after the Mac sleeps.</strong> Terminals could say "Lost the terminal
+                helper." after more than 15 seconds of sleep, and the next key closed the Tab. Batty no longer counts
+                sleep as the helper not answering. If the connection is really lost, Batty connects again and brings the
+                terminals back. (#1175)</li>
+                <li><strong>A damaged layout file no longer costs you your terminals.</strong> One bad value in Batty's
+                saved layout made Batty start empty and end every running terminal. Batty now restores what it can read,
+                shows every terminal that still runs, and keeps the damaged file. A terminal opened just before a crash
+                comes back too. (#1099)</li>
+                <li><strong>Running programs aren't ended because the helper changes.</strong> Moving, renaming or
+                replacing the app by hand could end every terminal. They now keep running. If you delete the app while
+                Batty is closed, they end after an hour. When Batty really has to end some, the Bell Feed says how many
+                and why. (#1122)</li>
+                <li><strong>Terminals opened after you closed the last Window are kept.</strong> After you closed the
+                last Window with unsaved changes in the Project Editor, Batty could stop saving your layout. At the next
+                launch the old Window came back, and the new terminals were ended. (#1098)</li>
+                <li><strong>Sleep during an update no longer ends your terminals.</strong> If the Mac slept just while
+                the app was being replaced, the helper could end all of them. The helper that is running now does this
+                check and most of the one above, so both help from the next update on. (#1198, #1122)</li>
+                <li><strong>A helper that hangs no longer leaves you without a shell.</strong> Tabs stayed blank for
+                good. A Tab now says after 5 seconds that it waits, and after about 20 it gets a shell inside Batty. The
+                programs in the helper are left alone. (#1110)</li>
+                <li><strong>What you type isn't lost or cut.</strong> Keys typed before a new shell had started could
+                disappear. After a lost connection to the helper or a server, the beginning of a line could be missing
+                and the rest still ran. Batty now sends what is missing. Where it can't know, it says so and holds back
+                the next Return once, so that you can check the line. (#1123, #1272)</li>
+                <li><strong>Every Pane of a Session comes back.</strong> After Batty was reopened, an LM Studio
+                Dashboard was missing, and Update Project then took it out of the Project, on all your Macs.
+                (#1223)</li>
+                <li><strong>Output from before a full-screen program is still there.</strong> With <code>vim</code>,
+                <code>less</code> or Claude Code's full-screen view open while Batty was closed, the terminal behind it
+                was empty afterwards. Only the last 2&nbsp;MB that the terminal printed are kept. (#1178)</li>
+                <li><strong>Old copies stay off the clipboard.</strong> When Batty opened again, what a program had
+                copied earlier could replace what you had copied since. (#1178, #1270)</li>
+                <li><strong>A program can no longer use up the helper's memory.</strong> A faulty program that never
+                reads its input made the helper, which holds all your terminals, grow without end. (#1106)</li>
+                <li><strong>A Tab closed as its shell starts leaves nothing running.</strong> The shell could go on
+                without a Tab until Batty was opened again. (#1201)</li>
+            </ul>
+            <h3>Typing and pasting</h3>
+            <ul>
+                <li><strong>A mouse's wheel or side button no longer pastes.</strong> Pressing one put the whole
+                clipboard into the terminal, without a question. (#1176)</li>
+                <li><strong>⌘V pastes the path of a file you copied in Finder.</strong> It typed only the file's name. A
+                local terminal now gets the whole path in quotes, as when you drop the file. (#1179)</li>
+                <li><strong>The question before a paste of several lines also comes for text from Windows.</strong> Such
+                text went to the shell without it, or was counted as fewer lines. (#1181)</li>
+                <li><strong>Backspace erases a whole accented or Japanese character.</strong> In a program without its
+                own line editor, such as <code>cat</code>, it removed only a part of "é". This applies to terminals you
+                open after the update. (#1177)</li>
+                <li><strong>Batty knows again which program is in front.</strong> A Process Status Pane that follows a
+                terminal always said "No process selected", and Shift-Return or a click at a shell prompt could type
+                text such as <code>;2;13~</code>. (#1182)</li>
+            </ul>
+            <h3>A disk that doesn't answer</h3>
+            <ul>
+                <li><strong>Batty no longer freezes.</strong> All of Batty waited when a Tab's folder was on a network
+                share or in an iCloud folder that didn't answer. Names now appear when the folder answers. (#1108)</li>
+                <li><strong>Projects don't wait either.</strong> Typing in the Projects window, opening a Project, Save
+                Session as Project and Update Project froze Batty. They now go on after a moment and say which folder
+                can't be reached. (#1109, #1124)</li>
+            </ul>
+            <h3>Projects</h3>
+            <ul>
+                <li><strong>A startup command runs only in its own folder.</strong> If a Tab's folder was missing, its
+                command ran in the Project's root folder instead. Now it doesn't run, and an orange triangle on the Tab
+                says why. <strong>If your <code>.zshrc</code> always changes to another folder, startup commands no
+                longer run by themselves.</strong> (#1207)</li>
+                <li><strong>See where a startup command runs before you allow it.</strong> The question shows the folder
+                of each command, and the server if it runs on one. Commands you allowed for a server ask again before
+                they run on this Mac. (#1206, #1208)</li>
+                <li><strong>The Projects window follows changes made elsewhere.</strong> It kept showing the old version
+                of a Project that another Mac or <code>batty project edit</code> had changed, and saving could remove
+                Tabs added there. Your unsaved edits stay. If the same thing was changed in both places, Save asks which
+                to keep. (#1167, #1166)</li>
+                <li><strong>Updating a Project from an older Session keeps newer changes.</strong> Update replaced Panes
+                and Tabs that were added meanwhile, on another Mac or in the Projects window. They now stay. If you
+                changed the Session's layout too, Batty asks. <code>batty project edit --from-session</code> keeps them
+                with a warning, or refuses. (#1173)</li>
+                <li><strong>Shared Projects stay the same on all your Macs.</strong> Edits from a Mac whose clock was
+                behind could be ignored, and one Mac's failed save could undo another's change. What another Mac
+                replaced or deleted is now kept in <code>projects-history.json</code>. Update Batty on each of your
+                Macs. (#1102)</li>
+                <li><strong>A Shared Project keeps its name.</strong> After you deleted one and made another with the
+                same name, your other Mac called it "Name 2", and renamed it everywhere. If that already happened,
+                rename it once. (#1101)</li>
+                <li><strong>Batty no longer overwrites a <code>projects.json</code> that changed while it runs.</strong>
+                If you restored the file from a backup, or a dotfiles tool changed it, the next save replaced it. Batty
+                now takes the change over. A <code>projects.json</code> that is a link stays one. (#1100)</li>
+                <li><strong><code>batty project edit</code> with an image no longer undoes other changes.</strong> A
+                change saved while the image was downloading was put back. An agent can now run several edits at once.
+                (#1104)</li>
+                <li><strong>Each Tab keeps its folder.</strong> Correcting the root folder in Save Session as Project no
+                longer sends all Tabs there. Update Project keeps the folder of a Tab whose folder was missing.
+                <code>batty project create --from-session</code> measures folders correctly when this Mac is the server.
+                (#1168, #1209, #1172)</li>
+                <li><strong>A Session keeps the title you gave it.</strong> It lost your own title when its Shared
+                Project was renamed on another Mac. (#1218)</li>
+            </ul>
+            <h3>Bells and notifications</h3>
+            <ul>
+                <li><strong>A bell from a window you aren't looking at waits for you.</strong> With Settings or another
+                window in front, or the window minimized or covered, a request such as "Claude needs your permission"
+                was dropped or already marked read. It now gives a notification, an unread row and a badge. (#1157)</li>
+                <li><strong>A click on a notification takes you to its Session.</strong> That failed for some Reminders
+                and bells, and a minimized window stayed in the Dock. A notification you have dealt with now also leaves
+                Notification Center. (#1160)</li>
+                <li><strong>A terminal that keeps ringing no longer hides the others.</strong> Every bell gave a banner
+                and a row, and pushed out Sessions that waited for you. A run of the same bell now gives one of each.
+                (#1161)</li>
+                <li><strong>A very long notification can't freeze Batty.</strong> Banners and the Bell Feed show its
+                first 300 characters. (#1164)</li>
+            </ul>
+            <h3>Git Status, Logs and other views</h3>
+            <ul>
+                <li><strong>A huge number of changes no longer freezes Batty.</strong> Git Status lists the first 2,000
+                of each group and says how many more there are. A worktree on a disk that doesn't answer can't freeze it
+                either. (#1112, #1125)</li>
+                <li><strong>Git Status follows commits in worktrees, submodules and subfolders.</strong> The old list
+                stayed until you refreshed. (#1183)</li>
+                <li><strong>Diffs are right and up to date.</strong> A partly staged file shows the right diff in each
+                group. An open diff follows the file while you edit. A file with Windows line ends shows its diff in
+                colors, and a very long one no longer makes Batty slow. (#1184, #1185, #1190)</li>
+                <li><strong>Git Status says why git refuses to run.</strong> For example that the Xcode license isn't
+                accepted yet, instead of "Not a Git Repository". (#1186)</li>
+                <li><strong>Git Status stays quiet with <code>core.fsmonitor</code> on.</strong> Every look at the
+                repository caused the next one. (#1189)</li>
+                <li><strong>A Logs Pane shows the message.</strong> A long process name left room for only a few words
+                of it. The whole row is in its tooltip. (#1188)</li>
+                <li><strong>Process Status never shows another process.</strong> If a process ended while its Pane was
+                hidden or the server was away, the Pane could show a new one with the same number. It now says that the
+                process exited. (#1192, #1228)</li>
+                <li><strong>One line per process in System Metrics.</strong> For a process at 100% CPU or more, the "%"
+                was on a second line. (#1195)</li>
+            </ul>
+            <h3>Panes, Tabs and menus</h3>
+            <ul>
+                <li><strong>Every Command Palette row does its job.</strong> Toggle Sidebar, Toggle Bell Feed, Open
+                Quickly, Open Layout Picker, Open Theme Selector, Show Reminders and others closed the palette and did
+                nothing. (#1146)</li>
+                <li><strong>A hidden Pane no longer has the focus.</strong> After a relaunch, ⌘W could close a hidden
+                terminal unseen. (#1145)</li>
+                <li><strong>Hidden Panes come back with a size, and the focus goes where you expect.</strong> Hiding a
+                Pane goes back to the one you used before. ⌃⌘-arrow moves the nearest divider you can see. Closing the
+                first Pane of a new Project goes to the Pane beside it. (#1147, #1150, #1217)</li>
+                <li><strong>A program that keeps changing its title costs less processor time.</strong> Coding agents do
+                that several times a second, and Batty worked out its whole menu bar each time. (#1205)</li>
+            </ul>
+            <h3>Command line and AI agents</h3>
+            <ul>
+                <li><strong>An empty folder or command is refused.</strong> With an unset variable, <code>batty new
+                "$DIR"</code> opened the current folder, and <code>pane split --command ""</code> a bare shell. Both now
+                stop with exit code 64. <strong>A script that relied on an empty value has to leave the option
+                out.</strong> (#1142)</li>
+                <li><strong><code>batty agent install</code> never erases a file it can't read.</strong> An
+                <code>AGENTS.md</code> or <code>CLAUDE.md</code> that isn't UTF-8 was replaced by the Batty section
+                alone. It is now left as it is, with a message. Settings files and instructions that are links stay
+                links. (#1127, #1143)</li>
+                <li><strong>Batty's MCP server survives bad input.</strong> A NUL character or deeply nested JSON in one
+                message ended all of the agent's Batty tools. That message is now refused. (#1128, #1194)</li>
+                <li><strong>A command that ends with its own notification reports its exit.</strong> <code>batty pane
+                wait</code> ran to its time limit, and <code>batty pane state</code> said "running" for ever.
+                (#1158)</li>
+                <li><strong>An agent can still read its own Tab after Batty is reopened.</strong> <code>batty pane
+                output</code> works again once the Tab has been shown. Tabs opened before this update stay refused.
+                (#1264)</li>
+                <li><strong>Rebuilding a site while <code>batty server serve</code> serves it can't crash
+                Batty.</strong> Batty could quit with all its windows. (#1187)</li>
+                <li><strong><code>batty server serve</code> says when the port is in use.</strong> With PhotonHTTP
+                installed it could say "listening" and open another program's page. (#1215)</li>
+            </ul>
+            <h3>Remote Terminals (Preview)</h3>
+            <ul>
+                <li><strong>After a relaunch, remote Tabs connect again without being opened.</strong> Until you looked
+                at a remote Tab, no bell, notification or link from its program reached you. Batty now connects all of
+                them, a few at a time, and takes control only where nobody else has it. (#1253)</li>
+                <li><strong>A remote Tab reconnects in seconds after you change networks.</strong> Batty waited up to a
+                minute for the server's home address before it tried the next one, such as its Tailscale address. Tabs
+                that only observe, and views of a server, try the other addresses too. (#1121, #1117, #1274)</li>
+                <li><strong>A Project on a server starts all of its terminals.</strong> A server starts only a few at a
+                time. The other Tabs stopped for good, and their startup commands never ran. Now they wait for their
+                turn and say about how long it takes. (#1224)</li>
+                <li><strong>No remote terminal is lost while it starts.</strong> If the network changed or dropped, a
+                Tab could stop for good while its terminal ran on the server unseen. Batty now looks for the terminal
+                before it starts another, and lists one without a Tab under <strong>Disconnected</strong>. (#1116,
+                #1204)</li>
+                <li><strong>Projects open on a server that wants a recent sign-in.</strong> Batty shows the sign-in page
+                before it opens the Project. A Tab that stops for it anyway offers <strong>Sign In…</strong>.
+                (#1233)</li>
+                <li><strong>A remote Tab stays as it was after a lost connection.</strong> It keeps its history and the
+                program's keyboard, paste and mouse settings. If something you typed may not have arrived, the Tab says
+                so. (#1114, #1115)</li>
+                <li><strong>The last output of a remote command is shown.</strong> If a command ended while the Mac
+                slept or was offline, the Tab didn't show what it had printed, and closing the Tab deleted it from the
+                server. A terminal you only observe is now shown as ended too. (#1119, #1118)</li>
+                <li><strong>A remote Tab that ended while you weren't looking comes back and says so.</strong> Until now
+                it was gone after a relaunch, or its whole Session, and Update Project then took it out of the Project.
+                (#1278)</li>
+                <li><strong>A Project isn't started twice on its own server.</strong> If another Mac had opened it
+                there, all its startup commands ran a second time. Batty now says that it is already running, and opens
+                a separate copy only if you choose it. <code>batty project open</code> needs <code>--new</code> for
+                that. (#1136)</li>
+                <li><strong>A server's folders no longer change names and colors on this Mac.</strong> A remote Tab or
+                Session could get the name, color or symbol of a folder on this Mac with the same path. (#1060)</li>
+                <li><strong>Views of a server come back after several drops.</strong> Git Status, Logs, System Metrics
+                and Process Status ended for good after two quick ones. (#1225, #1226)</li>
+                <li><strong>Batty says why a server is out of reach.</strong> A Tab says when the server no longer
+                trusts this Mac. When Batty's background helper isn't running, Batty says that instead of "no servers
+                are paired". Your pairings were never gone. (#1227, #1254)</li>
+                <li><strong>A Tab says when a startup command wasn't typed on a server.</strong> If Batty can't tell
+                whether the terminal it finds is new, it types nothing. The Tab shows the orange triangle, with
+                <strong>Copy Startup Command</strong>. (#1222)</li>
+                <li><strong>An observed terminal shows the folder it is in now.</strong> The Tab could keep the one from
+                before your Mac was disconnected. (#1230)</li>
+                <li><strong>A program on a server can't take a Project's place.</strong> A terminal started there with a
+                Project's labels could stop the Project's Tab. (#1260)</li>
+                <li><strong>Show Tab and Reconnect bring the right window forward.</strong> The window stayed behind the
+                others or in the Dock. (#1149)</li>
+            </ul>
+        </article>
         <article id="v1-6-6">
             <h2>1.6.6 — 2026-12-24</h2>
             <p class="meta">Opening a Project on a server from the File menu, large pastes, and localhost links from other Macs.</p>
