@@ -91,7 +91,7 @@ assert code == 0, f"real_repo_passes: exit {code}\n{err.getvalue()}"
 # A change that holds a file adds it here too, and the release that ships it
 # removes it. Empty since 1.6.0 shipped the Remote Terminals page (#0840).
 real = {e.raw for e in cwh.parse_hold((REAL_SITE / ".deploy-hold").read_text())}
-expected = {"/drafts/", "/docs/cli/"}
+expected = {"/drafts/"}
 assert real == expected, f"real_repo_passes: hold entries {real}"
 cases += 1
 

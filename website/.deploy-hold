@@ -16,7 +16,3 @@
 # Release drafts (#0839): the release moves changelog-X.Y.Z.html's article into
 # changelog.html ("Per-release workflow" step 3) and deletes the draft.
 /drafts/
-
-# #1045: `--on` is new in 1.6.7. The live CLI reference stays at an earlier
-# 1.6.x until then; that release refreshes it from its own DMG and removes this.
-/docs/cli/
