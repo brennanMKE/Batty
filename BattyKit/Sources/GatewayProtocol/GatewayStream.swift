@@ -100,6 +100,18 @@ public nonisolated struct GatewayStreamEnded: Codable, Sendable, Equatable {
     }
 }
 
+/// Gateway to app: whether an open stream's server has stopped answering. The
+/// stream stays open, and what is typed still goes into it.
+public nonisolated struct GatewayStreamSilence: Codable, Sendable, Equatable {
+    public var streamID: UInt64
+    public var silent: Bool
+
+    public init(streamID: UInt64, silent: Bool) {
+        self.streamID = streamID
+        self.silent = silent
+    }
+}
+
 /// A `streamData` payload: the 8-byte big-endian stream id, then one
 /// `StreamFrame.encoded()` message. Binary, so output costs no JSON.
 public nonisolated enum GatewayStreamData {

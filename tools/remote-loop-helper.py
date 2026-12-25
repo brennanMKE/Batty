@@ -13,6 +13,9 @@
 
 `relay` passes bytes between 127.0.0.1:<listen-port> and the test server, so
 ending it is a dropped connection that leaves the server and its shells alone.
+SIGUSR1 loses the path of the connections open at that moment: they stay open,
+nothing passes any more, not even their end, and new ones work. <ready-file> has
+the relay's pid.
 
 `terminal` is the program that runs in a remote terminal. It does one thing at a
 time, on request, so a scenario knows exactly what the terminal has printed:
@@ -61,18 +64,29 @@ from pathlib import Path
 
 
 def relay(listen, target, ready):
-    def pump(source, sink):
+    lost = 0  # how many of the first connections have lost their path
+    made = 0
+
+    def lose_path(*_):
+        nonlocal lost
+        lost = made
+
+    def pump(number, source, sink):
         try:
             while data := source.recv(65536):
-                sink.sendall(data)
+                if number > lost:
+                    sink.sendall(data)
         except OSError:
             pass
+        if number <= lost:
+            return
         for end in (source, sink):
             try:
                 end.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
 
+    signal.signal(signal.SIGUSR1, lose_path)
     server = socket.socket()
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind(("127.0.0.1", listen))
@@ -86,8 +100,9 @@ def relay(listen, target, ready):
         except OSError:
             client.close()
             continue
+        made += 1
         for pair in ((client, upstream), (upstream, client)):
-            threading.Thread(target=pump, args=pair, daemon=True).start()
+            threading.Thread(target=pump, args=(made, *pair), daemon=True).start()
 
 
 class Terminal:

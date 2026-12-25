@@ -70,6 +70,8 @@ nonisolated struct XPCGatewayChannelOpener: GatewayChannelOpening {
 /// What an open stream reports, on the client's queue, in order.
 nonisolated enum GatewayStreamEvent: Sendable, Equatable {
     case frame(StreamFrame)
+    /// The server stopped answering, or answers again. The stream stays open.
+    case silence(Bool)
     /// Never delivered after the app's own `close()`.
     case ended(GatewayStreamEnded.Reason, terminal: TerminalInfo?)
 }
@@ -578,7 +580,7 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         source.setCancelHandler { closer.release() }
         readSource = source
         source.resume()
-        write(.hello(GatewayHello(protocolVersion: protocolVersion, clientKind: "app", providesTokens: true)))
+        write(.hello(GatewayHello(protocolVersion: protocolVersion, clientKind: "app", providesTokens: true, hearsSilence: true)))
     }
 
     private func readAvailable() {
@@ -643,6 +645,8 @@ nonisolated final class GatewayClient: @unchecked Sendable {
             } catch {
                 logger.notice("stream \(streamID, privacy: .public): a malformed frame was skipped")
             }
+        case .streamSilence(let silence):
+            streams[silence.streamID]?(.silence(silence.silent))
         case .streamEnded(let ended):
             streams.removeValue(forKey: ended.streamID)?(.ended(ended.reason, terminal: ended.terminal))
         case .dataOpened(let opened):

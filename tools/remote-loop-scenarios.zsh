@@ -478,7 +478,7 @@ recover() {  # recover <scenario>
 }
 
 real_scenario() {
-  local term tab dir since pid child child_tab child_dir limit seen icon_from
+  local term tab dir since pid child child_tab child_dir limit seen back icon_from
   mark
   case "$1" in
   create)
@@ -525,23 +525,47 @@ real_scenario() {
   half-open)
     main_terminal
     record before list --json
+    record_belfry server-before list --json
     pid=$(state pid)
     mark
     trap "kill -CONT $pid" EXIT
     kill -STOP "$pid" || err "SIGSTOP"
     say "$dir" 2
-    # The connection is open and nothing answers. How long the app takes to
-    # notice is the result, so running out of time is an answer here.
-    limit=$(( SECONDS + 45 )); seen=false
-    while (( SECONDS < limit )); do event_seen "$term" 'dropped; reconnect' && { seen=true; break; }; sleep 1; done
-    print -r -- "{\"noticed\": $seen}" > "$D/noticed.json"
+    # The connection is open and nothing answers. Whether the app notices in time is
+    # the result, so running out of time is an answer here.
+    limit=$(( SECONDS + 30 )); seen=false
+    while (( SECONDS < limit )); do event_seen "$term" 'RemoteTerminalBridge.* server silent' && { seen=true; break; }; sleep 1; done
     record ping ping
     kill -CONT "$pid"; trap - EXIT
+    limit=$(( SECONDS + 20 )); back=false
+    while (( SECONDS < limit )); do event_seen "$term" 'RemoteTerminalBridge.* server answers again' && { back=true; break; }; sleep 1; done
+    print -r -- "{\"noticed\": $seen, \"answered\": $back}" > "$D/noticed.json"
     say "$dir" 1
     wait_screen screen "$tab" "$dir"
     wait_mine 60 remote
     probe "$dir"
-    record after list --json ;;
+    events "$term" > "$D/events.txt"
+    record after list --json
+    record_belfry server-after list --json ;;
+  half-open-path)
+    main_terminal
+    record before list --json
+    record_belfry server-before list --json
+    pid=$(state relay-ready)
+    [[ "$pid" == <-> ]] || err "the relay's pid isn't known"
+    mark
+    # What is open now stays open and passes nothing; a new connection works.
+    kill -USR1 "$pid" || err "SIGUSR1"
+    say "$dir" 2
+    wait_event 30 "the Tab notices that nothing answers" "$term" 'RemoteTerminalBridge.* server silent'
+    wait_event 40 "the Tab is live again" "$term" 'RemoteTerminalBridge.* live as '
+    wait_mine 20 remote
+    say "$dir" 1
+    wait_screen screen "$tab" "$dir"
+    probe "$dir"
+    events "$term" > "$D/events.txt"
+    record after list --json
+    record_belfry server-after list --json ;;
   relaunch)
     main_terminal
     record before list --json

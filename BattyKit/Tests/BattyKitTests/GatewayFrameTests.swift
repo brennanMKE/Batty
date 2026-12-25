@@ -27,6 +27,7 @@ nonisolated struct GatewayFrameTests {
         .discovery(.lost(id: "bonjour:gordon.local.")),
         .discovery(.failed(reason: "Bonjour error -65537")),
         .discovery(.localNetworkDenied),
+        .streamSilence(GatewayStreamSilence(streamID: 9, silent: true)),
     ]
 
     @Test func roundTripsEveryMessage() throws {

@@ -6,7 +6,7 @@ public nonisolated enum GatewayProtocolVersion {
     public static let current = 12
     /// Bumped by hand when the gateway's behaviour changes; independent of
     /// the wire version.
-    public static let gatewayVersion = "1283.1"
+    public static let gatewayVersion = "921.1"
 }
 
 /// Unknown types are a decoding error, so a new type needs a version bump.
@@ -52,6 +52,10 @@ public nonisolated enum GatewayMessageType: UInt8, Sendable, CaseIterable {
     case tokenRequest = 20
     /// App to gateway: the answer (`GatewayTokenResponse`).
     case tokenResponse = 21
+    /// Gateway to app: a live stream's server stopped answering, or answers
+    /// again (`GatewayStreamSilence`). Only for an app whose hello has
+    /// `hearsSilence`.
+    case streamSilence = 22
 }
 
 public nonisolated enum GatewayFrameError: Error, Equatable {

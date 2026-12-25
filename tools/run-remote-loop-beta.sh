@@ -29,7 +29,7 @@
 #       [--belfry <commit-ish>] [--expect <check-id>=<json>]... [--dry-run]
 #   tools/run-remote-loop-beta.sh --restore-app     # back to the app that --app replaced
 #
-# Scenarios: create, drop, half-open, relaunch, requests, ask-dropped,
+# Scenarios: create, drop, half-open, half-open-path, relaunch, requests, ask-dropped,
 # ask-unanswered, show-unanswered, unshown-many, needs-you-alone and server-back
 # (two minutes each: only with --full or by name), no-client, child-request, show-ask, unshown,
 # unshown-elsewhere, unshown-question, child, needs-you, ended, server-gone,
@@ -70,7 +70,7 @@ PRIVATE="${TMPDIR:A}/batty-remote-loop-beta"
 LOCK="$PRIVATE.lock"
 STATE="$PRIVATE/state"
 OPENED="$PRIVATE/tabs"
-REAL=(create drop half-open relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered unshown unshown-elsewhere unshown-many unshown-question child needs-you needs-you-alone ended server-back server-gone view-only)
+REAL=(create drop half-open half-open-path relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered unshown unshown-elsewhere unshown-many unshown-question child needs-you needs-you-alone ended server-back server-gone view-only)
 # Batty gives an open question 100 s, and other scenarios restart the app or freeze
 # the server meanwhile, so these can't run beside them. needs-you-alone waits for
 # the app's own poll, twice, and server-back for its last try and then the poll. A

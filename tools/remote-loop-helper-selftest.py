@@ -9,6 +9,8 @@ import importlib.util
 import json
 import os
 import plistlib
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,11 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("helper", Path(__file__).with_name("remote-loop-helper.py"))
 helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
+
+
+def echo(connection):
+    while data := connection.recv(100):
+        connection.sendall(data)
 
 
 def refuses(call, *args):
@@ -131,4 +138,32 @@ with tempfile.TemporaryDirectory() as folder:
             one.join(30)
     assert {k: v for k, v in json.loads(result.read_text()).items() if k != "seconds"} == {"exit": 12, "stdout": "open", "stderr": "no\n"}
 
+
+# The relay in a process of its own, so its signal and its end are its own too.
+upstream = socket.create_server(("127.0.0.1", 0))
+threading.Thread(target=lambda: [threading.Thread(target=echo, args=(upstream.accept()[0],), daemon=True).start() for _ in range(2)], daemon=True).start()
+with socket.create_server(("127.0.0.1", 0)) as free:
+    port = free.getsockname()[1]
+with tempfile.TemporaryDirectory() as folder:
+    fifo = Path(folder) / "ready"
+    os.mkfifo(fifo)
+    relay = subprocess.Popen([sys.executable, "-I", str(Path(__file__).with_name("remote-loop-helper.py")), "relay", str(port), str(upstream.getsockname()[1]), str(fifo)])
+    try:
+        assert fifo.read_text() == f"{relay.pid}\n"
+        first = socket.create_connection(("127.0.0.1", port), timeout=30)
+        first.sendall(b"a")
+        assert first.recv(1) == b"a"
+        relay.send_signal(signal.SIGUSR1)
+        second = socket.create_connection(("127.0.0.1", port), timeout=30)
+        first.sendall(b"b")
+        second.sendall(b"c")
+        assert second.recv(1) == b"c", "a new connection works"
+        first.settimeout(0.2)
+        try:
+            assert False, f"a lost path passed {first.recv(1)!r}"
+        except socket.timeout:
+            pass
+    finally:
+        relay.terminate()
+        relay.wait(30)
 print("remote-loop-helper-selftest: passed")

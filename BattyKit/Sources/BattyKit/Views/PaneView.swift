@@ -248,8 +248,8 @@ public struct PaneView: View {
                 windowBackground: themeChrome?.windowBackground
             ))
 
-            // Laid out, not overlaid, so the terminal's frame makes room. No
-            // state that shows it has a controller stream, so no remote resize.
+            // Laid out, not overlaid, so the terminal's frame makes room. A live
+            // Tab that controls its terminal resizes it too, so both agree.
             if let text = pane.activeTab?.remote?.stripText {
                 RemoteStatusStrip(text: text, paneID: pane.id)
             }

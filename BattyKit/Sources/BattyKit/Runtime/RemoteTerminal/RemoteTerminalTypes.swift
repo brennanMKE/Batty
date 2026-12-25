@@ -478,13 +478,15 @@ public nonisolated enum RemoteTabStatusText {
     /// is a refused Forget, shown while the Tab stays ended, and
     /// `endedOutput` what became of the terminal's last output. `refusal` is
     /// why the server refuses a Tab that keeps trying, and `createWait` why
-    /// its new terminal isn't started yet.
+    /// its new terminal isn't started yet. `isSilent` is a live Tab whose
+    /// server has stopped answering.
     public static func statusLine(
         _ state: RemoteConnectionState, server: String, observedSlot: ObservedSlot? = nil, startOwnError: GatewayCallError? = nil,
         takeControlError: RemoteStopReason? = nil, control: RemoteControlInfo? = nil, forgetError: GatewayCallError? = nil,
-        endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, createWait: RemoteCreateWait? = nil, hint: RemoteLocalNetworkHint? = nil, trouble: RemoteTabTrouble? = nil
+        endedOutput: RemoteEndedOutput? = nil, refusal: String? = nil, createWait: RemoteCreateWait? = nil, hint: RemoteLocalNetworkHint? = nil, trouble: RemoteTabTrouble? = nil, isSilent: Bool = false
     ) -> String {
         if case .ended = state, let forgetError { return forgetText(forgetError, server: server) }
+        if case .live = state, isSilent { return silent(server: server) }
         if case .live(.observer) = state {
             if let takeControlError { return takeControlText(takeControlError, server: server) }
             if let startOwnError { return RemoteTerminalError(startOwnError, operation: .create, serverName: server).message }
@@ -591,6 +593,11 @@ public nonisolated enum RemoteTabStatusText {
 
     static func keptReturn(server: String) -> String {
         String(localized: "Some of what you typed may not have reached \(server). Check the line, then press Return again.")
+    }
+
+    /// A live Tab whose server has stopped answering.
+    static func silent(server: String) -> String {
+        String(localized: "\(server) isn't answering. Batty keeps trying.")
     }
 
     static func forgetText(_ error: GatewayCallError, server: String) -> String {

@@ -23,6 +23,10 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
     private let relay: GatewayRelay
     private let deliver: Deliver
     private let onEnd: @Sendable (GatewayStreamEnded) -> Void
+    private let liveness: GatewayLiveness
+    private let onSilence: @Sendable (Bool) -> Void
+    /// Set while the stream is live.
+    private var watch: GatewayLiveness.Watch?
     private let maxFrameLength: Int
     private let lock = NSLock()
     private var stream: (any BelfryStreaming)?
@@ -36,14 +40,19 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
     private let capabilityAsks: GatewayCapabilityAsks
 
     /// `deliver` returns false when the app is gone; `onEnd` runs once unless
-    /// `close()` came first. `capabilityAsks` is shared by a gateway's streams.
-    public init(open: GatewayStreamOpen, relay: GatewayRelay, maxFrameLength: Int = Int(GatewayFrame.maxFrameLength), deliver: @escaping Deliver, capabilityAsks: GatewayCapabilityAsks, onEnd: @escaping @Sendable (GatewayStreamEnded) -> Void) {
+    /// `close()` came first. `capabilityAsks` and `liveness` are shared by a gateway's streams.
+    /// `onSilence` says when a live stream's server stops answering, and when it answers again;
+    /// it may only queue.
+    public init(open: GatewayStreamOpen, relay: GatewayRelay, maxFrameLength: Int = Int(GatewayFrame.maxFrameLength), deliver: @escaping Deliver, capabilityAsks: GatewayCapabilityAsks, liveness: GatewayLiveness,
+                onSilence: @escaping @Sendable (Bool) -> Void = { _ in }, onEnd: @escaping @Sendable (GatewayStreamEnded) -> Void) {
         self.streamID = open.streamID
         self.open = open
         self.relay = relay
         self.maxFrameLength = maxFrameLength
         self.deliver = deliver
         self.capabilityAsks = capabilityAsks
+        self.liveness = liveness
+        self.onSilence = onSilence
         self.onEnd = onEnd
     }
 
@@ -106,7 +115,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
                 guard !closed else { return false }
                 self.stream = stream
                 unanswered = resolved
-                for frame in early { sendLocked(frame, on: stream) }
+                for frame in early { sendLocked(frame, bytes: 0, on: stream) }
                 early = []
                 return true
             }
@@ -154,12 +163,14 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
                 early.append(frame)
                 return
             }
-            sendLocked(frame, on: stream)
+            sendLocked(frame, bytes: frameData.count, on: stream)
         }
     }
 
-    private func sendLocked(_ frame: StreamFrame, on stream: any BelfryStreaming) {
+    private func sendLocked(_ frame: StreamFrame, bytes: Int, on stream: any BelfryStreaming) {
         let previous = sendTail
+        let watch = watch
+        watch?.queued(bytes, typed: Self.isTyping(frame))
         sendTail = Task { [streamID] in
             await previous?.value
             do {
@@ -168,6 +179,14 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
                 // The receive side ends the stream when the socket is gone.
                 logger.notice("stream \(streamID, privacy: .public): a send failed: \(String(describing: type(of: error)), privacy: .public)")
             }
+            watch?.written(bytes)
+        }
+    }
+
+    private static func isTyping(_ frame: StreamFrame) -> Bool {
+        switch frame {
+        case .input, .sequencedInput: true
+        default: false
         }
     }
 
@@ -180,6 +199,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             closed = true
             return (self.stream, self.pump, self.sendTail, self.unanswered)
         }
+        endWatch()
         if let unanswered { relay.reachability.failed(unanswered.address, pin: unanswered.pin) }
         pump?.cancel()
         sendTail?.cancel()
@@ -194,8 +214,18 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
 
     /// The server was unpaired: detaches and reports `notPaired`.
     public func endNotPaired() {
+        detach(ending: .notPaired(pin: open.target.pin))
+    }
+
+    /// This connection is dead, but the server answered on another one a moment ago, so its
+    /// address stays known as one that works and the app's next stream goes there.
+    private func endSilent() {
+        detach(ending: GatewayCallError(URLError(.timedOut)))
+    }
+
+    private func detach(ending error: GatewayCallError) {
         let (stream, pump, sendTail) = lock.withLock { (self.stream, self.pump, self.sendTail) }
-        end(.failed(.notPaired(pin: open.target.pin)), terminal: nil)
+        end(.failed(error), terminal: nil)
         pump?.cancel()
         sendTail?.cancel()
         stream?.close()
@@ -206,6 +236,33 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
 
     private var isClosed: Bool { lock.withLock { closed } }
 
+    /// Only once the replay is done. Until then the Tab says that it connects, and a large replay
+    /// on a slow link holds a pong back.
+    private func startWatch(_ stream: any BelfryStreaming) {
+        lock.withLock {
+            guard !closed, watch == nil else { return }
+            watch = liveness.watch(
+                server: open.target.pin,
+                rule: .askServer(answers: { [relay, target = open.target] in await relay.answers(target) }),
+                ping: { try await stream.ping() },
+                silence: { [weak self] silent in self?.silenceChanged(silent) },
+                giveUp: { [weak self] in self?.endSilent() }
+            )
+        }
+    }
+
+    private func silenceChanged(_ silent: Bool) {
+        logger.notice("\(self.logPrefix, privacy: .public) \(silent ? "server silent" : "server answers again", privacy: .public)")
+        onSilence(silent)
+    }
+
+    private func endWatch() {
+        lock.withLock { () -> GatewayLiveness.Watch? in
+            defer { watch = nil }
+            return watch
+        }?.end()
+    }
+
     private func run(_ stream: any BelfryStreaming, resolved: GatewayRelay.Resolved) async {
         var replayDone = false
         var sawExit = false
@@ -213,8 +270,11 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
         var refusedReplay = false
         var failure: (any Error)?
         var answered = false
+        defer { endWatch() }
         do {
             for try await frame in stream.frames {
+                let watch = lock.withLock { watch }
+                watch?.delivering()
                 if !answered {
                     answered = true
                     lock.withLock { unanswered = nil }
@@ -251,6 +311,8 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
                     stream.close()
                     return
                 }
+                watch?.delivered()
+                if case .replayEnd = frame { startWatch(stream) }
             }
         } catch {
             failure = error
@@ -337,6 +399,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             return true
         }
         guard first else { return }
+        endWatch()
         let summary: String = switch reason {
         case .finished: "finished"
         case .refused: "refused"

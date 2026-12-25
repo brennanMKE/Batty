@@ -226,14 +226,18 @@ nonisolated struct GatewayStreamRelayTests {
         let servers = AddressedServers()
         let relay: GatewayRelay
         let clock = TestClock()
+        let livenessClock = TestClock()
+        let liveness: GatewayLiveness
         let ends = AsyncMailbox<GatewayStreamEnded>()
         let delivered = AsyncMailbox<Data>()
+        let silences = AsyncMailbox<Bool>()
         var lan: FakeBelfryServer { servers.server(GatewayRelayTests.lan.host) }
         var tail: FakeBelfryServer { servers.server(GatewayRelayTests.tail.host) }
 
         /// With `lanAnswered`, the LAN address answered just before it went away, so a stream
         /// still opens there without looking for the server.
         init(lanAnswered: Bool = true) throws {
+            liveness = GatewayLiveness(clock: livenessClock)
             let store = try folder.store()
             for address in [GatewayRelayTests.lan, GatewayRelayTests.tail] {
                 try store.save(PairedDevice(pin: GatewayRelayTests.pin, name: "gordon", pairedAt: Date(timeIntervalSince1970: 1_800_000_000)), address: address)
@@ -246,10 +250,11 @@ nonisolated struct GatewayStreamRelayTests {
         }
 
         func open(address: GatewayServerAddress? = nil) -> GatewayStreamRelay {
-            let (ends, delivered) = (ends, delivered)
+            let (ends, delivered, silences) = (ends, delivered, silences)
             let stream = GatewayStreamRelay(
                 open: GatewayStreamOpen(streamID: 1, target: GatewayServerTarget(pin: GatewayRelayTests.pin.hex, address: address), terminalID: "t1", role: .observer),
-                relay: relay, deliver: { delivered.put($0); return true }, capabilityAsks: GatewayCapabilityAsks(clock: TestClock()), onEnd: { ends.put($0) })
+                relay: relay, deliver: { delivered.put($0); return true }, capabilityAsks: GatewayCapabilityAsks(clock: TestClock()),
+                liveness: liveness, onSilence: { silences.put($0) }, onEnd: { ends.put($0) })
             stream.start()
             return stream
         }
@@ -503,6 +508,155 @@ nonisolated struct GatewayStreamRelayTests {
         #expect(resumed != nil)
         #expect(await peer.messages.next(where: { if case .streamData = $0 { true } else { false } }) != nil)
         opened.stream.close()
+        peer.close()
+    }
+
+    // MARK: - A server that stops answering (#0921)
+
+    /// A live stream to `moved`'s LAN address, whose pings get no answer.
+    private func silentStream(_ moved: MovedAway) async throws -> (GatewayStreamRelay, FakeBelfryStream) {
+        let stream = moved.open()
+        let belfry = try #require(await moved.lan.openedStreams.next()).stream
+        belfry.pinger.hold()
+        belfry.yield(.replayEnd)
+        try #require(await moved.livenessClock.waitForSleepers(1))
+        await moved.livenessClock.advance(by: .seconds(15))
+        #expect(await belfry.pinger.pings.next() == 1)
+        try #require(await moved.livenessClock.waitForSleepers(1))
+        await moved.livenessClock.advance(by: .seconds(5))
+        #expect(await moved.silences.next() == true)
+        await moved.liveness.serverTask(GatewayRelayTests.pin.hex)?.value
+        try #require(await moved.livenessClock.waitForSleepers(1))
+        return (stream, belfry)
+    }
+
+    /// Dead at the LAN address, while the server answers at the other one.
+    @Test func aSilentEndKeepsTheAddressThatAnswered() async throws {
+        let moved = try MovedAway()
+        let (_, belfry) = try await silentStream(moved)
+        await moved.livenessClock.advance(by: .seconds(5))
+        #expect(await moved.ends.next()?.reason == .failed(GatewayCallError(URLError(.timedOut))))
+        #expect(await belfry.closed.next() == true)
+        #expect(moved.lan.calls == [.info])
+        #expect(moved.tail.calls == [.info])
+        #expect(!moved.relay.needsSearch(GatewayServerTarget(pin: GatewayRelayTests.pin.hex)))
+        let next = moved.open()
+        #expect(await moved.tail.openedStreams.next()?.terminalID == "t1")
+        next.close()
+    }
+
+    @Test func theLateAnswerOfAnEndedStreamChangesNothing() async throws {
+        let moved = try MovedAway()
+        let (stream, belfry) = try await silentStream(moved)
+        let pump = try #require(stream.pumpTask)
+        await moved.livenessClock.advance(by: .seconds(5))
+        try #require(await moved.ends.next() != nil)
+        belfry.pinger.answer()
+        belfry.yield(.output(Data("late".utf8)))
+        await pump.value
+        #expect(moved.silences.buffered.isEmpty)
+        #expect(moved.ends.buffered.isEmpty)
+        #expect(moved.livenessClock.pendingCount == 0)
+        #expect(!moved.relay.needsSearch(GatewayServerTarget(pin: GatewayRelayTests.pin.hex)))
+    }
+
+    /// Nothing answers anywhere: the same stream goes on when the server does.
+    @Test func aFrozenServersStreamGoesOn() async throws {
+        let moved = try MovedAway()
+        moved.tail.fail(with: GatewayRelayTests.refused)
+        let (stream, belfry) = try await silentStream(moved)
+        stream.send(StreamFrame.sequencedInput(seq: 1, Data("ls".utf8)).encoded())
+        for _ in 0..<60 {
+            await moved.livenessClock.advance(by: .seconds(1))
+            try #require(await moved.livenessClock.waitForSleepers(1))
+        }
+        #expect(moved.ends.buffered.isEmpty)
+        belfry.pinger.answer()
+        #expect(await moved.silences.next() == false)
+        #expect(await belfry.sent.next() == .sequencedInput(seq: 1, Data("ls".utf8)))
+        #expect(belfry.sent.buffered.isEmpty)
+        #expect(belfry.closed.buffered.isEmpty)
+        stream.close()
+    }
+
+    @Test func aStreamIsNotAskedBeforeItsReplayEnds() async throws {
+        let moved = try MovedAway()
+        let stream = moved.open()
+        let belfry = try #require(await moved.lan.openedStreams.next()).stream
+        belfry.yield(.replay(Data("a".utf8)))
+        // The second pull comes after the first frame was handled.
+        #expect(await belfry.pulls.next(where: { $0 == 2 }) == 2)
+        #expect(moved.liveness.timerDue == nil)
+        belfry.yield(.replayEnd)
+        #expect(await moved.livenessClock.waitForSleepers(1))
+        stream.close()
+        #expect(moved.livenessClock.pendingCount == 0)
+    }
+
+    /// Lets `seconds` pass for the questions, once their timer is set.
+    private func pass(_ harness: RelayHarness, _ seconds: Int) async throws {
+        try #require(await harness.livenessClock.waitForSleepers(1))
+        await harness.livenessClock.advance(by: .seconds(seconds))
+    }
+
+    @Test func theAppHearsOfASilenceAndOfItsEnd() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.pinger.hold()
+        attached.opened.stream.yield(.replayEnd)
+        #expect(await attached.events.next() == .frame(.replayEnd))
+        // Typing asks at once.
+        try #require(await harness.livenessClock.waitForSleepers(1))
+        attached.handle.send(.sequencedInput(seq: 1, Data("l".utf8)))
+        #expect(await attached.opened.stream.pinger.pings.next() == 1)
+        try await pass(harness, 5)
+        #expect(await attached.events.next() == .silence(true))
+        attached.opened.stream.pinger.answer()
+        #expect(await attached.events.next() == .silence(false))
+        #expect(attached.events.buffered.isEmpty)
+        harness.client.stop()
+    }
+
+    @Test func aNetworkChangeAsksAtOnce() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.opened.stream.yield(.replayEnd)
+        #expect(await attached.events.next() == .frame(.replayEnd))
+        try #require(await harness.livenessClock.waitForSleepers(1))
+        _ = try await harness.call(.networkChanged(online: false)).get()
+        #expect(harness.livenessClock.pendingCount == 0)
+        _ = try await harness.call(.networkChanged(online: true)).get()
+        #expect(await attached.opened.stream.pinger.pings.next() == 1)
+        harness.client.stop()
+    }
+
+    /// It would close the connection on it. It still gets the end of a dead stream.
+    @Test func anOlderAppIsNeverSentTheMessage() async throws {
+        let harness = try RelayHarness()
+        let (serviceFD, peerFD) = GatewaySocketPair.make()
+        harness.service.addClient(fd: serviceFD)
+        let peer = RawGatewayPeer(fd: peerFD)
+        peer.send(.hello(GatewayHello(protocolVersion: GatewayProtocolVersion.current, clientKind: "test")))
+        peer.send(.streamOpen(GatewayStreamOpen(streamID: 5, target: RelayHarness.target, terminalID: "t1", role: .controller)))
+        let opened = try #require(await harness.fake.openedStreams.next())
+        opened.stream.pinger.hold()
+        opened.stream.yield(.replayEnd)
+        harness.fake.gate(FakeBelfryServer.infoGate)
+        for seconds in [15, 5] { try await pass(harness, seconds) }
+        // The question elsewhere shows that the stream counts as silent.
+        #expect(await harness.fake.entered.next() == FakeBelfryServer.infoGate)
+        let question = harness.service.liveness.serverTask(RelayHarness.serverPin.hex)
+        harness.fake.release(FakeBelfryServer.infoGate)
+        await question?.value
+        try await pass(harness, 5)
+        var seen: [GatewayMessageType] = []
+        while let message = await peer.messages.next() {
+            seen.append(message.type)
+            if message.type == .streamEnded { break }
+        }
+        #expect(seen == [.helloAck, .streamData, .streamEnded])
         peer.close()
     }
 

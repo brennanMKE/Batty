@@ -77,6 +77,9 @@ nonisolated extension BelfryDataSubscription: BelfryDataSubscribing where Value 
 public nonisolated protocol BelfryStreaming: Sendable {
     var frames: AsyncThrowingStream<StreamFrame, any Error> { get }
     func send(_ frame: StreamFrame) async throws
+    /// Returns with the server's pong. Throws at once when the task is cancelled or the stream
+    /// is over, but sets no limit of its own.
+    func ping() async throws
     /// Detaches; the terminal keeps running.
     func close()
 }

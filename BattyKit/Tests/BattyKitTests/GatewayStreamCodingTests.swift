@@ -13,6 +13,21 @@ nonisolated struct GatewayStreamCodingTests {
         return try GatewayMessage(frame: try #require(frames.first))
     }
 
+    @Test(arguments: [true, false])
+    func silenceRoundTrips(silent: Bool) throws {
+        let message = GatewayMessage.streamSilence(GatewayStreamSilence(streamID: 9, silent: silent))
+        #expect(message.type.rawValue == 22)
+        #expect(try roundTrip(message) == message)
+    }
+
+    /// From an app built before it, to which the gateway must not send the message.
+    @Test func aHelloWithoutTheFlagHearsNoSilence() throws {
+        let older = try JSONDecoder().decode(GatewayHello.self, from: Data(#"{"protocolVersion":12,"clientKind":"app","providesTokens":true}"#.utf8))
+        #expect(!older.hearsSilence)
+        let newer = GatewayHello(protocolVersion: 12, clientKind: "app", providesTokens: true, hearsSilence: true)
+        #expect(try JSONDecoder().decode(GatewayHello.self, from: JSONEncoder().encode(newer)) == newer)
+    }
+
     @Test func streamMessagesRoundTrip() throws {
         let target = GatewayServerTarget(pin: "aa11", address: GatewayServerAddress(kind: .manual, host: "localhost", port: 7443))
         let terminal = TerminalInfo(id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 1_800_000_000), columns: 80, rows: 24, controller: "Mac")

@@ -71,6 +71,8 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
     var refusal: String? = nil
     /// Why the Tab can't get further by itself, when that is known.
     var trouble: RemoteTabTrouble? = nil
+    /// The Tab is live, but its server has stopped answering. Typing is still sent.
+    var isSilent = false
     /// Set while the server allows no new terminal yet, and the Tab waits
     /// for its own. Nothing was started for it.
     var createWait: RemoteCreateWait? = nil
@@ -215,9 +217,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var connection: RemoteConnectionState = .connecting {
         didSet {
             overWasShown = Self.isOver(connection) && onScreen
+            if case .live = connection {} else { isSilent = false }
             endAnsweredTryLocked()
         }
     }
+    /// The helper hears nothing from the server on the current stream.
+    private var isSilent = false
     private var onScreen = false
     /// The Tab has been on screen since `connection` came to an end
     /// (`isOver`), or it closes by itself now.
@@ -556,7 +561,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Every snapshot is made under the lock, so its sequence is lock order.
     private func snapshotLocked() -> RemoteTerminalSnapshot {
         sequence += 1
-        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, isNewTerminalUncertain: isNewTerminalUncertain, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: attachRefusal, trouble: troubleLocked, createWait: createWait, demotion: demotion, missedOutput: missedOutput, lostInput: lostInput, sequence: sequence, role: role, home: home)
+        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, isNewTerminalUncertain: isNewTerminalUncertain, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: attachRefusal, trouble: troubleLocked, isSilent: isSilent && listening == .none, createWait: createWait, demotion: demotion, missedOutput: missedOutput, lostInput: lostInput, sequence: sequence, role: role, home: home)
     }
 
     private var troubleLocked: RemoteTabTrouble? {
@@ -1645,6 +1650,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             declinePendingLinkLocked()
             endProgramRequestsLocked()
             generation += 1
+            isSilent = false
             unansweredSince = clock.uptime
             self.role = role
             lastIfUncontrolled = ifUncontrolled
@@ -2028,9 +2034,24 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         switch event {
         case .frame(let frame):
             handle(frame, sink: sink, generation: eventGeneration)
+        case .silence(let silent):
+            silenceChanged(silent, generation: eventGeneration)
         case .ended(let reason, let terminal):
             ended(reason, terminal: terminal, generation: eventGeneration)
         }
+    }
+
+    /// Only what the Tab says changes: the stream stays, and typing goes on into it. When the
+    /// server goes on, all of it arrives.
+    private func silenceChanged(_ silent: Bool, generation: Int) {
+        let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+            guard isCurrentLocked(generation), case .live = connection, isSilent != silent else { return nil }
+            isSilent = silent
+            return snapshotLocked()
+        }
+        guard let snapshot else { return }
+        logger.notice("\(self.logLabel, privacy: .public) \(silent ? "server silent" : "server answers again", privacy: .public)")
+        onStateChange(snapshot)
     }
 
     /// Every lock block rechecks the generation: an attach can start between
@@ -3410,7 +3431,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             historyEnded(showing: id)
         case .frame(.exited), .ended:
             drawOnNewStream(showing: id, "no history")
-        case .frame:
+        case .frame, .silence:
             // The Tab's own stream tells the rest.
             break
         }

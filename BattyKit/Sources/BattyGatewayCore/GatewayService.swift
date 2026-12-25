@@ -43,6 +43,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private let dataClock: any GatewayClock
     private let capabilityAsks: GatewayCapabilityAsks
     private let reachability: GatewayReachability
+    let liveness: GatewayLiveness
     private let dataLinger: Duration
     private let dataBudget: Int
     private let maxEventBatches: Int
@@ -93,6 +94,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         var decoder = GatewayFrameDecoder()
         var greeted = false
         var providesTokens = false
+        var hearsSilence = false
         var calls: [UInt64: Task<Void, Never>] = [:]
         var streams: [UInt64: GatewayStreamRelay] = [:]
         let outbox: GatewayDataOutbox
@@ -112,7 +114,8 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     /// `maxResponseLength` bounds a response frame; tests lower it, and the
     /// writer marks. `onStreamPaused` reports a stream waiting for the app to
     /// read, for tests. `dataClock` runs data backoff and linger, and
-    /// how long a server's address gets to answer;
+    /// how long a server's address gets to answer; `livenessClock` how long an open
+    /// connection's server does;
     /// `dataBudget` and `maxEventBatches` size each client's data outbox;
     /// `onDataPulled` reports a payload put in an outbox, with its
     /// subscription id, for tests.
@@ -128,6 +131,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         writerLowWater: Int = 1024 * 1024,
         onStreamPaused: (@Sendable (UInt64) -> Void)? = nil,
         dataClock: any GatewayClock = ContinuousGatewayClock(),
+        livenessClock: any GatewayClock = ContinuousGatewayClock(),
         dataLinger: Duration = .seconds(30),
         dataBudget: Int = 256 * 1024,
         maxEventBatches: Int = 64,
@@ -145,6 +149,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         self.dataClock = dataClock
         capabilityAsks = GatewayCapabilityAsks(clock: dataClock)
         reachability = GatewayReachability(clock: dataClock)
+        liveness = GatewayLiveness(clock: livenessClock)
         self.tokenAskClock = tokenAskClock
         self.tokenAskBound = tokenAskBound
         self.dataLinger = dataLinger
@@ -264,6 +269,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
                 return
             }
             client.greeted = true
+            client.hearsSilence = hello.hearsSilence
             if hello.providesTokens, !client.providesTokens {
                 client.providesTokens = true
                 tokenProviders.append(client.id)
@@ -276,6 +282,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             case .networkChanged(let online):
                 reachability.forgetAll()
                 dataHub().networkChanged(online: online)
+                liveness.networkChanged(online: online)
                 respond(request.id, .success(.done), to: client)
             case .discoveryStart:
                 // Opened now so the first matches can name paired servers.
@@ -378,6 +385,11 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             relay: relay,
             deliver: { [weak self] data in await self?.deliver(data, streamID: streamID, clientID: clientID) ?? false },
             capabilityAsks: capabilityAsks,
+            liveness: liveness,
+            onSilence: { [weak self] silent in
+                guard let self else { return }
+                queue.async { self.streamSilence(GatewayStreamSilence(streamID: streamID, silent: silent), clientID: clientID) }
+            },
             onEnd: { [weak self] ended in
                 guard let self else { return }
                 queue.async { self.streamEnded(ended, clientID: clientID) }
@@ -409,6 +421,11 @@ public nonisolated final class GatewayService: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    private func streamSilence(_ silence: GatewayStreamSilence, clientID: UInt64) {
+        guard let client = clients[clientID], client.hearsSilence, client.streams[silence.streamID] != nil else { return }
+        send(.streamSilence(silence), to: client)
     }
 
     private func streamEnded(_ ended: GatewayStreamEnded, clientID: UInt64) {
