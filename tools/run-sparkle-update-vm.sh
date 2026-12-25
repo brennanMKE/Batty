@@ -73,7 +73,8 @@
 set -euo pipefail
 
 CHECK_LINE=""
-INTERRUPTED=0
+# Runs EXIT_HANDLER on every way out, also when a signal comes while a function runs.
+source "${0:A:h}/exit-lib.zsh"
 finish_check_line() {
   local rc=$1
   if [[ -z "$CHECK_LINE" ]] && (( rc != 0 )); then
@@ -91,17 +92,7 @@ finish_check_line() {
   return $rc
 }
 # Until cleanup() takes over below, so a usage error still ends with a CHECK line.
-early_exit() {
-  local rc=$?
-  set +e
-  trap - EXIT
-  finish_check_line $rc
-  exit $?
-}
-trap early_exit EXIT
-trap 'INTERRUPTED=1; exit 129' HUP
-trap 'INTERRUPTED=1; exit 130' INT
-trap 'INTERRUPTED=1; exit 143' TERM
+EXIT_HANDLER=finish_check_line
 
 log()  { print -r -- "==> $*"; [[ -n "${RESULTS_DIR:-}" && -d "${RESULTS_DIR:-/nonexistent}" ]] && print -r -- "==> $*" >> "$RESULTS_DIR/summary.txt"; return 0; }
 fail() { print -r -- "!! $*" >&2; CHECK_LINE="CHECK SPARKLE: ERROR ($*)"; exit 2; }
@@ -232,13 +223,8 @@ STAGE=""
 SHARE=""
 LEASE_ID=""
 
-CLEANED=0
 cleanup() {
-  local rc=${1:-$?}
-  (( CLEANED++ )) && return
-  set +e
-  trap - EXIT
-  trap '' INT TERM HUP
+  local rc=$1
   vm_adopt_group
   log "Cleaning up (exit $rc)"
   vm_lease_release
@@ -251,14 +237,8 @@ cleanup() {
   [[ -n "${KEYDIR:-}" ]] && rm -rf "$KEYDIR"
   [[ -n "${STAGE:-}" ]] && rm -rf "$STAGE"
   finish_check_line $rc
-  exit $?
 }
-trap cleanup EXIT
-# Called here and not left to `exit`: zsh 5.9 skips the EXIT trap when a signal
-# trap exits while a function runs, and nearly all waiting is in functions.
-trap 'INTERRUPTED=1; cleanup 129' HUP
-trap 'INTERRUPTED=1; cleanup 130' INT
-trap 'INTERRUPTED=1; cleanup 143' TERM
+EXIT_HANDLER=cleanup
 
 # --- 1. Ref, merges, preflight ------------------------------------------------
 
@@ -535,7 +515,7 @@ if (( avail_bytes < need_bytes )); then
   set +e; vm_memory_request_and_wait "$need_bytes" run-sparkle-update-vm-batty run-sparkle-update-vm "Batty Sparkle update VM needs guest RAM"; mem_rc=$?; set -e
   (( mem_rc == 0 )) || fail "Memory request not fulfilled (rc=$mem_rc)"
 fi
-vm_lease_acquire batty
+vm_lease_acquire batty || fail "tart-lease gave no slot"
 print -r -- "lease=${LEASE_ID:-none}" > "$RESULTS_DIR/host/tart-lease.txt"
 
 # --- 6. One clone per mode ------------------------------------------------------

@@ -86,7 +86,7 @@ class Bench:
         shutil.rmtree(self.dir)
 
     def start(self):
-        env = dict(os.environ, SELFTEST=str(self.dir), TMPDIR=str(self.dir), VM_KILL_GRACE_SECS="2",
+        env = dict(os.environ, SELFTEST=str(self.dir), TMPDIR=str(self.dir), GROUP_KILL_GRACE_SECS="2",
                    BATTY_SPARKLE_STAND_IN_BUILD=str(self.dir / "build"), BATTY_SPARKLE_STAND_IN_WORK=str(self.dir / "work"))
         p = subprocess.Popen([str(REPO / "tools/run-sparkle-update-vm.sh"), "--packages-only"], env=env, text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)

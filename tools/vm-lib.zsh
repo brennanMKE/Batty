@@ -1,7 +1,7 @@
 # vm-lib.zsh — Tart VM lifecycle helpers shared by tools/run-ui-tests-vm.sh
 # and tools/run-sparkle-update-vm.sh. Sourced, never run.
 #
-# The caller defines `log` (one `==> ` line) and owns the globals these
+# The caller sources tools/exit-lib.zsh first, defines `log` (one `==> ` line) and owns the globals these
 # functions read and set: CLONE, TEST_PID, TART_RUN_PID, step_rc, LEASE_ID,
 # MEMORY_REQUEST_ID and MEMORY_COORD_DIR. Functions that can't go on set
 # VM_LIB_ERROR and return non-zero; the caller turns that into its own
@@ -14,7 +14,7 @@ VM_LIB_ERROR=""
 # hang indefinitely on a wedged child.
 vm_bounded_kill() {
   local pid="$1" label="${2:-process}" waited=0
-  [[ "$pid" == "${GROUP_PID:-}" ]] && { vm_end_group "$label"; return 0; }
+  [[ "$pid" == "$GROUP_PID" ]] && { group_end "$label"; return 0; }
   kill -0 "$pid" 2>/dev/null || { wait "$pid" 2>/dev/null || true; return 0; }
   kill "$pid" >/dev/null 2>&1 || true
   while kill -0 "$pid" 2>/dev/null && (( waited < 30 )); do
@@ -36,70 +36,10 @@ vm_bounded_kill() {
   wait "$pid" 2>/dev/null || true
 }
 
-# vm_start_group <cmd...>: run cmd in the background as the leader of a process
-# group of its own, with its pid in TEST_PID and GROUP_PID. Ending only the
-# first process of a build leaves the rest of it running without a parent;
-# with a group, vm_end_group ends all of it by the one pid that was saved.
-vm_start_group() {
-  GROUP_PREV="${!:-}"; GROUP_PID=starting
-  /usr/bin/perl -e 'setpgrp(0, 0) or die "setpgrp: $!"; exec { $ARGV[0] } @ARGV or die "$ARGV[0]: $!"' "$@" &
-  TEST_PID=$!; GROUP_PID=$TEST_PID
-}
-
-# A signal can arrive after the job started and before its pid was saved.
+# group_start (tools/exit-lib.zsh), with the job in TEST_PID too.
+vm_start_group() { group_start "$@"; TEST_PID=$GROUP_PID; }
 # A cleanup calls this first.
-vm_adopt_group() {
-  [[ "${GROUP_PID:-}" == starting ]] || return 0
-  GROUP_PID=""
-  [[ -n "${!:-}" && "$!" != "$GROUP_PREV" ]] && { TEST_PID=$!; GROUP_PID=$TEST_PID; }
-  return 0
-}
-
-# The descendants of $1, one `<pid> <start time>` a line.
-vm_descendants() {
-  /bin/ps -axo pid=,ppid=,lstart= | /usr/bin/awk -v root="$1" '
-    { pid[NR] = $1; parent[NR] = $2; line[NR] = $1 " " $3 " " $4 " " $5 " " $6 " " $7 }
-    END { in_tree[root] = 1
-      do { more = 0
-        for (i = 1; i <= NR; i++) if (!(pid[i] in in_tree) && (parent[i] in in_tree)) { in_tree[pid[i]] = 1; print line[i]; more = 1 }
-      } while (more) }'
-}
-
-# vm_same_process <pid> <start time>: still that process, not another with its pid.
-vm_same_process() { [[ "$(/bin/ps -o lstart= -p "$1" 2>/dev/null | /usr/bin/awk '{ print $1, $2, $3, $4, $5 }')" == "$2" ]]; }
-
-# End every process of the group of vm_start_group, and wait for its descendants
-# that made a group of their own, as swift-driver does: TERM, then KILL after
-# VM_KILL_GRACE_SECS (30). Also right when only the leader has ended.
-vm_end_group() {
-  local label="${1:-process}" pid="$GROUP_PID" sent=0 deadline=$(( SECONDS + ${VM_KILL_GRACE_SECS:-30} )) entry
-  local -a tree=("${(@f)$(vm_descendants "$pid")}")
-  while kill -0 -- "-$pid" 2>/dev/null || kill -0 "$pid" 2>/dev/null; do
-    if (( ! sent )); then
-      # Until the job has called setpgrp there is no such group yet.
-      if kill -TERM -- "-$pid" 2>/dev/null; then sent=1; else kill -TERM "$pid" 2>/dev/null || true; fi
-    elif (( SECONDS >= deadline )); then
-      log "$label group $pid still alive after ${VM_KILL_GRACE_SECS:-30}s, sending KILL"
-      kill -KILL -- "-$pid" 2>/dev/null || true
-      break
-    fi
-    sleep 0.1
-  done
-  wait "$pid" 2>/dev/null || true
-  # Those usually end by themselves once the build has gone.
-  for entry in "${tree[@]}"; do
-    [[ -n "$entry" ]] || continue
-    while vm_same_process "${entry%% *}" "${entry#* }"; do
-      if (( SECONDS >= deadline )); then
-        log "$label left pid ${entry%% *}, sending KILL"
-        kill -KILL "${entry%% *}" 2>/dev/null || true
-        break
-      fi
-      sleep 0.1
-    done
-  done
-  GROUP_PID=""
-}
+vm_adopt_group() { group_adopt; [[ -n "$GROUP_PID" ]] && TEST_PID=$GROUP_PID; return 0; }
 
 # --- Memory (memory-signal protocol, as in Changeover's/Curator's run-ui-tests-vm.sh) ---
 
@@ -289,7 +229,7 @@ vm_wait_bounded() {
     step_rc=0
     wait "$TEST_PID" || step_rc=$?
     # What the job left running, for example when only its leader was ended.
-    [[ "$TEST_PID" == "${GROUP_PID:-}" ]] && vm_end_group "$label"
+    [[ "$TEST_PID" == "$GROUP_PID" ]] && group_end "$label"
   fi
   unset TEST_PID
 }

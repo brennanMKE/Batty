@@ -69,19 +69,14 @@
 #      `RESULT: TEST CUT OFF` and always `CHECK UI: ERROR (cut off by ...)`;
 #      exit 0 passed, 1 test or build failure, 2 precondition failure or
 #      other abort, 129/130/143 interrupted.
-#   6. Cleanup on EXIT (trap): bounded-kill the local `tart exec` test
+#   6. Cleanup on every exit: bounded-kill the local `tart exec` test
 #      process if still running, `tart stop --timeout 30` the clone (tart's
 #      own bound on graceful-then-forceful termination), bounded-kill the
 #      backgrounded `tart run` process -- Ctrl-C can't be relied on to stop
 #      it (a background job starts with SIGINT ignored), so it is killed
 #      explicitly -- release any memory-signal request, `tart delete` the
-#      clone, and remove the export. Also runs on
-#      INT/TERM/HUP -- zsh does not fire an EXIT trap on an uncaught fatal
-#      signal, so each of those is trapped explicitly and turned into
-#      `exit <code>`, which does run it. A second INT/TERM/HUP arriving
-#      while cleanup itself is running is ignored, not left at the default
-#      disposition, so it can't kill the script mid-`tart stop` and skip
-#      `tart delete`.
+#      clone, and remove the export. Also runs on INT/TERM/HUP
+#      (tools/exit-lib.zsh); a second one while cleanup runs is ignored.
 #
 # Usage:
 #   tools/run-ui-tests-vm.sh                              # all UI tests
@@ -115,7 +110,8 @@ set -euo pipefail
 # last line printed is always `CHECK UI: PASSED|FAILED|ERROR [(detail)]` (see
 # tools/check-report.py); finish_check_line enforces it on every exit path.
 CHECK_LINE=""
-INTERRUPTED=0
+# Runs EXIT_HANDLER on every way out, also when a signal comes while a function runs.
+source "${0:A:h}/exit-lib.zsh"
 # A non-zero exit that set no CHECK_LINE (a `set -e` abort in git archive,
 # tart-lease, tart clone, ...) could not run the tests: report it as ERROR and
 # exit 2. Interrupts keep their 129/130/143 status; they are told apart by
@@ -133,18 +129,7 @@ finish_check_line() {
   [[ -n "$CHECK_LINE" ]] && print -r -- "$CHECK_LINE"
   return $rc
 }
-# Until cleanup() takes over below.
-early_exit() {
-  local rc=$?
-  set +e
-  trap - EXIT
-  finish_check_line $rc
-  exit $?
-}
-trap early_exit EXIT
-trap 'INTERRUPTED=1; exit 129' HUP
-trap 'INTERRUPTED=1; exit 130' INT
-trap 'INTERRUPTED=1; exit 143' TERM
+EXIT_HANDLER=finish_check_line   # until cleanup() takes over below
 command -v tart-golden >/dev/null 2>&1 || {
   echo "tart-golden not found on PATH (MacRoot Root/bin) -- see Homelab protocols/tart-golden/PROTOCOL.md" >&2
   CHECK_LINE="CHECK UI: ERROR (tart-golden not found)"
@@ -188,29 +173,11 @@ fail() { print -r -- "!! $*" >&2; CHECK_LINE="CHECK UI: ERROR ($*)"; exit 2; }
 
 source "${0:A:h}/vm-lib.zsh"
 
-# zsh does not run an EXIT trap when the process is killed by an uncaught
-# INT/TERM/HUP -- the shell terminates directly on the default signal
-# disposition (exit code 130/143/129) without ever reaching the `exit`
-# builtin that EXIT traps hook. Trapping each signal explicitly (next to
-# early_exit, above) and calling
-# `exit <code>` from inside it converts that into a real `exit`, which does
-# run the EXIT trap -- so cleanup fires either way. cleanup() is written to
-# be idempotent (every step is guarded and best-effort).
+# Best-effort: exit-lib.zsh has turned errexit off, runs this once, and ignores
+# signals meanwhile, so a second Ctrl-C can't stop it between `tart stop` and
+# `tart delete`.
 cleanup() {
-  local rc=$?
-  # Cleanup is best-effort: no command failure below may cut it short, so
-  # disable errexit for the rest of this function rather than relying on
-  # every individual command being guarded correctly. A trap that doesn't
-  # call `exit` itself still exits the process with the status that was
-  # active when the trap fired ($rc, captured above), not whatever a later
-  # command inside the trap sets $? to -- verified with a scratch script.
-  set +e
-  trap - EXIT
-  # Ignore, don't restore-to-default: a second Ctrl-C arriving while
-  # `tart stop` (below) is still working must not abort cleanup before
-  # `tart delete` runs, which `trap -` would allow (default disposition
-  # kills the process immediately).
-  trap '' INT TERM HUP
+  local rc=$1
   log "Cleaning up (exit $rc)"
   # Give the Tart slot back before the slower teardown, so a waiting session
   # starts sooner. Not fatal if missed: leases are pid-stamped and the next
@@ -243,10 +210,9 @@ cleanup() {
   # Printed last, after the cleanup log lines, so the ALL-CAPS result line
   # stays the final line of output.
   finish_check_line $rc
-  exit $?
 }
 LEASE_ID=""
-trap cleanup EXIT
+EXIT_HANDLER=cleanup
 
 # --- Preflight ---------------------------------------------------------------
 
@@ -306,7 +272,7 @@ log "Selected $(grep -c . "$EXPORT/expected-tests.txt") tests in $(cut -d/ -f1 "
 # memory-signal work so it sees memory the observer just freed.
 # See Homelab protocols/tart-lease/PROTOCOL.md
 
-vm_lease_acquire batty
+vm_lease_acquire batty || fail "tart-lease gave no slot"
 
 # --- Clone and boot ----------------------------------------------------------
 

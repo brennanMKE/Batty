@@ -49,8 +49,9 @@
 set -euo pipefail
 
 CHECK_LINE=""
-INTERRUPTED=0
 RESULTS_DIR=""
+# Runs EXIT_HANDLER on every way out, also when a signal comes while a function runs.
+source "${0:A:h}/exit-lib.zsh"
 finish_check_line() {
   local rc=$1
   if [[ -z "$CHECK_LINE" ]] && (( rc != 0 )); then
@@ -72,17 +73,7 @@ finish_check_line() {
   return $rc
 }
 # Until cleanup() takes over below, so a usage error still ends with a CHECK line.
-early_exit() {
-  local rc=$?
-  set +e
-  trap - EXIT
-  finish_check_line $rc
-  exit $?
-}
-trap early_exit EXIT
-trap 'INTERRUPTED=1; exit 129' HUP
-trap 'INTERRUPTED=1; exit 130' INT
-trap 'INTERRUPTED=1; exit 143' TERM
+EXIT_HANDLER=finish_check_line
 
 log()  { print -r -- "==> $*"; [[ -n "$RESULTS_DIR" && -d "$RESULTS_DIR" ]] && print -r -- "==> $*" >> "$RESULTS_DIR/summary.txt"; return 0; }
 fail() { print -r -- "!! $*" >&2; CHECK_LINE="CHECK REMOTE: ERROR ($*)"; exit 2; }
@@ -116,7 +107,7 @@ while (( $# )); do
     --if-needed) IF_NEEDED=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --expect) [[ "${2:-}" == */*=* ]] || fail "--expect needs <scenario>/<check>=<json>"; EXPECTS+=(--expect "$2"); shift 2 ;;
-    -h|--help) sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; trap - EXIT; exit 0 ;;
+    -h|--help) sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) fail "unknown argument: $1" ;;
   esac
 done
@@ -170,7 +161,7 @@ GOLDEN="$(tart-golden require --xcode 27.0)" || fail "tart-golden require --xcod
 [[ -d "$SLIDINGTABS_REPO/.git" ]] || fail "SlidingTabs repo not found at $SLIDINGTABS_REPO"
 
 if (( DRY )); then
-  for f in run-remote-loop-vm.sh remote-loop-belfry.sh remote-loop-scenarios.zsh vm-guest-remote.sh vm-lib.zsh vm-guest-broker.sh; do zsh -n "$REPO/tools/$f" || fail "zsh -n $f"; done
+  for f in run-remote-loop-vm.sh remote-loop-belfry.sh remote-loop-scenarios.zsh vm-guest-remote.sh exit-lib.zsh vm-lib.zsh vm-guest-broker.sh; do zsh -n "$REPO/tools/$f" || fail "zsh -n $f"; done
   python3 -I "$REPO/tools/remote-loop-check-selftest.py" >/dev/null || fail "remote-loop-check selftest"
   log "Preflight: zsh -n and the checker's self-test OK; golden $GOLDEN"
   CHECK_LINE="CHECK REMOTE: ERROR (dry run: nothing tested)"
@@ -214,10 +205,7 @@ stop_vm() {
 }
 
 cleanup() {
-  local rc=$?
-  set +e
-  trap - EXIT
-  trap '' INT TERM HUP
+  local rc=$1
   log "Cleaning up (exit $rc)"
   vm_lease_release
   stop_vm
@@ -225,9 +213,8 @@ cleanup() {
   [[ -n "$SHARE" ]] && rm -rf "$SHARE"
   (( LOCKED )) && rm -f "$LOCK"
   finish_check_line $rc
-  exit $?
 }
-trap cleanup EXIT
+EXIT_HANDLER=cleanup
 
 shlock -f "$LOCK" -p $$ || fail "another remote loop run holds the lock (pid $(cat "$LOCK" 2>/dev/null))"
 LOCKED=1
@@ -243,7 +230,7 @@ dirty=""; [[ -z "$(git -C "$REPO" status --porcelain -- tools)" ]] || dirty=" (t
 # The scripts come from this checkout, not from the tested commit. A green run
 # with other scripts than that commit's says nothing about them.
 own_tools=0
-git -C "$REPO" diff --quiet "$SHA" -- tools/run-remote-loop-vm.sh tools/remote-loop-check.py tools/vm-lib.zsh \
+git -C "$REPO" diff --quiet "$SHA" -- tools/run-remote-loop-vm.sh tools/remote-loop-check.py tools/{exit,vm}-lib.zsh \
   tools/remote-loop-belfry.sh tools/remote-loop-holder tools/vm-guest-{remote,broker,cli-relay}.sh tools/remote-loop-{scenarios.zsh,helper.py} && own_tools=1
 {
   print -r -- "ref=$REF"; print -r -- "sha=$SHA"; print -r -- "tools=$(git -C "$REPO" rev-parse HEAD)$dirty"
@@ -283,7 +270,7 @@ git -C "$SLIDINGTABS_REPO" archive -o "$SHARE/slidingtabs.tar" HEAD
 cp "$REPO"/tools/vm-guest-{remote,broker,cli-relay}.sh "$REPO"/tools/remote-loop-{scenarios.zsh,helper.py} "$SHARE/tools/"
 (( ${#WITH_BELFRY} )) && cp -R "$BELFRY_DIR" "$SHARE/belfry"
 
-vm_lease_acquire batty
+vm_lease_acquire batty || fail "tart-lease gave no slot"
 CLONE="$PREFIX-$RUN_ID"
 clone_deadline=$(( SECONDS + BUDGET_SECS ))
 log "Cloning $GOLDEN → $CLONE"

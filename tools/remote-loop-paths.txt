@@ -11,6 +11,7 @@ tools/remote-loop-belfry.sh
 tools/remote-loop-holder
 tools/vm-guest-broker.sh
 tools/vm-guest-cli-relay.sh
+tools/exit-lib.zsh
 tools/vm-lib.zsh
 tools/remote-loop-check.py
 tools/remote-loop-paths.txt

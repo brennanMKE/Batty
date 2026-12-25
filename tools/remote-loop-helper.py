@@ -344,6 +344,8 @@ def files(action, folder, *paths):
 
 
 if __name__ == "__main__":
+    if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)  # no traceback after the runner's last line
     what, rest = sys.argv[1], sys.argv[2:]
     if what == "relay":
         relay(int(rest[0]), int(rest[1]), rest[2])

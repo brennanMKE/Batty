@@ -24,6 +24,8 @@ tmo() { local s=$1; shift; /usr/bin/perl -e 'alarm shift; exec @ARGV' -- "$s" "$
 err() {
   print -r -- "GUEST-ERROR: $*"
   [[ -n "${D:-}" ]] && shot
+  # In a cleanup `exit` does nothing here (see exit-lib.zsh), and the caller waits on.
+  [[ "${EXIT_BEGUN:-0}" == 0 ]] || exec /bin/sh -c 'exit 3'
   exit 3
 }
 

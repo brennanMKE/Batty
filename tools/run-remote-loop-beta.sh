@@ -47,7 +47,7 @@ fi
 unset REMOTE_LOOP_CLEAN
 
 set -u
-zmodload zsh/datetime
+zmodload zsh/datetime zsh/system
 
 REPO="${0:A:h:h}"
 APP="/Applications/Batty Beta.app"
@@ -79,10 +79,12 @@ SLOW=(ask-unanswered show-unanswered unshown-many needs-you-alone server-back)
 STEP_SECS=420
 uid=$(/usr/bin/id -u)
 
-CHECK_LINE=""; INTERRUPTED=0; LOCKED=0; TOUCHED=0; RESULTS_DIR=""; D=""; BELFRY_SHA=""; APP_VERSION=""
+CHECK_LINE=""; LOCKED=0; OWN_COMMAND=0; TOUCHED=0; STEPPING=0; RESULTS_DIR=""; D=""; BELFRY_SHA=""; APP_VERSION=""
 log() { print -r -- "==> $*"; [[ -n "$RESULTS_DIR" ]] && print -r -- "==> $*" >> "$RESULTS_DIR/summary.txt"; return 0; }
 fail() { print -r -- "!! $*" >&2; CHECK_LINE="CHECK REMOTE-BETA: ERROR ($*)"; exit 2; }
 
+# Runs EXIT_HANDLER on every way out, also when a signal comes while a function runs.
+source "$REPO/tools/exit-lib.zsh"
 source "$REPO/tools/remote-loop-scenarios.zsh"
 
 # --- What the scenarios ask for ---------------------------------------------------
@@ -225,7 +227,32 @@ step_stop() {
 # Undoes a run, this one or one that was killed. Each part is tried whatever
 # happened to the others; what couldn't be undone is printed, and then what it
 # needs is kept, so the next run tries again.
-undo() { local left; left=$(undo_parts 2>> "$PRIVATE/undo.err"); [[ -n "$left" ]] && print -r -- "$left" || /bin/rm -rf "$PRIVATE"; }
+# `before` goes first: with it and without the rest, no run could undo this one.
+undo() {
+  local left
+  left=$(undo_parts 2>> "$PRIVATE/undo.err") || left+="${left:+$'\n'}undoing stopped half way"
+  if [[ -n "$left" ]]; then print -r -- "$left"; else /bin/rm -f "$PRIVATE/before"; /bin/rm -rf "$PRIVATE"; fi
+}
+# A runner that is killed leaves its subshells, which go on quitting the app or
+# undoing the run. Two at once would harm each other, so the next run lets them
+# finish. They have the command line of their runner, which it left in this file:
+# another runner without a parent, this one or one of exit-selftest.py, isn't
+# meant. Not a scenario either: undo ends that one.
+COMMAND="$PRIVATE.command"
+wait_for_killed_run() {
+  local deadline=$(( SECONDS + 240 )) killed="$(/bin/cat "$COMMAND" 2>/dev/null)" step pid parent command found
+  while [[ -n "$killed" ]]; do
+    found=""; step=$(/bin/cat "$PRIVATE/step.pid" 2>/dev/null)
+    while read -r pid parent command; do
+      [[ "$parent" == 1 && "$pid" != "$$" && "$pid" != "$step" && "$command" == "$killed" ]] && found=1
+    done < <(/bin/ps -axwwo pid=,ppid=,command=)
+    [[ -n "$found" ]] || break
+    (( SECONDS < deadline )) || return 1
+    /bin/sleep 0.5
+  done
+  OWN_COMMAND=1
+  read -r command < <(/bin/ps -wwo command= -p $$) && print -r -- "$command" > "$COMMAND"
+}
 # A run that stopped between opening a Session and learning its Tab knows only the
 # folder. The app may still be opening it.
 find_opening() {
@@ -240,11 +267,30 @@ find_opening() {
   done
   [[ -s "$D/opening.json" ]] || print -r -- "Batty Beta doesn't say whether the run's second Session is open"
 }
+# A run that stopped inside `remote open` or `remote attach` doesn't know the Tab.
+# `remote list` doesn't name it: Ctrl-C and SIGKILL end the run's server too. The
+# app's saved Tabs do, with the pin of their server, which only this run's has.
+find_remote_tabs() {
+  local tab pin=$(state pin)
+  [[ -n "$pin" ]] || return 0
+  # What the stopped command began can still be on its way, and the app saves its
+  # Tabs every 2 s.
+  [[ -z "$(app_pid)" ]] || /bin/sleep 4
+  for tab in $(/usr/bin/python3 -I -c '
+import json, sys
+def tabs(n):
+    if isinstance(n, dict): return [t for t in n.get("tabs") or []] + [x for k, v in n.items() if k != "tabs" for x in tabs(v)]
+    return [x for v in n for x in tabs(v)] if isinstance(n, list) else []
+print(*{t["id"] for t in tabs(json.load(open(sys.argv[1]))) if (t.get("remote") or {}).get("serverPin") == sys.argv[2]})' "$LAYOUT" "$pin" 2>/dev/null); do
+    /usr/bin/grep -qxF "$tab" "$PRIVATE/tabs" 2>/dev/null || print -r -- "$tab" >> "$PRIVATE/tabs"
+  done
+}
 undo_parts() {
   local tab was
   [[ -f "$PRIVATE/before" ]] || return 0
   D="$PRIVATE/undo"; /bin/mkdir -p "$D"
   step_stop
+  find_remote_tabs
   # Its Tabs can only be closed in the open app.
   [[ -n "$(app_pid)" || ( ! -s "$PRIVATE/tabs" && ! -s "$PRIVATE/opening" ) ]] || ( open_background; wait_json 30 "the app lists its first Tab" first-tab 'tabs()' list --json ) || print -r -- "Batty Beta didn't open to close the run's Tabs"
   if [[ -n "$(app_pid)" ]]; then
@@ -267,21 +313,31 @@ undo_parts() {
   return 0
 }
 
+# What `swap` closed and hasn't opened again, in this run or one that was killed.
+REOPEN="$KEPT/reopen"
+reopen_app() {
+  [[ -e "$REOPEN" ]] || return 0
+  [[ -n "$(app_pid)" ]] || ( D=""; open_background ) > /dev/null || return 1
+  /bin/rm -f "$REOPEN"
+}
+
 cleanup() {
-  local rc=$? left line
-  [[ "$ZSH_SUBSHELL" == 0 ]] || return $rc
-  trap - EXIT; trap '' INT TERM HUP
+  local rc=$1 left line
+  # A signal can come before the step's pid is saved.
+  (( STEPPING )) && [[ ! -s "$PRIVATE/step.pid" && -n "${!:-}" ]] && print -r -- $! > "$PRIVATE/step.pid"
   if (( TOUCHED )); then
     log "Putting Batty Beta back as it was"
-    left=$(undo 2>&1)
+    left=$(undo 2>&1) || left+="${left:+$'\n'}undoing stopped half way"
     if [[ -n "$left" ]]; then
       for line in "${(@f)left}"; do log "NOT UNDONE: $line"; done
       if (( rc == 0 )); then
-        rc=2; CHECK_LINE="CHECK REMOTE-BETA: ERROR (Batty Beta isn't as it was: ${${(f)left}[1]})"
-        judge "${STEP_ERRORS[@]}" --step-error "collect=Batty Beta isn't as it was: ${${(f)left}[1]}" >/dev/null 2>&1
+        rc=2; CHECK_LINE="CHECK REMOTE-BETA: ERROR (Batty Beta isn't as it was: ${left%%$'\n'*})"
+        judge "${STEP_ERRORS[@]}" --step-error "collect=Batty Beta isn't as it was: ${left%%$'\n'*}" >/dev/null 2>&1
       fi
     fi
   fi
+  (( ! LOCKED )) || reopen_app || log "NOT UNDONE: Batty Beta didn't start again"
+  (( OWN_COMMAND )) && /bin/rm -f "$COMMAND"
   (( LOCKED )) && /bin/rm -f "$LOCK"
   if [[ -z "$CHECK_LINE" ]]; then
     if (( INTERRUPTED )); then CHECK_LINE="CHECK REMOTE-BETA: ERROR (interrupted)"; else CHECK_LINE="CHECK REMOTE-BETA: ERROR (aborted, exit $rc)"; rc=2; fi
@@ -291,15 +347,9 @@ cleanup() {
     print -r -- "$CHECK_LINE" >> "$RESULTS_DIR/summary.txt"
   fi
   print -r -- "$CHECK_LINE"
-  exit $rc
+  return $rc
 }
-trap cleanup EXIT
-trap_signals() {
-  trap 'INTERRUPTED=1; exit 129' HUP
-  trap 'INTERRUPTED=1; exit 130' INT
-  trap 'INTERRUPTED=1; exit 143' TERM
-}
-trap_signals
+EXIT_HANDLER=cleanup
 
 # --- Arguments and checks --------------------------------------------------------------
 
@@ -314,7 +364,7 @@ while (( $# )); do
     --expect) [[ "${2:-}" == */*=* ]] || fail "--expect needs <scenario>/<check>=<json>"; EXPECTS+=(--expect "$2"); shift 2 ;;
     --abort) ABORT="${2:?--abort needs a scenario}"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) /usr/bin/sed -n '2,/^$/p' "$0" | /usr/bin/sed 's/^# \{0,1\}//'; trap - EXIT; exit 0 ;;
+    -h|--help) /usr/bin/sed -n '2,/^$/p' "$0" | /usr/bin/sed 's/^# \{0,1\}//'; EXIT_HANDLER=""; exit 0 ;;
     *) fail "unknown argument: $1" ;;
   esac
 done
@@ -330,6 +380,7 @@ done
 [[ -z "$(/usr/bin/env | /usr/bin/grep -E '^(BELFRY|BATTY)_')" ]] || fail "refusing: BELFRY_* or BATTY_* variables are set"
 /usr/bin/shlock -f "$LOCK" -p $$ || fail "another run on this Mac holds the lock (pid $(/bin/cat "$LOCK" 2>/dev/null))"
 LOCKED=1
+wait_for_killed_run || fail "a run that was killed still goes on"
 
 PREVIOUS="$KEPT/Batty Beta.app"
 bundle_id() { /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null; }
@@ -337,6 +388,10 @@ version_of() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c
 team_of() { /usr/bin/codesign -dv "$1" 2>&1 | /usr/bin/sed -n 's/^TeamIdentifier=//p'; }
 [[ -d "$APP" || ! -d "$PREVIOUS" ]] || { log "Batty Beta is missing; putting back the one a stopped run kept"; /bin/mv "$PREVIOUS" "$APP"; }
 [[ "$(bundle_id "$APP")" == "$BUNDLE_ID" ]] || fail "refusing: $APP isn't Batty Beta"
+if [[ -e "$REOPEN" ]]; then
+  log "Opening Batty Beta again, which a killed run closed"
+  reopen_app || fail "Batty Beta doesn't start"
+fi
 
 # launchd starts it by a path relative to the app, so its name alone doesn't say
 # whose it is; launchd does. One that replaced itself has the whole path.
@@ -359,7 +414,8 @@ programs=$(in_use) || fail "can't tell whether Batty Beta is in use"
 [[ "$(setting "$KEEP_KEY")" != 0 ]] || fail "refusing: Keep terminals running is off, so a restart would end the terminals in Batty Beta"
 if [[ -f "$PRIVATE/before" ]]; then
   log "Undoing what a killed run left"
-  left=$(undo); [[ -z "$left" ]] || fail "an earlier run isn't undone: ${${(f)left}[1]}"
+  exit_ignore_signals; left=$(undo) || left+="undoing stopped half way"; exit_trap_signals
+  [[ -z "$left" ]] || fail "an earlier run isn't undone: ${left%%$'\n'*}"
 fi
 
 gateway_gone || fail "refusing: Batty Beta has a gateway of its own, so Remote Terminals is in use there"
@@ -381,7 +437,7 @@ if [[ -n "$NEW_APP" ]]; then
 fi
 (( ! RESTORE )) || [[ -d "$PREVIOUS" ]] || fail "--restore-app: no app is kept"
 if (( DRY )); then
-  for f in run-remote-loop-beta.sh remote-loop-scenarios.zsh remote-loop-belfry.sh; do /bin/zsh -n "$REPO/tools/$f" || fail "zsh -n $f"; done
+  for f in run-remote-loop-beta.sh exit-lib.zsh remote-loop-scenarios.zsh remote-loop-belfry.sh; do /bin/zsh -n "$REPO/tools/$f" || fail "zsh -n $f"; done
   /usr/bin/python3 -I "$REPO/tools/remote-loop-check-selftest.py" >/dev/null || fail "remote-loop-check selftest"
   /usr/bin/python3 -I "$REPO/tools/remote-loop-helper-selftest.py" >/dev/null || fail "remote-loop-helper selftest"
   log "Batty Beta $(version_of "$APP") is free to use"
@@ -396,21 +452,25 @@ swap() {
   local staged="$KEPT/new.app" was=$(app_pid)
   /bin/mkdir -p "${staged:h}"; /bin/rm -rf "$staged"
   /usr/bin/ditto "$1" "$staged" || fail "copying $1"
-  trap '' INT TERM HUP
+  exit_ignore_signals
+  [[ -z "$was" ]] || : > "$REOPEN"
   ( quit_app ) || fail "Batty Beta didn't quit"
-  /bin/rm -rf "$PREVIOUS" || fail "removing the app kept before"
+  # Moved first: a kept app that is half removed could still be restored.
+  /bin/rm -rf "$KEPT/old.app"
+  [[ ! -e "$PREVIOUS" ]] || /bin/mv "$PREVIOUS" "$KEPT/old.app" || fail "removing the app kept before"
   # Stopped between the two, the next run puts the kept one back.
   /bin/mv "$APP" "$PREVIOUS" && /bin/mv "$staged" "$APP" || { [[ -d "$APP" ]] || /bin/mv "$PREVIOUS" "$APP"; fail "installing $1"; }
   if ( D=""; open_background ); then
     [[ -n "$was" ]] || ( quit_app )
+    /bin/rm -rf "$REOPEN" "$KEPT/old.app"
     log "Installed Batty Beta $(version_of "$APP"); kept $(version_of "$PREVIOUS")"
-    trap_signals
+    exit_trap_signals
     return 0
   fi
   ( quit_app ); /bin/rm -rf "$staged"
   /bin/mv "$APP" "$staged" && /bin/mv "$PREVIOUS" "$APP" || fail "the new Batty Beta doesn't answer batty ping, and the old one couldn't go back; it is $PREVIOUS"
   /bin/rm -rf "$staged"
-  [[ -n "$was" ]] && ( open_background )
+  reopen_app
   fail "the new Batty Beta doesn't answer batty ping; the old one is back"
 }
 if (( RESTORE )); then
@@ -442,14 +502,15 @@ RELAY_PORT=$(/usr/bin/python3 -I -c 'import socket; s = socket.socket(); s.bind(
 helper settings save "$BUNDLE_ID" "$PRIVATE/settings.plist" || fail "saving Batty Beta's settings"
 helper files save "$PRIVATE/files" "${GATEWAY_FILES[@]}" || fail "saving the gateway's files"
 # Last, and whole or not at all: with it, everything above is there to undo from.
-{ [[ -n "$(app_pid)" ]] && print running || print closed; } > "$PRIVATE/before.part" && /bin/mv "$PRIVATE/before.part" "$PRIVATE/before" || fail "saving Batty Beta's state"
 TOUCHED=1
+{ [[ -n "$(app_pid)" ]] && print running || print closed; } > "$PRIVATE/before.part" && /bin/mv "$PRIVATE/before.part" "$PRIVATE/before" || fail "saving Batty Beta's state"
 
 # step <name> <command...>: in a process of its own, so `err` ends only that step.
 detail=""
 step() {
   local name=$1 out="$R/host/step-$1.out" began=$SECONDS rc=0; shift
-  ( trap - EXIT INT TERM HUP; "$@" ) > "$out" 2>&1 &
+  STEPPING=1
+  ( trap - EXIT INT TERM HUP; print -r -- $sysparams[pid] > "$PRIVATE/step.pid"; "$@" ) > "$out" 2>&1 &
   STEP_PID=$!
   print -r -- $STEP_PID > "$PRIVATE/step.pid"
   while kill -0 $STEP_PID 2>/dev/null && (( SECONDS - began < STEP_SECS )); do sleep 0.5; done
@@ -459,6 +520,7 @@ step() {
     detail="timeout: $name took more than ${STEP_SECS}s"
   fi
   wait $STEP_PID || rc=$?
+  STEPPING=0
   /bin/rm -f "$PRIVATE/step.pid"
   if (( rc != 0 )) && [[ -z "$detail" ]]; then
     detail="$(/usr/bin/grep '^GUEST-ERROR: ' "$out" | /usr/bin/tail -1 | /usr/bin/cut -c 14-300)"

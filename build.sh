@@ -86,10 +86,11 @@ set -- "${ARGS[@]}"
 
 ACTION="${1:-build}"
 
-# Set while run_check owns a stage, so a signal still ends the output with
-# that stage's CHECK line. zsh does not run an EXIT trap on an uncaught fatal
-# signal; turning these into plain exits also makes the Active.xcconfig
-# restore below run on Ctrl-C (same pattern as tools/run-ui-tests-vm.sh).
+# Runs `cleanup` on every way out, also when a signal comes while a function runs.
+source "$REPO/tools/exit-lib.zsh"
+
+# Set while run_check owns a stage, so an interrupted run still ends with that
+# stage's CHECK line.
 CHECK_STAGE=""
 WATCHER=""
 stop_watcher() {
@@ -98,14 +99,49 @@ stop_watcher() {
     wait "$WATCHER" 2>/dev/null || true
     WATCHER=""
 }
-on_signal() {
-    stop_watcher
-    [[ -n "$CHECK_STAGE" ]] && print "CHECK ${(U)CHECK_STAGE}: ERROR (interrupted)"
-    exit "$1"
+
+log() { print -r -- "==> $*"; }
+
+# run_tool <cmd...>: in the background and waited for, because zsh runs a signal
+# trap only after a foreground command has ended, which for a build can be
+# minutes. Its output goes to TOOL_LOG if that is set, and with VERBOSE
+# to both.
+TOOL_LOG=""
+run_tool() {
+    local rc=0
+    if [[ -z "$TOOL_LOG" ]]; then
+        group_start "$@"
+    elif (( VERBOSE )); then
+        # pipefail, so the status is the command's.
+        group_start /bin/zsh -f -o pipefail -c 'log=$1; shift; "$@" 2>&1 | /usr/bin/tee "$log"' build.sh "$TOOL_LOG" "$@"
+    else
+        group_start /bin/zsh -f -c 'log=$1; shift; exec "$@" > "$log" 2>&1' build.sh "$TOOL_LOG" "$@"
+    fi
+    wait "$GROUP_PID" || rc=$?
+    # What it left running is not ours to end: a build service serves other builds.
+    GROUP_PID=""
+    return $rc
 }
-trap 'on_signal 129' HUP
-trap 'on_signal 130' INT
-trap 'on_signal 143' TERM
+
+# The Active.xcconfig found on entry is put back once SAVED is set; only after
+# the build has ended, which could still read the file, and not over a change
+# that somebody made meanwhile: then it isn't what select_variant wrote.
+ACTIVE_XCCONFIG="$REPO/Configuration/Active.xcconfig"
+ACTIVE_XCCONFIG_SAVED=0
+ACTIVE_XCCONFIG_BACKUP=""
+ACTIVE_XCCONFIG_OURS=""
+cleanup() {
+    stop_watcher
+    group_adopt
+    group_end build
+    if (( ACTIVE_XCCONFIG_SAVED )) && [[ -z "$ACTIVE_XCCONFIG_OURS" || "$(cat "$ACTIVE_XCCONFIG" 2>/dev/null)" == "$ACTIVE_XCCONFIG_OURS" ]]; then
+        if [[ -n "$ACTIVE_XCCONFIG_BACKUP" ]]; then cp "$ACTIVE_XCCONFIG_BACKUP" "$ACTIVE_XCCONFIG"; else rm -f "$ACTIVE_XCCONFIG"; fi
+    fi
+    [[ -n "$ACTIVE_XCCONFIG_BACKUP" ]] && rm -f "$ACTIVE_XCCONFIG_BACKUP"
+    (( INTERRUPTED )) && [[ -n "$CHECK_STAGE" ]] && print "CHECK ${(U)CHECK_STAGE}: ERROR (interrupted)"
+    return $1
+}
+EXIT_HANDLER=cleanup
 
 # run_check <stage> <xcresult-or-empty> <cmd...>: run cmd with its output
 # captured to build/checks/, then let tools/check-report.py print the tail and
@@ -128,11 +164,9 @@ run_check() {
         python3 "$REPO/tools/unit-watch.py" --parent $$ --log "$log" </dev/null >/dev/null 2>&1 &
         WATCHER=$!
     fi
-    if (( VERBOSE )); then
-        "$@" 2>&1 | tee "$log" || rc=$?
-    else
-        "$@" >"$log" 2>&1 || rc=$?
-    fi
+    TOOL_LOG="$log"
+    run_tool "$@" || rc=$?
+    TOOL_LOG=""
     if [[ -n "$WATCHER" ]] && grep -q '^ended=yes$' "$stalled" 2>/dev/null; then
         # It ended the run and is making sure that no process of it is left.
         wait "$WATCHER" 2>/dev/null || true
@@ -161,13 +195,9 @@ if [[ "$ACTION" == "ui-typecheck" ]]; then
     # -showBuildSettings`, not guessed) so it neither rejects code the VM
     # would accept nor accepts code the VM would reject.
     #
-    # Dispatched here, before the Active.xcconfig snapshot/restore block
-    # below, and not through the `case` statement further down: this action
-    # reads no xcconfig (swiftc never does) and must not write to
-    # Configuration/Active.xcconfig either. The snapshot/restore block's own
-    # EXIT trap unconditionally re-copies the file when one exists --
-    # falling through to that trap would rewrite Active.xcconfig's mtime on
-    # every run and could clobber a concurrent variant switch.
+    # Dispatched here, before the Active.xcconfig snapshot below: this action
+    # reads no xcconfig (swiftc never does), and restoring the file would
+    # change its mtime and could clobber a concurrent variant switch.
     if ! command -v xcrun >/dev/null 2>&1; then
         print "CHECK UI-TYPECHECK: ERROR (xcrun not found -- install Xcode command line tools)"
         exit 2
@@ -197,33 +227,22 @@ if [[ "$ACTION" == "ui-typecheck" ]]; then
 fi
 
 # Snapshot Active.xcconfig exactly as found (including "absent" -- a fresh
-# clone has none, and App.xcconfig's #include? tolerates that) and restore
-# it on every exit path, whatever happens. Same pattern and reasoning as
-# scripts/build-beta.sh.
-ACTIVE_XCCONFIG="$REPO/Configuration/Active.xcconfig"
-ACTIVE_XCCONFIG_EXISTED=0
-ACTIVE_XCCONFIG_BACKUP=""
+# clone has none, and App.xcconfig's #include? tolerates that); cleanup
+# restores it on every exit path.
 if [[ -f "$ACTIVE_XCCONFIG" ]]; then
-    ACTIVE_XCCONFIG_EXISTED=1
     ACTIVE_XCCONFIG_BACKUP="$(mktemp "${TMPDIR:-/tmp}/batty-active-xcconfig.XXXXXX")"
     cp "$ACTIVE_XCCONFIG" "$ACTIVE_XCCONFIG_BACKUP"
 fi
-restore_active_xcconfig() {
-    # Capture the triggering status first and re-exit with it, so a Ctrl-C
-    # or a build failure is not masked by the trap's own last command.
-    local exit_status=$?
-    if (( ACTIVE_XCCONFIG_EXISTED )); then
-        cp "$ACTIVE_XCCONFIG_BACKUP" "$ACTIVE_XCCONFIG"
-        rm -f "$ACTIVE_XCCONFIG_BACKUP"
-    else
-        rm -f "$ACTIVE_XCCONFIG"
-    fi
-    exit "$exit_status"
+ACTIVE_XCCONFIG_SAVED=1
+# Before an `exec`, which runs no cleanup. The file is unchanged so far.
+drop_snapshot() {
+    ACTIVE_XCCONFIG_SAVED=0
+    [[ -z "$ACTIVE_XCCONFIG_BACKUP" ]] || rm -f "$ACTIVE_XCCONFIG_BACKUP"
 }
-trap restore_active_xcconfig EXIT
 
 select_variant() {
     "$REPO/scripts/set-environment.sh" "$1" >/dev/null
+    ACTIVE_XCCONFIG_OURS="$(<"$ACTIVE_XCCONFIG")"
 }
 
 
@@ -237,18 +256,14 @@ case "$ACTION" in
         # and ad hoc signing for the guest build.
         shift
         print "==> UI tests (Beta, in a Tart VM) via tools/run-ui-tests-vm.sh"
-        # exec skips the EXIT trap. The file itself is unchanged so far, so there is nothing to put back.
-        trap - EXIT
-        [[ -n "$ACTIVE_XCCONFIG_BACKUP" ]] && rm -f "$ACTIVE_XCCONFIG_BACKUP"
+        drop_snapshot
         exec "$REPO/tools/run-ui-tests-vm.sh" "$@"
         ;;
 
     package)
         shift
         print "==> packaging Batty Beta via scripts/build-beta.sh"
-        # exec skips the EXIT trap. The file itself is unchanged so far, so there is nothing to put back.
-        trap - EXIT
-        [[ -n "$ACTIVE_XCCONFIG_BACKUP" ]] && rm -f "$ACTIVE_XCCONFIG_BACKUP"
+        drop_snapshot
         exec "$REPO/scripts/build-beta.sh" "$@"
         ;;
 
@@ -316,7 +331,7 @@ case "$ACTION" in
         shift
         select_variant Prod
         print "==> xcodebuild ${@:-build} (Prod — release only)"
-        xcodebuild \
+        run_tool xcodebuild \
             -workspace "$WORKSPACE" \
             -scheme "$PROD_SCHEME" \
             -destination "$DESTINATION" \
@@ -326,7 +341,7 @@ case "$ACTION" in
     run)
         select_variant Beta
         print "==> xcodebuild build (Beta), then launch"
-        xcodebuild \
+        run_tool xcodebuild \
             -workspace "$WORKSPACE" \
             -scheme "$BETA_SCHEME" \
             -destination "$DESTINATION" \
@@ -354,7 +369,7 @@ case "$ACTION" in
     *)
         select_variant Beta
         print "==> xcodebuild $* (Beta)"
-        xcodebuild \
+        run_tool xcodebuild \
             -workspace "$WORKSPACE" \
             -scheme "$BETA_SCHEME" \
             -destination "$DESTINATION" \

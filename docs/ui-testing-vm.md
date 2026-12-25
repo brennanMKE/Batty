@@ -125,7 +125,7 @@ summarized by Haiku on failure; this replaced the old `grep … | tail -20` of t
 always ends with `CHECK UI: PASSED (N tests)`, `CHECK UI: FAILED (…)` or `CHECK UI: ERROR (…)`. It
 exits 0 on pass, 1 on a test or build failure, and 2 when a host precondition fails or any step
 aborts the script (a `set -e` failure in `git archive`, `tart-lease`, `tart clone`, …, reported as
-`CHECK UI: ERROR (aborted, exit N)`), so a caller can tell "could not run" from "tests failed". An
+`CHECK UI: ERROR (aborted, exit N)`; `tools/exit-lib.zsh`, #1297), so a caller can tell "could not run" from "tests failed". An
 interrupted run prints `CHECK UI: ERROR (interrupted)` and keeps its signal status (129/130/143).
 When a result file didn't come back from the guest, the runner logs `Results pull from the guest
 failed (…): <cause>`, prints `==> not retrieved from the guest: <names>` before the counts line,
@@ -389,9 +389,8 @@ the file extension) and strips the `_<n>_<UUID>` Xcode appends.
    `broker-diagnostics.log`, an `app-warnings.log` (errors/faults/SwiftUI/AttributeGraph and
    `AppXPCCoordinator`/`BrokerAgentController` messages from the guest's unified log), a
    `sandbox-denials.log`, and any `Batty*.ips` crash reports.
-8. **Cleanup** on `EXIT`, and on `INT`/`TERM`/`HUP` too — zsh does not run an `EXIT` trap when
-   killed by an uncaught fatal signal, so each of those three is trapped explicitly and turned
-   into `exit <code>`, which does trigger it. Order: bounded-kill the local `tart exec` test
+8. **Cleanup** on every way out, `INT`/`TERM`/`HUP` too, once and with further signals ignored
+   (`tools/exit-lib.zsh`, #1297). Order: bounded-kill the local `tart exec` test
    process if it's still running (kill, then poll `kill -0` for up to ~30s before escalating to
    `KILL` — never an unbounded `wait`), `tart stop --timeout 30` the clone (tart's own bound on
    graceful-then-forceful shutdown, confirmed via `tart stop --help`), bounded-kill the
@@ -869,7 +868,7 @@ still be the file that A wrote.
 **One run at a time in the work folder.** A run that builds takes the lock `build/sparkle-tests/work.lock`,
 or ends with `CHECK SPARKLE: ERROR (another run, or a build that it left, uses …)`. The build inherits the
 lock, so after a `kill -9` of the runner it holds until that build has ended. An interrupted runner ends its
-build, by the process group that it started, before it exits. `tools/sparkle-runner-selftest.py` tests this
+build, by the process group that it started, before it exits (`tools/exit-lib.zsh`). `tools/sparkle-runner-selftest.py` tests this
 with a stand-in for the build; it signs nothing.
 
 `--packages-only` builds and keeps the packages without a VM and ends with `CHECK SPARKLE: ERROR (packages
@@ -1076,8 +1075,9 @@ since each takes about two minutes; a server makes only six new terminals a minu
 others: they restart the app and freeze or end the server, which ends an open question. `notRun` says that it was
 left out. The VM runner always runs them.
 
-**What it changes, and puts back** also after a failure or a signal. After a `kill -9`, the next run does it
-first, from `$TMPDIR/batty-remote-loop-beta`:
+**What it changes, and puts back** also after a failure or a signal; a second Ctrl-C is ignored meanwhile. After
+a `kill -9`, the next run does it first, from `$TMPDIR/batty-remote-loop-beta`. It waits until what the killed
+one left has ended, and opens Batty Beta again if `--app` had closed it:
 
 - the gateway's launchd job, bootstrapped from a plist of the run's own with `BELFRY_CLIENT_HOME`;
 - all of Batty Beta's settings about remote terminals: the two that the run turns on, and what the app notes by

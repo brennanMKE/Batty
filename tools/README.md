@@ -30,6 +30,22 @@ paths under `build/` (`scripts/release-cleanup.sh`, #0721).
 `notary-auth-selftest.py` checks the shared notary login (`scripts/notary-auth.sh`, #1078)
 with a fake `xcrun`, so it never contacts Apple.
 
+## exit-lib.zsh (#1297)
+
+One cleanup on every way out of a zsh script: at the end, after `fail`, `set -e` or a signal. `build.sh`
+and the four runners source it. A script sets `EXIT_HANDLER=<function>` and no `EXIT`, `INT`, `TERM` or
+`HUP` traps of its own. `group_start` and `group_end` run a build in a process group and end all of it.
+
+```bash
+python3 -I tools/exit-selftest.py self                   # that it cleans up after itself
+python3 -I tools/exit-selftest.py build ui-vm loop-vm    # about five minutes
+python3 -I tools/exit-selftest.py loop-beta              # about ten minutes
+```
+
+`exit-selftest.py` interrupts copies of the real scripts in a temporary folder, with stand-ins for
+`xcodebuild`, `tart` and Batty Beta. It builds nothing, uses no VM and touches nothing of the user's. Run
+it after a change to one of these scripts.
+
 ## run-remote-loop-beta.sh (#1251)
 
 Tests remote terminals on this Mac in about three minutes: the installed Batty Beta against a throwaway
