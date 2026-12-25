@@ -80,6 +80,10 @@ public nonisolated enum RemoteTerminalRequest: Sendable, Equatable {
     /// A Project's slot: reconnects to this Mac's running terminal with the
     /// slot's labels, observes one another device made, else creates one.
     case projectSlot(ProjectSlotRequest)
+    /// A terminal of a running Project, whoever started it. The server is
+    /// asked before every attach, and `RunMemberControl` decides the role.
+    /// Never creates one.
+    case runMember(terminalID: String)
 }
 
 /// A Project Tab's terminal on its server, found again by labels.

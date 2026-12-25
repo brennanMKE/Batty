@@ -125,7 +125,7 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
 /// once `heldOutputLimit` bytes queue behind it, or `heldReplayFallback`
 /// after `replayEnd`, the replay is drawn at whatever grid the surface has.
 ///
-/// A restored Tab that hasn't been shown listens: it attaches without a size,
+/// A restored Tab, or one of a running Project, that hasn't been shown listens: it attaches without a size,
 /// as controller only when nobody else is, and its output is read for alerts
 /// and modes and then dropped (`RemoteOutputListener`). At the first size a Tab
 /// in control keeps its stream, and with it whatever a program asked for, and a
@@ -303,6 +303,33 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The snapshot keeps controller, though the Tab is an observer, because
     /// only the restore's probe or a 4002 lowered it; a later launch asks again.
     private var keepsSavedController = false
+    /// What this Tab knows of its own stream as controller. Only a Tab of a
+    /// running Project asks: control by this Mac's key can be another app's.
+    private enum OwnControl {
+        /// Never had it, or gave it up or lost it to somebody.
+        case none
+        /// An attach as controller that the server hasn't confirmed. `since` is
+        /// when it was sent, or when the stream before it dropped. `had`: an
+        /// earlier stream of this Tab was confirmed.
+        case opening(since: RemoteSentCreate.Moment, had: Bool)
+        case held
+        /// The connection dropped, and nobody is known to have taken it.
+        case dropped(since: RemoteSentCreate.Moment, had: Bool)
+    }
+    private var ownControl = OwnControl.none
+    /// Belfry pings a stream every 20 s and drops it when no answer comes in
+    /// 10 s, so it doesn't count a lost one for longer than this.
+    static let lostStreamLimit: TimeInterval = 45
+    /// Since when the server, back after a longer absence, says that this
+    /// Mac's key has control. It may still count this Tab's old stream.
+    private var ownKeySeenAt: RemoteSentCreate.Moment?
+    /// A Tab of a running Project watches since then, because this Mac's key had
+    /// control. If that was the lost stream of a Tab closed here, the server
+    /// soon says that nobody has it.
+    private var watchesOwnKeySince: RemoteSentCreate.Moment?
+    /// A Tab of a running Project that listens and found its terminal in use
+    /// asks for control again when it is first shown.
+    private var asksAgainWhenShown = false
     private var slotResolution: SlotResolution?
     private var isNewTerminalUncertain = false
     private var observedSlot: ObservedSlot?
@@ -509,6 +536,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             restoring = true
         case .projectSlot:
             role = .controller
+        case .runMember(let id):
+            terminalID = id
+            role = .controller
         }
         if isAgreed { agreedTerminalID = terminalID }
         self.isAgreedToControl = isAgreedToControl
@@ -522,7 +552,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
 
     deinit {
         network?.unregister(id: ObjectIdentifier(self))
-        if isRestored { controls?.listens.leave(pin: server.pin, tabID: tabID) }
+        if listensUnshown { controls?.listens.leave(pin: server.pin, tabID: tabID) }
         _ = programRequests.endStream()
         controlLookup?.cancel()
         retryTask?.cancel()
@@ -607,19 +637,28 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     /// Connects once the surface has a size, so a create gets the Pane's grid.
-    /// Until then a restored Tab waits for its turn to listen.
+    /// Until then a Tab whose program may run already waits for its turn to listen.
     func start() {
         let (ready, waits) = lock.withLock { () -> (Bool, Bool) in
             guard !requested, !closed else { return (false, false) }
             requested = true
-            return (viewport != nil, viewport == nil && isRestored)
+            return (viewport != nil, viewport == nil && listensUnshown)
         }
         if ready { begin() }
         if waits { controls?.listens.add(self, pin: server.pin, tabID: tabID) }
     }
 
-    private var isRestored: Bool {
-        if case .restore = request { true } else { false }
+    /// The Tab's program may be running already, so it listens for bells
+    /// before it is shown.
+    private var listensUnshown: Bool {
+        switch request {
+        case .restore, .runMember: true
+        case .create, .attach, .projectSlot: false
+        }
+    }
+
+    private var isRunMember: Bool {
+        if case .runMember = request { true } else { false }
     }
 
     private func begin() {
@@ -629,7 +668,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             if let showing = startShowingLocked() { return (nil, showing) }
             return (connectToDrawLocked(), nil)
         }
-        if isRestored { controls?.listens.leave(pin: server.pin, tabID: tabID) }
+        if listensUnshown { controls?.listens.leave(pin: server.pin, tabID: tabID) }
         if let snapshot { onStateChange(snapshot) }
         if let showing { openHistory(showing: showing) }
     }
@@ -669,6 +708,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
               let began = unansweredSince, clock.uptime - began >= RemoteNetworkCoordinator.settle else { return false }
         streamHandle?.close()
         streamHandle = nil
+        noteStreamDroppedLocked()
         // 0 tells the probe that no stream was ever opened.
         if generation > 0 { generation += 1 }
         if listening == .opening {
@@ -685,7 +725,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var makesTerminal: Bool {
         switch request {
         case .create, .projectSlot: true
-        case .attach, .restore: false
+        case .attach, .restore, .runMember: false
         }
     }
 
@@ -810,7 +850,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             self.onScreen = onScreen
             if onScreen, Self.isOver(connection) { overWasShown = true }
         }
-        if isRestored { controls?.listens.setOnScreen(onScreen, pin: server.pin, tabID: tabID) }
+        if listensUnshown { controls?.listens.setOnScreen(onScreen, pin: server.pin, tabID: tabID) }
         guard makesTerminal, lock.withLock({ !closed && terminalID == nil }) else { return }
         creates.setOnScreen(onScreen, tabID: tabID)
     }
@@ -831,7 +871,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             (workingDirectory, command, labels, tags, terminalDescription) = (folder, run, its, given, text)
         case .projectSlot(let slot):
             (workingDirectory, command, labels, tags, terminalDescription) = (slot.workingDirectory, nil, slot.labels, slot.tags, slot.terminalDescription)
-        case .attach, .restore:
+        case .attach, .restore, .runMember:
             return .over
         }
         // A try is cancelled under the same lock, so either before its
@@ -1382,6 +1422,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             guard !overWasShown else { return nil }
             let savedRole: TerminalRole = switch connection {
             case .stopped(.released), .stopped(.displaced): .observer
+            // Else the next launch would take control from another app of this Mac.
+            case _ where isRunMember && !hadControlLocked: .observer
             default: keepsSavedController ? .controller : role
             }
             return (terminalID, savedRole, isAgreedLocked, isAgreedLocked && isAgreedToControl)
@@ -1404,15 +1446,26 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// holds it. A controller attach uses `ifUncontrolled` when the server
     /// offers it. An agreed Tab that wasn't live yet has nothing to come back
     /// to, so without `ifUncontrolled` it only observes, and so it does at its
-    /// first attach when another program with this Mac's key has control.
+    /// first attach when another program with this Mac's key has control. For a Tab
+    /// of a running Project `RunMemberControl` decides, and without
+    /// `ifUncontrolled` it only observes.
     private func probeRole(wanted: TerminalRole, restoring: Bool) async -> ProbeOutcome {
         let label = restoring ? "restore probe" : "reconnect probe"
         lock.withLock { probeNetworkFailure = nil }
         guard case .connected(let ack) = await awaitHelper() else { return .retry }
-        let myKeyHash: String? = if case .ready(let key) = ack.key { key.pin } else { nil }
+        let ackKeyHash: String? = if case .ready(let key) = ack.key { key.pin } else { nil }
         let (known, agreed, firstAttach, neverOpened) = lock.withLock { (terminalID, isAgreedLocked, !wasLive, generation == 0) }
         guard let terminalID = known else { return .gone }
         let toControl = isAgreedToControl
+        var device: DeviceInfo?
+        if isRunMember {
+            // At each attach: the server's user can change what this Mac may do.
+            switch await answer(to: .device(server.target)) {
+            case .success(.device(let info)): device = info
+            case .success: return .stop(.unavailable(.other("The server answered a device request with something else.")))
+            case .failure(let error): return probeFailed(error)
+            }
+        }
         let reply: GatewayReply
         do throws(GatewayCallError) {
             reply = try await channel.call(.terminals(server.target, labels: [:]))
@@ -1421,13 +1474,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): listing not permitted; attaching as observer")
                 return .attach(.observer)
             }
-            switch RemoteStopReason.classify(.failed(error)) {
-            case .stop(let reason): return .stop(reason)
-            case .retry, .observe, .reconnectNow:
-                lock.withLock { probeNetworkFailure = Self.networkFailure(error) }
-                return .retry
-            }
+            return probeFailed(error)
         }
+        let myKeyHash = device?.keyHash ?? ackKeyHash
         guard case .terminals(let list) = reply else {
             return .stop(.unavailable(.other("The server answered a terminal list with something else.")))
         }
@@ -1445,7 +1494,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             return .stop(.notOwn(RemoteSlotOrigin.of(info.creator)))
         }
         let control = RemoteAttachRole.control(of: info, myKeyHash: myKeyHash)
-        let controlInfo = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed, toControl: toControl)
+        let runMember = device.map { device in
+            let (hadControl, mayRemain) = lock.withLock { (hadControlLocked, ownStreamMayRemainLocked) }
+            return RunMemberControl.of(info, device: device, hadControl: hadControl, ownStreamMayRemain: mayRemain)
+        }
+        let controlInfo = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed, toControl: toControl, runMember: runMember)
         let mayControl = myKeyHash == nil || RemoteTerminalOwnership.mayControl(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed)
         // Take Control, not Start My Own, where the user allowed it.
         let observed = mayControl ? nil : ObservedSlot.of(info, myKeyHash: myKeyHash, myClient: clientName)
@@ -1463,6 +1516,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): state=\(name, privacy: .public) (unknown), not attaching")
             return .stop(.unavailable(.other(String(localized: "The terminal is in a state this version of Batty doesn't know (\(name)), so it can't be shown here."))))
         case .running:
+            if let runMember {
+                logger.notice("\(self.logLabel, privacy: .public) run probe: controller=\(String(describing: control), privacy: .public) \(String(describing: runMember), privacy: .public)")
+                return await runMemberRole(runMember, wanted: wanted, control: control, terminalID: terminalID)
+            }
             if restoring, controlInfo.agent != nil {
                 logger.notice("\(self.logLabel, privacy: .public) restore probe: agent terminal, observing")
                 lock.withLock { observedSlot = observed }
@@ -1490,6 +1547,143 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
+    /// What a call that failed during a probe means for the Tab.
+    private func probeFailed(_ error: GatewayCallError) -> ProbeOutcome {
+        // Away again, so its time to notice an old stream starts anew.
+        lock.withLock { ownKeySeenAt = nil }
+        switch RemoteStopReason.classify(.failed(error)) {
+        case .stop(let reason): return .stop(reason)
+        case .retry, .observe, .reconnectNow:
+            lock.withLock { probeNetworkFailure = Self.networkFailure(error) }
+            return .retry
+        }
+    }
+
+    private func runMemberRole(_ rule: RunMemberControl, wanted: TerminalRole, control: RemoteAttachRole.Control, terminalID: String) async -> ProbeOutcome {
+        guard wanted == .controller else { return .attach(.observer) }
+        if control == .mine, rule == .watch(mayTake: true), lock.withLock({ waitsForOldStreamLocked() }) {
+            logger.notice("\(self.logLabel, privacy: .public) run probe: the old stream may still count; asking again")
+            return .retry
+        }
+        guard rule == .control else {
+            lock.withLock {
+                if control == .mine, case .none = ownControl { watchesOwnKeySince = RemoteSentCreate.Moment(clock) }
+            }
+            return .attach(.observer)
+        }
+        if controls?.deciding(pin: server.pin, terminalID: terminalID, for: self, { $0 }) == true { return .observeHeldHere }
+        switch await answer(to: .info(server.target)) {
+        case .success(.info(let info)) where info.offers(ServerCapability.streamIfUncontrolled): return .attachIfUncontrolled
+        case .success: return .attach(.observer)
+        case .failure(let error): return probeFailed(error)
+        }
+    }
+
+    /// Under the lock: this Tab has control, or had it when its connection
+    /// dropped. An attach that the server never confirmed doesn't count.
+    private var hadControlLocked: Bool {
+        switch ownControl {
+        case .none: false
+        case .held: true
+        case .opening(_, let had), .dropped(_, let had): had
+        }
+    }
+
+    /// Under the lock: the server may still count this Tab's last stream as
+    /// controller, since it was sent or dropped only a moment ago.
+    private var ownStreamMayRemainLocked: Bool {
+        switch ownControl {
+        case .none: false
+        case .held: true
+        case .opening(let moment, _), .dropped(let moment, _): isRecentLocked(moment)
+        }
+    }
+
+    /// Under the lock: a stream lost at `moment` may still count on the server.
+    private func isRecentLocked(_ moment: RemoteSentCreate.Moment) -> Bool {
+        RemoteSentCreate.Moment(clock).seconds(since: moment).map { $0 <= Self.lostStreamLimit } ?? false
+    }
+
+    /// Under the lock, when this Mac's key has control long after this Tab
+    /// lost its stream. A server that slept or was out of reach drops an old
+    /// stream only some time after it is back; one that keeps its control for
+    /// longer is another app's of this Mac.
+    private func waitsForOldStreamLocked() -> Bool {
+        if case .none = ownControl { return false }
+        guard listening != .opening else { return false }
+        guard let ownKeySeenAt else {
+            self.ownKeySeenAt = RemoteSentCreate.Moment(clock)
+            // The server answers, so the tries follow quickly again.
+            failures = 0
+            return true
+        }
+        return isRecentLocked(ownKeySeenAt)
+    }
+
+    /// Under the lock, as an attach is sent. Tries that the server never
+    /// confirms don't make the time for the old stream longer.
+    private func noteOpeningLocked(_ role: TerminalRole, connected: Bool) {
+        ownKeySeenAt = nil
+        guard role == .controller else {
+            ownControl = .none
+            return
+        }
+        watchesOwnKeySince = nil
+        asksAgainWhenShown = false
+        guard connected else { return }
+        switch ownControl {
+        case .none: ownControl = .opening(since: .init(clock), had: false)
+        case .held: ownControl = .opening(since: .init(clock), had: true)
+        case .dropped(let since, let had): ownControl = .opening(since: since, had: had)
+        case .opening: break
+        }
+    }
+
+    /// Under the lock: any frame but a refusal means that the server attached
+    /// the stream.
+    private func noteFrameLocked(_ frame: StreamFrame) {
+        guard case .opening = ownControl else { return }
+        switch frame {
+        case .error, .refusal: break
+        default: ownControl = .held
+        }
+    }
+
+    private func noteStreamDroppedLocked() {
+        switch ownControl {
+        case .held: ownControl = .dropped(since: .init(clock), had: true)
+        case .opening(let since, let had): ownControl = .dropped(since: since, had: had)
+        case .none, .dropped: break
+        }
+    }
+
+    private func onlyWatchesLocked(_ generation: Int) -> Bool {
+        isCurrentLocked(generation) && listening == .none && connection == .live(.observer) && role == .observer && !roleIsChosen
+    }
+
+    /// Nobody controls the terminal any more. A Tab of a running Project that
+    /// only watches because of a stream lost just before asks once for control;
+    /// whatever fails, it goes on watching.
+    private func controlWasFreed(generation: Int) {
+        lock.withLock {
+            guard onlyWatchesLocked(generation), let since = watchesOwnKeySince else { return }
+            watchesOwnKeySince = nil
+            guard isRecentLocked(since) else { return }
+            retryTask?.cancel()
+            retryTask = Task { [self] in
+                let outcome = await probeRole(wanted: .controller, restoring: false)
+                guard !Task.isCancelled else { return }
+                let snapshot = lock.withLock { onlyWatchesLocked(generation) ? snapshotLocked() : nil }
+                guard let snapshot else { return }
+                if case .attachIfUncontrolled = outcome {
+                    await attach(role: .controller, ifUncontrolled: true)
+                } else {
+                    onStateChange(snapshot)
+                }
+            }
+        }
+    }
+
     /// Whether the server takes `ifUncontrolled`. An older server ignores it
     /// and takes control, so a failed or odd answer reads as not offered.
     private func offersIfUncontrolled() async -> Bool {
@@ -1507,12 +1701,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// that found this Mac's own terminal attaches with `ifUncontrolled` the
     /// first time, when the server offers it. A Tab the user allowed for
     /// another program's terminal asks before its first attach too, and so
-    /// does one that waited for its server. Take Control and Observe Only
+    /// does one that waited for its server. A Tab of a running Project asks
+    /// every time, in either role. Take Control and Observe Only
     /// never come through here.
     private func connect(role: TerminalRole) async {
         guard !Task.isCancelled else { return }
         let (isRestoring, firstSlotAttach, probesFirst) = lock.withLock { (restoring, (slotResolution == .reconnected || createUnanswered || foundUnseen) && !hasAttached, wasLive || isAgreedLocked || asksWhoControls) }
-        guard isRestoring || (role == .controller && probesFirst) else {
+        guard isRestoring || isRunMember || (role == .controller && probesFirst) else {
             if role == .controller, firstSlotAttach, await offersIfUncontrolled() {
                 guard !Task.isCancelled else { return }
                 await attach(role: .controller, ifUncontrolled: true)
@@ -1548,13 +1743,16 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case .gone:
             stop(.gone)
         case .exited(let code):
-            endedWhileAway(exitCode: code, savedRole: role)
+            // One that ended before this Tab controlled it isn't this Tab's to forget.
+            endedWhileAway(exitCode: code, savedRole: lock.withLock { mayForgetLocked } ? role : .observer)
         case .stop(let reason):
             stop(reason)
         case .retry:
             scheduleRetry(networkFailure: lock.withLock { probeNetworkFailure })
         }
     }
+
+    private var mayForgetLocked: Bool { !isRunMember || hadControlLocked }
 
     /// The terminal ended while Batty was closed, or while the Tab was
     /// disconnected. The Tab stays on the ended sentence, and what it missed
@@ -1791,7 +1989,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             generation += 1
             isSilent = false
             unansweredSince = clock.uptime
+            if isRunMember, listening != .none, !wasLive, self.role == .controller, role == .observer { asksAgainWhenShown = true }
             self.role = role
+            noteOpeningLocked(role, connected: connected)
             lastIfUncontrolled = ifUncontrolled
             settleTypedInputLocked()
             if needsCleanReplay { outputOffset = nil }
@@ -2165,7 +2365,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private func handle(_ event: GatewayStreamEvent, generation eventGeneration: Int) {
         let gated = lock.withLock { () -> ((any RemoteSurfaceSink), (@Sendable () -> Void)?)? in
             guard isCurrentLocked(eventGeneration), let sink else { return nil }
-            if case .frame = event { unansweredSince = nil }
+            if case .frame(let frame) = event {
+                unansweredSince = nil
+                noteFrameLocked(frame)
+            }
             return (sink, afterEventGate)
         }
         guard let (sink, afterGate) = gated else { return }
@@ -2389,7 +2592,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             update(generation: generation) { bridge in
                 // A Tab that yielded to another Tab here is already an observer.
                 if bridge.role == .controller, newRole == .observer { bridge.pendingDemotion = true }
-                if newRole == .observer { bridge.settleTypedInputLocked() }
+                if newRole == .observer {
+                    bridge.settleTypedInputLocked()
+                    bridge.ownControl = .none
+                }
                 if newRole != .controller { bridge.loseProgramRequestsLocked() }
                 bridge.role = newRole
                 if bridge.replayDone { bridge.connection = .live(newRole) }
@@ -2427,9 +2633,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             }
         case .input, .resize, .sequencedInput, .closeInput, .clientReply:
             break
-        case .inputProgress, .control:
-            // Belfry 0192 and 0194. Typing is never sent twice (`handleWrite`),
-            // and an observer looks up who controls the terminal itself.
+        case .control(let control):
+            // Belfry 0194. An observer looks up who controls the terminal itself.
+            if !control.isControlled { controlWasFreed(generation: generation) }
+        case .inputProgress:
+            // Belfry 0192. Typing is never sent twice (`handleWrite`).
             break
         case .clientRequest(let request):
             receive(request, generation: generation)
@@ -2647,13 +2855,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             if lastTypedSeq > highestAck { inputWasLost = true }
             settleTypedInputLocked()
             endProgramRequestsLocked()
+            noteStreamDroppedLocked()
         }
         if case .refused(let text) = reason, retriedWithoutSince(text, generation: generation) { return }
         // The helper asks the server about a terminal it couldn't attach to.
         // One that ended is refused in every role, so nothing is tried again.
         if case .exited(let code)? = terminal?.state {
             // Take Control never got it: it isn't this Tab's to forget.
-            let savedRole = lock.withLock { takingControl ? .observer : role }
+            let savedRole = lock.withLock { takingControl || !mayForgetLocked ? .observer : role }
             endedWhileAway(exitCode: code, savedRole: savedRole, generation: generation)
             return
         }
@@ -2795,11 +3004,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// controls the terminal. Not an error and not retried as controller;
     /// the Tab attaches as observer at once. Before the Tab was first live
     /// it stays saved as controller; after, someone really took control. An
-    /// agreed Tab that never had control is saved as the observer it is.
+    /// agreed Tab, or one of a running Project, that never had control is
+    /// saved as the observer it is.
     private func fallBackToObserver(generation: Int?) {
         let fellBack = lock.withLock { () -> Bool in
             guard isCurrentLocked(generation) else { return false }
-            if !wasLive, restoring || !isAgreedLocked { keepsSavedController = true }
+            if !wasLive, restoring || !(isAgreedLocked || isRunMember) { keepsSavedController = true }
             streamHandle = nil
             replayDone = false
             dropHeldLocked()
@@ -2828,6 +3038,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             replayDone = false
             dropHeldLocked()
             connection = .stopped(reason)
+            switch reason {
+            case .released, .displaced: ownControl = .none
+            default: break
+            }
             return (snapshotLocked(), takeUnansweredReportLocked())
         }
         guard let (snapshot, unanswered) = stopped else { return }
@@ -3212,7 +3426,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let channel = channel
         let target = server.target
         let wanted = terminalID
-        let (agreed, toControl) = (isAgreedLocked, isAgreedToControl)
+        let (agreed, toControl, isRunMember) = (isAgreedLocked, isAgreedToControl, isRunMember)
         let clientName = clientName
         controlLookup = Task { [weak self] in
             var found: RemoteControlInfo?
@@ -3221,8 +3435,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 let myKeyHash: String? = if case .ready(let key) = ack.key { key.pin } else { nil }
                 if case .terminals(let list)? = try? await channel.call(.terminals(target, labels: [:])),
                    let info = list.first(where: { $0.id == wanted }) {
-                    found = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed, toControl: toControl)
                     foundInfo = info
+                    if !isRunMember {
+                        found = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed, toControl: toControl)
+                    } else if case .device(let device)? = try? await channel.call(.device(target)) {
+                        let rule = RunMemberControl.of(info, device: device, hadControl: false, ownStreamMayRemain: false)
+                        found = RemoteControlInfo.of(info, myKeyHash: device.keyHash, myClient: clientName, runMember: rule)
+                    }
                 }
             }
             guard !Task.isCancelled, let self else { return }
@@ -3466,7 +3685,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             endProgramRequestsLocked()
             defer { streamHandle = nil }
             // Started under the lock, so `closeForget` is set before `close()` returns.
-            let isOthers = isAgreedLocked && control?.creatorIsMine != true
+            let isOthers = (isAgreedLocked || isRunMember) && control?.creatorIsMine != true
             if exitedAsController && !forgotten && !isOthers, let id = terminalID {
                 closeForgetTask = Task { _ = try? await channel.call(.forget(target, id: id)) }
             }
@@ -3477,7 +3696,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         // No other Tab looks for this one's terminal, so none has to wait for
         // the answer, which can take a minute.
         if projectSlot == nil { creates.endTurn(pin: server.pin, tabID: tabID) }
-        if isRestored { controls?.listens.leave(pin: server.pin, tabID: tabID) }
+        if listensUnshown { controls?.listens.leave(pin: server.pin, tabID: tabID) }
         network?.unregister(self)
         if taken.unanswered { controls?.createStaysUnanswered(pin: server.pin) }
         taken.handle?.close()
@@ -3503,7 +3722,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             return streamHandle
         }
         creates.forget(pin: server.pin, tabID: tabID)
-        if isRestored { controls?.listens.leave(pin: server.pin, tabID: tabID) }
+        if listensUnshown { controls?.listens.leave(pin: server.pin, tabID: tabID) }
         network?.unregister(self)
         handle?.close()
     }
@@ -3515,7 +3734,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Attaches as a restore does, without a size.
     func listen(_ done: @escaping @Sendable (RemoteListenOutcome) -> Void) {
         let starts = lock.withLock { () -> Bool in
-            guard !closed, requested, !begun, isRestored, viewport == nil, listening == .none else { return false }
+            guard !closed, requested, !begun, listensUnshown, viewport == nil, listening == .none else { return false }
             listening = .opening
             listener = RemoteOutputListener(savedModes: savedModes)
             listenDone = done
@@ -3593,7 +3812,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             default: break
             }
             dropListeningStreamLocked()
-            if !roleIsChosen {
+            if isRunMember {
+                if asksAgainWhenShown, !roleIsChosen { role = .controller }
+                asksAgainWhenShown = false
+                wasLive = false
+            } else if !roleIsChosen {
                 if keepsSavedController { role = .controller }
                 keepsSavedController = false
                 wasLive = false
@@ -3614,6 +3837,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         endProgramRequestsLocked()
         streamHandle?.close()
         streamHandle = nil
+        noteStreamDroppedLocked()
         replayDone = false
         generation += 1
     }
@@ -3756,7 +3980,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     private func restoreSavedRoleLocked() {
-        if case .restore(_, let savedRole) = request { role = savedRole }
+        switch request {
+        case .restore(_, let savedRole): role = savedRole
+        case .runMember: role = .controller
+        case .create, .attach, .projectSlot: break
+        }
         keepsSavedController = false
     }
 
@@ -3799,6 +4027,7 @@ nonisolated extension RemoteTerminalBridge: RemoteControlHolder {
         let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
             guard !closed, role == .controller else { return nil }
             role = .observer
+            ownControl = .none
             settleTypedInputLocked()
             loseProgramRequestsLocked()
             keepsSavedController = false
@@ -3819,7 +4048,7 @@ nonisolated extension RemoteTerminalBridge: RemoteControlHolder {
             guard !closed, begun || listening != .none, role == .controller, let terminalID else { return nil }
             switch connection {
             case .stopped, .ended: return nil
-            case .connecting, .live, .reconnecting, .unreachable: return RemoteControlClaim(pin: server.pin, terminalID: terminalID, restoring: restoring || (isAgreedLocked && !wasLive))
+            case .connecting, .live, .reconnecting, .unreachable: return RemoteControlClaim(pin: server.pin, terminalID: terminalID, restoring: restoring || ((isAgreedLocked || isRunMember) && !wasLive))
             }
         }
     }
@@ -3830,7 +4059,7 @@ nonisolated extension RemoteTerminalBridge: RemoteNetworkFollower {
     /// left alone; if its stream drops while offline it parks then. So does
     /// one whose create waits for its answer.
     func networkUnavailable() {
-        if isRestored { controls?.listens.networkUnavailable() }
+        if listensUnshown { controls?.listens.networkUnavailable() }
         let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
             networkOnline = false
             if !closed, !creating, retryTask != nil || trouble != nil, case .unreachable = connection {
@@ -3864,7 +4093,7 @@ nonisolated extension RemoteTerminalBridge: RemoteNetworkFollower {
     /// left alone, and so is one whose create waits for its answer.
     func networkAvailable(trigger: RemoteNetworkTrigger) {
         readEndedOutputAgain()
-        if isRestored { controls?.listens.networkAvailable() }
+        if listensUnshown { controls?.listens.networkAvailable() }
         let (snapshot, startedOver) = lock.withLock { () -> (RemoteTerminalSnapshot?, Bool) in
             networkOnline = true
             guard !closed, !creating else { return (nil, false) }

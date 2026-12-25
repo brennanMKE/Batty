@@ -281,6 +281,10 @@ public final class TabRuntime: Identifiable {
 
     public var isRemote: Bool { remote != nil }
 
+    /// The Tab's place in a running Project on its server; nil for any other
+    /// Tab. Never saved.
+    @ObservationIgnored var runSlot: String?
+
     /// The Tab's folder when it is on this Mac: the live value, else the
     /// configured one. Nil for a remote Tab, whose folder is on its server.
     /// For event code; not observed, and stale inside the pwd callback, which
@@ -372,10 +376,10 @@ public final class TabRuntime: Identifiable {
             let requestedFolder: String? = switch remote.request {
             case .create(let folder, _, _, _, _): folder
             case .projectSlot(let slot): slot.workingDirectory
-            case .attach, .restore: nil
+            case .attach, .restore, .runMember: nil
             }
             let knownTerminal: String? = switch remote.request {
-            case .attach(let terminalID, _), .restore(let terminalID, _): terminalID
+            case .attach(let terminalID, _), .restore(let terminalID, _), .runMember(let terminalID): terminalID
             case .create, .projectSlot: nil
             }
             let model = RemoteTabModel(server: remote.server, requestedWorkingDirectory: requestedFolder, terminalID: knownTerminal, clock: remote.clock,

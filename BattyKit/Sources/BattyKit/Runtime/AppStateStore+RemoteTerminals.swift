@@ -233,7 +233,7 @@ extension AppStateStore {
         if spec.controls == nil { spec.controls = remoteControl }
         if spec.knownDescription == nil {
             switch spec.request {
-            case .attach(let id, _), .restore(let id, _):
+            case .attach(let id, _), .restore(let id, _), .runMember(let id):
                 spec.knownDescription = remoteTerminalRegistry.knownDescription(pin: spec.server.pin, terminalID: id)
             case .create, .projectSlot:
                 break

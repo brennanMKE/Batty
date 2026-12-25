@@ -20,8 +20,11 @@ public nonisolated struct RemoteControlInfo: Sendable, Equatable {
     public var creatorOnlyByOther: Bool
     /// The agent's name and reason for an agent terminal.
     public var agent: RemoteAgentLabels?
+    /// For a terminal of a running Project: whether the server lets this Mac
+    /// take control. Nil for any other Tab.
+    public var runMemberMayTake: Bool?
 
-    public init(controllerName: String?, heldByThisMac: Bool, creatorIsMine: Bool?, creatorOnlyByOther: Bool, agent: RemoteAgentLabels? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false) {
+    public init(controllerName: String?, heldByThisMac: Bool, creatorIsMine: Bool?, creatorOnlyByOther: Bool, agent: RemoteAgentLabels? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, runMemberMayTake: Bool? = nil) {
         self.controllerName = controllerName
         self.heldByThisMac = heldByThisMac
         self.creatorIsMine = creatorIsMine
@@ -29,15 +32,16 @@ public nonisolated struct RemoteControlInfo: Sendable, Equatable {
         self.agent = agent
         self.isAgreed = isAgreed
         self.isAgreedToControl = isAgreed && isAgreedToControl
+        self.runMemberMayTake = runMemberMayTake
     }
 
     /// Whether this Mac may control it; nil when unknown.
-    public var mayControl: Bool? { isAgreed ? true : creatorIsMine }
+    public var mayControl: Bool? { runMemberMayTake ?? (isAgreed ? true : creatorIsMine) }
 
     /// `RemoteTerminalOwnership.isOwn` decides the creator; only key hashes
     /// make control this Mac's, never names. A device creator with no key
     /// to compare, or no creator, is unknown.
-    static func of(_ info: TerminalInfo, myKeyHash: String?, myClient: String, agreed: Bool = false, toControl: Bool = false) -> RemoteControlInfo {
+    static func of(_ info: TerminalInfo, myKeyHash: String?, myClient: String, agreed: Bool = false, toControl: Bool = false, runMember: RunMemberControl? = nil) -> RemoteControlInfo {
         let creatorIsMine: Bool? = switch info.creator {
         case .device: myKeyHash == nil ? nil : RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: myClient)
         case .local: RemoteTerminalOwnership.isOwn(info, myKeyHash: myKeyHash, myClient: myClient)
@@ -51,7 +55,8 @@ public nonisolated struct RemoteControlInfo: Sendable, Equatable {
             creatorOnlyByOther: info.controllerPolicy.restrictsControlToCreator && creatorIsMine != true,
             agent: RemoteAgentLabels.of(info),
             isAgreed: agreed && RemoteTerminalOwnership.mayControl(info, myKeyHash: myKeyHash, myClient: myClient, agreed: true),
-            isAgreedToControl: toControl
+            isAgreedToControl: toControl,
+            runMemberMayTake: runMember?.mayTake
         )
     }
 }
@@ -149,7 +154,7 @@ public nonisolated enum RemoteTabControl {
         case .live(.observer), .live(.unknown):
             guard observedSlot == nil, canControlOnServer else { return nil }
             if control?.mayControl == false { return nil }
-            if let control, control.creatorOnlyByOther, !control.isAgreedToControl { return nil }
+            if let control, control.creatorOnlyByOther, !control.isAgreedToControl, control.runMemberMayTake != true { return nil }
             return .takeControl
         case .connecting, .reconnecting, .unreachable, .stopped, .ended:
             return nil
