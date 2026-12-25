@@ -44,6 +44,12 @@ import Testing
 /// value, not a bare non-nil/non-empty check on a property a prior call may
 /// already have set.
 ///
+/// **Only for work that is already on the main queue when the wait begins.**
+/// What libghostty does on its own threads (the size it reports to an
+/// in-memory session, an answer to a query) or what a transport does needs
+/// the event itself: put it into an `AsyncMailbox` from the callback and
+/// await `next()`.
+///
 /// If the predicate never becomes true within `maxTurns`, this records a
 /// failing issue at the caller's location rather than letting the test read
 /// stale state and pass (or fail) for the wrong reason.

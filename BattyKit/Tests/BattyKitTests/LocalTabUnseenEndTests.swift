@@ -124,6 +124,11 @@ struct LocalTabUnseenEndTests {
         let (bridge, session) = HostTerminalBridge.makeLive(tabID: id, inputs: inputs, transport: transport, mode: .restore)
         bridge.resolveRestore(.attach)
         #expect(bridge.startListening { _ in })
+        // The next attach is the surface's, once libghostty reports its size.
+        // `isStarted` is true before that, while events still go to the attach
+        // that listened, and the bridge drops those.
+        let attached = AsyncMailbox<Void>()
+        transport.duringAttach = { attached.put(()) }
         transport.emit(.attached)
         transport.emit(.exited(status: status, runtimeMilliseconds: 60_000))
 
@@ -131,28 +136,26 @@ struct LocalTabUnseenEndTests {
         window.contentView = NSView(frame: window.contentLayoutRect)
         let view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let state = TerminalViewState(controller: TerminalController())
-        var closed = false
-        state.onClose = { _ in closed = true }
+        let closed = AsyncMailbox<Void>()
+        state.onClose = { _ in closed.put(()) }
         view.delegate = state
         view.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
         view.controller = state.controller
         window.contentView?.addSubview(view)
         defer {
+            // The view holds its delegate weakly, so this also keeps it until here.
+            state.onClose = nil
             view.controller = nil
             view.removeFromSuperview()
             window.contentView = nil
         }
-        await awaitTerminalStatePublish(maxTurns: 200) { bridge.isStarted }
-        try #require(bridge.isStarted, "no surface in the unit host")
-        #expect(!closed)
+        try #require(state.surface != nil, "no surface in the unit host")
+        try #require(await attached.next() != nil, "the surface never started the bridge")
+        #expect(closed.buffered.isEmpty)
         transport.emit(.snapshot(Data("last words".utf8)))
         transport.emit(.attached)
         transport.emit(.exited(status: status, runtimeMilliseconds: 60_000))
         #expect(session.waitForPendingOutput())
-        await awaitTerminalStatePublish(maxTurns: 200) {
-            state.controller.tick()
-            return closed
-        }
-        #expect(closed)
+        #expect(await closed.next() != nil, "the surface never closed")
     }
 }

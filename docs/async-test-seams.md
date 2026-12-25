@@ -325,6 +325,16 @@ For every shape:
     make each of those tests take the full 60s to *pass*, not fail.
   - `PendingTeardownReapRegistry.register(process:label:bound:)`'s `bound`
     — production reap behavior, not a test wait.
+- **Await the event, not a flag that is set on the way to it.** A flag that
+  another thread sets under a lock can be true before the step the test needs
+  has run. `HostTerminalBridge.isStarted` is true before the bridge has called
+  `attach`, so a test that then emitted through `FakeTransport` could reach
+  the previous attach's closure, whose events the bridge drops (#1301). For a
+  hosted surface: `FakeTransport.duringAttach` or `duringStart` says that the
+  bridge started, `session.waitForPendingOutput()` that the output is parsed,
+  `TerminalViewState.onClose` that the surface closed. Put the callbacks into
+  an `AsyncMailbox`. `awaitTerminalStatePublish` is only for work that is
+  already on the main queue when the wait begins.
 - **Never continue past a failed readiness wait as if it had succeeded.**
   `#expect(await clock.waitForSleepers(1))` *records* a `false` result but
   still lets the test carry on — and the rest of the test was written

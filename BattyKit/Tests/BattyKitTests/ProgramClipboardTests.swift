@@ -83,11 +83,9 @@ final class ProgramClipboardTests {
 
         func replaceSurface() async throws {
             view.controller = nil
-            let old = tab.terminal.surfaceSize
+            #expect(tab.terminal.surface == nil)
             view.controller = tab.terminal.controller
-            let terminal = tab.terminal
-            await awaitTerminalStatePublish(maxTurns: 200) { terminal.surfaceSize != nil }
-            try #require(terminal.surfaceSize != nil, "no new surface, before it \(String(describing: old))")
+            try #require(tab.terminal.surface != nil, "no new surface")
         }
 
         func closeSurface() {
