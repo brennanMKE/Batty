@@ -298,12 +298,12 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     /// `offersPIN` is false. `claimedPairingPin` is the key the server claims while pairing, when
     /// it isn't the one its TLS certificate carries.
     /// `prepaired: false` leaves both sides' stores without the other.
-    /// With `runs`, the server keeps running Projects, in memory, and may type their commands.
+    /// With `runs`, the server keeps running Projects and may type their commands: in memory, or in `runsFile`.
     init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits(),
          pairing: PairingCoordinator.Limits? = nil, offersPIN: Bool = true, claimedPairingPin: KeyPin? = nil,
          prepaired: Bool = true, dataHub: DataHub? = nil,
          dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, account: AccountBinding? = nil,
-         instanceID: String? = nil, limiterNow: (@Sendable () -> Date)? = nil, runs: Bool = false) async throws {
+         instanceID: String? = nil, limiterNow: (@Sendable () -> Date)? = nil, runs: Bool = false, runsFile: URL? = nil) async throws {
         self.dataClock = dataClock
         let provider = InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled, typesInput: runs)
         self.provider = provider
@@ -328,7 +328,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
                                      info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: serverIdentity.pin.hex,
                                                       platform: Self.platform, capabilities: Self.capabilities, instanceID: instanceID)),
             provider: provider, devices: devices, pairing: coordinator, account: account, limiter: limiter,
-            dataHub: dataHub, runs: runs ? try RunStore(url: nil, provider: provider, limiter: limiter) : nil
+            dataHub: dataHub, runs: runs ? try RunStore(url: runsFile, provider: provider, limiter: limiter) : nil
         )
         let (listening, listened) = AsyncStream<[String]>.makeStream()
         let (stopSignal, stop) = AsyncStream<Void>.makeStream()

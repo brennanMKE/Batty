@@ -1,0 +1,307 @@
+// ProjectRunServerModelTests.swift
+
+@testable import BattyKit
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
+import Testing
+
+/// The rules of `ProjectRunOpenState` against a small model of Belfry's `RunStore`, in every order of
+/// what can happen between two questions. `ProjectRunOpenStepTests` tries every answer, also ones that
+/// no server gives; this knows what really ran, so it can count how often the commands did.
+nonisolated struct ProjectRunServerModelTests {
+    private typealias Fixture = ProjectRunOpenStepTests
+    private typealias State = ProjectRunOpenState
+    private typealias Step = ProjectRunOpenStep
+
+    /// What one start made, or an older Batty.
+    private struct Group: Hashable {
+        enum Maker: Hashable { case mine, otherMac, olderBatty }
+        var maker: Maker
+        var isAlive = true
+        /// False once the server dropped it from its list.
+        var isListed = true
+    }
+
+    private struct Run: Hashable {
+        var id: String
+        var members: [Int]
+        var isLost = false
+    }
+
+    private enum Reply: Hashable { case started(Run), live(Run), busy, notStored, cutOff }
+
+    /// A start sent here: not at the server yet, making its terminals, or done.
+    private enum Flight: Hashable { case onTheWay, making(Int), done(Reply) }
+
+    private struct World: Hashable {
+        var groups: [Group] = []
+        var run: Run?
+        var flights: [Flight] = []
+        var runs = 0
+        /// How often the server typed the commands for a start sent here.
+        var typed = 0
+        /// A question here was answered when a start sent here could be seen in that answer.
+        var couldBeSeen = false
+        /// A start's terminals went, with every trace, before the server could store the run.
+        var lostTrace = false
+
+        var isMaking: Bool { flights.contains { if case .making = $0 { true } else { false } } }
+        var isRunning: Bool { run?.members.contains { groups[$0].isAlive } ?? false }
+        var loose: [Int] { groups.indices.filter { groups[$0].isAlive && !(run?.members.contains($0) ?? false) } }
+
+        mutating func store(_ members: [Int]) -> Run {
+            runs += 1
+            let new = Run(id: "run\(runs)", members: members)
+            run = new
+            return new
+        }
+
+        /// Everything that can happen next, one thing each.
+        func events() -> [World] {
+            var next: [World] = []
+            func add(_ change: (inout World) -> Void) {
+                var world = self
+                change(&world)
+                next.append(world)
+            }
+            for (index, flight) in flights.enumerated() {
+                switch flight {
+                case .onTheWay where !isMaking:
+                    if isRunning {
+                        add { $0.flights[index] = .done(.live($0.run!)) }
+                    } else if !loose.isEmpty {
+                        add { $0.flights[index] = .done(.busy) }
+                    } else {
+                        add {
+                            $0.groups.append(Group(maker: .mine))
+                            $0.typed += 1
+                            $0.flights[index] = .making($0.groups.count - 1)
+                        }
+                    }
+                case .making(let group):
+                    add { $0.flights[index] = .done(.started($0.store([group]))) }
+                    add { $0.flights[index] = .done(.notStored) }
+                default: break
+                }
+            }
+            for index in groups.indices where groups[index].isAlive { add { $0.groups[index].isAlive = false } }
+            // Forgotten by a user, or pushed out by newer ended ones.
+            for index in groups.indices where !groups[index].isAlive && groups[index].isListed {
+                add {
+                    $0.groups[index].isListed = false
+                    if $0.groups[index].maker == .mine, !($0.run?.members.contains(index) ?? false) { $0.lostTrace = true }
+                }
+            }
+            if groups.count < 4 {
+                add { $0.groups.append(Group(maker: .olderBatty)) }
+                if !isMaking, !isRunning, loose.isEmpty {
+                    add {
+                        $0.groups.append(Group(maker: .otherMac))
+                        _ = $0.store([$0.groups.count - 1])
+                    }
+                }
+            }
+            if !groups.isEmpty {
+                // The server restarts without a hand-off.
+                add { world in
+                    if world.isRunning { world.run?.isLost = true }
+                    for index in world.groups.indices {
+                        if world.groups[index].maker == .mine, !(world.run?.members.contains(index) ?? false) { world.lostTrace = true }
+                        world.groups[index].isAlive = false
+                        world.groups[index].isListed = false
+                    }
+                    world.flights = world.flights.map { if case .making = $0 { .done(.cutOff) } else { $0 } }
+                }
+            }
+            return next
+        }
+
+        // MARK: What the server answers
+
+        var status: Result<RunStatus, GatewayCallError> {
+            guard let run else { return .failure(Fixture.notFound) }
+            return .success(status(of: run, isRunning ? .running : run.isLost ? .lost : .ended))
+        }
+
+        func status(of run: Run, _ state: RunState = .running) -> RunStatus {
+            var status = Fixture.run(run.id, state)
+            status.slots = run.members.map { index in
+                RunSlot(slot: groups[index].maker == .mine ? "s1" : "x\(index)", terminal: "t\(index)",
+                        state: groups[index].isAlive ? .running : .exited)
+            }
+            return status
+        }
+
+        var list: [TerminalInfo] {
+            groups.indices.filter { groups[$0].isListed }.map { index in
+                Fixture.terminal("t\(index)", groups[index].isAlive ? .running : .exited(code: 0),
+                                 labels: groups[index].maker == .mine ? Fixture.mine : ["batty.project": Fixture.project])
+            }
+        }
+
+        func answer(_ reply: Reply) -> Result<GatewayRunStarted, GatewayCallError> {
+            switch reply {
+            case .started(let run): .success(GatewayRunStarted(started: true, adopted: false, run: status(of: run), results: []))
+            case .live(let run): .success(GatewayRunStarted(started: false, adopted: false, run: status(of: run), results: []))
+            case .busy: .failure(Fixture.running)
+            case .notStored: .failure(Fixture.refused(BelfryErrorCode.internal))
+            case .cutOff: .failure(Fixture.lost)
+            }
+        }
+
+        /// With the hash that no commands have. Nil while the server is busy with a start: it waits.
+        mutating func adopt() -> Result<GatewayRunStarted, GatewayCallError>? {
+            if isMaking { return nil }
+            if isRunning { return answer(.live(run!)) }
+            guard !loose.isEmpty else { return .failure(Fixture.commands) }
+            _ = store(loose)
+            return status.map { GatewayRunStarted(started: true, adopted: true, run: $0, results: []) }
+        }
+    }
+
+    private struct Node: Hashable {
+        var world: World
+        var question: String
+        var eventsLeft: Int
+        /// The second start was sent although an answer could have shown the first one.
+        var repeatedBlindly = false
+    }
+
+    private struct Totals {
+        var outcomes: [String: Int] = [:]
+        var repeats = 0, late = 0, traceless = 0
+    }
+
+    private func explore(_ begin: (State, Step), _ world: World, events: Int) throws -> Totals {
+        var totals = Totals()
+        var visited: [Node: [State]] = [:]
+        var stack: [(state: State, step: Step, node: Node)] = [(begin.0, begin.1, Node(world: world, question: "\(begin.1)", eventsLeft: events))]
+
+        func go(_ state: State, _ step: Step, _ world: World, _ from: Node) {
+            var node = Node(world: world, question: "\(step)", eventsLeft: from.eventsLeft)
+            if case .ask(.start) = step {
+                totals.repeats += 1
+                if world.couldBeSeen, !world.lostTrace { node.repeatedBlindly = true }
+            }
+            guard !visited[node, default: []].contains(state) else { return }
+            visited[node, default: []].append(state)
+            stack.append((state, step, node))
+        }
+
+        while let (state, step, node) = stack.popLast() {
+            #expect(!node.repeatedBlindly)
+            // Once is right. Twice only as the issue says: see `everyWayToRunTwiceIsKnown`.
+            guard case .ask(let question) = step else {
+                guard case .done(let outcome) = step else { continue }
+                totals.outcomes[outcome.logName, default: 0] += 1
+                check(outcome, node.world)
+                var worlds: Set<World> = [node.world]
+                // What was sent can still arrive.
+                for _ in 0..<2 { for world in worlds { worlds.formUnion(world.events()) } }
+                for world in worlds where world.typed > 1 { if world.lostTrace { totals.traceless += 1 } else { totals.late += 1 } }
+                #expect(worlds.allSatisfy { $0.typed <= 2 })
+                continue
+            }
+            var world = node.world
+            let isSent = question != .start || node.question == "sent"
+            if !isSent {
+                world.flights.append(.onTheWay)
+                var sent = node
+                sent.world = world
+                sent.question = "sent"
+                stack.append((state, step, sent))
+                continue
+            }
+            if node.eventsLeft > 0 {
+                for next in world.events() {
+                    var after = node
+                    after.world = next
+                    after.eventsLeft -= 1
+                    guard !visited[after, default: []].contains(state) else { continue }
+                    visited[after, default: []].append(state)
+                    stack.append((state, step, after))
+                }
+            }
+            var answers: [(Step.Answer, World)] = []
+            switch question {
+            case .run:
+                world.couldBeSeen = world.couldBeSeen || world.flights.contains { if case .done(.started) = $0 { true } else { false } }
+                answers = [(.run(world.status), world), (.run(.failure(Fixture.lost)), world)]
+            case .terminals:
+                answers = [(.terminals(.failure(Fixture.lost)), world)]
+                world.couldBeSeen = world.couldBeSeen || world.typed > 0
+                answers.append((.terminals(.success(world.list)), world))
+            case .start:
+                answers = [(.started(.failure(Fixture.lost)), world), (.started(.failure(State.noAnswer)), world)]
+                if case .done(let reply)? = world.flights.last { answers.append((.started(world.answer(reply)), world)) }
+            case .adopt:
+                if let answer = world.adopt() {
+                    answers = [(.started(answer), world), (.started(.failure(Fixture.lost)), world)]
+                } else {
+                    answers = [(.started(.failure(State.noAnswer)), world)]
+                }
+            case .join(let id):
+                if let index = world.groups.indices.first(where: { "t\($0)" == id }), world.groups[index].isAlive, world.isRunning {
+                    var joined = world
+                    joined.run!.members.append(index)
+                    answers = [(.joined(joined.status), joined)]
+                }
+                answers.append((.joined(.failure(Fixture.refused(BelfryErrorCode.conflict))), world))
+            case .wait:
+                answers = [(.waited, world)]
+            }
+            for (answer, world) in answers {
+                var next = state
+                let step = next.next(answer)
+                go(next, step, world, node)
+            }
+        }
+        return totals
+    }
+
+    /// What the user is told is true.
+    private func check(_ outcome: ProjectRunOutcome, _ world: World) {
+        let mine = world.groups.filter { $0.maker == .mine }
+        switch outcome {
+        case .running(let running):
+            #expect(running.startedHere == running.run.slots.contains { $0.slot == "s1" })
+        case .startedAndEnded:
+            #expect(world.typed > 0 && !mine.contains(where: \.isAlive), "\(world)")
+        case .unclear, .watchOnly, .ending: break
+        case .refused:
+            // The server said that it failed, and then showed nothing of it.
+            #expect((world.typed == 0 || world.lostTrace) && !mine.contains(where: \.isAlive), "\(world)")
+        default:
+            #expect(world.typed == 0 && !world.flights.contains(.onTheWay) && !world.isMaking, "\(outcome) \(world)")
+        }
+    }
+
+    private static let ended: World = {
+        var world = World(groups: [Group(maker: .otherMac, isAlive: false)])
+        _ = world.store([0])
+        return world
+    }()
+
+    private static let older = World(groups: [Group(maker: .olderBatty)])
+
+    @Test func aLookAndAnAdoptionTypeNothing() throws {
+        for world in [World(), Self.ended, Self.older] {
+            for begin in [State.look(projectID: Fixture.project), State.adopt(projectID: Fixture.project)] {
+                let totals = try explore(begin, world, events: 4)
+                #expect(totals.repeats == 0 && totals.late == 0 && totals.outcomes.count > 3)
+            }
+        }
+    }
+
+    /// Two ways are left with a server that has no id for a start: the first one arrives only after
+    /// the questions, or the server lost every trace of it before the run was stored. Both also need
+    /// that everything the other start made has ended.
+    @Test func everyWayToRunTwiceIsKnown() throws {
+        for (world, before) in [(World(), nil), (Self.ended, "run1")] {
+            let totals = try explore(State.start(projectID: Fixture.project, runBefore: before, Fixture.start), world, events: 5)
+            #expect(totals.repeats > 0 && totals.late > 0 && totals.traceless > 0)
+            #expect(Set(totals.outcomes.keys).isSuperset(of: ["unclear", "started and ended", "start over"]))
+        }
+    }
+}
