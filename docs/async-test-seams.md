@@ -541,3 +541,13 @@ Don't expect something to still be in an `NSCache`: macOS may empty one at any t
 ## 12. No program of the user's (#1275)
 
 A child that a test starts by accident can outlive the test process: 286 real `lms log stream` stayed behind after each full run. `BattyTestBootstrap` therefore asks `Support/ProgramLaunchGuard.swift` before any `Process` starts. A test may start the few tools of macOS that the guard names (`sh`, `cat`, `sleep` and the like), `git` outside the folders in the user's home, and what it made in the temporary directory. Anything else doesn't start, and the test fails. Inject a fake: `makeViewContent` for a restore, `contentFactory` for a Pane or a Project, a runner or launcher elsewhere. The guard doesn't see what a script given to a shell starts, nor `posix_spawn`.
+
+## 13. The temporary folder (#1287)
+
+A test process has a temporary folder of its own, `batty-ut-<pid>-<start time>` in the user's. `NSTemporaryDirectory()`, `FileManager.temporaryDirectory`, `TestTemporaryDirectory.runRoot` and `TMPDIR` all give it, to the tests, to Batty's code and to its packages. `BattyTestBootstrap` makes it before any test and removes it when the process ends. If the process was killed, the next run removes it.
+
+- **Removing a fixture's own folder is still good,** so that a run doesn't fill the disk, but nothing depends on it.
+- **Don't use `URL.temporaryDirectory`, `_CS_DARWIN_USER_TEMP_DIR` or a path in `/tmp`:** those lead to the user's folders. In a shell script use `$TMPDIR`; `mktemp` without a full path ignores it.
+- **Keep the name of a socket's folder short.** About 25 characters are left for the folder and the socket.
+- **A run fails for what it leaves outside,** with the paths below "Left behind by the tests". It sees what the test process itself made in the user's temporary folder or in `/tmp`, not what a program made that it started.
+- **What the next run may remove** is decided in `BattyTestFolder.m` (`BattyIsFolderOfDeadRun`): the exact name, a mark on the folder with the same name, the same user, and no running process with that pid and start time. Never widen it to an age or a pattern.

@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 
 #import "BattyTestBootstrap.h"
+#import "BattyTestFolder.h"
 
 static NSPasteboard *privatePasteboard = nil;
 
@@ -159,6 +160,7 @@ static void BattyGuardPrograms(void) {
 // waits for the hook. The swaps can't wait: under `swift test` the observer never fires, and
 // XCTest sets up every class before it calls the observer.
 + (void)load {
+    BattyMoveIntoTestFolder();
     BattyReplaceContactStoreSetUp();
     BattyReplaceGeneralPasteboard();
     BattyGuardPrograms();

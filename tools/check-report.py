@@ -26,7 +26,9 @@ the code.
 The outcome comes from the tool's exit status and, for unit/ui, the .xcresult
 test counts. For unit, an issue that Swift Testing prints in the log fails the
 run too, unless it is a known issue: one recorded after its test ended is in
-neither the exit status nor the bundle (#1221). Other log patterns only label
+neither the exit status nor the bundle (#1221). So does a "left behind:" line,
+which the test process prints at its end for each item it made outside its own
+temporary folder (#1287). Other log patterns only label
 the failure and build the digest: test logs carry runtime "error:" lines on passing runs, and neither
 xcodebuild nor swiftc exits 0 after a compile error, so error lines are not
 counted at all when the exit status is 0. For unit and ui, a bare "error:"
@@ -84,6 +86,8 @@ RUN_END = re.compile(
     r"run with \d+ tests?\b.*?\b(passed|failed) after [\d.]+ seconds?"
     r"(?: with (\d+) issues?(?: \(including (\d+) known issues?\))?)?")
 LATE_ISSUE_CAP = 20
+# BattyTestFolder.m prints it when the test process ends.
+LEFT_BEHIND = re.compile(r"BattyTestBootstrap: left behind: (.+)$")
 ST_STARTED = re.compile(r"◇ Test (?!run started|case passing )(.+) started\.$")
 ST_FINISHED = re.compile(
     r"Test (?!run with )(\S.*?) (?:(?:with \d+ test cases? )?(?:passed|failed) after [\d.]+ seconds|skipped\b)")
@@ -478,13 +482,14 @@ def parse(log_lines, stage, xcresult, root, rc):
             break
 
     tests = {"total": None, "failed": 0, "skipped": 0, "failures": [], "from_xcresult": False,
-             "timed_out": [], "late": [], "run_line": None}
+             "timed_out": [], "late": [], "run_line": None, "left": []}
     if stage == "unit":
         issues = recorded_issues(log_lines)
         st_issues = [(issue.name, issue.text) for issue in issues]
         run_failed, run_issues, run_line = run_issue_count(log_lines)
         if run_failed or run_issues:
             tests["run_line"] = run_line
+        tests["left"] = dedupe([m.group(1) for m in map(LEFT_BEHIND.search, log_lines) if m])
     else:
         st_issues = [(m.group(1), m.group(0)) for m in map(ST_ISSUE.match, log_lines) if m]
 
@@ -639,6 +644,8 @@ def _classify(stage, rc, compile_errors, tests, build_failed=False):
             return "FAILED", counts, 1
         if tests["run_line"]:
             return "FAILED", f"{counts}, Swift Testing reports a failed run", 1
+        if tests["left"]:
+            return "FAILED", f"{counts}, {plural(len(tests['left']), 'item')} left in the temporary folder", 1
     # Without an .xcresult the counts come from the log, which cannot
     # overrule a zero exit status.
     elif failed and (rc != 0 or tests["from_xcresult"]):
@@ -672,6 +679,16 @@ def late_lines(tests):
     return lines
 
 
+def left_lines(tests):
+    left = tests["left"]
+    if not left:
+        return []
+    lines = ["Left behind by the tests, outside their own temporary folder:"] + left[:LATE_ISSUE_CAP]
+    if len(left) > LATE_ISSUE_CAP:
+        lines.append(f"… {len(left) - LATE_ISSUE_CAP} more items left behind")
+    return lines
+
+
 def build_digest(compile_errors, failed_commands, tests, st_issues, warnings, log_lines):
     # The failed-command list only adds evidence when no error line was found
     # (linker, signing, script phases); otherwise it repeats the compile errors.
@@ -683,6 +700,7 @@ def build_digest(compile_errors, failed_commands, tests, st_issues, warnings, lo
             if st_line != line and (st_name == name or st_name == base or base in st_name):
                 lines.append("    " + st_line)
     lines += late_lines(tests)
+    lines += left_lines(tests)
     if tests["run_line"] and not tests["late"] and not tests["failures"]:
         lines.append(tests["run_line"])
     lines += warnings
@@ -881,7 +899,7 @@ def main():
             out.append(f"==> failure summary (haiku; raw digest: {rel(failures_path)})")
             out += summary.splitlines()[:SUMMARY_PRINT_CAP]
             # The bundle doesn't have these, so their place must not depend on the summary.
-            out += dedupe(late_lines(tests))
+            out += dedupe(late_lines(tests) + left_lines(tests))
         else:
             if outcome == "FAILED":
                 out.append(f"==> haiku summary unavailable ({reason}); raw digest:")

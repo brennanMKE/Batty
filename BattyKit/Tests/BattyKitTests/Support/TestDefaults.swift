@@ -9,7 +9,7 @@ import Foundation
 /// instances with the same suite name share the same backing store.
 ///
 /// The suite name is an absolute path under a per-run temp directory
-/// (`NSTemporaryDirectory()/batty-tests/<run-uuid>/tests.<function>.<UUID>`),
+/// (`NSTemporaryDirectory()/tests.<function>.<UUID>`),
 /// not a reverse-DNS string. Verified empirically, 20/20: a reverse-DNS
 /// suite name (e.g. `"tests.foo.<UUID>"`) makes `cfprefsd` re-create an
 /// empty plist under `~/Library/Preferences` within seconds, no matter how

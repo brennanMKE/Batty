@@ -237,12 +237,14 @@ case "$ACTION" in
         # and ad hoc signing for the guest build.
         shift
         print "==> UI tests (Beta, in a Tart VM) via tools/run-ui-tests-vm.sh"
+        [[ -n "$ACTIVE_XCCONFIG_BACKUP" ]] && rm -f "$ACTIVE_XCCONFIG_BACKUP"  # exec skips the EXIT trap
         exec "$REPO/tools/run-ui-tests-vm.sh" "$@"
         ;;
 
     package)
         shift
         print "==> packaging Batty Beta via scripts/build-beta.sh"
+        [[ -n "$ACTIVE_XCCONFIG_BACKUP" ]] && rm -f "$ACTIVE_XCCONFIG_BACKUP"  # exec skips the EXIT trap
         exec "$REPO/scripts/build-beta.sh" "$@"
         ;;
 

@@ -107,6 +107,7 @@ KNOWN_ISSUE = "✘ Test guard() recorded a known issue at GuardTests.swift:9:5: 
 ONE_LATE = "CHECK UNIT: FAILED (0 tests, 0 compile errors, 1 issue outside a failed test)"
 RUN_LINE_ONLY = "CHECK UNIT: FAILED (0 tests, 0 compile errors, Swift Testing reports a failed run)"
 PASSED_90 = "CHECK UNIT: PASSED (90 tests)"
+LEFT = "BattyTestBootstrap: left behind: "
 HAIKU = "- a summary without a place"
 DATE = "2026-12-23 08:21:25.596436-0800 xctest[1:2] [Default] "
 
@@ -165,6 +166,13 @@ UNIT_ISSUE_CASES = [
       KNOWN_ISSUE + ": he recorded an issue at A.swift:1:2: quoted",
       KNOWN_ISSUE[2:] + ": he recorded an issue at A.swift:1:2: quoted", RUN_PASSED, SUCCEEDED], [],
      0, PASSED_90, [], ["digest"], PASS_90),
+    ("unit rc 0, two items left behind, one named twice (#1287)", "unit", 0,
+     [LEFT + "/T/a b", DATE + LEFT + "/T/c", LEFT + "/T/c", RUN_PASSED, SUCCEEDED], [],
+     1, "CHECK UNIT: FAILED (0 tests, 0 compile errors, 2 items left in the temporary folder)",
+     [HAIKU, "\n/T/a b\n/T/c\n"], [], PASS_90),
+    ("unit rc 65, a failed test and an item left behind", "unit", 65,
+     [OPENS_ISSUE, LEFT + "/T/c", RUN_FAILED], [],
+     1, "CHECK UNIT: FAILED (1 test, 0 compile errors)", ["\n/T/c\n"], [], FAIL_90),
     ("unit rc 0, only the run line says failed", "unit", 0, [RUN_FAILED, SUCCEEDED], [],
      1, RUN_LINE_ONLY, [RUN_FAILED], [], PASS_90),
     ("unit rc 0, only the run line says failed, its first character cut off", "unit", 0,
