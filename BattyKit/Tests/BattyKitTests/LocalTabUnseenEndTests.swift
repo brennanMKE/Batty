@@ -92,7 +92,7 @@ struct LocalTabUnseenEndTests {
         let ids = run.tabs.map(\.id)
         for id in ids { try await end(id, run) }
         let snapshot = try run.quit()
-        #expect(run.tabs.map(\.id) == ids)
+        try #require(run.tabs.map(\.id) == ids)
         let saved = snapshot.restorable.flatMap(\.sessions).first { $0.id == run.session.id }
         #expect(saved?.layout.panes.flatMap(\.tabs).map(\.id) == ids)
         #expect(saved?.layout.panes.flatMap(\.tabs).map(\.titleOverride) == ["build", "shell"])
@@ -106,9 +106,9 @@ struct LocalTabUnseenEndTests {
     func anUpdateRemovesNothing(afterAnotherRelaunch: Bool) async throws {
         let f = try ProjectBackgroundFixture()
         var run = try start(f)
-        let ids = run.tabs.map(\.id)
-        for id in ids { try await end(id, run) }
-        if afterAnotherRelaunch { run = try relaunch(f, try run.quit(), ended: Set(ids)) }
+        let id = run.tabs[0].id
+        try await end(id, run)
+        if afterAnotherRelaunch { run = try relaunch(f, try run.quit(), ended: [id]) }
         let tabs = try updated(run)
         #expect(tabs.map(\.title) == ["build", "shell"])
         #expect(tabs.map(\.startupCommand) == ["make", nil])
