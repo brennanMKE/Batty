@@ -57,8 +57,8 @@ nonisolated enum RemoteChannelOutcome: Equatable, Sendable {
 }
 
 nonisolated enum RemoteChannel {
-    /// The way to the Batty showing this terminal, or nil when the environment has none.
-    static func live(environment: [String: String]) -> (any RemoteChannelTransport)? {
-        BelfryChannelTransport.make(environment: environment)
+    /// The way to the Batty showing this terminal, or nil when this build or the environment has none.
+    static func live(environment: [String: String], channelIsBuilt: Bool = RemoteVerbTable.channelIsBuilt) -> (any RemoteChannelTransport)? {
+        channelIsBuilt ? BelfryChannelTransport.make(environment: environment) : nil
     }
 }

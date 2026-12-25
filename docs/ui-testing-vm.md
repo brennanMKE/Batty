@@ -213,6 +213,13 @@ tools/export-ui-recordings.sh build/ui-tests/<run-id>/UITests.xcresult   # -> <r
 
 ### Requests from programs in remote terminals (#1053)
 
+**Off in 1.6.7.** Batty takes no requests there (`RemoteTerminalBridge.takesProgramRequests`), so
+`RemoteRequestTests` and `RemoteRequestProjectTests` are skipped (`RemoteRequestUITestCase.battyTakesRequests`,
+which has to match), and `RemoteLinkRequestTests` also checks that Settings has no row for them. Of the loop's
+scenarios below, leave out `requests`, `ask-dropped`, `ask-unanswered`, `no-client`, `child-request`, `show-ask`,
+`show-unanswered` and `unshown-question`. In `unshown`, the checks `bell` and `notify` fail, because
+`batty notify` goes through the terminal's output there and gives a second `osc` row, not a `cli` one.
+
 `RemoteRequestTests`, `RemoteRequestProjectTests` and `RemoteLinkRequestTests` ask as `batty` in a
 remote terminal does, and click the answer. The stand-in Paired Server inside the app
 (`BATTY_UI_TEST_FAKE_GATEWAY=requests`, `Testing/UITestGateway.swift`) plays Belfry's part. The

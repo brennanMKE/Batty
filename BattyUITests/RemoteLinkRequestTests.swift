@@ -32,6 +32,7 @@ nonisolated final class RemoteLinkRequestTests: RemoteRequestUITestCase {
             if openLink(in: app).exists { app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: []) }
             // Not a wait for the answer: the question also declines by itself after 8 s.
             try requests.settle()
+            waitFor({ self.answer(to: id) != nil }, timeout: 2)
             XCTAssertEqual(answer(to: id), "declined", "the keys \(keys.map(\.debugDescription)) and Escape")
             XCTAssertTrue(waitFor({ !self.openLink(in: app).exists }, timeout: 5))
         }
@@ -50,5 +51,26 @@ nonisolated final class RemoteLinkRequestTests: RemoteRequestUITestCase {
         openLink(in: app).click()
         XCTAssertTrue(waitFor({ self.answer(to: id) != nil }, timeout: 15), "no answer")
         XCTAssertEqual(answer(to: id), "opened")
+    }
+
+    /// The server offers to pass requests on. A Batty that takes none has no setting for them, and
+    /// the links' setting beside it stays.
+    @MainActor
+    func testWithoutRequestsSettingsOffersOnlyLinks() throws {
+        try XCTSkipIf(Self.battyTakesRequests, "this version of Batty takes requests from programs")
+        let app = try launch()
+        defer { app.terminate() }
+        let id = try requests.ask("session.rename", ["name": "Deploys"])
+        try requests.settle()
+        XCTAssertNil(requests.answer(to: id))
+        XCTAssertFalse(isMarked(app), "the Tab says that a program asks")
+
+        app.typeKey(",", modifierFlags: .command)
+        let advanced = app.toolbars.buttons["Advanced"]
+        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
+        advanced.click()
+        let server = "settings.remoteTerminals.server.\(Self.pin.prefix(8))"
+        XCTAssertTrue(element("\(server).links", in: app).waitForExistence(timeout: 10), "no setting for links")
+        XCTAssertFalse(element("\(server).requests", in: app).exists, "Settings offers Requests from programs")
     }
 }

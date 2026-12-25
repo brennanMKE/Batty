@@ -1,5 +1,5 @@
 {
-  "cliVersion" : "1.7.0",
+  "cliVersion" : "1.6.7",
   "exitCodes" : [
     {
       "code" : 0,
@@ -15,15 +15,15 @@
     },
     {
       "code" : 3,
-      "meaning" : "Broker answered but no app endpoint was registered, and the app could not be started. In a remote terminal: no Batty controls it, or Belfry isn't answering."
+      "meaning" : "Broker answered but no app endpoint was registered, and the app could not be started."
     },
     {
       "code" : 4,
-      "meaning" : "Delivered to the app, which replied with a failure. In a remote terminal: the Batty showing it declined or refused, or couldn't do it."
+      "meaning" : "Delivered to the app, which replied with a failure."
     },
     {
       "code" : 5,
-      "meaning" : "The app terminated while the request was in flight. In a remote terminal: the Batty showing it didn't answer; stderr says whether it may have been done."
+      "meaning" : "The app terminated while the request was in flight."
     },
     {
       "code" : 6,
@@ -47,11 +47,7 @@
     },
     {
       "code" : 11,
-      "meaning" : "remote verbs only: a Belfry server limit refused the request (terminal limit, rate limit or capacity); --json has usage and, when rate-limited, retryAfterSeconds. In a remote terminal: another request is waiting, or there were too many."
-    },
-    {
-      "code" : 12,
-      "meaning" : "In a remote terminal only: the user hasn't answered in the Batty showing it. It isn't done yet and may still happen; running it again doesn't help."
+      "meaning" : "remote verbs only: a Belfry server limit refused the request (terminal limit, rate limit or capacity); --json has usage and, when rate-limited, retryAfterSeconds."
     },
     {
       "code" : 64,
@@ -106,7 +102,7 @@
           "on" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can't reach yet; host is the one on the server the terminal runs on, which is never started for you.",
             "enum" : [
               "client",
               "host"
@@ -279,7 +275,7 @@
         "type" : "object"
       },
       "name" : "list",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "Report the calling/target session's topology slice.",
@@ -333,7 +329,7 @@
         "type" : "object"
       },
       "name" : "session info",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "Select a session and activate its window.",
@@ -581,7 +577,7 @@
         "type" : "object"
       },
       "name" : "session remind",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "Rename a session, or reset it to its automatic name.",
@@ -651,7 +647,7 @@
         "type" : "object"
       },
       "name" : "session rename",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "Set or reset a session's color, symbol and Theme.",
@@ -865,7 +861,7 @@
         "type" : "object"
       },
       "name" : "session set",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "Mute a session's notifications.",
@@ -910,7 +906,7 @@
         "type" : "object"
       },
       "name" : "session mute",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "Unmute a session's notifications.",
@@ -955,7 +951,7 @@
         "type" : "object"
       },
       "name" : "session unmute",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "Split the calling/target pane, printing the new pane's id. --command runs a command in it; --wait reports its exit status.",
@@ -1850,7 +1846,7 @@
         "type" : "object"
       },
       "name" : "tab rename",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "Close a tab.",
@@ -1953,7 +1949,7 @@
           "on" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can't reach yet; host is the one on the server the terminal runs on, which is never started for you.",
             "enum" : [
               "client",
               "host"
@@ -2021,7 +2017,7 @@
           "on" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can't reach yet; host is the one on the server the terminal runs on, which is never started for you.",
             "enum" : [
               "client",
               "host"
@@ -2316,7 +2312,7 @@
           "on" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can't reach yet; host is the one on the server the terminal runs on, which is never started for you.",
             "enum" : [
               "client",
               "host"
@@ -2528,7 +2524,7 @@
         "type" : "object"
       },
       "name" : "project create",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "Change the given fields of a saved Project.",
@@ -2853,7 +2849,7 @@
           "on" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can't reach yet; host is the one on the server the terminal runs on, which is never started for you.",
             "enum" : [
               "client",
               "host"
@@ -3074,7 +3070,7 @@
         "type" : "object"
       },
       "name" : "project edit",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "List Background Sets images and My Images.",
@@ -3118,7 +3114,7 @@
         "type" : "object"
       },
       "name" : "background list",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "Set the background of a live session, pane or tab.",
@@ -3307,7 +3303,7 @@
         "type" : "object"
       },
       "name" : "background apply",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "List pending and due Reminders.",
@@ -3369,7 +3365,7 @@
         "type" : "object"
       },
       "name" : "reminder list",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "Cancel a pending Reminder or remove a due one.",
@@ -3413,7 +3409,7 @@
         "type" : "object"
       },
       "name" : "reminder cancel",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "List the Bell Feed's rows, newest first.",
@@ -5055,83 +5051,6 @@
       "remoteTerminal" : "refused"
     },
     {
-      "abstract" : "In a remote terminal: ask the user to open another terminal of this server beside this one, in the Batty they are looking at.",
-      "agentNotes" : "For a terminal you started that needs the user. `role` observer in the reply: they can only watch it. `waiting` (exit code 12): they haven't decided yet; don't ask again at once.",
-      "aliases" : [
-
-      ],
-      "annotations" : {
-        "destructiveHint" : false,
-        "idempotentHint" : true,
-        "openWorldHint" : false,
-        "readOnlyHint" : false
-      },
-      "inputSchema" : {
-        "conflicts" : [
-
-        ],
-        "properties" : {
-          "id" : {
-            "cliKind" : "positional",
-            "cliRequired" : true,
-            "description" : "The terminal's full id, as `belfry create` prints it.",
-            "names" : [
-
-            ],
-            "type" : "string"
-          },
-          "json" : {
-            "cliKind" : "flag",
-            "cliRequired" : false,
-            "default" : "false",
-            "description" : "Emit JSON (terminalID, tabID, paneID, role, changed).",
-            "names" : [
-              "--json"
-            ],
-            "type" : "boolean"
-          },
-          "observe" : {
-            "cliKind" : "flag",
-            "cliRequired" : false,
-            "default" : "false",
-            "description" : "Open it only to watch. Without it the user can also type in it, if Batty may control it.",
-            "names" : [
-              "--observe"
-            ],
-            "type" : "boolean"
-          },
-          "reason" : {
-            "cliKind" : "option",
-            "cliRequired" : false,
-            "description" : "Why the user is needed, at most 200 characters. Shown as what the program says.",
-            "names" : [
-              "--reason"
-            ],
-            "type" : "string"
-          },
-          "split" : {
-            "cliKind" : "option",
-            "cliRequired" : false,
-            "description" : "Open it in a new Pane to the right or below instead of a new Tab.",
-            "enum" : [
-              "right",
-              "down"
-            ],
-            "names" : [
-              "--split"
-            ],
-            "type" : "string"
-          }
-        },
-        "required" : [
-          "id"
-        ],
-        "type" : "object"
-      },
-      "name" : "terminal show",
-      "remoteTerminal" : "client"
-    },
-    {
       "abstract" : "Print this pane's session/pane/tab id from environment.",
       "aliases" : [
         "whoami"
@@ -5164,7 +5083,7 @@
         "type" : "object"
       },
       "name" : "id",
-      "remoteTerminal" : "client"
+      "remoteTerminal" : "refused"
     },
     {
       "abstract" : "Post a notification into the Bell Feed.",

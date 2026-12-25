@@ -301,17 +301,23 @@ extension AgentContextNoteTests {
         #expect(note.contains("To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Server and Open on set to cameron."))
     }
 
-    @Test func remoteNoteWithAChannelSaysWhatTheUserAllows() throws {
+    /// This build has no channel, whatever Belfry offers.
+    @Test func remoteNoteOffersNoRequestsInThisBuild() throws {
         var environment = NoteBelfryFixture.env
+        let without = try #require(AgentContextNote.render(environment: environment, cliName: "batty", json: false, own: .prod).stdout)
         environment["BELFRY_SOCKET"] = "/nowhere/s"
         environment["BELFRY_STATUS_SECRET"] = "s3cret"
-        let note = try #require(AgentContextNote.render(environment: environment, cliName: "batty", json: false, own: .prod).stdout)
+        #expect(AgentContextNote.render(environment: environment, cliName: "batty", json: false, own: .prod).stdout == without)
+        #expect(!without.contains("terminal show"))
+    }
+
+    @Test func remoteNoteWithAChannelSaysWhatTheUserAllows() throws {
+        let note = AgentContextNote.remoteTerminalLines(context: NoteBelfryFixture.context, cliName: "batty", hasChannel: true, own: .prod).joined(separator: "\n")
         #expect(note.contains("`batty` can ask the user's Batty about this terminal's own Session"))
         #expect(note.contains("which the user allows or not"))
         #expect(!note.contains("can't reach the user's Batty"))
         #expect(note.contains("To save this Session as a Project, use `batty project create --from-session`; the user saves it in the Project Editor."))
         #expect(!note.contains("Save Session as Project…"))
-        #expect(!note.contains("s3cret"))
         #expect(note.count < 900, "\(note.count) characters")
     }
 

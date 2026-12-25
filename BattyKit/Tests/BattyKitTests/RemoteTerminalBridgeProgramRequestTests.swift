@@ -401,10 +401,10 @@ nonisolated struct RemoteTerminalBridgeProgramRequestTests {
         #expect(replies(open).last == ClientRequestReply(id: "other", answer: .unsupported))
     }
 
-    @Test @MainActor func theAdvertisementListsBatty1() async throws {
-        #expect(RemoteTerminalBridge.controllerAdvertisement.accepts == ["open/1", "batty/1"])
-        #expect(RemoteTabSpec(server: RemoteTerminalBridgeTests.server, request: .attach(terminalID: "t1", role: .controller)).acceptsProgramRequests)
-        // Without it, a server that sends one all the same is told so, and nothing is looked at.
+    @Test @MainActor func thisBuildTakesNoRequests() async throws {
+        #expect(RemoteTerminalBridge.controllerAdvertisement.accepts == ["open/1"])
+        #expect(!RemoteTabSpec(server: RemoteTerminalBridgeTests.server, request: .attach(terminalID: "t1", role: .controller)).acceptsProgramRequests)
+        // A server that sends one all the same is told so, and nothing is looked at.
         let harness = Harness(accepts: false)
         let open = try await harness.live()
         #expect(open.advertisement?.accepts == ["open/1"])

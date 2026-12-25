@@ -6,10 +6,10 @@ import BattyXPCCore
 import Foundation
 import Testing
 @testable import batty
+@testable import BattyKit
 
 struct RemoteChannelBuiltTests {
     @Test func aLiveChannelNeedsASocketAndASecret() {
-        #expect(RemoteVerbTable.channelIsBuilt)
         let named = ["BELFRY_TERMINAL_ID": "t", "BELFRY_HOST": "cameron"]
         let socket = ["BELFRY_SOCKET": "/nowhere/s"]
         for (environment, isLive) in [
@@ -18,9 +18,18 @@ struct RemoteChannelBuiltTests {
             (socket.merging(["BELFRY_SECRET": "s"]) { $1 }, false), (["BELFRY_SOCKET": "", "BELFRY_STATUS_SECRET": "s"], false),
         ] {
             let environment = environment.merging(named) { $1 }
-            #expect((RemoteChannel.live(environment: environment) != nil) == isLive, "\(environment)")
-            #expect(BelfryTerminalContext.hasChannel(in: environment) == isLive, "\(environment)")
+            #expect((RemoteChannel.live(environment: environment, channelIsBuilt: true) != nil) == isLive, "\(environment)")
+            #expect(BelfryTerminalContext.hasChannel(in: environment, channelIsBuilt: true) == isLive, "\(environment)")
         }
+    }
+
+    /// Both ends are off together: `batty` sends nothing, and the app takes nothing.
+    @Test @MainActor func thisBuildHasNoChannel() {
+        let environment = ["BELFRY_TERMINAL_ID": "t", "BELFRY_HOST": "cameron", "BELFRY_SOCKET": "/nowhere/s", "BELFRY_STATUS_SECRET": "s"]
+        #expect(!RemoteVerbTable.channelIsBuilt)
+        #expect(RemoteTerminalBridge.takesProgramRequests == RemoteVerbTable.channelIsBuilt)
+        #expect(RemoteChannel.live(environment: environment) == nil)
+        #expect(!BelfryTerminalContext.hasChannel(in: environment))
     }
 
     @Test func withoutAChannelEveryVerbIsAsBefore() throws {
@@ -65,7 +74,7 @@ struct RemoteChannelBuiltTests {
     }
 
     @Test func everyExitCodeIsListed() throws {
-        let codes = CapabilitiesCommand.exitCodes(flags: MCPToolGroupsTests.remoteOn)
+        let codes = CapabilitiesCommand.exitCodes(flags: MCPToolGroupsTests.remoteOn, channelIsBuilt: true)
         #expect(codes.map(\.code) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 64])
         for code: Int32 in [3, 4, 5, 11, 12] {
             #expect(try #require(codes.first { $0.code == code }).meaning.contains("In a remote terminal"), "\(code)")

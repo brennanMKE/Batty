@@ -5,6 +5,11 @@ import XCTest
 /// `batty project create --from-session` in a remote terminal: the question, then the Project
 /// Editor filled in and in front, and nothing stored until the user saves there.
 nonisolated final class RemoteRequestProjectTests: RemoteRequestUITestCase {
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        try skipWithoutRequests()
+    }
+
     private static let project: [String: any Sendable] = [
         "from-session": true, "name": "Remote Site", "color": "teal", "remote": server, "remote-root": "/srv/uitest", "opens-on": "remote",
     ]

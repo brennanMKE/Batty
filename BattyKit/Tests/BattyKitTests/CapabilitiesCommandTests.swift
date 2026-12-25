@@ -31,7 +31,6 @@ struct CapabilitiesCommandTests {
         "server start", "server share", "server serve", "server list", "server stop", "server restart", "server unshare", "server tailnet", "server wait",
         "id", "notify", "mcp", "agent install", "agent context", "capabilities",
         "remote servers", "remote list", "remote output", "remote usage", "remote open", "remote attach", "remote set", "remote terminate",
-        "terminal show",
     ]
 
     static let serverVerbs: Set<String> = [
@@ -40,6 +39,7 @@ struct CapabilitiesCommandTests {
 
     @Test func verbRosterListsEveryShippedVerb() {
         #expect(Set(CapabilitiesCommand.verbs().map(\.name)) == Self.roster)
+        #expect(Set(CapabilitiesCommand.verbs(channelIsBuilt: true).map(\.name)) == Self.roster.union(["terminal show"]))
     }
 
     @Test func skillInstallLinesNameAgentInstallThenTheSiteZip() throws {
@@ -179,14 +179,15 @@ struct CapabilitiesCommandTests {
         }
     }
 
-    @Test func exitCodeTableHasExactlyFourteenEntries() {
+    @Test func exitCodeTableHasExactlyThirteenEntries() {
         // 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 64 — the full vocabulary (8 is the
         // awaiting-confirmation code; 9 and 10 are the wait outcomes) — plus
-        // the remote limit code and `awaitingUser` (12), listed in both variants
-        // with the `remoteTerminals` flag. A future code added to XPCExitCode should
+        // the remote limit code, listed in both variants with the
+        // `remoteTerminals` flag, and with the channel `awaitingUser` (12). A future code added to XPCExitCode should
         // grow this list, so this count is meant to be revisited
         // deliberately, not silently pass.
-        #expect(CapabilitiesCommand.buildPayload().exitCodes.count == 14)
+        #expect(CapabilitiesCommand.buildPayload().exitCodes.count == 13)
+        #expect(CapabilitiesCommand.buildPayload(channelIsBuilt: true).exitCodes.count == 14)
         #expect(CapabilitiesCommand.exitCodes(flags: FeatureFlags(sharedProjectImages: false)).count == 12)
     }
 
@@ -241,7 +242,7 @@ struct CapabilitiesCommandTests {
     }
 
     @Test func plainTextMarksVerbsOnlyInARemoteTerminal() {
-        let payload = CapabilitiesCommand.buildPayload()
+        let payload = CapabilitiesCommand.buildPayload(channelIsBuilt: true)
         let usual = CapabilitiesCommand.plainTextSummary(payload)
         #expect(!usual.contains("(refused here)"))
         #expect(!usual.contains("(acts on "))

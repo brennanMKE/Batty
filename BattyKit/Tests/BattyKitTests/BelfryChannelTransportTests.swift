@@ -134,8 +134,8 @@ struct BelfryChannelTransportTests {
         #expect(BelfryChannelTransport.make(environment: socket) == nil)
         #expect(BelfryChannelTransport.make(environment: secret) == nil)
         #expect(BelfryChannelTransport.make(environment: secret.merging(["BELFRY_SOCKET": ""]) { $1 }) == nil)
-        #expect(RemoteChannel.live(environment: socket.merging(secret) { $1 }) is BelfryChannelTransport)
-        #expect(RemoteChannel.live(environment: socket) == nil)
+        #expect(RemoteChannel.live(environment: socket.merging(secret) { $1 }, channelIsBuilt: true) is BelfryChannelTransport)
+        #expect(RemoteChannel.live(environment: socket, channelIsBuilt: true) == nil)
     }
 
     // MARK: - Outcomes

@@ -8,7 +8,7 @@ import Testing
 /// Holds the channel to the CLI's own names, so that no second vocabulary appears.
 struct ChannelVerbTableTests {
     private func parameters(_ name: String) -> Set<String>? {
-        CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.remoteOn).first { $0.name == name }.map { Set($0.inputSchema.properties.keys) }
+        CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.remoteOn, channelIsBuilt: true).first { $0.name == name }.map { Set($0.inputSchema.properties.keys) }
     }
 
     @Test func everyVerbButHelloIsACLIVerb() {

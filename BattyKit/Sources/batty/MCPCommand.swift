@@ -37,7 +37,7 @@ struct MCPCommand: ParsableCommand {
             serverVersion: payload.cliVersion,
             startupGroups: startupGroups,
             remoteTerminal: AgentContextNote.resolve(environment: environment).isRemoteTerminal,
-            hasChannel: RemoteVerbTable.channelIsBuilt && BelfryTerminalContext.hasChannel(in: environment),
+            hasChannel: BelfryTerminalContext.hasChannel(in: environment),
             instructions: { listing in
                 MCPInstructions.text(environment: environment, listing: listing, cliName: cliName)
             }

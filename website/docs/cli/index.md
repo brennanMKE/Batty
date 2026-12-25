@@ -1,6 +1,6 @@
 # Batty command-line reference
 
-Generated from `batty capabilities --json`, Batty 1.7.0. Machine-readable copy: [capabilities.json](capabilities.json).
+Generated from `batty capabilities --json`, Batty 1.6.7. Machine-readable copy: [capabilities.json](capabilities.json).
 
 Run `batty capabilities --json` (`batty-beta` in Batty Beta) for the exact surface of the build you have installed. Back to [Docs](../index.md).
 
@@ -16,7 +16,7 @@ Hints: none
 |---|---|---|---|---|---|---|---|
 | `--json` | flag | boolean | no | false |  |  | Emit JSON instead of the two-line session id / pane id text. |
 | `--no-wait` | flag | boolean | no | false |  |  | Dispatch the batty:// URL and exit immediately without confirming the new session — the original fire-and-forget behavior. |
-| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can't reach yet; host is the one on the server the terminal runs on, which is never started for you. |
 | `<path>` | positional | string | no | . |  |  | Directory for the new session. Defaults to the current directory. |
 
 - --json has no effect with --no-wait, which exits before there is anything to report
@@ -440,7 +440,7 @@ Hints: read-only, idempotent
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `--json` | flag | boolean | no | false |  |  | Emit JSON instead of a plain-text table. Root paths stay absolute; one is empty for a Project with no folder on this Mac. |
-| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can't reach yet; host is the one on the server the terminal runs on, which is never started for you. |
 
 ### `batty project open`
 
@@ -455,7 +455,7 @@ Hints: none
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (sessionID, paneID, created, name) instead of a sentence. |
 | `<name>` | positional | string | yes |  |  |  | Name of the saved Project (case-insensitive). |
 | `--new` | flag | boolean | no | false |  |  | Open another Session even if one from this Project is already open. |
-| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can't reach yet; host is the one on the server the terminal runs on, which is never started for you. |
 | `--server` | option | string | no |  |  |  | Open on this paired server (short name) this time only; the Project isn't changed. |
 
 ### `batty project create`
@@ -482,7 +482,7 @@ Hints: none
 | `--name` | option | string | no |  |  |  | The Project's name (required unless from-session). Names are unique, ignoring case. |
 | `--no-background` | flag | boolean | no | false |  |  | Remove the Project's background. |
 | `--no-theme` | flag | boolean | no | false |  |  | Follow the Settings Theme (clears the Project's Theme). |
-| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can't reach yet; host is the one on the server the terminal runs on, which is never started for you. |
 | `--opacity` | option | integer | no |  |  | 0–100 | The Project image's opacity in percent. A first image gets 30; use less for a dark image under a light Theme; needs an image. |
 | `--opens-on` | option | string | no |  | this-mac, remote |  | Where the Project's terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote. |
 | `--path` | option | string | no |  |  |  | The Project's root folder on this Mac: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to exist yet. Required on create unless from-session, or a remote with a remote-root. |
@@ -536,7 +536,7 @@ Hints: idempotent
 | `--no-remote` | flag | boolean | no | false |  |  | Remove the Project's remote; it opens on this Mac. |
 | `--no-shared` | flag | boolean | no | false |  |  | Stop sharing the Project; it stays on this Mac, and other Macs keep their copy as a local Project. |
 | `--no-theme` | flag | boolean | no | false |  |  | Follow the Settings Theme (clears the Project's Theme). |
-| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can't reach yet; host is the one on the server the terminal runs on, which is never started for you. |
 | `--opacity` | option | integer | no |  |  | 0–100 | The Project image's opacity in percent. A first image gets 30; use less for a dark image under a light Theme; needs an image. |
 | `--opens-on` | option | string | no |  | this-mac, remote |  | Where the Project's terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote. |
 | `--path` | option | string | no |  |  |  | The Project's root folder on this Mac: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to exist yet. Required on create unless from-session, or a remote with a remote-root. |
@@ -971,24 +971,6 @@ Hints: destructive
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (server, terminalID, closedTabID, note). |
 | `--server` | option | string | no |  |  |  | Paired server: its short name, a full hostname of it, or 8+ hex of its pin. |
 
-## `terminal`
-
-### `batty terminal show`
-
-In a remote terminal: ask the user to open another terminal of this server beside this one, in the Batty they are looking at.
-
-For a terminal you started that needs the user. `role` observer in the reply: they can only watch it. `waiting` (exit code 12): they haven't decided yet; don't ask again at once.
-
-Hints: idempotent
-
-| Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
-|---|---|---|---|---|---|---|---|
-| `<id>` | positional | string | yes |  |  |  | The terminal's full id, as `belfry create` prints it. |
-| `--json` | flag | boolean | no | false |  |  | Emit JSON (terminalID, tabID, paneID, role, changed). |
-| `--observe` | flag | boolean | no | false |  |  | Open it only to watch. Without it the user can also type in it, if Batty may control it. |
-| `--reason` | option | string | no |  |  |  | Why the user is needed, at most 200 characters. Shown as what the program says. |
-| `--split` | option | string | no |  | right, down |  | Open it in a new Pane to the right or below instead of a new Tab. |
-
 ## `agent`
 
 ### `batty agent install`
@@ -1020,16 +1002,15 @@ Hints: read-only, idempotent
 | 0 | Success. |
 | 1 | CLI-side failure — invalid path, malformed id, a bad option combination, or a verb refused in a remote terminal. |
 | 2 | Broker unreachable — agent not registered, or awaiting SMAppService approval. |
-| 3 | Broker answered but no app endpoint was registered, and the app could not be started. In a remote terminal: no Batty controls it, or Belfry isn't answering. |
-| 4 | Delivered to the app, which replied with a failure. In a remote terminal: the Batty showing it declined or refused, or couldn't do it. |
-| 5 | The app terminated while the request was in flight. In a remote terminal: the Batty showing it didn't answer; stderr says whether it may have been done. |
+| 3 | Broker answered but no app endpoint was registered, and the app could not be started. |
+| 4 | Delivered to the app, which replied with a failure. |
+| 5 | The app terminated while the request was in flight. |
 | 6 | The app is running but not registered with the broker, and did not re-register within the poll bound. |
 | 7 | Could not determine, deterministically, which on-disk app bundle to target. |
 | 8 | Reached the app, but the Project's startup commands need approval and the prompt in Batty went unanswered. Nothing was opened. |
 | 9 | --wait, pane wait and server wait only: the command ran and exited non-zero (for a server: before listening); the reply's exitCode has its status. |
 | 10 | --wait, pane wait and server wait only: the wait ended without an exit status (still running or starting after --timeout, never started or run, its Tab closed, or a server stopped or exited 0); the reply's waitResult says which. A timed-out command or server keeps running. |
-| 11 | remote verbs only: a Belfry server limit refused the request (terminal limit, rate limit or capacity); --json has usage and, when rate-limited, retryAfterSeconds. In a remote terminal: another request is waiting, or there were too many. |
-| 12 | In a remote terminal only: the user hasn't answered in the Batty showing it. It isn't done yet and may still happen; running it again doesn't help. |
+| 11 | remote verbs only: a Belfry server limit refused the request (terminal limit, rate limit or capacity); --json has usage and, when rate-limited, retryAfterSeconds. |
 | 64 | Invalid CLI syntax (ArgumentParser usage error). |
 
 Every `inputSchema` follows the JSON Schema dialect `https://json-schema.org/draft/2020-12/schema`.

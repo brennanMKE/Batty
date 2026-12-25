@@ -52,6 +52,12 @@ nonisolated final class ScriptedChannelTransport: RemoteChannelTransport {
 }
 
 /// `BattyCLI.dispatch` over a scripted channel. The verb itself must never run.
+/// `batty` as a build with the channel has it, `terminal show` included.
+struct ChannelCLI: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "batty", subcommands: BattyCLI.subcommands(for: .current, channelIsBuilt: true), defaultSubcommand: NewSessionCommand.self)
+}
+
 struct ChannelDispatch {
     static let belfry = AgentContextNoteRemoteRefusalTests.belfry
     nonisolated static var quiet: RemoteChannelWaitNotice { RemoteChannelWaitNotice(isTerminal: false, after: { _, _ in {} }, write: { _ in }) }
@@ -74,7 +80,7 @@ struct ChannelDispatch {
         var reports: [String] = []
         do {
             try BattyCLI.dispatch(
-                arguments, environment: environment, channel: channel, terminal: terminal, wait: wait,
+                arguments, root: ChannelCLI.self, environment: environment, channel: channel, terminal: terminal, wait: wait,
                 output: { output.append($0) }, report: { reports.append($0) },
                 execute: { Issue.record("ran \(type(of: $0))") })
         } catch let code as ExitCode {

@@ -20,7 +20,7 @@ struct MCPToolGroupsTests {
     nonisolated static let remoteOn = FeatureFlags(sharedProjectImages: true, remoteTerminals: true, remoteViews: true)
 
     private func catalog(_ flags: FeatureFlags = MCPToolCatalogTests.flagOn) -> MCPToolCatalog {
-        MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: flags))
+        MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: flags, channelIsBuilt: true))
     }
 
     @Test(arguments: [MCPToolCatalogTests.flagOn, MCPToolCatalogTests.flagOff])
@@ -222,6 +222,15 @@ struct MCPToolGroupsTests {
         #expect(listed["project_create"]?.inputSchema["properties"]?["opens-on"]?["enum"] == .array([.string("remote")]))
         // Outside a remote terminal only the tool that works nowhere else is left out.
         #expect(MCPToolListing(catalog: catalog, loaded: Set(MCPToolGroup.allCases)).listedTools == catalog.tools.filter { $0.name != "terminal_show" })
+    }
+
+    /// What this build serves in a remote terminal, whatever Belfry offers.
+    @Test func thisBuildListsNothingOfTheChannel() {
+        let shipped = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: Self.remoteOn))
+        #expect(shipped.tool(named: "terminal_show") == nil)
+        let listing = MCPToolListing(catalog: shipped, loaded: Set(MCPToolGroup.allCases), remoteTerminal: true)
+        #expect(Set(listing.listedTools.map(\.name)) == Self.serverTools.union(["capabilities", "ping", "status", "notify"]))
+        #expect(listing.offered == [.servers])
     }
 
     @Test func terminalShowIsListedOnlyInARemoteTerminal() {

@@ -176,7 +176,7 @@ struct TerminalShowCommandTests {
             var exitCode: ExitCode?
             do {
                 try BattyCLI.dispatch(
-                    ["terminal", "show", "t-7"], environment: environment, channel: ScriptedChannelTransport(.noClient),
+                    ["terminal", "show", "t-7"], root: ChannelCLI.self, environment: environment, channel: ScriptedChannelTransport(.noClient),
                     terminal: ChannelDispatch.noTerminal, report: { _ in }, execute: { ran.append("\(type(of: $0))"); try $0.run() })
             } catch let code as ExitCode {
                 exitCode = code
@@ -195,16 +195,16 @@ struct TerminalShowCommandTests {
     }
 
     @Test func thereIsNoOnHost() {
-        #expect(throws: (any Error).self) { try BattyCLI.parseAsRoot(["terminal", "show", "t-7", "--on", "host"]) }
+        #expect(throws: (any Error).self) { try ChannelCLI.parseAsRoot(["terminal", "show", "t-7", "--on", "host"]) }
     }
 
     @Test func theToolTakesTheSameArguments() throws {
-        let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolGroupsTests.remoteOn))
+        let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolGroupsTests.remoteOn, channelIsBuilt: true))
         let argv = try catalog.arguments(forToolName: "terminal_show", callArguments: [
             "id": .string("t-7"), "observe": .bool(true), "split": .string("down"), "reason": .string("--json"),
         ])
         #expect(argv == ["terminal", "show", "--observe", "--reason=--json", "--split=down", "--json", "--", "t-7"])
-        #expect(try BattyCLI.parseAsRoot(argv) is TerminalShowCommand)
+        #expect(try ChannelCLI.parseAsRoot(argv) is TerminalShowCommand)
         let tool = try #require(catalog.tool(named: "terminal_show"))
         #expect(tool.description.contains("don't ask again at once"))
         #expect(tool.description.contains("they can only watch it"))

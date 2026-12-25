@@ -64,8 +64,14 @@ nonisolated struct RemoteRequestFolder {
     }
 
     /// Sends one more request, which Batty answers without asking, and waits for the answer: by
-    /// then it has dealt with everything sent before.
+    /// then it has dealt with everything sent before. While Batty takes no requests, the request is
+    /// a link it never opens, which it declines at once.
     func settle(file: StaticString = #filePath, line: UInt = #line) throws {
+        guard RemoteRequestUITestCase.battyTakesRequests else {
+            let id = try askToOpen("file:///uitest")
+            XCTAssertTrue(BattyUITestHarness.waitFor({ has(id, "declined") }, timeout: 15), "no answer to the link", file: file, line: line)
+            return
+        }
         let answer = try waitForAnswer(to: ask("id"), file: file, line: line)
         XCTAssertEqual(answer["status"] as? String, "ok", file: file, line: line)
     }
@@ -78,6 +84,8 @@ nonisolated struct RemoteRequestFolder {
 
 /// Base class: a remote Tab that this Mac controls, whose programs can ask for something.
 nonisolated class RemoteRequestUITestCase: ProjectsUITestCase {
+    /// `RemoteTerminalBridge.takesProgramRequests`: off in 1.6.7.
+    static let battyTakesRequests = false
     static let server = "UITest Server"
     static let asking = "uitest-asking"
     static let worker = "uitest-worker"
@@ -90,6 +98,10 @@ nonisolated class RemoteRequestUITestCase: ProjectsUITestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         requests = RemoteRequestFolder(folder: try makeDirectory("requests"))
+    }
+
+    func skipWithoutRequests() throws {
+        try XCTSkipUnless(Self.battyTakesRequests, "this version of Batty takes no requests from programs")
     }
 
     /// Batty with the asking terminal's Tab in front, focused.

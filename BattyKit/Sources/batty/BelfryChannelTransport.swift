@@ -34,7 +34,7 @@ nonisolated struct BelfryChannelTransport: RemoteChannelTransport, CustomStringC
 
     /// Nil without Belfry's socket or a secret of the terminal.
     static func make(environment: [String: String]) -> BelfryChannelTransport? {
-        guard BelfryTerminalContext.hasChannel(in: environment), let path = environment[BelfryTerminalContext.socketKey],
+        guard BelfryTerminalContext.hasChannel(in: environment, channelIsBuilt: true), let path = environment[BelfryTerminalContext.socketKey],
               let secret = BelfryTerminalContext.channelSecret(in: environment) else { return nil }
         return BelfryChannelTransport(secret: secret, connect: { BelfrySocketConnection.open(path: path) })
     }

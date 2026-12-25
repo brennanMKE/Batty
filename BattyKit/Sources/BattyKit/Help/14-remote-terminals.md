@@ -59,7 +59,7 @@ A remote Tab's chip shows its title and a small symbol: a network symbol while y
 
 While a remote Tab connects or reconnects, its symbol turns slowly (it stays still with Reduce Motion) and its title is dimmed. A Tab that can't connect shows an orange symbol. While it reconnects, once the strip shows, the last screen is dimmed: you can still select and copy its text, and typing does nothing until it is back. Hover over the chip to see the title, the server and whether you control or observe it. Hover over the close button to see that the terminal keeps running on the server.
 
-While a remote terminal you started is running, or a remote Tab is open, a **Remote Terminals** button (a globe) appears in the toolbar beside Reminders. It turns the accent color when a terminal needs you or an agent's terminal failed. That includes a terminal that a program started from one of your remote terminals: while it asks for you, it is listed under **Needs You**, with "Started from another terminal". **Observe** opens it to watch; choose **Take Control** in its Tab to type. There is no bell for it, and it can take a minute to appear. Otherwise the button it turns orange while a terminal you started has run on a server without a Tab here for more than about half a minute; you find it in the list under **Disconnected**. Click it, press **⌘U**, or choose **Window › Show Remote Terminals** to open its list: a section for each Paired Server, with its terminals under **Needs You**, **Disconnected**, **Agents**, **Running** and **Ended**. **Disconnected** lists terminals you started from this app that still run, that nobody controls and that no Tab here shows; **Reconnect** opens one in a Tab as its controller. Each row has one button for the safe action (**Show Tab** for one already open here, **Reconnect** for a disconnected one, **Control** for another that isn't open here, **Observe** for one another client controls, **Show Output** for one that ended) and a **…** menu with the rest: **Observe**, **Open in Split**, **Take Control** or **Observe Only**, **Disconnect**, **End Remote Terminal** and **Forget**. Only what this Mac may do is listed, and a terminal another client controls never offers Control from the list. Hover over a row to see the terminal's id, tags, client and size. **End Remote Terminal** asks first only when another client is attached or an agent runs the terminal. Below the list, **New Remote Terminal** starts one, **Show All** adds the other terminals on each server that this Mac may see, and **Forget All Ended** clears ended terminals you started.
+While a remote terminal you started is running, or a remote Tab is open, a **Remote Terminals** button (a globe) appears in the toolbar beside Reminders. It turns the accent color when a terminal needs you or an agent's terminal failed. That includes a terminal that a program started from one of your remote terminals: while it asks for you, it is listed under **Needs You**, with "Started from another terminal". **Observe** opens it to watch; choose **Take Control** in its Tab to type. There is no bell for it, and it can take a minute to appear. Otherwise it turns orange while a terminal you started has run on a server without a Tab here for more than about half a minute; you find it in the list under **Disconnected**. Click it, press **⌘U**, or choose **Window › Show Remote Terminals** to open its list: a section for each Paired Server, with its terminals under **Needs You**, **Disconnected**, **Agents**, **Running** and **Ended**. **Disconnected** lists terminals you started from this app that still run, that nobody controls and that no Tab here shows; **Reconnect** opens one in a Tab as its controller. Each row has one button for the safe action (**Show Tab** for one already open here, **Reconnect** for a disconnected one, **Control** for another that isn't open here, **Observe** for one another client controls, **Show Output** for one that ended) and a **…** menu with the rest: **Observe**, **Open in Split**, **Take Control** or **Observe Only**, **Disconnect**, **End Remote Terminal** and **Forget**. Only what this Mac may do is listed, and a terminal another client controls never offers Control from the list. Hover over a row to see the terminal's id, tags, client and size. **End Remote Terminal** asks first only when another client is attached or an agent runs the terminal. Below the list, **New Remote Terminal** starts one, **Show All** adds the other terminals on each server that this Mac may see, and **Forget All Ended** clears ended terminals you started.
 
 The list remembers the terminals you started, so after Batty relaunches the button shows them, dimmed and *checking…*, until the server answers. A server that can't be reached says when it was last seen, with **Try Again**. The list refreshes while it's open, and every minute for servers where you have something running. To keep the button in the toolbar even when nothing is running, turn on **Always show Remote Terminals in the toolbar** in Settings › Advanced › Remote Terminals (Preview). Arrow keys move through the list; **Return** runs the row's button, **⌥Return** observes, **⌘Return** opens in a split, **⌘Delete** ends and **Delete** forgets.
 
@@ -97,7 +97,7 @@ Typing into a terminal you observe does nothing to it: the Tab's eye symbol puls
 
 ## After a relaunch
 
-If **Keep terminals running when Batty quits** is on in **Settings › Advanced › Terminals**, remote Tabs come back after Batty relaunches, in the same Pane and position, and reconnect in the role they had. All of them reconnect, a few at a time, not only those on screen, so bells, notifications and requests from their programs reach you before you open the Tab. A program isn't resized until you do. If another client took control while Batty was closed, the Tab comes back as an observer. Take Control and Observe Only change the role a Tab comes back in. A terminal that ended or is gone shows that when you open its Tab, even after several relaunches. Once you have seen it, the Tab isn't reopened. A server you removed shows as not paired. With either setting off, remote Tabs aren't reopened; open them again from Show Remote Terminals.
+If **Keep terminals running when Batty quits** is on in **Settings › Advanced › Terminals**, remote Tabs come back after Batty relaunches, in the same Pane and position, and reconnect in the role they had. All of them reconnect, a few at a time, not only those on screen, so bells, notifications and links from their programs reach you before you open the Tab. A program isn't resized until you do. If another client took control while Batty was closed, the Tab comes back as an observer. Take Control and Observe Only change the role a Tab comes back in. A terminal that ended or is gone shows that when you open its Tab, even after several relaunches. Once you have seen it, the Tab isn't reopened. A server you removed shows as not paired. With either setting off, remote Tabs aren't reopened; open them again from Show Remote Terminals.
 
 ## Remote Projects
 
@@ -135,34 +135,6 @@ With Remote Terminals on and a server paired, the Project Editor shows a **Serve
 - A `localhost` link from a program works the same way as a ⌘-click. If there is nothing to open, the program is told that the link was declined, and **Ask First** doesn't ask.
 - A sign-in that returns to `localhost` on the server opens, but can't finish on this Mac, and a label says so. Use the tool's paste-the-code option instead.
 
-## Requests from programs
-
-- With a server whose Belfry supports it, a program in a remote terminal, such as an agent running `batty`, can ask the Batty you are looking at for something. It can only ask about the Session its terminal is in, or to show another terminal of that server.
-- Each server's **Requests from programs** setting in Settings → Remote Terminals chooses **Ask First** (the default) or **Never**.
-- With **Ask First**, Batty asks you before it changes anything. It answers without asking when a program sends a notification, or wants to know which Session it is in, the titles and folders of that Session's Tabs on the same server, whether the Session has a Reminder, or which pictures Batty's own Background Sets have.
-- With **Never**, every request is declined, `batty notify` too. A program can still ring the bell or send a notification through its terminal's output, as in a local terminal.
-- No setting lets a program change something without asking you.
-- When a program asks to change something, a speech bubble appears on its Tab. Click it, or Control-click the Tab and choose **Review Request…**, to see exactly what would change. Then choose **Allow** or **Don't Allow**.
-- Closing the question doesn't answer it: the bubble stays. After about 100 seconds the program is told you haven't decided, but you can still answer.
-- One request waits at a time per Tab. It goes away if the program stops waiting, the Tab disconnects, another device takes control, or you choose **Never**. After a program takes back a question you hadn't answered, its next one has to wait 30 seconds.
-- Only the Mac that controls the terminal gets requests. A Mac that observes never does.
-- A program can ask to rename its Session or a Tab on the same server, and to change the Session's color, symbol, Theme or background. The question shows each old and new value. For a Session opened from a Project, that changes only the open Session, not the Project, and its symbol can't be changed this way.
-- It sees the name, color and symbol of its Session only if you chose them. If they come from a Project, only the server that the Project opens on sees them.
-- It can see the names of the pictures in Batty's Background Sets, and Batty's descriptions of them, once you have opened Background Sets, and ask to use one. If it isn't on this Mac yet, the question says so, and Batty downloads it only after you click **Allow**. It never sees My Images or pictures from catalogs you added, or which pictures you have downloaded.
-- It can ask to save its Session as a Project, or to change the Project its Session belongs to. The button is then **Review…**, which opens the Project Editor with everything filled in. Nothing is saved until you click **Save** there. Closing the editor declines.
-- For a Project, Batty downloads the picture after you click **Review…** and then opens the editor. Until you have opened Background Sets once, it leaves the picture out.
-- It can't give a Project commands, a layout of its own or a folder on this Mac, and can't make it open on this Mac. You can do all of that in the Project Editor.
-- Nothing it changes in a Session is remembered for a folder on this Mac.
-- A program can ask to set, replace or cancel the Reminder of its Session. Times are your Mac's. "In 30 minutes" counts from when you click **Allow**. When the Reminder comes due, the notification says that a program on that server set it.
-- Without asking, it can see whether its Session has a Reminder and when it is due, but never what you wrote.
-- It can ask to mute or unmute its Session. Muting stops the bells and notifications of every Tab in the Session. Requests and Reminders still show. Batty doesn't show that a Session is muted: right-click it to check, or to choose **Unmute Notifications**.
-- A program can ask to show another terminal of the same server, for example one where an agent waits for you. Your Mac rings once for the question. It says in which folder that terminal is and who started it. **Says it runs** is the command as the program that started it gave it, so it can be wrong. The new Tab opens beside the asking one and doesn't take the focus.
-- The question also says whether you can type in the new Tab or only watch. If another device, another program or an agent controls the terminal, you only watch.
-- What a terminal shows, its name, and the reason a program gives, come from programs on the server. Check them before you type a password or approve anything.
-- Closing the Tab doesn't end the terminal.
-- After **Don't Allow**, that Tab can't ask again for a minute, and not for the same terminal for 10 minutes.
-- If Belfry on the server was just updated, close the Tab and open the terminal again, or reconnect it, so that programs in it can ask.
-
 ## Limits and permissions
 
 The server decides what each paired Mac may do: for example, a Mac may be allowed only to observe. The server also limits how many terminals each Mac and its agents may run, and how fast new ones start. When the server refuses, Batty shows the server's reason in the Tab's strip, in Settings or in the command's error, for example "gordon already has 64 of 64 terminals from this Mac running. End one to start another."
@@ -196,8 +168,7 @@ The `batty remote` commands work with remote terminals from a shell or an agent.
 - `batty project create` and `batty project edit` take `--remote` (a Paired Server), `--remote-root` (the Project's folder on that server; quote a `~`) and `--opens-on this-mac|remote`; `edit` also takes `--no-remote`, which removes the remote so the Project opens on this Mac. With `--remote` and `--remote-root` a new Project needs no `--path`, and `edit --no-path` removes the folder on this Mac. `batty project open` doesn't ask for a folder; it fails and names `--path`.
 - `batty project open <name> --server <server>` opens the Project on that server this one time, without changing it; running it again focuses the Session already open there.
 - `batty tab close` and `batty pane close` on a remote Tab disconnect; the terminal keeps running.
-- In a remote terminal, `batty notify --title "Tests passed"` shows on the Mac that controls the terminal, as a notification from a local terminal would, and says whether it was shown. Add `--sound` for sound. If the server's Belfry or that Mac's Batty is too old, or no Mac controls the terminal, it goes through the terminal's output instead: it rings on every Mac showing the terminal, long text is cut shorter, a second one less than a second after the first may be dropped, and `batty` can only say that it was sent. In `tmux` that way needs `tmux set -g allow-passthrough all` on the server; GNU `screen` isn't supported.
-- With **Requests from programs** set to **Never**, `batty notify` is declined.
+- In a remote terminal, `batty notify --title "Tests passed"` rings on every Mac showing that terminal, not on the server: a Bell Feed row on its Tab, and sound by that Mac's own setting. Long text is cut, and a second notification less than a second after the first may be dropped. In `tmux` it needs `tmux set -g allow-passthrough all` on the server; GNU `screen` isn't supported.
 
 Every command takes `--server` with a short name, a full host name, or at least 8 characters of the server's key pin. Without it, `list` and `usage` cover every server, `open` picks the server New Remote Terminal would, and the others find the terminal on any server.
 
@@ -209,24 +180,23 @@ The MCP server has the same commands as tools. `remote_servers`, `remote_list`, 
 
 ### Batty commands inside a remote terminal
 
-In a remote terminal, `batty` (if installed on the server) asks the Batty on the Mac that controls the terminal, for the commands that say **Reaches your Mac** below. See **Requests from programs** above for what you are asked. The others act on the server and say so, or are refused, and say what to do. No command starts Batty on the server.
-
-These commands need Belfry with request support on the server, and this version of Batty on both computers. Without them, they are refused and say which one to update.
+In a remote terminal, `batty` (if installed on the server) can't reach the Batty on your Mac, except with `batty notify`, so commands that would act on the server's Batty instead are refused, and say what to do. The commands that act on the server's Batty name the server and never start Batty there.
 
 | Command | In a remote terminal | Instead |
 |---|---|---|
 | `batty notify` | Reaches your Mac | |
 | `batty server`, `batty status`, `batty ping` | Acts on the server | |
 | `batty capabilities`, `batty mcp`, `batty agent install`, `batty agent context` | Works as usual | |
-| `batty id`, `batty list`, `batty session info` | Reaches your Mac | |
-| `batty session rename`, `batty session set`, `batty session mute`, `batty session unmute` | Reaches your Mac | |
-| `batty session remind`, `batty reminder list`, `batty reminder cancel` | Reaches your Mac | |
-| `batty tab rename` | Reaches your Mac | |
-| `batty terminal show` | Reaches your Mac | It shows another terminal of the same server, and works only in a remote terminal |
+| `batty id`, `batty list`, `batty session info` | Refused | `belfry info` describes the terminal, and `belfry context` says what you can do there |
+| `batty session rename`, `batty session set`, `batty session mute`, `batty session unmute` | Refused | Right-click the terminal's Session in the Sidebar on your Mac |
+| `batty session remind` | Refused | **Session > Remind Me…** on your Mac, or **Edit Reminder…** or **Cancel Reminder** if one is already pending |
+| `batty reminder list`, `batty reminder cancel` | Refused | **Window > Show Reminders** on your Mac |
+| `batty tab rename` | Refused | Right-click the Tab on your Mac and choose **Rename…** |
 | `batty new`, `batty tab new`, `batty pane split` | Refused | **File > New Remote Terminal** on your Mac |
-| `batty background list`, `batty background apply` | Reaches your Mac | |
-| `batty project create` | Reaches your Mac | Only with `--from-session`, which saves the terminal's Session. For any other Project, **File > Open Project > Projects…** on your Mac |
-| `batty project edit` | Reaches your Mac | Only for the Project that the terminal's Session belongs to. For others, **File > Open Project > Projects…** on your Mac |
+| `batty background list` | Refused | **Pane > Background Images…** on your Mac. An agent there sees neither the titles nor the descriptions of the pictures |
+| `batty background apply` | Refused | Set the background on your Mac |
+| `batty project create` | Refused | **Projects > Save Session as Project…** on your Mac (**Save Session as New Project…** if it came from a saved Project), with **Server** and **Open on** set to the server |
+| `batty project edit` | Refused | **File > Open Project > Projects…** on your Mac |
 | `batty project list`, `batty project open` | Refused | **File > Open Project** on your Mac |
 | `batty session focus`, `batty session close`, `batty tab focus`, `batty tab close`, `batty pane focus`, `batty pane hide`, `batty pane show`, `batty pane close` | Refused | `batty notify`, to get your attention |
 | `batty bell list`, `batty bell clear`, `batty bell jump` | Refused | `batty notify`, to get your attention |
@@ -235,23 +205,7 @@ These commands need Belfry with request support on the server, and this version 
 
 `batty new`, `batty project list`, `batty project open`, `batty project create` and `batty project edit` take `--on host`, which uses the server's Batty on purpose; the command says so, and doesn't start Batty there if it isn't running. With `--from-session` it also needs `--session` and the id of a Session in that Batty, because a remote terminal isn't in one.
 
-From a remote terminal, `batty project create --from-session` and `batty project edit` take the name, color, symbol, Themes, **Shared**, opacity, a picture by `--background-set` and `--background-image`, and `--remote`, `--remote-root` and `--opens-on remote` for the terminal's own server. They refuse `--path`, `--no-path`, `--startup-command`, `--layout`, `--layout-json`, `--preset`, `--background-id`, `--background-digest`, `--background-file`, `--no-remote` and `--opens-on this-mac`, and say why. Set those in the Project Editor. `batty background list --set <name> --json` adds a description of each picture, for an agent to choose by.
-
-`batty terminal show <id>` asks you to open that terminal beside the one it runs in. `<id>` is the full id that `belfry create` prints. `--observe` asks only to watch, `--split right` or `--split down` opens a new Pane instead of a Tab, and `--reason` says why you are needed. It prints the new Tab's id. An agent starts such a terminal with `belfry create --as-parent -- <command>`, so that it belongs to your Mac; a terminal started without `--as-parent` belongs to the server, and your Mac usually can't see it. That needs Belfry 0.4.0 or later on the server.
-
-`batty status` and `batty ping` also say whether a Batty answers requests from the terminal. With `--json`, an answer from your Mac has `answeredBy`, with the Mac's name and its Batty version.
-
-These exit codes have a meaning of their own in a remote terminal:
-
-| Code | Meaning |
-|---|---|
-| 3 | No Batty controls the terminal, or Belfry isn't answering. |
-| 4 | You declined, or closed the Project Editor without saving, or your Batty refused or couldn't do it. |
-| 5 | No answer came. The message says whether it may have been done. |
-| 11 | Another request is waiting, or there were too many. |
-| 12 | You haven't decided yet. You still can. |
-
-`batty capabilities --json` gives the same answer for each command as `remoteTerminal`, and the MCP server lists only the tools that work there. Codex doesn't pass its MCP server what it needs to reach your Mac: there, use `batty` in Codex's shell.
+`batty capabilities --json` gives the same answer for each command as `remoteTerminal`, and the MCP server lists only the tools that work there.
 
 ## Send feedback
 

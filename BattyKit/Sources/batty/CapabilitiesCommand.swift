@@ -137,7 +137,7 @@ struct CapabilitiesCommand: ParsableCommand {
     /// correctly absent from this list: it has no entry anywhere in
     /// `BattyCLI`'s tree because #0145 never gave it a CLI command.
     static func verbs(flags: FeatureFlags = .current, channelIsBuilt: Bool = RemoteVerbTable.channelIsBuilt) -> [CapabilitiesVerbPayload] {
-        BattyCLI.subcommands(for: flags).flatMap { collectVerbs(from: $0, prefix: [], flags: flags, channelIsBuilt: channelIsBuilt) }
+        BattyCLI.subcommands(for: flags, channelIsBuilt: channelIsBuilt).flatMap { collectVerbs(from: $0, prefix: [], flags: flags, channelIsBuilt: channelIsBuilt) }
     }
 
     private static func collectVerbs(from type: ParsableCommand.Type, prefix: [String], flags: FeatureFlags, channelIsBuilt: Bool) -> [CapabilitiesVerbPayload] {

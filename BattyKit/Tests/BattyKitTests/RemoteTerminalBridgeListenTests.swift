@@ -29,7 +29,7 @@ nonisolated struct RemoteTerminalBridgeListenTests {
             let (states, announced, links, requests) = (states, announced, links, requests)
             bridge = RemoteTerminalBridge(
                 tabID: UUID(), server: Base.server, request: .restore(terminalID: "t1", savedRole: savedRole), channel: channel, clock: clock, controls: controls,
-                clientName: BelfryTerminalTags.clientName(for: .prod), savedModes: savedModes, isAgreed: isAgreed,
+                clientName: BelfryTerminalTags.clientName(for: .prod), savedModes: savedModes, isAgreed: isAgreed, acceptsProgramRequests: true,
                 onStateChange: { states.put($0) }, onLinkRequest: { links.put($0) }, onProgramRequest: { requests.put($0) }, onAlerts: { announced.put(()) })
             bridge.setSink(sink)
             serve(list, offered: offered)
@@ -89,7 +89,7 @@ nonisolated struct RemoteTerminalBridgeListenTests {
         let open = try await harness.listen()
         #expect(open.role == .controller)
         #expect(open.ifUncontrolled)
-        #expect(open.advertisement == RemoteTerminalBridge.controllerAdvertisement)
+        #expect(open.advertisement == ClientAdvertisement(accepts: ["open/1", "batty/1"], app: RemoteTerminalBridge.appName))
         #expect(harness.states.buffered.isEmpty)
         open.replay("$ ")
         #expect(harness.connection == .live(.controller))

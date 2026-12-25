@@ -29,7 +29,7 @@ nonisolated struct RemoteVerbTableTests {
     ]
 
     static func capabilitiesVerbs() async -> Set<String> {
-        await MainActor.run { Set(CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.remoteOn).map(\.name)) }
+        await MainActor.run { Set(CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.remoteOn, channelIsBuilt: true).map(\.name)) }
     }
 
     @Test func everyCapabilitiesVerbHasAnEntry() async {
@@ -148,7 +148,7 @@ nonisolated struct RemoteVerbTableTests {
             "remote output": "\(servers) To read a terminal on this server, use `belfry output <id>`.",
             "remote usage": "\(servers) For the terminal limits of this server, use `belfry limits`.",
             "remote open": "\(servers) To start a terminal on this server, use `belfry create -- <command>`. For one in a Tab: \(newTerminal)",
-            "remote attach": "\(servers) To read a terminal on this server, use `belfry output <id>`. To open one in a Tab, use `\(cli) terminal show <id>`, which asks the user; if that is refused, they can choose Window > Show Remote Terminals in Batty on their Mac.",
+            "remote attach": "\(servers) To read a terminal on this server, use `belfry output <id>`. To open one in a Tab, ask the user to choose Window > Show Remote Terminals in Batty on their Mac.",
             "remote set": "\(servers) To change a terminal on this server, use `belfry tag <id> --add <name>` or `belfry describe <id> --set <text>`.",
             "remote terminate": "\(servers) To end a terminal on this server, use `belfry close <id>`; without an id it ends this one.",
         ]
@@ -184,8 +184,8 @@ nonisolated struct RemoteVerbTableTests {
             (Self.local, .local), (Self.refused, .refused),
         ] {
             for path in paths {
-                #expect(RemoteVerbTable.place(for: path) == place, "\(path)")
-                #expect(RemoteVerbTable.works(path) == (place != .refused), "\(path)")
+                #expect(RemoteVerbTable.place(for: path, channelIsBuilt: true) == place, "\(path)")
+                #expect(RemoteVerbTable.works(path, channelIsBuilt: true) == (place != .refused), "\(path)")
                 // A channel verb has one for a terminal without a channel.
                 #expect((RemoteVerbTable.refusalMessage(path: path, context: Self.context) == nil) == (place != .refused && !Self.channelClient.contains(path)), "\(path)")
             }
@@ -197,6 +197,7 @@ nonisolated struct RemoteVerbTableTests {
             let place = Self.channelClient.contains(path) ? RemoteTerminalPlace.refused : RemoteVerbTable.place(for: path)
             #expect(RemoteVerbTable.place(for: path, channelIsBuilt: false) == place, "\(path)")
             #expect(RemoteVerbTable.works(path, channelIsBuilt: false) == (place != .refused), "\(path)")
+            #expect(RemoteVerbTable.place(for: path) == place, "\(path)")
         }
     }
 }

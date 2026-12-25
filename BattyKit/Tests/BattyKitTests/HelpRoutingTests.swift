@@ -101,11 +101,20 @@ import Testing
     }
 
     @Test func terminalShowHasHelp() {
-        #expect(HelpRouting.route(["help", "terminal", "show"]) == .help(["terminal", "show", "--help"]))
-        #expect(HelpRouting.route(["terminal", "show", "t-1"]) == .passThrough)
+        #expect(HelpRouting.route(["help", "terminal", "show"], root: ChannelCLI.self) == .help(["terminal", "show", "--help"]))
+        #expect(HelpRouting.route(["terminal", "show", "t-1"], root: ChannelCLI.self) == .passThrough)
         // As for every noun, a folder of that name needs `new`.
         #expect(HelpRouting.route(["new", "terminal"]) == .passThrough)
-        #expect(BattyCLI.helpMessage().contains("other terminals on its server"))
+        #expect(ChannelCLI.helpMessage().contains("other terminals on its server"))
+    }
+
+    /// Without the channel there is no such command, and `batty terminal` opens a folder.
+    @Test func terminalIsAFolderInThisBuild() throws {
+        #expect(!BattyCLI.helpMessage().contains("other terminals on its server"))
+        #expect(HelpRouting.route(["terminal"]) == .passThrough)
+        #expect(try BattyCLI.parseAsRoot(["terminal"]) is NewSessionCommand)
+        #expect(HelpRouting.route(["help", "terminal", "show"]) == .unknownCommand("terminal show"))
+        #expect(throws: (any Error).self) { try BattyCLI.parseAsRoot(["terminal", "show", "t-1"]) }
     }
 
     @Test func unknownCommandExitCodeIs64() {

@@ -129,7 +129,7 @@ public nonisolated enum RemoteVerbTable {
         "remote output": .refused(pairedServers("To read a terminal on this server, use `belfry output <id>`.")),
         "remote usage": .refused(pairedServers("For the terminal limits of this server, use `belfry limits`.")),
         "remote open": .refused(pairedServers("To start a terminal on this server, use `belfry create -- <command>`. For one in a Tab: \(askForNewTerminal)")),
-        "remote attach": .refused(pairedServers("To read a terminal on this server, use `belfry output <id>`. To open one in a Tab, use `{cli} terminal show <id>`, which asks the user; if that is refused, they can choose Window > Show Remote Terminals in Batty on their Mac.")),
+        "remote attach": .refused(pairedServers("To read a terminal on this server, use `belfry output <id>`. \(openInTab)")),
         "remote set": .refused(pairedServers("To change a terminal on this server, use `belfry tag <id> --add <name>` or `belfry describe <id> --set <text>`.")),
         "remote terminate": .refused(pairedServers("To end a terminal on this server, use `belfry close <id>`; without an id it ends this one.")),
     ]
@@ -139,7 +139,12 @@ public nonisolated enum RemoteVerbTable {
 
     /// Whether this build has a way to reach the Batty showing the terminal. A terminal can still
     /// lack one (`BelfryTerminalContext.hasChannel`).
-    public static let channelIsBuilt = true
+    ///
+    /// Off in 1.6.7: requests need a Belfry server that isn't released yet, and the user hasn't
+    /// approved how the question looks. While it is false, `batty` sends no request, refuses the
+    /// channel's verbs in a remote terminal and doesn't have `batty terminal`. The app's end is
+    /// `RemoteTerminalBridge.takesProgramRequests`; turn both on together.
+    public static let channelIsBuilt = false
 
     private static let describesTerminal = "`belfry info` describes this terminal."
     private static let sessionsOnHost = RemoteRefusal(
@@ -150,6 +155,9 @@ public nonisolated enum RemoteVerbTable {
         "Ask the user to select this terminal's Session in Batty on their Mac, choose Projects > Save Session as Project… (Save Session as New Project… if it came from a saved Project), check that Server and Open on are \(server) and the folder beside Server is this Session's folder there, choose a Folder if the editor asks for one, and click Save."
     }
     private static let askForNewTerminal = "Ask the user to select this terminal in Batty on their Mac and choose File > New Remote Terminal (then this server, if it lists several)."
+    private static let openInTab = channelIsBuilt
+        ? "To open one in a Tab, use `{cli} terminal show <id>`, which asks the user; if that is refused, they can choose Window > Show Remote Terminals in Batty on their Mac."
+        : "To open one in a Tab, ask the user to choose Window > Show Remote Terminals in Batty on their Mac."
     private static let useNotify = "To get the user's attention, use `{cli} notify --title <text>`."
     private static let actsOnHost = RemoteRefusal(
         "it would act on {app} on {host}, not on what the user is looking at", instead: useNotify)

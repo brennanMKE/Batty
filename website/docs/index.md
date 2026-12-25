@@ -219,7 +219,7 @@ At the start of a session, run `env | grep -E '^(BATTY_|BELFRY_HOST=|BELFRY_TERM
 - Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd>` (not `--wait`): tell the user which Pane and what to answer, then `batty pane wait --pane <id>`; never answer it for them.
 - Close the Panes and Sessions you open when done, by the id `batty pane split` or `batty new` printed (`batty pane close --pane <id>`).
 
-In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac. Don't use the commands in these rules there: `batty capabilities` says which `batty` and `batty-beta` commands are refused. Those it marks `client` go to that Mac's Batty, about this terminal's own Session only, and the user allows each change. `batty notify --title <text>` reaches the user's Mac. The `server` commands, only when the user asks for them, use the Batty on the terminal's computer. `belfry context` (`belfry-beta context`) says what you can do there.
+In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac, which `batty` and `batty-beta` there can't control. Don't use the commands in these rules: there, most `batty` commands are refused, and `batty capabilities` says which. Two exceptions: `batty notify --title <text>` reaches the user's Mac, and the `server` commands, only when the user asks for them, use the Batty on the computer the terminal runs on. `belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in that terminal.
 If neither `BATTY_PANE_ID` nor `BELFRY_TERMINAL_ID` is set, you are not in Batty; ignore this section.
 ```
 ````

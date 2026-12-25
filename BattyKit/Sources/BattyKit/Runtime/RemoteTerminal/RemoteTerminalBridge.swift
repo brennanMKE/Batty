@@ -177,8 +177,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private let onProgramRequest: @Sendable (RemoteProgramRequestEvent) -> Void
     private var programRequests = RemoteProgramRequestInbox()
     /// Whether this Batty takes `batty/1` requests. If false, no server is told of them and one
-    /// that sends them anyway is answered `unsupported`.
-    static let takesProgramRequests = true
+    /// that sends them anyway is answered `unsupported`. The setting for them hides as well
+    /// (`RemoteServersModel.offersProgramRequests`).
+    ///
+    /// Off in 1.6.7: requests need a Belfry server that isn't released yet, and the user hasn't
+    /// approved how the question looks. `batty`'s end is `RemoteVerbTable.channelIsBuilt`; turn
+    /// both on together.
+    static let takesProgramRequests = false
     private let acceptsProgramRequests: Bool
     /// Called when `takeAlerts` has something, once until it is called. Can be
     /// called under `lock`, so it must only queue.

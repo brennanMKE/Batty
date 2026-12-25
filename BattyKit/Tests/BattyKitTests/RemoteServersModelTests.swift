@@ -212,8 +212,9 @@ struct RemoteServersModelTests {
         #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: nil), accepted: both))
     }
 
-    @Test func programRequestsRowShowsForAServerThatPassesThemOn() {
-        #expect(RemoteServersModel.offersProgramRequests(Self.row(capabilities: ["open/1", ServerCapability.clientRequests])))
+    /// This Batty takes no requests, so no server has the setting.
+    @Test func programRequestsRowIsHiddenInThisBuild() {
+        #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: ["open/1", ServerCapability.clientRequests])))
         #expect(!RemoteServersModel.offersProgramRequests(Self.row(capabilities: ["open/1"])))
     }
 

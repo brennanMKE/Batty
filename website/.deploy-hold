@@ -18,5 +18,5 @@
 /drafts/
 
 # #1045: `--on` is new in 1.6.7. The live CLI reference stays at an earlier
-# 1.6.x until then; that release refreshes it from release/1.6.
+# 1.6.x until then; that release refreshes it from its own DMG and removes this.
 /docs/cli/

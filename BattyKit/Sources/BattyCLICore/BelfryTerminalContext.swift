@@ -32,9 +32,9 @@ public nonisolated struct BelfryTerminalContext: Equatable, Sendable {
     }
 
     /// Whether `environment` has what a request to the Batty showing the terminal needs. An agent
-    /// can keep these from its tools, as Codex does.
-    public static func hasChannel(in environment: [String: String]) -> Bool {
-        environment[socketKey]?.isEmpty == false && channelSecret(in: environment) != nil
+    /// can keep these from its tools, as Codex does. Never in a build without the channel.
+    public static func hasChannel(in environment: [String: String], channelIsBuilt: Bool = RemoteVerbTable.channelIsBuilt) -> Bool {
+        channelIsBuilt && environment[socketKey]?.isEmpty == false && channelSecret(in: environment) != nil
     }
 
     /// No default environment, so a test can never read the runner's own.

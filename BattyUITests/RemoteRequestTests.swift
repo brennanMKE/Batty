@@ -5,6 +5,11 @@ import XCTest
 /// What a program in a remote terminal may ask of this Mac, from its request to its answer, with
 /// the clicks a person makes. The stand-in Paired Server plays Belfry's part.
 nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        try skipWithoutRequests()
+    }
+
 
     // MARK: - A change
 

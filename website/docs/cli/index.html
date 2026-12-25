@@ -18,7 +18,7 @@
     </header>
 
     <main class="prose cli-reference">
-        <p class="meta">Generated from <code>batty capabilities --json</code>, Batty 1.7.0. Machine-readable copy: <a href="capabilities.json">capabilities.json</a>.</p>
+        <p class="meta">Generated from <code>batty capabilities --json</code>, Batty 1.6.7. Machine-readable copy: <a href="capabilities.json">capabilities.json</a>.</p>
         <p>Run <code>batty capabilities --json</code> (<code>batty-beta</code> in Batty Beta) for the exact surface of the build you have installed.</p>
         <h2 id="noun-top-level">Top-level commands</h2>
         <h3 id="verb-new"><code>batty new</code></h3>
@@ -29,7 +29,7 @@
             <tbody>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of the two-line session id / pane id text.</td></tr>
                 <tr><td><code>--no-wait</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Dispatch the batty:// URL and exit immediately without confirming the new session — the original fire-and-forget behavior.</td></tr>
-                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
+                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can&#x27;t reach yet; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
                 <tr><td><code>&lt;path&gt;</code></td><td>positional</td><td>string</td><td>no</td><td>.</td><td></td><td></td><td>Directory for the new session. Defaults to the current directory.</td></tr>
             </tbody>
         </table>
@@ -417,7 +417,7 @@
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON instead of a plain-text table. Root paths stay absolute; one is empty for a Project with no folder on this Mac.</td></tr>
-                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
+                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can&#x27;t reach yet; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
             </tbody>
         </table>
         <h3 id="verb-project-open"><code>batty project open</code></h3>
@@ -430,7 +430,7 @@
                 <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (sessionID, paneID, created, name) instead of a sentence.</td></tr>
                 <tr><td><code>&lt;name&gt;</code></td><td>positional</td><td>string</td><td>yes</td><td></td><td></td><td></td><td>Name of the saved Project (case-insensitive).</td></tr>
                 <tr><td><code>--new</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Open another Session even if one from this Project is already open.</td></tr>
-                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
+                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can&#x27;t reach yet; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
                 <tr><td><code>--server</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Open on this paired server (short name) this time only; the Project isn&#x27;t changed.</td></tr>
             </tbody>
         </table>
@@ -455,7 +455,7 @@
                 <tr><td><code>--name</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The Project&#x27;s name (required unless from-session). Names are unique, ignoring case.</td></tr>
                 <tr><td><code>--no-background</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Remove the Project&#x27;s background.</td></tr>
                 <tr><td><code>--no-theme</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Follow the Settings Theme (clears the Project&#x27;s Theme).</td></tr>
-                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
+                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can&#x27;t reach yet; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
                 <tr><td><code>--opacity</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td>0–100</td><td>The Project image&#x27;s opacity in percent. A first image gets 30; use less for a dark image under a light Theme; needs an image.</td></tr>
                 <tr><td><code>--opens-on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>this-mac, remote</td><td></td><td>Where the Project&#x27;s terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote.</td></tr>
                 <tr><td><code>--path</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The Project&#x27;s root folder on this Mac: an absolute path (a relative one is resolved against the CLI&#x27;s current folder). It doesn&#x27;t have to exist yet. Required on create unless from-session, or a remote with a remote-root.</td></tr>
@@ -508,7 +508,7 @@
                 <tr><td><code>--no-remote</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Remove the Project&#x27;s remote; it opens on this Mac.</td></tr>
                 <tr><td><code>--no-shared</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Stop sharing the Project; it stays on this Mac, and other Macs keep their copy as a local Project.</td></tr>
                 <tr><td><code>--no-theme</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Follow the Settings Theme (clears the Project&#x27;s Theme).</td></tr>
-                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
+                <tr><td><code>--on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>client, host</td><td></td><td>Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal, which this command can&#x27;t reach yet; host is the one on the server the terminal runs on, which is never started for you.</td></tr>
                 <tr><td><code>--opacity</code></td><td>option</td><td>integer</td><td>no</td><td></td><td></td><td>0–100</td><td>The Project image&#x27;s opacity in percent. A first image gets 30; use less for a dark image under a light Theme; needs an image.</td></tr>
                 <tr><td><code>--opens-on</code></td><td>option</td><td>string</td><td>no</td><td></td><td>this-mac, remote</td><td></td><td>Where the Project&#x27;s terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote.</td></tr>
                 <tr><td><code>--path</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>The Project&#x27;s root folder on this Mac: an absolute path (a relative one is resolved against the CLI&#x27;s current folder). It doesn&#x27;t have to exist yet. Required on create unless from-session, or a remote with a remote-root.</td></tr>
@@ -909,21 +909,6 @@
                 <tr><td><code>--server</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Paired server: its short name, a full hostname of it, or 8+ hex of its pin.</td></tr>
             </tbody>
         </table>
-        <h2 id="noun-terminal"><code>terminal</code></h2>
-        <h3 id="verb-terminal-show"><code>batty terminal show</code></h3>
-        <p>In a remote terminal: ask the user to open another terminal of this server beside this one, in the Batty they are looking at.</p>
-        <p>For a terminal you started that needs the user. `role` observer in the reply: they can only watch it. `waiting` (exit code 12): they haven&#x27;t decided yet; don&#x27;t ask again at once.</p>
-        <p>Hints: idempotent</p>
-        <table>
-            <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
-            <tbody>
-                <tr><td><code>&lt;id&gt;</code></td><td>positional</td><td>string</td><td>yes</td><td></td><td></td><td></td><td>The terminal&#x27;s full id, as `belfry create` prints it.</td></tr>
-                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (terminalID, tabID, paneID, role, changed).</td></tr>
-                <tr><td><code>--observe</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Open it only to watch. Without it the user can also type in it, if Batty may control it.</td></tr>
-                <tr><td><code>--reason</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Why the user is needed, at most 200 characters. Shown as what the program says.</td></tr>
-                <tr><td><code>--split</code></td><td>option</td><td>string</td><td>no</td><td></td><td>right, down</td><td></td><td>Open it in a new Pane to the right or below instead of a new Tab.</td></tr>
-            </tbody>
-        </table>
         <h2 id="noun-agent"><code>agent</code></h2>
         <h3 id="verb-agent-install"><code>batty agent install</code></h3>
         <p>Install the Batty skill and MCP server for Claude Code, Codex, Cursor and OpenCode.</p>
@@ -952,16 +937,15 @@
                 <tr><td>0</td><td>Success.</td></tr>
                 <tr><td>1</td><td>CLI-side failure — invalid path, malformed id, a bad option combination, or a verb refused in a remote terminal.</td></tr>
                 <tr><td>2</td><td>Broker unreachable — agent not registered, or awaiting SMAppService approval.</td></tr>
-                <tr><td>3</td><td>Broker answered but no app endpoint was registered, and the app could not be started. In a remote terminal: no Batty controls it, or Belfry isn&#x27;t answering.</td></tr>
-                <tr><td>4</td><td>Delivered to the app, which replied with a failure. In a remote terminal: the Batty showing it declined or refused, or couldn&#x27;t do it.</td></tr>
-                <tr><td>5</td><td>The app terminated while the request was in flight. In a remote terminal: the Batty showing it didn&#x27;t answer; stderr says whether it may have been done.</td></tr>
+                <tr><td>3</td><td>Broker answered but no app endpoint was registered, and the app could not be started.</td></tr>
+                <tr><td>4</td><td>Delivered to the app, which replied with a failure.</td></tr>
+                <tr><td>5</td><td>The app terminated while the request was in flight.</td></tr>
                 <tr><td>6</td><td>The app is running but not registered with the broker, and did not re-register within the poll bound.</td></tr>
                 <tr><td>7</td><td>Could not determine, deterministically, which on-disk app bundle to target.</td></tr>
                 <tr><td>8</td><td>Reached the app, but the Project&#x27;s startup commands need approval and the prompt in Batty went unanswered. Nothing was opened.</td></tr>
                 <tr><td>9</td><td>--wait, pane wait and server wait only: the command ran and exited non-zero (for a server: before listening); the reply&#x27;s exitCode has its status.</td></tr>
                 <tr><td>10</td><td>--wait, pane wait and server wait only: the wait ended without an exit status (still running or starting after --timeout, never started or run, its Tab closed, or a server stopped or exited 0); the reply&#x27;s waitResult says which. A timed-out command or server keeps running.</td></tr>
-                <tr><td>11</td><td>remote verbs only: a Belfry server limit refused the request (terminal limit, rate limit or capacity); --json has usage and, when rate-limited, retryAfterSeconds. In a remote terminal: another request is waiting, or there were too many.</td></tr>
-                <tr><td>12</td><td>In a remote terminal only: the user hasn&#x27;t answered in the Batty showing it. It isn&#x27;t done yet and may still happen; running it again doesn&#x27;t help.</td></tr>
+                <tr><td>11</td><td>remote verbs only: a Belfry server limit refused the request (terminal limit, rate limit or capacity); --json has usage and, when rate-limited, retryAfterSeconds.</td></tr>
                 <tr><td>64</td><td>Invalid CLI syntax (ArgumentParser usage error).</td></tr>
             </tbody>
         </table>

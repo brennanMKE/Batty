@@ -20,7 +20,7 @@ struct MCPInstructionsTests {
     }
 
     private func catalog(_ flags: FeatureFlags = MCPToolCatalogTests.flagOn) -> MCPToolCatalog {
-        MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: flags))
+        MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: flags, channelIsBuilt: true))
     }
 
     @Test func everyHintResolvesInTheFlagOnCatalog() {

@@ -110,7 +110,9 @@ struct GatewayBelfryRequestEndToEndTests {
             store.remoteServerDirectory = RemoteServerDirectory(
                 calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x", defaults: defaults)
             store.remoteTabSpecFactory = { [harness, fixture] server, request in
-                RemoteTabSpec(server: server, request: request, channel: harness.client, clock: fixture.clock)
+                var spec = RemoteTabSpec(server: server, request: request, channel: harness.client, clock: fixture.clock)
+                spec.acceptsProgramRequests = true
+                return spec
             }
             store.windows[0].selectedSessionID = other.id
             store.wireProgramRequests(tab)
@@ -184,8 +186,8 @@ struct GatewayBelfryRequestEndToEndTests {
             let environment = [
                 "BELFRY_TERMINAL_ID": "t1", "BELFRY_HOST": "cameron", "BELFRY_SOCKET": socket, "BELFRY_STATUS_SECRET": secrets.status.value,
             ]
-            let transport = try #require(RemoteChannel.live(environment: environment))
-            let route = try RemoteTerminalRouter.route(BattyCLI.parseAsRoot(arguments), environment: environment, channel: transport, report: { Issue.record("\($0)") })
+            let transport = try #require(RemoteChannel.live(environment: environment, channelIsBuilt: true))
+            let route = try RemoteTerminalRouter.route(ChannelCLI.parseAsRoot(arguments), root: ChannelCLI.self, environment: environment, channel: transport, report: { Issue.record("\($0)") })
             guard case let .send(sendable, context, without) = route else {
                 Issue.record("not sent")
                 throw CancellationError()

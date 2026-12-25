@@ -729,14 +729,14 @@ struct CapabilitiesInputSchemaTests {
             guard !config.subcommands.isEmpty else { return [path.joined(separator: " ")] }
             return config.subcommands.flatMap { verbPaths(from: $0, prefix: path) }
         }
-        return Set(BattyCLI.subcommands(for: flags).flatMap { verbPaths(from: $0, prefix: []) })
+        return Set(BattyCLI.subcommands(for: flags, channelIsBuilt: true).flatMap { verbPaths(from: $0, prefix: []) })
     }
 
     /// The table matches the shipped tree exactly, so a verb can neither go
     /// unclassified nor linger in the table after it is removed.
     @Test func leafArchetypeByVerbPathCoversExactlyTheShippedVerbPaths() {
         let keys = Set(CapabilitiesCommand.leafArchetypeByVerbPath.keys)
-        // The remote verbs are listed only with `remoteTerminals` (#0834).
+        // The remote verbs are listed only with `remoteTerminals` (#0834), and `terminal show` only with the channel.
         #expect(keys == shippedVerbPaths(flags: MCPToolGroupsTests.remoteOn))
     }
 

@@ -12,7 +12,7 @@ enum RemoteTargetOption: String, ExpressibleByArgument, CaseIterable {
     case host
 
     nonisolated static let key = "on"
-    nonisolated static let help = "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you."
+    nonisolated static let help = "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal\(RemoteVerbTable.channelIsBuilt ? "" : ", which this command can't reach yet"); host is the one on the server the terminal runs on, which is never started for you."
 
     nonisolated static func schemaProperties(flags: FeatureFlags) -> [String: CapabilitiesPropertyPayload] {
         guard flags.listsRemoteCLI else { return [:] }

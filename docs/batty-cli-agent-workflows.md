@@ -508,19 +508,11 @@ comes from the project files in the root, or the root's own name. For a Session
 whose terminals are all on one paired server it is the last part of the folder
 there, also with `--path`; no file on this Mac is read for it.
 
-In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_*`) `project create
---from-session` and `project edit` go to the Batty on the Mac that controls the
-terminal. The user clicks **Review…** and saves in the Project Editor; closing
-it exits `4`. `project edit` works only for the Project of the terminal's own
-Session. Options that name a command, a layout, a file or a folder on the
-user's Mac are refused, and so is moving the Project to that Mac. Name a
-picture from `background list` with `--background-set` and
-`--background-image`; the list is empty, with a note for the user, until they
-have opened Background Sets. If Belfry or
-Batty is too old, both verbs are refused: ask the user to choose **Projects >
-Save Session as Project…** in Batty on their Mac, with **Server** and **Open
-on** set to the server. `remoteTerminal` in `batty capabilities --json` says
-what each verb does there. Only when the user asks for
+In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_*`) `project create`
+and `project edit` are refused: ask the user to choose **Projects > Save
+Session as Project…** in Batty on their Mac, with **Server** and **Open on**
+set to the server. Most other verbs are refused there too; `remoteTerminal` in
+`batty capabilities --json` says what each one does. Only when the user asks for
 the server's own Batty, add `--on host` (`new`, `project list`, `project open`,
 `project create` and `project edit`; `--from-session` then needs `--session`).
 
@@ -712,7 +704,7 @@ At the start of a session, run `env | grep -E '^(BATTY_|BELFRY_HOST=|BELFRY_TERM
 - Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd>` (not `--wait`): tell the user which Pane and what to answer, then `batty pane wait --pane <id>`; never answer it for them.
 - Close the Panes and Sessions you open when done, by the id `batty pane split` or `batty new` printed (`batty pane close --pane <id>`).
 
-In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac. Don't use the commands in these rules there: `batty capabilities` says which `batty` and `batty-beta` commands are refused. Those it marks `client` go to that Mac's Batty, about this terminal's own Session only, and the user allows each change. `batty notify --title <text>` reaches the user's Mac. The `server` commands, only when the user asks for them, use the Batty on the terminal's computer. `belfry context` (`belfry-beta context`) says what you can do there.
+In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac, which `batty` and `batty-beta` there can't control. Don't use the commands in these rules: there, most `batty` commands are refused, and `batty capabilities` says which. Two exceptions: `batty notify --title <text>` reaches the user's Mac, and the `server` commands, only when the user asks for them, use the Batty on the computer the terminal runs on. `belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in that terminal.
 If neither `BATTY_PANE_ID` nor `BELFRY_TERMINAL_ID` is set, you are not in Batty; ignore this section.
 ```
 ````
