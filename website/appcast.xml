@@ -38,7 +38,7 @@
         <p>A Project's startup command runs only in its own folder, and Batty shows you that folder before you allow it. Changes made to a Project on another Mac are kept when you save or update it.</p>
         <p>Git Status follows commits in worktrees and subfolders, and shows the right diffs.</p>
         <p>Remote Tabs connect again after a relaunch without being opened, and within seconds after you change networks.</p>
-        <p><strong>Updating from 1.6.6:</strong> quit programs that matter first. The old terminal helper still leads this one update, and in a very rare case running terminals could end.</p>
+        <p><strong>Updating from 1.6.6 or earlier:</strong> quit programs that matter first. The old terminal helper still leads this one update, and in a very rare case running terminals could end.</p>
       ]]></description>
       <enclosure
         url="https://batty.sstools.co/downloads/Batty-1.6.7.dmg"
