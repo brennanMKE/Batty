@@ -23,7 +23,7 @@
         </p>
         <p>
             It does use the network for some features. This page lists every
-            connection Batty 1.6.5 makes, and when.
+            connection Batty 1.6.6 makes, and when.
         </p>
 
         <h2>On by default</h2>
@@ -33,16 +33,14 @@
             the Sparkle update framework. The request includes the versions of
             Batty and Sparkle. If there is a new version, Batty shows its
             release notes from this site. It downloads the update from this
-            site when you choose to install it, or on its own if you ticked
-            "Automatically download and install updates in the future".
+            site when you choose to install it, or on its own if you turned
+            that on in Settings or in the update window.
         </p>
         <p>
-            Settings has no switch for these checks. To turn them off, run
-            this in a terminal and reopen Batty:
-        </p>
-        <pre><code>defaults write co.sstools.Batty SUEnableAutomaticChecks -bool false</code></pre>
-        <p>
-            <strong>Check for Updates…</strong> in the menu still works.
+            To turn these checks off, open <strong>Settings → General →
+            Updates</strong> and turn off <strong>Check for updates
+            automatically</strong>. <strong>Check for Updates…</strong> in the
+            Batty menu still works.
         </p>
 
         <h2>Only when you use the feature</h2>
@@ -96,7 +94,10 @@
             <li>
                 <strong>Links.</strong> A program in a remote terminal can ask
                 Batty to open a web link in this Mac's browser. Batty opens it
-                unless you set that server to ask first or never.
+                unless you set that server to ask first or never. For a
+                <code>localhost</code> link, Batty first checks over Tailscale
+                whether that port on the server is shared with you, and opens
+                the page there.
             </li>
         </ul>
         <p>
@@ -187,7 +188,7 @@
             <a href="https://github.com/brennanMKE/Batty/issues">github.com/brennanMKE/Batty/issues</a>.
         </p>
 
-        <p class="meta">Last updated: 2026-12-21.</p>
+        <p class="meta">Last updated: 2026-12-23.</p>
     </main>
     <footer>
         <nav>
