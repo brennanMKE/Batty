@@ -83,7 +83,7 @@ struct ProjectRunningInOwnBelfryTests {
 
     /// With a real Belfry local server on a socket of its own.
     @Test func aProjectRunningInThisMacsBelfryIsNotOpenedSilently() async throws {
-        var template = Array("/tmp/btXXXXXX".utf8CString)
+        var template = Array((NSTemporaryDirectory() + "btXXXXXX").utf8CString)
         let folder = try #require(mkdtemp(&template).map { String(cString: $0) })
         defer { try? FileManager.default.removeItem(atPath: folder) }
         let socket = folder + "/s"

@@ -34,7 +34,7 @@ struct GatewayBelfryRequestEndToEndTests {
 
         init(permissions: DevicePermissions = .standard, attachesIfUncontrolled: Bool = false, tracksOutputOffsets: Bool = false) async throws {
             harness = try await EndToEndHarness(permissions: permissions, tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled)
-            var template = Array("/tmp/btXXXXXX".utf8CString)
+            var template = Array((NSTemporaryDirectory() + "btXXXXXX").utf8CString)
             folder = try #require(mkdtemp(&template).map { String(cString: $0) })
             socket = folder + "/s"
             let server = BelfryLocalServer(

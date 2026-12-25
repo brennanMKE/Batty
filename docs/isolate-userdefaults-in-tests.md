@@ -165,10 +165,9 @@ Remove any existing test code that clears keys on `UserDefaults.standard` in set
 - Run the full test suite with parallel execution enabled (`swift test --parallel`, or enable "Execute in parallel" in the scheme's test plan) at least three times. All runs pass.
 - Run tests in random order if the test plan supports it. All runs pass.
 - After a run, check both locations: the per-run temp directory
-  (`NSTemporaryDirectory()/batty-tests/<run-uuid>/`) and anything left in
-  it are removed at process exit by the `atexit` handler in
-  `Support/TestTemporaryDirectory.swift`, so a run should leave no
-  `batty-tests/<run-uuid>/` behind. What must **not**
+  (`TestTemporaryDirectory.runRoot`) and anything left in it are removed when
+  the process ends, so a run should leave no `batty-ut-*` folder behind
+  (`docs/async-test-seams.md`, section 13). What must **not**
   happen is any new `tests.*` plist appearing under
   `~/Library/Preferences` — count
   `ls ~/Library/Preferences | grep -c '^tests\.'` before and after a run; the

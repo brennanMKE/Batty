@@ -237,12 +237,18 @@ case "$ACTION" in
         # and ad hoc signing for the guest build.
         shift
         print "==> UI tests (Beta, in a Tart VM) via tools/run-ui-tests-vm.sh"
+        # exec skips the EXIT trap. The file itself is unchanged so far, so there is nothing to put back.
+        trap - EXIT
+        [[ -n "$ACTIVE_XCCONFIG_BACKUP" ]] && rm -f "$ACTIVE_XCCONFIG_BACKUP"
         exec "$REPO/tools/run-ui-tests-vm.sh" "$@"
         ;;
 
     package)
         shift
         print "==> packaging Batty Beta via scripts/build-beta.sh"
+        # exec skips the EXIT trap. The file itself is unchanged so far, so there is nothing to put back.
+        trap - EXIT
+        [[ -n "$ACTIVE_XCCONFIG_BACKUP" ]] && rm -f "$ACTIVE_XCCONFIG_BACKUP"
         exec "$REPO/scripts/build-beta.sh" "$@"
         ;;
 
