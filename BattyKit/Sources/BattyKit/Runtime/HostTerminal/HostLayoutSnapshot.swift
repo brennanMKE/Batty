@@ -483,8 +483,30 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var agreed: Bool?
         /// That agreement was to type (`RemoteTabSpec.isAgreedToControl`). Written only when true.
         var agreedToControl: Bool?
+        /// The terminal belongs to a running Project (`FeatureFlags.projectRuns`),
+        /// also when nothing in here can be read. Written only for such a Tab.
+        /// An older Batty ignores it and restores the Tab by `role` alone.
+        var runMember: RunMember?
 
-        init(serverPin: String?, terminalID: String?, role: String?, modes: SavedTerminalModes? = nil, alertsReportedTo: UInt64? = nil, agreed: Bool? = nil, agreedToControl: Bool? = nil, serverName: String? = nil) {
+        struct RunMember: Codable, Sendable, Equatable {
+            /// `TabRuntime.runSlot`.
+            var slot: String?
+            /// `TabRuntime.isAddedToRun`. Written only when true.
+            var added: Bool?
+
+            init(slot: String? = nil, added: Bool? = nil) {
+                self.slot = slot
+                self.added = added
+            }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                slot = try? container.decodeIfPresent(String.self, forKey: .slot)
+                added = try? container.decodeIfPresent(Bool.self, forKey: .added)
+            }
+        }
+
+        init(serverPin: String?, terminalID: String?, role: String?, modes: SavedTerminalModes? = nil, alertsReportedTo: UInt64? = nil, agreed: Bool? = nil, agreedToControl: Bool? = nil, serverName: String? = nil, runMember: RunMember? = nil) {
             self.serverPin = serverPin
             self.serverName = serverName
             self.terminalID = terminalID
@@ -493,6 +515,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             self.alertsReportedTo = alertsReportedTo
             self.agreed = agreed
             self.agreedToControl = agreedToControl
+            self.runMember = runMember
         }
 
         init(from decoder: Decoder) throws {
@@ -505,6 +528,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             serverName = try? container.decodeIfPresent(String.self, forKey: .serverName)
             agreed = try? container.decodeIfPresent(Bool.self, forKey: .agreed)
             agreedToControl = try? container.decodeIfPresent(Bool.self, forKey: .agreedToControl)
+            runMember = container.contains(.runMember) ? (try? container.decode(RunMember.self, forKey: .runMember)) ?? RunMember() : nil
         }
 
         struct Record: Sendable, Equatable {
@@ -1161,6 +1185,7 @@ extension HostLayoutSnapshot {
             )
         }
         guard include.remote, let bridge = tab.remoteBridge, let record = bridge.persistedRecord else { return nil }
+        let runMember = bridge.isRunMember || tab.runSlot != nil ? RemoteTab.RunMember(slot: tab.runSlot, added: tab.isAddedToRun ? true : nil) : nil
         return Tab(
             id: tab.id,
             titleOverride: tab.titleOverride,
@@ -1168,7 +1193,8 @@ extension HostLayoutSnapshot {
             background: tab.backgroundOverride,
             projectSeed: tab.projectBackgroundSeed.map(Seed.init),
             remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue, modes: bridge.persistedModes, alertsReportedTo: bridge.persistedAlertPosition, agreed: record.agreed ? true : nil,
-                              agreedToControl: record.agreedToControl ? true : nil, serverName: tab.remote?.server.savedName),
+                              agreedToControl: record.agreedToControl ? true : nil, serverName: tab.remote?.server.savedName,
+                              runMember: runMember),
             startup: startup,
             openedByAgent: tab.openedByAgent ? true : nil
         )
@@ -1300,6 +1326,20 @@ nonisolated extension HostLayoutSnapshot {
         var unread: Unread?
         /// `HostLayoutSnapshot.sessionsLackingTabs` of that launch.
         var sessionsLackingTabs: [String] = []
+
+        /// For a Batty that doesn't show running Projects, so that it writes
+        /// no key of theirs back.
+        mutating func dropRunMembers() {
+            for (w, window) in windows.enumerated() {
+                for (s, session) in window.sessions.enumerated() {
+                    for pane in session.layout.panes where pane.tabs.contains(where: { $0.remote?.runMember != nil }) {
+                        windows[w].sessions[s].layout.updatePane(id: pane.id) { pane in
+                            for index in pane.tabs.indices { pane.tabs[index].remote?.runMember = nil }
+                        }
+                    }
+                }
+            }
+        }
 
         /// Whether something of Session `id` was held back, which the open
         /// Session then lacks.

@@ -1924,6 +1924,7 @@ public final class AppStateStore {
             let holdsViews = !remoteViewsOpen && panes.contains { $0.remoteView?.record != nil }
             if holdsTabs || holdsViews {
                 self.heldRemoteLayout = HostLayoutSnapshot.HeldRemote(windows: layoutSnapshot.restorable, tabs: holdsTabs, views: holdsViews, projectBases: layoutSnapshot.projectBases ?? [:], sessionsLackingTabs: layoutSnapshot.sessionsLackingTabs ?? [])
+                if !featureFlags.projectRuns { heldRemoteLayout?.dropRunMembers() }
                 logger.notice("holding the saved remote records: tabs=\(holdsTabs, privacy: .public) views=\(holdsViews, privacy: .public)")
             }
         }
@@ -1936,13 +1937,18 @@ public final class AppStateStore {
             }) { stored, record, theme in
                 // The current name comes from the paired servers once they load.
                 let server = RemoteServerRef(pin: record.pin, savedName: stored.remote?.serverName)
-                var spec = remoteRestoreSpec(server, .restore(terminalID: record.terminalID, savedRole: record.role))
+                let runMember = featureFlags.projectRuns ? stored.remote?.runMember : nil
+                var spec = remoteRestoreSpec(server, runMember == nil ? .restore(terminalID: record.terminalID, savedRole: record.role) : .runMember(terminalID: record.terminalID))
+                if runMember != nil { spec.restoredRole = record.role }
                 if spec.controls == nil { spec.controls = remoteControl }
                 spec.savedModes = stored.remote?.modes
                 spec.alertsReportedTo = stored.remote?.alertsReportedTo
                 spec.isAgreed = stored.remote?.agreed == true
                 spec.isAgreedToControl = stored.remote?.agreedToControl == true
-                return TabRuntime(id: stored.id, titleOverride: stored.titleOverride, sessionThemeOverride: theme, remote: spec)
+                let tab = TabRuntime(id: stored.id, titleOverride: stored.titleOverride, sessionThemeOverride: theme, remote: spec)
+                tab.runSlot = runMember?.slot
+                tab.isAddedToRun = runMember?.added == true
+                return tab
             }
             return HostLayoutRestorer.makeWindows(snapshot, bellFeed: bellFeed, firedReminders: firedReminders, nameCache: nameCache, localFolders: localFolders, checkBackground: check.callAsFunction, flags: featureFlags, remote: remote) {
                 restore.makeTab($0, sessionTheme: $1, factory: factory)

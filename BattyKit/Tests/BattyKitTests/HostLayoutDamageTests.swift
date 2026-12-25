@@ -20,7 +20,7 @@ struct HostLayoutDamageTests {
     }
 
     private static func remoteTab() -> Layout.Tab {
-        Layout.Tab(id: UUID(), remote: Layout.RemoteTab(serverPin: "aa11bb22cc33dd44", terminalID: "t1", role: "controller"))
+        Layout.Tab(id: UUID(), remote: Layout.RemoteTab(serverPin: "aa11bb22cc33dd44", terminalID: "t1", role: "controller", runMember: Layout.RemoteTab.RunMember(slot: "a", added: true)))
     }
 
     /// Every optional field set somewhere, in the shape `capture` writes.

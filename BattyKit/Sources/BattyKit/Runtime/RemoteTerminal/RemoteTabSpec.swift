@@ -1,6 +1,7 @@
 // RemoteTabSpec.swift
 
 import AppKit
+import BelfryProtocol
 import Foundation
 import HostProtocol
 
@@ -34,6 +35,9 @@ public struct RemoteTabSpec {
     var isAgreedToControl: Bool = false
     /// For a terminal of a running Project: the user asked only to watch it.
     var watchesRunMember: Bool = false
+    /// For a terminal of a running Project: the role that the Tab had when the
+    /// layout was saved. A controller asks for control again where it is free.
+    var restoredRole: TerminalRole? = nil
     /// Whether the server is told that programs may send this Tab requests.
     var acceptsProgramRequests = RemoteTerminalBridge.takesProgramRequests
     var localNetworkHint: @MainActor (String) -> RemoteLocalNetworkHint? = { RemoteLocalNetworkHint.forServer(pin: $0) }

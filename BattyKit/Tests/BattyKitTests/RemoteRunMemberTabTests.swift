@@ -23,13 +23,17 @@ nonisolated struct RemoteRunMemberTabTests {
         let clock = TestClock()
         let states = AsyncMailbox<RemoteTerminalSnapshot>()
         let outcomes = AsyncMailbox<RemoteListenOutcome>()
+        let reports = AsyncMailbox<MissedAlertReport>()
         let bridge: RemoteTerminalBridge
 
-        init(_ info: TerminalInfo? = Info.info(), permissions: [String] = all, offered: Bool = true, controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil) {
-            let states = states
+        /// `restored` is the role a Tab was saved with, for one that comes back from the layout.
+        init(_ info: TerminalInfo? = Info.info(), permissions: [String] = all, offered: Bool = true, controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil,
+             restored: TerminalRole? = nil, alertsReportedTo: UInt64? = nil) {
+            let (states, reports) = (states, reports)
             bridge = RemoteTerminalBridge(
                 tabID: UUID(), server: Base.server, request: .runMember(terminalID: "t1"), channel: channel, clock: clock, controls: controls,
-                network: network, clientName: BelfryTerminalTags.clientName(for: .prod)) { states.put($0) }
+                network: network, clientName: BelfryTerminalTags.clientName(for: .prod), alertsReportedTo: alertsReportedTo, restoredRole: restored,
+                onStateChange: { states.put($0) }, onMissedAlerts: { reports.put($0) })
             bridge.setSink(sink)
             serve(info, permissions: permissions, offered: offered)
         }
@@ -365,7 +369,7 @@ nonisolated struct RemoteRunMemberTabTests {
         #expect(harness.connection == .live(.controller))
     }
 
-    enum Freed: CaseIterable { case byAnotherMac, muchLater, afterItWasTaken, takenAgain, withoutAnAnswer }
+    enum Freed: CaseIterable { case byAnotherMac, muchLater, afterItWasTaken, takenAgain, takenAndFreed, withoutAnAnswer }
 
     @Test(arguments: Freed.allCases)
     func otherwiseOnlyTheUserTakesWhatIsFreed(_ freed: Freed) async throws {
@@ -374,6 +378,7 @@ nonisolated struct RemoteRunMemberTabTests {
         harness.serve(freed == .takenAgain ? Info.info(holder: Info.otherKey) : Info.info())
         switch freed {
         case .byAnotherMac, .takenAgain: break
+        case .takenAndFreed: open.events(.frame(.control(TerminalControl(controller: "MacBook Pro", controlledBy: Self.otherMacs))))
         case .muchLater: await harness.clock.advance(by: .seconds(60))
         case .afterItWasTaken: open.events(.frame(.role(.observer)))
         case .withoutAnAnswer: harness.channel.reply { _ in .failure(RemoteTerminalEndedOutputTests.lost) }
