@@ -19,6 +19,17 @@ nonisolated struct RunRestoreCheck: Sendable, Equatable {
     struct Rights: Sendable, Equatable {
         var keyHash: String
         var permissions: RemoteDevicePermissions
+
+        func mayControl(_ terminal: TerminalInfo) -> Bool {
+            mayControl(createdBy: terminal.creator, onlyItsCreator: terminal.controllerPolicy.restrictsControlToCreator)
+        }
+
+        /// As Belfry decides it, for taking control and for ending.
+        func mayControl(createdBy creator: TerminalCreator?, onlyItsCreator: Bool) -> Bool {
+            guard permissions.contains(.controlOwn) else { return false }
+            if case .device(_, keyHash) = creator { return true }
+            return permissions.contains(.controlOthers) && !onlyItsCreator
+        }
     }
 
     /// Lowercase, as in the labels.
@@ -135,19 +146,12 @@ nonisolated struct RunRestoreCheck: Sendable, Equatable {
         return terminals.filter { terminal in
             terminal.state == .running && terminal.labels[ProjectRuns.runLabel] != found.id && isProjects(terminal)
                 && !members.contains(terminal.id) && !closed.contains(terminal.id) && !refused.contains(terminal.id)
-                && Self.mayControl(terminal, rights)
+                && rights.mayControl(terminal)
         }.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }.map(\.id)
     }
 
     /// A program can copy a label, so only a paired device's counts.
     private func isProjects(_ terminal: TerminalInfo) -> Bool {
         ProjectRuns.isLabelled(terminal.placementLabels, for: projectID)
-    }
-
-    /// As Belfry decides it.
-    private static func mayControl(_ terminal: TerminalInfo, _ rights: Rights) -> Bool {
-        guard rights.permissions.contains(.controlOwn) else { return false }
-        if case .device(_, rights.keyHash) = terminal.creator { return true }
-        return rights.permissions.contains(.controlOthers) && !terminal.controllerPolicy.restrictsControlToCreator
     }
 }

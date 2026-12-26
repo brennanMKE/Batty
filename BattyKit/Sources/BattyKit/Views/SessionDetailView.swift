@@ -191,6 +191,15 @@ public struct SessionDetailView: View {
         .sheet(item: projectOpeningBinding) { request in
             ProjectOpeningSheet(request: request, onCancel: { store.cancelProjectOpening(requestID: request.id) })
         }
+        .sheet(item: projectEndBinding) { request in
+            EndProjectSheet(
+                request: request,
+                onConfirm: { store.confirmProjectEnd(questionID: request.id) },
+                onCancel: { store.cancelProjectEnd(questionID: request.id) }
+            )
+            // Each question starts with End switched off, also right after another one.
+            .id(request.id)
+        }
         .sheet(item: pendingRemoteEndBinding) { request in
             EndRemoteTerminalSheet(
                 request: request,
@@ -472,6 +481,18 @@ public struct SessionDetailView: View {
             set: { newValue in
                 if newValue == nil, let shown {
                     store.cancelProjectOpening(requestID: shown.id)
+                }
+            }
+        )
+    }
+
+    private var projectEndBinding: Binding<EndProjectRequest?> {
+        let shown = windowRuntime.pendingProjectEnds.first
+        return Binding(
+            get: { shown },
+            set: { newValue in
+                if newValue == nil, let shown {
+                    store.cancelProjectEnd(questionID: shown.id)
                 }
             }
         )

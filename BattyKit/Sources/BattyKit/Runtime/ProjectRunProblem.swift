@@ -100,10 +100,10 @@ extension ProjectRunProblem {
         return shown.message
     }
 
-    private static func failed(_ error: GatewayCallError, server: String) -> ProjectRunProblem {
+    private static func failed(_ error: GatewayCallError, server: String, done: String = nothingDone) -> ProjectRunProblem {
         let shown = RemoteTerminalError(error, operation: .runs, serverName: server)
-        if case .signInRequired(let needed) = error, !needed.isTemporary { return ProjectRunProblem(title: shown.message, text: nothingDone, step: .signIn) }
-        return inSettings(shown, nothingDone, server: server) ?? ProjectRunProblem(title: shown.message, text: nothingDone, step: .tryAgain)
+        if case .signInRequired(let needed) = error, !needed.isTemporary { return ProjectRunProblem(title: shown.message, text: done, step: .signIn) }
+        return inSettings(shown, done, server: server) ?? ProjectRunProblem(title: shown.message, text: done, step: .tryAgain)
     }
 
     /// Nil when trying again can help. A sign-in that the server didn't accept
@@ -193,6 +193,80 @@ extension ProjectRunProblem {
         ProjectRunProblem(
             title: String(localized: "The Project may still start on \(server).", comment: "After Cancel, or when time ran out, while a Project was starting on this server"),
             text: String(localized: "Open it again to see it."))
+    }
+
+    // MARK: - End Project
+
+    private static var nothingEnded: String {
+        String(localized: "Nothing was ended.", comment: "Ending a Project on a server failed; follows the reason")
+    }
+
+    /// What the user reads after End Project. Nil when all of it ended, or the user cancelled.
+    static func ofEnd(_ outcome: ProjectRunEndOutcome, project: String, server: String) -> ProjectRunProblem? {
+        switch outcome {
+        case .ended, .cancelled: nil
+        case .partly(_, let remaining): stillRuns(remaining, project: project, server: server)
+        case .notRunning: ProjectRunProblem(title: notRunning(project: project, server: server, isSaved: true).title, text: nothingEnded)
+        case .withoutRun:
+            ProjectRunProblem(
+                title: String(localized: "\u{201C}\(project)\u{201D} can't be ended as a whole on \(server).", comment: "The arguments are the Project's and the server's name"),
+                text: String(localized: "End its terminals one by one in Remote Terminals, or open the Project first."))
+        case .mayNotEnd:
+            ProjectRunProblem(
+                title: String(localized: "\(server) doesn't let this Mac end this Project's terminals.", comment: "End Project failed; the argument is a server's name"),
+                text: "\(nothingEnded) \(devices(server))")
+        case .ending: of(.ending, project: project, server: server)
+        case .unclear:
+            ProjectRunProblem(
+                title: RemoteTerminalError(ProjectRunOpenState.noAnswer, operation: .runEnd, serverName: server).message,
+                text: String(localized: "Nothing more was sent. Look again when \(server) answers.", comment: "Follows: Batty got no clear answer from the server, so the Project may have ended there"))
+        case .failed(let why): endFailed(why, project: project, server: server)
+        }
+    }
+
+    private static func endFailed(_ outcome: ProjectRunOutcome, project: String, server: String) -> ProjectRunProblem {
+        switch outcome {
+        case .failed(let error), .limit(let error): failed(error, server: server, done: nothingEnded)
+        case .refused(let refusal): failed(.runRefused(refusal), server: server, done: nothingEnded)
+        case .helperTooOld: ProjectRunProblem(title: RemoteTerminalError(.helperTooOld, operation: .runs, serverName: server).message, text: nothingEnded)
+        case .startOver:
+            ProjectRunProblem(
+                title: String(localized: "\u{201C}\(project)\u{201D} keeps changing on \(server).", comment: "End Project failed; the arguments are the Project's and the server's name"),
+                text: nothingEnded, step: .tryAgain)
+        default:
+            ProjectRunProblem(
+                title: String(localized: "This version of Batty doesn't understand what \(server) says about this Project.", comment: "Opening a Project failed; the argument is a server's name"),
+                text: "\(nothingEnded) \(String(localized: "Update Batty, then try again."))")
+        }
+    }
+
+    private static func stillRuns(_ remaining: ProjectRunEndOutcome.Remaining, project: String, server: String) -> ProjectRunProblem {
+        let (count, names) = (remaining.count, remaining.names.formatted(.list(type: .and, width: .narrow)))
+        let title = switch (count == 1, names.isEmpty) {
+        case (true, true): String(localized: "1 terminal of \u{201C}\(project)\u{201D} still runs on \(server).", comment: "After End Project; the arguments are the Project's and the server's name")
+        case (true, false): String(localized: "1 terminal of \u{201C}\(project)\u{201D} still runs on \(server): \(names).", comment: "After End Project; the arguments are the Project's, the server's and the terminal's name")
+        case (false, true): String(localized: "\(count) terminals of \u{201C}\(project)\u{201D} still run on \(server).", comment: "After End Project; the arguments are a number, the Project's and the server's name")
+        case (false, false): String(localized: "\(count) terminals of \u{201C}\(project)\u{201D} still run on \(server): \(names).", comment: "After End Project; the arguments are a number, the Project's and the server's name, and a list of terminals' names")
+        }
+        let text = switch (remaining.mayNotEnd, count == 1) {
+        case (true, true): String(localized: "\(server) doesn't let this Mac end it.", comment: "After End Project: about the one terminal that still runs")
+        case (true, false): String(localized: "\(server) doesn't let this Mac end them.", comment: "After End Project: about the terminals that still run")
+        case (false, true): String(localized: "\(server) couldn't end it.", comment: "After End Project: about the one terminal that still runs")
+        case (false, false): String(localized: "\(server) couldn't end them.", comment: "After End Project: about the terminals that still run")
+        }
+        return ProjectRunProblem(title: title, text: text)
+    }
+
+    /// The server was told to end them, and they take longer than its signals should.
+    static func notEndedYet(_ names: [String], server: String) -> ProjectRunProblem {
+        let list = names.map { "\u{201C}\($0)\u{201D}" }.formatted(.list(type: .and, width: .narrow))
+        return names.count == 1
+            ? ProjectRunProblem(
+                title: String(localized: "\(list) hasn't ended yet on \(server).", comment: "After End Project; the arguments are a terminal's name in quotation marks and a server's name"),
+                text: String(localized: "\(server) was told to end it. If it stays, look for it in Remote Terminals."))
+            : ProjectRunProblem(
+                title: String(localized: "\(list) haven't ended yet on \(server).", comment: "After End Project; the arguments are terminals' names in quotation marks and a server's name"),
+                text: String(localized: "\(server) was told to end them. If they stay, look for them in Remote Terminals."))
     }
 
     // MARK: - What can't be started

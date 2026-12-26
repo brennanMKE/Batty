@@ -106,6 +106,34 @@ struct CommandPaletteRemoteTests {
         #expect(f.requests.last?.1 == .restore(terminalID: "new", savedRole: .controller))
     }
 
+    /// End Project (#1022): for the Session and the server that it names, and only a question.
+    @Test func endProjectNamesItsServer() async throws {
+        for isOn in [true, false] {
+            let f = MenuBarFixture(projectRuns: isOn)
+            defer { f.tearDown() }
+            var waiting: [@MainActor () -> Void] = []
+            let view = CommandPaletteView(isPresented: .constant(true), store: f.store, hostWindow: f.window, afterDismiss: { waiting.append($0) })
+            func row() -> PaletteCommand? { view.allCommands.first { $0.id == "project.end" } }
+            #expect(row() == nil)
+            let session = f.window.sessions[0], id = UUID()
+            session.run = SessionRun(pin: "aa11", projectID: id, runID: "run")
+            session.title = "Batty"
+            guard isOn else {
+                #expect(row() == nil)
+                continue
+            }
+            let end = try #require(row())
+            #expect(end.title == "End Project: Batty on gordon\u{2026}" && end.keyHint == nil)
+            end.action()
+            #expect(f.store.pendingProjectEnds.isEmpty && waiting.count == 1, "it shows a sheet, so it waits for the palette's")
+            f.window.addSession()
+            waiting.removeFirst()()
+            #expect(f.store.pendingProjectEnds.values.map(\.key) == [ProjectRunKey(projectID: id, pin: "aa11")])
+            f.store.cancelProjectEnd(id: try #require(f.store.pendingProjectEnds.keys.first))
+            await awaitTaskBounded(f.store.projectEndTask)
+        }
+    }
+
     /// Attach and Detach (#1133), by the servers' last answers. Opening the palette asks nothing.
     @Test func attachAndDetachAreThereOnlyWithARun() async throws {
         func rows(_ view: CommandPaletteView) -> [PaletteCommand] { view.allCommands.filter { $0.id.hasPrefix("project.attach.") || $0.id == "project.detach" } }

@@ -2,7 +2,7 @@
 
 import XCTest
 
-/// File › Attach Project, Attach in the Open Project picker, and Detach Project (#1133), with the stand-in server, on which a Project
+/// File › Attach Project, Attach in the Open Project picker, Detach Project (#1133) and End Project (#1022), with the stand-in server, on which a Project
 /// runs that isn't saved on this Mac. That the menus have nothing new when nothing runs is in
 /// `MenuBarSnapshotTests`.
 ///
@@ -12,6 +12,7 @@ nonisolated final class ProjectAttachUITests: ProjectsUITestCase {
     private static let name = "UITest"
     private static let submenu = "Attach Project"
     private static let detach = "Detach Project"
+    private static let end = "End Project on"
 
     @MainActor
     private func launch(_ answer: String) throws -> XCUIApplication {
@@ -64,6 +65,27 @@ nonisolated final class ProjectAttachUITests: ProjectsUITestCase {
         menu.menuItems[Self.detach].firstMatch.click()
     }
 
+    /// Return, which may be meant for a terminal, does nothing, and Cancel ends nothing.
+    @MainActor
+    private func endFromTheSidebar(in app: XCUIApplication) {
+        let title = element("end-project.title", in: app)
+        func ask() {
+            sidebarMenu(in: app).menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", Self.end)).firstMatch.click()
+            XCTAssertTrue(title.waitForExistence(timeout: 10), "Batty didn't ask")
+        }
+        ask()
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(title.exists, "Return answered the question")
+        element("end-project.cancel", in: app).click()
+        XCTAssertTrue(waitFor({ !title.exists }, timeout: 5), "the question stayed up")
+        XCTAssertEqual(waitForSessions(named: Self.name).count, 1)
+        ask()
+        // It takes no click at first.
+        let confirm = element("end-project.confirm", in: app)
+        XCTAssertTrue(waitFor({ confirm.isEnabled }, timeout: 5), "End stayed off")
+        confirm.click()
+    }
+
     @MainActor
     private func assertDetached(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertNotNil(BattyCLI.waitForTopology { self.sessions(named: Self.name, in: $0).isEmpty }, "the Session is still there", file: file, line: line)
@@ -99,16 +121,17 @@ nonisolated final class ProjectAttachUITests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testDetachFromTheSidebarAndAttachAgainFromThePicker() throws {
+    func testDetachFromTheSidebarAndEndAfterAnAttachFromThePicker() throws {
         let app = try launch("running")
         defer { app.terminate() }
         for fromThePicker in [false, true] {
             if fromThePicker { attachFromThePicker(in: app) } else { attachFromTheFileMenu(in: app) }
             XCTAssertEqual(waitForSessions(named: Self.name).count, 1)
             assertTabs(in: app)
-            detachFromTheSidebar(in: app)
+            if fromThePicker { endFromTheSidebar(in: app) } else { detachFromTheSidebar(in: app) }
             assertDetached(in: app)
         }
+        XCTAssertTrue(waitFor({ !app.menuBars.firstMatch.menuItems[Self.submenu].exists }, timeout: 20), "File still has \(Self.submenu), and nothing runs")
     }
 
     @MainActor

@@ -164,9 +164,9 @@ extension AppStateStore {
         }
     }
 
-    private func askAboutRuns(_ call: GatewayCall) async -> Result<GatewayReply, GatewayCallError> {
+    func askAboutRuns(_ call: GatewayCall, limit: Duration = ProjectRunOpener.answerLimit) async -> Result<GatewayReply, GatewayCallError> {
         let calls = remoteCalls
-        return await RemoteServerDirectory.answer(within: ProjectRunOpener.answerLimit, clock: remoteListWaitClock) { () -> Result<GatewayReply, GatewayCallError>? in
+        return await RemoteServerDirectory.answer(within: limit, clock: remoteListWaitClock) { () -> Result<GatewayReply, GatewayCallError>? in
             do throws(GatewayCallError) {
                 return .success(try await calls.call(call))
             } catch {

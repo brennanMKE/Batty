@@ -637,6 +637,7 @@ extension AppStateStore {
     /// longer running, whose server is unpaired, or when the gate closed.
     /// Called from refresh completions and server-list events.
     func dropStaleListedEnds() {
+        dropStaleProjectEnds()
         for window in windows {
             guard case .terminal(let pin, let terminalID)? = window.pendingRemoteEnd?.target else { continue }
             let stillRunning: Bool = {

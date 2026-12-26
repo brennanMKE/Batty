@@ -97,8 +97,8 @@ extension AppStateStore {
             }
             guard pendingProjectAttaches[id] != nil else { return }
         }
-        pendingProjectAttaches[id]?.openingSheet = openingSheet(id, server: server) { [weak self] in
-            self?.pendingProjectAttaches[id].map { self?.attachedName($0) ?? RunningProjectLook.unnamed }
+        pendingProjectAttaches[id]?.openingSheet = openingSheet(id) { [weak self] in
+            self?.pendingProjectAttaches[id].map { Self.openingTitle(self?.attachedName($0) ?? RunningProjectLook.unnamed, on: server) }
         }
         while await waitedForRunTurn(key, id) {
             guard pendingProjectAttaches[id] != nil else { return }
@@ -107,7 +107,8 @@ extension AppStateStore {
         guard pendingProjectAttaches[id] != nil, !focusesAttached(id) else { return }
         await waitForRunPlaces()
         guard self.server(of: id) != nil else { return }
-        let outcome = await look(key.projectID, for: id, on: server)
+        var outcome = await look(key.projectID, for: id, on: server)
+        if isStillEnding(outcome, key) { outcome = .ending }
         guard self.server(of: id) != nil else { return }
         await show(outcome, in: id, on: server)
     }

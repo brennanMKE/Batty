@@ -400,6 +400,10 @@ public struct BattyCommands: Commands {
                         let shownSession = snapshot.selectedSessionID
                         Button("Detach Project") { detachProject(shownFor: shownSession, in: actionWindow) }
                     }
+                    if let title = remote.endProjectTitle {
+                        let shownSession = snapshot.selectedSessionID
+                        Button(title) { endProject(shownFor: shownSession, in: actionWindow) }
+                    }
                 }
             }
 
@@ -1066,6 +1070,13 @@ public struct BattyCommands: Commands {
         guard let window, let sessionID, sessionIsCurrent(sessionID, in: window, event: event) else { return }
         logger.notice("File → Detach Project")
         store.detachProject(sessionID: sessionID)
+    }
+
+    /// Ends nothing by itself: the server is asked, and then the user.
+    func endProject(shownFor sessionID: UUID?, in window: WindowRuntime?, event: NSEvent? = NSApp?.currentEvent) {
+        guard let window, let sessionID, sessionIsCurrent(sessionID, in: window, event: event) else { return }
+        logger.notice("File → End Project")
+        ProjectOpenPresenter.end(sessionID: sessionID, in: store)
     }
 
     func closeFocusedTab(shownFor tabID: UUID?, in window: WindowRuntime?, event: NSEvent? = NSApp?.currentEvent) {

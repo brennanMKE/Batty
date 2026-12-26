@@ -155,6 +155,24 @@ enum ProjectOpenPresenter {
         }
     }
 
+    /// End Project for the Session `sessionID`: asks the server and then the
+    /// user, and says what didn't end. Try Again asks both again.
+    static func end(sessionID: UUID, in store: AppStateStore, showProblem: @escaping ProblemAlert = problemAlert) {
+        guard let session = store.session(id: sessionID), store.canEndProject(session), let run = session.run else { return }
+        end(ProjectRunKey(projectID: run.projectID, pin: run.pin), from: sessionID, in: store, showProblem: showProblem)
+    }
+
+    private static func end(_ key: ProjectRunKey, from sessionID: UUID?, in store: AppStateStore, showProblem: @escaping ProblemAlert) {
+        store.requestEndProject(key, from: sessionID) { problem in
+            guard let problem else { return }
+            logger.notice("end project: \(problem.title, privacy: .private)")
+            showProblem(problem) { answer in
+                guard answer == .tryAgain else { return }
+                end(key, from: sessionID, in: store, showProblem: showProblem)
+            }
+        }
+    }
+
     /// Reads the file again: the Project may have changed while the panel was open.
     private static func setRootFolder(_ url: URL, ofProject id: UUID, in store: AppStateStore) throws {
         store.projectStore.retryLoadIfNeeded()

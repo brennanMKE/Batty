@@ -97,6 +97,8 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     private var refuseAtCapacity = false
     private var inputs: [String] = []
     private var answerGate: TestTeardownReapGate?
+    private var slowToExit: Set<String> = []
+    private var terminated: Set<String> = []
 
     /// What creates asked to type, in order.
     var typed: [String] { lock.withLock { inputs } }
@@ -222,9 +224,27 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     func clientMetadata(for id: String) async throws -> String? { throw PTYProviderError.notFound(id) }
     func setClientMetadata(_ id: String, _ metadata: String?) async throws { throw PTYProviderError.notFound(id) }
 
+    /// From now on these ignore the server's signals, as a program does for a moment, until `finishExits()`.
+    func delayExits(of ids: Set<String>) { lock.withLock { slowToExit = ids } }
+
+    func finishExits() {
+        lock.withLock {
+            for index in list.indices where terminated.contains(list[index].id) { list[index].state = .exited(code: 0) }
+            (slowToExit, terminated) = ([], [])
+        }
+    }
+
+    func change(_ id: String, _ body: (inout TerminalInfo) -> Void) {
+        lock.withLock { if let index = list.firstIndex(where: { $0.id == id }) { body(&list[index]) } }
+    }
+
     func terminate(_ id: String, by client: ClientIdentity) async throws {
         try lock.withLock {
             guard let index = list.firstIndex(where: { $0.id == id }) else { throw PTYProviderError.notFound(id) }
+            guard !slowToExit.contains(id) else {
+                terminated.insert(id)
+                return
+            }
             list[index].state = .exited(code: 0)
         }
     }

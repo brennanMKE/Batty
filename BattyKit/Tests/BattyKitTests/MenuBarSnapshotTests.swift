@@ -161,10 +161,58 @@ struct MenuBarSnapshotTests {
         f.window.sessions[0].run = SessionRun(pin: "aa11", projectID: UUID(), runID: "run")
         await f.answerRuns([Self.run(Self.id(9), "Site")])
         #expect(snapshot(f.remote) == before && f.store.runningProjectItems().isEmpty)
-        #expect(!f.store.canDetach(f.window.sessions[0]))
+        #expect(!f.store.canDetach(f.window.sessions[0]) && !f.store.canEndProject(f.window.sessions[0]))
         f.window.sessions[0].tree.allPanes[0].tabs[0].needsConfirmCloseOverride = true
         f.window.requestRemoveSession(id: f.window.sessions[0].id)
         #expect(f.window.pendingCloseRequest?.kind == .session(sessionID: f.window.sessions[0].id))
+    }
+
+    /// End Project (#1022) follows Detach Project, and names the server.
+    @Test func endProjectIsThereOnlyWithARun() async {
+        let f = MenuBarFixture(projectRuns: true)
+        defer { f.tearDown() }
+        let session = f.window.sessions[0]
+        #expect(f.model.snapshot.remote?.endProjectTitle == nil)
+        session.run = SessionRun(pin: "aa11", projectID: UUID(), runID: "run")
+        f.turns.runOne()
+        #expect(f.model.snapshot.remote?.endProjectTitle == "End Project on gordon\u{2026}" && f.model.snapshot.remote?.canDetach == true)
+        // It says nothing more about a server that is away, and isn't there when the server doesn't let this Mac end anything.
+        for (permissions, isThere) in [([], false), (["observeOthers"], false), (["controlOwn"], true)] as [([String], Bool)] {
+            f.calls.answer("device", pin: "aa11", with: .success(.device(DeviceInfo(deviceName: "Mac", keyHash: "me", permissions: permissions))))
+            f.calls.answer("terminals", pin: "aa11", with: .success(.terminals([])))
+            f.calls.answer("info", pin: "aa11", with: .success(.info(ServerInfo(name: "gordon", serverVersion: "1", keyHash: "aa11", capabilities: []))))
+            await f.store.remoteTerminalRegistry.refresh(pins: ["aa11"])
+            #expect((snapshot(f.remote).remote?.endProjectTitle != nil) == isThere, "\(permissions)")
+            #expect(snapshot(f.remote).remote?.canDetach == true)
+        }
+        // End Project ended it, and the Session stays for its other Tabs.
+        session.endedRunID = "run"
+        #expect(snapshot(f.remote).remote?.endProjectTitle == nil && snapshot(f.remote).remote?.canDetach == false)
+        session.endedRunID = "older"
+        #expect(snapshot(f.remote).remote?.endProjectTitle != nil)
+        f.store.remoteServerDirectory.replace(with: [])
+        #expect(snapshot(f.remote).remote == nil && !f.store.canEndProject(session))
+    }
+
+    /// An item chosen in an open menu acts on the Session it was shown for, or on nothing.
+    @Test func endProjectActsOnTheSessionItWasShownFor() async throws {
+        let f = MenuBarFixture(projectRuns: true)
+        defer { f.tearDown() }
+        let commands = BattyCommands(model: f.model, store: f.store)
+        let first = f.window.sessions[0], second = f.window.addSession()
+        let ids = [UUID(), UUID()]
+        for (session, id) in zip([first, second], ids) { session.run = SessionRun(pin: "aa11", projectID: id, runID: id.uuidString) }
+        f.window.setSelectedSession(id: first.id)
+        f.menus.begin(f.menus.main)
+        f.window.setSelectedSession(id: second.id)
+        commands.endProject(shownFor: first.id, in: f.window, event: nil)
+        #expect(f.store.pendingProjectEnds.isEmpty)
+        f.menus.end(f.menus.main)
+        commands.endProject(shownFor: second.id, in: f.window, event: nil)
+        #expect(f.store.pendingProjectEnds.values.map(\.key.projectID) == [ids[1]])
+        f.store.cancelProjectEnd(id: try #require(f.store.pendingProjectEnds.keys.first))
+        await awaitTaskBounded(f.store.projectEndTask)
+        #expect(f.window.sessions.count == 2 && !f.calls.calls.contains { $0.kind == "runEnd" })
     }
 
     /// The menus follow the Session, not only the servers.

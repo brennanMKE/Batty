@@ -32,8 +32,8 @@ nonisolated struct ProjectRunKey: Hashable, Sendable {
     var pin: String
 }
 
-/// Opens and attaches that wait for another one of the same Project on the
-/// same server.
+/// Opens, attaches and Ends that wait for another one of the same Project on
+/// the same server.
 struct ProjectRunTurns {
     private struct Waiter {
         var key: ProjectRunKey
@@ -127,7 +127,8 @@ extension AppStateStore {
         await waitForRunPlaces()
         guard pendingStartupOpens[openID] != nil else { return }
         let opener = runOpener(projectID, on: server)
-        let outcome = await serverWork(openID) { await opener.look() }
+        var outcome = await serverWork(openID) { await opener.look() }
+        if isStillEnding(outcome, key) { outcome = .ending }
         await keep(outcome, from: opener, server, in: openID)
     }
 
@@ -359,22 +360,24 @@ extension AppStateStore {
     /// caller has a time limit of its own.
     private func showOpeningSheetSoon(_ openID: UUID, server: RemoteServerRef) {
         guard let open = pendingStartupOpens[openID], !open.fromCli, open.openingSheet == nil else { return }
-        pendingStartupOpens[openID]?.openingSheet = openingSheet(openID, server: server) { [weak self] in
-            self?.pendingStartupOpens[openID].flatMap { self?.projectStore.project(id: $0.projectID)?.name }
+        pendingStartupOpens[openID]?.openingSheet = openingSheet(openID) { [weak self] in
+            self?.pendingStartupOpens[openID].flatMap { self?.projectStore.project(id: $0.projectID)?.name }.map { Self.openingTitle($0, on: server) }
         }
     }
 
-    /// Shows the sheet of `id` once its server took its time. `name` is the
-    /// Project's, or nil when it is over by then.
-    func openingSheet(_ id: UUID, server: RemoteServerRef, name: @escaping () -> String?) -> Task<Void, Never> {
+    static func openingTitle(_ name: String, on server: RemoteServerRef) -> String {
+        String(localized: "Opening \u{201C}\(name)\u{201D} on \(server.name)\u{2026}",
+               comment: "A Project is opening on a server; the arguments are the Project's and the server's name")
+    }
+
+    /// Shows the sheet of `id` once its server took its time. `title` is nil
+    /// when that is over by then.
+    func openingSheet(_ id: UUID, title: @escaping () -> String?) -> Task<Void, Never> {
         let clock = remoteListWaitClock
         return Task {
             await clock.sleep(for: Self.openingSheetDelay)
-            guard !Task.isCancelled, let name = name(), let window = defaultTargetWindow() else { return }
-            window.pendingProjectOpenings.append(ProjectOpeningRequest(
-                id: id,
-                title: String(localized: "Opening \u{201C}\(name)\u{201D} on \(server.name)\u{2026}",
-                              comment: "A Project is opening on a server; the arguments are the Project's and the server's name")))
+            guard !Task.isCancelled, let title = title(), let window = defaultTargetWindow() else { return }
+            window.pendingProjectOpenings.append(ProjectOpeningRequest(id: id, title: title))
         }
     }
 
@@ -400,6 +403,7 @@ extension AppStateStore {
     func cancelProjectOpening(requestID: UUID) {
         guard windows.contains(where: { $0.pendingProjectOpenings.contains { $0.id == requestID } }) else { return }
         cancelProjectAttach(id: requestID)
+        cancelProjectEnd(id: requestID)
         cancelProjectOpen(id: requestID)
     }
 }

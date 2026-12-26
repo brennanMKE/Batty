@@ -103,6 +103,12 @@ public final class SessionRuntime: Identifiable {
     /// menus follow it (`AppStateStore.canDetach`). Kept over a relaunch only in
     /// the terminal layout, as are `runPlace`, `runClosed` and `showsWhatRuns`.
     var run: SessionRun?
+    /// The run that End Project ended from this Mac, while the Session stays for
+    /// its other Tabs.
+    var endedRunID: String?
+    /// End Project was sent for `run`, and its outcome isn't known yet
+    /// (`AppStateStore.noteClosingRunTabs`).
+    @ObservationIgnored var isEndingRun = false
     /// Where what this Session shows runs, also without a `run`. Its new
     /// terminals open there, wherever its Project opens by now.
     @ObservationIgnored var runPlace: SessionRunPlace?

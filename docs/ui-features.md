@@ -1419,6 +1419,22 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
 - **Detach Project** and **File › Attach Project** (#1133) are in the menus only while a Project runs;
   `AppStateStore.canDetach(_:)` and `runningProjectItems()` decide. Covered by `DetachProjectTests` and
   `MenuBarSnapshotTests`.
+- **End Project on <server>…** (#1022) is below Detach Project, and in the Command Palette.
+  `AppStateStore.endProjectServer(_:)` decides: as Detach, and not when the server is known not to let this Mac end
+  terminals. It only asks the server. The question (`EndProjectSheet`) then names what ends and what stays.
+  - **No button is the default.** Return does nothing and Escape cancels. The sheet can come up while the user types
+    in a terminal, so it must never take over keys that were typed while it opened, as other sheets do (#1309).
+  - **End takes no click in the question's first second.** The question comes up where the waiting sheet's Cancel, or the
+    End of the question before it, just was.
+  - `ProjectRunEndState` has the rules: an End is sent once for each yes, after a look and one more read of the run,
+    and only when run, revision and terminals are those that were shown, and no agent or other client has begun to use one.
+    Otherwise the question comes again.
+  - The Session closes on the server's word. The Project's turn (`projectRunTurns`) is kept until the server lists none of
+    it as running, up to 6 seconds, so an Open right after it starts anew and adopts nothing.
+  - After an End without a clear answer, `leftProjectEnds` keeps its terminals. An Open or Attach that finds them running
+    without their run says that the server is still ending the Project, for up to 30 seconds, and doesn't adopt them.
+  - Covered by `ProjectEndSummaryTests` (what is shown), `ProjectRunEndStepTests` (the rules), `ProjectEndTests` (a real
+    `BelfryServer`), `EndProjectSheetTests` (the keys) and one step of `ProjectAttachUITests`.
 - The File menu items have no key equivalents and there is no new
   `ShortcutAction`. The submenu is always enabled; only its Project items are
   disabled when no window is registered (#0656).

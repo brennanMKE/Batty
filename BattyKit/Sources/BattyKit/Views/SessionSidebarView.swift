@@ -786,6 +786,10 @@ private struct SessionCloseMenuItem: View {
         if store.canDetach(session) {
             Button("Detach Project") { store.detachProject(sessionID: session.id) }
                 .accessibilityIdentifier("menu.sidebar.detachProject")
+            if let server = store.endProjectServer(session) {
+                Button(AppStateStore.endProjectTitle(on: server), role: .destructive) { ProjectOpenPresenter.end(sessionID: session.id, in: store) }
+                    .accessibilityIdentifier("menu.sidebar.endProject")
+            }
         } else {
             Button("Close", role: .destructive) { windowRuntime.requestRemoveSession(id: session.id) }
         }

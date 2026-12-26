@@ -103,6 +103,27 @@ nonisolated struct UITestGatewayTests {
     }
 
     /// `ProjectRunRelaunchUITests`: what the server says to a Session that comes back.
+    /// `ProjectAttachUITests` ends its Project (#1022).
+    @Test func theStandInEndsItsRunningProject() {
+        let id = UUID().uuidString.lowercased(), target = GatewayServerTarget(pin: UITestGatewayFixture.pin(for: .empty))
+        let fixture = UITestGatewayFixture(scenario: .empty, options: UITestGatewayOptions(environment: [
+            UITestGatewayOptions.projectRunEnvVar: "running", UITestGatewayOptions.projectIDEnvVar: id,
+        ]))
+        guard case .failure(.runRefused(let refusal)) = fixture.answer(.runEnd(target, projectID: id, membersRevision: 7)) else {
+            Issue.record("a stale revision ended it")
+            return
+        }
+        #expect(refusal.reason == RunRefusal.Reason.members)
+        guard case .success(.runEnded(let ended)) = fixture.answer(.runEnd(target, projectID: id, membersRevision: 1)),
+              case .success(.terminals(let terminals)) = fixture.answer(.terminals(target, labels: [:])),
+              case .success(.runs(let runs)) = fixture.answer(.runs(target)) else {
+            Issue.record("no answer")
+            return
+        }
+        #expect(ended.state == .ended && ended.results.count == 3 && ended.remaining.isEmpty)
+        #expect(terminals.allSatisfy { $0.state != .running } && runs.runs.isEmpty)
+    }
+
     @Test func theStandInTellsOfItsRunningProjectAtALaunch() async throws {
         let id = UUID(), target = GatewayServerTarget(pin: UITestGatewayFixture.pin(for: .empty)), project = id.uuidString.lowercased()
         for (value, named, states) in [("running", 1, 3), ("grown", 1, 4), ("ended", 0, 3), ("idle", 0, 0)] {

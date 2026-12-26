@@ -462,6 +462,11 @@ public final class AppStateStore {
     @ObservationIgnored var pendingProjectAttaches: [UUID: PendingProjectAttach] = [:]
     /// The last attach; tests await it.
     @ObservationIgnored var projectAttachTask: Task<Void, Never>?
+    /// Every End Project that hasn't ended.
+    @ObservationIgnored var pendingProjectEnds: [UUID: PendingProjectEnd] = [:]
+    @ObservationIgnored var leftProjectEnds: [ProjectRunKey: LeftProjectEnd] = [:]
+    /// The last step of one, up to its question or its end; tests await it.
+    @ObservationIgnored var projectEndTask: Task<Void, Never>?
     /// The lasting notes about each Project's Sessions that the user has seen.
     @ObservationIgnored var shownProjectNotes: [UUID: Set<String>] = [:]
     /// Limits each question and start that an open sends to its server. Tests
@@ -753,6 +758,9 @@ public final class AppStateStore {
         }
         for request in windows.first(where: { $0.id == windowID })?.pendingRunningProjects ?? [] {
             resolveRunningProject(requestID: request.id, openSeparateCopy: false)
+        }
+        for request in windows.first(where: { $0.id == windowID })?.pendingProjectEnds ?? [] {
+            cancelProjectEnd(questionID: request.id)
         }
         if let closing = windows.first(where: { $0.id == windowID }) {
             for session in closing.sessions {

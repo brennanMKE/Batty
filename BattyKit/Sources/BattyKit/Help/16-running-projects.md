@@ -51,10 +51,27 @@ Nothing of this is shown while nothing runs.
 | **Disconnect** (⌘W) | One remote Tab closes. | Its terminal keeps running. |
 | **Close,** for any other Session | The Session closes. Its Tabs on this Mac end. | Remote terminals keep running. |
 | **End Remote Terminal** (⌥⌘W) | One remote Tab closes. | That terminal ends. |
+| **End Project** | The Session closes, unless it has other Tabs. | All of the Project's terminals end. |
 
 **When a server doesn't answer,** Batty never says that a Project isn't running there. "**Running on *server* · can't reach it**" shows what ran when it last answered. "**Can't reach *server*, so Projects running there may be missing**" means that Batty has no list. If the server needs a sign-in, choose **Sign In…** beside it. "**Opens on *server* · not running**" is there only when the server said so.
 
 If the Project ended meanwhile, Attach says that it isn't running any more, and starts nothing. Open it to start it.
+
+## End a Project
+
+**End Project on *server*…** ends all terminals of a running Project, with everything that runs in them. It is in the **File** menu, in the Command Palette, and in the Session's menu in the Sidebar, below **Detach Project**. The saved Project stays as it is, and you can open it again to start it.
+
+**Batty always asks first, and lists what would end.** Nothing ends until you click **End 4 Terminals** in that question. That button works a second after the question appears. ↩ does nothing there, so a key that you typed for a terminal can't end anything. ⎋ cancels.
+
+- Beside each terminal, the question says whether an agent works in it, who else controls or watches it, and whether something is running. A program in the background isn't seen, and it ends too.
+- **Terminals that you or another Mac added** to the Project end as well.
+- **What the server doesn't let this Mac end keeps running.** The question names it, and the Session stays open for it. You can change that in Belfry on the server, under Devices.
+- **Other Tabs stay.** With a Tab on this Mac or on another server in it, the Session stays open.
+- **"This Project changed."** While the question was up, a terminal was added, an agent or another Mac began to use one, or the Project was started again. Nothing has ended yet: look at the list again.
+- **"*server* didn't answer. These still run."** The request got lost. Batty sends it again only if you say so.
+- **"Batty got no clear answer from *server*, so the Project may have ended there."** Batty sends nothing more. The Tabs say what became of them once the server answers.
+
+A program can take a few seconds to end. If you open the Project again at once, Batty waits until the old terminals are gone and then starts it.
 
 ## When you quit and open Batty Beta again
 

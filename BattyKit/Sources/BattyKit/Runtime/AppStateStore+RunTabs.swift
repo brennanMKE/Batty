@@ -8,7 +8,7 @@ import OSLog
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+RunTabs")
 
 /// What the Tabs of a Session that shows a running Project do differently.
-/// Nothing here ends a terminal.
+/// Nothing here ends a terminal; `AppStateStore+ProjectEnd.swift` does.
 extension AppStateStore {
     /// The run that a new terminal of `session` on the server `pin` joins.
     static func runToJoin(_ session: SessionRuntime?, pin: String) -> SessionRun? {
@@ -83,7 +83,7 @@ extension AppStateStore {
     }
 
     /// The Tabs of `session` on terminals of the running Project that it shows.
-    private func runTabs(of session: SessionRuntime) -> [TabRuntime] {
+    func runTabs(of session: SessionRuntime) -> [TabRuntime] {
         guard let pin = session.run?.pin ?? session.runPlace?.pin else { return [] }
         return session.tree.allPanes.flatMap(\.tabs).filter { tab in
             tab.remote?.server.pin == pin && (session.run == nil || tab.runSlot != nil || tab.remoteBridge?.isRunMember == true)
@@ -100,6 +100,7 @@ extension AppStateStore {
     /// Whether what `session` shows of a running Project is certainly over:
     /// each of its terminals ended, or the server said so of the Project.
     func isRunOver(_ session: SessionRuntime) -> Bool {
+        if let run = session.run, session.endedRunID == run.runID { return true }
         // A Tab that got no terminal says nothing, unless that is why. One whose
         // create had no answer can have a terminal that runs.
         let says = runTabs(of: session).compactMap { tab -> Bool? in
@@ -120,6 +121,21 @@ extension AppStateStore {
     func canDetach(_ session: SessionRuntime) -> Bool {
         guard featureFlags.projectRuns, remoteTerminalsEnabled, let run = session.run else { return false }
         return remoteServerDirectory.servers.contains { $0.pin == run.pin } && !isRunOver(session)
+    }
+
+    /// The server to end the Project of `session` on, or nil when that isn't
+    /// offered. Also while the server is away: it then says so.
+    func endProjectServer(_ session: SessionRuntime) -> RemoteServerRef? {
+        guard canDetach(session), let run = session.run, heldRemoteLayout?.holds(sessionID: session.id) != true,
+              let server = remoteServerDirectory.servers.first(where: { $0.pin == run.pin }) else { return nil }
+        if let access = remoteTerminalRegistry.snapshots[run.pin]?.access, access.deviceKeyHash != nil, !access.permissions.contains(.controlOwn) { return nil }
+        return server
+    }
+
+    func canEndProject(_ session: SessionRuntime) -> Bool { endProjectServer(session) != nil }
+
+    static func endProjectTitle(on server: RemoteServerRef) -> String {
+        String(localized: "End Project on \(server.name)\u{2026}", comment: "Menu item that ends all terminals of a Project on a server, after a question; the argument is the server's name")
     }
 
     /// Closes the Session and ends nothing on the server, which isn't even
@@ -146,7 +162,8 @@ extension AppStateStore {
 
     /// Before the Tabs `ids` close. An ended one that the user is done with
     /// gives up its place in the running Project. When the whole Session
-    /// closes, nothing is asked or sent, and every place stays.
+    /// closes, or its Project is being ended, nothing is asked or sent, and
+    /// every place stays.
     func noteClosingRunTabs(_ ids: Set<UUID>, withSession: Bool) {
         for session in windows.flatMap(\.sessions) {
             if !withSession { noteClosedTerminals(ids, in: session) }
@@ -156,7 +173,7 @@ extension AppStateStore {
                 guard let remote = tab.remote, let bridge = tab.remoteBridge, remote.server.pin == run.pin,
                       tab.runSlot != nil || bridge.isRunMember, let terminalID = remote.terminalID ?? bridge.snapshot.terminalID else { continue }
                 if let slot = tab.runSlot { session.runSlots[terminalID] = slot }
-                if withSession || !bridge.givesUpPlace {
+                if withSession || session.isEndingRun || !bridge.givesUpPlace {
                     bridge.keepRecordWhenClosed()
                 } else if !remoteTabsBeingReplaced.contains(tab.id) {
                     removeRunPlace(of: terminalID, slot: tab.runSlot, in: run, of: session, on: remote.server, isExiting: bridge.isEndAsked)

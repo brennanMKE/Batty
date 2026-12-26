@@ -173,6 +173,9 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
     let device: DeviceInfo
     private let lock = NSLock()
     private var terminals: [TerminalInfo]
+    /// End Project came: its terminals have ended, and nothing runs.
+    private var isRunEnded = false
+    private var projectRun: UITestGatewayOptions.ProjectRun? { lock.withLock { isRunEnded } ? .idle : options.projectRun }
     /// Running on the first listing, `exited(code: 0)` after, so the app
     /// sees them end.
     private var endsAfterFirstListing: Set<String>
@@ -255,7 +258,7 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
 
     /// Every running Project, as `GET /v1/runs` has them.
     private var runs: GatewayResult {
-        switch options.projectRun {
+        switch projectRun {
         case nil: return .failure(.belfry(.http(status: 404, message: "not found")))
         case .unreachable: return .failure(.transport(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost, message: "unreachable"))
         case .idle, .slow, .ended: return .success(.runs(RunList(runs: [])))
@@ -269,7 +272,7 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
     }
 
     private func run(ofProject projectID: String) -> GatewayResult {
-        switch options.projectRun {
+        switch projectRun {
         case nil:
             return .failure(.belfry(.http(status: 404, message: "not found")))
         case .unreachable:
@@ -323,6 +326,18 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
             return run(ofProject: projectID)
         case .runs:
             return runs
+        case .runEnd(_, let projectID, let revision):
+            guard case .success(.run(let run)) = run(ofProject: projectID) else { return run(ofProject: projectID) }
+            guard revision == run.membersRevision else {
+                return .failure(.runRefused(RunRefusal(error: "members", code: BelfryErrorCode.conflict, reason: RunRefusal.Reason.members, revision: run.membersRevision)))
+            }
+            lock.withLock {
+                isRunEnded = true
+                for index in terminals.indices where terminals[index].labels[ProjectRuns.runLabel] == run.id { terminals[index].state = .exited(code: 0) }
+            }
+            return .success(.runEnded(RunEndResponse(state: .ended, membersRevision: revision, results: run.slots.map {
+                RunEndResult(slot: $0.slot, terminal: $0.terminal, outcome: RunEndResult.ended)
+            }, remaining: [])))
         case .rawOutput:
             return .success(.rawOutput(GatewayRawOutput(bytes: Data(), truncated: false)))
         case .networkChanged, .discoveryStart, .discoveryStop, .signOut, .setDefault:

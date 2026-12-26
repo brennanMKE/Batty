@@ -274,6 +274,15 @@ struct CommandPaletteView: View {
                 // It can ask, and can close the window.
                 action: { runAfterDismiss { store.detachProject(sessionID: id) } }
             ))
+            if let server = store.endProjectServer(session) {
+                cmds.append(PaletteCommand(
+                    id: "project.end",
+                    title: String(localized: "End Project: \(store.runningProjectName(of: session)) on \(server.name)\u{2026}",
+                                  comment: "Command Palette: end all terminals of a Project on a server, after a question; the arguments are the Project's and the server's name"),
+                    keyHint: nil,
+                    action: { runAfterDismiss { ProjectOpenPresenter.end(sessionID: id, in: store) } }
+                ))
+            }
         }
         for item in store.runningProjectItems() where !item.isOpen {
             cmds.append(PaletteCommand(

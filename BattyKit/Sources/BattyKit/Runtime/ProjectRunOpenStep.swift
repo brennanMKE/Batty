@@ -542,11 +542,11 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         }
     }
 
-    private static func meansNotFound(_ error: GatewayCallError) -> Bool {
+    static func meansNotFound(_ error: GatewayCallError) -> Bool {
         if case .runRefused(let refusal) = error { refusal.code == BelfryErrorCode.notFound } else { false }
     }
 
-    private static func meansNotPermitted(_ error: GatewayCallError) -> Bool {
+    static func meansNotPermitted(_ error: GatewayCallError) -> Bool {
         if case .runRefused(let refusal) = error { refusal.code == BelfryErrorCode.notPermitted } else { false }
     }
 
