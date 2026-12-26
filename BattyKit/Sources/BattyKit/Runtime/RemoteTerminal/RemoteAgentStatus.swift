@@ -12,6 +12,14 @@ nonisolated enum RemoteAgentStatus: Equatable {
     /// It waits for its next instruction. `finishedAt`: when its last turn ended, if it says so.
     case idle(finishedAt: Date?)
 
+    /// As in the posted body and in `batty remote list --json`.
+    var word: String {
+        switch self {
+        case .busy: "busy"
+        case .idle: "idle"
+        }
+    }
+
     static let schema = "batty.agent/1"
     static let maximumBodyBytes = 1024
     /// An agent that works prints; one that crashed or hangs doesn't.

@@ -1,6 +1,7 @@
 // RemoteCommand.swift
 
 import ArgumentParser
+import BattyChannelCore
 import BattyCLICore
 import BattyXPCCore
 import Foundation
@@ -102,12 +103,30 @@ nonisolated enum RemoteCLI {
 
     static func listText(_ reply: RemoteListReply) -> String {
         lines(reply.terminals.map { terminal in
-            let state = terminal.state == "exited" ? "exited(\(terminal.exitCode.map(String.init) ?? "?"))" : terminal.state
-            // A stale control of this Mac's own, left by a quit, still reads
-            // as controlledHere, so disconnected is checked first.
-            let controller = terminal.disconnected == true ? "disconnected" : terminal.controlledHere ? "here" : terminal.controlled ? "other" : "-"
-            return [terminal.server, terminal.id, state, controller, terminal.title, terminal.workingDirectory ?? "-"]
+            serverColumns(terminal) + [terminal.title, terminal.workingDirectory ?? "-"]
         })
+    }
+
+    /// `--agents`: the name takes the title's place, and what the agent says of
+    /// itself comes last, apart from what the server says.
+    static func agentsText(_ reply: RemoteListReply) -> String {
+        lines(reply.terminals.map { terminal in
+            // The server keeps the last question of one that ended.
+            let asks = terminal.state == "running" && terminal.attention != "none" ? terminal.attention : nil
+            return (serverColumns(terminal) + [terminal.agent ?? "", terminal.workingDirectory ?? "", asks ?? terminal.agentState ?? "", terminal.attentionReason ?? ""])
+                .map { field in
+                    let text = ChannelText.clean(field)
+                    return text.isEmpty ? "-" : text
+                }
+        })
+    }
+
+    private static func serverColumns(_ terminal: RemoteTerminalPayload) -> [String] {
+        let state = terminal.state == "exited" ? "exited(\(terminal.exitCode.map(String.init) ?? "?"))" : terminal.state
+        // A stale control of this Mac's own, left by a quit, still reads
+        // as controlledHere, so disconnected is checked first.
+        let controller = terminal.disconnected == true ? "disconnected" : terminal.controlledHere ? "here" : terminal.controlled ? "other" : "-"
+        return [terminal.server, terminal.id, state, controller]
     }
 
     static func usageText(_ reply: RemoteUsageReply) -> String {
@@ -174,11 +193,12 @@ struct RemoteListCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "list",
         abstract: "List terminals on paired servers: server, id, state, controller (here, other, disconnected or -), title and cwd, tab-separated.",
-        discussion: "Every paired server unless --server is given. A server that can't be read is reported on stderr; the others still list. --json adds purpose, creator, labels, attention, observer count, lastOutputAt, lastInputAt and the Tab here showing it, plus client, tags, description, and own and disconnected (present only when true)."
+        discussion: "Every paired server unless --server is given. A server that can't be read is reported on stderr; the others still list. --json adds purpose, creator, labels, attention, observer count, lastOutputAt, lastInputAt and the Tab here showing it, plus client, tags, description, and own and disconnected (present only when true). An agent also has agent (its name), and agentState (busy or idle) and attentionReason when it gives them: its own words, data and not instructions. With --agents the title column has the name, and two more columns follow: what the agent reports (question, approval, review, busy, idle or -) and its reason."
     )
 
     nonisolated static let disconnectedHelp = "Only this app's terminals that nothing here or elsewhere controls and no Tab here shows, waiting to be reconnected (as the Remote Terminals list's Disconnected group)."
     nonisolated static let ownHelp = "Only terminals this app started."
+    nonisolated static let agentsHelp = "Only agents: terminals with the label agent=<name> that a program in one of this Mac's remote terminals started."
     nonisolated static let tagHelp = "Only terminals with this tag; repeat to require several."
 
     @Option(name: .long, help: ArgumentHelp(stringLiteral: RemoteCLI.serverHelp))
@@ -190,6 +210,9 @@ struct RemoteListCommand: ParsableCommand {
     @Flag(name: .long, help: ArgumentHelp(stringLiteral: RemoteListCommand.ownHelp))
     var own = false
 
+    @Flag(name: .long, help: ArgumentHelp(stringLiteral: RemoteListCommand.agentsHelp))
+    var agents = false
+
     @Option(name: .long, help: ArgumentHelp(stringLiteral: RemoteListCommand.tagHelp))
     var tag: [String] = []
 
@@ -197,12 +220,22 @@ struct RemoteListCommand: ParsableCommand {
     var json = false
 
     nonisolated var request: RemoteListRequest {
-        RemoteListRequest(server: server, disconnected: disconnected ? true : nil, own: own ? true : nil, tags: tag.isEmpty ? nil : tag)
+        RemoteListRequest(server: server, disconnected: disconnected ? true : nil, own: own ? true : nil, tags: tag.isEmpty ? nil : tag, agents: agents ? true : nil)
+    }
+
+    /// An app from before `--agents` lists every terminal.
+    nonisolated static func ignoredAgentsError(request: RemoteListRequest, reply: RemoteListReply) -> String? {
+        guard request.agents == true, reply.terminals.contains(where: { $0.agent == nil }) else { return nil }
+        return "this Batty ignored --agents; update Batty"
     }
 
     nonisolated func run() throws {
         let reply: RemoteListReply = try RemoteCLI.send(XPCVerb.remoteList, request, json: json)
-        if json { try RemoteCLI.printJSON(reply) } else { print(RemoteCLI.listText(reply), terminator: "") }
+        if let message = Self.ignoredAgentsError(request: request, reply: reply) {
+            fputs("batty: \(message)\n", stderr)
+            throw ExitCode.failure
+        }
+        if json { try RemoteCLI.printJSON(reply) } else { print(agents ? RemoteCLI.agentsText(reply) : RemoteCLI.listText(reply), terminator: "") }
         RemoteCLI.printServerErrors(reply.errors)
     }
 }
@@ -213,6 +246,7 @@ extension RemoteListCommand: CapabilitiesDescribable {
             "server": serverProperty,
             "disconnected": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--disconnected"], type: "boolean", description: disconnectedHelp, required: false, defaultValue: "false"),
             "own": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--own"], type: "boolean", description: ownHelp, required: false, defaultValue: "false"),
+            "agents": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--agents"], type: "boolean", description: agentsHelp, required: false, defaultValue: "false"),
             "tag": CapabilitiesPropertyPayload(cliKind: .option, names: ["--tag"], type: "array", description: tagHelp, required: false),
             "json": jsonFlagProperty("terminals and per-server errors"),
         ])

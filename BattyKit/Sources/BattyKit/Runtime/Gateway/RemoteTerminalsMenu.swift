@@ -55,6 +55,8 @@ nonisolated enum RemoteTerminalsMenu {
     /// Past this many disconnected terminals the palette leaves the rest to
     /// Show Remote Terminals.
     static let paletteReconnectLimit = 8
+    /// The same for running agents.
+    static let paletteAgentLimit = 8
 
     static func isVisible(flags: FeatureFlags, optIn: Bool, servers: [RemoteServerRef]) -> Bool {
         flags.remoteTerminals && optIn && !servers.isEmpty
@@ -87,6 +89,8 @@ nonisolated enum RemoteTerminalsMenu {
         reconnectLastKeyHint: String? = nil,
         disconnected: [RemotePaletteReconnect] = [],
         reconnect: @escaping @MainActor (RemotePaletteReconnect) -> Void = { _ in },
+        agents: [RemotePaletteAgent] = [],
+        openAgent: @escaping @MainActor (RemotePaletteAgent) -> Void = { _ in },
         keyHint: (RemotePaletteTabCommand) -> String? = { _ in nil },
         perform: @escaping @MainActor (RemotePaletteTabCommand) -> Void = { _ in }
     ) -> [PaletteCommand] {
@@ -142,6 +146,14 @@ nonisolated enum RemoteTerminalsMenu {
                 title: RemoteTerminalListStrings.paletteReconnectTitle(name: entry.name, server: entry.server.name),
                 keyHint: nil,
                 action: { reconnect(entry) }
+            ))
+        }
+        for agent in agents.prefix(paletteAgentLimit) {
+            commands.append(PaletteCommand(
+                id: "remote.agent.\(agent.server.pin).\(agent.terminalID)",
+                title: RemoteTerminalListStrings.paletteOpenAgentTitle(name: agent.name, server: agent.server.name),
+                keyHint: nil,
+                action: { openAgent(agent) }
             ))
         }
         commands.append(PaletteCommand(

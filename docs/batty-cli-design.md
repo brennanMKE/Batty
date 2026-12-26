@@ -280,7 +280,7 @@ every paired server (an id on two servers is an error naming them).
 | Verb | MCP | Text output (tab-separated, no header) |
 |---|---|---|
 | `remote servers [--json]` | `remote_servers` (core) | `name  pin16  host` |
-| `remote list [--server S] [--disconnected] [--own] [--tag T]… [--json]` | `remote_list` (core) | `server  id  state  controller  title  cwd`; state `running` or `exited(<code>)`, controller `disconnected`, `here`, `other` or `-` |
+| `remote list [--server S] [--disconnected] [--own] [--agents] [--tag T]… [--json]` | `remote_list` (core) | `server  id  state  controller  title  cwd`; state `running` or `exited(<code>)`, controller `disconnected`, `here`, `other` or `-` |
 | `remote output <id> [--server S] [--lines N] [--json]` | `remote_output` (core) | the text; `--lines` 1 to 1000, default 40 (Belfry's limits) |
 | `remote usage [--server S] [--json]` | `remote_usage` (core) | `server  active/limit  agent active/limit  createsRemaining` |
 | `remote open [--server S] [--cwd D] [--pane P] [--split right\|down] [--name N [--reason R] [--agent A] [--creator-only]] [--tag T]… [--description D] [--json] [-- command…]` | `remote_open` (`remote` group) | the terminal id |
@@ -440,6 +440,29 @@ every paired server (an id on two servers is an error naming them).
   Batty's tags too, and refuses a bad one (exit `4`, kind `invalid-request`,
   message `--tag: …`). Terminals from `remote open` have `purpose: agent`, so
   they are never listed as disconnected; an agent reattaches those by id.
+- **Agents (#1311).** `remote list --agents` keeps only the terminals that
+  `RemoteNamedAgent` calls an agent: a program in one of this Mac's remote
+  terminals started it with the label `agent=<name>`. Running and ended ones are
+  listed, on every paired server or `--server`. It filters as the other flags do,
+  so with `--own` or `--disconnected` nothing is left.
+  - **Text:** `server  id  state  controller  name  cwd  reports  reason`. The
+    first four and the folder are the server's; the name, `reports` and `reason`
+    are the agent's words. `reports` is what it asks for (`question`, `approval`,
+    `review`, or a level that this Batty doesn't know), else `busy` or `idle`,
+    else `-`; one that ended reports nothing. No field has a tab, a line break or
+    a control character.
+  - **`--json`**, with or without `--agents`, adds to an agent `agent` (the name),
+    `agentState` (`busy` or `idle`, by the rules of `agent-status.md`) and
+    `attentionReason`, each left out when there is none, and `note` to a reply
+    with an agent. They are cleaned as in the Remote Terminals list; `title`,
+    `description`, `command`, `client`, `labels` and `tags` stay as the program
+    wrote them. Other terminals get no new key.
+  - **A server that doesn't say which key this Mac has** goes to `errors`, since
+    without it no terminal is known to be an agent. The exit code is `0`, as for
+    any server that can't be read.
+  - An app from before `--agents` lists every terminal: the CLI then says
+    `this Batty ignored --agents; update Batty` and exits `1`.
+  - MCP: `remote_list` has `agents`.
 - **No detach verb.** `tab close` and `pane close` on a remote Tab detach; the
   terminal keeps running (#0832). `remote terminate` ends it, closes any Tab
   here showing it, and forgets it on the server so `remote list` no longer

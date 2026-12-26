@@ -21,6 +21,36 @@ struct PaletteCommand: Identifiable {
     let action: @MainActor () -> Void
 }
 
+/// Rows that come from the servers, as they were when the palette first listed
+/// them. The servers push their lists, and a row that went or moved meanwhile
+/// would put another one under the selection, or the pointer, that the user is
+/// about to choose. Not observed, so taking them while the view is built changes
+/// nothing. What a row opens is decided when it is chosen.
+@MainActor
+final class PaletteServerRows {
+    private var attachable: [RunningProjectItem]?
+    private var reconnects: [RemotePaletteReconnect]?
+    private var agents: [RemotePaletteAgent]?
+    private var reconnectsLast: Bool?
+
+    func attachable(_ store: AppStateStore) -> [RunningProjectItem] {
+        Self.once(&attachable) { store.runningProjectItems().filter { !$0.isOpen } }
+    }
+
+    func reconnects(_ store: AppStateStore) -> [RemotePaletteReconnect] { Self.once(&reconnects, store.remotePaletteReconnects) }
+
+    func agents(_ store: AppStateStore) -> [RemotePaletteAgent] { Self.once(&agents, store.remotePaletteAgents) }
+
+    func reconnectsLast(_ store: AppStateStore) -> Bool { Self.once(&reconnectsLast) { store.reconnectLastTarget() != nil } }
+
+    private static func once<Value>(_ taken: inout Value?, _ read: () -> Value) -> Value {
+        if let taken { return taken }
+        let value = read()
+        taken = value
+        return value
+    }
+}
+
 enum CommandPaletteFilter {
     /// Filters and ranks commands against `query`. A command matches when the
     /// query is a subsequence of its title. Empty query returns all commands
@@ -78,6 +108,7 @@ struct CommandPaletteView: View {
 
     @State private var query = ""
     @State private var cursor = PickerCursor()
+    @State private var serverRows = PaletteServerRows()
     /// Return can come again while the sheet closes. Not `isPresented`: inside a
     /// key handler a binding still has the value of the last update.
     @State private var isClosed = false
@@ -301,7 +332,7 @@ struct CommandPaletteView: View {
                 action: { runAfterDismiss { ProjectOpenPresenter.startAgain(sessionID: id, in: store) } }
             ))
         }
-        for item in store.runningProjectItems() where !item.isOpen {
+        for item in serverRows.attachable(store) {
             cmds.append(PaletteCommand(
                 id: "project.attach.\(item.id.pin).\(item.id.projectID.uuidString)",
                 title: String(localized: "Attach Project: \(item.name) on \(item.server)", comment: "Command Palette: show a Project that runs on a server; the arguments are the Project's and the server's name"),
@@ -362,12 +393,15 @@ struct CommandPaletteView: View {
         let shortcuts = ShortcutsStore.shared
         let openSettings = openSettings
         var reconnectLast: (@MainActor () -> Void)?
-        if store.reconnectLastTarget() != nil, focusedPane != nil {
+        if focusedPane != nil, serverRows.reconnectsLast(store) {
             reconnectLast = {
                 guard let window = store.keyWindowOrFirstRegistered() else { return }
                 // The terminal may be open in another Window, which must not
                 // come forward while this one's sheet is still closing.
-                runAfterDismiss { store.reconnectLastRemoteTerminal(in: window) }
+                runAfterDismiss {
+                    // Nothing is left to reconnect: the list says what is there.
+                    if store.reconnectLastRemoteTerminal(in: window) == nil { WindowCommandPost.post(.battyToggleRemoteTerminals, to: window.id) }
+                }
             }
         }
         return RemoteTerminalsMenu.paletteCommands(
@@ -385,10 +419,18 @@ struct CommandPaletteView: View {
             tabName: tab.map { TabTitleFormatter.chipTitle(for: $0) } ?? "",
             reconnectLast: reconnectLast,
             reconnectLastKeyHint: shortcuts.binding(for: .reconnectLastRemoteTerminal).displayString,
-            disconnected: state.isVisible ? store.remotePaletteReconnects() : [],
+            disconnected: state.isVisible ? serverRows.reconnects(store) : [],
             reconnect: { entry in
                 guard let window = store.keyWindowOrFirstRegistered() else { return }
                 runAfterDismiss { store.reconnectRemoteTerminal(server: entry.server, terminalID: entry.terminalID, role: .controller, in: window) }
+            },
+            agents: state.isVisible ? serverRows.agents(store) : [],
+            openAgent: { agent in
+                guard let window = targetWindow else { return }
+                runAfterDismiss {
+                    // It isn't there any more: the list says what is.
+                    if !store.openRemoteAgent(agent, in: window) { WindowCommandPost.post(.battyToggleRemoteTerminals, to: window.id) }
+                }
             },
             keyHint: { command in
                 switch command {

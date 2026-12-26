@@ -90,6 +90,7 @@ nonisolated enum MCPToolText {
             "color": "", "theme-dark": "", "theme-light": "",
         ],
         "project_edit": projectEdit,
+        "remote_list": ["agents": "Only agents."],
         "project_open": ["server": "Paired server for this open only."],
     ]
 

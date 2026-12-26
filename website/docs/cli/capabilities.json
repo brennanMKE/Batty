@@ -4501,6 +4501,16 @@
 
         ],
         "properties" : {
+          "agents" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Only agents: terminals with the label agent=<name> that a program in one of this Mac's remote terminals started.",
+            "names" : [
+              "--agents"
+            ],
+            "type" : "boolean"
+          },
           "disconnected" : {
             "cliKind" : "flag",
             "cliRequired" : false,

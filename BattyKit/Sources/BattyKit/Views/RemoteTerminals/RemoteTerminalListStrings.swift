@@ -38,6 +38,10 @@ nonisolated enum RemoteTerminalListStrings {
         reconnectAccessibilityLabel(name: name, host: server)
     }
 
+    static func paletteOpenAgentTitle(name: String, server: String) -> String {
+        String(localized: "Open Agent \(name) on \(server)", comment: "Command Palette: show the terminal of an agent that runs on a server; the arguments are the agent's and the server's name")
+    }
+
     static func primaryAccessibilityLabel(title: String, name: String, host: String) -> String {
         String(localized: "\(title) \(name) on \(host)", comment: "Remote Terminals list: spoken label of a row's primary button, e.g. 'Observe build on gordon'")
     }

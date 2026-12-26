@@ -461,12 +461,16 @@ struct CommandPaletteViewActionTests {
     @Test func reconnectLastPaletteEntryOnlyAfterClose() async throws {
         let f = RemoteCreateFixture()
         defer { f.tearDown() }
-        var view = CommandPaletteView(isPresented: .constant(true), store: f.store)
-        view.remoteMenuState = { f.store.remoteMenuState() }
-        #expect(!view.allCommands.contains { $0.id == "remote.reconnectLast" })
+        // A palette keeps the rows it opened with, so each look is a new one.
+        func isOffered() -> Bool {
+            var view = CommandPaletteView(isPresented: .constant(true), store: f.store)
+            view.remoteMenuState = { f.store.remoteMenuState() }
+            return view.allCommands.contains { $0.id == "remote.reconnectLast" }
+        }
+        #expect(!isOffered())
         let tab = try await RemoteFinishing.openLive(f, channel: FakeRemoteChannel(), role: .observer)
         f.store.closeTab(id: tab.id)
-        #expect(view.allCommands.contains { $0.id == "remote.reconnectLast" })
+        #expect(isOffered())
     }
 }
 
