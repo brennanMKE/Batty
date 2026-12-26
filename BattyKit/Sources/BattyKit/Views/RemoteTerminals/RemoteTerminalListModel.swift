@@ -140,15 +140,30 @@ final class RemoteTerminalListModel {
     @ObservationIgnored let registry: RemoteTerminalRegistry
     @ObservationIgnored private let hooks: Hooks
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let clock: any SchedulingClock
+    /// Counts the times the ages were due to be worked out again.
+    private var ageTick = 0
 
-    init(registry: RemoteTerminalRegistry, hooks: Hooks, now: @escaping () -> Date = Date.init) {
+    init(registry: RemoteTerminalRegistry, hooks: Hooks, now: @escaping () -> Date = Date.init, clock: any SchedulingClock = SystemClock()) {
         self.registry = registry
         self.hooks = hooks
         self.now = now
+        self.clock = clock
+    }
+
+    /// For the popover's `.task`: has the rows built again every 15 seconds, so
+    /// that "2 minutes ago" goes on without a new list. Asks nothing.
+    func keepAgesCurrent() async {
+        while true {
+            await clock.sleep(for: RemoteTerminalRegistry.openInterval)
+            guard !Task.isCancelled else { return }
+            ageTick += 1
+        }
     }
 
     /// Read from the popover's body: derived from the registry, writes nothing.
     func sections(showAll: Bool) -> [Section] {
+        _ = ageTick
         let listed = registry.listed()
         var order: [RemoteServerRef] = []
         for entry in listed where !order.contains(entry.server) { order.append(entry.server) }
@@ -168,7 +183,7 @@ final class RemoteTerminalListModel {
                 byGroup[group, default: []].append(
                     Self.row(entry.terminal, server: server, access: entry.access ?? RemoteServerAccess(server: nil, device: nil),
                              open: entry.openTab.map { [$0] } ?? [], tabOffers: offers, group: group, isStale: entry.isStale, lostAt: entry.lostAt,
-                             disconnected: entry.isDisconnected, projectName: project, now: now()))
+                             disconnected: entry.isDisconnected, projectName: project, now: now().addingTimeInterval(entry.clockOffset)))
             }
             let groups = RemoteTerminalPopoverGroup.allCases.compactMap { group in byGroup[group].map { Group(group: group, rows: Self.keepsPlaces(group, $0) ? Self.sortedByName($0) : $0) } }
             let status = registry.snapshots[server.pin]?.status ?? .checking
@@ -212,11 +227,7 @@ final class RemoteTerminalListModel {
 
     /// Running before ended; newest activity first within each.
     nonisolated static func sorted(_ terminals: [TerminalInfo]) -> [TerminalInfo] {
-        terminals.sorted { a, b in
-            let aRunning = a.state == .running, bRunning = b.state == .running
-            if aRunning != bRunning { return aRunning }
-            return (a.lastOutputAt ?? a.createdAt) > (b.lastOutputAt ?? b.createdAt)
-        }
+        RemoteTerminalOrder().sorted(terminals)
     }
 
     static func row(_ terminal: TerminalInfo, server: RemoteServerRef, access: RemoteServerAccess, open: [OpenRemoteTab],
@@ -316,13 +327,17 @@ final class RemoteTerminalListModel {
 
     /// `statusLine`: a disconnected or agent row's line in full, which the row
     /// cuts at its end. `reported`: that line has the agent's own word for how it is.
-    /// `started`: who started it and when, if the row doesn't say.
+    /// `started`: who started it and when, if the row doesn't say; only an agent's.
     static func tooltipLines(_ terminal: TerminalInfo, name: String, statusLine: String? = nil, reported: Bool = false, started: String? = nil, now: Date) -> [String] {
         var lines = [statusLine, reported ? RemoteTerminalListStrings.reportedByAgent : nil, started].compactMap { $0 }
         if name != terminal.title, !terminal.title.isEmpty { lines.append(RemoteTerminalListStrings.tooltipTitle(terminal.title)) }
         lines += identityLines(terminal)
         if terminal.columns > 0, terminal.rows > 0 {
             lines.append(RemoteTerminalListStrings.tooltipSize(columns: terminal.columns, rows: terminal.rows))
+        }
+        // Its row says when it ended instead.
+        if started != nil, endedSince(terminal) != nil, let output = terminal.lastOutputAt {
+            lines.append(RemoteTerminalListStrings.tooltipLastOutput(RemoteTerminalListStrings.relative(output, to: now)))
         }
         if let input = terminal.lastInputAt {
             lines.append(RemoteTerminalListStrings.tooltipLastInput(RemoteTerminalListStrings.relative(input, to: now)))
@@ -358,7 +373,12 @@ final class RemoteTerminalListModel {
     /// asks for nothing, though the server keeps what it last asked.
     static func agentStatus(_ terminal: TerminalInfo, reported: RemoteAgentStatus? = nil, openTab: OpenRemoteTab?, heldByOtherProgram: Bool = false, needsYou: Bool = false, now: Date) -> String {
         let lead: String? = switch terminal.state {
-        case .exited(let code): endedPhrase(code)
+        case .exited(let code):
+            if let endedAt = endedSince(terminal) {
+                RemoteTerminalListStrings.ended(RemoteTerminalListStrings.relative(endedAt, to: now), code: code)
+            } else {
+                endedPhrase(code)
+            }
         case .running: RemoteTerminalListStrings.attention(terminal.attention) ?? reported.map(RemoteTerminalListStrings.reported) ?? RemoteTerminalListStrings.agentRunning
         case .unknown: RemoteTerminalListStrings.attention(terminal.attention)
         }
@@ -370,10 +390,14 @@ final class RemoteTerminalListModel {
             // Ending a turn prints too; only later output says something new.
             if (terminal.lastOutputAt ?? at).timeIntervalSince(at) < 60 { last = nil }
         }
+        if endedSince(terminal) != nil { last = nil }
         return [needsYou ? RemoteTerminalListStrings.agentLead : nil, lead, finished, last,
                 terminal.isLive ? controlPhrase(terminal, openTab: openTab, heldByOtherProgram: heldByOtherProgram) : nil]
             .compactMap { $0 }.joined(separator: " · ")
     }
+
+    /// Nil while it runs, whatever `endedAt` says, and from a Belfry before 0.4.5.
+    private static func endedSince(_ terminal: TerminalInfo) -> Date? { terminal.isLive ? nil : terminal.endedAt }
 
     private static func endedPhrase(_ code: Int32) -> String {
         String(localized: "Ended (exit \(code))", comment: "Remote Terminals list: an ended terminal and its exit code")

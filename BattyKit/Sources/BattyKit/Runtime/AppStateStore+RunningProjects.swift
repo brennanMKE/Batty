@@ -24,11 +24,13 @@ extension AppStateStore {
 
     /// `onRefreshed` of the registry: what the new lists say about runs. The
     /// labels only decide whether to ask the server; what runs there, it says.
-    func noteListedRuns(afterRefreshOf pins: [String]) {
+    /// `onListed` passes false for `repeatsUnanswered` (`RunningProjects.noteListed`).
+    func noteListedRuns(afterRefreshOf pins: [String], repeatsUnanswered: Bool = true) {
         guard featureFlags.projectRuns else { return }
         for pin in pins {
             guard let snapshot = remoteTerminalRegistry.snapshots[pin], snapshot.status == .connected else { continue }
-            runningProjects.noteListed(pin: pin, runs: Set(snapshot.terminals.filter(\.isLive).compactMap { $0.labels[ProjectRuns.runLabel] }))
+            runningProjects.noteListed(pin: pin, runs: Set(snapshot.terminals.filter(\.isLive).compactMap { $0.labels[ProjectRuns.runLabel] }),
+                                       repeatsUnanswered: repeatsUnanswered)
         }
     }
 

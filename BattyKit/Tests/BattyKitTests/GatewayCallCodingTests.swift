@@ -65,6 +65,17 @@ nonisolated struct GatewayCallCodingTests {
         for reply in replies { #expect(try roundTrip(reply) == reply) }
     }
 
+    /// The helper decodes the list and writes it again for the app.
+    @Test func aListKeepsEndedAt() throws {
+        var ended = Self.terminal
+        ended.endedAt = Self.date.addingTimeInterval(60)
+        guard case .terminals(let list) = try roundTrip(GatewayReply.terminals([ended, Self.terminal])) else {
+            Issue.record("not a list")
+            return
+        }
+        #expect(list.map(\.endedAt) == [Self.date.addingTimeInterval(60), nil])
+    }
+
     @Test func terminalStatusesNamesItsKindAndTarget() {
         let call = GatewayCall.terminalStatuses(Self.target, ids: ["t1"])
         #expect(call.kind == "terminalStatuses")

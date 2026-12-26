@@ -673,7 +673,7 @@ extension AppStateStore {
             let stillRunning: Bool = {
                 guard listedEndStillApplies(pin: pin) else { return false }
                 guard let snapshot = remoteTerminalRegistry.snapshots[pin], snapshot.status == .connected else { return true }
-                return snapshot.terminals.contains { $0.id == terminalID && $0.state == .running }
+                return snapshot.shown.contains { $0.id == terminalID && $0.state == .running }
             }()
             if !stillRunning {
                 logger.notice("end listed remote terminal sheet cleared: \(terminalID, privacy: .public) is gone")
@@ -1228,6 +1228,10 @@ extension AppStateStore {
             // First, so that a check joins its question.
             self?.noteListedRuns(afterRefreshOf: pins)
             self?.checkRuns(afterRefreshOf: pins)
+        }
+        registry.onListed = { [weak self] pin in
+            self?.dropStaleListedEnds()
+            self?.noteListedRuns(afterRefreshOf: [pin], repeatsUnanswered: false)
         }
         registry.onWake = { [weak self] in self?.expectRunChecks() }
         registry.onAnswered = { [weak self] pin in self?.remoteServerAnswered(pin: pin) }

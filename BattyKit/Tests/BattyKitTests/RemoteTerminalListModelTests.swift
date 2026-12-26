@@ -83,7 +83,7 @@ struct RemoteTerminalListModelTests {
             forgetTab: { _ in .success(()) },
             forgetListed: { _, id in recorder.forgotListed.append(id); return .success(()) },
             projectName: { recorder.projects[$0] }
-        ), now: now)
+        ), now: now, clock: f.clock)
     }
 
     static func terminal(_ id: String, creator: TerminalCreator? = .device(name: "Batty", keyHash: me), client: String? = "batty", state: TerminalState = .running,
@@ -657,6 +657,26 @@ struct RemoteTerminalListModelTests {
             == "Ended (exit 1) · last output 12 minutes ago")
     }
 
+    @Test func anEndedAgentSaysWhenItEnded() {
+        let row = agentRow(A.agent(state: .exited(code: 1), ended: -3 * 3600))
+        #expect(row.statusLine == "Ended 3 hours ago (exit 1)")
+        #expect(row.tooltip.components(separatedBy: "\n").contains("Last output: 12 minutes ago"))
+        #expect(agentRow(A.agent(state: .exited(code: 0), ended: 5)).statusLine == "Ended just now (exit 0)")
+        #expect(agentRow(A.agent(state: .exited(code: 0), lastOutput: nil, ended: -60)).statusLine == "Ended 1 minute ago (exit 0)")
+    }
+
+    @Test func withoutAnEndTheRowReadsAsBefore() {
+        let row = agentRow(A.agent(state: .exited(code: 1)))
+        #expect(row.statusLine == "Ended (exit 1) · last output 12 minutes ago")
+        #expect(!row.tooltip.contains("Last output:"))
+        #expect(agentRow(A.agent(ended: -60)).statusLine == "Running · last output 12 minutes ago", "the state says whether it ended")
+        var other = Self.terminal("t1", state: .exited(code: 1), lastOutput: -720)
+        other.endedAt = Self.now.addingTimeInterval(-60)
+        let plain = agentRow(other, group: .ended)
+        #expect(plain.status == "Ended (exit 1)")
+        #expect(!plain.tooltip.contains("Last output:"))
+    }
+
     @Test(arguments: [(AttentionLevel.question, "Needs an answer"), (.approval, "Needs approval"), (.review, "Ready for review")])
     func eachAttentionLevelHasItsWords(level: AttentionLevel, words: String) {
         #expect(agentRow(A.agent(attention: TerminalAttention(level: level)), group: .needsYou).statusLine
@@ -768,6 +788,33 @@ struct RemoteTerminalListModelTests {
             #expect(others.map(\.terminalID) == (aws > web ? ["2", "1"] : ["1", "2"]))
         }
         model.registry.stop()
+    }
+
+    /// Also how long an agent is busy, and the day after its end.
+    @Test func agesGoOnWithoutANewList() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        f.now = Self.now
+        let model = model(f, now: { f.now })
+        let busy = Self.reporting(Self.busy(-120))
+        let ended = A.agent("a2", name: "Lint", state: .exited(code: 0), ended: 60 - 24 * 60 * 60)
+        #expect(await loaded(f, model, [busy, ended]).map(\.statusLine) == ["Busy · last output 2 minutes ago", "Ended 23 hours ago (exit 0)"])
+        let calls = f.calls.calls.count
+        let open = Task { await model.keepAgesCurrent() }
+        try #require(await f.clock.waitForSleepers(1))
+        nonisolated final class Flag: @unchecked Sendable { var fired = false }
+        let flag = Flag()
+        withObservationTracking { _ = model.sections(showAll: false) } onChange: { flag.fired = true }
+        f.now = Self.now.addingTimeInterval(600)
+        #expect(await f.clock.advance(by: .seconds(15)) == 1)
+        try #require(await f.clock.waitForSleepers(1))
+        #expect(flag.fired)
+        #expect(model.sections(showAll: false).flatMap(\.groups).flatMap(\.rows).map(\.statusLine) == ["Running · last output 12 minutes ago"])
+        #expect(f.calls.calls.count == calls)
+        open.cancel()
+        #expect(await awaitTaskBounded(open))
+        model.registry.stop()
+        #expect(f.clock.pendingCount == 0)
     }
 
     @Test func agentsAreSortedByName() async {

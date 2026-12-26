@@ -14,7 +14,7 @@ struct RemoteNamedAgentTests {
     /// As a coordinator makes it, with an agent terminal's and a Project's labels copied.
     static func agent(_ id: String = "a1", name: String? = "AWS", mine: Bool = true, state: TerminalState = .running, parent: String? = "t1",
                       created: TimeInterval = -3600, lastOutput: TimeInterval? = -720, attention: TerminalAttention = .none,
-                      controller: String? = nil) -> TerminalInfo {
+                      controller: String? = nil, ended: TimeInterval? = nil) -> TerminalInfo {
         var info = RemoteTerminalListModelTests.terminal(
             id, creator: mine ? .device(name: "Batty", keyHash: me) : .device(name: "Joe", keyHash: "dd44"), client: "dumont", state: state,
             created: created, lastOutput: lastOutput, controller: controller,
@@ -26,6 +26,7 @@ struct RemoteNamedAgentTests {
         info.purpose = .agent
         info.parent = parent
         info.attention = attention
+        info.endedAt = ended.map { RemoteTerminalListModelTests.now.addingTimeInterval($0) }
         return info
     }
 

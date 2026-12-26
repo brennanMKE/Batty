@@ -59,6 +59,7 @@ struct RemoteTerminalsPopover: View {
             handle(press, rows: rows)
         }
         .task { await model.registry.refreshWhileOpen() }
+        .task { await model.keepAgesCurrent() }
     }
 
     @ViewBuilder

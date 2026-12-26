@@ -315,6 +315,35 @@ struct RemoteTerminalNamedAgentGroupTests {
             == ["aa11/fresh": .agents, "aa11/silent": .agents, "aa11/old": .others, "aa11/silent-old": .others])
     }
 
+    /// With a Belfry that says when it ended, whatever it printed since.
+    @Test func theDayCountsFromTheEnd() async {
+        let ended = TerminalState.exited(code: 0)
+        let day: TimeInterval = 24 * 60 * 60
+        let list = [
+            A.agent("fresh", name: "A", state: ended, created: -9 * day, lastOutput: -8 * day, ended: 60 - day),
+            A.agent("old", name: "B", state: ended, created: -9 * day, lastOutput: -10, ended: -day),
+        ]
+        #expect(await groups(["aa11": list]) == ["aa11/fresh": .agents])
+    }
+
+    @Test func aSilentAgentThatJustEndedStays() async {
+        let silent = A.agent(state: .exited(code: 0), created: -999_999, lastOutput: nil, ended: -10)
+        #expect(await groups(["aa11": [silent]]) == ["aa11/a1": .agents])
+    }
+
+    @Test func withoutAnEndTheLastOutputCounts() async {
+        let day: TimeInterval = 24 * 60 * 60
+        let printed = A.agent("a1", state: .exited(code: 0), created: -9 * day, lastOutput: 60 - day)
+        let old = A.agent("a2", name: "B", state: .exited(code: 0), created: -9 * day, lastOutput: -day)
+        #expect(await groups(["aa11": [printed, old]]) == ["aa11/a1": .agents])
+    }
+
+    @Test func aRunningOneWithAnEndIsStillRunning() async {
+        let day: TimeInterval = 24 * 60 * 60
+        let agent = A.agent(attention: TerminalAttention(level: .question), ended: -9 * day)
+        #expect(await groups(["aa11": [agent]]) == ["aa11/a1": .needsYou])
+    }
+
     @Test func anEndedAgentWithATabHereStays() async {
         let old = A.agent("old", state: .exited(code: 0), created: -999_999, lastOutput: -888_888)
         let tab = OpenRemoteTab(pin: "aa11", terminalID: "old", tabID: UUID(), isController: false)

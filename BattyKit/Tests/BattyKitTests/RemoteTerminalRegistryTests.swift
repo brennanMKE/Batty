@@ -25,6 +25,8 @@ final class RemoteRegistryFixture {
     var waitingPins: Set<String> = []
     var access: [String] = []
     var capabilities: [String: [String]] = [:]
+    /// Terminals `isAccountedFor` names.
+    var accounted: Set<String> = []
     /// Asked in place of `calls`.
     var heldCalls: (any GatewayCalling)?
 
@@ -46,6 +48,7 @@ final class RemoteRegistryFixture {
             waitingPins: { [unowned self] in waitingPins },
             noteAccess: { [unowned self] pin, _ in access.append(pin) },
             capabilities: { [unowned self] pin in capabilities[pin] },
+            isAccountedFor: { [unowned self] _, terminal in accounted.contains(terminal.id) },
             now: { [unowned self] in now },
             uptime: { [clock] in clock.now.timeIntervalSince1970 },
             wakeCenter: wake,
@@ -1152,7 +1155,7 @@ struct RemoteTerminalDropWarningTests {
     }
 }
 
-/// Holds the first list until the test releases it.
+/// Holds the first list, or the first call of `kind`, until the test releases it.
 private nonisolated final class HeldListCalls: GatewayCalling, @unchecked Sendable {
     let inner: FakeTargetedGatewayCalls
     let asked = AsyncMailbox<Bool>()
@@ -1162,14 +1165,16 @@ private nonisolated final class HeldListCalls: GatewayCalling, @unchecked Sendab
 
     /// Nil holds any server's list.
     private let pin: String?
+    private let kind: String
 
-    init(_ inner: FakeTargetedGatewayCalls, pin: String? = nil) {
+    init(_ inner: FakeTargetedGatewayCalls, pin: String? = nil, kind: String = "terminals") {
         self.inner = inner
         self.pin = pin
+        self.kind = kind
     }
 
     func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply {
-        let holds = call.kind == "terminals" && (pin == nil || call.target?.pin == pin) && lock.withLock {
+        let holds = call.kind == kind && (pin == nil || call.target?.pin == pin) && lock.withLock {
             defer { held = true }
             return !held
         }
@@ -1678,5 +1683,323 @@ struct RemoteServerAnswerTests {
         await awaitTaskBounded(poll)
         #expect(registry.pollTask == nil)
         registry.stop()
+    }
+}
+
+/// A list counts whenever it comes, also one that nobody asked for (#1317).
+@MainActor
+struct RemoteTerminalUnaskedListTests {
+    private typealias F = RemoteRegistryFixture
+    private static let lostAt = Date(timeIntervalSince1970: 1_700_000_123)
+
+    /// t1 and t2 run and were listed, on a server that says what became of a terminal.
+    private func listed(_ f: F, _ list: [TerminalInfo] = [F.terminal("t1"), F.terminal("t2")]) async -> RemoteTerminalRegistry {
+        f.capabilities = ["aa11": [ServerCapability.terminalStatus]]
+        f.device()
+        f.terminals(list)
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        return registry
+    }
+
+    /// Time passes, but no wait of the registry's ends: it asks nothing by itself.
+    private func pass(_ f: F, _ seconds: TimeInterval) { f.clock.setWallClock(f.clock.now.addingTimeInterval(seconds)) }
+
+    private func ids(_ registry: RemoteTerminalRegistry) -> [String] { registry.listed().map(\.terminal.id).sorted() }
+
+    private func saved(_ f: F) throws -> [RemoteTerminalRegistry.OwnRemoteTerminal] {
+        let data = try #require(f.defaults.data(forKey: SettingsPreference.remoteOwnTerminalsKey))
+        return try JSONDecoder().decode([String: [RemoteTerminalRegistry.OwnRemoteTerminal]].self, from: data)["aa11"] ?? []
+    }
+
+    private static func printed(_ id: String, at time: TimeInterval, title: String = "zsh") -> TerminalInfo {
+        var terminal = F.terminal(id)
+        terminal.lastOutputAt = Date(timeIntervalSince1970: time)
+        terminal.title = title
+        return terminal
+    }
+
+    // MARK: - Terminals of ours that it leaves out
+
+    @Test func aListCountsBeforeTheMissingOnesAreKnown() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await listed(f)
+        let held = HeldListCalls(f.calls, kind: "terminalStatuses")
+        f.heldCalls = held
+        f.statuses([F.lost("t1", endedAt: Self.lostAt)])
+        f.terminals([F.terminal("t2"), F.terminal("t3")])
+        let refresh = Task { await registry.refresh(pins: ["aa11"]) }
+        try #require(await held.asked.next() != nil)
+        #expect(ids(registry) == ["t1", "t2", "t3"], "the new one is there, and t1 isn't gone")
+        #expect(registry.summary() == .init(active: 3, needsYou: 0, tint: .plain, disconnected: 3))
+        held.release.put(true)
+        #expect(await awaitTaskBounded(refresh))
+        #expect(registry.listed().first { $0.terminal.id == "t1" }?.lostAt == Self.lostAt)
+        registry.stop()
+    }
+
+    @Test(arguments: [TerminalLifecycle.lost, .unknown, .running])
+    func aMissingOneIsKeptUntilTheServerSays(_ state: TerminalLifecycle) async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await listed(f)
+        let held = HeldListCalls(f.calls, kind: "terminalStatuses")
+        f.heldCalls = held
+        f.statuses([state == .lost ? F.lost("t1", endedAt: Self.lostAt) : TerminalRecordStatus(id: "t1", state: state)])
+        registry.take([F.terminal("t2")], pin: "aa11")
+        let question = try #require(registry.missingTasks["aa11"])
+        try #require(await held.asked.next() != nil)
+        for _ in 0..<2 {
+            let entry = registry.listed().first { $0.terminal.id == "t1" }
+            #expect(entry?.isStale == false && entry?.isDisconnected == true && entry?.lostAt == nil)
+            #expect(registry.own["aa11"]?.map(\.id).sorted() == ["t1", "t2"])
+            registry.take([F.terminal("t2")], pin: "aa11")
+        }
+        held.release.put(true)
+        #expect(await awaitTaskBounded(question))
+        #expect(registry.missingTasks.isEmpty)
+        #expect(registry.own["aa11"]?.map(\.id).sorted() == (state == .unknown ? ["t2"] : ["t1", "t2"]))
+        #expect(registry.listed().first { $0.terminal.id == "t1" }?.lostAt == (state == .lost ? Self.lostAt : nil))
+        #expect(ids(registry) == (state == .unknown ? ["t2"] : ["t1", "t2"]), "one that runs is missing only in an older list")
+        #expect(registry.snapshots["aa11"]?.held.map(\.terminal.id) == (state == .running ? ["t1"] : []))
+        registry.stop()
+    }
+
+    /// Its row and the icon stay as they are until the server says.
+    @Test func withoutAnAnswerItKeepsItsRow() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await listed(f)
+        pass(f, 30)
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.dropped == ["aa11": ["t1", "t2"]])
+        let before = registry.summary()
+        f.calls.answer("terminalStatuses", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        f.terminals([F.terminal("t2")])
+        for _ in 0..<2 {
+            await registry.refresh(pins: ["aa11"])
+            #expect(ids(registry) == ["t1", "t2"] && registry.summary() == before)
+        }
+        #expect(f.statusCalls().count == 2)
+        f.statuses([.unknown("t1")])
+        await registry.refresh(pins: ["aa11"])
+        #expect(ids(registry) == ["t2"] && registry.own["aa11"]?.map(\.id) == ["t2"])
+        #expect(registry.dropped == ["aa11": ["t2"]])
+        registry.stop()
+    }
+
+    /// The list closes while the server is asked about a missing terminal.
+    @Test func anAgentIsWatchedThoughTheListClosed() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await listed(f, [F.terminal("t1", state: .exited(code: 0))])
+        #expect(registry.pollTask == nil)
+        let held = HeldListCalls(f.calls, kind: "terminalStatuses")
+        f.heldCalls = held
+        f.statuses([.unknown("t1")])
+        f.terminals([F.terminal("a1", client: "dumont", parent: "t9")])
+        let open = Task { await registry.refreshWhileOpen() }
+        try #require(await held.asked.next() != nil)
+        open.cancel()
+        held.release.put(true)
+        #expect(await awaitTaskBounded(open))
+        #expect(registry.pollablePins() == ["aa11"] && registry.pollTask != nil)
+        registry.stop()
+    }
+
+    /// Its answer is about a list that isn't the newest any more.
+    @Test func oneThatIsListedAgainIsNotLost() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await listed(f)
+        let held = HeldListCalls(f.calls, kind: "terminalStatuses")
+        f.heldCalls = held
+        f.statuses([F.lost("t1", endedAt: Self.lostAt)])
+        registry.take([F.terminal("t2")], pin: "aa11")
+        let question = try #require(registry.missingTasks["aa11"])
+        try #require(await held.asked.next() != nil)
+        registry.take([F.terminal("t1"), F.terminal("t2")], pin: "aa11")
+        held.release.put(true)
+        #expect(await awaitTaskBounded(question))
+        #expect(registry.own["aa11"]?.allSatisfy { $0.wasRunning && $0.lostAt == nil } == true)
+        #expect(ids(registry) == ["t1", "t2"] && registry.listed().allSatisfy { $0.lostAt == nil })
+        registry.stop()
+    }
+
+    @Test func aRememberedOneStaysUntilTheServerSays() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let first = await listed(f)
+        first.stop()
+        let held = HeldListCalls(f.calls, kind: "terminalStatuses")
+        f.heldCalls = held
+        f.statuses([F.lost("t1", endedAt: Self.lostAt)])
+        let next = f.registry()
+        next.take([F.terminal("t2")], pin: "aa11")
+        let question = try #require(next.missingTasks["aa11"])
+        try #require(await held.asked.next() != nil)
+        #expect(next.listed().first { $0.terminal.id == "t1" }?.isStale == true, "as before the server's first answer")
+        #expect(next.listed().first { $0.terminal.id == "t2" }?.isStale == false)
+        held.release.put(true)
+        #expect(await awaitTaskBounded(question))
+        #expect(next.listed().first { $0.terminal.id == "t1" }?.lostAt == Self.lostAt)
+        next.stop()
+    }
+
+    @Test func theSameMissingOneIsAskedOnceAMinute() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await listed(f, [F.terminal("t1"), F.terminal("t2"), F.terminal("t3")])
+        f.calls.answer("terminalStatuses", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        func take(_ list: [TerminalInfo]) async {
+            registry.take(list, pin: "aa11")
+            await awaitTaskBounded(registry.missingTasks["aa11"])
+        }
+        for _ in 0..<5 { await take([F.terminal("t2"), F.terminal("t3")]) }
+        #expect(f.statusCalls().count == 1)
+        await take([F.terminal("t3")])
+        #expect(f.statusCalls().last == .terminalStatuses(GatewayServerTarget(pin: "aa11"), ids: ["t2", "t1"])
+            || f.statusCalls().last == .terminalStatuses(GatewayServerTarget(pin: "aa11"), ids: ["t1", "t2"]), "another one is missing")
+        #expect(f.statusCalls().count == 2)
+        pass(f, 59)
+        await take([F.terminal("t3")])
+        #expect(f.statusCalls().count == 2)
+        pass(f, 1)
+        await take([F.terminal("t3")])
+        #expect(f.statusCalls().count == 3)
+        #expect(registry.own["aa11"]?.map(\.id).sorted() == ["t1", "t2", "t3"], "never gone without an answer")
+        registry.stop()
+    }
+
+    // MARK: - The toolbar icon
+
+    @Test func theIconDoesNotFlickerWhileTheServerIsAsked() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        f.accounted = ["t2"]
+        let registry = await listed(f)
+        pass(f, 30)
+        registry.take([F.terminal("t1"), F.terminal("t2")], pin: "aa11")
+        #expect(registry.dropped == ["aa11": ["t1"]])
+        let before = registry.summary()
+        #expect(before.tint == .warning)
+        let held = HeldListCalls(f.calls, kind: "terminalStatuses")
+        f.heldCalls = held
+        f.statuses([F.lost("t1", endedAt: Self.lostAt), F.lost("t2", endedAt: Self.lostAt)])
+        f.accounted = []
+        registry.take([], pin: "aa11")
+        let question = try #require(registry.missingTasks["aa11"])
+        try #require(await held.asked.next() != nil)
+        #expect(registry.summary() == before)
+        #expect(registry.dropped == ["aa11": ["t1"]], "t2 doesn't begin to count")
+        held.release.put(true)
+        #expect(await awaitTaskBounded(question))
+        #expect(registry.summary().tint == .plain && registry.dropped.isEmpty)
+        registry.stop()
+    }
+
+    // MARK: - Paces
+
+    @Test func outputAloneIsSavedOnceAMinute() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await listed(f, [Self.printed("t1", at: 1)])
+        #expect(try saved(f).first?.lastOutputAt == Date(timeIntervalSince1970: 1))
+        for second in 2...6 { registry.take([Self.printed("t1", at: Double(second), title: "zsh \(second)")], pin: "aa11") }
+        #expect(registry.own["aa11"]?.first?.name == "zsh 6")
+        #expect(try saved(f).first?.lastOutputAt == Date(timeIntervalSince1970: 1))
+        #expect(try saved(f).first?.name == "zsh")
+        pass(f, 60)
+        // The same list again: what waited is saved.
+        registry.take([Self.printed("t1", at: 6, title: "zsh 6")], pin: "aa11")
+        #expect(try saved(f) == registry.own["aa11"])
+        registry.take([Self.printed("t1", at: 7)], pin: "aa11")
+        #expect(try saved(f) != registry.own["aa11"])
+        registry.stop()
+        #expect(try saved(f).first?.lastOutputAt == Date(timeIntervalSince1970: 7))
+    }
+
+    @Test func anEndOrANameIsSavedAtOnce() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await listed(f, [Self.printed("t1", at: 1)])
+        var named = Self.printed("t1", at: 2)
+        named.description = "deploy"
+        registry.take([named], pin: "aa11")
+        #expect(try saved(f).first?.name == "deploy")
+        named.state = .exited(code: 3)
+        registry.take([named], pin: "aa11")
+        #expect(try saved(f).first?.exitCode == 3)
+        registry.stop()
+    }
+
+    @Test func waitingTabsTryOnceAMinuteHoweverManyLists() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.terminals([])
+        let registry = f.registry()
+        var answered = 0, refreshed = 0, listed = 0
+        registry.onAnswered = { _ in answered += 1 }
+        registry.onRefreshed = { _ in refreshed += 1 }
+        registry.onListed = { _ in listed += 1 }
+        for _ in 0..<10 { registry.take([], pin: "aa11") }
+        #expect((answered, refreshed, listed) == (1, 1, 9))
+        pass(f, 60)
+        for _ in 0..<10 { registry.take([], pin: "aa11") }
+        #expect((answered, refreshed, listed) == (2, 2, 18))
+        await registry.refresh(pins: ["aa11"])
+        registry.take([], pin: "aa11")
+        #expect((answered, refreshed, listed) == (3, 3, 19), "a refresh always counts")
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        await registry.refresh(pins: ["aa11"])
+        registry.take([], pin: "aa11")
+        #expect((answered, refreshed, listed) == (4, 5, 19), "so does the first list of a server that was away")
+        registry.stop()
+    }
+
+    @Test func rowsKeepTheirPlacesForFifteenSeconds() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await listed(f, [Self.printed("t1", at: 2), Self.printed("t2", at: 1)])
+        func order() -> [String] { registry.listed().map(\.terminal.id) }
+        #expect(order() == ["t1", "t2"])
+        registry.take([Self.printed("t1", at: 2), Self.printed("t2", at: 9), Self.printed("t3", at: 5)], pin: "aa11")
+        #expect(order() == ["t3", "t1", "t2"])
+        pass(f, 15)
+        registry.take([Self.printed("t1", at: 2), Self.printed("t2", at: 9), Self.printed("t3", at: 5)], pin: "aa11")
+        #expect(order() == ["t2", "t3", "t1"])
+        registry.stop()
+    }
+
+    // MARK: - When it doesn't count
+
+    @Test func aListForNobodyDoesNothing() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = f.registry()
+        registry.take([F.terminal("t1")], pin: "bb22")
+        f.gate = false
+        registry.take([F.terminal("t1")], pin: "aa11")
+        #expect(registry.snapshots.isEmpty && registry.own.isEmpty && registry.pollTask == nil && f.calls.calls.isEmpty)
+    }
+
+    @Test func closingTheGateEndsTheQuestion() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await listed(f)
+        let held = HeldListCalls(f.calls, kind: "terminalStatuses")
+        f.heldCalls = held
+        f.statuses([.unknown("t1")])
+        registry.take([F.terminal("t2")], pin: "aa11")
+        let question = try #require(registry.missingTasks["aa11"])
+        try #require(await held.asked.next() != nil)
+        f.gate = false
+        registry.stop()
+        held.release.put(true)
+        #expect(await awaitTaskBounded(question))
+        #expect(registry.missingTasks.isEmpty)
+        #expect(registry.own["aa11"]?.map(\.id).sorted() == ["t1", "t2"])
+        #expect(f.clock.pendingCount == 0)
     }
 }

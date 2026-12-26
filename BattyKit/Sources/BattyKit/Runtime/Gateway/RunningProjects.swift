@@ -148,19 +148,23 @@ final class RunningProjects {
     /// The runs that the running terminals of `pin` name, by its new list. It
     /// is asked once for each change: a run that isn't known, or one that is
     /// gone. A label that never gets into an answer is asked about once.
-    func noteListed(pin: String, runs: Set<String>) {
+    /// `repeatsUnanswered`: also ask again what got no answer. Not for a list
+    /// that can come every few seconds.
+    func noteListed(pin: String, runs: Set<String>, repeatsUnanswered: Bool = true) {
         guard isOpen(), lists(pin) else { return }
         if !runs.isEmpty { pinsWithRuns.insert(pin) }
         var listing = listings[pin] ?? Listing()
         listing.number += 1
         // The answer on its way can still have a run that is gone by now.
         let known = questions[pin] == nil ? knownRuns(pin) : knownRuns(pin).union(listing.asked)
-        if !known.intersection(listing.runs).isSubset(of: runs) { listing.isDue = true }
+        let isOneGone = !known.intersection(listing.runs).isSubset(of: runs)
+        if isOneGone { listing.isDue = true }
         listing.runs = runs
         listing.asked.formIntersection(runs)
         listing.concluded.formIntersection(runs)
         listing.unanswered.formIntersection(runs)
         listings[pin] = listing
+        guard repeatsUnanswered || isOneGone || !runs.subtracting(known).isSubset(of: listing.asked) else { return }
         askIfDue(pin)
     }
 

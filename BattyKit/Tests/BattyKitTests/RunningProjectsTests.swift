@@ -287,6 +287,44 @@ struct RunningProjectsTests {
         #expect(w.asked.count == 3 && w.rows == ["second"])
     }
 
+    // MARK: - Lists that nobody asked for
+
+    @Test func aNewRunIsAskedAboutAtOnce() async throws {
+        let w = await World()
+        defer { w.tearDown() }
+        await w.poll()
+        #expect(w.asked.isEmpty)
+        w.runs([World.run()])
+        w.registry.take([World.terminal()], pin: "aa11")
+        await w.settle()
+        #expect(w.asked == ["aa11"] && w.rows == ["run"])
+        for _ in 0..<5 { w.registry.take([World.terminal()], pin: "aa11") }
+        await w.settle()
+        #expect(w.asked.count == 1)
+        w.runs([])
+        w.registry.take([World.terminal(state: .exited(code: 0))], pin: "aa11")
+        await w.settle()
+        #expect(w.asked.count == 2 && w.rows.isEmpty, "so is one that is gone")
+    }
+
+    @Test func anUnansweredQuestionIsAskedOnceAMinute() async throws {
+        let w = await World()
+        defer { w.tearDown() }
+        await w.poll()
+        w.answers.answer("runs", pin: "aa11", with: .failure(Self.away))
+        for _ in 0..<5 {
+            w.registry.take([World.terminal()], pin: "aa11")
+            await w.settle()
+        }
+        #expect(w.asked.count == 1)
+        w.clock.setWallClock(w.clock.now.addingTimeInterval(60))
+        for _ in 0..<5 {
+            w.registry.take([World.terminal()], pin: "aa11")
+            await w.settle()
+        }
+        #expect(w.asked.count == 2)
+    }
+
     @Test func aLabelWithoutARunIsNotAskedAboutAgain() async throws {
         let w = await World()
         defer { w.tearDown() }

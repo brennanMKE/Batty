@@ -607,6 +607,36 @@ struct RunRestoreTests {
         }
     }
 
+    /// Lists can come every few seconds.
+    @Test func anUnansweredRunCheckIsAskedOnceAMinute() async throws {
+        try await withWorld { w, harness in
+            _ = try await w.open()
+            await end(harness)
+            let session = try #require(try w.relaunch())
+            let (store, clock) = (w.store, TestClock())
+            store.remoteTerminalRegistry.stop()
+            store.remoteTerminalRegistry = store.makeRemoteTerminalRegistry(clock: clock, wakeCenter: NotificationCenter(), uptime: { clock.now.timeIntervalSince1970 })
+            w.hook.body = { call in if case .runs = call { .failure(RunCallProxy.lost) } else { nil } }
+            await w.answer()
+            #expect(session.isRunCheckDue)
+            let list = try #require(store.remoteTerminalRegistry.snapshots[w.pin]).terminals
+            /// The calls that five lists cause.
+            @MainActor func fiveLists() async -> [String: Int] {
+                let before = w.calls.calls.count
+                for _ in 0..<5 {
+                    store.remoteTerminalRegistry.take(list, pin: w.pin)
+                    await awaitTaskBounded(store.runningProjects.question(w.pin).map { question in Task { _ = await question.value } })
+                    for task in store.runCheckTasks.values { await awaitTaskBounded(task) }
+                }
+                return Dictionary(w.calls.kinds.dropFirst(before).map { ($0, 1) }, uniquingKeysWith: +)
+            }
+            #expect(await fiveLists() == [:])
+            clock.setWallClock(clock.now.addingTimeInterval(60))
+            #expect(await fiveLists() == ["runs": 1])
+            w.hook.body = nil
+        }
+    }
+
     @Test func aServerThatReturnsIsCheckedOnce() async throws {
         try await withWorld { w, harness in
             _ = try await w.open()

@@ -81,6 +81,10 @@ nonisolated enum RemoteTerminalListStrings {
         }
     }
 
+    static func ended(_ relative: String, code: Int32) -> String {
+        String(localized: "Ended \(relative) (exit \(code))", comment: "Remote Terminals list: when an agent's terminal ended and its exit code, e.g. 'Ended 3 hours ago (exit 1)'")
+    }
+
     static func finished(_ relative: String) -> String {
         String(localized: "finished \(relative)", comment: "Remote Terminals list: when an idle agent finished its last turn, e.g. 'finished 12 minutes ago'")
     }
@@ -134,6 +138,10 @@ nonisolated enum RemoteTerminalListStrings {
 
     static func tooltipSize(columns: Int, rows: Int) -> String {
         String(localized: "Size: \(columns)×\(rows)", comment: "Remote Terminals list tooltip: the terminal's columns × rows")
+    }
+
+    static func tooltipLastOutput(_ relative: String) -> String {
+        String(localized: "Last output: \(relative)", comment: "Remote Terminals list tooltip: when an ended agent's terminal last printed")
     }
 
     static func tooltipLastInput(_ relative: String) -> String {

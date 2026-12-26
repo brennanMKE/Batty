@@ -57,6 +57,29 @@ under **Needs You**.
 - The list asks the server every 15 seconds while it is open and once a minute otherwise. A
   status causes no further request.
 
+## Typing into an agent
+
+`belfry send` takes control: a Tab that controls the terminal then only observes. So a coordinator
+that types into an agent by itself should ask first whether somebody is there, with one option:
+
+```
+belfry send <id> 'go on' --enter --if-uncontrolled
+```
+
+It types only if no other client controls the terminal. A Tab that only observes doesn't count.
+
+| Exit code | Meaning | What to do |
+|---|---|---|
+| 0 | It was typed | |
+| 5 | Nothing was typed: somebody else is in control. With `--json`, `controlledBy` says who, unless they have just left | Wait, or ask the user |
+| 1 or 4 | It failed or ran out of time. If that was while typing, part of the text may be there | Look with `belfry output <id>` before sending again |
+
+- **It is checked once,** when the command connects. Whoever takes control after that gets it.
+- **Somebody whose Mac hangs or lost the network** keeps control for about 30 seconds. Until then it
+  is exit 5.
+- **It needs Belfry 0.4.5** on the server, where the coordinator runs. An older `belfry` doesn't know the
+  option and types nothing.
+
 ## Claude Code
 
 [`claude-code-agent-hooks.json`](claude-code-agent-hooks.json) is a settings file. Give it to one run:
