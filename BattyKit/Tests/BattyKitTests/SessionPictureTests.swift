@@ -16,6 +16,18 @@ private nonisolated final class PictureDecodes: Sendable {
     }
 }
 
+/// Holds decodes back until the test lets them go.
+private nonisolated final class DecodeGate: Sendable {
+    private let gate = DispatchSemaphore(value: 0)
+
+    func decode(_ path: String) -> SpanningPicture? {
+        guard gate.wait(timeout: .now() + TestBounds.hangGuard) == .success else { return nil }
+        return SpanningPicture.decode(path: path)
+    }
+
+    func open(for count: Int) { for _ in 0..<count { gate.signal() } }
+}
+
 /// A Session's image, from its override to its terminals' configurations.
 @MainActor
 final class SessionPictureTests {
@@ -221,5 +233,88 @@ final class SessionPictureTests {
         let picture = try #require(SpanningPicture.decode(path: path))
         #expect(picture.pixelSize == CGSize(width: 300, height: 256))
         #expect(picture.surface.width == 300 && picture.surface.height == 256)
+    }
+
+    // MARK: - The same value on two levels
+
+    @Test func aPaneWithTheSessionsOwnValueDrawsItItself() async throws {
+        let path = try await fixture.copy()
+        let same = value(path)
+        let own = ["background-image = \"\(path)\"", "background-image-fit = cover", "background-image-position = center", "background-image-opacity = 0.15"]
+        let session = session()
+        let pane = session.tree.allPanes[0]
+        session.setBackgroundOverride(same)
+        await session.pictureLoad?.value
+        #expect(backgroundLines(pane.tabs[0]) == ["background-opacity = 0"])
+
+        pane.setBackgroundOverride(same)
+        #expect(backgroundLines(pane.tabs[0]) == own)
+        session.setBackgroundOverride(nil)
+        #expect(backgroundLines(pane.tabs[0]) == own)
+
+        session.setBackgroundOverride(same)
+        await session.pictureLoad?.value
+        #expect(backgroundLines(pane.tabs[0]) == own)
+        pane.restoreBackgroundOverride(nil)
+        #expect(backgroundLines(pane.tabs[0]) == ["background-opacity = 0"])
+    }
+
+    @Test func aTabWithTheSessionsOwnValueDrawsItItself() async throws {
+        let path = try await fixture.copy()
+        let same = value(path)
+        let own = ["background-image = \"\(path)\"", "background-image-fit = cover", "background-image-position = center", "background-image-opacity = 0.15"]
+        let session = session()
+        let tab = tabs(session)[0]
+        session.setBackgroundOverride(same)
+        tab.restoreBackgroundOverride(same, pendingImage: nil)
+        await session.pictureLoad?.value
+        #expect(backgroundLines(tab) == own)
+        tab.setBackgroundOverride(nil)
+        #expect(backgroundLines(tab) == ["background-opacity = 0"])
+        tab.setBackgroundOverride(same)
+        #expect(backgroundLines(tab) == own)
+    }
+
+    // MARK: - Races
+
+    @Test func theLastOfTwoDecodesWins() async throws {
+        let gate = DecodeGate()
+        let session = session()
+        session.spanningPictures = SpanningPictureStore { gate.decode($0) }
+        let second = try await fixture.copy(width: 300)
+        session.setBackgroundOverride(value(try await fixture.copy()))
+        let firstLoad = session.pictureLoad
+        session.setBackgroundOverride(value(second))
+        let secondLoad = session.pictureLoad
+        #expect(backgroundLines(tabs(session)[0]) == [])
+        gate.open(for: 2)
+        await secondLoad?.value
+        await firstLoad?.value
+        #expect(session.spanningPicture?.path == second)
+        #expect(backgroundLines(tabs(session)[0]) == ["background-opacity = 0"])
+    }
+
+    @Test func aSessionClearedOrClosedWhileDecodingGetsNoPicture() async throws {
+        let gate = DecodeGate()
+        let store = SpanningPictureStore { gate.decode($0) }
+        let path = try await fixture.copy()
+        let cleared = session()
+        cleared.spanningPictures = store
+        cleared.setBackgroundOverride(value(path))
+        let clearedLoad = cleared.pictureLoad
+        cleared.setBackgroundOverride(nil)
+        var closed: SessionRuntime? = session()
+        closed?.spanningPictures = store
+        closed?.setBackgroundOverride(value(path))
+        let closedLoad = closed?.pictureLoad
+        weak let gone = closed
+        closed = nil
+        #expect(gone == nil)
+        gate.open(for: 1)
+        await clearedLoad?.value
+        await closedLoad?.value
+        #expect(cleared.spanningPicture == nil)
+        #expect(backgroundLines(tabs(cleared)[0]) == [])
+        #expect(store.picture(forPath: path) == nil)
     }
 }

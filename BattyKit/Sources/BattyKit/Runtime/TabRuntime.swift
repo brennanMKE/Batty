@@ -706,24 +706,24 @@ public final class TabRuntime: Identifiable {
     /// cleared, without touching its configuration. `clearingOwn` drops this
     /// Tab's own value, because a write from the Pane replaces it.
     func setBackgroundOverrides(pane: TerminalBackgroundSettings?, session: TerminalBackgroundSettings?, clearingOwn: Bool = false) {
-        let previous = backgroundOverride ?? paneBackgroundOverride ?? sessionBackgroundOverride
+        let previous = winningBackground
         paneBackgroundOverride = pane
         sessionBackgroundOverride = session
         if clearingOwn {
             pendingTabImage = nil
             if backgroundOverride != nil { backgroundOverride = nil }
         }
-        guard (backgroundOverride ?? pane ?? session) != previous else { return }
+        guard winningBackground != previous else { return }
         render()
     }
 
     /// This Tab's own value. Idempotent, so a re-asserted value doesn't re-render.
     public func setBackgroundOverride(_ newOverride: TerminalBackgroundSettings?) {
         guard newOverride != backgroundOverride else { return }
-        let previous = backgroundOverride ?? paneBackgroundOverride ?? sessionBackgroundOverride
+        let previous = winningBackground
         backgroundOverride = newOverride
         pendingTabImage = nil
-        guard (newOverride ?? paneBackgroundOverride ?? sessionBackgroundOverride) != previous else { return }
+        guard winningBackground != previous else { return }
         render()
     }
 
@@ -732,9 +732,9 @@ public final class TabRuntime: Identifiable {
     /// state together.
     func restoreBackgroundOverride(_ value: TerminalBackgroundSettings?, pendingImage: ProjectTabImage?) {
         if value != backgroundOverride {
-            let previous = backgroundOverride ?? paneBackgroundOverride ?? sessionBackgroundOverride
+            let previous = winningBackground
             backgroundOverride = value
-            if (value ?? paneBackgroundOverride ?? sessionBackgroundOverride) != previous { render() }
+            if winningBackground != previous { render() }
         }
         if pendingTabImage != pendingImage { pendingTabImage = pendingImage }
     }
@@ -776,6 +776,12 @@ public final class TabRuntime: Identifiable {
 
     private var followsSessionPicture: Bool {
         backgroundOverride == nil && paneBackgroundOverride == nil && sessionBackgroundOverride?.imagePath != nil
+    }
+
+    /// The value that wins and who draws it. An equal value on the Pane and on
+    /// the Session differ: this terminal draws the Pane's image, not the Session's.
+    private var winningBackground: (settings: TerminalBackgroundSettings?, isSessionPicture: Bool) {
+        (backgroundOverride ?? paneBackgroundOverride ?? sessionBackgroundOverride, followsSessionPicture)
     }
 
     private func surfaceBackground(appWide: TerminalBackgroundSettings) -> TerminalBackgroundSettings {
