@@ -92,6 +92,83 @@ nonisolated struct ProjectRunOpenStepTests {
             == .done(.watchOnly([older[0]], .unprovenTerminals)))
     }
 
+    // MARK: - Terminals that are being ended
+
+    private static let dying = terminal("dying", labels: ["batty.project": project, "belfry.run": "old"])
+    private static let ended = Answer.run(.success(run("old", .ended)))
+
+    /// The list still has what the run before left, and one without a run, as an older Batty makes it.
+    @Test func whatAnEarlierRunLeftDoesNotJoin() {
+        let live = Self.run("r", .running, slots: ["a"]), member = Self.terminal("t-a", labels: ["batty.project": Self.project, "belfry.run": "R"])
+        #expect(steps(look, .run(.success(live)), .terminals(.success([Self.dying, member]))).last
+            == .done(.running(ProjectRunning(run: live, terminals: [Self.dying, member]))))
+        let older = Self.terminal("older")
+        #expect(steps(look, .run(.success(live)), .terminals(.success([Self.dying, member, older]))).last == .ask(.join("older")))
+    }
+
+    /// With Belfry 0.4.3 or later: on its way out, although it carries no run.
+    @Test func whatTheServerIsEndingIsLeftOutAndTheRestJoins() {
+        let live = Self.run("r", .running, slots: ["a"]), list = [Self.terminal("t-a"), Self.terminal("b"), Self.terminal("c")]
+        func refusal(_ terminals: [String]?) -> Answer {
+            .joined(.failure(.runRefused(RunRefusal(error: "no", code: BelfryErrorCode.conflict, reason: RunRefusal.Reason.notRunning, terminals: terminals))))
+        }
+        let joined = Self.run("r", .running, slots: ["a", "c"])
+        #expect(steps(look, .run(.success(live)), .terminals(.success(list)), refusal(["B"]), .joined(.success(joined))).suffix(3)
+            == [.ask(.join("b")), .ask(.join("c")), .done(.running(ProjectRunning(run: joined, terminals: list)))])
+        // Not about this terminal, so nobody knows why it stays outside.
+        for terminals in [nil, [], ["x"]] {
+            #expect(last(look, .run(.success(live)), .terminals(.success(Array(list.prefix(2)))), refusal(terminals))
+                == .done(.running(ProjectRunning(run: live, terminals: Array(list.prefix(2)), notJoined: ["b"]))))
+        }
+    }
+
+    @Test func terminalsBeingEndedAreWaitedFor() {
+        let list = Answer.terminals(.success([Self.dying]))
+        // The run is asked about once: only the list can say more.
+        #expect(steps(look, Self.ended, list, Self.ended, .waited, list, .waited, .terminals(.success([])))
+            == [.ask(.terminals), .ask(.run), .ask(.wait), .ask(.terminals), .ask(.wait), .ask(.terminals), .done(.notRunning(isLost: false))])
+        // Another Mac started it again meanwhile: shown at once, and without them.
+        let live = Self.run("new", .running, slots: ["a"]), new = Self.terminal("t-a", labels: ["batty.project": Self.project, "belfry.run": "new"])
+        let both = Answer.terminals(.success([Self.dying, new]))
+        #expect(steps(look, Self.ended, list, Self.ended, .waited, both, .run(.success(live)), both).suffix(3)
+            == [.ask(.run), .ask(.terminals), .done(.running(ProjectRunning(run: live, terminals: [Self.dying, new])))])
+        // Nobody is ending these: another run's, one without a run, and those of a server that restarted.
+        #expect(last(look, Self.ended, .terminals(.success([Self.terminal("t")])), Self.ended) == .done(.older([Self.terminal("t")])))
+        #expect(last(look, .run(.failure(Self.notFound)), list, .run(.failure(Self.notFound))) == .done(.older([Self.dying])))
+        #expect(last(look, .run(.success(Self.run("old", .lost))), list, .run(.success(Self.run("old", .lost)))) == .done(.older([Self.dying])))
+    }
+
+    @Test func afterTheWaitTheyAreAdoptedAsBefore() {
+        for list in [[Self.dying], [Self.dying, Self.terminal("older")]] {
+            var (state, step) = look
+            var waits = 0
+            while case .ask(let question) = step {
+                switch question {
+                case .run: step = state.next(Self.ended)
+                case .terminals: step = state.next(.terminals(.success(list)))
+                case .wait:
+                    waits += 1
+                    step = state.next(.waited)
+                default:
+                    Issue.record("\(question)")
+                    return
+                }
+            }
+            #expect(step == .done(.older(list)) && waits == State.mostEndWaits && state.outlastsItsEnd)
+        }
+    }
+
+    @Test func nothingToAdoptWhileTheyEndSaysSo() {
+        let after = State.adopt(projectID: Self.project, outlastsItsEnd: true), list = Answer.terminals(.success([Self.dying]))
+        let adopted = GatewayRunStarted(started: true, adopted: true, run: Self.run("new", .running, slots: ["a"]), results: [])
+        #expect(steps(after, list, .started(.failure(Self.nothingToAdopt))) == [.ask(.adopt(own: false)), .done(.ending)])
+        #expect(last(after, list, .started(.success(adopted))) == .done(.running(ProjectRunning(run: adopted.run, terminals: [Self.dying]))))
+        // Gone by now, or nothing was waited for: look again.
+        #expect(last(after, .terminals(.success([])), .started(.failure(Self.nothingToAdopt))) == .done(.startOver))
+        #expect(last(after, list, .started(.failure(Self.commands))) == .done(.startOver))
+        #expect(last(adopting, list, .started(.failure(Self.nothingToAdopt))) == .done(.startOver))
+    }
+
     @Test func everyRefusalOfAStartHasItsOwnOutcome() {
         #expect(sent.1 == .ask(.start))
         #expect(last(sent, .started(.failure(Self.notPermitted))) == .done(.mayNotStart))
@@ -368,7 +445,7 @@ nonisolated struct ProjectRunOpenStepTests {
             return runs.map { .run(.success($0)) } + [.run(.success(run("new", .ended, project: "x")))] + errors.map { .run(.failure($0)) }
         case .terminals:
             let lists = [[], [terminal("t", labels: [:])], [terminal("t")], [terminal("t", .exited(code: 0))], [copied], [terminal("t"), copied],
-                         [terminal("t", .unknown("paused"))], [terminal("t", labels: mine)], [terminal("t", .exited(code: 0), labels: mine)],
+                         [dying], [dying, terminal("t")], [terminal("t", .unknown("paused"))], [terminal("t", labels: mine)], [terminal("t", .exited(code: 0), labels: mine)],
                          [terminal("t", creator: .local(client: "claude"), labels: mine)]]
             return lists.map { .terminals(.success($0)) } + errors.map { .terminals(.failure($0)) }
         case .start, .adopt:

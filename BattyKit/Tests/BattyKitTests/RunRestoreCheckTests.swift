@@ -74,7 +74,13 @@ struct RunRestoreCheckTests {
         for state in [TerminalState.running, .unknown("paused")] {
             for found in [nil, .init(id: "r1", state: .ended), .init(id: "r1", state: .lost), .init(id: "r2", state: .running, slots: [Self.slot("x")])] as [Check.Found?] {
                 #expect(check(found) { $0.terminals = [Self.info("a", state: state)] } == .askTerminals)
-                #expect(check(found) { $0.terminals = [Self.info("a", state: state)]; $0.isListFresh = true } == .noRun)
+                // The server says that their run is over, and not that it lost it: they are being ended.
+                let isEnding = found?.state == .ended || found?.id == "r2"
+                #expect(check(found) { $0.terminals = [Self.info("a", state: state)]; $0.isListFresh = true } == (isEnding ? .later : .noRun))
+                // One of them has another run's label or none, so it isn't.
+                for run in ["r0", nil] {
+                    #expect(check(found) { $0.terminals = [Self.info("a", state: state), Self.info("b", run: run)]; $0.isListFresh = true } == .noRun)
+                }
             }
         }
         // One of another Project, or of none, says nothing.
@@ -104,7 +110,9 @@ struct RunRestoreCheckTests {
             return result == .join([terminal.id])
         }
         #expect(joins(Self.info("o", run: nil)))
-        #expect(joins(Self.info("o", run: "old")))
+        // What an earlier run left is being ended. A Tab of this Session keeps its place.
+        #expect(!joins(Self.info("o", run: "old")))
+        #expect(joins(Self.info("o", run: "old")) { $0.shown.insert("o") })
         // Its own create adds it.
         #expect(!joins(Self.info("o", slot: "s-o")) { $0.pendingSlots = ["s-o"] })
         #expect(!joins(Self.info("o", run: nil, state: .exited(code: 0))))
@@ -120,6 +128,15 @@ struct RunRestoreCheckTests {
         var copied = Self.info("o", run: nil)
         copied.creator = .local(client: "belfry")
         #expect(!joins(copied) { $0.rights?.permissions = [.controlOwn, .controlOthers] })
+    }
+
+    @Test func whatAnEarlierRunLeftDoesNotJoin() {
+        let left = [Self.info("x", run: "r0"), Self.info("y", run: "r0")]
+        // Not even worth a question.
+        #expect(check(.init(id: "r1", state: .running)) { $0.terminals += left } == .runs(runID: "r1", adding: []))
+        let found = Check.Found(id: "r1", state: .running, slots: [Self.slot("a"), Self.slot("b"), Self.slot("n")])
+        #expect(check(found) { $0.terminals += left } == .runs(runID: "r1", adding: [Self.slot("n")]))
+        #expect(check(found) { $0.terminals += left + [Self.info("older", run: nil)] } == .join(["older"]))
     }
 
     @Test func onlyWhatIsNewIsAdded() {

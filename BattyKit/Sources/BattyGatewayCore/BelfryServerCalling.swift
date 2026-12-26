@@ -29,7 +29,7 @@ public nonisolated protocol BelfryServerCalling: Sendable {
     func runs() async throws -> RunList
     func run(_ projectID: String) async throws -> RunStatus
     func startRun(_ projectID: String, _ request: RunStartRequest) async throws -> RunStartResponse
-    func endRun(_ projectID: String, membersRevision: UInt64) async throws -> RunEndResponse
+    func endRun(_ projectID: String, membersRevision: UInt64, run: String?) async throws -> RunEndResponse
     func addRunMembers(_ projectID: String, terminals: [String]) async throws -> RunStatus
     func putRunArrangement(_ projectID: String, _ put: RunArrangementPut) async throws -> RunArrangementResult
     func restartRunSlot(_ projectID: String, slot: String, _ request: RunRestartRequest) async throws -> RunStatus

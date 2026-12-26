@@ -262,6 +262,40 @@ struct ProjectEndTests {
         }
     }
 
+    /// Started again between Batty's last read and its End. Both runs have the same revision, so
+    /// only the run's id in the End protects the new one. Nothing has to say first that the server
+    /// knows it: an older one ignores it.
+    @Test(arguments: [true, false]) func aProjectStartedAgainAfterTheLastReadIsNotEnded(isKnown: Bool) async throws {
+        try await withOpen { f, session in
+            await f.request(from: session)
+            let first = try #require(f.questions.first), project = try f.w.stored(), harness = f.harness
+            f.hook.body = { call in
+                guard call.kind == "runEnd", f.ends == 1 else { return nil }
+                _ = await harness.call(.runEnd(harness.target, projectID: f.projectID, membersRevision: first.summary.revision))
+                let opener = ProjectRunOpener(projectID: project.id, server: RemoteServerRef(pin: f.key.pin, name: "cameron"), calls: RunCallProxy { await harness.call($0) }, clock: PollClock()) { _ in }
+                _ = await opener.look()
+                _ = await opener.start(try! ProjectRunDefinition.make(project), of: project)
+                guard !isKnown, case .runEnd(let target, let id, let revision, _) = call else { return nil }
+                return await harness.call(.runEnd(target, projectID: id, membersRevision: revision))
+            }
+            let asked = f.w.calls.calls.count
+            try await f.confirm()
+            #expect(!f.w.calls.kinds.dropFirst(asked).contains("info"))
+            let named = f.w.calls.calls.compactMap { if case .runEnd(_, _, _, let run) = $0 { run } else { nil } }
+            #expect(named == [first.summary.runID])
+            guard isKnown else {
+                // As with every older server: nothing there tells the two runs apart.
+                #expect(f.ends == 1 && f.told == [nil])
+                return
+            }
+            #expect(f.told.isEmpty)
+            let second = try #require(f.questions.first)
+            #expect(second.reason == .changed && second.summary.runID != first.summary.runID && second.summary.revision == first.summary.revision)
+            #expect(await f.running().count == 3 && f.w.sessions.count == 1)
+            f.store.cancelProjectEnd(questionID: second.id)
+        }
+    }
+
     // MARK: - What stays
 
     @Test func whatMayNotBeEndedStaysAndIsNamed() async throws {
@@ -471,11 +505,17 @@ struct ProjectEndTests {
             if theyEnd {
                 f.harness.provider.finishExits()
             } else {
-                // They stay, so they aren't on their way out.
+                // They stay longer than any signal takes.
                 await (f.store.projectRunClock as? PollClock)?.base.advance(by: AppStateStore.leftEndLimit)
             }
-            let again = try #require(await f.w.open()).get().session
-            #expect(Set(terminals(again)).isDisjoint(with: old) == theyEnd && f.store.leftProjectEnds.isEmpty)
+            let again = await f.w.open()
+            #expect(f.store.leftProjectEnds.isEmpty)
+            if theyEnd {
+                #expect(Set(terminals(try #require(again).get().session)).isDisjoint(with: old))
+            } else {
+                // Batty doesn't hold them back any more. The server does: it takes none that it is ending.
+                #expect(message(again)?.contains("cameron is still ending this Project.") == true && f.w.sessions.isEmpty && f.w.starts == 1)
+            }
         }
     }
 
@@ -623,6 +663,18 @@ struct ProjectEndTests {
             _ = await f.harness.call(.runEnd(f.harness.target, projectID: f.projectID, membersRevision: try await f.run().membersRevision))
             await f.request(from: session)
             #expect(f.told.map { $0?.message } == ["\u{201C}Batty\u{201D} isn't running on cameron any more. Nothing was ended."] && f.ends == 0)
+        }
+    }
+
+    /// Another Mac ended it a moment ago.
+    @Test func endProjectWhileAnotherMacsEndGoesOnSaysThatItIsOver() async throws {
+        try await withOpen { f, session in
+            f.harness.provider.delayExits(of: Set(await f.running()))
+            _ = await f.harness.call(.runEnd(f.harness.target, projectID: f.projectID, membersRevision: try await f.run().membersRevision))
+            let harness = f.harness
+            f.store.projectRunClock = PollClock { _ in harness.provider.finishExits() }
+            await f.request(from: session)
+            #expect(f.told.map { $0?.title } == ["\u{201C}Batty\u{201D} isn't running on cameron any more."] && f.ends == 0 && f.questions.isEmpty)
         }
     }
 

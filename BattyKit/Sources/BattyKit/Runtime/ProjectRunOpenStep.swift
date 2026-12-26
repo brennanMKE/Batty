@@ -110,6 +110,9 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
     static let mostPolls = 5
     /// Of a start that the server knows by its id.
     static let mostRepeats = 5
+    /// How often a look waits for terminals that are being ended. The server signals them and
+    /// needs up to four seconds.
+    static let mostEndWaits = 6
     /// `ProjectRunOpener` gave up waiting. What it asked for can still go out to the server.
     static let noAnswer = GatewayCallError.transport(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, message: "no answer in time")
 
@@ -128,7 +131,7 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
     }
 
     private enum Phase: Sendable, Equatable {
-        case looking, listing, lookingAgain
+        case looking, listing, lookingAgain, waitingForEnd
         case attaching, checkingEnd, joining(String)
         case starting, listingToAdopt, adopting, checkingAdoption(GatewayCallError)
         case checkingStart(GatewayCallError), listingAfterStart(GatewayCallError), waiting(GatewayCallError)
@@ -145,6 +148,11 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
     /// The run that the server had, over, when nothing ran.
     private(set) var runBefore: String?
     private var isLost = false
+    /// `runBefore`, when the server says that it has ended. What still runs of it is being ended.
+    private var endedRun: String?
+    private var endWaits = 0
+    /// Terminals of a run that has ended still ran after all the waits.
+    private(set) var outlastsItsEnd = false
     private(set) var startsSent = 0
     /// A start was sent and its answer didn't come.
     private(set) var isStartOpen = false
@@ -184,9 +192,11 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         return (state, .ask(.start))
     }
 
-    /// After a look ended with `.older`.
-    static func adopt(projectID: String) -> (ProjectRunOpenState, ProjectRunOpenStep) {
-        (ProjectRunOpenState(projectID: projectID, runBefore: nil, start: nil, phase: .listingToAdopt), .ask(.terminals))
+    /// After a look ended with `.older`; `outlastsItsEnd` is that look's.
+    static func adopt(projectID: String, outlastsItsEnd: Bool = false) -> (ProjectRunOpenState, ProjectRunOpenStep) {
+        var state = ProjectRunOpenState(projectID: projectID, runBefore: nil, start: nil, phase: .listingToAdopt)
+        state.outlastsItsEnd = outlastsItsEnd
+        return (state, .ask(.terminals))
     }
 
     mutating func next(_ answer: ProjectRunOpenStep.Answer) -> ProjectRunOpenStep {
@@ -194,6 +204,7 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         case (.looking, .run(let result)): looked(result, again: false)
         case (.lookingAgain, .run(let result)): looked(result, again: true)
         case (.listing, .terminals(let result)): listed(result)
+        case (.waitingForEnd, .waited): ask(.terminals, .listing)
         case (.attaching, .terminals(let result)): attached(result)
         case (.checkingEnd, .run(let result)): checkedEnd(result)
         case (.joining(let id), .joined(let result)): joined(id, result)
@@ -239,16 +250,21 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
             case .ended, .lost:
                 runBefore = run.id
                 isLost = run.state == .lost
+                endedRun = isLost ? nil : run.id
             case .unknown: return done(.unknownState)
             }
         case .failure(let error) where Self.meansNotFound(error):
-            runBefore = nil
+            (runBefore, endedRun) = (nil, nil)
             isLost = false
         case .failure(let error):
             return done(error.meansNoRuns ? .noRuns : outcome(error))
         }
         guard again else { return ask(.terminals, .listing) }
         let running = labelled(terminals)
+        if running.contains(where: isBeingEnded) {
+            if endWaits < Self.mostEndWaits { return waitForEnd() }
+            outlastsItsEnd = true
+        }
         let proven = running.filter(isProven)
         return done(proven.count == running.count ? .older(proven) : .watchOnly(proven, .unprovenTerminals))
     }
@@ -257,11 +273,19 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         switch result {
         case .failure(let error): return done(outcome(error))
         case .success(let list):
-            guard !labelled(list).isEmpty else { return done(.notRunning(isLost: isLost)) }
+            let running = labelled(list)
+            guard !running.isEmpty else { return done(.notRunning(isLost: isLost)) }
             terminals = list
+            // The run was asked about already, and nothing else runs.
+            if (1..<Self.mostEndWaits).contains(endWaits), running.allSatisfy(isBeingEnded) { return waitForEnd() }
             // They may be a start's that finished between the two answers.
             return ask(.run, .lookingAgain)
         }
+    }
+
+    private mutating func waitForEnd() -> ProjectRunOpenStep {
+        endWaits += 1
+        return ask(.wait, .waitingForEnd)
     }
 
     // MARK: - Attaching
@@ -277,7 +301,11 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         case .success(let list):
             terminals = list
             let members = Set(run?.slots.compactMap(\.terminal) ?? [])
-            strays = list.filter { $0.state == .running && !members.contains($0.id) && isProven($0) }.sorted(by: Self.byAge).map(\.id)
+            strays = list.filter { terminal in
+                // What an earlier run left is being ended.
+                terminal.state == .running && !members.contains(terminal.id) && isProven(terminal)
+                    && !(run.map { ProjectRuns.isOfAnotherRun(terminal, than: $0.id) } ?? false)
+            }.sorted(by: Self.byAge).map(\.id)
             guard hasCheckedEnd || isRunning(run, in: list) else {
                 hasCheckedEnd = true
                 return ask(.run, .checkingEnd)
@@ -330,6 +358,8 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
     private mutating func joined(_ id: String, _ result: Result<RunStatus, GatewayCallError>) -> ProjectRunOpenStep {
         switch result {
         case .success(let run) where run.id == self.run?.id: self.run = run
+        // On its way out, so it isn't one that stays outside. The others go on joining.
+        case .failure(.runRefused(let refusal)) where refusal.saysNotRunning(terminal: id): break
         case .failure(.runRefused): notJoined.append(id)
         case .success, .failure:
             notJoined += [id] + strays
@@ -499,6 +529,9 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
             return done(.watchOnly(labelled(terminals).filter(isProven), .notPermitted))
         case .failure(.runRefused(let refusal)) where Self.meansNothingToAdopt(refusal) && sawOwnTerminal:
             return done(.startedAndEnded(nil))
+        // The server lists them as running and takes none of them: it is still ending them.
+        case .failure(.runRefused(let refusal)) where refusal.reason == RunRefusal.Reason.nothingToAdopt && outlastsItsEnd && !isStartOpen && !labelled(terminals).isEmpty:
+            return done(.ending)
         case .failure(let error):
             return done(outcome(error))
         }
@@ -572,6 +605,12 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         }.sorted(by: Self.byAge)
     }
 
+    /// Whether it carries the label of the run that has ended. An adoption writes the new run's
+    /// label, and an older Batty's terminals have none.
+    private func isBeingEnded(_ terminal: TerminalInfo) -> Bool {
+        endedRun != nil && terminal.labels[ProjectRuns.runLabel]?.lowercased() == endedRun?.lowercased()
+    }
+
     /// Whether the start sent here made it.
     private func isOwn(_ terminal: TerminalInfo) -> Bool {
         start.map { terminal.labels[Self.startLabel] == $0.label } ?? false
@@ -587,5 +626,21 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
 
     private static func byAge(_ a: TerminalInfo, _ b: TerminalInfo) -> Bool {
         (a.createdAt, a.id) < (b.createdAt, b.id)
+    }
+}
+
+extension ProjectRuns {
+    /// Whether `terminal` was put into another run than `runID`. While `runID` runs, that one is
+    /// over, and the terminal is on its way out.
+    nonisolated static func isOfAnotherRun(_ terminal: TerminalInfo, than runID: String) -> Bool {
+        terminal.labels[runLabel].map { $0.lowercased() != runID.lowercased() } ?? false
+    }
+}
+
+extension RunRefusal {
+    /// To a join: this terminal has ended or, with Belfry 0.4.3 or later, is being ended. Without
+    /// its id the refusal is about the run.
+    nonisolated func saysNotRunning(terminal id: String) -> Bool {
+        reason == Reason.notRunning && terminals?.contains { $0.lowercased() == id.lowercased() } == true
     }
 }

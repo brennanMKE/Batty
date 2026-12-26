@@ -138,7 +138,9 @@ extension AppStateStore {
                     // Also when the server left it out.
                     refused.insert(id)
                     logger.notice("terminal \(id, privacy: .public) joined its running Project")
-                case .failure(.runRefused(let refusal)) where refusal.reason != RunRefusal.Reason.notRunning && refusal.code != BelfryErrorCode.notFound:
+                // Also one that is being ended: it is left out, and the others join.
+                case .failure(.runRefused(let refusal)) where refusal.saysNotRunning(terminal: id)
+                    || (refusal.reason != RunRefusal.Reason.notRunning && refusal.code != BelfryErrorCode.notFound):
                     refused.insert(id)
                     logger.notice("terminal \(id, privacy: .public) couldn't join its running Project")
                 // The run, or the terminal, isn't what it was, or nobody answered.

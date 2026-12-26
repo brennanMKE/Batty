@@ -692,7 +692,7 @@ nonisolated final class BoundFakeServer: @unchecked Sendable {
             return RunStartResponse(started: true, run: GatewayRunCallTests.run)
         }
 
-        func endRun(_ projectID: String, membersRevision: UInt64) async throws -> RunEndResponse {
+        func endRun(_ projectID: String, membersRevision: UInt64, run: String?) async throws -> RunEndResponse {
             try await authorize(.recentSignIn(maxAge: nil))
             return GatewayRunCallTests.ended
         }

@@ -206,8 +206,10 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     /// `started: false`. A lost answer fails with an error that `leavesOutcomeOpen`. The gateway
     /// doesn't repeat it then: the app may, by its `requestID`, on a server that knows starts by it.
     case runStart(GatewayServerTarget, projectID: String, RunStartRequest)
-    /// Ends every terminal of the run that this Mac may end.
-    case runEnd(GatewayServerTarget, projectID: String, membersRevision: UInt64)
+    /// Ends every terminal of the run that this Mac may end. `run` is the id of the run that is
+    /// meant: when the Project's run is another one, the server ends nothing and refuses with
+    /// `otherRun`. An older helper drops it, and an older server ignores it.
+    case runEnd(GatewayServerTarget, projectID: String, membersRevision: UInt64, run: String? = nil)
     case runAddMembers(GatewayServerTarget, projectID: String, terminals: [String])
     case runPutArrangement(GatewayServerTarget, projectID: String, RunArrangementPut)
     /// Starts the terminal of a slot that isn't running, and types its command.
@@ -294,7 +296,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     /// would answer another route's 404, which `meansNoRuns` takes for an old Belfry.
     public var fitsItsPath: Bool {
         switch self {
-        case .run(_, let project), .runStart(_, let project, _), .runEnd(_, let project, _), .runAddMembers(_, let project, _),
+        case .run(_, let project), .runStart(_, let project, _), .runEnd(_, let project, _, _), .runAddMembers(_, let project, _),
              .runPutArrangement(_, let project, _): ProjectRuns.normalizedID(project) != nil
         case .runRestartSlot(_, let project, let slot, _), .runRemoveSlot(_, let project, let slot):
             ProjectRuns.normalizedID(project) != nil && !slot.isEmpty
@@ -311,7 +313,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
              .terminate(let target, _), .forget(let target, _), .terminalStatuses(let target, _), .output(let target, _, _),
              .rawOutput(let target, _, _),
              .updateDescription(let target, _, _), .updateTags(let target, _, _, _),
-             .runs(let target), .run(let target, _), .runStart(let target, _, _), .runEnd(let target, _, _),
+             .runs(let target), .run(let target, _), .runStart(let target, _, _), .runEnd(let target, _, _, _),
              .runAddMembers(let target, _, _), .runPutArrangement(let target, _, _), .runRestartSlot(let target, _, _, _),
              .runRemoveSlot(let target, _, _): target
         }

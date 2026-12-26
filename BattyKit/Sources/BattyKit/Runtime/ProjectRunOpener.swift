@@ -46,7 +46,7 @@ final class ProjectRunOpener {
 
     private enum Allowed {
         case start(runBefore: String?)
-        case adopt([TerminalInfo])
+        case adopt([TerminalInfo], outlastsItsEnd: Bool)
     }
 
     init(projectID: UUID, server: RemoteServerRef, calls: any GatewayCalling, clientName: String = BelfryTerminalTags.currentClientName,
@@ -63,7 +63,8 @@ final class ProjectRunOpener {
         key = ProjectRunKey(projectID: projectID, pin: server.pin)
     }
 
-    /// Whether the Project runs on the server. Starts nothing.
+    /// Whether the Project runs on the server. Starts nothing. While an End of it, this Mac's or
+    /// another one's, is still going, it waits a few seconds for that.
     func look() async -> ProjectRunOutcome {
         allowed = nil
         pastesCommands = false
@@ -72,7 +73,7 @@ final class ProjectRunOpener {
         case .notRunning:
             allowed = .start(runBefore: state.runBefore)
             pastesCommands = await pastesNow()
-        case .older(let terminals): allowed = .adopt(terminals)
+        case .older(let terminals): allowed = .adopt(terminals, outlastsItsEnd: state.outlastsItsEnd)
         default: break
         }
         return outcome
@@ -118,11 +119,11 @@ final class ProjectRunOpener {
     /// Has the server take the Project's running terminals into a run. Starts nothing, also when
     /// they have ended by then. Only after a look that ended with `.older`.
     func adopt(_ project: Project) async -> ProjectRunOutcome {
-        guard case .adopt(let terminals) = allowed, project.id.uuidString.lowercased() == projectID else { return .startOver }
+        guard case .adopt(let terminals, let outlastsItsEnd) = allowed, project.id.uuidString.lowercased() == projectID else { return .startOver }
         allowed = nil
         do throws(ProjectRunDefinition.Problem) {
             let definition = try Self.definitionForAdopting(project)
-            return await run(ProjectRunOpenState.adopt(projectID: projectID), start: nil, adoption: Self.adoptionRequest(definition)).1
+            return await run(ProjectRunOpenState.adopt(projectID: projectID, outlastsItsEnd: outlastsItsEnd), start: nil, adoption: Self.adoptionRequest(definition)).1
         } catch {
             return .watchOnly(terminals, .cannotDescribe(error))
         }

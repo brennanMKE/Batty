@@ -46,11 +46,12 @@ struct ProjectRunEndStepTests {
     }
 
     private static let lost = Answer.ended(.failure(Open.lost))
+    private static let otherRun = Answer.ended(.failure(Open.refused(BelfryErrorCode.conflict, "otherRun")))
 
     @Test func oneConfirmationSendsOneEnd() {
         #expect(State.begin().1 == .ask(.look))
         #expect(steps(Self.sent() + [.ended(.success(Self.response()))])
-            == [.ask(.confirm(.asked)), .ask(.look), .ask(.check), .ask(.end(revision: 1)), .done(.ended(Self.all()))])
+            == [.ask(.confirm(.asked)), .ask(.look), .ask(.check), .ask(.end(run: "run", revision: 1)), .done(.ended(Self.all()))])
         #expect(steps([Self.looked(Self.summary()), .confirmed(false)]).last == .done(.cancelled))
     }
 
@@ -106,6 +107,17 @@ struct ProjectRunEndStepTests {
         }
     }
 
+    /// It was started again after Batty's last read. Nothing was ended.
+    @Test func anotherRunAtTheServerIsAskedAbout() {
+        #expect(steps(Self.sent() + [Self.otherRun, Self.looked(Self.summary("new"))]).suffix(2) == [.ask(.look), .ask(.confirm(.changed))])
+        #expect(steps(Self.sent() + [Self.otherRun, .looked(.notRunning(isLost: false), nil)]).last == .done(.notRunning))
+    }
+
+    @Test func otherRunAfterALostAnswerMeansItEnded() {
+        let again = [Self.lost, .run(.success(Self.run("run", .running, revision: 1, "a", "b")))] + Self.sent()
+        #expect(steps(Self.sent() + again + [Self.otherRun]).last == .done(.ended(Self.all())))
+    }
+
     @Test func aLostAnswerIsReadNotRepeated() {
         for lost in [Open.lost, .belfry(.http(status: 500, message: "")), Open.refused(BelfryErrorCode.internal)] {
             #expect(steps(Self.sent() + [.ended(.failure(lost))]).last == .ask(.read))
@@ -118,7 +130,7 @@ struct ProjectRunEndStepTests {
         // It runs, all of it: asked again, and a second End only after a second yes.
         let runs = Answer.run(.success(Self.run("run", .running, revision: 1, "a", "b")))
         #expect(after(runs, Self.looked(Self.summary()), .confirmed(true), Self.looked(Self.summary()), .run(.success(Self.run())))
-            == [.ask(.look), .ask(.confirm(.unanswered)), .ask(.look), .ask(.check), .ask(.end(revision: 1))])
+            == [.ask(.look), .ask(.confirm(.unanswered)), .ask(.look), .ask(.check), .ask(.end(run: "run", revision: 1))])
         // Some stay by right, so the others may just need their moment.
         let some = Answer.run(.success(Self.run("run", .running, revision: 1, "a", "b", "c")))
         #expect(after(some, .waited, .run(.success(Self.run("run", .running, revision: 1, "c"))), Self.looked(Self.summary(rows: [], staying: ["c"])), staying: ["c"])
@@ -198,7 +210,7 @@ struct ProjectRunEndStepTests {
         let looks: [Answer] = [Self.looked(Self.summary()), Self.looked(Self.summary("new")), Self.looked(Self.summary(revision: 2)), Self.looked(Self.summary(rows: ["a", "b", "c"])),
                                .looked(.notRunning(isLost: false), nil)]
         let runs: [Answer] = [.run(.success(Self.run("run", .running, revision: 1, "a", "b"))), .run(.success(Self.run("new"))), .run(.success(Self.run("run", .ended))), .run(.failure(Open.lost))]
-        let ends: [Answer] = [.ended(.success(Self.response())), Self.lost, .ended(.failure(Open.refused(BelfryErrorCode.conflict, RunRefusal.Reason.members)))]
+        let ends: [Answer] = [.ended(.success(Self.response())), Self.lost, .ended(.failure(Open.refused(BelfryErrorCode.conflict, RunRefusal.Reason.members))), Self.otherRun]
         var orders = 0
         func go(_ state: State, _ step: Step, depth: Int, yes: Int, ends sent: Int, shown: ProjectEndSummary?) {
             guard case .ask(let question) = step, depth > 0 else {
@@ -215,10 +227,10 @@ struct ProjectRunEndStepTests {
                 yes += 1
             case .check, .read: answers = runs
             case .wait: answers = [.waited]
-            case .end(let revision):
+            case .end(let run, let revision):
                 sent += 1
                 answers = ends
-                if sent > yes || revision != shown?.revision || shown?.runID == nil { Issue.record("an End without a yes for it") }
+                if sent > yes || revision != shown?.revision || run != shown?.runID { Issue.record("an End without a yes for it") }
             }
             for answer in answers {
                 var next = state

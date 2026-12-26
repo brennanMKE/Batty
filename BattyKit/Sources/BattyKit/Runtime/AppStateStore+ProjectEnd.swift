@@ -189,11 +189,13 @@ extension AppStateStore {
             return await look(id, pending)
         case .check, .read:
             return .run(await askAboutRuns(.run(target, projectID: projectID)).flatMap { if case .run(let run) = $0 { .success(run) } else { .failure(.other("unexpected reply")) } })
-        case .end(let revision):
+        case .end(let run, let revision):
             // Before anything is awaited, so that a Cancel from now on knows that it was sent.
             noteEnding(id, pending)
             logger.notice("end project \(projectID, privacy: .public) on \(pending.server.logLabel, privacy: .public): sending, members \(revision, privacy: .public)")
-            let reply = await askAboutRuns(.runEnd(target, projectID: projectID, membersRevision: revision), limit: ProjectRunOpener.startLimit)
+            // Always with its run, without asking whether the server knows that: an older one ignores
+            // it, and a server that didn't answer that question would lose the guard.
+            let reply = await askAboutRuns(.runEnd(target, projectID: projectID, membersRevision: revision, run: run), limit: ProjectRunOpener.startLimit)
             remoteTerminalRegistry.noteChanged(pin: pending.key.pin)
             return .ended(reply.flatMap { if case .runEnded(let ended) = $0 { .success(ended) } else { .failure(.other("unexpected reply")) } })
         case .wait:
@@ -360,6 +362,7 @@ extension AppStateStore {
 
     /// Whether what a look found are terminals on their way out: the run is over, and they were
     /// those of an End that Batty stopped following. An Open would take them into a new run.
+    /// The look itself has waited for them (`ProjectRunOpenState.mostEndWaits`), as for any End.
     func isStillEnding(_ outcome: ProjectRunOutcome, _ key: ProjectRunKey) -> Bool {
         guard let left = leftProjectEnds[key] else { return false }
         let running: [TerminalInfo]

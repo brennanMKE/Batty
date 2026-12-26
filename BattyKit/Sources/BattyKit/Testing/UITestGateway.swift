@@ -326,8 +326,11 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
             return run(ofProject: projectID)
         case .runs:
             return runs
-        case .runEnd(_, let projectID, let revision):
+        case .runEnd(_, let projectID, let revision, let named):
             guard case .success(.run(let run)) = run(ofProject: projectID) else { return run(ofProject: projectID) }
+            guard named == nil || named == run.id else {
+                return .failure(.runRefused(RunRefusal(error: "another run", code: BelfryErrorCode.conflict, reason: RunRefusal.Reason.otherRun)))
+            }
             guard revision == run.membersRevision else {
                 return .failure(.runRefused(RunRefusal(error: "members", code: BelfryErrorCode.conflict, reason: RunRefusal.Reason.members, revision: run.membersRevision)))
             }

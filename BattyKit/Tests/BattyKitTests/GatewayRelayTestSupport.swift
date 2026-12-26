@@ -26,7 +26,7 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         case runs
         case run(String)
         case startRun(String, RunStartRequest)
-        case endRun(String, membersRevision: UInt64)
+        case endRun(String, membersRevision: UInt64, run: String?)
         case addRunMembers(String, [String])
         case putRunArrangement(String, RunArrangementPut)
         case restartRunSlot(String, String, RunRestartRequest)
@@ -191,8 +191,8 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
         return RunStartResponse(started: true, run: runStatus, results: [RunSlotResult(slot: "s1", status: 201, terminal: created)])
     }
 
-    func endRun(_ projectID: String, membersRevision: UInt64) async throws -> RunEndResponse {
-        try await record(.endRun(projectID, membersRevision: membersRevision))
+    func endRun(_ projectID: String, membersRevision: UInt64, run: String?) async throws -> RunEndResponse {
+        try await record(.endRun(projectID, membersRevision: membersRevision, run: run))
         return GatewayRunCallTests.ended
     }
 

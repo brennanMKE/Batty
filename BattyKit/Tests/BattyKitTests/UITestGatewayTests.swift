@@ -114,6 +114,11 @@ nonisolated struct UITestGatewayTests {
             return
         }
         #expect(refusal.reason == RunRefusal.Reason.members)
+        guard case .failure(.runRefused(let other)) = fixture.answer(.runEnd(target, projectID: id, membersRevision: 1, run: "another")) else {
+            Issue.record("another run ended")
+            return
+        }
+        #expect(other.reason == RunRefusal.Reason.otherRun)
         guard case .success(.runEnded(let ended)) = fixture.answer(.runEnd(target, projectID: id, membersRevision: 1)),
               case .success(.terminals(let terminals)) = fixture.answer(.terminals(target, labels: [:])),
               case .success(.runs(let runs)) = fixture.answer(.runs(target)) else {

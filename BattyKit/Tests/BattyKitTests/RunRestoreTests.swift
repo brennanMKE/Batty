@@ -513,6 +513,34 @@ struct RunRestoreTests {
         }
     }
 
+    /// Another Mac ended it, or also started it again, and its programs take their time. The Session
+    /// keeps its run, so it can say what became of it.
+    @Test(arguments: [false, true]) func aRelaunchWhileItsTerminalsAreEndingForgetsNoRun(startedAgain: Bool) async throws {
+        try await withWorld { w, harness in
+            let ids = terminals(try await w.open()), session = try #require(try w.relaunch()), run = try #require(session.run)
+            let project = try w.stored(), id = w.id.uuidString.lowercased()
+            harness.provider.delayExits(of: Set(ids))
+            _ = await harness.call(.runEnd(harness.target, projectID: id, membersRevision: 1, run: run.runID))
+            if startedAgain {
+                let definition = try ProjectRunDefinition.make(project)
+                let start = RunStartRequest(definition: definition.definition, commandsHash: definition.commandsHash)
+                guard case .success(.runStarted(let started)) = await harness.call(.runStart(harness.target, projectID: id, start)), started.started else {
+                    Issue.record("expected a start beside them")
+                    return
+                }
+            }
+            for _ in 0..<2 {
+                await w.answer()
+                #expect(session.run == run && session.isRunCheckDue && terminals(session) == ids && tabs(session).allSatisfy { $0.remote?.projectEnd == nil })
+            }
+            harness.provider.finishExits()
+            await w.answer()
+            #expect(session.run == run && !session.isRunCheckDue && terminals(session) == ids)
+            #expect(tabs(session).allSatisfy { $0.remote?.projectEnd?.isRunningAgain == startedAgain })
+            #expect(await w.asked { await w.answer() } == Self.quiet)
+        }
+    }
+
     // MARK: - No answer
 
     @Test func aRelaunchWithTheServerAwayKeepsTheSession() async throws {
@@ -915,6 +943,22 @@ struct RunRestoreTests {
             w.hook.body = { call in if case .runAddMembers = call { .failure(.runRefused(RunRefusal(error: "", code: BelfryErrorCode.notPermitted))) } else { nil } }
             #expect(await w.asked { await w.answer() } == ["terminals": 1, "device": 1, "runs": 1, "run": 1, "runAddMembers": 1])
             #expect(terminals(session) == ids && session.run != nil)
+            #expect(await w.asked { await w.answer() } == Self.quiet)
+        }
+    }
+
+    /// The older terminal is being ended (Belfry 0.4.3 or later). The next one joins all the same.
+    @Test func oneThatIsBeingEndedIsLeftOutAndTheNextOneJoins() async throws {
+        try await withWorld { w, harness in
+            let ids = terminals(try await w.open()), labels = ["batty.project": w.id.uuidString.lowercased()]
+            harness.provider.add("going", creator: harness.creator, replay: Data(), outputOffset: 0, createdAt: Date(timeIntervalSince1970: 1), labels: labels)
+            harness.provider.add("old", creator: harness.creator, replay: Data(), outputOffset: 0, labels: labels)
+            harness.provider.delayExits(of: ["going"])
+            let session = try #require(try w.relaunch())
+            _ = await harness.call(.terminate(harness.target, id: "going"))
+            #expect(await harness.provider.terminals().contains { $0.id == "going" && $0.state == .running })
+            #expect(await w.asked { await w.answer() } == ["terminals": 1, "device": 1, "runs": 1, "run": 1, "runAddMembers": 2])
+            #expect(terminals(session) == ids + ["old"] && session.run != nil && !session.isRunCheckDue)
             #expect(await w.asked { await w.answer() } == Self.quiet)
         }
     }

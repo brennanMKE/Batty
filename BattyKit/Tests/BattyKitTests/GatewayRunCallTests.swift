@@ -32,7 +32,7 @@ nonisolated struct GatewayRunCallTests {
 
     /// The calls that start or end something.
     static let sentOnce: [GatewayCall] = [
-        .runStart(target, projectID: project, start), .runEnd(target, projectID: project, membersRevision: 3),
+        .runStart(target, projectID: project, start), .runEnd(target, projectID: project, membersRevision: 3, run: "r1"),
         .runRestartSlot(target, projectID: project, slot: "s2", RunRestartRequest(commandsHash: "cd")),
         .runRemoveSlot(target, projectID: project, slot: "s2"),
     ]
@@ -76,6 +76,18 @@ nonisolated struct GatewayRunCallTests {
         #expect(try roundTrip(GatewayResult.failure(error)) == .failure(error))
     }
 
+    /// An older app's End, and an older helper that doesn't know the field.
+    @Test func anEndWithoutARunStillDecodes() throws {
+        let named = GatewayCall.runEnd(Self.target, projectID: Self.project, membersRevision: 3, run: "r1")
+        var json = try #require(try JSONSerialization.jsonObject(with: BelfryJSON.encoder().encode(named)) as? [String: [String: Any]])
+        #expect(json["runEnd"]?["run"] as? String == "r1")
+        json["runEnd"]?["run"] = nil
+        #expect(try BelfryJSON.decoder().decode(GatewayCall.self, from: JSONSerialization.data(withJSONObject: json))
+            == .runEnd(Self.target, projectID: Self.project, membersRevision: 3))
+        json["runEnd"]?["fieldOfANewerApp"] = "x"
+        #expect(throws: Never.self) { try BelfryJSON.decoder().decode(GatewayCall.self, from: JSONSerialization.data(withJSONObject: json)) }
+    }
+
     @Test func eachRunCallReachesTheServerWithItsArguments() async throws {
         let harness = try RelayHarness()
         try await harness.connect()
@@ -88,7 +100,7 @@ nonisolated struct GatewayRunCallTests {
         for call in Self.every { replies.append(try await harness.call(call).get()) }
         #expect(harness.fake.calls == [
             .runs, .run(Self.project), .addRunMembers(Self.project, ["t1", "t2"]), .putRunArrangement(Self.project, Self.put),
-            .startRun(Self.project, Self.start), .endRun(Self.project, membersRevision: 3),
+            .startRun(Self.project, Self.start), .endRun(Self.project, membersRevision: 3, run: "r1"),
             .restartRunSlot(Self.project, "s2", RunRestartRequest(commandsHash: "cd")), .removeRunSlot(Self.project, "s2"),
         ])
         #expect(replies == [

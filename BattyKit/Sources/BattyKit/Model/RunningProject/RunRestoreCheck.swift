@@ -107,7 +107,18 @@ nonisolated struct RunRestoreCheck: Sendable, Equatable {
     private func notRunning(startedAgain: Bool) -> Result {
         guard terminals.contains(where: { shown.contains($0.id) && Self.mayRun($0) }) else { return .over(startedAgain: startedAgain) }
         // It can have ended between the two answers.
-        return isListFresh ? .noRun : .askTerminals
+        guard isListFresh else { return .askTerminals }
+        return isBeingEnded ? .later : .noRun
+    }
+
+    /// Whether all that the Session shows and that still runs was in its run, and the server says
+    /// that this one has ended, or has another one running. They are gone in a few seconds. A
+    /// server that lost the run doesn't say that.
+    private var isBeingEnded: Bool {
+        guard let runID, let found, found.id == runID ? found.state == .ended : found.state == .running else { return false }
+        return terminals.allSatisfy { terminal in
+            !shown.contains(terminal.id) || !Self.mayRun(terminal) || terminal.labels[ProjectRuns.runLabel]?.lowercased() == runID.lowercased()
+        }
     }
 
     private static func mayRun(_ terminal: TerminalInfo) -> Bool {
@@ -139,12 +150,15 @@ nonisolated struct RunRestoreCheck: Sendable, Equatable {
     /// Running terminals of the Project outside its run, as an older Batty
     /// leaves them, by age. Not one that asked for this run itself: the server
     /// adds it, and doing that twice could give it two places. Not one that the
-    /// user closed: the next Open takes it in.
+    /// user closed: the next Open takes it in. Not one that an earlier run left,
+    /// which is being ended, unless a Tab of the Session shows it: then the
+    /// server decides.
     private func strays(of found: Found) -> [String] {
         guard let closed, let rights else { return [] }
         let members = Set(found.slots?.compactMap(\.terminal) ?? [])
         return terminals.filter { terminal in
             terminal.state == .running && terminal.labels[ProjectRuns.runLabel] != found.id && isProjects(terminal)
+                && (shown.contains(terminal.id) || !ProjectRuns.isOfAnotherRun(terminal, than: found.id))
                 && !members.contains(terminal.id) && !closed.contains(terminal.id) && !refused.contains(terminal.id)
                 && rights.mayControl(terminal)
         }.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }.map(\.id)

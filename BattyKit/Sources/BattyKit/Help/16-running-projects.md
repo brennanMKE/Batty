@@ -71,7 +71,7 @@ If the Project ended meanwhile, Attach says that it isn't running any more, and 
 - **"*server* didn't answer. These still run."** The request got lost. Batty sends it again only if you say so.
 - **"Batty got no clear answer from *server*, so the Project may have ended there."** Batty sends nothing more. The Tabs say what became of them once the server answers.
 
-A program can take a few seconds to end. If you open the Project again at once, Batty waits until the old terminals are gone and then starts it.
+A program can take a few seconds to end. If you open the Project again at once, also on another Mac, Batty waits until the old terminals are gone and then starts it. If they take longer, it says "*server* is still ending this Project. Try again in a moment."
 
 ## When you quit and open Batty Beta again
 

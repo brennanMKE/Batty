@@ -227,6 +227,8 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     /// From now on these ignore the server's signals, as a program does for a moment, until `finishExits()`.
     func delayExits(of ids: Set<String>) { lock.withLock { slowToExit = ids } }
 
+    func endingTerminals() async -> Set<String> { lock.withLock { terminated } }
+
     func finishExits() {
         lock.withLock {
             for index in list.indices where terminated.contains(list[index].id) { list[index].state = .exited(code: 0) }

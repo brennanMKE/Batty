@@ -16,8 +16,8 @@ nonisolated enum ProjectRunEndStep: Sendable, Equatable {
         case confirm(ProjectEndReason)
         /// Read the run once more, right before the End.
         case check
-        /// Send the End, once.
-        case end(revision: UInt64)
+        /// Send the End, once, for this run.
+        case end(run: String, revision: UInt64)
         /// Read what became of an End that got no answer.
         case read
         case wait
@@ -198,7 +198,7 @@ nonisolated struct ProjectRunEndState: Sendable, Equatable {
         case .success(let run) where run.state == .running && run.id == confirmed.runID && run.membersRevision == confirmed.revision:
             (sent, self.confirmed) = (confirmed, nil)
             endsSent += 1
-            return ask(.end(revision: confirmed.revision), .ending)
+            return ask(.end(run: confirmed.runID, revision: confirmed.revision), .ending)
         case .success, .failure(.runRefused):
             checks += 1
             guard checks < Self.mostChecks else { return nothingEnded(.failed(.startOver)) }
@@ -218,7 +218,11 @@ nonisolated struct ProjectRunEndState: Sendable, Equatable {
             return done(.ended(Self.told(sent, response)))
         case .failure(let error) where error.leavesOutcomeOpen: return lost()
         case .failure(let error) where ProjectRunOpenState.meansNotPermitted(error): return nothingEnded(.mayNotEnd)
-        // Another revision, or no run, by now.
+        // The Project's run is another one. This End did nothing, but the one before it, which got
+        // no answer, was for the same run, and that is over.
+        case .failure(.runRefused(let refusal)) where refusal.reason == RunRefusal.Reason.otherRun && isUnanswered:
+            return done(.ended(Self.all(of: sent)))
+        // Another run or revision, or no run, by now. Nothing was ended.
         case .failure(.runRefused), .failure(.belfry(.http(status: 404, _))): return ask(.look, .looking(.changed))
         case .failure(let error): return nothingEnded(.failed(.failed(error)))
         }

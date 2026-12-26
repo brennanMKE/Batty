@@ -21,13 +21,22 @@ nonisolated struct ProjectRunServerModelTests {
         var isAlive = true
         /// False once the server dropped it from its list.
         var isListed = true
+        /// The run whose label it carries. Only in a world with `ends`.
+        var run: String?
+        /// The server told it to end, and it still runs.
+        var isEnding = false
     }
 
     private struct Run: Hashable {
         var id: String
         var members: [Int]
         var isLost = false
+        /// Another Mac ended it. Its terminals can go on for a moment.
+        var isEnded = false
     }
+
+    /// Whether another Mac can end the run, and what a start of this server does with terminals that are being ended.
+    private enum Ends: Hashable { case never, countAsRunning, areLeftOut }
 
     private enum Reply: Hashable { case started(Run), live(Run), busy, notStored, cutOff, interrupted }
 
@@ -49,6 +58,7 @@ nonisolated struct ProjectRunServerModelTests {
         /// A start's terminals went, with every trace, before the server could store the run.
         var lostTrace = false
         var ids = IDs.unknown
+        var ends = Ends.never
         /// The id of each flight, and what the server keeps for it.
         var flightIDs: [Int] = []
         var kept: [Int: Reply] = [:]
@@ -67,13 +77,18 @@ nonisolated struct ProjectRunServerModelTests {
         }
 
         var isMaking: Bool { flights.contains { if case .making = $0 { true } else { false } } }
-        var isRunning: Bool { run?.members.contains { groups[$0].isAlive } ?? false }
-        var loose: [Int] { groups.indices.filter { groups[$0].isAlive && !(run?.members.contains($0) ?? false) } }
+        var isRunning: Bool { run.map { run in !run.isEnded && run.members.contains { groups[$0].isAlive } } ?? false }
+        var loose: [Int] {
+            groups.indices.filter { index in
+                groups[index].isAlive && !(run.map { !$0.isEnded && $0.members.contains(index) } ?? false) && !(ends == .areLeftOut && groups[index].isEnding)
+            }
+        }
 
         mutating func store(_ members: [Int]) -> Run {
             runs += 1
             let new = Run(id: "run\(runs)", members: members)
             run = new
+            if ends != .never { for index in members { groups[index].run = new.id } }
             return new
         }
 
@@ -117,7 +132,13 @@ nonisolated struct ProjectRunServerModelTests {
                 default: break
                 }
             }
-            for index in groups.indices where groups[index].isAlive { add { $0.groups[index].isAlive = false } }
+            for index in groups.indices where groups[index].isAlive { add { ($0.groups[index].isAlive, $0.groups[index].isEnding) = (false, false) } }
+            if ends != .never, isRunning, !isMaking {
+                add { world in
+                    world.run?.isEnded = true
+                    for index in world.run!.members where world.groups[index].isAlive { world.groups[index].isEnding = true }
+                }
+            }
             // Forgotten by a user, or pushed out by newer ended ones.
             for index in groups.indices where !groups[index].isAlive && groups[index].isListed {
                 add {
@@ -170,6 +191,7 @@ nonisolated struct ProjectRunServerModelTests {
             groups.indices.filter { groups[$0].isListed }.map { index in
                 var terminal = groups[index].maker == .mine ? Self.mine : Self.other
                 (terminal.id, terminal.state) = ("t\(index)", groups[index].isAlive ? .running : .exited(code: 0))
+                if let run = groups[index].run { terminal.labels["belfry.run"] = run }
                 return terminal
             }
         }
@@ -194,7 +216,7 @@ nonisolated struct ProjectRunServerModelTests {
         mutating func adopt() -> Result<GatewayRunStarted, GatewayCallError>? {
             if isMaking { return nil }
             if isRunning { return answer(.live(run!)) }
-            guard !loose.isEmpty else { return .failure(Fixture.commands) }
+            guard !loose.isEmpty else { return .failure(ends == .areLeftOut ? Fixture.nothingToAdopt : Fixture.commands) }
             _ = store(loose)
             return status.map { GatewayRunStarted(started: true, adopted: true, run: $0, results: []) }
         }
@@ -208,11 +230,15 @@ nonisolated struct ProjectRunServerModelTests {
         var repeatedBlindly = false
         /// 2 once the user opened it again.
         var open = 1
+        /// What the look before an adoption found.
+        var found: Set<String> = []
     }
 
     private struct Totals {
         var outcomes: [String: Int] = [:]
         var repeats = 0, late = 0, traceless = 0, twice = 0, secondStarts = 0
+        /// Adoptions that took a terminal that was being ended.
+        var takenWhileEnding = 0
     }
 
     /// Tells the steps of one state apart. Writing out a whole step takes long.
@@ -255,7 +281,8 @@ nonisolated struct ProjectRunServerModelTests {
         }
 
         func go(_ state: State, _ step: Step, _ world: World, _ from: Node) {
-            var node = Node(world: world, question: Self.name(step), eventsLeft: from.eventsLeft, open: from.open)
+            var node = Node(world: world, question: Self.name(step), eventsLeft: from.eventsLeft, open: from.open, found: from.found)
+            if case .ask(.join(let id)) = step { Fixture.hold(!world.groups.indices.contains { "t\($0)" == id && world.groups[$0].isEnding }, "\(world)") }
             if case .ask(.start) = step {
                 totals.repeats += 1
                 if world.ids == .unknown, world.couldBeSeen, !world.lostTrace { node.repeatedBlindly = true }
@@ -264,13 +291,23 @@ nonisolated struct ProjectRunServerModelTests {
             stack.append((state, step, node))
         }
 
-        while let (state, step, node) = stack.popLast() {
+        while let (state, step, popped) = stack.popLast() {
+            var node = popped
             if untilTwice, totals.twice > 0 { break }
             Fixture.hold(!node.repeatedBlindly)
             // Once is right. Twice only as the issue says: see `everyWayToRunTwiceIsKnown`.
             guard case .ask(let question) = step else {
                 guard case .done(let outcome) = step else { continue }
                 totals.outcomes[outcome.logName, default: 0] += 1
+                if node.world.ends != .never {
+                    Fixture.hold(node.world.typed == 0)
+                    if case .older(let terminals) = outcome {
+                        node.found = Set(terminals.map(\.id))
+                        let adopt = State.adopt(projectID: Fixture.project, outlastsItsEnd: state.outlastsItsEnd)
+                        go(adopt.0, adopt.1, node.world, node)
+                    }
+                    continue
+                }
                 if node.world.ids != .unknown {
                     if canRunTwice(node.world) { totals.twice += 1 }
                     if state.startsSent > 0 {
@@ -334,7 +371,14 @@ nonisolated struct ProjectRunServerModelTests {
                 answers.append((.started(.failure(State.noAnswer)), world))
                 if case .done(let reply)? = world.flights.last { answers.append((.started(world.answer(reply)), world)) }
             case .adopt:
+                let taken = world.isRunning ? [] : world.loose.filter { world.groups[$0].isEnding }
                 if let answer = world.adopt() {
+                    if !taken.isEmpty {
+                        // Those that the look found have had their time. One of a run that began and
+                        // ended after the look can't be told apart.
+                        Fixture.hold(world.ends == .countAsRunning && (state.outlastsItsEnd || !taken.contains { node.found.contains("t\($0)") }), "\(world)")
+                        totals.takenWhileEnding += 1
+                    }
                     answers = [(.started(answer), world), (.started(.failure(Fixture.lost)), world)]
                 } else {
                     answers = [(.started(.failure(State.noAnswer)), world)]
@@ -343,6 +387,7 @@ nonisolated struct ProjectRunServerModelTests {
                 if let index = world.groups.indices.first(where: { "t\($0)" == id }), world.groups[index].isAlive, world.isRunning {
                     var joined = world
                     joined.run!.members.append(index)
+                    if joined.ends != .never { joined.groups[index].run = joined.run!.id }
                     answers = [(.joined(joined.status), joined)]
                 }
                 answers.append((.joined(.failure(Fixture.refused(BelfryErrorCode.conflict))), world))
@@ -397,6 +442,22 @@ nonisolated struct ProjectRunServerModelTests {
         for begin in [State.look(projectID: Fixture.project), State.adopt(projectID: Fixture.project)] {
             let totals = try explore(begin, world, events: 4)
             #expect(totals.repeats == 0 && totals.late == 0 && totals.outcomes.count > 3)
+        }
+    }
+
+    /// Another Mac ends the Project, or starts it again, at any moment. A new run gets none of the
+    /// terminals of the one before, except from an older server that still ends them after the wait.
+    @Test(arguments: [false, true]) func terminalsThatAreBeingEndedGetIntoNoNewRun(leftOut: Bool) throws {
+        var running = World(groups: [Group(maker: .otherMac)])
+        running.ends = leftOut ? .areLeftOut : .countAsRunning
+        _ = running.store([0])
+        var ending = running
+        ending.run?.isEnded = true
+        ending.groups[0].isEnding = true
+        for world in [running, ending] {
+            let totals = try explore(State.look(projectID: Fixture.project), world, events: 3)
+            #expect(totals.repeats == 0 && (totals.takenWhileEnding > 0) == !leftOut)
+            #expect(Set(totals.outcomes.keys).isSuperset(of: ["not running", "1 terminals without a run"]) && (totals.outcomes["ending"] != nil) == leftOut)
         }
     }
 

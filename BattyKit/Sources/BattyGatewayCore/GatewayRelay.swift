@@ -489,8 +489,8 @@ public nonisolated struct GatewayRelay: Sendable {
         case .runStart(_, let projectID, let request):
             // As for `create`: the terminals' secrets stay here.
             .runStarted(GatewayRunStarted(try await client.startRun(projectID, request)))
-        case .runEnd(_, let projectID, let membersRevision):
-            .runEnded(try await client.endRun(projectID, membersRevision: membersRevision))
+        case .runEnd(_, let projectID, let membersRevision, let run):
+            .runEnded(try await client.endRun(projectID, membersRevision: membersRevision, run: run))
         case .runAddMembers(_, let projectID, let terminals):
             .run(try await client.addRunMembers(projectID, terminals: terminals))
         case .runPutArrangement(_, let projectID, let put):

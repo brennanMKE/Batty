@@ -1433,6 +1433,9 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
     it as running, up to 6 seconds, so an Open right after it starts anew and adopts nothing.
   - After an End without a clear answer, `leftProjectEnds` keeps its terminals. An Open or Attach that finds them running
     without their run says that the server is still ending the Project, for up to 30 seconds, and doesn't adopt them.
+  - **Terminals that are being ended, by any Mac, are left alone** (#1310). They carry the ended run's `belfry.run`.
+    `ProjectRunOpenState` waits for them up to 6 seconds before an Open, Attach or End Project goes on, and neither it
+    nor `RunRestoreCheck` has them join another run. One that a Tab of the Session shows is left to the server.
   - Covered by `ProjectEndSummaryTests` (what is shown), `ProjectRunEndStepTests` (the rules), `ProjectEndTests` (a real
     `BelfryServer`), `EndProjectSheetTests` (the keys) and one step of `ProjectAttachUITests`.
 - The File menu items have no key equivalents and there is no new
