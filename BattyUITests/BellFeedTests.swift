@@ -9,6 +9,9 @@ import XCTest
 /// the [[0163]] prep). Click-to-jump tests use the entry's tap action to
 /// navigate to the source pane.
 ///
+/// The feed's buttons, row menu and what a visit removes are in BattyKit's
+/// `BellFeedViewTests`, `SessionRowActionTests` and `BellFeedVisitTests`.
+///
 /// Note: These tests require a real shell session in the terminal. They
 /// are best run in a CI environment with a functioning shell. Tests that
 /// depend on shell output use the sentinel-file pattern.
@@ -21,41 +24,6 @@ nonisolated final class BellFeedTests: XCTestCase {
 
     override func tearDownWithError() throws {
         BattyUITestHarness.sweepSentinels()
-    }
-
-    // MARK: - Bell Feed UI baseline — would catch [[0026]]
-
-    /// Bell Feed popover opens when the bell toolbar button is clicked.
-    /// Would have caught [[0026]]: popover wiring regressions.
-    @MainActor
-    func testBellFeedPopoverOpens() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-
-        // The bell button is in the toolbar. Find it by its accessibility label.
-        let bellButton = app.toolbars.buttons["Bell Feed"].firstMatch
-        guard bellButton.waitForExistence(timeout: 5) else {
-            // Toolbar items may not be directly accessible as buttons; try
-            // descendants search.
-            let btn = app.descendants(matching: .button)
-                .matching(NSPredicate(format: "label CONTAINS 'Bell'")).firstMatch
-            XCTAssertTrue(btn.waitForExistence(timeout: 5), "Bell Feed toolbar button not found")
-            btn.click()
-            XCTAssertTrue(
-                waitFor({ app.descendants(matching: .any)
-                    .matching(identifier: "bell-feed.list").firstMatch.exists ||
-                    app.popovers.firstMatch.exists }, timeout: 5),
-                "Bell Feed popover must appear on toolbar button click ([[0026]] regression)"
-            )
-            return
-        }
-        bellButton.click()
-        XCTAssertTrue(
-            waitFor({ app.popovers.firstMatch.exists }, timeout: 5),
-            "Bell Feed popover must appear on toolbar button click ([[0026]] regression)"
-        )
     }
 
     // MARK: - Bell capture — would catch [[0024]], [[0025]]
@@ -201,140 +169,6 @@ nonisolated final class BellFeedTests: XCTestCase {
             .flatMap { ($0["entries"] as? [Any])?.count }, 1, "the row stays in the Bell Feed")
     }
 
-    // MARK: - Bell cleared on navigation — would catch [[0069]]
-
-    /// Visiting a Tab removes its rows from the Feed (#0556): a Feed row
-    /// click removes that Tab's row, and a Sidebar click removes the other.
-    /// Would have caught [[0069]]: notifications didn't clear on navigation.
-    @MainActor
-    func testBellClearsOnNavigation() throws {
-        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
-        defer { app.terminate() }
-        let first = try XCTUnwrap(initial.selectedSession)
-        let scratch = try BattyCLI.makeScratchDirectory()
-        let dirB = scratch.appending(path: "visit-b")
-        let dirC = scratch.appending(path: "visit-c")
-        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: dirC, withIntermediateDirectories: true)
-        let (sessionB, paneB) = try BattyCLI.newSession(at: dirB)
-        let (sessionC, paneC) = try BattyCLI.newSession(at: dirC)
-        let tabB = try XCTUnwrap(sessionB.pane(paneB)?.activeTabID)
-        let tabC = try XCTUnwrap(sessionC.pane(paneC)?.activeTabID)
-        BattyCLI.runExpectingSuccess(["session", "focus", first.id.uuidString])
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == first.id }, "session focus did not select the first Session")
-
-        BattyCLI.runExpectingSuccess(["notify", "--title", "visit me", "--tab", tabB.uuidString])
-        BattyCLI.runExpectingSuccess(["notify", "--title", "keep me", "--tab", tabC.uuidString])
-
-        BattyScreen.openBellFeed(in: app)
-        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count == 2 }, timeout: 10), "the two notifications did not both reach the Feed")
-        let visitID = try XCTUnwrap(BattyScreen.bellEntryIDs(in: app).first { entryID in
-            Self.text(of: BattyScreen.element("bell-feed-message.\(entryID)", in: app)) == "visit me"
-        }, "no \"visit me\" row")
-        BattyScreen.element("bell-feed-message.\(visitID)", in: app).click()
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == sessionB.id }, "the Feed click did not select Session B")
-
-        BattyScreen.openBellFeed(in: app)
-        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count == 1 }, timeout: 10), "the visited Tab's row is still in the Feed")
-        let keptID = try XCTUnwrap(BattyScreen.bellEntryIDs(in: app).first)
-        XCTAssertEqual(Self.text(of: BattyScreen.element("bell-feed-message.\(keptID)", in: app)), "keep me")
-        app.typeKey(.escape, modifierFlags: [])
-
-        let rowC = BattyUITestHarness.sessionRow(named: sessionC.name, in: app)
-        XCTAssertTrue(rowC.waitForExistence(timeout: 10), "no Sidebar row for Session C")
-        rowC.click()
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == sessionC.id }, "the Sidebar click did not select Session C")
-
-        BattyScreen.openBellFeed(in: app)
-        XCTAssertTrue(waitFor({ app.staticTexts["No bell events"].exists && BattyScreen.bellEntryIDs(in: app).isEmpty }, timeout: 10),
-                      "the Sidebar visit did not remove Session C's row")
-    }
-
-    // MARK: - Mark All Read and Clear Read (#0638)
-
-    /// Mark All Read keeps rows and clears their dots; Clear Read then
-    /// removes only the read rows and leaves a later unread one.
-    @MainActor
-    func testClearReadRemovesOnlyReadRows() throws {
-        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
-        defer { app.terminate() }
-        let first = try XCTUnwrap(initial.selectedSession)
-        let directory = try BattyCLI.makeScratchDirectory().appending(path: "clear-read")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let (second, secondPane) = try BattyCLI.newSession(at: directory)
-        let tab = try XCTUnwrap(second.pane(secondPane)?.activeTabID)
-        BattyCLI.runExpectingSuccess(["session", "focus", first.id.uuidString])
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == first.id }, "session focus did not select the first Session")
-
-        BattyCLI.runExpectingSuccess(["notify", "--title", "one", "--tab", tab.uuidString])
-        BattyCLI.runExpectingSuccess(["notify", "--title", "two", "--tab", tab.uuidString])
-
-        BattyScreen.openBellFeed(in: app)
-        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count == 2 }, timeout: 10), "the two notifications did not both reach the Feed")
-        let markAllRead = BattyScreen.element("bell-feed.mark-all-read", in: app)
-        XCTAssertTrue(markAllRead.waitForExistence(timeout: 5), "no Mark All Read button while rows are unread")
-        markAllRead.click()
-        XCTAssertTrue(waitFor({
-            BattyScreen.bellEntryIDs(in: app).allSatisfy { BattyScreen.element("bell-feed-seen.\($0)", in: app).exists }
-                && BattyScreen.bellEntryIDs(in: app).count == 2
-        }, timeout: 10), "Mark All Read did not keep both rows as read")
-        XCTAssertTrue(waitFor({ !markAllRead.exists }, timeout: 10), "Mark All Read is still shown with nothing unread")
-
-        BattyCLI.runExpectingSuccess(["notify", "--title", "three", "--tab", tab.uuidString])
-        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count == 3 }, timeout: 10), "the third notification did not reach the Feed")
-        let clearRead = BattyScreen.element("bell-feed.clear-read", in: app)
-        XCTAssertTrue(clearRead.waitForExistence(timeout: 5), "no Clear Read button while rows are read")
-        clearRead.click()
-
-        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count == 1 }, timeout: 10), "Clear Read did not leave exactly one row")
-        let keptID = try XCTUnwrap(BattyScreen.bellEntryIDs(in: app).first)
-        XCTAssertTrue(BattyScreen.element("bell-feed-unseen.\(keptID)", in: app).exists, "the remaining row is not unread")
-        XCTAssertEqual(Self.text(of: BattyScreen.element("bell-feed-message.\(keptID)", in: app)), "three")
-        XCTAssertTrue(waitFor({ !clearRead.exists }, timeout: 10), "Clear Read is still shown with nothing read")
-    }
-
-    // MARK: - Muted Session (#0558)
-
-    /// A muted Session's `batty notify` adds no Bell Feed row, and unmuting
-    /// brings nothing back. The absence check is not a race: the CLI's
-    /// `notify` reply arrives only after `recordCLINotification` returned,
-    /// and `runExpectingSuccess` waits for the CLI to exit.
-    @MainActor
-    func testMutedSessionNotifyAddsNoFeedEntry() throws {
-        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
-        let first = try XCTUnwrap(initial.selectedSession)
-        let directory = try BattyCLI.makeScratchDirectory().appending(path: "muted-project")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let (second, secondPane) = try BattyCLI.newSession(at: directory)
-        let secondTab = try XCTUnwrap(second.pane(secondPane)?.activeTabID)
-        BattyCLI.runExpectingSuccess(["session", "focus", first.id.uuidString])
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == first.id }, "session focus did not select the first Session")
-
-        toggleMute("Mute Notifications", onRowNamed: second.name, in: app)
-        BattyScreen.openBellFeed(in: app)
-        BattyCLI.runExpectingSuccess(["notify", "--title", "muted", "--tab", secondTab.uuidString])
-        XCTAssertEqual(BattyScreen.bellEntryIDs(in: app).count, 0, "a muted Session's notify must add no Bell Feed row")
-
-        app.typeKey(.escape, modifierFlags: [])
-        toggleMute("Unmute Notifications", onRowNamed: second.name, in: app)
-        BattyScreen.openBellFeed(in: app)
-        BattyCLI.runExpectingSuccess(["notify", "--title", "unmuted", "--tab", secondTab.uuidString])
-        XCTAssertTrue(BattyUITestHarness.waitFor({ BattyScreen.bellEntryIDs(in: app).count == 1 }, timeout: 10),
-                      "after unmuting, exactly the new notify must be listed")
-    }
-
-    /// Context-menu identifiers don't reach XCUITest, so the item is found
-    /// by title in the row's menu, which is the one holding "Reset Name".
-    @MainActor
-    private func toggleMute(_ title: String, onRowNamed name: String, in app: XCUIApplication) {
-        let row = BattyUITestHarness.sessionRow(named: name, in: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "session-row.\(name) must exist")
-        row.rightClick()
-        let item = app.menus.containing(NSPredicate(format: "title == 'Reset Name'")).menuItems[title].firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "the row's context menu must offer \(title)")
-        item.click()
-    }
-
     /// The text a Text exposes: its label, else its value.
     @MainActor
     private static func text(of element: XCUIElement) -> String {
@@ -370,7 +204,8 @@ nonisolated final class BellFeedTests: XCTestCase {
         _ = try XCTUnwrap(BattyCLI.waitForTopology {
             $0.selectedSessionID == b.session.id && $0.session(b.session.id)?.panes.contains { $0.activeTabID == b.tab } == true
         }, "Cmd-Option-J did not select the ringing Tab")
-        BattyScreen.openBellFeed(in: app)
+        XCTAssertFalse(app.popovers.firstMatch.exists)
+        app.typeKey("b", modifierFlags: [.command, .shift])
         XCTAssertTrue(waitFor({ app.staticTexts["No bell events"].exists && BattyScreen.bellEntryIDs(in: app).isEmpty }, timeout: 10),
                       "the jump did not remove the visited Tab's row")
     }
@@ -396,6 +231,4 @@ nonisolated final class BellFeedTests: XCTestCase {
         BattyCLI.runExpectingSuccess(["list"])
         _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == b.session.id }, "the third press moved the selection")
     }
-
-    // MARK: - Helpers
 }

@@ -137,7 +137,7 @@ struct DetachProjectTests {
         try await withOpen { w, _, session in
             let window = try w.f.window(of: session)
             let pane = try #require(tabs(session).first.flatMap { first in session.tree.allPanes.first { $0.tabs.contains { $0 === first } } })
-            _ = w.store.newTabForXPC(paneID: pane.id, sourceTabID: nil, command: "sleep 600", workingDirectory: nil, background: false)
+            _ = w.store.newTabForXPC(paneID: pane.id, sourceTabID: nil, command: "/bin/cat", workingDirectory: nil, background: false)
             let tab = try #require(pane.activeTab)
             #expect(!tab.isRemote && tab.needsConfirmCloseOverride == nil)
             tab.startWrappedCommand()

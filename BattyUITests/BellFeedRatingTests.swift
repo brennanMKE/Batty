@@ -8,7 +8,6 @@ import XCTest
 /// `batty notify` aimed at a background Session, the same route
 /// `CLIBackgroundSessionTests` uses, which also leaves them unseen.
 nonisolated final class BellFeedRatingTests: XCTestCase {
-    private static let captureKey = "-co.sstools.Batty.captureBellFeedData"
     private var scratch: URL!
 
     override func setUpWithError() throws {
@@ -27,14 +26,14 @@ nonisolated final class BellFeedRatingTests: XCTestCase {
         let entryID: String
     }
 
-    /// Launches with capture on or off, creates a second Session, selects the
+    /// Launches with capture on, creates a second Session, selects the
     /// first, opens the Bell Feed and notifies the second Session's Tab, so
     /// the one entry is unseen.
     @MainActor
-    private func launchWithUnseenEntry(capture: Bool) throws -> Fixture {
+    private func launchWithUnseenEntry() throws -> Fixture {
         let (app, _, initial) = try BattyCLI.launchConnected(
             from: Self.self,
-            extraArguments: [Self.captureKey, capture ? "YES" : "NO"]
+            extraArguments: ["-co.sstools.Batty.captureBellFeedData", "YES"]
         )
         let first = try XCTUnwrap(initial.selectedSession)
         let directory = scratch.appending(path: "rating-project")
@@ -79,7 +78,7 @@ nonisolated final class BellFeedRatingTests: XCTestCase {
 
     @MainActor
     func testVerdictCheckmarkMovesBetweenGoodAndBad() throws {
-        let f = try launchWithUnseenEntry(capture: true)
+        let f = try launchWithUnseenEntry()
         defer { f.app.terminate() }
         let app = f.app
 
@@ -105,7 +104,7 @@ nonisolated final class BellFeedRatingTests: XCTestCase {
 
     @MainActor
     func testSuggestBetterTextSaveAndCancelBothCloseTheEditor() throws {
-        let f = try launchWithUnseenEntry(capture: true)
+        let f = try launchWithUnseenEntry()
         defer { f.app.terminate() }
         let app = f.app
 
@@ -125,7 +124,7 @@ nonisolated final class BellFeedRatingTests: XCTestCase {
 
     @MainActor
     func testEditorTakesFocusOnOpenReturnSavesAndEscapeCancels() throws {
-        let f = try launchWithUnseenEntry(capture: true)
+        let f = try launchWithUnseenEntry()
         defer { f.app.terminate() }
         let app = f.app
 
@@ -144,36 +143,8 @@ nonisolated final class BellFeedRatingTests: XCTestCase {
     }
 
     @MainActor
-    func testSaveIsDisabledForWhitespaceOnlyText() throws {
-        let f = try launchWithUnseenEntry(capture: true)
-        defer { f.app.terminate() }
-        let app = f.app
-
-        let field = openEditor(f)
-        field.click()
-        app.typeKey("a", modifierFlags: .command)
-        app.typeText("   ")
-        XCTAssertFalse(BattyScreen.element("bell-feed.suggest.save", in: app).isEnabled)
-        BattyScreen.element("bell-feed.suggest.cancel", in: app).click()
-    }
-
-    @MainActor
-    func testCaptureOffHidesTheRatingItems() throws {
-        let f = try launchWithUnseenEntry(capture: false)
-        defer { f.app.terminate() }
-        let app = f.app
-
-        f.entry.rightClick()
-        BattyUITestHarness.pause(0.5)
-        XCTAssertFalse(app.menuItems["Good Summary"].exists)
-        XCTAssertFalse(app.menuItems["Bad Summary"].exists)
-        XCTAssertFalse(app.menuItems["Suggest Better Text…"].exists)
-        app.typeKey(.escape, modifierFlags: [])
-    }
-
-    @MainActor
     func testRightClickAndRatingLeaveTheEntryUnseen() throws {
-        let f = try launchWithUnseenEntry(capture: true)
+        let f = try launchWithUnseenEntry()
         defer { f.app.terminate() }
         let app = f.app
         // The dot's identifier encodes its state: bell-feed-unseen.<id> or bell-feed-seen.<id>.
@@ -195,5 +166,9 @@ nonisolated final class BellFeedRatingTests: XCTestCase {
         XCTAssertTrue(unseen.exists, "rating must not mark the entry seen")
         XCTAssertFalse(seen.exists)
         XCTAssertTrue(app.popovers.firstMatch.exists)
+
+        BattyScreen.element("bell-feed.mark-all-read", in: app).click()
+        XCTAssertTrue(seen.waitForExistence(timeout: 5), "Mark All Read must show the entry as read")
+        XCTAssertFalse(unseen.exists)
     }
 }

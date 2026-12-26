@@ -103,16 +103,6 @@ nonisolated final class RemindersPopoverTests: XCTestCase {
     }
 
     @MainActor
-    private func focusedPaneIndex(in app: XCUIApplication) -> Int? {
-        let panes = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'pane-terminal.'"))
-        for i in 0..<panes.count where panes.element(boundBy: i).label == "focused" {
-            return i
-        }
-        return nil
-    }
-
-    @MainActor
     private func hasKeyboardFocus(_ element: XCUIElement) -> Bool {
         element.exists && (element.value(forKey: "hasKeyboardFocus") as? Bool) == true
     }
@@ -179,6 +169,19 @@ nonisolated final class RemindersPopoverTests: XCTestCase {
                       "row value: \(String(describing: row.value))")
         let dueRows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'reminders-due.'"))
         XCTAssertEqual(dueRows.count, 0, "Nothing has fired yet")
+
+        row.hover()
+        let edit = element("reminders-upcoming.edit.Alpha", in: app)
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), "An Upcoming row must show Edit")
+        edit.click()
+        XCTAssertTrue(waitFor({ !self.popoverIsOpen(in: app) }, timeout: 5), "Edit must close the popover")
+        XCTAssertTrue(bar(in: app).waitForExistence(timeout: 5), "Edit must open the Quick Reminder bar")
+        XCTAssertEqual(barText(in: app).value as? String, "check CI", "Edit mode must prefill the text")
+        XCTAssertTrue(waitFor({ self.hasKeyboardFocus(self.barText(in: app)) }, timeout: 5), "The bar's field must take focus")
+        XCTAssertTrue(barRow("keep", in: app).exists, "Edit mode must offer Keep")
+        barRow("remove", in: app).click()
+        XCTAssertTrue(waitFor({ !self.bar(in: app).exists }, timeout: 5), "Remove Reminder must close the bar")
+        XCTAssertTrue(waitFor({ self.reminderState("Alpha", in: app) == nil }, timeout: 5), "Remove Reminder must cancel it")
     }
 
     @MainActor
@@ -204,158 +207,6 @@ nonisolated final class RemindersPopoverTests: XCTestCase {
         app.typeKey("r", modifierFlags: [.command, .option])
         XCTAssertFalse(waitFor({ self.popoverIsOpen(in: app) }, timeout: 2), "⌥⌘R must not open the popover over a sheet")
         XCTAssertTrue(hasKeyboardFocus(field), "the rename field must keep keyboard focus")
-    }
-
-    @MainActor
-    func testFiredReminderShowsUnreadInDueAndRingsTheButton() throws {
-        let app = launch(script: [
-            ["intent": "createSession", "name": "Alpha"],
-            ["intent": "createSession", "name": "Beta"],
-        ])
-        defer { app.terminate() }
-        setReminder(on: "Alpha", text: "back to Alpha", digit: "1", in: app)
-        selectRow("Beta", in: app)
-
-        advanceClock("five minutes", in: app)
-
-        XCTAssertTrue(waitFor({ self.remindersValue(in: app)?.contains("unread") == true }, timeout: 5),
-                      "button value: \(String(describing: remindersValue(in: app)))")
-        openReminders(in: app)
-        XCTAssertTrue(waitFor({ self.dueValue("Alpha", in: app) == "reminder due, unread" }, timeout: 5),
-                      "due row value: \(String(describing: dueValue("Alpha", in: app)))")
-        closeReminders(in: app)
-        openReminders(in: app)
-        XCTAssertEqual(dueValue("Alpha", in: app), "reminder due, unread", "Opening the popover must mark nothing read")
-        closeReminders(in: app)
-
-        app.typeKey("b", modifierFlags: [.command, .shift])
-        XCTAssertTrue(app.staticTexts["No bell events"].firstMatch.waitForExistence(timeout: 5),
-                      "A fired Reminder must leave the Bell Feed empty")
-        XCTAssertEqual(element("toolbar.bell-feed", in: app).label, "Bell Feed")
-    }
-
-    @MainActor
-    func testOpenSessionFromADueRowRemovesItAndKeepsTheFocusedPane() throws {
-        let app = launch(script: [
-            ["intent": "createSession", "name": "Alpha"],
-            ["intent": "splitHorizontal"],
-            ["intent": "createSession", "name": "Beta"],
-        ])
-        defer { app.terminate() }
-
-        selectRow("Alpha", in: app)
-        XCTAssertTrue(waitFor({ self.focusedPaneIndex(in: app) == 1 }, timeout: 5),
-                      "Setup: Alpha's second Pane must be focused")
-        selectRow("Beta", in: app)
-        setReminder(on: "Alpha", text: "back to Alpha", digit: "1", in: app)
-        advanceClock("five minutes", in: app)
-
-        openReminders(in: app)
-        let row = element("reminders-due.Alpha", in: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "Alpha must be listed under Due")
-        row.click()
-        XCTAssertTrue(waitFor({ !self.popoverIsOpen(in: app) }, timeout: 5), "Open Session must close the popover")
-        XCTAssertTrue(waitFor({ self.isSelected("Alpha", in: app) }, timeout: 5), "Open Session must select Alpha")
-        XCTAssertEqual(focusedPaneIndex(in: app), 1, "Open Session must leave Alpha's focused Pane where it was")
-
-        openReminders(in: app)
-        XCTAssertTrue(element("reminders.empty", in: app).waitForExistence(timeout: 5), "The visit must remove the Due row")
-        XCTAssertEqual(remindersValue(in: app), "none")
-    }
-
-    @MainActor
-    func testMarkAllReadThenClearReadEmptiesDueButKeepsUpcoming() throws {
-        let app = launch(script: [
-            ["intent": "createSession", "name": "Alpha"],
-            ["intent": "createSession", "name": "Beta"],
-            ["intent": "createSession", "name": "Gamma"],
-        ])
-        defer { app.terminate() }
-        setReminder(on: "Alpha", text: "a", digit: "1", in: app)
-        setReminder(on: "Beta", text: "b", digit: "4", in: app)
-        selectRow("Gamma", in: app)
-        advanceClock("five minutes", in: app)
-
-        openReminders(in: app)
-        let markAll = element("reminders.mark-all-read", in: app)
-        XCTAssertTrue(markAll.waitForExistence(timeout: 5), "Mark All Read must show while a Due row is unread")
-        markAll.click()
-        XCTAssertTrue(waitFor({ self.dueValue("Alpha", in: app) == "reminder due, read" }, timeout: 5),
-                      "due row value: \(String(describing: dueValue("Alpha", in: app)))")
-        XCTAssertTrue(waitFor({ !markAll.exists }, timeout: 5), "Mark All Read must hide once nothing is unread")
-        let clearRead = element("reminders.clear-read", in: app)
-        XCTAssertTrue(clearRead.exists, "Clear Read must show while a Due row is read")
-        XCTAssertFalse(remindersValue(in: app)?.contains("unread") == true)
-
-        clearRead.click()
-        XCTAssertTrue(waitFor({ !self.element("reminders-due.Alpha", in: app).exists }, timeout: 5),
-                      "Clear Read must remove the read Due row")
-        XCTAssertTrue(element("reminders-upcoming.Beta", in: app).exists, "Clear Read must keep Upcoming")
-    }
-
-    @MainActor
-    func testRemindAgainFromTheRowMovesItToUpcoming() throws {
-        let app = launch(script: [
-            ["intent": "createSession", "name": "Alpha"],
-            ["intent": "createSession", "name": "Beta"],
-        ])
-        defer { app.terminate() }
-        setReminder(on: "Alpha", text: "again", digit: "1", in: app)
-        selectRow("Beta", in: app)
-        advanceClock("five minutes", in: app)
-
-        openReminders(in: app)
-        let again = element("reminders-due.again15.Alpha", in: app)
-        XCTAssertTrue(again.waitForExistence(timeout: 5), "The selected Due row must show Remind Again")
-        again.click()
-        XCTAssertTrue(waitFor({ !self.element("reminders-due.Alpha", in: app).exists }, timeout: 5),
-                      "Remind Again must remove the Due row")
-        XCTAssertTrue(element("reminders-upcoming.Alpha", in: app).waitForExistence(timeout: 5),
-                      "Remind Again must list the new Reminder under Upcoming")
-    }
-
-    @MainActor
-    func testEditFromAnUpcomingRowOpensTheBarInEditMode() throws {
-        let app = launch(script: [
-            ["intent": "createSession", "name": "Alpha"],
-            ["intent": "createSession", "name": "Beta"],
-        ])
-        defer { app.terminate() }
-        setReminder(on: "Alpha", text: "check CI", digit: "1", in: app)
-        selectRow("Beta", in: app)
-
-        openReminders(in: app)
-        let row = element("reminders-upcoming.Alpha", in: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        row.hover()
-        let edit = element("reminders-upcoming.edit.Alpha", in: app)
-        XCTAssertTrue(edit.waitForExistence(timeout: 5), "Hovering an Upcoming row must show Edit")
-        edit.click()
-
-        XCTAssertTrue(waitFor({ !self.popoverIsOpen(in: app) }, timeout: 5), "Edit must close the popover")
-        XCTAssertTrue(bar(in: app).waitForExistence(timeout: 5), "Edit must open the Quick Reminder bar")
-        XCTAssertEqual(barText(in: app).value as? String, "check CI", "Edit mode must prefill the text")
-        XCTAssertTrue(barRow("keep", in: app).exists, "Edit mode must offer Keep")
-        XCTAssertTrue(waitFor({ self.hasKeyboardFocus(self.barText(in: app)) }, timeout: 5), "The bar's field must take focus")
-        XCTAssertTrue(isSelected("Beta", in: app), "Edit must not change the selected Session")
-    }
-
-    @MainActor
-    func testCancelFromAnUpcomingRowRemovesIt() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
-        setReminder(on: "Alpha", text: "cancel me", digit: "1", in: app)
-
-        openReminders(in: app)
-        let row = element("reminders-upcoming.Alpha", in: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        row.hover()
-        let cancel = element("reminders-upcoming.cancel.Alpha", in: app)
-        XCTAssertTrue(cancel.waitForExistence(timeout: 5), "Hovering an Upcoming row must show Cancel")
-        cancel.click()
-        XCTAssertTrue(waitFor({ !row.exists }, timeout: 5), "Cancel must remove the row")
-        XCTAssertTrue(element("reminders.empty", in: app).waitForExistence(timeout: 5))
-        XCTAssertNil(reminderState("Alpha", in: app), "Cancel must remove the pending Reminder")
     }
 
     @MainActor
@@ -386,6 +237,7 @@ nonisolated final class RemindersPopoverTests: XCTestCase {
     }
 
     /// The popover opens with focus on New Reminder…, not the List; the keys must still act.
+    /// At the end a click on a Due row opens its Session.
     @MainActor
     func testKeysRemindAgainEditAndCancelFromTheList() throws {
         let app = launch(script: [
@@ -401,6 +253,7 @@ nonisolated final class RemindersPopoverTests: XCTestCase {
 
         openReminders(in: app)
         XCTAssertTrue(element("reminders-due.Alpha", in: app).waitForExistence(timeout: 5))
+        XCTAssertEqual(dueValue("Alpha", in: app), "reminder due, unread", "Opening the popover must mark nothing read")
         app.typeKey("r", modifierFlags: [])
         XCTAssertTrue(waitFor({ !self.element("reminders-due.Alpha", in: app).exists }, timeout: 5),
                       "R must remind again on the selected Due row")
@@ -421,5 +274,25 @@ nonisolated final class RemindersPopoverTests: XCTestCase {
         XCTAssertTrue(waitFor({ !self.element("reminders-upcoming.Beta", in: app).exists }, timeout: 5),
                       "Delete must cancel the selected Upcoming row")
         XCTAssertTrue(element("reminders-upcoming.Alpha", in: app).exists)
+
+        closeReminders(in: app)
+        advanceClock("fifteen minutes", in: app)
+        XCTAssertTrue(waitFor({ self.remindersValue(in: app) == "1 unread due" }, timeout: 5),
+                      "button value: \(String(describing: remindersValue(in: app)))")
+        XCTAssertTrue(waitFor({ self.reminderState("Alpha", in: app) == "reminder due" }, timeout: 5), "Alpha's Sidebar row must say due")
+        openReminders(in: app)
+        let due = element("reminders-due.Alpha", in: app)
+        XCTAssertTrue(due.waitForExistence(timeout: 5), "Alpha must be listed under Due")
+        closeReminders(in: app)
+        XCTAssertEqual(remindersValue(in: app), "1 unread due", "Closing the popover must mark nothing read")
+        openReminders(in: app)
+        element("reminders.mark-all-read", in: app).click()
+        XCTAssertTrue(waitFor({ self.dueValue("Alpha", in: app) == "reminder due, read" }, timeout: 5),
+                      "due row value: \(String(describing: dueValue("Alpha", in: app)))")
+        due.click()
+        XCTAssertTrue(waitFor({ !self.popoverIsOpen(in: app) }, timeout: 5), "Open Session must close the popover")
+        XCTAssertTrue(waitFor({ self.isSelected("Alpha", in: app) }, timeout: 5), "Open Session must select Alpha")
+        XCTAssertTrue(waitFor({ self.remindersValue(in: app) == "none" }, timeout: 5), "The visit must remove the fired Reminder")
+        XCTAssertTrue(waitFor({ self.reminderState("Alpha", in: app) == nil }, timeout: 5), "The visit must clear the Sidebar row")
     }
 }

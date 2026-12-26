@@ -49,6 +49,18 @@ struct MenuBarSnapshotTests {
         #expect(made.selectedSessionID == f.window.selectedSessionID)
     }
 
+    @Test func hasReminderFollowsTheSelectedSession() throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        f.window.addSession()
+        f.window.selectSession(at: 0)
+        #expect(!snapshot(f).hasReminder)
+        try #require(f.store.setReminder(.after(minutes: 5), forSessionID: f.window.sessions[0].id) != nil)
+        #expect(snapshot(f).hasReminder)
+        f.window.selectSession(at: 1)
+        #expect(!snapshot(f).hasReminder)
+    }
+
     @Test func rowsStopAtNine() {
         let f = RemoteCreateFixture()
         defer { f.tearDown() }

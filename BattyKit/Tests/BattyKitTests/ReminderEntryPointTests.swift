@@ -29,6 +29,19 @@ struct ReminderEntryPointTests {
         #expect(SessionSidebarView.rowAccessibilityValue(for: session, isSelected: true) == "selected, 2 unseen")
     }
 
+    @Test func theRowSaysPendingWithItsTextThenDue() throws {
+        let store = makeStore()
+        let session = store.sessions[0]
+        #expect(SessionSidebarView.reminderState(for: session, store: store) == nil)
+        let reminder = try #require(store.setReminder(.after(minutes: 5), note: "check the deploy", forSessionID: session.id))
+        let pending = try #require(SessionSidebarView.reminderState(for: session, store: store))
+        #expect(pending.hasPrefix("reminder pending: Reminder ") && pending.hasSuffix("\u{2014} check the deploy"), "\(pending)")
+        store.fireReminder(ReminderFiring(sessionID: session.id, reminder: reminder, dueDate: ReminderFixture.anchor))
+        #expect(SessionSidebarView.reminderState(for: session, store: store) == "reminder due")
+        store.markAllRemindersRead()
+        #expect(SessionSidebarView.reminderState(for: session, store: store) == nil)
+    }
+
     @Test func plainSessionValueNamesItsSymbol() {
         let session = SessionRuntime(title: "x")
         #expect(SessionSidebarView.rowAccessibilityValue(for: session, isSelected: false, sessionSymbolName: "leaf.fill")
@@ -102,6 +115,23 @@ struct ReminderEntryPointTests {
         let before = clock.now
         try #require(view.allCommands.first { $0.id == "uitest:reminderClock:300" }).action()
         #expect(clock.now.timeIntervalSince(before) == 300)
+    }
+
+    // MARK: - Session menu
+
+    @Test func theMenuOffersEditAndCancelWhilePending() throws {
+        let store = makeStore()
+        let window = store.windows[0], session = store.sessions[0]
+        func menu(hasReminder: Bool) -> NSMenu {
+            NSHostingMenu(rootView: ReminderMenuItems(
+                store: store, hasSession: true, hasReminder: hasReminder, shortcut: KeyboardShortcut("r"), target: { (window, session) }))
+        }
+        #expect(menu(hasReminder: false).titles == ["Remind Me\u{2026}"])
+        try #require(store.setReminder(.after(minutes: 5), forSessionID: session.id) != nil)
+        let pending = menu(hasReminder: true)
+        #expect(pending.titles == ["Edit Reminder\u{2026}", "Cancel Reminder"])
+        try pending.choose("Cancel Reminder")
+        #expect(session.reminder == nil)
     }
 
     // MARK: - Menu gate

@@ -377,8 +377,8 @@ session mute behavior, and the app-wide notification settings.
   `session-row.<title>`. A `tab-chip.<title>` value ends with `, unseen bells`
   while its dot shows.
 - The mute/unmute item in the Session row's context menu has no identifier;
-  UI tests find it by its "Mute Notifications" / "Unmute Notifications" title
-  (context-menu identifiers don't reach XCUITest).
+  `SessionRowActionTests` (BattyKit) finds it by its "Mute Notifications" /
+  "Unmute Notifications" title in the row's `NSMenu`.
 
 A Reminder entry (#0514) is a second kind of row in the same list. It shows an
 `alarm` icon in the accent color, "Reminder" with the Session's title, the note
@@ -402,8 +402,9 @@ it. Opening it marks nothing read. See `notifications.md` section 9a for the
 glyph states, the actions and every accessibility identifier
 (`toolbar.reminders`, `reminders.list`, `reminders.empty`, `reminders.new`,
 `reminders.mark-all-read`, `reminders.clear-read`,
-`reminders-due.<title>`, `reminders-upcoming.<title>`). UI tests:
-`BattyUITests/RemindersPopoverTests.swift`.
+`reminders-due.<title>`, `reminders-upcoming.<title>`). Tests:
+`RemindersViewTests` and `RemindersListModelTests` (BattyKit) for the rows and
+buttons, `BattyUITests/RemindersPopoverTests.swift` for keys, focus and clicks.
 
 ## Session Reminders
 
@@ -479,14 +480,16 @@ Neither exists otherwise.
 |---|---|
 | Bar | `reminder-bar`, text field `reminder-bar.text`, count `reminder-bar.count` |
 | Rows | `reminder-bar.row.keep`, `.row.5`, `.row.15`, `.row.30`, `.row.60`, `.row.tomorrow`, `.row.pick`, `.row.remove` |
-| Picker | `reminder-bar.picker`, `reminder-bar.summary`, `reminder-bar.pick.back`, `reminder-bar.pick.set` (Back then Set, Set rightmost and the default button; `testPickerSetButtonIsRightOfBack`) |
+| Picker | `reminder-bar.picker`, `reminder-bar.summary`, `reminder-bar.pick.back`, `reminder-bar.pick.set` (Back then Set, Set rightmost and the default button; `RemindersViewTests/thePickerPutsSetRightOfBack`) |
 | Sidebar state | the `session-row.<title>` value ends `reminder pending: <time and note>` or `reminder due` |
 | Context menu | `menu.sidebar.remind.<title>` on the first item (UI tests find "Remind Me…" inside the menu holding "Reset Name", because the Session menu has its own item that acts on the selected Session) |
 
 `BattyUITests/SessionReminderTests.swift` covers the bar from the context
-menu, ⇧⌘R, the Session menu and the palette, ⌘-digits, Pick Date & Time…,
-edit mode, Remove, the fixed Sidebar row height, cancel, fire-and-jump with a
-non-default focused Pane, and close.
+menu, ⇧⌘R, the Session menu and the palette, ⌘-digits and Pick Date & Time….
+Edit mode, Remove, the fixed Sidebar row height, cancel, fire-and-jump with a
+non-default focused Pane, and close are BattyKit unit tests
+(`AppStateStoreReminderTests`, `RemindersViewTests`, `SessionRowActionTests`,
+`SessionSidebarOutlineTests`).
 
 ---
 

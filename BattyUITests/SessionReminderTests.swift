@@ -2,10 +2,11 @@
 
 import XCTest
 
-/// Session Reminders (#0514) and the Quick Reminder bar (#0631). Time never passes on its own here: the app is
-/// launched with `BATTY_UI_TEST_REMINDER_CLOCK=manual`, which freezes the
-/// Reminder clock, and a test moves it with the test-only Command Palette
-/// entries ("UI Test: Advance Reminder Clock by ...").
+/// Session Reminders (#0514) and the Quick Reminder bar (#0631): keys, focus
+/// and menus. Time never passes here: the app is launched with
+/// `BATTY_UI_TEST_REMINDER_CLOCK=manual`, which freezes the Reminder clock.
+/// The rest is in BattyKit's `RemindersViewTests` and
+/// `AppStateStoreReminderTests`.
 ///
 /// Runs only through `tools/run-ui-tests-vm.sh`, never on a host Mac.
 nonisolated final class SessionReminderTests: XCTestCase {
@@ -66,11 +67,6 @@ nonisolated final class SessionReminderTests: XCTestCase {
     @MainActor
     private func barText(in app: XCUIApplication) -> XCUIElement { element("reminder-bar.text", in: app) }
 
-    @MainActor
-    private func barRow(_ suffix: String, in app: XCUIApplication) -> XCUIElement {
-        element("reminder-bar.row.\(suffix)", in: app)
-    }
-
     /// Chooses `item` from the row's context menu: "Remind Me…",
     /// "Edit Reminder…" or "Cancel Reminder".
     @MainActor
@@ -112,47 +108,11 @@ nonisolated final class SessionReminderTests: XCTestCase {
                       "\(title) must be selected")
     }
 
-    @MainActor
-    private func advanceClock(_ phrase: String, in app: XCUIApplication) {
-        app.typeKey("p", modifierFlags: [.command, .shift])
-        let palette = app.descendants(matching: .any).matching(identifier: "command-palette.root").firstMatch
-        XCTAssertTrue(palette.waitForExistence(timeout: 5))
-        palette.typeText("UI Test: Advance Reminder Clock by \(phrase)")
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
-        XCTAssertTrue(waitFor({ !palette.exists }, timeout: 5), "The palette must close after running the entry")
-    }
-
-    @MainActor
-    private func openBellFeed(in app: XCUIApplication) {
-        app.typeKey("b", modifierFlags: [.command, .shift])
-        XCTAssertTrue(
-            app.descendants(matching: .any).matching(identifier: "bell-feed.list").firstMatch.waitForExistence(timeout: 5)
-                || app.popovers.firstMatch.waitForExistence(timeout: 5),
-            "The Bell Feed must open")
-    }
-
-    /// Rows in the open Bell Feed.
-    @MainActor
-    private func bellFeedEntryCount(in app: XCUIApplication) -> Int {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'bell-feed-entry.'"))
-            .count
-    }
-
-    @MainActor
-    private func focusedPaneIndex(in app: XCUIApplication) -> Int? {
-        let panes = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'pane-terminal.'"))
-        for i in 0..<panes.count where panes.element(boundBy: i).label == "focused" {
-            return i
-        }
-        return nil
-    }
-
     // MARK: - Tests
 
     /// Remind Me… from the row's context menu opens the bar; typed text and
-    /// Return set a Reminder that carries the text.
+    /// Return set a Reminder that carries the text. The Session menu then
+    /// offers to edit or cancel it, and Cancel Reminder does.
     @MainActor
     func testRemindMeFromContextMenuShowsPendingBadge() throws {
         let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
@@ -166,6 +126,13 @@ nonisolated final class SessionReminderTests: XCTestCase {
         XCTAssertTrue(reminderState("Alpha", in: app)?.contains("check the deploy") == true,
                       "The row must carry the text, got: \(String(describing: reminderState("Alpha", in: app)))")
         XCTAssertNil(reminderState("Session 1", in: app), "Only the Session that was targeted gets a Reminder")
+
+        let menuBar = app.menuBars.firstMatch
+        menuBar.menuBarItems["Session"].click()
+        XCTAssertTrue(menuBar.menuItems["Edit Reminder\u{2026}"].waitForExistence(timeout: 5), "The Session menu must offer Edit Reminder… while one is pending")
+        XCTAssertFalse(menuBar.menuItems["Remind Me\u{2026}"].exists)
+        menuBar.menuItems["Cancel Reminder"].click()
+        XCTAssertTrue(waitFor({ self.reminderState("Alpha", in: app) == nil }, timeout: 5), "Cancel Reminder must remove the Reminder")
     }
 
     /// ⇧⌘R opens the bar with the cursor already in its field: typing with
@@ -225,21 +192,6 @@ nonisolated final class SessionReminderTests: XCTestCase {
         XCTAssertTrue(reminderState("Alpha", in: app)?.contains("picked") == true)
     }
 
-    /// The picker's default button is rightmost, with Back to its left.
-    @MainActor
-    func testPickerSetButtonIsRightOfBack() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
-
-        openBarWithShortcut(in: app)
-        app.typeKey("6", modifierFlags: .command)
-        let set = element("reminder-bar.pick.set", in: app)
-        let back = element("reminder-bar.pick.back", in: app)
-        XCTAssertTrue(set.waitForExistence(timeout: 5), "⌘6 must show the picker's Set button")
-        XCTAssertTrue(back.exists, "the picker has no Back button")
-        XCTAssertGreaterThanOrEqual(set.frame.minX, back.frame.maxX, "Set at \(set.frame) is not right of Back at \(back.frame)")
-    }
-
     /// Escape closes the bar and sets nothing.
     @MainActor
     func testEscapeClosesTheBarAndSetsNothing() throws {
@@ -251,75 +203,6 @@ nonisolated final class SessionReminderTests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(waitFor({ !self.bar(in: app).exists }, timeout: 5), "Escape must close the bar")
         XCTAssertNil(reminderState("Alpha", in: app))
-    }
-
-    /// On a pending Reminder the bar opens in edit mode with the text, and
-    /// Return on the highlighted Keep row changes only the text.
-    @MainActor
-    func testEditModeKeepsTheDueTimeAndUpdatesTheText() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
-
-        openBarWithShortcut(in: app)
-        app.typeText("a")
-        app.typeKey("2", modifierFlags: .command)
-        XCTAssertTrue(waitFor({ self.hasPendingReminder("Alpha", in: app) }, timeout: 5))
-        let before = try XCTUnwrap(reminderState("Alpha", in: app))
-        let phrase = try XCTUnwrap(before.components(separatedBy: " \u{2014} ").first)
-
-        openBarWithShortcut(in: app)
-        XCTAssertEqual(barText(in: app).value as? String, "a", "Edit mode must prefill the text")
-        XCTAssertTrue(barRow("keep", in: app).exists, "Edit mode must offer Keep")
-        app.typeKey("a", modifierFlags: .command)
-        setReminder("b", in: app)
-
-        XCTAssertTrue(waitFor({ self.reminderState("Alpha", in: app)?.hasSuffix("\u{2014} b") == true }, timeout: 5),
-                      "The text must change, got: \(String(describing: reminderState("Alpha", in: app)))")
-        XCTAssertEqual(reminderState("Alpha", in: app)?.components(separatedBy: " \u{2014} ").first, phrase,
-                       "Keep must not move the due time")
-    }
-
-    /// The edit bar's Remove Reminder row cancels it.
-    @MainActor
-    func testRemoveReminderRowCancelsIt() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
-
-        openBarWithShortcut(in: app)
-        setReminder("to remove", in: app)
-        XCTAssertTrue(waitFor({ self.hasPendingReminder("Alpha", in: app) }, timeout: 5))
-
-        openBarWithShortcut(in: app)
-        let remove = barRow("remove", in: app)
-        XCTAssertTrue(remove.waitForExistence(timeout: 5))
-        remove.click()
-        XCTAssertTrue(waitFor({ !self.bar(in: app).exists }, timeout: 5))
-        XCTAssertTrue(waitFor({ self.reminderState("Alpha", in: app) == nil }, timeout: 5))
-    }
-
-    /// The Session menu offers a single Remind Me…, and Edit Reminder… plus
-    /// Cancel Reminder while one is pending.
-    @MainActor
-    func testSessionMenuOffersEditAndCancelWhilePending() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
-        let menuBar = app.menuBars.firstMatch
-
-        menuBar.menuBarItems["Session"].click()
-        XCTAssertTrue(menuBar.menuItems["Remind Me\u{2026}"].waitForExistence(timeout: 5))
-        XCTAssertFalse(menuBar.menuItems["In 15 Minutes"].exists, "No one-click preset may remain")
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-
-        openBarWithShortcut(in: app)
-        setReminder("menu check", in: app)
-        XCTAssertTrue(waitFor({ self.hasPendingReminder("Alpha", in: app) }, timeout: 5))
-
-        menuBar.menuBarItems["Session"].click()
-        XCTAssertTrue(menuBar.menuItems["Edit Reminder\u{2026}"].waitForExistence(timeout: 5))
-        XCTAssertTrue(menuBar.menuItems["Cancel Reminder"].exists)
-        XCTAssertFalse(menuBar.menuItems["Remind Me\u{2026}"].exists)
-        menuBar.menuItems["Cancel Reminder"].click()
-        XCTAssertTrue(waitFor({ self.reminderState("Alpha", in: app) == nil }, timeout: 5))
     }
 
     /// The Command Palette's Remind Me… closes the palette and opens the bar,
@@ -368,129 +251,6 @@ nonisolated final class SessionReminderTests: XCTestCase {
         XCTAssertTrue(waitFor({ self.hasPendingReminder("Alpha", in: app) }, timeout: 5))
         let state = reminderState("Alpha", in: app)
         XCTAssertTrue(state?.hasSuffix("\u{2014} replaced") == true, "Typing must replace the suggestion, got: \(String(describing: state))")
-    }
-
-    /// A Reminder adds only a fixed-size glyph to its Sidebar row: the row
-    /// keeps its height while the Reminder is pending, after it fires and
-    /// once it is acknowledged.
-    @MainActor
-    func testSidebarRowHeightDoesNotChangeWithAReminder() throws {
-        let app = launch(script: [
-            ["intent": "createSession", "name": "Alpha"],
-            ["intent": "createSession", "name": "Beta"],
-        ])
-        defer { app.terminate() }
-
-        let baseline = BattyUITestHarness.sessionRow(named: "Alpha", in: app).frame.height
-        XCTAssertGreaterThan(baseline, 0)
-        func rowHeight() -> CGFloat { BattyUITestHarness.sessionRow(named: "Alpha", in: app).frame.height }
-
-        openBarFromContextMenu(onRowNamed: "Alpha", in: app)
-        app.typeText("height")
-        app.typeKey("1", modifierFlags: .command)
-        XCTAssertTrue(waitFor({ !self.bar(in: app).exists }, timeout: 5), "⌘1 must commit and close the bar")
-        XCTAssertTrue(waitFor({ self.hasPendingReminder("Alpha", in: app) }, timeout: 5))
-        XCTAssertEqual(rowHeight(), baseline, accuracy: 0.5, "A pending Reminder must not change the row height")
-
-        advanceClock("five minutes", in: app)
-        XCTAssertTrue(waitFor({ self.reminderState("Alpha", in: app) == "reminder due" }, timeout: 5))
-        XCTAssertEqual(rowHeight(), baseline, accuracy: 0.5, "A fired Reminder must not change the row height")
-
-        selectRow("Alpha", in: app)
-        XCTAssertTrue(waitFor({ self.reminderState("Alpha", in: app) == nil }, timeout: 5))
-        XCTAssertEqual(rowHeight(), baseline, accuracy: 0.5, "An acknowledged Reminder must not change the row height")
-    }
-
-    /// Cancel Reminder removes the badge, and the clock passing afterwards
-    /// records nothing in the Bell Feed.
-    @MainActor
-    func testCancelRemovesTheBadgeAndNothingFiresLater() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
-
-        openBarFromContextMenu(onRowNamed: "Alpha", in: app)
-        setReminder("cancel me", in: app)
-        XCTAssertTrue(waitFor({ self.hasPendingReminder("Alpha", in: app) }, timeout: 5))
-
-        chooseFromContextMenu("Cancel Reminder", onRowNamed: "Alpha", in: app)
-        XCTAssertTrue(waitFor({ self.reminderState("Alpha", in: app) == nil }, timeout: 5),
-                      "Cancel Reminder must remove the Reminder state from the row")
-
-        advanceClock("two hours", in: app)
-        XCTAssertNil(reminderState("Alpha", in: app), "A cancelled Reminder must never come due on the row")
-        openBellFeed(in: app)
-        XCTAssertEqual(bellFeedEntryCount(in: app), 0, "A cancelled Reminder must not reach the Bell Feed")
-        XCTAssertNil(reminderState("Alpha", in: app))
-    }
-
-    /// A Reminder on a Session the user is not looking at fires without
-    /// reaching the Bell Feed and marks the Session's row due; selecting the
-    /// row clears it and leaves the previously focused Pane focused.
-    @MainActor
-    func testFiredReminderStaysOutOfTheFeedAndMarksTheSidebarRow() throws {
-        let app = launch(script: [
-            ["intent": "createSession", "name": "Alpha"],
-            ["intent": "splitHorizontal"],
-            ["intent": "createSession", "name": "Beta"],
-        ])
-        defer { app.terminate() }
-
-        // Alpha has two Panes with the second focused; Beta is selected.
-        app.descendants(matching: .any).matching(identifier: "session-row.Alpha").firstMatch.click()
-        XCTAssertTrue(waitFor({ self.focusedPaneIndex(in: app) == 1 }, timeout: 5),
-                      "Setup: Alpha's second Pane must be focused")
-        BattyUITestHarness.sessionRow(named: "Beta", in: app).click()
-
-        openBarFromContextMenu(onRowNamed: "Alpha", in: app)
-        app.typeText("back to Alpha")
-        app.typeKey("1", modifierFlags: .command)
-        XCTAssertTrue(waitFor({ !self.bar(in: app).exists }, timeout: 5), "⌘1 must commit and close the bar")
-        XCTAssertTrue(waitFor({ self.hasPendingReminder("Alpha", in: app) }, timeout: 5),
-                      "Row value after ⌘1: \(String(describing: BattyUITestHarness.sessionRow(named: "Alpha", in: app).value))")
-
-        advanceClock("five minutes", in: app)
-
-        XCTAssertTrue(waitFor({ self.reminderState("Alpha", in: app) == "reminder due" }, timeout: 5),
-                      "A fired Reminder must show as due on the row")
-        openBellFeed(in: app)
-        XCTAssertTrue(app.staticTexts["No bell events"].firstMatch.waitForExistence(timeout: 5),
-                      "A fired Reminder must leave the Bell Feed empty")
-        XCTAssertEqual(bellFeedEntryCount(in: app), 0, "A fired Reminder must not add a Bell Feed row")
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-
-        let alphaRow = BattyUITestHarness.sessionRow(named: "Alpha", in: app)
-        alphaRow.click()
-        XCTAssertTrue(waitFor({ (alphaRow.value as? String)?.hasPrefix("selected") == true }, timeout: 5),
-                      "Clicking the row must select Alpha")
-        XCTAssertEqual(focusedPaneIndex(in: app), 1, "Selecting Alpha must leave its focused Pane where it was")
-        XCTAssertTrue(waitFor({ self.reminderState("Alpha", in: app) == nil }, timeout: 5),
-                      "Visiting the Session must clear the due state")
-    }
-
-    /// Closing the Session cancels its Reminder: nothing is recorded when
-    /// the clock passes the due time.
-    @MainActor
-    func testClosingTheSessionCancelsItsReminder() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
-
-        openBarFromContextMenu(onRowNamed: "Alpha", in: app)
-        app.typeText("closing")
-        app.typeKey("1", modifierFlags: .command)
-        XCTAssertTrue(waitFor({ self.hasPendingReminder("Alpha", in: app) }, timeout: 5), "⌘1 must set the Reminder")
-
-        BattyUITestHarness.sessionRow(named: "Alpha", in: app).rightClick()
-        // The menu bar's File > Close is also titled "Close" and closes the
-        // window, quitting the app; take the item from the row's context menu.
-        let close = rowContextMenu(in: app).menuItems["Close"].firstMatch
-        XCTAssertTrue(close.waitForExistence(timeout: 5), "A right-click on a row with a pending Reminder must open its context menu")
-        close.click()
-        XCTAssertTrue(waitFor({ !BattyUITestHarness.sessionRow(named: "Alpha", in: app).exists }, timeout: 5),
-                      "Close must remove the Session")
-
-        advanceClock("five minutes", in: app)
-        openBellFeed(in: app)
-        XCTAssertEqual(bellFeedEntryCount(in: app), 0, "A closed Session's Reminder must never fire")
     }
 
     /// Opens the Rename Session sheet on `title`'s row and waits for its
