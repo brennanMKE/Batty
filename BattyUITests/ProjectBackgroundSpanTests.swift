@@ -147,7 +147,8 @@ nonisolated final class ProjectBackgroundSpanTests: ProjectsUITestCase {
             if let theme { project["theme"] = theme }
             return project
         }
-        let logs: [String: Any] = ["type": "pane", "pane": ["kind": "logs", "tabs": [[String: Any]](), "predicate": "process == \"Batty Beta\"", "level": "debug"]]
+        // Not Batty's own messages: showing them makes more of them.
+        let logs: [String: Any] = ["type": "pane", "pane": ["kind": "logs", "tabs": [[String: Any]](), "predicate": "process == \"WindowServer\"", "level": "default"]]
         let views = ProjectFixture.split("horizontal", [
             ProjectFixture.split("vertical", [ProjectFixture.terminal(), ProjectFixture.view("git-status", repository: ".")]),
             ProjectFixture.split("vertical", [ProjectFixture.view("system-metrics"), logs]),
