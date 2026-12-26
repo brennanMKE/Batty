@@ -984,6 +984,8 @@ what `pane output` reads, also after a relaunch. Anything else that arrives on i
 | `project-end` | A second device runs the Project and controls one Tab. `remote terminate --project` without and with `--force`; then opens the Project at once | Exit 4 and a list of all three with "Controlled from", nothing ended and control not lost. Then exit 0, one End, nothing runs, the Session is gone and the other device's stream has ended. The Open starts three new terminals; none of the old ones is in its run, by one start, in one Session |
 | `project-end-frozen` | `--force` while the server stands still (`SIGSTOP`); once more, and the server stops as soon as the End goes out | First exit 4, "Nothing was ended.", no End sent and all three run. Then one End, and exit code and list fit what runs: 0 and nothing, 4 and those listed, or 5 |
 | `project-commands` | Only in the VM. The second device starts the Project with commands, which the server types; Batty opens it twice | Each command wrote one line; Batty's own commands, which are others, wrote none |
+| `server-restart` | On a server of its own, two Tabs, one behind the other. The server is killed (`SIGKILL`) and started again on its folder while Batty Beta shows them; then the same with two new Tabs while Batty Beta is closed | Another process with the same address, key and folder, `restarts` 1 and 2, `lastStart` `restart`. Every Tab stays, and the last thing that the app's log says of it is that its terminal is gone, not that it reconnects. No Session came or went; the server's list stays empty and Batty Beta's log names no terminal that it made since; each program ran once; `remote list` reaches the server. The server's normal stop at the end removes its folder |
+| `project-server-restart` | Only in the VM. The second device started one Project with commands, which the server typed; Batty Beta started another one without any, and shows both when the server is killed and started again. Then that one is opened, twice | Both runs are `lost`, and the app's log says so by itself, not that they ended; nothing runs, and every Tab stays. The opened one is back in the same Session with three new terminals of one start; the other one stays as it was; each command wrote one line, and Batty's own, which are others, wrote none |
 | `server-gone` | Ends the server for good | After its last try the Tab stays and says so; `ping` answers; `unreachable`; the server left no folder and no shell |
 | `view-only` | A new server with `--permissions observeOthers,observeLocal` | `remote open` is refused with `cant-create` and makes nothing; `createDenied`; a terminal made on the server can be observed, not controlled |
 
@@ -1013,6 +1015,18 @@ first runs one more command, sent by `belfry-beta send`, for the same reason.
 tells a start from a question; that is why those Projects have twelve Tabs with long names. **Not covered:** ⌘T
 (neither `batty tab new` nor `batty remote open` makes a terminal of the Project), and a server without running Projects, because no Belfry with
 `test-server` is that old (both came with 0.4.0). `RemoteProjectRunOpenTests` has both.
+
+**A server that restarts** (#1310) needs Belfry 0.4.4 or later: its ready line lists `testServer.restart`. With an older one
+(`--belfry v0.4.2`) `server-restart` and `project-server-restart` touch nothing and are listed under `notRun` with the reason.
+They never count as passed: a run of nothing else ends `ERROR (nothing was tested: …)`, and no commit is recorded as green. The
+checker compares the reason with the ready line. The server is killed only by the pid of its own ready line, and only while that
+process's command line is that of the run's own test server and, on this Mac, its parent is the process that the runner started it
+with; it is started again with `test-server --json --restart <folder>`
+on the folder that the run noted. That folder has the server's key (`test-server.json`). When a run stops between the two, the
+next step removes it (`remote-loop-helper.py home`): `recover`, the cleanup at the end, or after a `kill -9` the next run.
+The results never get that file or a pairing code, and `collect/no-server-secrets` fails if they do. If another program took the
+port meanwhile, the scenario is an ERROR with what the server said. An Open that brings commands back asks the user, so the
+loop doesn't cover it: `ProjectStartAgainTests` does.
 
 What a Tab says about its connection isn't in the CLI's JSON yet (part B), so waits for "dropped" and "live"
 read the app's log stream (`server/stream.log`), by terminal id.
@@ -1048,7 +1062,7 @@ all of them can need more than that. Then run the `project-…` ones by name, in
 **Output:** `build/remote-loop/<run-id>/`: `result.json`, `summary.txt`, `run.txt`, `host/` (step output,
 `tart-run.log`), `setup/` (`build.log`, `broker-diagnostics.log`), one folder per scenario (`<call>.json`,
 `.err`, `.rc`, `meta.json`, `screen.png`) and `collect/` (`app.log`, `crashes/`, `defaults.txt`).
-`result.json` lists the scenarios that didn't run, and why, under `notRun`.
+`result.json` lists the scenarios that didn't run, and why, under `notRun`; one that was asked for has `asked`.
 
 **An app that doesn't answer.** When Batty doesn't get to a `batty` call in time (exit 13), its main thread took no turn
 for about 5 s, and the scenario stops. In the VM its results then have `app-sample-waiting-<call>.txt` (what each thread of the
@@ -1122,6 +1136,9 @@ since each takes about two minutes; a server makes only six new terminals a minu
 others: they restart the app and freeze or end the server, which ends an open question. `notRun` says that it was
 left out. The VM runner always runs them.
 
+**`server-restart` runs here only by name,** not with `--full`. `project-server-restart` doesn't run here at all, since the server
+types commands into a login shell.
+
 **The `project-…` scenarios run in the VM, not here.** They save Projects in Batty Beta and bring it to the front, and
 the user's authorization for this Mac (`AGENTS.md`) doesn't cover that. `--full` leaves them out, and one asked for by
 name is refused. Only when the user has said yes to it:
@@ -1149,6 +1166,7 @@ one left has ended, and opens Batty Beta again if `--app` had closed it:
 - the Tabs it opened, and the second Session of `requests`, which goes with its Tab. A run stopped while it
   opens finds it by its folder's name. It doesn't touch the others.
   The notification of `requests` can show on screen, under the user's settings for Batty Beta;
+- the folder of its test server, also when the run stopped while that server was down in `server-restart`;
 - Batty Beta itself: it is restarted a few times, in the background, and at the end runs or not as before.
 
 If something can't be put back, the run says `NOT UNDONE` and can't end PASSED. It keeps what it needs for that,

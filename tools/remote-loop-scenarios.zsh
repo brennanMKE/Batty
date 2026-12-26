@@ -142,23 +142,76 @@ wait_for() {  # wait_for <secs> <state in words> <command...>
   until "$@" >/dev/null 2>&1; do (( SECONDS < deadline )) || err "timeout: $what"; sleep 0.5; done
 }
 
+# The run's own test server and nothing else, by its command line: a new one, or one that
+# was started again on the home that this run noted.
+is_test_server() {
+  local command=$(/bin/ps -wwo command= -p "$1") home=$(state home)
+  [[ "$command" == *" test-server --json --instance test-loop-"* ]] || [[ -n "$home" && "$command" == *" test-server --json --restart $home" ]]
+}
+# The ready line without the pairing codes.
+save_ready() {
+  /usr/bin/python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1])); d.pop("pairingCode"); d.pop("pairingCodes", None); print(json.dumps(d))' "$STATE/ready.json" > "$D/$1.json"
+}
+ready_field() { /usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$STATE/ready.json" "$1"; }
+# server_ready <name> [<home>]: the server that was just started serves and may be used. Its
+# ready line is saved as <name>.json. With <home> it has to be the one that was there before.
+server_ready() {
+  local f deadline=$(( SECONDS + 30 ))
+  until /usr/bin/grep -q '}$' "$STATE/ready.json" 2>/dev/null; do
+    (( SECONDS < deadline )) || err "timeout: the test server is ready${2:+ again ($(/usr/bin/tail -1 "$STATE/server.err" 2>/dev/null | /usr/bin/cut -c 1-200))}"
+    sleep 0.5
+  done
+  [[ -z "${2:-}" || "$(ready_field home)" == "$2" ]] || err "refusing: the server that was started again has another folder"
+  for f in address port pin socket pid home pairingCode; do keep $f "$(ready_field $f)"; done
+  save_ready "$1"
+  server_allowed
+}
+# The folder of a server that was killed stays, with the server's key in it.
+drop_home() { local home=$(state home); [[ -z "$home" ]] || /usr/bin/python3 -I "$HELPER" home "$home" "$(state socket)"; }
+
+# restart_offered: whether the run's server can be started again on its home. Belfry can since
+# 0.4.4. If not, nothing is touched, and remote-loop-check.py lists the scenario as not run.
+restart_offered() {
+  save_ready ready-before
+  test_json ready-before "'testServer.restart' in (d.get('capabilities') or [])" && return 0
+  print -r -- "this Belfry can't start its test server again on its home (no testServer.restart, which came with 0.4.4)" > "$D/not-run.txt"
+  return 1
+}
+# server_restart <n>: the run's server ends as in a crash and is started again on its home, with
+# its key, address, pairings and data and without its terminals. The relay stays. KILL and not
+# --keep-home, so that the normal stop at the end still deletes the home. Whoever stops in
+# between leaves the home that is noted, and drop_home removes it.
+server_restart() {
+  local pid=$(state pid) home=$(state home)
+  server_allowed
+  [[ "$pid" == <-> && -n "$home" ]] && is_test_server "$pid" || err "refusing: that isn't this run's own test server"
+  kill -KILL "$pid" || err "SIGKILL"
+  wait_for 20 "the server has ended" terminal_ended "$pid"
+  server_stop
+  /bin/rm -f "$STATE/ready.json"
+  server_start --json --restart "$home"
+  server_ready "ready-$1" "$home"
+}
+# server_left: stops the run's server in the usual way, and saves whether its home is gone.
+server_left() {
+  local home=$(state home)
+  server_stop
+  print -r -- "{\"home\": $([[ -e "$home" ]] && print true || print false)}" > "$D/left.json"
+}
+
 # real_server <kind> [<test-server arguments>...]: a new server in a home of its
 # own, paired through the relay into a new client folder, and Batty Beta open with it.
 real_server() {
-  local kind=$1 home; shift
+  local kind=$1; shift
   quit_app
   relay_down
   server_stop
+  drop_home || err "the folder of the server before this one can't be removed"
   /bin/rm -rf "$STATE"
   /bin/mkdir -m 700 -p "$STATE" "$STATE/client" "$STATE/terminals"
   server_start --json --instance "test-loop-$kind" "$@"
-  wait_for 30 "the test server is ready" /usr/bin/grep -q '}$' "$STATE/ready.json"
-  for f in address port pin socket pid home pairingCode; do
-    keep $f "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$STATE/ready.json" $f)"
-  done
-  /usr/bin/python3 -I -c 'import json,sys
-d = json.load(open(sys.argv[1])); d.pop("pairingCode"); d.pop("pairingCodes", None); print(json.dumps(d))' "$STATE/ready.json" > "$D/ready.json"
-  server_allowed
+  server_ready ready
   relay_up
   print -r -- "$(state pairingCode)" | BELFRY_CLIENT_HOME="$STATE/client" tmo 40 "$BELFRY" hosts pair "127.0.0.1:$RELAY_PORT" --pin - --key-pin "$(state pin)" --json \
     > "$D/pair.json" 2> "$D/pair.err" || err "pairing with the test server failed: $(/usr/bin/tail -1 "$D/pair.err")"
@@ -880,6 +933,59 @@ project_relaunch_away() {
   project_over
 }
 
+# The run's server restarts under two Projects that Batty Beta shows. The other device started
+# the first, with commands that the server typed and that count. Batty Beta started the second,
+# without any, and brings it back when it is opened again.
+said_lost() { /usr/bin/tail -c "+$(( since + 1 ))" "$STREAM" | /usr/bin/grep -aF "project $1 of session" | /usr/bin/grep -aqF "isn't running any more; started again false, lost true"; }
+project_server_restart() {
+  local n kept=() back=() kept_session back_session
+  # The server types into the login shell, whose history keeps it.
+  [[ "$(/usr/sbin/sysctl -n kern.hv_vmm_present 2>/dev/null)" == 1 ]] || err "refusing: only in the VM"
+  restart_offered || return 0
+  second_device serverrestart
+  save_ready ready-0
+  project_with_commands kept "echo ran >> '$STATE/typed-again'" "echo ran >> '$STATE/typed-again'" "echo ran >> '$STATE/typed-again'"
+  project_file commands
+  other_device_starts
+  for n in 1 2 3; do wait_for 30 "the server has typed command $n" test -s "$project_dir/ran-$n"; done
+  project_open kept
+  project_live kept-remote 3
+  project_server kept-server
+  kept=("$project" "$project_id" "$project_dir"); kept_session=$session
+  project_new back "$PROJECT_TABS"
+  project_open back
+  project_live back-remote 3
+  project_server back-server
+  back=("$project" "$project_id" "$project_dir"); back_session=$session
+  record before list --json
+  mark
+  server_restart 1
+  # Batty Beta finds out by itself: \`remote list\` would ask the server for it.
+  wait_for 130 "Batty Beta says that the server lost the first Project" said_lost "${kept[2]}"
+  wait_for 130 "Batty Beta says that the server lost the second Project" said_lost "${back[2]}"
+  # Whatever starts by itself does so in these seconds.
+  sleep 10
+  record after list --json
+  project_server back-server-after
+  project_id=${kept[2]}; project_server kept-server-after
+  project=${back[1]} project_id=${back[2]} project_dir=${back[3]}
+  project_open back-again
+  project_live back-remote-again 3
+  project_server back-server-again
+  # And it is only shown now.
+  project_open back-third
+  sleep 10
+  project_server back-server-third
+  project_id=${kept[2]}; project_server kept-server-third
+  /usr/bin/tail -c "+$(( since + 1 ))" "$STREAM" | /usr/bin/grep -aF ":AppStateStore+RunRestore] project " > "$D/over.txt"
+  for n in 1 2 3; do /bin/cp "${kept[3]}/ran-$n" "$D/starts-$n.txt"; done
+  print -r -- "{\"typedAgain\": $([[ -e "$STATE/typed-again" ]] && print true || print false)}" > "$D/typed.json"
+  record kept-closed session close --session "$kept_session" --json
+  record back-closed session close --session "$back_session" --json
+  server_left
+  real_server loop
+}
+
 project_scenario() {
   local holding project project_id project_dir session one pid what holder n held free tab
   case "$1" in
@@ -936,6 +1042,7 @@ project_scenario() {
   project-relaunch-closed) project_relaunch_closed ;;
   project-relaunch-ended) project_relaunch_ended ;;
   project-relaunch-away) project_relaunch_away ;;
+  project-server-restart) project_server_restart ;;
   project-ended)
     project_new ended "$PROJECT_TABS"
     project_open first
@@ -1194,6 +1301,49 @@ print(json.dumps({"root": {"kind": "terminal", "tabs": [{"title": f"Tab {n} " + 
     project_over
     real_server loop ;;
   esac
+}
+
+# The run's server restarts twice, with two Tabs on it: once while Batty Beta shows them, and
+# once while it is closed. With a server of its own, so no other scenario loses a terminal.
+server_restarts() {
+  local n one behind=() front=()
+  restart_offered || return 0
+  [[ -z "$(state tab)" ]] || record left-tab tab close --tab "$(state tab)" --json
+  real_server restart
+  save_ready ready-0  # ready.json is that of the last server, which comes after it
+  for n in 1 2; do
+    new_terminal "behind-$n-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+    behind=("$term" "$tab" "$dir")
+    new_terminal "front-$n-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+    front=("$term" "$tab" "$dir")
+    say "$dir" 1
+    wait_screen "started-$n" "$tab" "$dir"
+    print -r -- "{\"behind\": [\"${behind[1]}\", \"${behind[2]}\"], \"front\": [\"${front[1]}\", \"${front[2]}\"]}" > "$D/ids-$n.json"
+    record "before-$n" list --json
+    record_belfry "server-before-$n" list --json
+    (( n == 1 )) || quit_app
+    mark
+    server_restart $n
+    for one in "${behind[3]}" "${front[3]}"; do
+      wait_for 20 "the terminal's program has ended" terminal_ended "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("pid", ""))' "$one/info.json")"
+    done
+    (( n == 1 )) || open_real
+    for one in "${behind[1]}" "${front[1]}"; do wait_event 90 "the Tab says that its terminal is gone" "$one" "stopped: gone|isn't listening: over"; done
+    # Whatever starts by itself, or tries again, does so in these seconds.
+    sleep 10
+    events "${behind[1]}" > "$D/events-behind-$n.txt"
+    events "${front[1]}" > "$D/events-front-$n.txt"
+    /usr/bin/tail -c "+$(( since + 1 ))" "$STREAM" | /usr/bin/grep -aF ":RemoteTerminalBridge] " | /usr/bin/grep -aE " create(d| answered when repeated)" > "$D/made-$n.txt"
+    record "after-$n" list --json
+    record "remote-$n" remote list --json
+    record_belfry "server-after-$n" list --json
+    /bin/cp "${behind[3]}/starts" "$D/starts-behind-$n.txt"
+    /bin/cp "${front[3]}/starts" "$D/starts-front-$n.txt"
+    record "closed-behind-$n" tab close --tab "${behind[2]}" --json
+    record "closed-front-$n" tab close --tab "${front[2]}" --json
+  done
+  server_left
+  real_server loop
 }
 
 # After a scenario that stopped, wherever that was: closes what the run opened, and the
@@ -1512,6 +1662,7 @@ except Exception: print("")' "$D/created.json")
   unshown-ended) unshown_ended ;;
   unshown-many) unshown_many ;;
   unshown-question) unshown_question ;;
+  server-restart) server_restarts ;;
   project-*) project_scenario "$1" ;;
   child)
     main_terminal

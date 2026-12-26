@@ -14,6 +14,7 @@
     remote-loop-helper.py files save|back <folder> <file>...
     remote-loop-helper.py projects save <folder> <projects.json>
     remote-loop-helper.py projects back <folder> <projects.json> <run-folder>
+    remote-loop-helper.py home <home> <socket>
 
 `relay` passes bytes between 127.0.0.1:<listen-port> and the test server, so
 ending it is a dropped connection that leaves the server and its shells alone.
@@ -65,6 +66,11 @@ are those that weren't there before, aren't shared and have their folder on the 
 inside <run-folder>. When nothing else changed, the file gets its old bytes back.
 Otherwise somebody else changed a Project meanwhile, and only the run's own are removed.
 Approvals of startup commands are in the same file, in each Project.
+
+`home` removes the folder of a test server that was killed and not started again, which
+has the server's key. Nothing else: only a `belfry-test-` folder of this user's own that
+nobody else can enter, outside Application Support, of an instance `test-loop-…`, and only
+once nothing answers on its socket. One that is gone already is fine.
 """
 
 import json
@@ -75,6 +81,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import termios
@@ -280,26 +287,31 @@ def tell(folder, seconds, *words):
 
 
 def guard(owner, *command):
-    child = subprocess.Popen(command)
+    asked = False
 
-    def end(*_):
-        child.terminate()
-        # A process that a scenario froze can't end.
-        child.send_signal(signal.SIGCONT)
-        try:
-            child.wait(15)
-        except subprocess.TimeoutExpired:
-            child.kill()
-        sys.exit(0)
+    def ask(*_):
+        nonlocal asked
+        asked = True
 
+    # Before the command starts, or a signal in between would leave it running with nobody to end it.
     for one in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(one, end)
+        signal.signal(one, ask)
+    child = subprocess.Popen(command)
     while child.poll() is None:
         try:
             os.kill(owner, 0)
         except OSError:
-            end()
-        time.sleep(0.5)
+            asked = True
+        if asked:
+            child.terminate()
+            # A process that a scenario froze can't end.
+            child.send_signal(signal.SIGCONT)
+            try:
+                child.wait(15)
+            except subprocess.TimeoutExpired:
+                child.kill()
+            sys.exit(0)
+        time.sleep(0.1)
     sys.exit(child.returncode)
 
 
@@ -455,6 +467,40 @@ def projects(action, folder, path, run_folder=""):
     files("back", folder, path)
 
 
+def answers(path):
+    with socket.socket(socket.AF_UNIX) as one:
+        try:
+            one.connect(str(path))
+            return True
+        except OSError:
+            return False
+
+
+def remove_home(home, sock, seconds=20):
+    home = Path(home)
+    if not home.is_absolute() or not home.name.startswith("belfry-test-") or "/Library/Application Support/" in f"{home}/" or not sock.startswith(f"{home}/"):
+        sys.exit(f"{home} isn't a test server's folder")
+    try:
+        info = home.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        sys.exit(f"{home} isn't a folder that only this user can enter")
+    try:
+        instance = json.loads((home / "test-server.json").read_text())["instance"]
+    except (OSError, ValueError, KeyError, TypeError):
+        instance = None  # stopped before it was written
+    if instance is not None and not str(instance).startswith("test-loop-"):
+        sys.exit(f"{home} is the test server {instance}'s, not the loop's")
+    deadline = time.monotonic() + seconds
+    while answers(sock):
+        if time.monotonic() > deadline:
+            sys.exit(f"a test server still serves {home}")
+        # Not faster: one that stands still accepts nothing, and refuses once its queue is full.
+        time.sleep(1)
+    shutil.rmtree(home)
+
+
 def display_wait(path):
     """Whether a `sample` of the app shows a main thread that spent at least half of its time
     waiting for the window server to show a frame, as in a VM without a display."""
@@ -499,5 +545,7 @@ if __name__ == "__main__":
         files(*rest)
     elif what == "projects":
         projects(*rest)
+    elif what == "home":
+        remove_home(*rest)
     else:
         sys.exit(f"unknown: {what}")

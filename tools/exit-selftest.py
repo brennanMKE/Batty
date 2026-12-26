@@ -13,10 +13,11 @@ app, setting or file of the user is touched: run-remote-loop-beta.sh names its
 programs by absolute path, so the copy has the stand-ins' paths, and it isn't
 started when a real one is left in it.
 
-`loop-beta` runs one scenario, and again one that saves a Project in Batty Beta. It
+`loop-beta` runs one scenario, and again one that saves a Project in Batty Beta, and one
+whose server is killed and started again on its folder (struck around both restarts). It
 interrupts a run, or kills it with SIGKILL and starts the next one, at every 7th call
 of a stand-in, or every <n>th. --step 1 takes an hour, the default
-ten minutes. After that everything has to be as it was.
+twenty minutes. After that everything has to be as it was.
 
 It ends what it started and removes its folders on every way out, also after a
 signal, which `self` tests. It signals only processes that it started, by saved
@@ -564,6 +565,7 @@ elif verb == "remote open":
     os.mkdir(folder + "/out")
     for n in range(1, 20): open(f"{folder}/out/{n}.json", "w").write("{}")
     open(folder + "/info.json", "w").write("{}")
+    open(folder + "/starts", "w").write("1")
     print(json.dumps({"terminalID": f"term-{len(calls)}", "tabID": f"remote-{len(calls)}"}))
 elif verb == "pane output":
     print(json.dumps({"lines": [f"loop-{n}" for n in range(1, 30)]}))
@@ -571,16 +573,42 @@ os.makedirs(D + "/home/Library/Application Support/Batty Beta", exist_ok=True)
 with open(f"{D}/home/Library/Application Support/Batty Beta/terminal-layout.json", "w") as f: f.write(json.dumps({"windowsWithRemote": [{"tabs": [
     {"id": t["id"], **({"remote": {"serverPin": "PIN"}} if "term" in t else {})} for t in state("tabs")]}]}))
 """
+# Its folder goes with a normal stop, and stays when it is killed.
+SERVES = """#!/usr/bin/perl
+use POSIX ();
+$SIG{TERM} = sub { system("/bin/rm", "-rf", "@DIR@/tmp/belfry-test-x"); exit 0 };
+open(my $pids, ">>", "@DIR@/pids") or exit 1;
+syswrite $pids, "$$\\n";
+close $pids;
+POSIX::sigprocmask(POSIX::SIG_UNBLOCK(), POSIX::SigSet->new(POSIX::SIGTERM()));
+while (kill(0, @SELFTEST@) && -e "@DIR@/pids") { select undef, undef, undef, 0.2 }
+"""
 BELFRY = """
 if args[0] == "test-server":
+    import glob
+    home, again = D + "/tmp/belfry-test-x", args[2] == "--restart"
+    if again and (args[3] != home or not os.path.exists(home + "/test-server.json")): sys.exit("belfry-host-beta test-server: can't restart")
+    if again and os.path.exists(D + "/port-taken"): sys.exit("belfry-host-beta test-server: the port is taken")
+    if again and os.path.exists(D + "/restart-hangs"): time.sleep(60)
+    # From here on it ends as the real one does, and takes its folder with it.
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    if not again:
+        os.makedirs(home, mode=0o700)
+        open(home + "/test-server.json", "w").write(args[3])
+    restarts = state("restarts", (state("restarts") or 0) + 1 if again else 0)
+    if again:
+        # What Batty Beta finds out by itself.
+        for log in glob.glob(D + "/Batty/build/remote-loop/beta-*/server/stream.log"):
+            open(log, "a").write("".join(f"x terminal {t['term']} stopped: gone\\n" for t in state("tabs") if "term" in t))
     # The gateway writes these when it knows a server.
     G = D + "/home/Library/Application Support/co.sstools.Batty.beta/Belfry/"
     open(G + "paired-server-addresses.json", "w").write("the run's")
     open(G + "shared-store-import.json", "w").write("the run's")
-    print(json.dumps({"variant": "beta", "instance": args[3], "port": 47999, "address": "127.0.0.1:47999", "home": D + "/tmp/belfry-test-x",
+    can = {} if os.path.exists(D + "/old-belfry") else {"capabilities": ["testServer.handoff", "testServer.restart"]}
+    print(json.dumps({**can, "restarts": restarts, "lastStart": "restart" if again else "start", "keepsHome": False, "variant": "beta", "instance": open(home + "/test-server.json").read(), "port": 47999, "address": "127.0.0.1:47999", "home": D + "/tmp/belfry-test-x",
                       "socket": D + "/tmp/belfry-test-x/s", "pid": os.getpid(), "pin": "PIN", "pairingCode": "CODE"}), flush=True)
     open(D + "/state/pinned", "w").write(str(os.getpid()))
-    os.execv(D + "/bin/linger", ["linger", *args])
+    os.execv(D + "/bin/serves", ["serves", *args])
 run = state("run")
 if run and args[:2] == ["project", "status"]:
     shown = any(t.get("project") for t in state("tabs"))
@@ -603,6 +631,7 @@ def beta_bench(scripts, running):
     b.fifo = os.open("/dev/null", os.O_RDONLY)
     for name, text in {**BETA_STAND_INS, "belfry-beta": BELFRY}.items():
         b.stand_in(name, BETA_COUNT + text)
+    b.stand_in("serves", SERVES)
     b.stand_in("remote-loop-belfry.sh", f"#!/bin/zsh -f\nprint -r -- {b.dir}/bin\n", b.repo / "tools")
     for f in ("run-remote-loop-beta.sh", "remote-loop-scenarios.zsh", "remote-loop-helper.py", "exit-lib.zsh"):
         path = b.repo / "tools" / f
@@ -687,7 +716,10 @@ def beta_run(b, args, strike=None):
 
 
 def loop_beta(scripts, step):
-    plain, projects = ["--scenario", "create"], ["--with-projects-in-batty-beta", "--scenario", "project-start"]
+    def named(args):
+        return "".join(text for one, text in (("--app", ", --app"), ("project-start", ", a Project"), ("server-restart", ", a server that restarts")) if one in args)
+
+    restarts, plain, projects = ["--scenario", "server-restart"], ["--scenario", "create"], ["--with-projects-in-batty-beta", "--scenario", "project-start"]
     jobs = []
     for args, wanted in ((projects[1:], "refusing: project-start saves a Project"), (["--scenario", "create,project-dropped"], "refusing: project-dropped saves a Project"),
                          (["--full", "--abort", "project-start"], "--abort names no scenario of this run: project-start"),
@@ -702,17 +734,22 @@ def loop_beta(scripts, step):
             before = beta_state(b)
             p, out = beta_run(b, args(b))
             after = beta_state(b)
-            expect(f"loop-beta, a whole run{', --app' if '--app' in args(b) else ''}{', a Project' if 'project-start' in args(b) else ''}, app {'open' if running else 'closed'}",
+            expect(f"loop-beta, a whole run{named(args(b))}, app {'open' if running else 'closed'}",
                    {k: after[k] for k in after if after[k] != before[k]} or ("server —" not in "\n".join(out) and out) or ("NOT UNDONE" in "\n".join(out) and out))
             made = (b.dir / "count").read_text().splitlines()
             if "project-start" in args(b):
                 result = json.loads(next((b.repo / "build/remote-loop").glob("beta-*/result.json")).read_text())
                 saved = [call for call in made if call.startswith("batty project create")]
                 expect("loop-beta, a Project was saved, opened and closed", [] if len(saved) == 1 and "error" not in result["scenarios"][0] else [saved, result["scenarios"][0].get("error")])
+            if "server-restart" in args(b):
+                again = [call for call in made if call.startswith("belfry-beta test-server --json --restart")]
+                expect("loop-beta, the server restarted twice, and nothing stopped", [] if len(again) == 2 and not any(", stopped: " in line for line in out) else [again, out[-6:]])
             return made
 
-    def struck(at, how, args, running):
+    def struck(at, how, args, running, flag=None):
         with beta_bench(scripts, running) as b:
+            if flag:
+                (b.dir / flag).touch()
             before = beta_state(b)
             p, out = beta_run(b, args(b), (at, how))
             call = (b.dir / "count").read_text().splitlines()[at - 1:at]
@@ -738,7 +775,7 @@ def loop_beta(scripts, step):
             kept = b.home / "Library/Application Support/Batty Remote Loop"
             if kept.exists() and [f.name for f in kept.iterdir() if f.name not in ("Batty Beta.app", "new.app", "old.app")]:
                 problems.append([f.name for f in kept.iterdir()])
-            expect(f"loop-beta{', --app' if '--app' in args(b) else ''}{', a Project' if 'project-start' in args(b) else ''}, {how.name} at call {call}", problems)
+            expect(f"loop-beta{named(args(b))}{f' ({flag})' if flag else ''}, {how.name} at call {call}", problems)
 
     plain_args, project_args, app_args = (lambda b: plain), (lambda b: projects), (lambda b: ["--app", str(b.dir / "new/Batty Beta.app"), *plain])
     with beta_bench(scripts, False) as b:
@@ -754,6 +791,15 @@ def loop_beta(scripts, step):
         p = b.start("tools/alone.sh", *plain)
         out = b.end(p)[1]
         expect("loop-beta, started by a process that has ended", [] if any("server —" in line for line in out) else out[-2:])
+    with beta_bench(scripts, True) as b:
+        (b.dir / "old-belfry").touch()
+        before = beta_state(b)
+        p, out = beta_run(b, restarts)
+        made, after = (b.dir / "count").read_text(), beta_state(b)
+        problems = [f"{k}: {after[k]}" for k in after if after[k] != before[k]]
+        if p.returncode != 2 or "nothing was tested: server-restart" not in out[-1] or "--restart" in made or "batty remote open" in made:
+            problems.append((p.returncode, out[-3:]))
+        expect("loop-beta, a Belfry that can't restart its server", problems)
     made = calls(plain_args, True)
     calls(plain_args, False)
     whole, swapped = len(made), len(calls(app_args, True))
@@ -771,6 +817,21 @@ def loop_beta(scripts, step):
     print(f"with a Project it makes {len(with_project)} calls, and saves it at the {first}th")
     for at in sorted(at_project | set(range(first, len(with_project) + 1, step))):
         jobs += [(at, how, project_args, True) for how in (INTERRUPTS[at % 3], signal.SIGKILL)]
+    # Its server is killed and started again, twice: at each call from a while before to a while after.
+    restarted = calls(lambda b: restarts, True)
+    at_restart = [n for n, call in enumerate(restarted, 1) if call.startswith("belfry-beta test-server --json --restart")]
+    print(f"with restarts it makes {len(restarted)} calls, and restarts at {at_restart}")
+    for at in sorted({n for one in at_restart for n in range(one - 7, one + 6)}):
+        jobs += [(at, how, lambda b: restarts, True) for how in (INTERRUPTS[at % 3], signal.SIGKILL)]
+    # The runner hears a signal up to half a second later, when the server serves again. So here it
+    # doesn't, and only its folder is there.
+    jobs += [(at_restart[0], how, lambda b: restarts, True, "restart-hangs") for how in (*INTERRUPTS, signal.SIGKILL)]
+    with beta_bench(scripts, True) as b:
+        (b.dir / "port-taken").touch()
+        before = beta_state(b)
+        p, out = beta_run(b, restarts)
+        after = beta_state(b)
+        expect("loop-beta, the server's port is taken when it restarts", [f"{k}: {after[k]}" for k in after if after[k] != before[k]] + ([] if p.returncode == 2 and "the port is taken" in out[-1] else out[-3:]))
     for at in range(1, swapped - whole + 20, min(step, 3)):
         jobs += [(at, how, app_args, True) for how in (signal.SIGINT, signal.SIGKILL)]
     with ThreadPoolExecutor(3) as pool:

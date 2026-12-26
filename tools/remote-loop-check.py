@@ -19,6 +19,10 @@ the run; when it passes, the run is FAILED until its line here is removed.
 Everything read from the guest is data: it is printed as a JSON string, with
 control characters escaped and cut to a fixed length.
 
+A scenario that this Belfry can't run says so in its `not-run.txt`. It is listed under
+`notRun` with the reason, if the server's own ready line agrees, and never counts as
+passed: a run in which nothing else ran is an ERROR.
+
 --expect replaces the expected value of one check, to prove in a real run that
 the check can fail. A run with --expect never ends as PASSED.
 """
@@ -1340,6 +1344,117 @@ def project_commands(s):
     p.shown("remote-again", "server-again")
 
 
+# --- A server that is started again on its home (#1310) ------------------------------
+#
+# It keeps its key, address, pairings and data and loses its terminals. Its list starts
+# empty then, so whatever is in it afterwards was started since.
+
+RESTART = "testServer.restart"
+TAB_SAYS = re.compile(r"\b(dropped; reconnect|opening as|live as|unreachable; |reconnecting now|connecting anew|created|stopped: \S+|isn't listening: \S+)")
+
+MADE = re.compile(r":RemoteTerminalBridge\] .* terminal (\S+) create(?:d| answered when repeated)\b")
+
+
+def restarted(s, n):
+    """The same server for everyone who knows it, but another process, started for the nth time."""
+    before, after = s.load("ready-0.json"), s.load(f"ready-{n}.json")
+    s.check(f"restart-{n}", [after.get("restarts"), after.get("lastStart"), after.get("pid") not in [s.load(f"ready-{one}.json").get("pid") for one in range(n)]], [n, "restart", True], needed=True)
+    same = ("address", "pin", "home", "instance", "socket")
+    s.check(f"same-server-{n}", [after.get(key, MISSING) == before.get(key) for key in same], [True] * len(same))
+
+
+def session_ids(tree):
+    """Window by window, also those without a Tab."""
+    return [[one.get("id") for one in rows(w.get("sessions"))] for w in rows(tree.get("windows"))]
+
+
+def server_restart(s):
+    ready = s.load("ready-0.json")
+    s.check("first-start", [ready.get("restarts"), ready.get("lastStart"), ready.get("keepsHome")], [0, "start", False])
+    for n in (1, 2):
+        restarted(s, n)
+        ids = s.load(f"ids-{n}.json")
+        both = [ids.get("behind"), ids.get("front")]
+        before, after = s.reply(f"before-{n}"), s.reply(f"after-{n}")
+        active = [pane.get("activeTabID") for pane in panes(before)]
+        s.check(f"one-behind-{n}", [tab in active for _, tab in both], [False, True], needed=True)
+        s.check(f"ran-before-{n}", on_server(s, f"server-before-{n}"), sorted(terminal for terminal, _ in both), needed=True)
+        s.check(f"nothing-started-{n}", on_server(s, f"server-after-{n}"), [])
+        # Nor anything that has ended already: Batty Beta logs each terminal that it makes.
+        made = [found[1] for line in s.text(f"made-{n}.txt").split("\n") if (found := MADE.search(line))]
+        s.check(f"nothing-made-{n}", [one for one in made if one not in [terminal for terminal, _ in both]], [])
+        s.check(f"tabs-{n}", tabs(after), tabs(before))
+        s.check(f"sessions-{n}", session_ids(after), session_ids(before))
+        for name in ("behind", "front"):
+            said = [found[1] for line in s.text(f"events-{name}-{n}.txt").split("\n") if ":RemoteTerminalBridge] " in line and (found := TAB_SAYS.search(line))]
+            s.check(f"{name}-says-gone-{n}", said[-1:] in (["stopped: gone"], ["isn't listening: over"]), True)
+            s.check(f"{name}-ran-once-{n}", lines_of(s, f"starts-{name}-{n}.txt"), 1)
+        # Batty Beta reaches it, with the key that it paired with.
+        remote = s.reply(f"remote-{n}")
+        s.check(f"reached-{n}", [rows(remote.get("errors")), rows(remote.get("terminals"))], [[], []])
+        for name in ("behind", "front"):
+            s.reply(f"closed-{name}-{n}")
+    s.check("home-left", s.load("left.json").get("home", MISSING), False)
+
+
+def project_server_restart(s):
+    restarted(s, 1)
+    kept, back = ProjectRuns(s, "kept"), ProjectRuns(s, "back")
+    s.check("other-started", [other_device(s).get(key) for key in ("started", "adopted")], [True, False])
+    kept.opened("kept", attached=True)
+    kept.shown("kept-remote", "kept-server")
+    back.started_once("back", "back-remote", "back-server")
+    said = s.text("over.txt").split("\n")
+    for p, name in ((kept, "kept"), (back, "back")):
+        s.check(f"{name}-lost", [p.run(f"{name}-server-after").get("state"), {slot.get("state") for slot in rows(p.run(f"{name}-server-after").get("slots"))} == {"lost"}], ["lost", True])
+        mine = [line for line in said if f"project {str(p.id).lower()} of session" in line and "isn't running any more" in line]
+        s.check(f"{name}-said-lost", bool(mine) and all("started again false, lost true" in line for line in mine), True)
+        s.check(f"{name}-nothing-started", p.on_server(f"{name}-server-after"), [])
+    before, after, again = (s.reply(stem) for stem in ("before", "after", "back-again-list"))
+    s.check("tabs-stay", tabs(after), tabs(before))
+    s.check("sessions-stay", session_ids(after), session_ids(before))
+    # The one that is opened comes back in its Session, once, and the other one stays over.
+    first, reply, third = s.reply("back"), s.reply("back-again"), s.reply("back-third")
+    for stem, answer in (("back-again", reply), ("back-third", third)):
+        s.check(f"{stem}-opened", [answer.get("created"), answer.get("attached", False), answer.get("note"), answer.get("sessionID")], [False, False, None, first.get("sessionID", MISSING)])
+    s.check("one-session", back.sessions("back-again-list"), back.sessions("before"))
+    s.check("names", back.names("back-again"), [TITLES[:2], TITLES[2:]])
+    s.check("comes-back", [back.run("back-server-again").get("state"), len(back.members("back-server-again")), alive(back, "back-server-again") == back.members("back-server-again")], ["running", 3, True])
+    s.check("other-terminals", sorted(set(back.members("back-server-again")) & set(back.members("back-server"))), [])
+    s.check("started-once", [back.starts("back-server-again", "back-server-third"), back.on_server("back-server-again", "back-server-third") == back.members("back-server-again")], [1, True])
+    s.check("same-run", back.run("back-server-third").get("id"), back.run("back-server-again").get("id"))
+    back.shown("back-remote-again", "back-server-again")
+    s.check("kept-stays-over", [kept.run("kept-server-third").get("state"), kept.on_server("kept-server-third")], ["lost", []])
+    here = kept.s.load("kept.json").get("sessionID")
+    s.check("kept-tabs-stay", tabs({"windows": inside_session(again, here)}), tabs({"windows": inside_session(before, here)}))
+    s.check("each-command-ran-once", [s.text(f"starts-{n}.txt").split() for n in (1, 2, 3)], [["ran"]] * 3)
+    s.check("nothing-typed-again", s.load("typed.json").get("typedAgain", MISSING), False)
+    for stem in ("kept-closed", "back-closed"):
+        s.reply(stem)
+    s.check("home-left", s.load("left.json").get("home", MISSING), False)
+
+
+def inside_session(tree, session):
+    return [one for w in rows(tree.get("windows")) for one in rows(w.get("sessions")) if one.get("id") == session]
+
+
+NEEDS = {"server-restart": RESTART, "project-server-restart": RESTART}
+
+
+def left_out(root, name, pid):
+    """Why the scenario didn't run on this Belfry, or nothing when it did."""
+    s = Scenario(root, name, {})
+    if not (root / name / "not-run.txt").is_file():
+        return None
+    why, meta = s.text("not-run.txt").strip(), s.load("meta.json")
+    listed = s.load("ready-before.json").get("capabilities") or []
+    if name not in NEEDS or NEEDS[name] in listed or not why:
+        raise Unreadable(f"{name} didn't run, though the server lists what it needs: {quoted(listed)}")
+    if [meta.get("done"), meta.get("pidBefore"), meta.get("pidAfter")] != [True, pid, pid]:
+        raise Unreadable(f"{name} didn't run, and Batty Beta isn't the one from before")
+    return why
+
+
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "requests": requests,
         "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request,
@@ -1350,12 +1465,14 @@ REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path"
         "project-relaunch-elsewhere": project_relaunch_elsewhere, "project-relaunch-closed": project_relaunch_closed,
         "project-relaunch-ended": project_relaunch_ended, "project-relaunch-away": project_relaunch_away, "project-ended": project_ended,
         "project-frozen": project_frozen, "project-dropped": project_dropped, "project-twice": project_twice, "project-elsewhere": project_elsewhere,
-        "project-ended-tab": project_ended_tab, "project-detach": project_detach, "project-reconnect-held": project_reconnect_held, "project-end": project_end, "project-end-frozen": project_end_frozen, "project-commands": project_commands, "server-gone": server_gone, "view-only": view_only}
+        "project-ended-tab": project_ended_tab, "project-detach": project_detach, "project-reconnect-held": project_reconnect_held, "project-end": project_end, "project-end-frozen": project_end_frozen, "project-commands": project_commands,
+        "server-restart": server_restart, "project-server-restart": project_server_restart, "server-gone": server_gone, "view-only": view_only}
 SCENARIOS = {**STAND_IN, **REAL}
 SLOW = {"ask-unanswered", "show-unanswered", "unshown-many", "needs-you-alone", "server-back"}
-TYPES = {"project-commands"}  # into a login shell, whose history keeps it
+BY_NAME = {"server-restart"}
+TYPES = {"project-commands", "project-server-restart"}  # into a login shell, whose history keeps it
 SAVES = {name for name in REAL if name.startswith("project-")} - TYPES
-RESTARTS = {"off", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-end", "project-commands", "relaunch", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
+RESTARTS = {"off", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-end", "project-commands", "server-restart", "project-server-restart", "relaunch", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
 
 
 # `only_reads` in remote-loop-scenarios.zsh: calls that may be asked again though nothing says whether they were done.
@@ -1425,6 +1542,10 @@ def run_checks(root, overrides):
         if s.load("meta.json").get("done") is not True:
             raise Unreadable("collect didn't finish")
         s.check("no-crash-report", s.text("crashes.txt").split("\n")[:-1], [])
+        # A test server's own file and a client's, with their keys, and what a ready line has to pair with.
+        # Not the build's output, which can quote sources.
+        files = [p for p in root.rglob("*") if p.is_file() and not p.is_symlink() and p.relative_to(root).parts[0] != "setup"]
+        s.check("no-server-secrets", sorted(str(p.relative_to(root)) for p in files if p.name in ("test-server.json", "device.key") or b'"pairingCode' in p.read_bytes()), [])
         return s.checks, None
     except Unreadable as problem:
         return s.checks, str(problem)
@@ -1472,6 +1593,8 @@ def main(argv):
         for names, reason in ((STAND_IN, "needs the stand-in"), (TYPES, "types into a login shell"), (SAVES, "saves Projects in Batty Beta and brings it to the front")):
             if name in names:
                 return "only in the VM: " + reason
+        if name in BY_NAME:
+            return "not asked for: restarts the test server, only by name"
         return "not asked for" + (": takes two minutes, --full runs it" if name in SLOW else "")
     not_run = [{"name": n, "why": why(n)} for n in SCENARIOS if n not in asked]
     not_run += [{"name": n, "why": w} for n, w in LATER]
@@ -1498,7 +1621,14 @@ def main(argv):
                 not_run = [{"name": n, "why": f"the step before it stopped: {step}"} for n in names] + not_run
                 continue
             for name in names:
-                entry, pid = judge(args.results, name, overrides, step_errors.get(name), pid, args.level)
+                stop = step_errors.get(name)
+                try:
+                    if not stop and (reason := left_out(args.results, name, pid)):
+                        not_run.insert(0, {"name": name, "why": reason, "asked": True})
+                        continue
+                except Unreadable as problem:
+                    stop = str(problem)
+                entry, pid = judge(args.results, name, overrides, stop, pid, args.level)
                 entries.append(entry)
         checks, problem = run_checks(args.results, overrides)
         if step_errors.get("collect") or problem:
@@ -1509,6 +1639,8 @@ def main(argv):
     failed += [c for c in checks if c["status"] == "failed"]
     problems += [f"{e['name']}: {e['error']}" for e in entries if e["status"] == "error"]
     problems += [f"--expect names no check that ran: {n}" for n in overrides if n not in {c["id"] for c in every}]
+    if not entries and not problems:
+        problems.append("nothing was tested: " + "; ".join(f"{one['name']}: {one['why']}" for one in not_run if one.get("asked")))
     if overrides and not failed and not problems:
         problems.append("every check passed, but --expect changed an expectation")
 
@@ -1557,6 +1689,9 @@ def main(argv):
                 print(f"        {c['id']}: known failure, {c['known']}")
             if c["status"] == "failed":
                 print(f"        {c['id']}: expected {quoted(c['expected'])}, got {quoted(c['actual'])}")
+    for one in not_run:
+        if one.get("asked"):
+            print(f"NOT RUN {one['name']}: {quoted(one['why'], 300)}")
     line = "CHECK REMOTE" if args.level == "vm" else "CHECK REMOTE-BETA"
     print(f"{line}: {status.upper()} ({detail}; {left})")
     return code

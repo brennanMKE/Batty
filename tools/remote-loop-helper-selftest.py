@@ -304,4 +304,83 @@ assert recorded("list --json", [5, 0], watched=False) == (1, "5", None, None, Fa
 for second in (5, 13):
     assert recorded("list --json", [5, second]) == (2, str(second), "one: batty list --json", "5", True), "asked only once more"
 assert recorded("tab close --tab T", [13, 13])[4] and recorded("tab close --tab T", [13, 5])[4]
+
+
+# The folder of a test server that was killed (#1310): removed only when it is one and nobody serves it.
+def dropped(home, sock=None, seconds=0.3):
+    try:
+        helper.remove_home(str(home), str(sock or home / "run/belfry.sock"), seconds)
+        return None
+    except SystemExit as problem:
+        return str(problem)
+
+
+with tempfile.TemporaryDirectory(dir="/private/tmp") as folder:
+    root = Path(folder)
+
+    def a_home(name="belfry-test-AbC123", mode=0o700):
+        home = root / name
+        (home / "run").mkdir(parents=True)
+        (home / "test-server.json").write_text("key")
+        home.chmod(mode)
+        return home
+
+    home = a_home()
+    with socket.socket(socket.AF_UNIX) as serving:
+        serving.bind(str(home / "run/belfry.sock"))
+        serving.listen(16)
+        assert "still serves" in dropped(home) and (home / "test-server.json").exists()
+    assert dropped(home) is None and not home.exists(), "its socket's file is still there, and nobody answers"
+    assert dropped(home) is None, "gone already"
+    for name, mode, what in (("belfry-test-open", 0o755, "only this user"), ("Belfry", 0o700, "isn't a test server's"), ("Library/Application Support/belfry-test-x", 0o700, "isn't a test server's")):
+        home = a_home(name, mode)
+        assert what in dropped(home) and (home / "test-server.json").exists(), name
+    home = a_home("belfry-test-real")
+    (root / "belfry-test-link").symlink_to(home)
+    assert "only this user" in dropped(root / "belfry-test-link") and home.exists()
+    (home / "test-server.json").write_text(json.dumps({"instance": "test-mine", "key": "k"}))
+    assert "not the loop's" in dropped(home) and home.exists(), "somebody else's test server"
+    (home / "test-server.json").write_text(json.dumps({"instance": "test-loop-restart", "key": "k"}))
+    assert "isn't a test server's" in dropped(home, root / "belfry.sock") and "isn't a test server's" in dropped("belfry-test-real", "belfry-test-real/run/s")
+    assert dropped(home) is None and not home.exists()
+
+
+# A signal that comes as soon as the guard's command runs ends that too.
+with tempfile.TemporaryDirectory() as folder:
+    noted = Path(folder) / "pid"
+    for _ in range(10):
+        one = subprocess.run([sys.executable, "-I", helper.__file__, "guard", str(os.getpid()), "/bin/sh", "-c", f"echo $$ > {noted}; kill -TERM $PPID; exec sleep 60"], timeout=30)
+        try:
+            os.kill(int(noted.read_text()), 0)
+            raise AssertionError("the guard left its command running")
+        except ProcessLookupError:
+            assert one.returncode == 0
+
+
+# Which command lines are the run's own server, and what a Belfry without the capability leads to.
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    (root / "home").write_text("/private/tmp/belfry-test-AbC123\n")
+    (root / "result").mkdir()
+    text = Path(__file__).with_name("remote-loop-scenarios.zsh").read_text()
+    assert text.count("/bin/ps -wwo command= -p") == 1
+    (root / "scenarios").write_text(text.replace("/bin/ps -wwo command= -p", "print -r --"))
+
+    def shell(command):
+        script = f"source '{root}/scenarios'; STATE='{root}' D='{root}/result'; {command}"
+        return subprocess.run(["/bin/zsh", "-f", "-c", script], capture_output=True, text=True, timeout=60)
+
+    for command, ours in (("/x/belfry-host-beta test-server --json --instance test-loop-loop", True), ("/x/belfry-host-beta test-server --json --restart /private/tmp/belfry-test-AbC123", True),
+                          ("/x/belfry-host-beta test-server --json --restart /private/tmp/belfry-test-other", False), ("/x/belfry-host-beta test-server --json --restart /private/tmp/belfry-test-AbC1234", False),
+                          ("/x/belfry-host-beta test-server --json --instance test-mine", False), ("/x/belfry-host serve", False), ("", False)):
+        assert (shell(f"is_test_server '{command}'").returncode == 0) == ours, command
+    (root / "home").unlink()
+    assert shell("is_test_server '/x/belfry-host-beta test-server --json --restart '").returncode == 1, "no home was noted"
+
+    for capabilities, offered in ((["testServer.handoff", "testServer.restart"], True), (["testServer.handoff"], False), (None, False)):
+        (root / "ready.json").write_text(json.dumps({"pid": 1, "pairingCode": "secret", "pairingCodes": ["secret"], **({"capabilities": capabilities} if capabilities else {})}))
+        (root / "result/not-run.txt").unlink(missing_ok=True)
+        assert (shell("restart_offered").returncode == 0) == offered and (root / "result/not-run.txt").exists() != offered
+        assert "secret" not in (root / "result/ready-before.json").read_text()
+
 print("remote-loop-helper-selftest: passed")

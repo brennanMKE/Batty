@@ -39,7 +39,7 @@ and the four runners source it. A script sets `EXIT_HANDLER=<function>` and no `
 ```bash
 python3 -I tools/exit-selftest.py self                   # that it cleans up after itself
 python3 -I tools/exit-selftest.py build ui-vm loop-vm    # about five minutes
-python3 -I tools/exit-selftest.py loop-beta              # about ten minutes
+python3 -I tools/exit-selftest.py loop-beta              # about twenty minutes
 ```
 
 `exit-selftest.py` interrupts copies of the real scripts in a temporary folder, with stand-ins for

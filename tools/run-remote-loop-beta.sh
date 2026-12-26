@@ -35,7 +35,8 @@
 # ask-unanswered, show-unanswered, unshown-many, needs-you-alone and server-back
 # (two minutes each: only with --full or by name), no-client, child-request, show-ask, unshown,
 # unshown-elsewhere, unshown-ended, unshown-question, child, needs-you, ended, server-gone,
-# view-only.
+# view-only. server-restart kills the run's own test server and starts it again on its folder,
+# twice; only by name.
 #
 # The project-... scenarios belong in the VM. They save Projects in Batty Beta and
 # bring it to the front, where what somebody types would go, and what the user has
@@ -87,12 +88,14 @@ STATE="$PRIVATE/state"
 OPENED="$PRIVATE/tabs"
 # These save Projects in Batty Beta, and `batty project open` activates it, as a click would.
 FRONT=(project-start project-again project-relaunch project-relaunch-elsewhere project-relaunch-closed project-relaunch-ended project-relaunch-away project-ended project-frozen project-dropped project-twice project-elsewhere project-ended-tab project-detach project-reconnect-held project-end project-end-frozen)
-REAL=(create drop half-open half-open-path relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered unshown unshown-elsewhere unshown-ended unshown-many unshown-question child needs-you needs-you-alone ended server-back "${FRONT[@]}" server-gone view-only)
+REAL=(create drop half-open half-open-path relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered unshown unshown-elsewhere unshown-ended unshown-many unshown-question child needs-you needs-you-alone ended server-back "${FRONT[@]}" server-restart server-gone view-only)
 # Batty gives an open question 100 s, and other scenarios restart the app or freeze
 # the server meanwhile, so these can't run beside them. needs-you-alone waits for
 # the app's own poll, twice, and server-back for its last try and then the poll. A
 # server makes only six new terminals a minute, and unshown-many needs eleven.
 SLOW=(ask-unanswered show-unanswered unshown-many needs-you-alone server-back)
+# Not with --full either.
+BY_NAME=(server-restart)
 STEP_SECS=420
 uid=$(/usr/bin/id -u)
 
@@ -186,7 +189,6 @@ server_stop() {
   [[ -n "$pid" ]] && is_test_server "$pid" && kill -CONT "$pid"
   proc_stop server
 }
-is_test_server() { [[ "$(/bin/ps -wwo command= -p "$1")" == *" test-server --json --instance test-loop-"* ]]; }
 # Nothing is paired, stopped or sent a signal before this says that the server is ours.
 server_allowed() {
   local home=$(state home) problem
@@ -203,6 +205,9 @@ ok = {
 print(", ".join(k for k, v in ok.items() if not v))' "$STATE/ready.json") || problem="ready line"
   [[ -z "$problem" ]] || err "refusing: the server isn't a throwaway one ($problem)"
   is_test_server "$(state pid)" || err "refusing: the server's pid isn't a test server's"
+  # The guard's own child: no other process can have its pid while the guard runs.
+  local parent=$(/bin/ps -o ppid= -p "$(state pid)") guard=$(/bin/cat "$PRIVATE/server.pid" 2>/dev/null)
+  [[ -n "$guard" && "${parent// /}" == "$guard" ]] || err "refusing: this run didn't start the server with the pid of the ready line"
 }
 relay_down() { proc_stop relay; /bin/rm -f "$STATE/relay-ready"; }
 relay_up() {
@@ -334,6 +339,8 @@ undo_parts() {
     print -r -- "a gateway is still registered as $GATEWAY_LABEL, so its files aren't restored either"
   fi
   relay_down; server_stop; proc_stop log
+  # A run that stopped while its server restarted.
+  drop_home || print -r -- "the test server's folder $(state home) isn't removed"
   read -r was < "$PRIVATE/before"
   helper settings back "$BUNDLE_ID" "$PRIVATE/settings.plist" || print -r -- "Batty Beta's settings for remote terminals aren't restored"
   [[ "$was" == running ]] && { ( open_background ) || print -r -- "Batty Beta didn't start again"; }
@@ -404,7 +411,7 @@ with_projects=( ${FRONT:*asked} )
 (( ! PROJECTS_TOO || ${#with_projects} )) || fail "--with-projects-in-batty-beta needs --scenario with a project-... scenario"
 for sc in "${REAL[@]}"; do
   if (( ${#asked} )); then (( ${asked[(Ie)$sc]} )) || continue
-  else (( ! ${FRONT[(Ie)$sc]} && (FULL || ! ${SLOW[(Ie)$sc]}) )) || continue; fi
+  else (( ! ${FRONT[(Ie)$sc]} && ! ${BY_NAME[(Ie)$sc]} && (FULL || ! ${SLOW[(Ie)$sc]}) )) || continue; fi
   SCENARIOS+=("$sc")
 done
 [[ -z "$ABORT" ]] || (( ${SCENARIOS[(Ie)$ABORT]} )) || fail "--abort names no scenario of this run: $ABORT"
