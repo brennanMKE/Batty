@@ -57,6 +57,17 @@ struct RestartTabSheetTests {
         }
     }
 
+    /// For a Tab that never had a terminal.
+    @Test func theFirstOneIsCalledStart() {
+        func request(_ obstacle: RunCommandApproval.Obstacle? = nil, mayHaveRun: Bool = false) -> RestartTabRequest {
+            RestartTabRequest(id: UUID(), restartID: UUID(), tabName: "Server", serverName: "cameron", rows: [], obstacle: obstacle, mayHaveRun: mayHaveRun, isFirst: true)
+        }
+        #expect(request().title == "Start \u{201C}Server\u{201D} on cameron and run its startup command?" && request(.unseen).title == "Start \u{201C}Server\u{201D} on cameron without its startup command?")
+        #expect(request(mayHaveRun: true).notes == ["The last start got no clear answer, so the command may have run already."])
+        let sheet = RestartTabSheet(request: request(), onRestart: { _ in }, onCancel: {})
+        #expect(sheet.confirmButton(canRestart: true).title == "Start" && sheet.withoutButton(canRestart: true).title == "Start Without Running")
+    }
+
     @Test func aCommandThatCanNotRunIsNotOffered() {
         for obstacle in [RunCommandApproval.Obstacle.unseen, .tabCharacter, .tooLong] {
             var answers: [Bool] = []

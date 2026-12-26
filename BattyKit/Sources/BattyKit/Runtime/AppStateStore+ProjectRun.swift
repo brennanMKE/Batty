@@ -2,6 +2,7 @@
 
 import BelfryProtocol
 import Foundation
+import GatewayProtocol
 import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+ProjectRun")
@@ -52,6 +53,9 @@ extension AppStateStore {
     /// terminals of a start sent here, and gives the Tabs their saved look.
     /// `folders` are the answers for `projectFolders(for:)`, as in `openProject`.
     ///
+    /// `notStarted` has the server's answer for each place that it just couldn't start. Those get a
+    /// Tab that says so, as does any other place of the arrangement without a terminal.
+    ///
     /// `unsaved` stands in for a Project that this Mac doesn't have saved
     /// (`RunningProjectLook.project`). Nothing of it is stored.
     ///
@@ -65,6 +69,7 @@ extension AppStateStore {
         run: RunStatus?,
         terminals: [TerminalInfo],
         start: ProjectRunStart? = nil,
+        notStarted: [String: GatewayCallError] = [:],
         folders: [String: FolderPresence],
         onServer requested: ProjectRemote? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
@@ -76,7 +81,8 @@ extension AppStateStore {
         let infos = Dictionary(terminals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let slots = run.map { run in
             run.slots.map { slot in
-                guard slot.terminal.flatMap({ infos[$0] }) == nil else { return slot }
+                // The title of a place without a terminal is the Project's.
+                guard slot.state != .empty, slot.terminal.flatMap({ infos[$0] }) == nil else { return slot }
                 var slot = slot
                 slot.title = nil
                 return slot
@@ -118,7 +124,8 @@ extension AppStateStore {
         }
         let arrangement = run?.arrangement.flatMap(RunArrangement.init(decoding:))
             ?? start.map { RunArrangement.initial(for: $0.definition, layout: $0.layout) }
-        var plan = RunAttachPlan.make(slots: slots, terminals: terminals, arrangement: arrangement, savedLayout: project.layout)
+        var plan = RunAttachPlan.make(slots: slots, terminals: terminals, arrangement: arrangement, savedLayout: project.layout, notStarted: Set(notStarted.keys))
+        let slotFolders = Dictionary(slots.compactMap { slot in RemoteCreateRule.nonEmpty(slot.folder).map { (slot.slot, $0) } }, uniquingKeysWith: { first, _ in first })
         let commands = Dictionary(slots.map { ($0.slot, $0.command) }, uniquingKeysWith: { first, _ in first })
 
         let projectBackgrounds = self.projectBackgrounds
@@ -147,10 +154,11 @@ extension AppStateStore {
                     guard let tab = tabs[PlannedPlace(pane: pane, tab: index)] else {
                         preconditionFailure("the plan's layout has a Tab that the plan doesn't")
                     }
-                    let info = infos[tab.terminalID]
-                    var spec = remoteTabSpecFactory(server, .runMember(terminalID: tab.terminalID))
+                    let info = tab.terminalID.flatMap { infos[$0] }
+                    var spec = remoteTabSpecFactory(server, tab.terminalID.map { .runMember(terminalID: $0) } ?? .runSlot(tab.slot, notStarted[tab.slot]))
                     spec.knownFolder = info?.workingDirectory
                         ?? saved?.tab(ofSlot: tab.slot).map { remote.directory($0.workingDirectory) }
+                        ?? (tab.terminalID == nil ? slotFolders[tab.slot] : nil)
                     if info != nil {
                         spec.knownDescription = info?.description
                         if spec.controls == nil { spec.controls = remoteControl }
@@ -164,10 +172,10 @@ extension AppStateStore {
         }
         guard let layout = plan.layout else { return .nothingToShow(plan.notShown) }
         var built = try build(layout)
-        var tabs = Self.tabsByTerminal(built.tree)
+        var tabs = Self.tabsByKey(built.tree)
         // Then a place in the layout names another Pane, or none is left for a
         // terminal. One Pane needs no Split, so it always shows them all.
-        if built.tree.allPanes.count != layout.paneCount || !plan.tabs.allSatisfy({ tabs[$0.terminalID] != nil }) {
+        if built.tree.allPanes.count != layout.paneCount || !plan.tabs.allSatisfy({ tabs[$0.key] != nil }) {
             logger.error("run: a Split failed; showing \(plan.tabs.count, privacy: .public) terminals in one Pane")
             for pane in built.tree.allPanes {
                 pane.content?.tearDown()
@@ -175,16 +183,16 @@ extension AppStateStore {
             }
             plan.putInOnePane()
             built = try build(plan.layout ?? layout)
-            tabs = Self.tabsByTerminal(built.tree)
+            tabs = Self.tabsByKey(built.tree)
         }
         for planned in plan.tabs {
-            guard let tab = tabs[planned.terminalID] else {
+            guard let tab = tabs[planned.key] else {
                 preconditionFailure("a terminal of the plan has no Tab")
             }
             if run != nil { tab.runSlot = planned.slot }
             if planned.ended != nil { tab.remoteBridge?.noteFoundOver() }
             tab.isAddedToRun = !built.placesAreSaved && saved?.tab(ofSlot: planned.slot) == nil
-                && Self.wasAdded(infos[planned.terminalID], command: commands[planned.slot] ?? nil)
+                && Self.wasAdded(planned.terminalID.flatMap { infos[$0] }, command: commands[planned.slot] ?? nil)
             tab.startupCommandRecord = built.placesAreSaved ? .sure : .unsure
         }
 
@@ -199,7 +207,8 @@ extension AppStateStore {
         if let home = homeOfRun(session) { session.remoteHome = home }
         if let run = session.run { noteStartedAgain(run) }
         for tab in tabs.values {
-            wireRegistry(tab, spec: RemoteTabSpec(server: server, request: .runMember(terminalID: tab.remote?.terminalID ?? "")))
+            guard let terminalID = tab.remote?.terminalID else { continue }
+            wireRegistry(tab, spec: RemoteTabSpec(server: server, request: .runMember(terminalID: terminalID)))
         }
         if !built.placesAreSaved {
             var base = project
@@ -238,19 +247,20 @@ extension AppStateStore {
             return layout.panes[origin.pane].tabs[origin.tab]
         }
 
-        /// Whether every saved Tab is shown at its own place in `shown`, and
-        /// nothing else is.
+        /// Whether every saved Tab is shown at its own place in `shown` with
+        /// its terminal, and nothing else is.
         func places(_ plan: RunAttachPlan, in shown: ProjectLayout) -> Bool {
             isStored && plan.tabs.count == origins.count && shown.hasSameArrangement(as: layout) && plan.tabs.allSatisfy { tab in
-                origin(ofSlot: tab.slot).map { $0.pane == tab.pane && $0.tab == tab.tab } ?? false
+                tab.terminalID != nil && origin(ofSlot: tab.slot).map { $0.pane == tab.pane && $0.tab == tab.tab } ?? false
             }
         }
     }
 
-    private static func tabsByTerminal(_ tree: SplitTree) -> [String: TabRuntime] {
+    /// By `RunAttachPlan.Tab.key`.
+    private static func tabsByKey(_ tree: SplitTree) -> [String: TabRuntime] {
         var tabs: [String: TabRuntime] = [:]
         for pane in tree.allPanes where pane.kind == .terminal {
-            for tab in pane.tabs { tabs[tab.remote?.terminalID ?? ""] = tab }
+            for tab in pane.tabs { tabs[tab.remote?.terminalID ?? tab.remoteBridge?.startsPlace ?? ""] = tab }
         }
         return tabs
     }

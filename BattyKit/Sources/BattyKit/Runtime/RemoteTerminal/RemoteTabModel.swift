@@ -557,7 +557,10 @@ public final class RemoteTabModel {
 
     /// What became of a running Project comes last in the strip, with what to do
     /// about it, so it must not be cut in a narrow Pane.
-    var stripShowsAll: Bool { projectEnd != nil && hasStoppedOrEnded }
+    /// So does why a Tab never started.
+    var stripShowsAll: Bool { (projectEnd != nil && hasStoppedOrEnded) || isNotStarted }
+
+    var isNotStarted: Bool { if case .stopped(.notStarted) = connection { true } else { false } }
 
     /// Nil when the Project runs. Event-origin only.
     func noteProjectEnd(_ end: RemoteProjectEnd?) {
@@ -650,6 +653,7 @@ public final class RemoteTabModel {
         case .live(.observer), .live(.unknown): ("eye", false, false, false, .secondary)
         case .connecting, .reconnecting: ("arrow.triangle.2.circlepath", true, true, true, .secondary)
         case .stopped(.released), .stopped(.displaced): ("network.slash", false, false, true, .secondary)
+        case .stopped(.notStarted): ("stop.circle", true, false, true, .secondary)
         case .stopped, .unreachable: ("network.slash", false, false, true, .warning)
         case .ended: ("stop.circle", true, false, true, .secondary)
         }

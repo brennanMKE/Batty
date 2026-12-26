@@ -5,7 +5,8 @@ This page is about Batty Beta. In Batty, a Project that opens on a server works 
 A Project that opens on a Paired Server runs there, whether Batty shows it or not. When you open it and its Session isn't open here already, Batty asks the server first:
 
 - **If it runs, Batty shows what runs.** Each running terminal gets a Tab with its name, at its place in the layout that the Project had when it started. No startup command runs, and Batty doesn't ask about any. That is so too when you changed the Project meanwhile, or started it from another Mac: the new layout and commands count the next time the Project starts.
-- **If nothing of it runs, the server starts all of it, once.** That includes the Tabs you don't see yet. If the startup commands are new or changed, Batty asks you first.
+- **If the server restarted since it ran,** opening it brings back every Tab that it had, as **Start Project Again** does. A later part of this page says more.
+- **If nothing of it runs otherwise, the server starts all of it, once.** That includes the Tabs you don't see yet. If the startup commands are new or changed, Batty asks you first.
 
 While the server is asked, a sheet says **Opening "*name*" on *server*…** after a second. If the server can't be reached, nothing opens and nothing starts. Batty says so and offers **Try Again**.
 
@@ -44,6 +45,14 @@ While something else of the Project runs, **Tab › Restart** starts the termina
 - **"This terminal hasn't ended yet on *server*."** Its program is still ending. Try again in a moment.
 - **"Batty got no clear answer from *server*, so the terminal may have started again."** The connection broke. With Belfry 0.4.4 or later Batty first repeats the same Restart by itself, and the server never carries it out twice. Choose **Restart** again: Batty looks first, and asks before it runs a command.
 
+### A Tab that never started
+
+When the server can't start one of a Project's terminals, for example because it has too many or a folder is missing, the others start all the same. The Tab without a terminal says **"Not started on *server*."** and why. On another Mac, or after you open the Project again, only the first sentence is there.
+
+**Tab › Start** starts that Tab alone, at its place and with its name. It works as Restart does: Batty shows the startup command first unless it is approved, and starts it once, also when you do it on two Macs. Nothing starts by itself when the server has room again. If you close the Tab, it leaves the running Project; the saved Project stays as it is.
+
+Such a Tab isn't there after you quit and open Batty Beta again. Close the Session and open the Project, and it is back. **Update Project** asks before it would save the Project without it.
+
 ## Start a Project again
 
 When nothing of a Project runs any more, its Tabs say why, and **nothing starts by itself.** **File › Start Project Again** starts it. It is also in the Session's menu in the Sidebar, in the Tab's context menu and in the Command Palette.
@@ -51,12 +60,19 @@ When nothing of a Project runs any more, its Tabs say why, and **nothing starts 
 **"*server* restarted. This Project's terminals ended."** Belfry was stopped there, or the server's Mac restarted. Start Project Again brings back every Tab that the Project had, also those you added with ⌘T, in the same Session, with their names and places. A Tab that you closed comes back too: it is the last one in the first terminal Pane. What ran in the Tabs and their output are gone. Your other Tabs in that Session aren't touched.
 
 - **Batty shows the startup commands before they run again.** They are those that the Project was started with, even if you changed it since. Choose **Start Again**, or **Start Without Running** for shells only. Both work a second after the question appears, and ↩ does nothing there. Batty doesn't ask when there are no commands, or when you approved each of them for its folder with **Don't ask again**. A server with Belfry older than 0.4.4 doesn't name the folders, so there Batty always asks.
-- **To start it with your changes,** open the Project instead. It then starts in a new Session as it is saved.
+- **Opening the Project does the same,** also when its Session isn't open here any more. Then it comes back in a new Session with the layout that it ran with.
+- **If you changed the Project since it started,** its folder or its startup commands, opening it asks which start you mean. **Start Again** brings back the Tabs with the commands that they had. **Start as Saved** starts the Project as it is now, in a new Session. Tabs, names and backgrounds that you didn't save to it are gone then. If its commands aren't approved, Batty shows them next. A change of the layout alone isn't asked about, and the old layout comes back. **Start Project Again** never asks this: it always brings back what ran.
 - **If another Mac started it again already,** Batty shows those terminals and starts nothing.
-- **"2 of 5 Tabs couldn't start…"** names the Tabs and the reason. They stay as they were, and you can start each with **Restart**.
+- **"2 of 5 Tabs couldn't start…"** names the Tabs and the reason. They stay as they were, and you can start each with **Restart**, or with **Start** if it never had a terminal.
 - **"Batty got no clear answer from *server*, so the Project may have started there."** The connection broke. With Belfry 0.4.2 or later Batty first repeats the same start by itself, and the server never carries it out twice. Choose **Start Project Again** again: Batty looks first, and asks before it runs commands.
 
-**"This Project isn't running on *server* any more."** All its programs ended, or somebody ended the Project. The server keeps nothing to bring back then, so Start Project Again opens the Project as it is saved, with its usual question. The new Session takes the old one's place. If the old one has other Tabs, a Reminder, or a Pane such as Git Status that the saved Project doesn't have, both stay. For a Project that isn't saved on this Mac there is nothing to start.
+**"This Project isn't running on *server* any more."** All its programs ended, or somebody ended the Project. The server keeps nothing to bring back then, so Start Project Again opens the Project as it is saved, with its usual question. For a Project that isn't saved on this Mac there is nothing to start.
+
+**There is one Session of the Project after it.** When a Project comes back, whichever way, and a Session here showed those Tabs, that Session shows them again, and everything else in it stays. When the Project was started anew, it opens in a new Session, and that takes the place of the old one in the Sidebar:
+
+- The name, color, Theme, background and mute that you gave the old Session go to the new one.
+- The old Session's ended Tabs close with their last output, and with names and backgrounds that you gave them and didn't save. To keep those for the next time, choose **Update Project** in the old Session before you open the Project.
+- **The old Session stays beside the new one** if it has anything else: a Tab on this Mac or on another server, another remote terminal, a Reminder that is set or due, or a Pane such as Git Status that the new one doesn't have. It also stays if it is the only one in its window, and if a script or an AI agent opened the Project with `batty-beta project open` while the old Session had Tabs, names or backgrounds that you didn't save.
 
 ## Detach and attach
 
@@ -130,9 +146,9 @@ If Keep terminals running is off, no Session comes back. The Project still runs 
 - **"The Project started on *server* and has ended already."** Its programs ended before Batty could show them. Open it again to start it once more.
 - **"The Project started on *server* when you opened it before, and has ended since."** This is what became of an open that got no clear answer. Nothing was started now. Open it again to start it once more.
 - **"*server* was restarted while it was starting this Project."** Some of its startup commands may have run, and nothing of it runs now. Open it again to start it.
-- **"2 of 6 Tabs couldn't start…"** names the Tabs and the reason. The others are open.
-- If Belfry was stopped on the server, or the server's Mac restarted, the Project no longer runs. **File › Start Project Again** brings its Tabs back. Opening the Project starts it as it is saved.
+- **"2 of 6 Tabs couldn't start…"** names the Tabs and the reason. The others are open. Choose **Tab › Start** in one of them to try that one again.
+- If Belfry was stopped on the server, or the server's Mac restarted, the Project no longer runs. **File › Start Project Again** brings its Tabs back. So does opening the Project. It asks first when the Project was changed since it started.
 
 ## From the command line
 
-`batty-beta project open` works in the same way. If the Project already runs, the command says that nothing was started, and `--json` has `"attached": true`. What you should know about the Session is in `"note"`, or on standard error without `--json`. `--new` doesn't open a second Session of a Project that runs on a server.
+`batty-beta project open` works in the same way. If the Project already runs, the command says that nothing was started, and `--json` has `"attached": true`. What you should know about the Session is in `"note"`, or on standard error without `--json`. `--new` doesn't open a second Session of a Project that runs on a server. After a restart of the server it brings the Tabs back too. If the Project was changed since it started, nobody is asked which start is meant: it starts as it is saved, and `"note"` says so.

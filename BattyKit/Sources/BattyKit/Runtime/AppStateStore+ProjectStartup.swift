@@ -122,6 +122,10 @@ struct PendingStartupOpen {
     var serverLooks = 0
     /// The server that was told to start the Project, by name.
     var startSentTo: String?
+    /// The lost run in whose place the user, or a `batty` call, wants the saved Project.
+    var startsAsSaved: String?
+    /// Told to a `batty` call once the Project started for `startsAsSaved`.
+    var changeNote: ProjectRunProblem?
     /// Shows the sheet with Cancel once the server takes its time.
     var openingSheet: Task<Void, Never>?
 
@@ -150,6 +154,8 @@ private enum ProjectOpenStep {
     case askServerRun(RemoteServerRef)
     /// Terminals of an older Batty run there: into a run with them.
     case adoptOnServer(ProjectServerRun, RemoteServerRef, Project)
+    /// It ran there until the server restarted: all of it comes back (`startAgain`).
+    case startAgainOnServer(RemoteServerRef, Project)
     /// Nothing of it runs there, and the user allowed what this says.
     case startOnServer(ProjectServerRun, RemoteServerRef, Project, ProjectStartupOutcome)
     /// No question before all the folders of the Project have answered.
@@ -189,8 +195,10 @@ extension AppStateStore {
     /// startup commands and asks nothing about them.
     ///
     /// On a server that keeps Projects running (`FeatureFlags.projectRuns`),
-    /// the server is asked first. What runs is shown, and otherwise the server
-    /// starts all of it, once the commands are allowed.
+    /// the server is asked first. What runs is shown. What ran until the server
+    /// restarted starts again, with every Tab that it had (`startAgain`), and
+    /// otherwise the server starts the saved Project, once the commands are
+    /// allowed.
     @discardableResult
     public func requestOpenProject(
         id projectID: UUID,
@@ -223,6 +231,8 @@ extension AppStateStore {
     /// with that.
     public func cancelProjectOpen(id openID: UUID) {
         guard let open = pendingStartupOpens[openID] else { return }
+        // It ends the open, and says what may have been sent.
+        guard pendingStartsAgain[openID] == nil else { return cancelStartAgain(id: openID) }
         open.serverWork?.cancel()
         endOpen(openID, with: .failure(open.startSentTo.map { ProjectOpenError.onServer(.mayStillStart(server: $0)) } ?? .cancelled))
     }
@@ -230,19 +240,21 @@ extension AppStateStore {
     /// The server that was told to start the Project of this open, and hasn't
     /// answered.
     func serverStarting(openID: UUID) -> String? {
-        pendingStartupOpens[openID]?.startSentTo
+        pendingStartupOpens[openID]?.startSentTo ?? pendingStartsAgain[openID].flatMap { $0.isSent ? $0.server.name : nil }
     }
 
-    /// Whether the open waits for the user's answer to its trust sheet.
+    /// Whether the open waits for the user's answer to its trust sheet, or to
+    /// the question before its Project starts again.
     func isAskingAboutStartupCommands(openID: UUID) -> Bool {
-        pendingStartupOpens[openID]?.question != nil
+        pendingStartupOpens[openID]?.question != nil || isAskingAboutStartAgain(openID)
     }
 
     /// For a caller whose time is up. An open that the user has answered goes on,
     /// but asks nothing more: if it would have to, it calls `wouldAsk` and
     /// ends. False, changing nothing, for an open without an answer.
     func finishAnsweredOpen(id openID: UUID, wouldAsk: @escaping () -> Void) -> Bool {
-        guard let open = pendingStartupOpens[openID], open.question == nil, open.answer != nil else { return false }
+        guard let open = pendingStartupOpens[openID], open.question == nil,
+              open.answer != nil || (pendingStartsAgain[openID]?.isAnswered == true && !isAskingAboutStartAgain(openID)) else { return false }
         pendingStartupOpens[openID]?.endsInsteadOfAsking = wouldAsk
         return true
     }
@@ -329,7 +341,7 @@ extension AppStateStore {
         pendingStartupOpens[openID] = nil
         projectRunTurns.leave(openID)
         // Its dialog may be up in another window, or in a minimized one.
-        if let window = windows.first(where: { $0.pendingRunningProjects.contains { $0.openID == id } }) { activateWindow(window) }
+        if let window = windows.first(where: { $0.pendingRunningProjects.contains { $0.openID == id } }) ?? windowAsking(id) { activateWindow(window) }
         if let completion = open.completion {
             pendingStartupOpens[id]?.completion = { result in
                 waiting.completion?(result)
@@ -451,7 +463,7 @@ extension AppStateStore {
         case .ask(let server):
             return .askServerRun(server)
         case .known(let run, let server):
-            guard case .notRunning = run.outcome else { return .open(project) }
+            guard case .notRunning = run.outcome, !startsAgain(openID, run) else { return .open(project) }
             guard let problem = problemOfStarting(project, run, on: server) else { return nil }
             endOpen(openID, with: .failure(ProjectOpenError.onServer(problem)))
             return ProjectOpenStep.none
@@ -603,7 +615,7 @@ extension AppStateStore {
 
     /// Each turn of the loop reads the open and the Project again, so nothing
     /// is decided with what was true before an `await`.
-    private func gatherAndOpen(_ openID: UUID) async {
+    func gatherAndOpen(_ openID: UUID) async {
         var folders: [String: FolderPresence] = [:]
         var serverList: Task<Void, Never>?
         var waitedForServers = false
@@ -635,7 +647,7 @@ extension AppStateStore {
                 if pendingStartupOpens[openID]?.answer == nil, joinWaitingOpen(openID) != nil { return }
                 await askServerRun(openID, server)
                 continue
-            case .adoptOnServer, .startOnServer:
+            case .adoptOnServer, .startAgainOnServer, .startOnServer:
                 // Only `openOrAsk` says so.
                 return
             case .open(let project):
@@ -660,6 +672,10 @@ extension AppStateStore {
                     case .adoptOnServer(let run, let server, let project):
                         await adoptOnServer(openID, run, server, project: project)
                         continue
+                    case .startAgainOnServer(let server, let project):
+                        // It goes on by `goOnOpening`, or ends the open.
+                        await startAgain(openID, on: server, project: project, folders: folders)
+                        return
                     case .startOnServer(let run, let server, let project, let allowed):
                         await startOnServer(openID, run, server, project: project, folders: folders, allowed: allowed)
                         continue
@@ -722,6 +738,8 @@ extension AppStateStore {
             return .askServerRun(server)
         case .known(let run, let server):
             switch run.outcome {
+            case .notRunning where startsAgain(openID, run):
+                return .startAgainOnServer(server, project)
             case .notRunning:
                 startsOn = (run, server)
             case .older:
@@ -785,6 +803,7 @@ extension AppStateStore {
                 logger.error("could not store the approval hash: \(String(describing: error), privacy: .public)")
             }
         }
+        if case .success(let opened) = result, opened.wasCreated { takeOldPlaces(by: opened.session, fromCli: open.fromCli) }
         endOpen(openID, with: result)
     }
 

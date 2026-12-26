@@ -599,13 +599,17 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             role = watchesRunMember ? .observer : .controller
             keepsRestoredControl = restoredRole == .controller
             owesMissedAlerts = alertsReportedTo != nil
+        case .runSlot(_, let reason):
+            role = .controller
+            connection = .stopped(.notStarted(reason))
         }
         if isAgreed { agreedTerminalID = terminalID }
         self.isAgreedToControl = isAgreedToControl
         self.watchesRunMember = watchesRunMember
         controls?.register(self)
         if let terminalID { controls?.noteTerminal(pin: server.pin, terminalID: terminalID) }
-        if let network {
+        // There is nothing to reconnect.
+        if let network, startsPlace == nil {
             networkOnline = network.isOnline
             network.register(self)
         }
@@ -700,6 +704,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Connects once the surface has a size, so a create gets the Pane's grid.
     /// Until then a Tab whose program may run already waits for its turn to listen.
     func start() {
+        guard startsPlace == nil else { return }
         let (ready, waits) = lock.withLock { () -> (Bool, Bool) in
             guard !requested, !closed else { return (false, false) }
             requested = true
@@ -714,8 +719,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var listensUnshown: Bool {
         switch request {
         case .restore, .runMember: true
-        case .create, .attach, .projectSlot: false
+        case .create, .attach, .projectSlot, .runSlot: false
         }
+    }
+
+    /// The place of a running Project that this Tab stands for, without a terminal.
+    var startsPlace: String? {
+        if case .runSlot(let slot, _) = request { slot } else { nil }
     }
 
     var isRunMember: Bool {
@@ -792,7 +802,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var makesTerminal: Bool {
         switch request {
         case .create, .projectSlot: true
-        case .attach, .restore, .runMember: false
+        case .attach, .restore, .runMember, .runSlot: false
         }
     }
 
@@ -939,7 +949,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             (workingDirectory, command, labels, tags, terminalDescription) = (folder, run, its, given, text)
         case .projectSlot(let slot):
             (workingDirectory, command, labels, tags, terminalDescription) = (slot.workingDirectory, nil, slot.labels, slot.tags, slot.terminalDescription)
-        case .attach, .restore, .runMember:
+        case .attach, .restore, .runMember, .runSlot:
             return .over
         }
         // A try is cancelled under the same lock, so either before its
@@ -4337,7 +4347,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         switch request {
         case .restore(_, let savedRole): role = savedRole
         case .runMember: role = watchesRunMember ? .observer : .controller
-        case .create, .attach, .projectSlot: break
+        case .create, .attach, .projectSlot, .runSlot: break
         }
         keepsSavedController = false
     }
@@ -4351,7 +4361,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Whether the server's other Tabs would get the same answer.
     private static func listenOutcome(_ reason: RemoteStopReason) -> RemoteListenOutcome {
         switch reason {
-        case .gone, .notOwn, .createFailed: .over
+        case .gone, .notOwn, .createFailed, .notStarted: .over
         case .notPaired: .serverRefused
         case .unavailable(.other): .later
         case .unavailable: .serverRefused

@@ -49,17 +49,22 @@ struct RestartTabSheet: View {
 
     func confirmButton(canRestart: Bool) -> DialogButton {
         guard request.obstacle == nil else { return withoutButton(canRestart: canRestart) }
-        return DialogButton("Restart", identifier: "restart-tab.restart", isEnabled: canRestart) { onRestart(true) }
+        return DialogButton(request.isFirst ? "Start" : "Restart", identifier: "restart-tab.restart", isEnabled: canRestart) { onRestart(true) }
     }
 
     func withoutButton(canRestart: Bool) -> DialogButton {
-        DialogButton("Restart Without Running", identifier: "restart-tab.without-running", isEnabled: canRestart) { onRestart(false) }
+        DialogButton(request.isFirst ? "Start Without Running" : "Restart Without Running", identifier: "restart-tab.without-running", isEnabled: canRestart) { onRestart(false) }
     }
 }
 
 extension RestartTabRequest {
     var title: String {
-        obstacle == nil
+        if isFirst {
+            return obstacle == nil
+                ? String(localized: "Start \u{201C}\(tabName)\u{201D} on \(serverName) and run its startup command?", comment: "The arguments are a Tab's and a server's name")
+                : String(localized: "Start \u{201C}\(tabName)\u{201D} on \(serverName) without its startup command?", comment: "The arguments are a Tab's and a server's name")
+        }
+        return obstacle == nil
             ? String(localized: "Restart \u{201C}\(tabName)\u{201D} on \(serverName) and run its startup command?", comment: "The arguments are a Tab's and a server's name")
             : String(localized: "Restart \u{201C}\(tabName)\u{201D} on \(serverName) without its startup command?", comment: "The arguments are a Tab's and a server's name")
     }
@@ -73,7 +78,9 @@ extension RestartTabRequest {
         case .tooLong: notes.append(String(localized: "The command is too long to run on \(serverName).", comment: "Restart of a Tab: about its startup command; the argument is a server's name"))
         }
         if mayHaveRun {
-            notes.append(String(localized: "The last Restart got no clear answer, so the command may have run already.", comment: "Restart of a Tab: before its startup command runs"))
+            notes.append(isFirst
+                ? String(localized: "The last start got no clear answer, so the command may have run already.", comment: "Before a Project starts again on a server")
+                : String(localized: "The last Restart got no clear answer, so the command may have run already.", comment: "Restart of a Tab: before its startup command runs"))
         }
         return notes
     }

@@ -211,6 +211,12 @@ nonisolated struct RemoteTabControlTests {
             #expect(!offers(connection).restart)
         }
         #expect(RemoteTerminalsMenu.tabEntries(offers(.ended(exitCode: 1)), named: "Logs").map(\.2) == ["Restart Tab: Logs"])
+        #expect(offers(.ended(exitCode: 1)).restartTitle == "Restart")
+        // One that never had a terminal.
+        let first = offers(.stopped(.notStarted(nil)))
+        #expect(first.restart && first.restartTitle == "Start" && !first.tryAgain && !first.forget && !first.disconnect && !first.end && first.control == nil)
+        #expect(RemoteTerminalsMenu.tabEntries(first, named: "Logs").map(\.2) == ["Start Tab: Logs"])
+        #expect(offers(.stopped(.notStarted(nil)), canRestart: false) == RemoteTabOffers() && !offers(.stopped(.notStarted(nil)), canControl: false).restart)
     }
 
     @Test func forgetOnlyForAnEndedTerminalWithAnID() {

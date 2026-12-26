@@ -123,7 +123,7 @@ extension AppStateStore {
             let check = RunRestoreCheck(
                 projectID: project, runID: run?.runID, shown: shownRunTerminals(of: session, pin: pin),
                 shownAnywhere: Set(everyTab.compactMap(knownTerminalID)),
-                pendingSlots: Set(everyTab.filter { knownTerminalID($0) == nil }.compactMap(\.runSlot)).union(placesBeingRestarted(pin: pin)),
+                pendingSlots: Set(everyTab.filter { knownTerminalID($0) == nil && $0.remoteBridge?.startsPlace == nil }.compactMap(\.runSlot)).union(placesBeingRestarted(pin: pin)),
                 closed: session.showsWhatRuns ? session.runClosed : nil, terminals: terminals, isListFresh: fresh != nil, found: found,
                 rights: snapshot.access.flatMap { access in access.deviceKeyHash.map { .init(keyHash: $0, permissions: access.permissions) } },
                 refused: refused)
@@ -212,6 +212,7 @@ extension AppStateStore {
     /// The Project `projectID` was just opened as run `run`: Sessions that say
     /// that it isn't running lead to that one now.
     func noteStartedAgain(_ run: SessionRun) {
+        refreshQuestions(about: ProjectRunKey(projectID: run.projectID, pin: run.pin))
         for session in windows.flatMap(\.sessions) where session.projectID == run.projectID && session.run?.runID != run.runID {
             if session.run?.pin == run.pin, let end = session.runEnd, !end.isRunningAgain {
                 session.runEnd = RemoteProjectEnd(reason: .startedAgain, canOpen: projectStore.project(id: run.projectID) != nil)
@@ -245,30 +246,39 @@ extension AppStateStore {
         noteProjectEnd(nil, in: session, pin: pin)
         updateRemoteHomes()
         let infos = Dictionary(terminals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for slot in slots { addTab(for: slot, info: slot.terminal.flatMap { infos[$0] }, to: session, pin: pin) }
+        for slot in slots {
+            // It got its terminal elsewhere.
+            if let unstarted = session.tree.allPanes.lazy.flatMap(\.tabs).first(where: { $0.remoteBridge?.startsPlace == slot.slot && $0.remote?.server.pin == pin }),
+               let server = remoteServerDirectory.servers.first(where: { $0.pin == pin }) {
+                replaceRunTab(unstarted, on: server, with: slot, watches: true)
+                continue
+            }
+            addTab(for: slot, info: slot.terminal.flatMap { infos[$0] }, to: session, pin: pin)
+        }
     }
 
     /// One more Tab, last in the first terminal Pane that the user can see. It
     /// isn't selected and only watches: control stays the user's to take. With `watches` false it
-    /// has the role that an Open gives it.
-    func addTab(for slot: RunSlot, info: TerminalInfo?, to session: SessionRuntime, pin: String, watches: Bool = true) {
-        guard let terminalID = slot.terminal, let server = remoteServerDirectory.servers.first(where: { $0.pin == pin }) else { return }
+    /// has the role that an Open gives it. For a place that never got a terminal it says so, and
+    /// `notStarted` is why.
+    func addTab(for slot: RunSlot, info: TerminalInfo?, to session: SessionRuntime, pin: String, watches: Bool = true, notStarted: GatewayCallError? = nil) {
+        guard slot.terminal != nil || slot.state == .empty, let server = remoteServerDirectory.servers.first(where: { $0.pin == pin }) else { return }
         let panes = session.tree.allPanes.filter { $0.kind == .terminal }
         guard let pane = panes.first(where: { !$0.isHidden }) ?? panes.first else {
-            logger.notice("terminal \(terminalID, privacy: .public) of a running Project has no Pane to go to")
+            logger.notice("place \(slot.slot, privacy: .public) of a running Project has no Pane to go to")
             return
         }
         let base = session.projectID.flatMap { session.projectBase(for: $0) }
         let isAsInBase = base.map { shows($0.layout, session: session, project: $0) } ?? false
-        var spec = remoteTabSpecFactory(server, .runMember(terminalID: terminalID))
+        var spec = remoteTabSpecFactory(server, slot.terminal.map { .runMember(terminalID: $0) } ?? .runSlot(slot.slot, notStarted))
         spec.watchesRunMember = watches
-        spec.knownFolder = info?.workingDirectory
+        spec.knownFolder = info?.workingDirectory ?? (slot.terminal == nil ? RemoteCreateRule.nonEmpty(slot.folder) : nil)
         spec.knownDescription = info?.description
         spec = stampingRemoteControl(spec)
         guard let tab = pane.addRemoteTab(spec, select: false) else { return }
         if [.exited, .lost].contains(slot.state) { tab.remoteBridge?.noteFoundOver() }
         // As an attach names it. `RunSlot.title` can be the program's.
-        tab.titleOverride = RunText.title(info?.description)
+        tab.titleOverride = RunText.title(slot.terminal == nil ? slot.title : info?.description)
         tab.runSlot = slot.slot
         tab.isAddedToRun = Self.wasAdded(info, command: slot.command)
         tab.startupCommandRecord = .unsure
@@ -280,7 +290,7 @@ extension AppStateStore {
         wireDemotion(tab)
         wireProgramRequests(tab)
         if isAsInBase, let base { takeIntoBase(tab, in: pane, of: session, base: base) }
-        logger.notice("added a tab for terminal \(terminalID, privacy: .public) of a running Project to session \(session.id, privacy: .public)")
+        logger.notice("added a tab for place \(slot.slot, privacy: .public) of a running Project to session \(session.id, privacy: .public)")
     }
 
     // MARK: - Update Project

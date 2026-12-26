@@ -32,10 +32,12 @@
                 (#1022)</li>
                 <li><strong>Restart one ended Tab of a running Project.</strong> Tab &gt; Restart starts its terminal again in
                 the same place and with the same name. Batty shows its startup command first, unless you approved it
-                before. (#1135)</li>
+                before. A Tab that the server couldn&rsquo;t start says why, and Tab &gt; Start starts it alone. (#1135)</li>
                 <li><strong>Bring a Project back after its server restarted.</strong> The Tabs say that the server restarted, and
                 nothing starts by itself. File &gt; Start Project Again brings back every Tab with its name and place, in the
-                same Session. Batty shows the startup commands first, unless you approved them before. (#1135)</li>
+                same Session. Batty shows the startup commands first, unless you approved them before. Opening the
+                Project does the same, and asks first if you changed it since it started. When a Project starts anew, its
+                new Session takes the old one&rsquo;s place. (#1135)</li>
                 <li><strong>An agent in a remote terminal can bring you to another one that needs you.</strong> When an agent
                 there runs more agents on the same server and one of them needs you, it can ask Batty to show that terminal:
                 <code>batty terminal show</code>. Your Mac rings once, and a speech bubble appears on the Tab. The question

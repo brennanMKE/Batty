@@ -987,6 +987,10 @@ class ProjectRuns:
         inside_ = [one for w in rows(tree.get("windows")) for one in rows(w.get("sessions")) if one.get("id") == session]
         return [[tab.get("title") for tab in rows(pane.get("tabs"))] for pane in panes({"windows": inside_})]
 
+    def sessions(self, stem):
+        """The ids of all Sessions, as the Sidebar has them."""
+        return [one.get("id") for w in rows(self.s.reply(stem).get("windows")) for one in rows(w.get("sessions"))]
+
     def in_tabs(self, stem):
         return [row for row in labelled(rows(self.s.reply(stem).get("terminals")), self.id) if row.get("openTabID")]
 
@@ -1118,8 +1122,12 @@ def project_relaunch_ended(s):
     p.opened("again", attached=False)
     s.check("another-run", p.run("server").get("id") != p.run("server-again").get("id"), True)
     s.check("two-starts-in-all", [p.starts("server", "server-again"), len(p.on_server("server", "server-again"))], [2, 6])
-    s.check("one-tab-each", sorted(str(row.get("id")) for row in p.in_tabs("remote-again") if row.get("state") == "running"), p.members("server-again"))
+    s.check("one-tab-each", sorted(str(row.get("id")) for row in p.in_tabs("remote-again")), p.members("server-again"))
     s.check("names", p.names("again"), [TITLES[:2], TITLES[2:]])
+    # The new Session is where the old one was, and that one is gone.
+    old, new = s.text("old.txt").strip(), s.load("again.json").get("sessionID", MISSING)
+    s.check("had-one-session", p.sessions("after").count(old), 1, needed=True)
+    s.check("one-session", p.sessions("again-list"), [new if one == old else one for one in p.sessions("after")])
 
 
 def project_relaunch_away(s):
@@ -1286,7 +1294,9 @@ def project_end(s):
     s.check("another-run", p.run("server").get("id") != p.run("server-again").get("id"), True)
     s.check("no-old-terminal", sorted(set(p.members("server")) & set(p.members("server-again"))), [])
     s.check("again-terminals", [len(p.members("server-again")), alive(p, "server-again") == p.members("server-again")], [3, True])
+    s.check("one-start", p.starts("server-again"), 1)
     p.shown("remote-again", "server-again")
+    s.check("one-session", p.sessions("again-list"), [*p.sessions("ended-list"), s.load("again.json").get("sessionID", MISSING)])
 
 
 def end_fits(p, stem, server):

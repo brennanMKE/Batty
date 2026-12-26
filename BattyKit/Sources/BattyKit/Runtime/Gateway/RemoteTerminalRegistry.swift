@@ -132,6 +132,10 @@ final class RemoteTerminalRegistry {
     @ObservationIgnored private(set) var launchTask: Task<Void, Never>?
     /// The refresh the last event hook began, for tests to await.
     @ObservationIgnored private(set) var eventTask: Task<Void, Never>?
+    /// All refreshes of event hooks that are on their way. Tests await them before they change what
+    /// the server has: a list from before that can land last.
+    @ObservationIgnored private(set) var eventTasks: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var lastEvent = 0
     @ObservationIgnored private var loadedOwn = false
     /// Uptimes, by pin: when the Tabs that wait and the open questions last had
     /// their turn, when the order by activity was last looked at, and when each
@@ -319,7 +323,7 @@ final class RemoteTerminalRegistry {
         returnTasks = [:]
         let pins = servers().map(\.pin)
         askWhetherPushing(pins)
-        eventTask = Task { [weak self] in await self?.refresh(pins: pins) }
+        refreshForEvent(pins)
     }
 
     /// Servers with an open remote Tab here, a running terminal of ours, one
@@ -443,7 +447,7 @@ final class RemoteTerminalRegistry {
             returnTasks.removeValue(forKey: pin)?.cancel()
             guard changedMeanwhile.remove(pin) != nil else { return askForRights(pin) }
             skipsNextList.insert(pin)
-            eventTask = Task { [weak self] in await self?.refresh(pins: [pin]) }
+            refreshForEvent([pin])
         case .list(let list, let onlyActivity):
             if skipsNextList.remove(pin) != nil { return }
             if onlyActivity, openLists == 0, snapshots[pin]?.status == .connected {
@@ -601,7 +605,19 @@ final class RemoteTerminalRegistry {
         guard gateOpen() else { return }
         let requestedAt = endErrorSequence
         if feeds[pin]?.isLive == false { changedMeanwhile.insert(pin) }
-        eventTask = Task { [weak self] in await self?.refresh(pins: [pin], endErrorsThrough: requestedAt) }
+        refreshForEvent([pin], endErrorsThrough: requestedAt)
+    }
+
+    /// `endErrorsThrough`: nil for those noted by the time it runs.
+    private func refreshForEvent(_ pins: [String], endErrorsThrough startedAt: Int? = nil) {
+        lastEvent += 1
+        let id = lastEvent
+        let task = Task { [weak self] in
+            await self?.refresh(pins: pins, endErrorsThrough: startedAt ?? self?.endErrorSequence ?? 0)
+            self?.eventTasks[id] = nil
+        }
+        eventTasks[id] = task
+        eventTask = task
     }
 
     /// A confirmed End on `pin` failed; the popover shows `message` beside

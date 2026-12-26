@@ -53,6 +53,26 @@ struct RunCommandApprovalTests {
         #expect(!isApproved(here))
     }
 
+    /// What an Open asks about: whether the saved Project would start with other commands than it ran with.
+    @Test func whatRanIsComparedWithWhatIsSaved() {
+        let ran = [Self.slot(), Self.slot("swift test", folder: "~/Developer/site"), Self.slot(nil)]
+        func isSaved(_ slots: [RunSlot], _ project: Project = Self.project(), pin: String = "pin", runFolder: String = "~/Developer/site") -> Bool {
+            RunCommandApproval(slots).isSaved(in: project, pin: pin, runFolder: runFolder)
+        }
+        #expect(isSaved(ran) && isSaved(ran.reversed()) && isSaved(ran, Self.project("\nmake serve\n")))
+        // Approved or not says nothing about a change.
+        var project = Self.project()
+        project.approvedCommandsHash = nil
+        #expect(isSaved(ran, project))
+        #expect(!isSaved(ran, pin: "other") && !isSaved(ran, runFolder: "~/Developer/copy") && !isSaved(ran, Self.project("make other")))
+        #expect(!isSaved([ran[0]]) && !isSaved([]) && !isSaved(ran + [ran[0]]), "one less, none, and one more")
+        #expect(!isSaved([Self.slot(folder: "~/Developer/site"), ran[1]]))
+        // An older server names no folder, so only the commands count.
+        #expect(isSaved([Self.slot(folder: nil), Self.slot("swift test", folder: nil)]) && !isSaved([Self.slot(folder: nil), Self.slot(folder: nil)]))
+        project.runStartupCommandsOnOpen = false
+        #expect(!isSaved(ran, project) && isSaved([Self.slot(nil)], project))
+    }
+
     @Test func anUnsavedProjectIsAlwaysAsked() {
         #expect(!isApproved(nil))
     }

@@ -215,6 +215,8 @@ public final class WindowRuntime {
     var pendingRestarts: [RestartTabRequest] = []
     /// The questions before a lost Project's commands run again, as `pendingProjectEnds`.
     var pendingStartsAgain: [StartAgainRequest] = []
+    /// The questions of Opens which start is meant, as `pendingProjectEnds`.
+    var pendingChangedProjects: [ProjectChangedRequest] = []
     /// Called when `removeSession` empties `sessions`. Set by `AppStateStore`
     /// on new runtimes to close the owning window; `RootWindowView` replaces
     /// it with a closure that calls `NSWindow.performClose` on the live window.

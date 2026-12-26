@@ -106,6 +106,25 @@ final class RunRestoreWorld {
         await runsAnswered()
     }
 
+    /// Every list that something caused before has landed, with what followed. One that the server gave
+    /// before a change can land after it, and a check then finds nothing new.
+    func settled() async {
+        while let task = store.remoteTerminalRegistry.eventTasks.values.first {
+            guard await awaitTaskBounded(task) else {
+                Issue.record("a list didn't land")
+                return
+            }
+        }
+        await runsAnswered()
+    }
+
+    /// A check of `session` with a list from now.
+    func check(_ session: SessionRuntime) async {
+        await settled()
+        session.isRunCheckDue = true
+        await answer()
+    }
+
     /// The questions about runs that the list caused, and the checks that share them.
     private func runsAnswered() async {
         for pin in servers {

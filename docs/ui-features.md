@@ -1490,6 +1490,10 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
   - The new Tab is added before the ended one closes, takes over its name, background and place, and no focus.
   - **An ended Tab that is closed gives up its place first; its record is forgotten after that.** Without the record the
     server doesn't say whose the place is, and another Mac's terminal could be in it (`removeRunPlace`).
+  - **Start** is the same for a Tab that never got a terminal: a place of the run's arrangement that is `empty`, or one
+    that this Mac's start couldn't make (`RemoteTerminalRequest.runSlot`, `.stopped(.notStarted)`). The Tab says why,
+    connects to nothing, isn't in the terminal layout, and gives up its place when it is closed, as long as that is
+    still empty. `replaces: ""` keeps a second Mac from starting it too.
   - Covered by `RunRestartTests` (a real `BelfryServer`), `RunCommandApprovalTests`, `RestartTabSheetTests` and
     `RunSessionActionTests`.
 - **Start Project Again** (#1135) is in the File menu and the Session's Sidebar menu where Detach Project was, in the
@@ -1504,10 +1508,19 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
   - `StartAgainSheet` shows the commands by the rule of Restart. No default button, and no click in the first second.
   - The Session, its Panes and its other Tabs stay. Each Tab is found by its place alone; a place without a Tab gets one.
   - **After a server restart a closed Tab keeps its place** (`removeRunPlace`), so it comes back too.
-  - A run that ended without a restart can't be brought back: the saved Project opens, and takes the old Session's place
-    if that has nothing else (`takePlace(of:by:)`).
+  - A run that ended without a restart can't be brought back: the saved Project opens.
+  - **An Open of a lost Project is a Start Again** (`startAgain(_:on:project:folders:)`, with the open's id). It uses the
+    Session that showed that run, else makes one from the run's arrangement. `ProjectChangedSheet` asks first when the
+    saved folder or commands differ from those that ran (`RunCommandApproval.isSaved`); a `batty` call isn't asked and
+    starts as saved, with a `note`. A question whose Project runs by then goes away (`refreshQuestions(about:)`).
+  - **What another Mac brought back** is shown in the Session whose places it has (`sessionBroughtBack`), for Open and
+    Attach.
+  - **A new Session takes the old one's place** (`takeOldPlaces(by:alive:)`) with the name, color, Theme, background and
+    mute that the user gave it. Not if the old one has another Tab, a Reminder, a due one, a view Pane that the new one
+    lacks, or a Window of its own. Nor if a `batty` call opened the Project and the old one has Tabs, names or
+    backgrounds that aren't saved (`hasUnsavedTabs`): the sheet of an Open says that those go, and a script is told nothing.
   - Covered by `ProjectStartAgainTests` (a real `BelfryServer`, and a second one on its files as the restart),
-    `ProjectRunOpenStepTests`, `ProjectRunServerModelTests` and `StartAgainSheetTests`.
+    `ProjectRunOpenStepTests`, `ProjectRunServerModelTests`, `StartAgainSheetTests` and `ProjectChangedSheetTests`.
 - The File menu items have no key equivalents and there is no new
   `ShortcutAction`. The submenu is always enabled; only its Project items are
   disabled when no window is registered (#0656).

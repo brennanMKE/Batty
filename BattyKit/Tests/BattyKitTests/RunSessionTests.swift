@@ -389,17 +389,20 @@ struct RunSessionTests {
         failed[0].state = .empty
         failed[0].terminal = nil
         let session = try w.opened(failed, Array(terminals.dropFirst()), start: start)
-        #expect(tabs(session).map(\.titleOverride) == ["web", "docs"])
+        #expect(tabs(session).map(\.titleOverride) == ["build", "web", "docs"] && tabs(session)[0].remote?.isNotStarted == true)
         #expect(tabs(session).allSatisfy { $0.projectBackgroundSeed == nil && $0.startupCommandRecord == .unsure })
-        #expect(tabs(session)[0].backgroundOverride?.terminalOpacity == 0.4)
+        #expect(tabs(session)[1].backgroundOverride?.terminalOpacity == 0.4)
         let unchanged = try w.update(session)
         #expect(try unchanged.conflicts.isEmpty && !unchanged.project.isDifferent(from: ProjectDraft.normalized(w.stored())))
         // A change of one that runs asks, or keeps all of them.
-        tabs(session)[1].titleOverride = "guide"
+        tabs(session)[2].titleOverride = "guide"
         let update = try w.update(session)
         #expect(update.conflicts.isEmpty)
         #expect(update.project.layout.panes.flatMap(\.tabs).map(\.title) == ["build", "web", "guide"])
         #expect(update.project.startupCommands.count == 2)
+        // It isn't there after a relaunch, and nobody closed it, so an Update asks.
+        let restored = try #require(try w.relaunch())
+        #expect(tabs(restored).count == 2 && !w.editor(restored).openConflicts.isEmpty)
     }
 
     /// The Project is saved on another Mac while the start is on its way.
@@ -597,8 +600,8 @@ struct RunSessionTests {
         let w = try World([.terminal(tabs: [build, Self.web, Self.docs])])
         defer { w.tearDown() }
         var (start, slots, terminals) = try w.started()
-        slots[2].state = .empty
-        slots[2].terminal = nil
+        // Closed on another Mac by now.
+        slots.removeLast()
         terminals.removeLast()
         let session = try w.opened(slots, terminals, start: start)
         #expect(tabs(session)[0].backgroundOverride?.imagePath == nil, "test setup")
@@ -627,8 +630,7 @@ struct RunSessionTests {
         defer { w.tearDown() }
         var (start, slots, terminals) = try w.started()
         if !isComplete {
-            slots[2].state = .empty
-            slots[2].terminal = nil
+            slots.removeLast()
             terminals.removeLast()
         }
         var session = try w.opened(slots, terminals, start: start)
@@ -672,7 +674,7 @@ struct RunSessionTests {
         var kinds: [Int: Int] = [:], unasked = 0, relaunches = 0
         // Its own, so that the rounds stay the same without it.
         var appearing = RunningProjectRandom(state: 1132), appeared = 0
-        for round in 0..<190 {
+        for round in 0..<230 {
             // What is saved.
             var number = 0
             func savedTab() -> ProjectTab {
@@ -711,8 +713,9 @@ struct RunSessionTests {
             var running = Set(saved.indices)
             func drop(_ index: Int) {
                 running.remove(index)
-                slots[index].state = .empty
                 slots[index].terminal = nil
+                // Never started, or on nobody's word any more.
+                if index.isMultiple(of: 3) { slots[index].state = .empty } else { (slots[index].state, slots[index].visible) = (.lost, false) }
             }
             if kind != 0 { for index in saved.indices where running.count > 1 && random.chance(35) { drop(index) } }
             let shownIDs = running.sorted().map { "t-" + start.definition.origins[$0].slot }
@@ -752,12 +755,15 @@ struct RunSessionTests {
 
             // Batty is quit and started, once at a random point and then now and then.
             let firstRelaunch = Int.random(in: 0..<4, using: &random)
+            // One that never started isn't in the layout file, so an Update asks before it goes.
+            var lostUnstarted = false
             func maybeRelaunch(at point: Int, isTouched: Bool = true) throws {
                 guard point == firstRelaunch || random.chance(15) else { return }
                 let before = tabs(session).compactMap { $0.remote?.terminalID }
                 // Only a new Tab without a terminal is left, and nothing comes back.
                 guard !before.isEmpty else { return }
                 relaunches += 1
+                if tabs(session).contains(where: { $0.remote?.isNotStarted == true }) { lostUnstarted = true }
                 let (run, isWatched) = (session.run, session.showsWhatRuns)
                 // A launch with Remote Terminals off builds nothing of it.
                 let wasOff = random.chance(15)
@@ -767,6 +773,10 @@ struct RunSessionTests {
                 #expect(tabs(session).compactMap { $0.remote?.terminalID } == before, "round \(round)")
                 #expect(session.run == run && session.showsWhatRuns == isWatched && session.runClosed != nil, "round \(round)")
                 guard !isTouched else { return }
+                if lostUnstarted {
+                    #expect(session.lacksUnsavedTabs && !w.editor(session).openConflicts.isEmpty, "round \(round)")
+                    return
+                }
                 let update = try w.update(session)
                 #expect(update.conflicts.isEmpty && !update.project.isDifferent(from: stored), "round \(round): a relaunch is no change; off \(wasOff) late \(isLate) kind \(kind) \(update.conflicts)")
             }
@@ -783,14 +793,17 @@ struct RunSessionTests {
                 #expect(tabs(session).count == count + 1 && session.tree.focusedPaneID == focus)
                 return true
             }
-            if maybeAppear() {
+            if maybeAppear(), !lostUnstarted {
                 let update = try w.update(session)
                 #expect(update.conflicts.isEmpty && !update.project.isDifferent(from: stored), "round \(round): a Tab that appears is no change; kind \(kind) \(update.conflicts)")
             }
 
             // What the user does.
             let byTerminal = Dictionary(uniqueKeysWithValues: running.map { ("t-" + start.definition.origins[$0].slot, $0) })
-            func index(_ tab: TabRuntime) -> Int? { tab.remote?.terminalID.flatMap { byTerminal[$0] } }
+            func index(_ tab: TabRuntime) -> Int? {
+                tab.remote?.terminalID.flatMap { byTerminal[$0] }
+                    ?? tab.remoteBridge?.startsPlace.flatMap { place in saved.indices.first { start.definition.origins[$0].slot == place } }
+            }
             var closed = Set<Int>(), closedOthers = Set<String>(), touched = Set<Int>(), closedViews = false, lookedAt = false
             func close(_ tab: TabRuntime) {
                 if let index = index(tab) { closed.insert(index) } else { closedOthers.insert(tab.titleOverride ?? "") }
@@ -833,7 +846,7 @@ struct RunSessionTests {
                 try maybeRelaunch(at: 1 + step)
                 _ = maybeAppear()
                 let update = try w.update(session)
-                guard update.conflicts.isEmpty else { break }
+                guard update.conflicts.isEmpty, !lostUnstarted else { break }
                 var kept = update.project.layout.panes.flatMap(\.tabs)
                 let stored = ProjectDraft.normalized(try w.stored())
                 let normalized = stored.layout.panes.flatMap(\.tabs)

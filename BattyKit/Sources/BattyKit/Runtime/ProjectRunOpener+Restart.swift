@@ -11,7 +11,9 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 nonisolated struct RunPlace: Sendable, Equatable {
     var runID: String
     var slot: String
+    /// Empty when the place never got one, as `RunRestartRequest.replaces` has it.
     var terminal: String
+    var isUnstarted: Bool { terminal.isEmpty }
 }
 
 /// What the server says of a `RunPlace` now.

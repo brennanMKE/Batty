@@ -283,7 +283,7 @@ extension AppStateStore {
             switch spec.request {
             case .attach(let id, _), .restore(let id, _), .runMember(let id):
                 spec.knownDescription = remoteTerminalRegistry.knownDescription(pin: spec.server.pin, terminalID: id)
-            case .create, .projectSlot:
+            case .create, .projectSlot, .runSlot:
                 break
             }
         }

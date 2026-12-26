@@ -150,6 +150,12 @@ extension AppStateStore {
         guard self.server(of: id) != nil, let pending = pendingProjectAttaches[id] else { return }
         // Read again: it can have been saved, changed or deleted meanwhile.
         let project = attachedProject(pending, on: server, folder: run?.snapshot.folder)
+        if case .running(let running) = outcome, let back = sessionBroughtBack(by: running, key, on: server),
+           let session = focusProjectSession(of: project, fromCli: false, where: { $0 === back.session }) {
+            let note = back.note ?? .limitedView(notShown: .init(), watches: Self.watches(run, terminals, device: device), reason: nil, server: server.name)
+            endAttach(id, with: .success(ProjectOpenResult(session: session, wasCreated: false, attached: true, note: note)))
+            return
+        }
         let result: RunAttachResult
         do {
             result = try attachSession(
@@ -164,6 +170,7 @@ extension AppStateStore {
         case .opened(let session, let notShown):
             let note = ProjectRunProblem.limitedView(
                 notShown: notShown, watches: Self.watches(run, terminals, device: device), reason: reason, server: server.name)
+            takeOldPlaces(by: session, alive: Self.alive(run, terminals, startedHere: false))
             endAttach(id, with: .success(ProjectOpenResult(session: session, wasCreated: true, attached: true, note: note)))
         case .focused(let session, _):
             endAttach(id, with: .success(ProjectOpenResult(session: session, wasCreated: false)))

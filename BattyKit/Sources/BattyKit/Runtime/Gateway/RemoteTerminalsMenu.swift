@@ -178,7 +178,9 @@ nonisolated enum RemoteTerminalsMenu {
             }
         }
         if tab.restart {
-            entries.append((.restart, "remote.restart", String(localized: "Restart Tab: \(name)", comment: "Command Palette: start the ended terminal of the focused Tab again on its server; the argument is the Tab's name")))
+            entries.append((.restart, "remote.restart", tab.startsFirst
+                ? String(localized: "Start Tab: \(name)", comment: "Command Palette: give the focused Tab, which never started, its terminal on its server; the argument is the Tab's name")
+                : String(localized: "Restart Tab: \(name)", comment: "Command Palette: start the ended terminal of the focused Tab again on its server; the argument is the Tab's name")))
         }
         if tab.forget {
             entries.append((.forget, "remote.forget", String(localized: "Forget", comment: "Command Palette: remove the focused ended remote terminal from its server's list and close the Tab")))

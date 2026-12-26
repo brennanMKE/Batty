@@ -186,6 +186,21 @@ extension AppStateStore {
         }
     }
 
+    /// Whether the open brings back what the server lost, and doesn't start the saved Project.
+    func startsAgain(_ openID: UUID, _ run: ProjectServerRun) -> Bool {
+        guard case .notRunning(isLost: true) = run.outcome, let lost = run.opener.lostRun else { return false }
+        return pendingStartupOpens[openID]?.startsAsSaved != lost.id
+    }
+
+    /// After a Start Again that ended without a Session. `looksAgainOn`: the server said that there is
+    /// nothing to bring back.
+    func goOnOpening(_ openID: UUID, looksAgainOn server: RemoteServerRef? = nil) {
+        if let server { lookAgain(openID, server: server) }
+        guard pendingStartupOpens[openID] != nil else { return }
+        pendingStartupOpens[openID]?.serverRun = nil
+        projectOpenTask = Task { await gatherAndOpen(openID) }
+    }
+
     /// The server started nothing, since it isn't as it was a moment ago.
     private func lookAgain(_ openID: UUID, server: RemoteServerRef) {
         guard let open = pendingStartupOpens[openID] else { return }
@@ -257,6 +272,10 @@ extension AppStateStore {
             show(openID, known, server, project: project, folders: folders)
         case .startOver:
             lookAgain(openID, server: server)
+        case .unclear, .interrupted:
+            // The next one asks about the commands, also of the lost run.
+            if let lost = run.opener.lostRun { unclearLostRuns[ProjectRunKey(projectID: project.id, pin: server.pin)] = lost.id }
+            endOpen(openID, on: server, outcome: outcome)
         default:
             endOpen(openID, on: server, outcome: outcome, hadEnded: run.opener.hadEnded)
         }
@@ -298,10 +317,18 @@ extension AppStateStore {
         if start == nil, let answer = open.answer, answer.commandsHash == project.startupCommandsHash {
             store(outcome(for: answer, of: open, project: project, target: answer.target).approval, of: project.id)
         }
+        let startedHere = if case .running(let running) = run.outcome { running.startedHere } else { false }
+        // Another Mac brought back what a Session here showed.
+        if start == nil, case .running(let running) = run.outcome, let back = sessionBroughtBack(by: running, ProjectRunKey(projectID: project.id, pin: server.pin), on: server),
+           let session = focusProjectSession(of: project, fromCli: open.fromCli, where: { $0 === back.session }) {
+            let note = back.note ?? .limitedView(notShown: .init(), watches: Self.watches(running.run, terminals, device: run.device), reason: nil, server: server.name)
+            endOpen(openID, with: .success(ProjectOpenResult(session: session, wasCreated: false, attached: !startedHere, note: note)))
+            return
+        }
         let result: RunAttachResult
         do {
             result = try attachSession(
-                id: project.id, pin: server.pin, run: status, terminals: terminals, start: start, folders: folders,
+                id: project.id, pin: server.pin, run: status, terminals: terminals, start: start, notStarted: ProjectRunProblem.errors(of: results), folders: folders,
                 onServer: open.requestedServer, contentFactory: open.contentFactory, fromCli: open.fromCli)
         } catch {
             logger.error("nothing shows project \(project.id, privacy: .public), which runs: \(error.localizedDescription, privacy: .public)")
@@ -311,9 +338,12 @@ extension AppStateStore {
         switch result {
         case .opened(let session, let notShown):
             let watches = Self.watches(status, terminals, device: run.device)
-            let note = start.flatMap { ProjectRunProblem.notStarted(results, of: $0.definition, server: server.name) }
-                ?? .limitedView(notShown: notShown, watches: watches, reason: reason, server: server.name)
-            endOpen(openID, with: .success(ProjectOpenResult(session: session, wasCreated: true, attached: start == nil, note: note)))
+            var note = start.map { ProjectRunProblem.notStarted(results, of: $0.definition, server: server.name) }
+                ?? .notStarted(results, names: status.map { names(of: $0, in: nil) } ?? [:], server: server.name)
+            note = note ?? .limitedView(notShown: notShown, watches: watches, reason: reason, server: server.name)
+            if start != nil, let change = open.changeNote { note = change.followed(by: note) }
+            takeOldPlaces(by: session, alive: Self.alive(status, terminals, startedHere: startedHere), fromCli: open.fromCli)
+            endOpen(openID, with: .success(ProjectOpenResult(session: session, wasCreated: true, attached: !startedHere, note: note)))
         case .focused(let session, let withoutTab):
             if !withoutTab.isEmpty { logger.notice("\(withoutTab.count, privacy: .public) running terminals have no Tab in the open Session") }
             endOpen(openID, with: .success(ProjectOpenResult(session: session, wasCreated: false)))
@@ -324,6 +354,23 @@ extension AppStateStore {
         case .opensElsewhere:
             endOpen(openID, with: .failure(ProjectOpenError.onServer(.notShown(server: server.name))))
         }
+    }
+
+    /// The Session here whose places `running` has, now showing that, with what the user should know.
+    /// Nil when there is none, or when a Session shows this run already.
+    func sessionBroughtBack(by running: ProjectRunning, _ key: ProjectRunKey, on server: RemoteServerRef) -> (session: SessionRuntime, note: ProjectRunProblem?)? {
+        guard featureFlags.projectRuns, !windows.contains(where: { $0.sessions.contains { $0.run?.runID == running.run.id && $0.run?.pin == key.pin } }),
+              let session = sessionOfEarlierRun(running.run, key) else { return nil }
+        return (session, bringBack(running, in: session, on: server))
+    }
+
+    /// The terminals that still run, when the server's answer is sure to have all that a Session here
+    /// could show. Right after a start nothing older runs.
+    static func alive(_ run: RunStatus?, _ terminals: [TerminalInfo], startedHere: Bool) -> Set<String>? {
+        guard let run else { return nil }
+        let members = run.slots.compactMap(\.terminal)
+        if startedHere { return Set(members) }
+        return run.slots.allSatisfy(\.visible) ? Set(members + terminals.filter(\.isLive).map(\.id)) : nil
     }
 
     /// Whether some running terminal is another device's, and this Mac may

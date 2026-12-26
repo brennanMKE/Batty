@@ -225,6 +225,14 @@ public struct SessionDetailView: View {
             )
             .id(request.id)
         }
+        .sheet(item: changedProjectBinding) { request in
+            ProjectChangedSheet(
+                request: request,
+                onChoose: { store.resolveChangedProject(questionID: request.id, startsAsSaved: $0) },
+                onCancel: { store.cancelChangedProject(questionID: request.id) }
+            )
+            .id(request.id)
+        }
         .sheet(item: pendingRemoteEndBinding) { request in
             EndRemoteTerminalSheet(
                 request: request,
@@ -553,6 +561,18 @@ public struct SessionDetailView: View {
             set: { newValue in
                 if newValue == nil, let shown {
                     store.cancelStartAgain(questionID: shown.id)
+                }
+            }
+        )
+    }
+
+    private var changedProjectBinding: Binding<ProjectChangedRequest?> {
+        let shown = windowRuntime.pendingChangedProjects.first
+        return Binding(
+            get: { shown },
+            set: { newValue in
+                if newValue == nil, let shown {
+                    store.cancelChangedProject(questionID: shown.id)
                 }
             }
         )

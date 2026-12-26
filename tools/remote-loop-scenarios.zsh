@@ -814,13 +814,13 @@ project_relaunch_ended() {
   project_server server-after
   project_session after remote-after Server
   old=$session
-  # As the Tabs advise. The old Session stays beside the new one.
+  print -r -- "$old" > "$D/old.txt"
+  # As the Tabs advise. The new Session takes the old one's place.
   project_open again
   WANT=$project_id wait_json 45 "Batty Beta shows what was started" remote-again \
     "len([x for x in $OF_PROJECT if x.get('state') == 'running' and x.get('controlledHere')]) == 3" remote list --json
   project_server server-again
   project_close closed
-  record closed-old session close --session "$old" --json
   project_over
 }
 

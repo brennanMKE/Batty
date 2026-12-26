@@ -77,7 +77,7 @@ extension AppStateStore {
         var spec = remoteTabSpecFactory(server, .runMember(terminalID: terminalID))
         spec.watchesRunMember = switch request {
         case .attach(_, let role), .restore(_, let role): role != .controller
-        case .create, .projectSlot, .runMember: false
+        case .create, .projectSlot, .runMember, .runSlot: false
         }
         return spec
     }
@@ -107,6 +107,8 @@ extension AppStateStore {
             switch tab.remote?.connection {
             case .live: false
             case .ended, .stopped(.gone): true
+            // One that never started says nothing of the others.
+            case .stopped(.notStarted): nil
             case .stopped(.createFailed(let error)) where error.meansRunEnded || tab.remote?.projectEnd != nil: true
             case .stopped(.createFailed(let error)): error.leavesOutcomeOpen ? false : nil
             default: tab.remote?.projectEnd != nil
@@ -178,13 +180,19 @@ extension AppStateStore {
             noteClosedElsewhere(ids, for: session)
             guard let run = session.run else { continue }
             for tab in session.tree.allPanes.flatMap(\.tabs) where ids.contains(tab.id) {
+                if let slot = tab.remoteBridge?.startsPlace, let remote = tab.remote, remote.server.pin == run.pin {
+                    if !withSession, !session.isEndingRun, !remoteTabsBeingReplaced.contains(tab.id) {
+                        removeRunPlace(.unstarted(slot), in: run, of: session, on: remote.server, isExiting: false, thenForgets: false)
+                    }
+                    continue
+                }
                 guard let remote = tab.remote, let bridge = tab.remoteBridge, remote.server.pin == run.pin,
                       tab.runSlot != nil || bridge.isRunMember, let terminalID = remote.terminalID ?? bridge.snapshot.terminalID else { continue }
                 if let slot = tab.runSlot { session.runSlots[terminalID] = slot }
                 if withSession || session.isEndingRun || !bridge.givesUpPlace {
                     bridge.keepRecordWhenClosed()
                 } else if !remoteTabsBeingReplaced.contains(tab.id) {
-                    removeRunPlace(of: terminalID, in: run, of: session, on: remote.server, isExiting: bridge.isEndAsked, thenForgets: bridge.handOverForget())
+                    removeRunPlace(.of(terminalID), in: run, of: session, on: remote.server, isExiting: bridge.isEndAsked, thenForgets: bridge.handOverForget())
                 }
             }
         }
@@ -225,8 +233,25 @@ extension AppStateStore {
     func giveUpRunPlace(of tab: TabRuntime) async {
         guard let session = window(holdingTab: tab.id)?.locate(tabID: tab.id)?.session, let run = session.run, tab.runSlot != nil,
               let remote = tab.remote, remote.server.pin == run.pin, let terminalID = remote.terminalID else { return }
-        removeRunPlace(of: terminalID, in: run, of: session, on: remote.server, isExiting: false, thenForgets: false)
+        removeRunPlace(.of(terminalID), in: run, of: session, on: remote.server, isExiting: false, thenForgets: false)
         await runPlaceTask?.value
+    }
+
+    nonisolated private enum PlaceToRemove {
+        /// The place that has this terminal.
+        case of(String)
+        /// This place, as long as it has no terminal: another Mac can have started it.
+        case unstarted(String)
+
+        nonisolated func isAt(_ slot: RunSlot) -> Bool {
+            switch self {
+            case .of(let terminalID): slot.terminal == terminalID
+            case .unstarted(let id): slot.slot == id && slot.terminal == nil && slot.state == .empty
+            }
+        }
+
+        /// The terminal's or the place's.
+        var id: String { switch self { case .of(let id), .unstarted(let id): id } }
     }
 
     /// Best effort. The run is read first: it can be another one by now, and
@@ -234,13 +259,13 @@ extension AppStateStore {
     /// terminal that runs. `isExiting`: the user ended it, and the server
     /// answers that before the program is gone, so it is asked again.
     ///
-    /// The place is found by its terminal alone. By its own id it could hold the terminal that
+    /// The place of an ended terminal is found by that alone. By its own id it could hold the terminal that
     /// another Mac started there since. So the terminal's record is forgotten only after this
     /// (`thenForgets`): without one the server doesn't say whose the place is. When the server
     /// dropped the record itself, or doesn't answer, the place stays. A server that has no run of
     /// the Project any more has no place either, so the record goes. After a restart of the
     /// server nothing is removed: the user closed what the restart had ended.
-    private func removeRunPlace(of terminalID: String, in run: SessionRun, of session: SessionRuntime, on server: RemoteServerRef, isExiting: Bool, thenForgets: Bool) {
+    private func removeRunPlace(_ wanted: PlaceToRemove, in run: SessionRun, of session: SessionRuntime, on server: RemoteServerRef, isExiting: Bool, thenForgets: Bool) {
         let (calls, target, projectID, previous, clock) = (remoteCalls, server.target, run.projectID.uuidString.lowercased(), runPlaceTask, remoteForgetClock)
         runPlaceTask = Task { [weak session] in
             await previous?.value
@@ -251,7 +276,7 @@ extension AppStateStore {
                         guard case .run(let status) = try await calls.call(.run(target, projectID: projectID)), status.id == run.runID else { return nil }
                         // Start Project Again brings back every place, and this one's name.
                         if status.state == .lost { throw .other("the server lost the run") }
-                        return status.slots.first { $0.terminal == terminalID }
+                        return status.slots.first(where: wanted.isAt)
                     } catch {
                         guard ProjectRunOpenState.meansNotFound(error) || error.meansNoRuns else { throw error }
                         return nil
@@ -264,14 +289,14 @@ extension AppStateStore {
                     found = try await place()
                 }
                 if let place = found {
-                    guard [.exited, .lost].contains(place.state) else { return }
+                    guard [.exited, .lost, .empty].contains(place.state) else { return }
                     _ = try await calls.call(.runRemoveSlot(target, projectID: projectID, slot: place.slot))
-                    session?.runClosed?.remove(terminalID)
-                    logger.notice("removed the place of ended terminal \(terminalID, privacy: .public) from its running Project")
+                    session?.runClosed?.remove(wanted.id)
+                    logger.notice("removed the place of \(wanted.id, privacy: .public) from its running Project")
                 }
-                if thenForgets { _ = try await calls.call(.forget(target, id: terminalID)) }
+                if thenForgets, case .of(let terminalID) = wanted { _ = try await calls.call(.forget(target, id: terminalID)) }
             } catch {
-                logger.notice("couldn't remove the place of ended terminal \(terminalID, privacy: .public)")
+                logger.notice("couldn't remove the place of \(wanted.id, privacy: .public)")
             }
         }
     }

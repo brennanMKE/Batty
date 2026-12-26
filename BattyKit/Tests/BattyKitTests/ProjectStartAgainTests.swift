@@ -1,5 +1,6 @@
 // ProjectStartAgainTests.swift
 
+import AppKit
 @testable import BattyKit
 import BelfryIdentity
 import BelfryProtocol
@@ -42,6 +43,10 @@ struct ProjectStartAgainTests {
         var all: [EndToEndHarness] { servers.buffered }
         var store: AppStateStore { w.store }
         var questions: [StartAgainRequest] { store.windows.flatMap(\.pendingStartsAgain) }
+        /// Which start an Open means.
+        var changes: [ProjectChangedRequest] { store.windows.flatMap(\.pendingChangedProjects) }
+        /// Told by Opens.
+        var opens: [ProjectOpenOutcome] = []
         /// By the server that runs now.
         var typed: [String] { harness.provider.typed }
         /// Every copy of a start from the arrangement.
@@ -95,8 +100,40 @@ struct ProjectStartAgainTests {
 
         func confirm(_ runsCommands: Bool = true) async throws {
             store.confirmStartAgain(questionID: try #require(questions.first).id, runsCommands: runsCommands)
-            await awaitTaskBounded(store.startAgainTask)
+            await settle()
         }
+
+        /// Up to the next question, or the end: one step can lead to another one's task.
+        func settle() async {
+            var done: Set<Task<Void, Never>> = []
+            while let task = [store.startAgainTask, store.projectOpenTask].compactMap(\.self).first(where: { !done.contains($0) }) {
+                await awaitTaskBounded(task)
+                done.insert(task)
+            }
+        }
+
+        /// A click on the Project, up to a question or its end.
+        @discardableResult
+        func open(_ mode: AppStateStore.ProjectOpenMode = .focusExistingOrOpen, fromCli: Bool = false, withoutRunning: Bool = false) async -> UUID? {
+            store.projectRunClock = PollClock()
+            let id = store.requestOpenProject(id: w.id, mode: mode, fromCli: fromCli, withoutRunning: withoutRunning) { [weak self] in self?.opens.append($0) }
+            await settle()
+            return id
+        }
+
+        /// Answers the question which start is meant.
+        func choose(startsAsSaved: Bool) async throws {
+            store.resolveChangedProject(questionID: try #require(changes.first).id, startsAsSaved: startsAsSaved)
+            await settle()
+        }
+
+        /// Answers the question about the saved commands.
+        func trust(_ choice: ProjectStartupChoice = .run(rememberApproval: false)) async throws {
+            store.resolveStartupTrust(requestID: try #require(w.first.trusts.first).id, choice: choice)
+            await awaitTaskBounded(store.projectOpenTask)
+        }
+
+        func result() throws -> AppStateStore.ProjectOpenResult { try #require(opens.last).get() }
 
         func run() async throws -> RunStatus {
             guard case .success(.run(let run)) = await harness.call(.run(harness.target, projectID: w.id.uuidString.lowercased())) else { throw CancellationError() }
@@ -140,7 +177,11 @@ struct ProjectStartAgainTests {
     private func names(_ session: SessionRuntime) -> [String?] { tabs(session).map(\.titleOverride) }
 
     /// Nobody has the Project's turn.
-    private func isFree(_ f: Fixture) -> Bool { f.store.projectRunTurns.take(ProjectRunKey(projectID: f.w.id, pin: f.w.pin), for: UUID()) }
+    private func isFree(_ f: Fixture) -> Bool {
+        let id = UUID()
+        defer { f.store.projectRunTurns.leave(id) }
+        return f.store.projectRunTurns.take(ProjectRunKey(projectID: f.w.id, pin: f.w.pin), for: id)
+    }
 
     /// As ⌘T, with the server's own terminal.
     private func addTab(_ f: Fixture, _ session: SessionRuntime, named name: String = "Extra") async throws {
@@ -149,8 +190,7 @@ struct ProjectStartAgainTests {
         guard case .success(.created) = await f.harness.call(.create(f.harness.target, CreateTerminalRequest(workingDirectory: "/usr", labels: labels, description: name))) else {
             throw CancellationError()
         }
-        session.isRunCheckDue = true
-        await f.w.answer()
+        await f.w.check(session)
         #expect(names(session).last == name)
     }
 
@@ -232,8 +272,7 @@ struct ProjectStartAgainTests {
             #expect(tabs(session).allSatisfy { $0.remote?.projectEnd == nil } && tabs(session)[3].isAddedToRun)
             #expect(!f.store.canStartAgain(session) && f.store.canDetach(session))
             // The next check finds nothing to add.
-            session.isRunCheckDue = true
-            await f.w.answer()
+            await f.w.check(session)
             #expect(tabs(session).count == 4)
         }
     }
@@ -402,17 +441,21 @@ struct ProjectStartAgainTests {
         }
     }
 
-    /// Two Windows with Sessions of it, and an Open in between.
-    @Test func anOpenMeanwhileStartsOnce() async throws {
+    /// The question of the menu item is up, and the user opens the Project. The first answer starts it,
+    /// and the other question goes, since it is out of date.
+    @Test(arguments: [true, false]) func anOpenMeanwhileStartsOnce(answersTheOpen: Bool) async throws {
         try await withOpen { f, session in
             try await f.restartServer()
             await f.startAgain(session)
-            // The question is up, and the user opens the Project.
-            _ = try #require(await f.w.first.open(answer: .run(rememberApproval: false))).get()
-            #expect(f.typed == ProjectRunOpenWorld.typed && f.w.first.sessions.count == 2)
-            try await f.confirm()
-            #expect(f.typed == ProjectRunOpenWorld.typed && f.starts.isEmpty, "it runs")
-            #expect(f.w.first.sessions.count { $0.run?.runID == f.w.first.sessions.last?.run?.runID } == 1, "one Session shows it")
+            let menus = try #require(f.questions.first)
+            await f.open()
+            #expect(f.questions.count == 2 && f.starts.isEmpty)
+            let question = try #require(f.questions.first { ($0.id == menus.id) != answersTheOpen })
+            f.store.confirmStartAgain(questionID: question.id, runsCommands: true)
+            await f.settle()
+            #expect(f.typed == ProjectRunOpenWorld.typed && f.starts.count == 1 && f.questions.isEmpty && f.store.pendingStartsAgain.isEmpty)
+            #expect(f.ends == [.shown(note: nil)])
+            #expect(try f.result().session === session && f.w.first.sessions.count == 1, "one Session shows it")
         }
     }
 
@@ -693,6 +736,106 @@ struct ProjectStartAgainTests {
         }
     }
 
+    /// A Session's Tabs come back with those that didn't start before, and one that can't start now
+    /// says so where there was no Tab.
+    @Test func tabsThatNeverStartedComeBackToo() async throws {
+        try await withOpen(permissions: [.controlOwn, .observeLocal]) { f, session in
+            try f.w.first.close(session)
+            try await f.restartServer()
+            f.harness.provider.limit(to: 2)
+            await f.open()
+            try await f.confirm()
+            let shown = try f.result().session, last = tabs(shown)[2]
+            #expect(try f.result().note?.title == "1 of 3 Tabs couldn't start on cameron: Shell.")
+            #expect(names(shown) == ["Server", "Tests", "Shell"] && last.remote?.stripText == "Not started on cameron. cameron can't start more terminals right now.")
+            #expect(try f.w.changesNothing(shown))
+            // Once more, with room for all, and for one less than before.
+            try await f.restartServer()
+            #expect(last.remote?.stripText == Self.lostText && f.store.canStartAgain(shown))
+            for room in [nil, 2] {
+                f.harness.provider.limit(to: room)
+                if room != nil {
+                    await f.w.close(tabs(shown)[2])
+                    try await f.restartServer()
+                    f.harness.provider.limit(to: room)
+                }
+                await f.startAgain(shown)
+                try await f.confirm()
+                #expect(tabs(shown).count == 3 && terminals(shown).count == (room ?? 3), "\(String(describing: room))")
+            }
+        }
+    }
+
+    /// Another Mac starts the Tab. The next check of the Session gives it that terminal, at its place,
+    /// and only watches.
+    @Test func aCheckShowsWhatAnotherMacStarted() async throws {
+        try await withOpen(permissions: [.controlOwn, .controlOthers]) { f, session in
+            try await f.restartServer()
+            try f.w.first.close(session)
+            f.harness.provider.limit(to: 2)
+            await f.open()
+            try await f.confirm()
+            let shown = try f.result().session, last = tabs(shown)[2], slot = try #require(last.runSlot), mac = try f.harness.otherMac()
+            f.harness.provider.limit(to: nil)
+            guard case .success = await mac.call(.runRestartSlot(mac.target, projectID: f.w.id.uuidString.lowercased(), slot: slot, RunRestartRequest())) else { throw CancellationError() }
+            await f.w.check(shown)
+            #expect(!shown.isRunCheckDue, "it was made")
+            let run = try await f.run()
+            #expect(names(shown) == ["Server", "Tests", "Shell"] && tabs(shown)[2] !== last && terminals(shown) == run.slots.compactMap(\.terminal))
+            #expect(tabs(shown)[2].remoteBridge?.snapshot.role == .observer && !f.w.calls.kinds.contains("runRestartSlot"))
+        }
+    }
+
+    /// The Tab still says "Not started", but on the server the Project has ended, was started anew, or
+    /// came back after a restart with the same places. Start starts nothing there.
+    @Test(arguments: ["ended", "anew", "again"]) func aStartForAnEarlierRunStartsNothing(now: String) async throws {
+        try await withOpen(permissions: [.controlOwn, .controlOthers]) { f, session in
+            try f.w.first.close(session)
+            try await f.restartServer()
+            f.harness.provider.limit(to: 2)
+            await f.open()
+            try await f.confirm()
+            let shown = try f.result().session, last = tabs(shown)[2]
+            try #require(f.store.remoteTabOffers(for: last).restart)
+            switch now {
+            case "again":
+                try await f.restartServer(tabsNotice: false)
+                f.harness.provider.limit(to: 2)
+                try await f.startAgainElsewhere()
+            case "anew":
+                await f.endAll()
+                f.harness.provider.limit(to: nil)
+                try await startAnewElsewhere(f)
+            default: await f.endAll()
+            }
+            let (typed, count) = (f.typed, await f.harness.provider.terminals().count)
+            f.harness.provider.limit(to: nil)
+            var told: [ProjectRunProblem?] = []
+            f.store.requestRestart(tabID: last.id) { told.append($0) }
+            await awaitTaskBounded(f.store.runRestartTask)
+            #expect(told.count == 1 && told[0]?.title == (now == "ended" ? "\u{201C}Batty\u{201D} isn't running on cameron any more." : "\u{201C}Batty\u{201D} was started again on cameron."), "\(told)")
+            #expect(f.typed == typed && tabs(shown)[2] === last && !f.w.calls.kinds.contains("runRestartSlot"))
+            #expect(await f.harness.provider.terminals().count == count)
+        }
+    }
+
+    /// It isn't in the terminal layout, and an Update after a relaunch knows that it is missing.
+    @Test func aRelaunchLeavesItOut() async throws {
+        try await withOpen { f, session in
+            try await f.restartServer()
+            try f.w.first.close(session)
+            f.harness.provider.limit(to: 2)
+            await f.open()
+            try await f.confirm()
+            let restored = try #require(try f.w.relaunch())
+            #expect(names(restored) == ["Server", "Tests"] && restored.lacksUnsavedTabs)
+            #expect(!f.w.calls.kinds.contains("runRemoveSlot"))
+            f.store.removeSession(id: restored.id)
+            await f.open()
+            #expect(try names(f.result().session) == ["Server", "Tests", "Shell"])
+        }
+    }
+
     // MARK: - Without a lost run
 
     @Test func aProjectThatIsNotSavedHereStartsAgain() async throws {
@@ -734,31 +877,560 @@ struct ProjectStartAgainTests {
         }
     }
 
-    /// With a Tab on this Mac, the old one stays beside.
-    @Test func anOldSessionWithALocalTabStays() async throws {
+    // MARK: - An Open
+
+    /// With its Session here and without: every Tab comes back, once, in one Session.
+    @Test(arguments: [true, false]) func openAfterARestartBringsEveryTabBack(hasSession: Bool) async throws {
         try await withOpen { f, session in
-            session.tree.allPanes[0].addTab()
-            await f.endAll()
-            for tab in tabs(session) where tab.isRemote { f.see(tab, .ended(exitCode: 0)) }
-            let new = try #require(await f.w.first.open(answer: .run(rememberApproval: false))).get().session
-            f.store.takePlace(of: session.id, by: new)
-            #expect(f.w.first.sessions.count == 2)
+            try await addTab(f, session)
+            let places = tabs(session).map(\.runSlot)
+            if !hasSession { try f.w.first.close(session) }
+            try await f.restartServer()
+            await f.open()
+            let question = try #require(f.questions.first)
+            #expect(f.changes.isEmpty && f.w.first.trusts.isEmpty && f.starts.isEmpty && f.opens.isEmpty)
+            #expect(question.tabCount == 4 && question.unshownCount == 0 && question.rows.map(\.command) == ["make serve", "swift test"] && question.rows.map(\.label) == ["Server", "Tests"])
+            #expect(isFree(f), "another Open doesn't wait for the answer")
+            try await f.confirm()
+            let opened = try f.result(), run = try await f.run()
+            #expect(opened.wasCreated != hasSession && (opened.session === session) == hasSession && !opened.attached && opened.note == nil)
+            // Belfry has the last name in the lost terminal's record, and this second server has no records.
+            #expect(names(opened.session) == ["Server", "Tests", "Shell", hasSession ? "Extra" : nil] && tabs(opened.session).map(\.runSlot) == places)
+            #expect(run.slots.compactMap(\.terminal) == terminals(opened.session) && opened.session.run?.runID == run.id)
+            #expect(f.typed == ProjectRunOpenWorld.typed && f.starts.count == 1 && f.w.first.sessions.count == 1 && f.w.first.armed == 0)
+            #expect(f.store.pendingStartupOpens.isEmpty && f.store.pendingStartsAgain.isEmpty && isFree(f))
+            // The next Open only comes to the front.
+            await f.open()
+            #expect(try !f.result().wasCreated && f.result().session === opened.session && f.starts.count == 1)
         }
     }
 
-    /// Nor does it close with a Reminder, or with a view Pane that the saved Project doesn't have.
-    @Test(arguments: [true, false]) func anOldSessionWithMoreThanItsTabsStays(isReminder: Bool) async throws {
-        try await withOpen { f, session in
-            if isReminder {
-                _ = try #require(f.store.setReminder(.after(minutes: 15), forSessionID: session.id))
-            } else {
-                _ = session.tree.splitPane(id: session.tree.allPanes[0].id, direction: .horizontal, kind: .gitStatus, contentFactory: { _ in nil }, isSessionSelected: true)
+    /// Approved ones aren't asked about, and `batty project open` gets the Session.
+    @Test func aBattyCallBringsApprovedTabsBack() async throws {
+        try await withOpen(permissions: [.controlOwn, .observeLocal]) { f, session in
+            try f.w.first.approve()
+            try await f.restartServer()
+            await f.open(fromCli: true)
+            let opened = try f.result()
+            #expect(opened.session === session && !opened.wasCreated && !opened.attached && opened.note == nil)
+            #expect(f.typed == ProjectRunOpenWorld.typed && f.questions.isEmpty)
+        }
+    }
+
+    enum Change: CaseIterable, Sendable { case command, commandFolder, folder, added, off }
+
+    @Test(arguments: Change.allCases) func openAsksWhenTheProjectChanged(change: Change) async throws {
+        // The server names the folders.
+        try await withOpen(permissions: [.controlOwn, .observeLocal]) { f, session in
+            try f.w.first.change { project in
+                var changed = ProjectRunOpenWorld.tabs
+                switch change {
+                case .command: changed[0].startupCommand = "make other"
+                case .commandFolder: changed[0].workingDirectory = "usr"
+                case .folder: project.remote?.rootPath = "/usr"
+                case .added: changed.append(ProjectTab(title: "New", startupCommand: "make serve"))
+                case .off: project.runStartupCommandsOnOpen = false
+                }
+                project.layout.root = .pane(.terminal(tabs: changed))
             }
-            await f.endAll()
-            for tab in tabs(session) { f.see(tab, .ended(exitCode: 0)) }
-            let new = try #require(await f.w.first.open(answer: .run(rememberApproval: false))).get().session
-            f.store.takePlace(of: session.id, by: new)
-            #expect(f.w.first.sessions.count == 2 && (session.reminder != nil) == isReminder)
+            // Also when all of it is approved.
+            try f.w.first.approve()
+            try await f.restartServer()
+            await f.open()
+            let question = try #require(f.changes.first)
+            #expect(question.title == "\u{201C}Batty\u{201D} was changed since it started on cameron." && question.tabCount == 3)
+            #expect(f.questions.isEmpty && f.w.first.trusts.isEmpty && f.starts.isEmpty && f.w.calls.starts.count == 1 && f.typed.isEmpty)
+            // A second click is the same one, and Cancel starts nothing.
+            await f.open()
+            #expect(f.changes.count == 1 && isFree(f))
+            f.store.cancelChangedProject(questionID: question.id)
+            f.store.resolveChangedProject(questionID: question.id, startsAsSaved: true)
+            #expect(f.changes.isEmpty && f.opens.count == 2 && f.store.pendingStartupOpens.isEmpty && f.store.pendingStartsAgain.isEmpty)
+            #expect(throws: ProjectOpenError.cancelled) { try f.result() }
+            // Start Again has the commands that ran, which nobody approved for this.
+            await f.open()
+            try await f.choose(startsAsSaved: false)
+            if let shown = f.questions.first {
+                #expect(shown.rows.map(\.command) == ["make serve", "swift test"] && f.typed.isEmpty)
+                try await f.confirm()
+            } else {
+                #expect(change == .added, "each of them is one of the approved")
+            }
+            #expect(f.typed == ProjectRunOpenWorld.typed && f.starts.count == 1 && f.w.calls.starts.count == 2)
+            #expect(try f.result().session === session && f.w.first.sessions.count == 1)
+        }
+    }
+
+    /// Where a Tab is, its name and its background are no reason to ask.
+    @Test func aChangeOfTheLayoutAloneIsNotAskedAbout() async throws {
+        try await withOpen { f, session in
+            try f.w.first.change { project in
+                let saved = ProjectRunOpenWorld.tabs
+                project.layout.root = .split(direction: .horizontal, children: [
+                    .pane(.terminal(tabs: [saved[2], ProjectTab(title: "Another")])), .pane(.terminal(tabs: [ProjectTab(title: "Renamed", startupCommand: "swift test"), saved[0]])),
+                ])
+            }
+            try await f.restartServer()
+            await f.open()
+            #expect(f.changes.isEmpty && f.questions.count == 1)
+        }
+    }
+
+    @Test func startAsSavedUsesTheNewCommands() async throws {
+        try await withOpen { f, session in
+            try f.w.first.change { $0.layout.root = .pane(.terminal(tabs: [ProjectTab(title: "New", startupCommand: "make other")])) }
+            let window = try f.w.window
+            window.addSession(title: "Last")
+            let index = try #require(window.sessions.firstIndex { $0 === session })
+            try await f.restartServer()
+            await f.open()
+            try await f.choose(startsAsSaved: true)
+            // Its own question, as at every open.
+            #expect(f.w.first.trusts.first?.rows.map(\.command) == ["make other"] && f.typed.isEmpty && f.w.calls.starts.count == 1 && f.changes.isEmpty)
+            try await f.trust()
+            let opened = try f.result()
+            #expect(opened.wasCreated && opened.note == nil && names(opened.session) == ["New"])
+            #expect(f.typed == ["make other\n"] && f.starts.isEmpty && f.w.calls.starts.count == 2)
+            #expect(f.w.first.sessions.count == 1 && window.sessions.firstIndex { $0 === opened.session } == index)
+        }
+    }
+
+    /// Nobody asks a script which start it means.
+    @Test func aBattyCallStartsAsSavedAndSaysSo() async throws {
+        try await withOpen { f, session in
+            try f.w.first.change { $0.layout.root = .pane(.terminal(tabs: [ProjectTab(title: "New", startupCommand: "make other")])) }
+            try await f.restartServer()
+            let id = try #require(await f.open(fromCli: true))
+            #expect(f.changes.isEmpty && f.questions.isEmpty && f.store.isAskingAboutStartupCommands(openID: id), "the user approves the commands")
+            try await f.trust()
+            #expect(try f.result().note?.message == "\u{201C}Batty\u{201D} was changed since it started on cameron. It was started as it is saved now.")
+            #expect(f.typed == ["make other\n"] && f.starts.isEmpty)
+        }
+    }
+
+    /// It ran without its commands, or they were added since.
+    @Test func aProjectThatRanWithoutCommandsIsAskedAbout() async throws {
+        try await withOpen(tabs: [ProjectTab(title: "Shell")]) { f, session in
+            try f.w.first.change { $0.layout.root = .pane(.terminal(tabs: [ProjectTab(title: "Shell", startupCommand: "make serve")])) }
+            try await f.restartServer()
+            await f.open()
+            let question = try #require(f.changes.first)
+            #expect(question.title == "\u{201C}Batty\u{201D} ran on cameron without the startup commands that it has now.")
+            try await f.choose(startsAsSaved: false)
+            #expect(try f.result().session === session && f.typed.isEmpty && f.questions.isEmpty)
+        }
+    }
+
+    /// Open Without Running comes from the message that a saved command can't be sent.
+    @Test func openWithoutRunningStartsNoCommand() async throws {
+        try await withOpen { f, session in
+            try await f.restartServer()
+            await f.open(withoutRunning: true)
+            #expect(try f.result().session === session && f.typed.isEmpty && f.starts.first?.commands == false && f.questions.isEmpty)
+            try f.w.first.change { $0.layout.root = .pane(.terminal(tabs: [ProjectTab(title: "New", startupCommand: "a\tb")])) }
+            try await f.restartServer()
+            await f.open(withoutRunning: true)
+            #expect(try f.result().wasCreated && names(f.result().session) == ["New"] && f.typed.isEmpty && f.changes.isEmpty)
+        }
+    }
+
+    /// While the question is up the saved Project, or what ran, becomes another one.
+    @Test func aChangeMeanwhileIsAskedAboutAgain() async throws {
+        try await withOpen { f, session in
+            try f.w.first.change { $0.layout.root = .pane(.terminal(tabs: [ProjectTab(title: "New", startupCommand: "one")])) }
+            try await f.restartServer()
+            await f.open()
+            try f.w.first.change { $0.layout.root = .pane(.terminal(tabs: [ProjectTab(title: "New", startupCommand: "two")])) }
+            try await f.choose(startsAsSaved: false)
+            #expect(f.changes.count == 1 && f.questions.isEmpty && f.starts.isEmpty)
+            // Another Mac starts it: the answer is for nothing, and nothing starts.
+            try await f.startAgainElsewhere()
+            try await f.choose(startsAsSaved: true)
+            #expect(f.w.calls.starts.count == 1 && f.typed == ProjectRunOpenWorld.typed && f.changes.isEmpty)
+            #expect(try f.result().attached && f.w.first.sessions.count == 1)
+        }
+    }
+
+    /// The Project gets another server, or opens on this Mac, while the question about its commands is
+    /// up. The answer was for the server that it had.
+    @Test(arguments: [true, false]) func aProjectThatMovedMeanwhileIsAskedAbout(isOnAnotherServer: Bool) async throws {
+        try await withOpen { f, session in
+            try await f.restartServer()
+            await f.open()
+            try f.w.first.change { project in
+                if isOnAnotherServer { project.remote?.serverKeyHash = "other" } else { project.opensOn = .thisMac }
+            }
+            try await f.confirm()
+            #expect(f.starts.isEmpty && f.typed.isEmpty && f.questions.isEmpty)
+            #expect(f.changes.first?.title == "\u{201C}Batty\u{201D} was changed since it started on cameron.")
+        }
+    }
+
+    /// A server that lets this Mac start nothing names no commands. That is no change of the Project.
+    @Test func withoutThePermissionNothingIsAsked() async throws {
+        try await withOpen { f, session in
+            try await f.restartServer()
+            f.answer = { call in
+                switch call {
+                case .run:
+                    guard case .success(.run(var run)) = await f.harness.call(call) else { return nil }
+                    for index in run.slots.indices { run.slots[index].command = nil }
+                    return .success(.run(run))
+                case .device:
+                    guard case .success(.device(var device)) = await f.harness.call(call) else { return nil }
+                    device.permissions = []
+                    return .success(.device(device))
+                case .runStart: return .failure(.runRefused(RunRefusal(error: "no", code: BelfryErrorCode.notPermitted)))
+                default: return nil
+                }
+            }
+            await f.w.settled()
+            await f.w.answer()
+            try #require(!f.store.mayEndProjects(on: f.w.pin))
+            await f.open()
+            #expect(f.changes.isEmpty && f.questions.isEmpty && f.typed.isEmpty && f.opens.count == 1)
+            guard case .failure(ProjectOpenError.onServer(let problem))? = f.opens.last else {
+                Issue.record("\(f.opens)")
+                return
+            }
+            #expect(problem.title == "cameron doesn't let this Mac create terminals.", "\(problem)")
+        }
+    }
+
+    // MARK: - A question that is out of date
+
+    /// Something started the Project, and by the time the server is asked nothing runs. A question
+    /// that went away without an answer allows nothing, also when all is approved by then.
+    @Test(arguments: ["menu", "open", "batty"], [true, false]) func aQuestionThatWentAwayIsNoAnswer(way: String, isLost: Bool) async throws {
+        try await withOpen(permissions: [.controlOwn, .observeLocal]) { f, session in
+            try await f.restartServer()
+            if way == "menu" { await f.startAgain(session) } else { await f.open(fromCli: way == "batty") }
+            let first = try #require(f.questions.first)
+            try f.w.first.approve()
+            if !isLost {
+                let run = try await f.run(), mac = try f.harness.otherMac()
+                guard case .success = await mac.call(.runEnd(mac.target, projectID: f.w.id.uuidString.lowercased(), membersRevision: run.membersRevision, run: run.id)) else { throw CancellationError() }
+            }
+            f.store.noteStartedAgain(SessionRun(pin: f.w.pin, projectID: f.w.id, runID: "another"))
+            await f.settle()
+            #expect(f.typed.isEmpty && f.w.calls.starts.count == 1 && f.w.first.trusts.isEmpty)
+            if isLost {
+                #expect(f.questions.count == 1 && f.questions.first?.id != first.id)
+                try await f.confirm()
+                #expect(f.typed == ProjectRunOpenWorld.typed)
+            } else {
+                #expect(f.questions.isEmpty && f.store.pendingStartsAgain.isEmpty && f.store.pendingStartupOpens.isEmpty)
+                if way == "menu" { #expect(f.ends == [.cancelled]) } else { #expect(throws: ProjectOpenError.cancelled) { try f.result() } }
+            }
+        }
+    }
+
+    // MARK: - An Open, with lost answers and Cancel
+
+    @Test(arguments: [true, false], [[Fate.loseAnswer], [.loseAnswer, .drop, .drop], [.drop]])
+    func anOpenWhoseAnswerIsLostStartsOnce(hasSession: Bool, fates: [Fate]) async throws {
+        try await withOpen { f, session in
+            if !hasSession { try f.w.first.close(session) }
+            try await f.restartServer()
+            f.fates = fates
+            await f.open()
+            try await f.confirm()
+            let opened = try f.result()
+            #expect(f.typed == ProjectRunOpenWorld.typed && f.starts.count == fates.count + 1 && f.starts.allSatisfy { $0 == f.starts[0] })
+            #expect(terminals(opened.session) == (try await f.run()).slots.compactMap(\.terminal) && f.w.first.sessions.count == 1)
+        }
+    }
+
+    /// Without a Session. The next Open looks, asks also about approved commands, and sends the same.
+    @Test func anOpenAfterAnUnclearOneLooksFirst() async throws {
+        try await withOpen(permissions: [.controlOwn, .observeLocal]) { f, session in
+            try f.w.first.approve()
+            try f.w.first.close(session)
+            try await f.restartServer()
+            f.fates = Array(repeating: .drop, count: 6)
+            await f.open()
+            guard case .failure(ProjectOpenError.onServer(let problem))? = f.opens.last else {
+                Issue.record("\(f.opens)")
+                return
+            }
+            #expect(problem.text == "Open it again when cameron answers." && f.starts.count == 6 && f.typed.isEmpty && f.w.first.sessions.isEmpty)
+            await f.open()
+            #expect(f.questions.first?.mayHaveRun == true)
+            try await f.confirm()
+            #expect(f.typed == ProjectRunOpenWorld.typed && f.starts.count == 7 && f.starts.allSatisfy { $0 == f.starts[0] })
+            #expect(try f.result().wasCreated)
+        }
+    }
+
+    /// The server restarted while it was starting it, so some approved commands may have run.
+    @Test func anOpenThatWasCutOffIsAskedAbout() async throws {
+        try await withOpen(permissions: [.controlOwn, .observeLocal]) { f, session in
+            try f.w.first.approve()
+            try f.w.first.close(session)
+            try await f.restartServer()
+            f.answer = { call in
+                guard case .runStart = call else { return nil }
+                return .failure(ProjectRunOpenStepTests.interrupted)
+            }
+            await f.open()
+            guard case .failure(ProjectOpenError.onServer(let problem))? = f.opens.last else {
+                Issue.record("\(f.opens)")
+                return
+            }
+            #expect(problem.text == "Some of its startup commands may have run. Open it again to start it.")
+            f.answer = nil
+            await f.open()
+            #expect(f.questions.first?.mayHaveRun == true && f.typed.isEmpty)
+        }
+    }
+
+    /// The saved Project was starting in place of the lost run. Its commands may have run, so the lost
+    /// run's are asked about too, though they are approved.
+    @Test func aStartAsSavedThatWasCutOffIsAskedAbout() async throws {
+        try await withOpen(permissions: [.controlOwn, .observeLocal]) { f, session in
+            try f.w.first.change { $0.layout.root = .pane(.terminal(tabs: ProjectRunOpenWorld.tabs + [ProjectTab(title: "New", startupCommand: "make other")])) }
+            try f.w.first.approve()
+            try await f.restartServer()
+            f.answer = { call in
+                guard case .runStart = call else { return nil }
+                return .failure(ProjectRunOpenStepTests.interrupted)
+            }
+            await f.open()
+            try await f.choose(startsAsSaved: true)
+            #expect(f.opens.count == 1 && f.typed.isEmpty)
+            f.answer = nil
+            await f.open()
+            try await f.choose(startsAsSaved: false)
+            #expect(f.questions.first?.mayHaveRun == true && f.typed.isEmpty)
+        }
+    }
+
+    @Test func aCancelledOpenSendsNothingMore() async throws {
+        try await withOpen { f, session in
+            try await f.restartServer()
+            // At the question: its Cancel, and that of the open.
+            await f.open()
+            f.store.cancelStartAgain(questionID: try #require(f.questions.first).id)
+            let id = try #require(await f.open())
+            f.store.cancelProjectOpen(id: id)
+            #expect(f.opens.count == 2 && f.questions.isEmpty && f.starts.isEmpty && f.store.pendingStartupOpens.isEmpty && f.store.pendingStartsAgain.isEmpty)
+            #expect(throws: ProjectOpenError.cancelled) { try f.result() }
+            // On its way, and its answer gets lost: no second copy.
+            f.fates = [.drop]
+            f.beforeStart = {
+                guard let id = f.store.pendingStartsAgain.keys.first else {
+                    Issue.record("nothing waits")
+                    return
+                }
+                #expect(f.store.serverStarting(openID: id) == "cameron")
+                f.store.cancelProjectOpening(requestID: UUID())
+                f.store.cancelProjectOpen(id: id)
+            }
+            await f.open()
+            try await f.confirm()
+            #expect(f.starts.count == 1 && f.typed.isEmpty && isFree(f) && f.opens.count == 3)
+            guard case .failure(ProjectOpenError.onServer(let problem))? = f.opens.last else {
+                Issue.record("\(f.opens)")
+                return
+            }
+            #expect(problem == ProjectRunProblem(title: "The Project may still start on cameron.", text: "Open it again to see it."))
+        }
+    }
+
+    /// The Session closes while its Project is starting: an Open was asked for, so it is shown in a new one.
+    @Test func anOpenWhoseSessionClosesShowsANewOne() async throws {
+        try await withOpen { f, session in
+            try await f.restartServer()
+            f.store.windows[0].addSession()
+            f.beforeStart = { do { try f.w.first.close(session) } catch { Issue.record(error) } }
+            await f.open()
+            try await f.confirm()
+            #expect(try f.result().wasCreated && names(f.result().session) == ["Server", "Tests", "Shell"])
+            #expect(f.typed == ProjectRunOpenWorld.typed && f.starts.count == 1 && f.w.first.sessions.count == 1)
+        }
+    }
+
+    /// For a caller whose time is up (`batty project open`).
+    @Test func anAnsweredBattyCallAsksNothingMore() async throws {
+        try await withOpen { f, session in
+            try await f.restartServer()
+            let id = try #require(await f.open(fromCli: true))
+            #expect(f.store.isAskingAboutStartupCommands(openID: id) && !f.store.finishAnsweredOpen(id: id) {})
+            var wouldAsk = false, goesOn = false
+            f.answer = { call in
+                guard case .run = call, case .success(.run(var run)) = await f.harness.call(call) else { return nil }
+                if f.store.finishAnsweredOpen(id: id, wouldAsk: { wouldAsk = true }) { goesOn = true }
+                // It names the folder now, so this isn't what the user saw.
+                run.slots[0].folder = "/"
+                return .success(.run(run))
+            }
+            try await f.confirm()
+            #expect(goesOn && wouldAsk && f.questions.isEmpty && f.starts.isEmpty && f.opens.count == 1 && f.store.pendingStartsAgain.isEmpty)
+        }
+    }
+
+    @Test func turningRemoteTerminalsOffTakesTheQuestionsAway() async throws {
+        try await withOpen { f, session in
+            try f.w.first.change { $0.layout.root = .pane(.terminal(tabs: [ProjectTab(startupCommand: "other")])) }
+            try await f.restartServer()
+            await f.open()
+            f.store.remoteServerDirectory.replace(with: [])
+            f.store.dropStaleListedEnds()
+            #expect(f.changes.isEmpty && f.opens.count == 1 && f.store.pendingStartupOpens.isEmpty && f.starts.isEmpty)
+        }
+    }
+
+    // MARK: - Others at the same time as an Open
+
+    @Test(arguments: ["before", "question", "sending"], [true, false]) func twoMacsOpenItOnce(moment: String, hasSession: Bool) async throws {
+        try await withOpen(permissions: [.controlOwn, .controlOthers]) { f, session in
+            if hasSession { session.tree.allPanes[0].addTab() } else { try f.w.first.close(session) }
+            try await f.restartServer()
+            if moment == "before" { try await f.startAgainElsewhere() }
+            await f.open()
+            if moment != "before" {
+                if moment == "question" { try await f.startAgainElsewhere() } else {
+                    f.beforeStart = { do { try await f.startAgainElsewhere() } catch { Issue.record(error) } }
+                }
+                try await f.confirm()
+            }
+            let opened = try f.result(), run = try await f.run()
+            #expect(f.typed == ProjectRunOpenWorld.typed && f.starts.count == (moment == "sending" ? 1 : 0) && f.questions.isEmpty)
+            #expect(opened.attached && opened.session.run?.runID == run.id && f.w.first.sessions.count == 1)
+            // Its Session comes back to it, with the Tab on this Mac.
+            #expect((opened.session === session) == hasSession && opened.wasCreated != hasSession)
+            #expect(tabs(opened.session).compactMap { $0.remote?.terminalID } == run.slots.compactMap(\.terminal))
+        }
+    }
+
+    /// The same with Attach.
+    @Test func anAttachComesBackToTheSession() async throws {
+        try await withOpen(permissions: [.controlOwn, .controlOthers]) { f, session in
+            session.tree.allPanes[0].addTab()
+            try await f.restartServer()
+            try await f.startAgainElsewhere()
+            var result: ProjectOpenOutcome?
+            f.store.requestAttach(ProjectRunKey(projectID: f.w.id, pin: f.w.pin)) { result = $0 }
+            await awaitTaskBounded(f.store.projectAttachTask)
+            let opened = try #require(result).get()
+            #expect(opened.session === session && opened.attached && !opened.wasCreated && f.w.first.sessions.count == 1 && tabs(session).count == 4)
+        }
+    }
+
+    // MARK: - The old Session's place
+
+    /// It was started anew, with other places: here after it ended, or on another Mac.
+    private func startAnewElsewhere(_ f: Fixture) async throws {
+        let mac = try f.harness.otherMac(), project = try f.w.first.stored()
+        let opener = ProjectRunOpener(projectID: f.w.id, server: RemoteServerRef(pin: f.w.pin, name: "cameron"), calls: RunCallProxy { await mac.call($0) }, clock: PollClock()) { _ in }
+        _ = await opener.look()
+        guard case .running = await opener.start(try ProjectRunDefinition.make(project), of: project) else { throw CancellationError() }
+    }
+
+    private func end(_ f: Fixture, _ session: SessionRuntime) async {
+        await f.endAll()
+        for tab in tabs(session) where tab.isRemote { f.see(tab, .ended(exitCode: 0)) }
+    }
+
+    @Test(arguments: ["open", "elsewhere", "attach"]) func aNewSessionTakesTheOldOnesPlace(by way: String) async throws {
+        try await withOpen(permissions: [.controlOwn, .controlOthers]) { f, session in
+            let window = try f.w.window
+            window.addSession(title: "Last")
+            let index = try #require(window.sessions.firstIndex { $0 === session })
+            // What the user gave it.
+            session.title = "Mine"
+            window.setSessionColor(id: session.id, to: (session.colorIndex + 1) % SessionColor.allCases.count)
+            session.notificationsMuted.toggle()
+            let background = TerminalBackgroundSettings(imagePath: nil, terminalOpacity: 0.4), theme = ThemePair(dark: "Nord", light: "Nord Light")
+            session.setBackgroundOverride(background)
+            session.themeOverride = theme
+            let (color, muted) = (session.colorIndex, session.notificationsMuted)
+            if way == "open" {
+                await end(f, session)
+            } else {
+                // With "elsewhere" the Tabs don't know that their terminals are gone.
+                await f.endAll()
+                try await startAnewElsewhere(f)
+                for tab in tabs(session) { f.see(tab, way == "attach" ? .ended(exitCode: 0) : .stopped(.refused("busy"))) }
+            }
+            var result: ProjectOpenOutcome?
+            if way == "open" {
+                await f.open()
+                try await f.trust()
+                result = f.opens.last
+            } else {
+                f.store.requestAttach(ProjectRunKey(projectID: f.w.id, pin: f.w.pin)) { result = $0 }
+                await awaitTaskBounded(f.store.projectAttachTask)
+            }
+            let new = try #require(result).get().session
+            #expect(new !== session && f.w.first.sessions.count == 1 && window.sessions.firstIndex { $0 === new } == index && window.selectedSessionID == new.id)
+            #expect(new.title == "Mine" && new.colorIndex == color && new.notificationsMuted == muted && new.backgroundOverride == background && new.themeOverride == theme)
+        }
+    }
+
+    /// The saved look counts for what the user didn't change.
+    @Test func theNewSessionHasTheSavedLookOtherwise() async throws {
+        try await withOpen { f, session in
+            await end(f, session)
+            // Without telling the open Session, as a change from another Mac can.
+            try f.w.first.change { ($0.name, $0.color) = ("Renamed", .red) }
+            await f.open()
+            try await f.trust()
+            let new = try f.result().session
+            #expect(new !== session && new.title == "Renamed" && new.colorIndex == SessionColor.red.rawValue && f.w.first.sessions.count == 1)
+        }
+    }
+
+    enum Kept: CaseIterable, Sendable { case localTab, otherTerminal, reminder, dueReminder, viewPane, otherServer, ownWindow }
+
+    /// Nobody asked to lose any of these, so the old Session stays beside.
+    @Test(arguments: Kept.allCases) func anOldSessionWithMoreThanItsTabsStays(kept: Kept) async throws {
+        try await withOpen { f, session in
+            let pane = session.tree.allPanes[0], second = NSWindow()
+            second.isReleasedWhenClosed = false
+            defer { f.store.unregisterNSWindow(second) }
+            await end(f, session)
+            switch kept {
+            case .localTab: pane.addTab()
+            case .otherTerminal, .otherServer:
+                let server = RemoteServerRef(pin: kept == .otherServer ? "other" : f.w.pin, name: "cameron")
+                _ = f.store.openRemoteTerminal(f.store.remoteTabSpecFactory(server, .attach(terminalID: "other", role: .observer)), inPaneID: pane.id)
+            case .reminder: _ = try #require(f.store.setReminder(.after(minutes: 15), forSessionID: session.id))
+            case .dueReminder:
+                f.store.firedReminders.record(FiredReminder(id: UUID(), sessionID: session.id, windowID: UUID(), note: nil, createdAt: .now, dueAt: .now, firedAt: .now, seen: false))
+            case .viewPane: _ = session.tree.splitPane(id: pane.id, direction: .horizontal, kind: .gitStatus, contentFactory: { _ in nil }, isSessionSelected: true)
+            case .ownWindow:
+                for other in try f.w.window.sessions where other !== session { try f.w.window.removeSession(id: other.id) }
+                // The one that an Open uses.
+                f.store.registerNSWindow(second, for: f.store.openWindowRuntime(for: WindowID()).id)
+            }
+            let count = tabs(session).count
+            await f.open()
+            try await f.trust()
+            let new = try f.result().session
+            #expect(new !== session && f.w.first.sessions.count == 2 && tabs(session).count == count && (session.reminder != nil) == (kept == .reminder))
+        }
+    }
+
+    enum Unsaved: CaseIterable, Sendable { case nothing, name, background, paneBackground, added }
+
+    /// A script opens the Project, and nobody told the user that something goes: with Tabs, names or
+    /// backgrounds that aren't saved the old Session stays. The user's own Open closes it.
+    @Test(arguments: Unsaved.allCases, [true, false]) func aBattyCallLosesNothingUnsaved(unsaved: Unsaved, fromCli: Bool) async throws {
+        try await withOpen { f, session in
+            let background = TerminalBackgroundSettings(imagePath: nil, terminalOpacity: 0.4)
+            switch unsaved {
+            case .nothing: break
+            case .name: tabs(session)[2].titleOverride = "Notes"
+            case .background: tabs(session)[1].restoreBackgroundOverride(background, pendingImage: nil)
+            case .paneBackground: session.tree.allPanes[0].restoreBackgroundOverride(background)
+            case .added: try await addTab(f, session)
+            }
+            await end(f, session)
+            await f.open(fromCli: fromCli)
+            try await f.trust()
+            let new = try f.result().session, stays = fromCli && unsaved != .nothing
+            #expect(new !== session && f.w.first.sessions.count == (stays ? 2 : 1) && f.w.first.sessions.contains { $0 === session } == stays)
         }
     }
 
@@ -804,6 +1476,13 @@ struct ProjectStartAgainTests {
             #expect(!f.store.canStartAgain(session) && f.store.canStartAgain(from: tabs(session)[0]) == nil)
             f.store.requestStartAgain(sessionID: session.id) { f.ends.append($0) }
             #expect(f.ends == [.cancelled] && f.store.pendingStartsAgain.isEmpty && f.w.calls.calls.count == count && f.starts.isEmpty)
+            // Nor does a new Session take a place.
+            let new = f.store.windows[0].addSession()
+            for tab in tabs(session) { tab.runSlot = "place" }
+            session.runEnd = .ended
+            (new.projectID, new.run) = (session.projectID, SessionRun(pin: f.w.pin, projectID: f.w.id, runID: "new"))
+            f.store.takeOldPlaces(by: new)
+            #expect(f.store.windows.contains { $0.sessions.contains { $0 === session } })
         }
     }
 }

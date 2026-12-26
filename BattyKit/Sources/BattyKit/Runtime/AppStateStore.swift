@@ -486,6 +486,8 @@ public final class AppStateStore {
     /// The Sessions whose last Start Project Again had no clear answer, and the run that each showed
     /// then. The next one looks first, and always asks about commands.
     var unclearStartsAgain: [UUID: String] = [:]
+    /// The same for the lost runs, also without a Session, until something of the Project runs.
+    @ObservationIgnored var unclearLostRuns: [ProjectRunKey: String] = [:]
     /// The lasting notes about each Project's Sessions that the user has seen.
     @ObservationIgnored var shownProjectNotes: [UUID: Set<String>] = [:]
     /// Limits each question and start that an open sends to its server. Tests
@@ -786,6 +788,9 @@ public final class AppStateStore {
         }
         for request in windows.first(where: { $0.id == windowID })?.pendingStartsAgain ?? [] {
             cancelStartAgain(questionID: request.id)
+        }
+        for request in windows.first(where: { $0.id == windowID })?.pendingChangedProjects ?? [] {
+            cancelChangedProject(questionID: request.id)
         }
         if let closing = windows.first(where: { $0.id == windowID }) {
             for session in closing.sessions {
@@ -2248,8 +2253,8 @@ public final class AppStateStore {
         public let session: SessionRuntime
         /// `false` when an existing Session was selected instead.
         public let wasCreated: Bool
-        /// The new Session shows what was already running on the server;
-        /// nothing was started.
+        /// The Session shows what was already running on the server; nothing was
+        /// started. Not set when it was open already.
         public var attached = false
         /// What the user should know about it.
         var note: ProjectRunProblem?

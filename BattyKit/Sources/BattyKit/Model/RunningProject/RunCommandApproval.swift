@@ -56,11 +56,32 @@ nonisolated struct RunCommandApproval: Sendable, Equatable {
     func isApproved(in project: Project?, pin: String, runFolder: String) -> Bool {
         guard let project, project.opensRemotely, let remote = project.remote, remote.serverKeyHash == pin, remote.rootPath == runFolder,
               ProjectStartupTrust.decide(project) == .runWithoutPrompt else { return false }
-        let approved = project.startupCommands.map { saved in
-            (command: StartupCommandDelivery.lines(from: saved.command).joined(separator: "\n"),
-             folder: Self.folder(ProjectRunDefinition.folder(project.layout.panes[saved.paneIndex].tabs[saved.tabIndex].workingDirectory), in: runFolder))
-        }
+        let approved = Self.commands(of: project, in: runFolder)
         return entries.allSatisfy { entry in approved.contains { $0.command == entry.command && $0.folder == entry.folder } }
+    }
+
+    /// Whether these are the commands that the saved Project would start with, and it opens in
+    /// `runFolder` on that server: each as often and in the same folder. Where they are in the layout doesn't matter.
+    /// A folder that the server doesn't name can't tell a change.
+    @MainActor
+    func isSaved(in project: Project, pin: String, runFolder: String) -> Bool {
+        guard project.opensRemotely, let remote = project.remote, remote.serverKeyHash == pin, remote.rootPath == runFolder else { return false }
+        var saved = project.runStartupCommandsOnOpen ? Self.commands(of: project, in: runFolder) : []
+        // Those with a folder first, so that one without it doesn't take their place.
+        for entry in entries.filter({ $0.folder != nil }) + entries.filter({ $0.folder == nil }) {
+            guard let index = saved.firstIndex(where: { $0.command == entry.command && (entry.folder == nil || $0.folder == entry.folder) }) else { return false }
+            saved.remove(at: index)
+        }
+        return saved.isEmpty
+    }
+
+    /// As a start would send them.
+    @MainActor
+    private static func commands(of project: Project, in runFolder: String) -> [(command: String, folder: String)] {
+        project.startupCommands.map { saved in
+            (command: StartupCommandDelivery.lines(from: saved.command).joined(separator: "\n"),
+             folder: folder(ProjectRunDefinition.folder(project.layout.panes[saved.paneIndex].tabs[saved.tabIndex].workingDirectory), in: runFolder))
+        }.filter { !$0.command.isEmpty }
     }
 
     /// A folder that the server doesn't name is said to be unknown: the Project's can be the wrong one.

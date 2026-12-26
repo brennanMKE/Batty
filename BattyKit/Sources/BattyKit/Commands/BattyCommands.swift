@@ -972,7 +972,7 @@ public struct BattyCommands: Commands {
                     RemoteRemedyButton(remedy: remedy, tabID: tabID, store: store)
                 }
                 if offers.restart {
-                    Button("Restart") {
+                    Button(offers.restartTitle) {
                         logger.notice("Tab → Restart")
                         guard let shownTab, tabIsCurrent(shownTab, in: actionWindow) else {
                             NSSound.beep()

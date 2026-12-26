@@ -99,6 +99,12 @@ public nonisolated struct RemoteTabOffers: Sendable, Equatable {
     public var forget: Bool
     /// In place of `forget`, never beside it: closing such a Tab forgets its terminal.
     public var restart = false
+    /// The Tab never had a terminal, so `restart` is called Start.
+    public var startsFirst = false
+    public var restartTitle: String {
+        startsFirst ? String(localized: "Start", comment: "Menu item: give a Tab that never started its terminal on its server")
+            : String(localized: "Restart", comment: "Menu item: start the ended terminal of a Tab again on its server")
+    }
     public var disconnect: Bool
     public var end: Bool
 
@@ -175,7 +181,7 @@ public nonisolated enum RemoteTabControl {
         return switch connection {
         case .stopped(.createFailed(let error)): RemoteCreateFailure.of(error) == .retryable
         case .reconnecting, .unreachable, .stopped(.unavailable), .stopped(.notPaired), .stopped(.refused), .stopped(.released), .stopped(.displaced): true
-        case .connecting, .live, .stopped(.gone), .stopped(.notOwn), .ended: false
+        case .connecting, .live, .stopped(.gone), .stopped(.notOwn), .stopped(.notStarted), .ended: false
         }
     }
 
@@ -236,7 +242,10 @@ public nonisolated enum RemoteTabControl {
             end: canEnd(connection, terminalID: terminalID)
         )
         offers.controlTitle = action?.title(agent: control?.agent)
-        if canRestart, canControlOnServer, ended || connection == .stopped(.gone) { (offers.restart, offers.forget) = (true, false) }
+        let isNotStarted = if case .stopped(.notStarted) = connection { true } else { false }
+        if canRestart, canControlOnServer, ended || isNotStarted || connection == .stopped(.gone) {
+            (offers.restart, offers.startsFirst, offers.forget) = (true, isNotStarted, false)
+        }
         return offers
     }
 }

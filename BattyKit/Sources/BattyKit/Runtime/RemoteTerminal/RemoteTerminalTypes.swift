@@ -84,12 +84,16 @@ public nonisolated enum RemoteTerminalRequest: Sendable, Equatable {
     /// asked before every attach, and `RunMemberControl` decides the role.
     /// Never creates one.
     case runMember(terminalID: String)
+    /// A place of a running Project that has no terminal. The Tab says so, with the server's answer
+    /// when it was this Mac's start that failed, and never asks the server anything. Restart gives
+    /// the place a terminal, and another Tab.
+    case runSlot(String, GatewayCallError?)
 
     /// The terminal that an attach or a restore names.
     var reopenedTerminalID: String? {
         switch self {
         case .attach(let id, _), .restore(let id, _), .runMember(let id): id
-        case .create, .projectSlot: nil
+        case .create, .projectSlot, .runSlot: nil
         }
     }
 }
@@ -355,6 +359,9 @@ public nonisolated enum RemoteStopReason: Sendable, Equatable {
     /// observers (Belfry 4004): it keeps running. Not reconnected until the
     /// user asks.
     case displaced
+    /// The Tab's place in a running Project never got a terminal; the server's
+    /// answer when this Mac knows it.
+    case notStarted(GatewayCallError?)
 
     /// The fix the stop's error names; `.none` when there isn't one.
     public func remedy(serverName: String) -> RemoteErrorRemedy {
@@ -364,7 +371,7 @@ public nonisolated enum RemoteStopReason: Sendable, Equatable {
             RemoteTerminalError(error, operation: .info, serverName: serverName).remedy
         case .createFailed(let error):
             RemoteTerminalError(error, operation: .create, serverName: serverName).remedy
-        case .refused, .gone, .notOwn, .released, .displaced: .none
+        case .refused, .gone, .notOwn, .released, .displaced, .notStarted: .none
         }
     }
 }
@@ -597,6 +604,7 @@ public nonisolated enum RemoteTabStatusText {
         case .reconnecting: createWait == nil ? String(localized: "reconnecting") : String(localized: "waiting to start")
         case .stopped(.released): RemoteTerminalListStrings.releasedChipState
         case .stopped(.displaced): RemoteTerminalListStrings.displacedChipState
+        case .stopped(.notStarted): String(localized: "not started", comment: "In a Tab's tooltip: its place in a running Project has no terminal yet")
         case .unreachable, .stopped: String(localized: "can\u{2019}t connect")
         case .ended: String(localized: "ended")
         }
@@ -691,7 +699,7 @@ public nonisolated enum RemoteTabStatusText {
         switch reason {
         case .refused(let text): String(localized: "\(server) refused control: \(text)")
         case .createFailed(let error), .unavailable(let error): RemoteTerminalError(error, operation: .info, serverName: server).message
-        case .gone, .notPaired, .notOwn, .released, .displaced: strip(.stopped(reason), server: server)
+        case .gone, .notPaired, .notOwn, .released, .displaced, .notStarted: strip(.stopped(reason), server: server)
         }
     }
 
@@ -702,6 +710,8 @@ public nonisolated enum RemoteTabStatusText {
         let text = strip(state, server: server, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: hint, trouble: trouble)
         guard let projectEnd else { return text }
         switch state {
+        // It can't be started alone any more, so the reason doesn't matter.
+        case .stopped(.notStarted): return projectText(projectEnd, server: server)
         // The restart is why it is gone.
         case .stopped(.gone) where projectEnd.reason == .lost: return projectText(projectEnd, server: server)
         case .stopped(.createFailed(let error)) where error.meansRunEnded && projectEnd.reason == .lost: return projectText(projectEnd, server: server)
@@ -770,8 +780,22 @@ public nonisolated enum RemoteTabStatusText {
         case .stopped(.unavailable(let error)): RemoteTerminalError(error, operation: .info, serverName: server).explaining(hint, serverName: server).message
         case .stopped(.released): RemoteTerminalListStrings.releasedStrip(server: server)
         case .stopped(.displaced): RemoteTerminalListStrings.displacedStrip(server: server)
+        case .stopped(.notStarted(let error)):
+            [String(localized: "Not started on \(server).", comment: "In place of a remote Tab's terminal, which a running Project never got; the argument is a server's name. The reason can follow."),
+             error.map { notStartedReason($0, server: server) }].compactMap(\.self).joined(separator: " ")
         case .ended(let code): endedText(code, server: server, output: endedOutput)
         }
+    }
+
+    /// Why the server made no terminal for a Tab of a Project.
+    static func notStartedReason(_ error: GatewayCallError, server: String) -> String {
+        if case .runRefused(let refusal) = error, [BelfryErrorCode.limitReached, BelfryErrorCode.rateLimited, BelfryErrorCode.atCapacity].contains(refusal.code) {
+            return RemoteTerminalError(.belfry(.limit(.atCapacity)), operation: .create, serverName: server).message
+        }
+        let shown = RemoteTerminalError(error, operation: .runs, serverName: server)
+        return shown.kind == .folderMissing
+            ? String(localized: "The folder doesn't exist on \(server).", comment: "Why a Tab of a Project couldn't start; the argument is a server's name")
+            : shown.message
     }
 
     private static func waitText(_ wait: RemoteCreateWait, server: String) -> String {

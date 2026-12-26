@@ -213,14 +213,15 @@ enum ProjectOpenPresenter {
         showError: @escaping @MainActor (Error) -> Void = { showErrorAlert($0) }
     ) {
         store.requestStartAgain(sessionID: sessionID) { end in
-            let takesPlace: @MainActor (SessionRuntime) -> Void = { store.takePlace(of: sessionID, by: $0) }
             switch end {
             case .cancelled, .shown(note: nil): break
             case .shown(let note?): showProblem(note) { _ in }
             case .opensAsSaved(let key, let onServer):
-                open(id: key.projectID, mode: .focusExistingOrOpen, onServer: onServer, in: store, showProblem: showProblem, showError: showError, onOpened: takesPlace)
+                open(id: key.projectID, mode: .focusExistingOrOpen, onServer: onServer, in: store, showProblem: showProblem, showError: showError)
             case .attaches(let key):
-                attach(key, in: store, showProblem: showProblem, showError: showError, onOpened: takesPlace)
+                attach(key, in: store, showProblem: showProblem, showError: showError)
+            // Only an Open ends so.
+            case .runs, .startsAsSaved: break
             case .failed(let problem):
                 logger.notice("start again: \(problem.title, privacy: .private)")
                 showProblem(problem) { answer in

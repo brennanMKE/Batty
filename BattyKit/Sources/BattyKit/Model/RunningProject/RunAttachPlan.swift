@@ -15,13 +15,17 @@ struct RunAttachPlan: Sendable, Equatable {
         var pane: Int
         var tab: Int
         var slot: String
-        var terminalID: String
+        /// Nil for a place that never got a terminal.
+        var terminalID: String?
         /// Set for a terminal that has ended.
         var ended: Ended?
 
         struct Ended: Sendable, Equatable {
             var exitCode: Int32?
         }
+
+        /// The terminal's id, or the place's without one.
+        var key: String { terminalID ?? slot }
     }
 
     /// Slots without a Tab, for messages.
@@ -52,11 +56,19 @@ struct RunAttachPlan: Sendable, Equatable {
         make(slots: run.slots, terminals: terminals, arrangement: arrangement, savedLayout: savedLayout)
     }
 
+    /// `notStarted` are the places that the server just couldn't start.
     static func make(
-        slots: [RunSlot], terminals: [TerminalInfo], arrangement: RunArrangement?, savedLayout: ProjectLayout?
+        slots: [RunSlot], terminals: [TerminalInfo], arrangement: RunArrangement?, savedLayout: ProjectLayout?, notStarted: Set<String> = []
     ) -> RunAttachPlan {
         var plan = RunAttachPlan()
-        let shown = plan.sort(slots)
+        // An adoption leaves places without a terminal too, for the saved Tabs that an older Batty
+        // hadn't started. Those are in no arrangement.
+        var shown = plan.sort(slots, showingEmpty: notStarted.union(arrangement?.root.leaves.flatMap(\.slots) ?? []))
+        // Such a place never has a Tab without a terminal beside it.
+        if !shown.contains(where: { $0.terminal != nil }) {
+            plan.notShown.empty += shown.count
+            shown = []
+        }
         let base = arrangement ?? savedLayout.map { RunArrangement(layout: $0) { _ in [] } } ?? RunArrangement(root: .terminals(.init(slots: [])))
         guard let root = place(shown, in: base.root) else {
             plan.notShown.ended += shown.count
@@ -74,8 +86,8 @@ struct RunAttachPlan: Sendable, Equatable {
         func pane(_ terminals: RunArrangement.Terminals) -> ProjectPane {
             let entries = terminals.slots.compactMap { bySlot[$0] }
             for (index, entry) in entries.enumerated() {
-                plan.tabs.append(Tab(pane: paneIndex, tab: index, slot: entry.slot, terminalID: entry.id,
-                                     ended: entry.isRunning ? nil : Tab.Ended(exitCode: entry.exitCode)))
+                plan.tabs.append(Tab(pane: paneIndex, tab: index, slot: entry.slot, terminalID: entry.terminal,
+                                     ended: entry.isRunning || entry.terminal == nil ? nil : Tab.Ended(exitCode: entry.exitCode)))
             }
             return ProjectPane(
                 kind: .terminal,
@@ -132,17 +144,18 @@ struct RunAttachPlan: Sendable, Equatable {
     // MARK: - Which terminals
 
     private struct Entry {
-        /// The terminal's.
-        var id: String
+        /// The terminal's, or the place's without one.
+        var id: String { terminal ?? slot }
+        var terminal: String?
         var slot: String
         var isRunning: Bool
         var exitCode: Int32?
         var title: String?
     }
 
-    /// The terminals that can have a Tab, in the run's order, each once.
-    /// Counts the other slots.
-    private mutating func sort(_ slots: [RunSlot]) -> [Entry] {
+    /// The terminals that can have a Tab, in the run's order, each once, and the
+    /// places in `showingEmpty` that have none. Counts the other slots.
+    private mutating func sort(_ slots: [RunSlot], showingEmpty: Set<String>) -> [Entry] {
         var entries: [Entry] = []
         for slot in slots {
             let isRunning: Bool
@@ -150,6 +163,9 @@ struct RunAttachPlan: Sendable, Equatable {
             // The rest of the Project runs, so the user can start it again.
             case .lost where slot.visible && slot.terminal != nil: isRunning = false
             case .lost: notShown.lost += 1; continue
+            case .empty where slot.visible && slot.terminal == nil && showingEmpty.contains(slot.slot):
+                entries.append(Entry(slot: slot.slot, isRunning: false, title: slot.title))
+                continue
             case .empty: notShown.empty += 1; continue
             case .exited: isRunning = false
             // A newer server's state says something about a terminal that is
@@ -160,7 +176,7 @@ struct RunAttachPlan: Sendable, Equatable {
                 if isRunning { notShown.hiddenFromThisMac += 1 } else { notShown.ended += 1 }
                 continue
             }
-            let entry = Entry(id: terminal, slot: slot.slot, isRunning: isRunning, exitCode: slot.exitCode, title: slot.title)
+            let entry = Entry(terminal: terminal, slot: slot.slot, isRunning: isRunning, exitCode: slot.exitCode, title: slot.title)
             if let first = entries.firstIndex(where: { $0.id == terminal }) {
                 logger.error("run: two slots name terminal \(terminal, privacy: .public); showing one")
                 if isRunning, !entries[first].isRunning { entries[first] = entry }

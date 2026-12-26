@@ -20,6 +20,8 @@ struct RestartTabRequest: Identifiable, Equatable {
     var obstacle: RunCommandApproval.Obstacle?
     /// The last Restart of this Tab had no clear answer.
     var mayHaveRun = false
+    /// The Tab never had a terminal.
+    var isFirst = false
 }
 
 /// A Restart from its request to its end.
@@ -44,7 +46,8 @@ struct PendingRunRestart {
 }
 
 /// Restart (#1135): starts the ended terminal of one Tab of a running Project again, at the same
-/// place. All of it is behind `FeatureFlags.projectRuns`, and only a click leads here.
+/// place. **Start** is the same for a place that never got a terminal. All of it is behind
+/// `FeatureFlags.projectRuns`, and only a click leads here.
 ///
 /// `ProjectRunOpener.restart` is the only sender. The question names the command, unless it is one
 /// that the user approved for this Project, and the place is read again after it.
@@ -52,7 +55,7 @@ extension AppStateStore {
     /// Whether Restart is offered for `tab`: its Project runs, and its own terminal is over
     /// (`RemoteTabControl.offers` looks at that).
     func canRestart(_ tab: TabRuntime) -> Bool {
-        guard featureFlags.projectRuns, remoteTerminalsEnabled, tab.runSlot != nil, let remote = tab.remote, remote.terminalID != nil,
+        guard featureFlags.projectRuns, remoteTerminalsEnabled, tab.runSlot != nil, let remote = tab.remote, remote.terminalID != nil || tab.remoteBridge?.startsPlace != nil,
               remote.projectEnd == nil, let session = window(holdingTab: tab.id)?.locate(tabID: tab.id)?.session, let run = session.run,
               run.pin == remote.server.pin, !session.isEndingRun, !isRunOver(session) else { return false }
         return heldRemoteLayout?.holds(sessionID: session.id) != true && remoteServerDirectory.servers.contains { $0.pin == run.pin }
@@ -71,7 +74,7 @@ extension AppStateStore {
             return
         }
         guard let tab = remoteTabs().first(where: { $0.id == tabID }), remoteTabOffers(for: tab).restart, let slot = tab.runSlot,
-              let terminal = tab.remote?.terminalID, let session = window(holdingTab: tabID)?.locate(tabID: tabID)?.session, let run = session.run,
+              let terminal = tab.remote?.terminalID ?? (tab.remoteBridge?.startsPlace == nil ? nil : ""), let session = window(holdingTab: tabID)?.locate(tabID: tabID)?.session, let run = session.run,
               let server = remoteServerDirectory.servers.first(where: { $0.pin == run.pin }) else {
             completion?(nil)
             return
@@ -110,7 +113,7 @@ extension AppStateStore {
         withdrawRestartingSheet(id)
         pendingRunRestarts[id]?.isUnwatched = true
         pendingRunRestarts[id]?.completion = nil
-        pending.completion?(.ofRestart(.unclear(nil), tab: pending.tabName, server: pending.server.name))
+        pending.completion?(.ofRestart(.unclear(nil), tab: pending.tabName, server: pending.server.name, isFirst: pending.place.isUnstarted))
     }
 
     /// Remote Terminals was turned off, or a server unpaired.
@@ -245,7 +248,7 @@ extension AppStateStore {
         pendingRunRestarts[id]?.asked = slot
         window.pendingRestarts.append(RestartTabRequest(
             id: UUID(), restartID: id, tabName: pending.tabName, serverName: pending.server.name,
-            rows: approval.rows(server: pending.server.name), obstacle: obstacle, mayHaveRun: mayHaveRun))
+            rows: approval.rows(server: pending.server.name), obstacle: obstacle, mayHaveRun: mayHaveRun, isFirst: pending.place.isUnstarted))
         if auxiliaryWindowIsKey { activateWindow(window) }
     }
 
@@ -255,6 +258,9 @@ extension AppStateStore {
         withdrawRestartingSheet(id)
         pendingRunRestarts[id]?.openingSheet = openingSheet(id) { [weak self] in
             guard let now = self?.pendingRunRestarts[id], !now.isUnwatched else { return nil }
+            if now.isSent, pending.place.isUnstarted {
+                return String(localized: "Starting \u{201C}\(pending.tabName)\u{201D} on \(pending.server.name)\u{2026}", comment: "The terminal of a Tab is being started on a server; the arguments are the Tab's and the server's name")
+            }
             return now.isSent
                 ? String(localized: "Restarting \u{201C}\(pending.tabName)\u{201D} on \(pending.server.name)\u{2026}", comment: "The terminal of a Tab is being started again on a server; the arguments are the Tab's and the server's name")
                 : String(localized: "Asking \(pending.server.name) about \u{201C}\(pending.tabName)\u{201D}\u{2026}", comment: "Before a Tab's terminal is started again on its server; the arguments are the server's and the Tab's name")
@@ -272,7 +278,7 @@ extension AppStateStore {
     /// The Tab shows what is in its place now. Its old output is gone with it.
     private func show(_ slot: RunSlot, _ id: UUID) {
         guard let pending = pendingRunRestarts[id] else { return }
-        if let tab = remoteTabs().first(where: { $0.id == pending.tabID }), tab.remote?.terminalID == pending.place.terminal {
+        if let tab = remoteTabs().first(where: { $0.id == pending.tabID }), (tab.remote?.terminalID ?? "") == pending.place.terminal {
             replaceRunTab(tab, on: pending.server, with: slot)
         }
         finish(id, with: nil)
@@ -290,7 +296,7 @@ extension AppStateStore {
         default: break
         }
         let isSaved = projectStore.project(id: pending.key.projectID) != nil
-        finish(id, with: .ofRestart(outcome, tab: pending.tabName, project: pending.projectName, server: pending.server.name, isSaved: isSaved))
+        finish(id, with: .ofRestart(outcome, tab: pending.tabName, project: pending.projectName, server: pending.server.name, isSaved: isSaved, isFirst: pending.place.isUnstarted))
     }
 
     private func finish(_ id: UUID, with problem: ProjectRunProblem?) {
@@ -301,8 +307,9 @@ extension AppStateStore {
     }
 
     /// A Tab on `slot`'s terminal in place of the ended `tab`, with its place in the Pane, its name,
-    /// background and what is saved for it. It takes no focus from another Tab or Pane.
-    func replaceRunTab(_ tab: TabRuntime, on server: RemoteServerRef, with slot: RunSlot) {
+    /// background and what is saved for it. It takes no focus from another Tab or Pane. `watches`:
+    /// nobody here asked for that terminal, so control stays the user's to take.
+    func replaceRunTab(_ tab: TabRuntime, on server: RemoteServerRef, with slot: RunSlot, watches: Bool = false) {
         guard let terminalID = slot.terminal, let window = window(holdingTab: tab.id), let place = window.locate(tabID: tab.id),
               let index = place.pane.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         let isActive = place.pane.activeTabID == tab.id
@@ -320,6 +327,7 @@ extension AppStateStore {
         }
         var spec = remoteTabSpecFactory(server, .runMember(terminalID: terminalID))
         spec.knownDescription = tab.remote?.metadata?.description
+        spec.watchesRunMember = watches
         spec = stampingRemoteControl(spec)
         // Add first, close second, so the Pane never empties and collapses.
         guard let new = place.pane.addRemoteTab(spec, select: isActive, at: index) else { return }

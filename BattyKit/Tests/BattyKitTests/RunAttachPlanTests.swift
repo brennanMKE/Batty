@@ -28,7 +28,7 @@ struct RunAttachPlanTests {
     /// they were found by position.
     @Test func reorderedAddedAndRemovedTabsKeepTheirTerminals() {
         let all = ["a", "b", "c"].map { Fixtures.running($0, $0.uppercased()) }
-        func terminals(_ plan: RunAttachPlan) -> [String: String] { Dictionary(uniqueKeysWithValues: plan.tabs.map { ($0.slot, $0.terminalID) }) }
+        func terminals(_ plan: RunAttachPlan) -> [String: String?] { Dictionary(uniqueKeysWithValues: plan.tabs.map { ($0.slot, $0.terminalID) }) }
 
         let removed = plan(Array(all.dropFirst()), Fixtures.terminals("a", "b", "c"))
         #expect(Fixtures.slots(removed) == [["b", "c"]])
@@ -89,9 +89,30 @@ struct RunAttachPlanTests {
         #expect(plan([ended]).notShown == .init(ended: 1))
     }
 
+    /// The server couldn't start it, for example because of a limit.
+    @Test func anEmptyPlaceOfTheArrangementGetsATab() throws {
+        let slots = [Fixtures.running("a"), RunSlot(slot: "b", state: .empty, title: "B"), RunSlot(slot: "c", state: .empty)]
+        let shown = plan(slots, Fixtures.split(.horizontal, [Fixtures.terminals("b"), Fixtures.terminals("a")]))
+        #expect(Fixtures.slots(shown) == [["b"], ["a"]] && titles(shown).first == "B" && shown.notShown == .init(empty: 1))
+        #expect(shown.tabs.map(\.terminalID) == [nil, "t-a"] && shown.tabs.map(\.key) == ["b", "t-a"] && shown.tabs.allSatisfy { $0.ended == nil })
+        // Never alone, and never for a place that this Mac isn't told about.
+        let alone = plan([slots[1]], Fixtures.terminals("b"))
+        #expect(alone.layout == nil && alone.notShown == .init(empty: 1))
+        #expect(plan([slots[0], RunSlot(slot: "b", state: .empty, visible: false)], Fixtures.terminals("a", "b")).tabs.count == 1)
+        // One that the server just couldn't start has a Tab wherever it is.
+        let failed = RunAttachPlan.make(slots: slots, terminals: [], arrangement: RunArrangement(root: Fixtures.terminals("a")), savedLayout: nil, notStarted: ["c"])
+        #expect(Fixtures.slots(failed) == [["a", "c"]] && failed.notShown == .init(empty: 1))
+    }
+
+    /// An older Batty hadn't started those Tabs, and an adoption has no arrangement.
+    @Test func anAdoptedProjectShowsNoEmptyPlaces() {
+        let slots = [RunSlot(slot: "b", state: .empty, title: "B"), Fixtures.running("a")]
+        #expect(plan(slots).tabs.map(\.slot) == ["a"] && plan(slots, Fixtures.terminals("x", "a")).tabs.map(\.slot) == ["a"])
+    }
+
     @Test func emptyAndHiddenLostSlotsMakeNoTab() {
         let slots = [Fixtures.running("a"), RunSlot(slot: "b", state: .empty, title: "B"), RunSlot(slot: "c", state: .lost, title: "C", visible: false)]
-        let plan = plan(slots, Fixtures.terminals("b", "c", "a", active: "a"))
+        let plan = plan(slots, Fixtures.terminals("c", "a", active: "a"))
         #expect(Fixtures.slots(plan) == [["a"]])
         #expect(plan.notShown == .init(lost: 1, empty: 1))
         #expect(self.plan(Array(slots.dropFirst()), Fixtures.terminals("b", "c")).layout == nil)
@@ -258,9 +279,11 @@ struct RunAttachPlanTests {
 
             let running = slots.filter { $0.state == .running && $0.visible }.map(\.slot)
             let shown = plan.tabs.map(\.slot)
-            #expect(plan.tabs.filter { $0.ended == nil }.map(\.slot).sorted() == running, "round \(round): every running terminal has one Tab")
-            #expect(Set(plan.tabs.map(\.terminalID)).count == plan.tabs.count, "round \(round): none twice")
-            #expect(plan.tabs.allSatisfy { $0.terminalID == "t" + $0.slot.dropFirst() }, "round \(round): the right terminal")
+            #expect(plan.tabs.filter { $0.ended == nil && $0.terminalID != nil }.map(\.slot).sorted() == running, "round \(round): every running terminal has one Tab")
+            #expect(Set(plan.tabs.map(\.key)).count == plan.tabs.count, "round \(round): none twice")
+            let empty = Set(slots.filter { $0.state == .empty && $0.visible }.map(\.slot)).intersection(arrangement?.root.leaves.flatMap(\.slots) ?? [])
+            #expect(plan.tabs.allSatisfy { $0.terminalID == (empty.contains($0.slot) ? nil : "t" + $0.slot.dropFirst()) }, "round \(round): the right terminal")
+            #expect(plan.tabs.isEmpty || Set(plan.tabs.filter { $0.terminalID == nil }.map(\.slot)) == empty, "round \(round): each that didn't start")
             let counts = plan.notShown
             #expect(plan.tabs.count + counts.hiddenFromThisMac + counts.ended + counts.lost + counts.empty == slots.count, "round \(round): the rest is counted")
 

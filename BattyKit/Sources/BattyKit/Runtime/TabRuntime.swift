@@ -385,12 +385,12 @@ public final class TabRuntime: Identifiable {
             let requestedFolder: String? = switch remote.request {
             case .create(let folder, _, _, _, _): folder
             case .projectSlot(let slot): slot.workingDirectory
-            case .runMember: remote.knownFolder
+            case .runMember, .runSlot: remote.knownFolder
             case .attach, .restore: nil
             }
             let knownTerminal: String? = switch remote.request {
             case .attach(let terminalID, _), .restore(let terminalID, _), .runMember(let terminalID): terminalID
-            case .create, .projectSlot: nil
+            case .create, .projectSlot, .runSlot: nil
             }
             let model = RemoteTabModel(server: remote.server, requestedWorkingDirectory: requestedFolder, terminalID: knownTerminal, clock: remote.clock,
                                        knownDescription: remote.knownDescription, localNetworkHint: remote.localNetworkHint, linkOpener: remote.linkOpener,
@@ -423,6 +423,8 @@ public final class TabRuntime: Identifiable {
             self.hostBridge = nil
             TerminalHostStore.shared.registerHostBridge(bridge, remote: model, forTabID: id)
             state.configuration.backend = .inMemory(session)
+            // It never connects, so nothing else would tell the Tab what it is.
+            if bridge.startsPlace != nil { model.apply(bridge.snapshot) }
             bridge.start()
         } else {
             self.remote = nil

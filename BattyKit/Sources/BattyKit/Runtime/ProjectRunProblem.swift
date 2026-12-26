@@ -273,10 +273,19 @@ extension ProjectRunProblem {
 
     private static var nothingStarted: String { String(localized: "Nothing was started.") }
 
-    /// What the user reads after Restart. Nil when the Tab shows a terminal, or the user cancelled.
-    static func ofRestart(_ outcome: RunRestartOutcome, tab: String, project: String = "", server: String, isSaved: Bool = true) -> ProjectRunProblem? {
+    /// What the user reads after Restart, or after Start for a Tab that never had a terminal
+    /// (`isFirst`). Nil when the Tab shows a terminal, or the user cancelled.
+    static func ofRestart(_ outcome: RunRestartOutcome, tab: String, project: String = "", server: String, isSaved: Bool = true, isFirst: Bool = false) -> ProjectRunProblem? {
         switch outcome {
         case .shows, .cancelled, .cannotRun: nil
+        case .changed(.hidden) where isFirst:
+            ProjectRunProblem(
+                title: String(localized: "This Tab was started on \(server), which doesn't let this Mac see its terminal.", comment: "Start of a Tab that never started failed; the argument is a server's name"),
+                text: "\(nothingStarted) \(devices(server))")
+        case .mayHaveStarted where isFirst, .unclear where isFirst:
+            ProjectRunProblem(
+                title: String(localized: "The terminal may have started on \(server).", comment: "Start of a Tab that never started got no clear answer; the argument is a server's name"),
+                text: String(localized: "Choose Start again to look.", comment: "Follows: the terminal of a Tab may have started on a server; Start is a menu item, which asks the server first"))
         case .changed(let look): placeChanged(look, project: project, server: server, isSaved: isSaved)
         case .cannotTell:
             ProjectRunProblem(
@@ -351,12 +360,14 @@ extension ProjectRunProblem {
     // MARK: - Start Project Again
 
     /// Why Start Project Again ended with `outcome`: as for an open, except that a click on the same
-    /// item looks what became of it. Nil for an outcome that isn't an end.
-    static func ofStartAgain(_ outcome: ProjectRunOutcome, project: String, server: String, hadEnded: Bool = false, isSaved: Bool = true) -> ProjectRunProblem? {
+    /// item looks what became of it. Nil for an outcome that isn't an end. `isOpen`: an Open brought
+    /// it back, and there may be no Session with that item.
+    static func ofStartAgain(_ outcome: ProjectRunOutcome, project: String, server: String, hadEnded: Bool = false, isSaved: Bool = true, isOpen: Bool = false) -> ProjectRunProblem? {
         guard var problem = of(outcome, project: project, server: server, hadEnded: hadEnded) else { return nil }
         switch outcome {
+        // The next Open looks, as the texts of an open say.
+        case .unclear where isOpen, .interrupted where isOpen, .startedAndEnded where isOpen: break
         case .unclear: problem.text = lookAtStartAgain
-        // An Open would start it as it is saved, and not bring its Tabs back.
         case .interrupted:
             problem.text = String(localized: "Some of its startup commands may have run. Choose File \u{203A} Start Project Again to start it.",
                                   comment: "Follows: a server was restarted while it was starting a Project; File › Start Project Again is a menu item")
@@ -379,6 +390,20 @@ extension ProjectRunProblem {
 
     private static var lookAtStartAgain: String {
         String(localized: "Choose File \u{203A} Start Project Again to look.", comment: "Follows: a Project may have started on a server; File › Start Project Again is a menu item, which asks the server first")
+    }
+
+    /// For a `batty` call, which nobody asks which start it means.
+    static func startedAsSaved(project: String, server: String, ranWithoutCommands: Bool) -> ProjectRunProblem {
+        ProjectRunProblem(title: ProjectChangedRequest.title(project: project, server: server, ranWithoutCommands: ranWithoutCommands),
+                          text: String(localized: "It was started as it is saved now.", comment: "Follows: a Project was changed since it started on a server"))
+    }
+
+    /// Both, in one.
+    func followed(by other: ProjectRunProblem?) -> ProjectRunProblem {
+        guard let other else { return self }
+        var both = self
+        both.text = "\(text) \(other.message)"
+        return both
     }
 
     // MARK: - What can't be started
@@ -425,23 +450,25 @@ extension ProjectRunProblem {
 
     /// `names` are by place.
     static func notStarted(_ results: [GatewayRunSlotResult], names: [String: String], server: String) -> ProjectRunProblem? {
-        let missing = results.filter { $0.terminal == nil && $0.status != 201 }
+        let missing = results.filter(Self.isMissing)
         guard let first = missing.first else { return nil }
         let names = missing.compactMap { names[$0.slot] }
-        let error = GatewayCallError.runRefused(RunRefusal(error: first.error?.error ?? "", code: first.error?.code ?? BelfryErrorCode.internal))
-        let isLimit = [BelfryErrorCode.limitReached, BelfryErrorCode.rateLimited, BelfryErrorCode.atCapacity].contains(first.error?.code ?? "")
-        let shown = RemoteTerminalError(error, operation: .runs, serverName: server)
-        let reason = if isLimit {
-            limitText(error, server: server)
-        } else if shown.kind == .folderMissing {
-            String(localized: "The folder doesn't exist on \(server).", comment: "Why a Tab of a Project couldn't start; the argument is a server's name")
-        } else {
-            shown.message
-        }
+        let reason = RemoteTabStatusText.notStartedReason(error(of: first), server: server)
         return ProjectRunProblem(
             title: String(localized: "\(missing.count) of \(results.count) Tabs couldn't start on \(server): \(names.formatted(.list(type: .and, width: .narrow))).",
                           comment: "The arguments are two numbers, a server's name and a list of Tab names"),
             text: "\(reason) \(String(localized: "The other Tabs are open."))")
+    }
+
+    private static func isMissing(_ result: GatewayRunSlotResult) -> Bool { result.terminal == nil && result.status != 201 }
+
+    private static func error(of result: GatewayRunSlotResult) -> GatewayCallError {
+        .runRefused(RunRefusal(error: result.error?.error ?? "", code: result.error?.code ?? BelfryErrorCode.internal))
+    }
+
+    /// Why each place that got no terminal didn't, for its Tab.
+    static func errors(of results: [GatewayRunSlotResult]) -> [String: GatewayCallError] {
+        Dictionary(results.filter(isMissing).map { ($0.slot, error(of: $0)) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Some of the Project's terminals aren't shown, or can only be watched.

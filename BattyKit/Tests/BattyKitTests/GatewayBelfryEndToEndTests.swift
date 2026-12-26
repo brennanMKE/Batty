@@ -107,6 +107,7 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     private var controllers: [String: ScriptedTestAttachment] = [:]
     private var next = 0
     private var refuseAtCapacity = false
+    private var mostRunning: Int?
     private var inputs: [String] = []
     private var answerGate: TestTeardownReapGate?
     private var slowToExit: Set<String> = []
@@ -184,6 +185,11 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
         lock.withLock { refuseAtCapacity = true }
     }
 
+    /// Refuses creates in the same way once this many run. Nil takes the limit away.
+    func limit(to count: Int?) {
+        lock.withLock { mostRunning = count }
+    }
+
     func terminals() async -> [TerminalInfo] {
         lock.withLock { list }
     }
@@ -195,7 +201,7 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
                 throw PTYProviderError.invalidRequest("working directory not found")
             }
         }
-        if lock.withLock({ refuseAtCapacity }) { throw BelfryLimitRefusal.atCapacity }
+        if lock.withLock({ refuseAtCapacity || mostRunning.map { list.count { $0.state == .running } >= $0 } == true }) { throw BelfryLimitRefusal.atCapacity }
         let info = lock.withLock {
             repeat { next += 1 } while list.contains { $0.id == "t\(next)" }
             let info = TerminalInfo(

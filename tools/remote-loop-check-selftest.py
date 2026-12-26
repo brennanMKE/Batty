@@ -386,7 +386,6 @@ def running():
     more = [*theirs, *terms(("Elsewhere",), 4, None)]
     quit_ended = terms(SHELLS, Server=0, Tests=0, Shell=0)
     then = terms(SHELLS, 4, "s2")
-    both = {"terminals": [{**row, "controlledHere": row["state"] == "running"} for row in [*in_batty(quit_ended)["terminals"][:3], *in_batty(then)["terminals"]]], "errors": []}
     shell_ended = terms(SHELLS, start=None, Shell=7)
 
     def held(key, observers=1):
@@ -408,7 +407,8 @@ def running():
             "again-list.json": project_list("B", ("Server", "Tests")), "remote-again.json": in_batty(theirs[:2]), **seen("server-again", theirs[:2])},
         "project-relaunch-ended": {
             **saved("relaunchended"), **start, "over-while-closed.json": {"state": "ended"}, "ended-run.json": ran_there(quit_ended)[0], **seen("server-after", quit_ended),
-            "remote-after.json": in_batty(quit_ended), "again.json": opened("B"), "again-list.json": project_list("B", *PLACED), "remote-again.json": both,
+            "remote-after.json": in_batty(quit_ended), "again.json": opened("B"), "again-list.json": project_list("B", *PLACED), "remote-again.json": in_batty(then),
+            "after.json": project_list("A", *PLACED), "old.txt": "A\n",
             "server-again-run.json": ran_there(then, run="run-2")[0], "server-again-all.json": json.dumps([*quit_ended, *then])},
         "project-relaunch-away": {
             **saved("relaunchaway"), **start, "away.json": {"server": "T"}, "away-again.json": {"server": "T"}, "said.json": {"over": False},
@@ -878,6 +878,10 @@ expect("a Session that stayed", change(f"{END}/ended-list.json", project_list("A
 expect("a stream that goes on", change(f"{END}/holder.txt", "controls\n"), 1, f"{END}/other-stream-ended")
 expect("an Open that took in an old terminal", change(f"{END}/server-again-run.json", ran_there([*own[:1], *new_[1:]], run="run-2")[0]), 1, f"{END}/no-old-terminal")
 expect("an Open that only attached", change(f"{END}/again.json", opened("B", True)), 1, f"{END}/again-opened")
+two = json.loads(json.dumps(good()[f"{END}/again-list.json"]))
+two["windows"][0]["sessions"].insert(1, {"id": "A", "root": {"leaf": {"pane": {"id": "P9", "tabs": []}}}})
+expect("two Sessions after the Open", change(f"{END}/again-list.json", two), 1, f"{END}/one-session")
+expect("an Open that starts twice", change(f"{END}/server-again-all.json", on_disk([*new_[:2], *terms(SHELLS, 4, "s3")[2:]])), 1, f"{END}/one-start: expected 1, got 2")
 expect("an old terminal beside the new ones", change(f"{END}/server-again-all.json", on_disk([*own[:1], *new_])), 1, f"{END}/again-terminals")
 expect("an End to a frozen server", change(f"{FROZEN}/frozen-sent.txt", SENT), 1, f"{FROZEN}/frozen-sent: expected 0, got 1")
 expect("nothing was ended, and one is gone", change(f"{FROZEN}/server-frozen-all.json", on_disk(terms(SHELLS)[1:])), 1, f"{FROZEN}/frozen-fits")
@@ -914,6 +918,14 @@ expect("a closed Tab that came back", change(f"{SHUT}/remote-after.json", in_bat
 expect("a closed Tab that lost its place", change(f"{SHUT}/server-after-run.json", ran_there([theirs_[0], theirs_[2]])[0]), 1, f"{SHUT}/still-has-its-place")
 expect("a relaunch that starts", change(f"{OVER}/server-after-all.json", on_disk([*quit_ended_, *terms(SHELLS, 4, "s2")])), 1, f"{OVER}/nothing-started")
 expect("a Session that went", change(f"{OVER}/remote-after.json", in_batty([])), 1, f"{OVER}/tabs-stay")
+beside = json.loads(json.dumps(good()[f"{OVER}/again-list.json"]))
+beside["windows"][0]["sessions"].append({"id": "A", "root": {"leaf": {"pane": {"id": "P9", "tabs": []}}}})
+expect("the old Session beside the new one", change(f"{OVER}/again-list.json", beside), 1, f"{OVER}/one-session")
+moved = json.loads(json.dumps(good()[f"{OVER}/again-list.json"]))
+moved["windows"][0]["sessions"].reverse()
+expect("the new Session at another place", change(f"{OVER}/again-list.json", moved), 1, f"{OVER}/one-session")
+expect("no Session after the relaunch", change(f"{OVER}/old.txt", "C\n"), 1, f"{OVER}/had-one-session")
+expect("the ended terminals still in Tabs", change(f"{OVER}/remote-again.json", in_batty([*quit_ended_, *terms(SHELLS, 4, "s2")])), 1, f"{OVER}/one-tab-each")
 expect("an Open that only leads back", change(f"{OVER}/again.json", opened("A", created=False)), 1, f"{OVER}/again-opened")
 expect("a server that didn't stand still", change(f"{AWAY}/away.json", {"server": "S"}), 1, f"{AWAY}/away")
 expect("a Tab lost while the server was away", change(f"{AWAY}/away-again-list.json", tree(["T0"])), 1, f"{AWAY}/away-again-list-tabs-stay")

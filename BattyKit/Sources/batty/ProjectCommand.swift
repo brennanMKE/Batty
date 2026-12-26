@@ -173,10 +173,13 @@ struct ProjectOpenCommand: ParsableCommand {
         command and asks about none; the reply says that it was already \
         running ("attached": true with --json), and --new focuses the \
         Project's open Session, since two would show the same terminals. If \
-        nothing of it runs, the server starts every Tab, once. What didn't \
-        start or can only be watched is said on standard error ("note" with \
-        --json). If the message says that the Project may have started, run \
-        the command again once the server answers.
+        the server restarted since, the Tabs that it had come back, with the \
+        commands that they had; a Project that was changed since starts as it \
+        is saved instead, and the note says so. Otherwise the server starts \
+        every Tab, once. What didn't start or can only be watched is said on \
+        standard error ("note" with --json). If the message says that the \
+        Project may have started, run the command again once the server \
+        answers.
         """
 
     nonisolated static func newHelp(flags: FeatureFlags) -> String {

@@ -122,11 +122,12 @@ struct RunRestartTests {
         }
     }
 
-    private func withOpen(permissions: DevicePermissions = .standard, tabs: [ProjectTab] = ProjectRunOpenWorld.tabs, remembers: Bool = false,
+    private func withOpen(permissions: DevicePermissions = .standard, tabs: [ProjectTab] = ProjectRunOpenWorld.tabs, remembers: Bool = false, limit: Int? = nil,
                           _ body: (Fixture, SessionRuntime) async throws -> Void) async throws {
         let harness = try await EndToEndHarness(permissions: permissions, runs: true)
         do {
             let f = try Fixture(harness, tabs: tabs)
+            harness.provider.limit(to: limit)
             defer { f.w.tearDown() }
             _ = await f.w.open(answer: .run(rememberApproval: remembers))
             try await body(f, try #require(f.w.sessions.first))
@@ -428,6 +429,139 @@ struct RunRestartTests {
             f.answer = { _ in .failure(.transport(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost, message: "")) }
             await f.restart(tab)
             #expect(f.told.last??.message == "Can't reach cameron. Nothing was started." && f.told.last??.step == .tryAgain && f.store.unclearRestarts.isEmpty)
+        }
+    }
+
+    // MARK: - A Tab that never started
+
+    /// The server's limit let only the first Tab start. Now there is room again.
+    private func withUnstarted(remembers: Bool = false, _ body: (Fixture, SessionRuntime) async throws -> Void) async throws {
+        try await withOpen(remembers: remembers, limit: 1) { f, session in
+            #expect(f.typed == ["make serve\n"])
+            f.harness.provider.limit(to: nil)
+            try await body(f, session)
+        }
+    }
+
+    @Test func aTabOverTheLimitCanBeStartedLater() async throws {
+        try await withUnstarted { f, session in
+            let all = tabs(session), tab = all[1], places = all.map(\.runSlot)
+            #expect(all.map(\.titleOverride) == ["Server", "Tests", "Shell"] && terminals(session).count == 1)
+            // It says why, asks the server nothing, and offers one thing.
+            #expect(tab.remote?.stripText == "Not started on cameron. cameron can't start more terminals right now." && tab.remote?.stripShowsAll == true, "\(tab.remote?.stripText ?? "")")
+            #expect(tab.remote?.chipIndicator(title: "Tests").help == "Tests, on cameron, not started")
+            let offers = f.store.remoteTabOffers(for: tab)
+            #expect(offers.restart && offers.restartTitle == "Start" && !offers.tryAgain && !offers.forget && !offers.disconnect && !offers.end)
+            #expect(!f.store.isRunOver(session) && f.store.canDetach(session))
+            tab.titleOverride = "Checks"
+            await f.restart(tab)
+            await f.restart(tab)
+            let question = try #require(f.questions.first)
+            #expect(f.questions.count == 1 && question.title == "Start \u{201C}Checks\u{201D} on cameron and run its startup command?" && question.rows.map(\.command) == ["swift test"])
+            #expect(f.restarts.isEmpty)
+            try await f.confirm()
+            f.store.confirmRestart(questionID: question.id, runsCommand: true)
+            await awaitTaskBounded(f.store.runRestartTask)
+            #expect(f.typed == World.typed && f.restarts.map(\.replaces) == [""] && f.told == [nil])
+            #expect(tabs(session).map(\.runSlot) == places && tabs(session)[1].titleOverride == "Checks" && tabs(session)[1].projectStartupCommand == "swift test")
+            #expect(try await f.run().slots.map(\.terminal) == [tabs(session)[0], tabs(session)[1]].map { $0.remote?.terminalID } + [nil])
+            // Only that one. The other has no command, so it asks nothing.
+            #expect(tabs(session)[2] === all[2])
+            await f.restart(all[2])
+            #expect(f.questions.isEmpty && f.typed == World.typed && terminals(session).count == 3)
+            #expect(try await f.run().slots.compactMap(\.terminal) == terminals(session))
+        }
+    }
+
+    @Test func aLimitThatIsStillThereLeavesTheTab() async throws {
+        try await withUnstarted { f, session in
+            f.harness.provider.limit(to: 1)
+            let tab = tabs(session)[2]
+            await f.restart(tab)
+            #expect(f.told.last??.text == "Nothing was started." && f.told.last??.step == .tryAgain && tabs(session)[2] === tab)
+        }
+    }
+
+    /// Another Mac starts it while the question is up here, or at the same moment, also when its
+    /// command is over by then.
+    @Test(arguments: ["question", "sending", "over"]) func twoMacsStartATabOnce(moment: String) async throws {
+        try await withUnstarted { f, session in
+            let other = try f.harness.otherMac(), tab = tabs(session)[1], slot = try #require(tab.runSlot)
+            await f.restart(tab)
+            if moment == "question" { try await f.restartElsewhere(other, slot: slot) } else {
+                f.beforeRestart = {
+                    try? await f.restartElsewhere(other, slot: slot)
+                    if moment == "over" { try? await f.endOnServer(slot: slot) }
+                }
+            }
+            try await f.confirm()
+            #expect(f.typed == World.typed && f.told == [nil] && f.restarts.count == (moment == "question" ? 0 : 1))
+            #expect(try await f.run().slots.first { $0.slot == slot }?.terminal == tabs(session)[1].remote?.terminalID && tabs(session)[1] !== tab)
+        }
+    }
+
+    @Test(arguments: [[Fate.loseAnswer], [.drop], [.drop, .loseAnswer, .drop]])
+    func aStartWhoseAnswerIsLostTypesOnce(fates: [Fate]) async throws {
+        try await withUnstarted { f, session in
+            f.fates = fates
+            await f.restart(tabs(session)[1])
+            try await f.confirm()
+            #expect(f.typed == World.typed && f.told == [nil] && f.restarts.count == fates.count + 1 && f.restarts.allSatisfy { $0 == f.restarts[0] })
+        }
+    }
+
+    /// Also for an approved Project, the next click asks.
+    @Test func anUnclearStartSaysSo() async throws {
+        try await withUnstarted(remembers: true) { f, session in
+            f.fates = Array(repeating: .drop, count: 1 + ProjectRunOpenState.mostRepeats)
+            await f.restart(tabs(session)[1])
+            #expect(f.told.last??.message == "The terminal may have started on cameron. Choose Start again to look.")
+            await f.restart(tabs(session)[1])
+            #expect(f.questions.first?.mayHaveRun == true && f.typed.count == 1)
+        }
+    }
+
+    @Test func closingItRemovesItsPlace() async throws {
+        try await withUnstarted { f, session in
+            let tab = tabs(session)[1], slot = try #require(tab.runSlot)
+            f.store.closeTab(id: tab.id)
+            await awaitTaskBounded(f.store.runPlaceTask)
+            #expect(try await f.run().slots.map(\.title) == ["Server", "Shell"] && !f.w.calls.kinds.contains("forget"))
+            // One that another Mac started meanwhile isn't touched, also when it is over by now.
+            let last = tabs(session)[1], other = try f.harness.otherMac(), place = try #require(last.runSlot)
+            try await f.restartElsewhere(other, slot: place)
+            try await f.endOnServer(slot: place)
+            f.store.closeTab(id: last.id)
+            await awaitTaskBounded(f.store.runPlaceTask)
+            #expect(try await f.run().slots.contains { $0.slot == place && $0.state == .exited } && slot != place)
+            #expect(f.w.calls.kinds.count { $0 == "runRemoveSlot" } == 1)
+        }
+    }
+
+    /// The Session closes: every place stays, and the next Open has the Tab again. It can't say why.
+    @Test func itComesBackWithTheNextOpen() async throws {
+        try await withUnstarted { f, session in
+            #expect(!f.w.calls.kinds.contains("runRemoveSlot"))
+            try f.w.close(session)
+            await awaitTaskBounded(f.store.runPlaceTask)
+            let again = try #require(await f.w.open()).get()
+            #expect(again.attached && !f.w.calls.kinds.contains("runRemoveSlot"))
+            try #require(tabs(again.session).map(\.titleOverride) == ["Server", "Tests", "Shell"])
+            #expect(tabs(again.session)[1].remote?.stripText == "Not started on cameron.")
+            #expect(tabs(again.session)[1].projectStartupCommand == "swift test")
+            await f.restart(tabs(again.session)[1])
+            try await f.confirm()
+            #expect(f.typed == World.typed && terminals(again.session).count == 2)
+        }
+    }
+
+    /// All others ended, so it can't be started alone.
+    @Test func whenTheProjectIsOverItSaysThat() async throws {
+        try await withUnstarted { f, session in
+            try f.end(tabs(session)[0])
+            #expect(f.store.isRunOver(session) && !f.store.remoteTabOffers(for: tabs(session)[1]).restart)
+            tabs(session)[1].remote?.noteProjectEnd(.ended)
+            #expect(tabs(session)[1].remote?.stripText == "This Project isn't running on cameron any more. Choose File › Start Project Again.")
         }
     }
 
