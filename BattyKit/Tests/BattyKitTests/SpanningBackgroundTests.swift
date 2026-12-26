@@ -224,6 +224,16 @@ nonisolated struct SpanningBackgroundTests {
         #expect(ViewPaneFill(spanning: spanning, reduceTransparency: false).showsPicture)
     }
 
+    @MainActor @Test func logsRowsKeepTheSystemBackgroundOverAThemeOfTheOtherAppearance() throws {
+        for (name, isDark) in [(ThemePreference.defaultDarkThemeName, true), (ThemePreference.defaultLightThemeName, false)] {
+            let background = try #require(ChromePalette(theme: BattyThemeCatalog.theme(named: name)).chromeBackground)
+            #expect(LogsPaneView.textFits(background, isDark: isDark))
+            #expect(!LogsPaneView.textFits(background, isDark: !isDark))
+        }
+        #expect(LogsPaneView.textFits(nil, isDark: true))
+        #expect(LogsPaneView.textFits(nil, isDark: false))
+    }
+
     // MARK: - Colors
 
     @MainActor @Test func theColorWithoutAThemeIsTheTerminalsOwn() throws {

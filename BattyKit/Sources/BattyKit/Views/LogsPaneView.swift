@@ -12,6 +12,8 @@ import SwiftUI
 public struct LogsPaneView: View {
     let content: LogsPaneContent
     @Environment(\.viewShowsPicture) private var showsPicture
+    @Environment(\.themeChrome) private var themeChrome
+    @Environment(\.colorScheme) private var colorScheme
     @State private var predicateDraft: String
 
     public init(content: LogsPaneContent) {
@@ -204,7 +206,7 @@ public struct LogsPaneView: View {
                 LogsRowView(row: row, history: history).equatable()
             }
             .listStyle(.plain)
-            .scrollContentBackground(showsPicture ? .hidden : .automatic)
+            .scrollContentBackground(showsPicture && Self.textFits(themeChrome?.chromeBackground, isDark: colorScheme == .dark) ? .hidden : .automatic)
             .environment(\.defaultMinListRowHeight, 18)
             .contextMenu {
                 LogsHistoryMenuItems(menu: history, markerID: nil)
@@ -236,6 +238,14 @@ public struct LogsPaneView: View {
             }
         }
         return LogsHistoryMenu(state: state) { content.loadHistory($0) }
+    }
+
+    /// The rows' text follows the Mac's appearance, not the Theme. Over a Theme of
+    /// the other kind the list keeps the system's background, or it can't be read.
+    static func textFits(_ background: Color?, isDark: Bool) -> Bool {
+        guard let color = background?.resolve(in: EnvironmentValues()) else { return true }
+        let luminance = 0.2126 * color.linearRed + 0.7152 * color.linearGreen + 0.0722 * color.linearBlue
+        return (luminance < 0.18) == isDark
     }
 }
 

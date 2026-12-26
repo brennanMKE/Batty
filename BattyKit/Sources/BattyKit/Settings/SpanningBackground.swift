@@ -32,9 +32,9 @@ nonisolated struct SpanningBackground: Equatable, Sendable {
     /// for a program's cells, so they stay solid.
     static let maximumImageOpacityForFadedCells = 0.5
 
-    /// The least of a view's own color over the picture and the desktop. At this
-    /// value primary text keeps 4.5:1 and secondary text 3:1 over an all-black
-    /// and an all-white picture (`SpanningBackgroundTests`).
+    /// The least of a view's own color over the picture and the desktop. With
+    /// the default Themes and without one, primary text keeps 4.5:1 and secondary
+    /// text 3:1 over an all-black and an all-white picture (`SpanningBackgroundTests`).
     static let minimumViewCover = 0.8
 
     /// Of a view Pane's fill over the layer. A view shows as much of the
