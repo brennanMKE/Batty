@@ -9,6 +9,8 @@ import Observation
 
 protocol GatewayCalling: Sendable {
     func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply
+    /// Whether the helper passes a start's `requestID` on to the server. Nil while none is connected.
+    func passesStartIDs() async -> Bool?
 }
 
 extension GatewayClient: GatewayCalling {}

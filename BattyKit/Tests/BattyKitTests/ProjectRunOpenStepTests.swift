@@ -27,6 +27,7 @@ nonisolated struct ProjectRunOpenStepTests {
     static let notFound = refused(BelfryErrorCode.notFound)
     static let running = refused(BelfryErrorCode.conflict, RunRefusal.Reason.running)
     static let commands = refused(BelfryErrorCode.conflict, RunRefusal.Reason.commands)
+    static let interrupted = refused("conflict", "interrupted")
     static let nothingToAdopt = refused("conflict", "nothingToAdopt")
     static let notPermitted = refused(BelfryErrorCode.notPermitted)
 
@@ -42,6 +43,8 @@ nonisolated struct ProjectRunOpenStepTests {
         return info
     }
 
+    /// The server doesn't know a start by its id.
+    static let no = Answer.mayRepeat(false)
     static let mine = ["batty.project": project, State.startLabel: "mine"]
     static let copied = terminal("copied", creator: .local(client: "claude"))
 
@@ -112,7 +115,7 @@ nonisolated struct ProjectRunOpenStepTests {
             #expect(last(adopting, .terminals(.success([older])), .started(.failure(nothing))) == .done(.startOver))
             #expect(last(sent, .started(.failure(Self.running)), .terminals(.success([Self.terminal("t", labels: Self.mine)])), .started(.failure(nothing)))
                 == .done(.startedAndEnded(nil)))
-            #expect(last(sent, .started(.failure(Self.lost)), .run(.failure(Self.notFound)), .terminals(.success([older])), .started(.failure(nothing)))
+            #expect(last(sent, .started(.failure(Self.lost)), Self.no, .run(.failure(Self.notFound)), .terminals(.success([older])), .started(.failure(nothing)))
                 == .done(.unclear(nothing)))
         }
         #expect(last(adopting, .terminals(.success([older])), .started(.failure(Self.lost)), .run(.failure(Self.notFound))) == .done(.failed(Self.lost)))
@@ -120,8 +123,8 @@ nonisolated struct ProjectRunOpenStepTests {
 
     /// The table "A lost answer" of #1023's plan.
     @Test func aLostAnswerIsLookedUpBeforeAnythingIsSent() {
-        #expect(last(sent, .started(.failure(Self.lost))) == .ask(.run))
-        func after(_ run: Result<RunStatus, GatewayCallError>) -> Step? { last(sent, .started(.failure(Self.lost)), .run(run)) }
+        #expect(steps(sent, .started(.failure(Self.lost)), Self.no) == [.ask(.mayRepeat), .ask(.run)])
+        func after(_ run: Result<RunStatus, GatewayCallError>) -> Step? { last(sent, .started(.failure(Self.lost)), Self.no, .run(run)) }
         #expect(after(.success(Self.run("new", .running))) == .ask(.terminals))
         let ended = Self.run("new", .ended, slots: ["s1"])
         #expect(after(.success(ended)) == .done(.startedAndEnded(ended)))
@@ -130,7 +133,7 @@ nonisolated struct ProjectRunOpenStepTests {
         #expect(after(.failure(Self.lost)) == .done(.unclear(Self.lost)))
 
         func then(_ list: [TerminalInfo]) -> Step? {
-            last(sent, .started(.failure(Self.lost)), .run(.success(Self.run("old", .ended))), .terminals(.success(list)))
+            last(sent, .started(.failure(Self.lost)), Self.no, .run(.success(Self.run("old", .ended))), .terminals(.success(list)))
         }
         #expect(then([]) == .ask(.run))
         #expect(then([Self.terminal("t", labels: ["other": "x"])]) == .ask(.run))
@@ -138,13 +141,13 @@ nonisolated struct ProjectRunOpenStepTests {
         #expect(then([Self.terminal("t", .exited(code: 1), labels: Self.mine)]) == .ask(.wait))
         // Another Mac's: it runs, so the start isn't sent again.
         #expect(then([Self.terminal("t")]) == .ask(.adopt(own: false)))
-        #expect(last(sent, .started(.failure(Self.lost)), .run(.failure(Self.notFound)), .terminals(.failure(Self.lost))) == .done(.unclear(Self.lost)))
-        #expect(last(sent, .started(.failure(Self.lost)), .run(.failure(Self.notFound)), .terminals(.success([])), .run(.failure(Self.notFound)), .started(.failure(Self.lost)))
+        #expect(last(sent, .started(.failure(Self.lost)), Self.no, .run(.failure(Self.notFound)), .terminals(.failure(Self.lost))) == .done(.unclear(Self.lost)))
+        #expect(last(sent, .started(.failure(Self.lost)), Self.no, .run(.failure(Self.notFound)), .terminals(.success([])), .run(.failure(Self.notFound)), .started(.failure(Self.lost)))
             == .done(.unclear(Self.lost)))
 
         // It started between the two answers, and the server has restarted, or forgot its terminals.
         func again(_ run: Result<RunStatus, GatewayCallError>) -> Step? {
-            last(sent, .started(.failure(Self.lost)), .run(.failure(Self.notFound)), .terminals(.success([])), .run(run))
+            last(sent, .started(.failure(Self.lost)), Self.no, .run(.failure(Self.notFound)), .terminals(.success([])), .run(run))
         }
         #expect(again(.failure(Self.notFound)) == .ask(.start))
         #expect(again(.success(Self.run("old", .ended))) == .ask(.start))
@@ -161,6 +164,7 @@ nonisolated struct ProjectRunOpenStepTests {
                                   ([], .done(.startedAndEnded(nil)))] {
             var state = sent.0
             _ = state.next(.started(.failure(Self.lost)))
+            _ = state.next(Self.no)
             _ = state.next(.run(.failure(Self.notFound)))
             #expect(state.next(.terminals(.success([Self.terminal("t", labels: Self.mine)]))) == .ask(.wait))
             for poll in 1...5 {
@@ -187,9 +191,9 @@ nonisolated struct ProjectRunOpenStepTests {
         let theirs = Self.run("r", .running, slots: ["x"]), theirsOver = Self.run("r", .ended, slots: ["x"])
         func already(_ run: RunStatus) -> Answer { .started(.success(GatewayRunStarted(started: false, adopted: false, run: run, results: []))) }
         #expect(last(sent, already(theirs), gone, .run(.success(theirsOver))) == .done(.startOver))
-        #expect(last(sent, .started(.failure(Self.lost)), .run(.success(live)), gone, .run(.success(over))) == .done(.startedAndEnded(over)))
-        #expect(last(sent, .started(.failure(Self.lost)), .run(.success(live)), gone, .run(.failure(Self.notFound))) == .done(.startedAndEnded(live)))
-        #expect(last(sent, .started(.failure(Self.lost)), .run(.success(theirs)), gone, .run(.failure(Self.notFound))) == .done(.unclear(nil)))
+        #expect(last(sent, .started(.failure(Self.lost)), Self.no, .run(.success(live)), gone, .run(.success(over))) == .done(.startedAndEnded(over)))
+        #expect(last(sent, .started(.failure(Self.lost)), Self.no, .run(.success(live)), gone, .run(.failure(Self.notFound))) == .done(.startedAndEnded(live)))
+        #expect(last(sent, .started(.failure(Self.lost)), Self.no, .run(.success(theirs)), gone, .run(.failure(Self.notFound))) == .done(.unclear(nil)))
     }
 
     /// Belfry says "internal" when it couldn't store the run or start any terminal.
@@ -202,8 +206,102 @@ nonisolated struct ProjectRunOpenStepTests {
 
     /// A helper that didn't answer in two minutes may still send it.
     @Test func aStartGivenUpOnIsNotRepeated() {
-        #expect(steps(sent, .started(.failure(State.noAnswer)), .run(.failure(Self.notFound)), .terminals(.success([])))
-            == [.ask(.run), .ask(.terminals), .done(.unclear(State.noAnswer))])
+        #expect(steps(sent, .started(.failure(State.noAnswer)), Self.no, .run(.failure(Self.notFound)), .terminals(.success([])))
+            == [.ask(.mayRepeat), .ask(.run), .ask(.terminals), .done(.unclear(State.noAnswer))])
+    }
+
+    // MARK: - A server that knows a start by its id
+
+    private static let may = Answer.mayRepeat(true)
+    private static func made(_ run: RunStatus, started: Bool = true, results: [GatewayRunSlotResult] = []) -> Answer {
+        .started(.success(GatewayRunStarted(started: started, adopted: false, run: run, results: results)))
+    }
+
+    @Test func aLostAnswerIsRepeatedWhenTheServerRemembersStarts() {
+        #expect(steps(sent, .started(.failure(Self.lost)), Self.may) == [.ask(.mayRepeat), .ask(.start)])
+        // Also one that the opener gave up waiting for.
+        #expect(steps(sent, .started(.failure(State.noAnswer)), Self.may) == [.ask(.mayRepeat), .ask(.start)])
+        var state = sent.0
+        _ = state.next(.started(.failure(Self.lost)))
+        #expect(state.next(Self.may) == .ask(.start))
+        for error in [Self.lost, State.noAnswer, Self.unreachable, Self.lost] {
+            #expect(state.next(.started(.failure(error))) == .ask(.wait))
+            #expect(state.next(.waited) == .ask(.mayRepeat))
+            #expect(state.next(Self.may) == .ask(.start))
+        }
+        // The fifth one. It is looked for, and not sent again.
+        #expect(state.next(.started(.failure(Self.lost))) == .ask(.run))
+        #expect(state.next(.run(.failure(Self.notFound))) == .ask(.terminals))
+        #expect(state.next(.terminals(.success([]))) == .done(.unclear(Self.lost)))
+        #expect(state.startsSent == 6 && !state.hasKeptAnswer)
+    }
+
+    @Test func aRepeatedAnswerIsCheckedBeforeItIsShown() {
+        let then = Self.run("new", .running, slots: ["s1", "s2"])
+        let results = [GatewayRunSlotResult(slot: "s1", status: 201, terminal: nil, error: nil), GatewayRunSlotResult(slot: "s2", status: 400, terminal: nil, error: nil)]
+        func now(_ run: Result<RunStatus, GatewayCallError>, _ answer: Answer, _ more: Answer...) -> Step? {
+            var state = sent.0
+            for answer in [.started(.failure(Self.lost)), Self.may] { _ = state.next(answer) }
+            #expect(state.next(answer) == .ask(.run))
+            return ([.run(run)] + more).map { state.next($0) }.last
+        }
+        let made = Self.made(then, results: results), list = [Self.terminal("t-s1")]
+        #expect(now(.success(then), made, .terminals(.success(list))) == .done(.running(ProjectRunning(run: then, terminals: list, startedHere: true, results: results))))
+        for state in [RunState.ended, .lost] {
+            let over = Self.run("new", state, slots: ["s1"])
+            #expect(now(.success(over), made) == .done(.startedAndEnded(over)))
+        }
+        #expect(now(.failure(Self.notFound), made) == .done(.startedAndEnded(then)))
+        #expect(now(.success(Self.run("new", .ending)), made) == .done(.ending))
+        #expect(now(.success(Self.run("new", .unknown("paused"))), made) == .done(.unclear(nil)))
+        #expect(now(.failure(Self.lost), made) == .done(.unclear(Self.lost)))
+        // Another Mac started it again meanwhile: the results aren't about that run.
+        let theirs = Self.run("theirs", .running, slots: ["x"])
+        #expect(now(.success(theirs), made, .terminals(.success([Self.terminal("t-x")])))
+            == .done(.running(ProjectRunning(run: theirs, terminals: [Self.terminal("t-x")]))))
+        // Nothing was started, because of a run that is over now.
+        #expect(now(.success(Self.run("theirs", .ended, slots: ["x"])), Self.made(theirs, started: false)) == .done(.startOver))
+    }
+
+    @Test func anInterruptedStartIsNotSentAgain() {
+        func then(_ list: Result<[TerminalInfo], GatewayCallError>) -> Step? {
+            last(sent, .started(.failure(Self.lost)), Self.may, .started(.failure(Self.interrupted)), .terminals(list))
+        }
+        #expect(steps(sent, .started(.failure(Self.lost)), Self.may, .started(.failure(Self.interrupted))).last == .ask(.terminals))
+        #expect(then(.success([])) == .done(.interrupted))
+        #expect(then(.success([Self.terminal("t", .exited(code: 0), labels: Self.mine)])) == .done(.interrupted))
+        // They can run.
+        #expect(then(.failure(Self.lost)) == .done(.unclear(Self.lost)))
+        // The server was updated, and kept them.
+        #expect(then(.success([Self.terminal("t", labels: Self.mine)])) == .ask(.adopt(own: true)))
+    }
+
+    /// "Internal" is an answer, and the server keeps it for the id.
+    @Test func anInternalErrorIsNeverRepeated() {
+        let failed = Self.refused(BelfryErrorCode.internal)
+        #expect(last(sent, .started(.failure(failed))) == .ask(.run))
+        #expect(steps(sent, .started(.failure(Self.lost)), Self.may, .started(.failure(failed)), .run(.failure(Self.notFound)), .terminals(.success([]))).suffix(3)
+            == [.ask(.run), .ask(.terminals), .done(.unclear(failed))])
+        #expect(last(sent, .started(.failure(Self.lost)), Self.may, .started(.failure(failed)), .run(.failure(Self.notFound)),
+                     .terminals(.success([Self.terminal("t", labels: Self.mine)]))) == .ask(.wait))
+    }
+
+    /// An earlier open sent it, so also the first answer here can be an old one.
+    @Test func anEarlierOpensStartIsCheckedToo() {
+        var start = Self.start
+        start.isRepeat = true
+        let again = State.start(projectID: Self.project, runBefore: "new", start), then = Self.run("new", .running, slots: ["s1"])
+        #expect(steps(again, Self.made(then), .run(.success(Self.run("new", .ended, slots: ["s1"])))).first == .ask(.run))
+        // The run that was there before is that start's.
+        let over = Self.run("new", .ended, slots: ["s1"])
+        #expect(last(again, .started(.failure(Self.lost)), Self.no, .run(.success(over))) == .done(.startedAndEnded(over)))
+        // The server didn't say whether it knows the id, so the second answer can be the first one's.
+        #expect(steps(sent, .started(.failure(Self.lost)), .mayRepeat(nil), .run(.failure(Self.notFound)), .terminals(.success([])), .run(.failure(Self.notFound)),
+                      Self.made(then)).suffix(2) == [.ask(.start), .ask(.run)])
+        // Never blindly.
+        #expect(last(again, .started(.failure(Self.lost)), Self.no, .run(.failure(Self.notFound)), .terminals(.success([]))) == .done(.unclear(Self.lost)))
+        // A refusal says why, as for any other start.
+        #expect(last(again, .started(.failure(Self.notPermitted))) == .done(.mayNotStart))
     }
 
     @Test func anUnknownStateNeverStarts() {
@@ -220,6 +318,10 @@ nonisolated struct ProjectRunOpenStepTests {
 
     private struct Seen: Hashable {
         var starts = 0
+        /// The server said just now that it knows the start by its id.
+        var mayRepeat = false
+        /// It was sent again for that.
+        var isKnown = false
         /// A start was sent and its answer was lost.
         var isOpen = false
         /// The server said that it failed inside.
@@ -227,12 +329,37 @@ nonisolated struct ProjectRunOpenStepTests {
         /// Since the last start was sent, something showed that the Project runs, ran, or may run.
         var hasSign = false
         var adopted = false
+        /// How often it looked again for a start's run.
+        var polls = 0
         /// The newest answers say that nothing runs.
         var runIsOver = false, listIsEmpty = false
+        /// What is asked next, and what can be read of the state: they only keep the search fast.
+        var next = 0, startsSent = 0
+        var isStartOpen = false, hasKeptAnswer = false
+        var runBefore: String?
     }
 
-    private static func answers(to question: Step.Question) -> [Answer] {
-        let errors = [lost, State.noAnswer, unreachable, old, notFound, notPermitted, running, commands, nothingToAdopt, .helperTooOld, refused("a new code", "a new reason"),
+    /// `#expect` takes too long where a search passes a hundred thousand times.
+    static func hold(_ isTrue: Bool, _ what: @autoclosure () -> String = "", line: Int = #line) {
+        guard !isTrue else { return }
+        Issue.record("\(what())", sourceLocation: SourceLocation(fileID: #fileID, filePath: #filePath, line: line, column: 1))
+    }
+
+    private static func index(_ step: Step) -> Int {
+        guard case .ask(let question) = step else { return 0 }
+        return switch question {
+        case .run: 1
+        case .terminals: 2
+        case .start: 3
+        case .mayRepeat: 4
+        case .adopt(let own): own ? 5 : 6
+        case .join: 7
+        case .wait: 8
+        }
+    }
+
+    private static func answers(to question: Step.Question, knows: Bool) -> [Answer] {
+        let errors = [lost, State.noAnswer, unreachable, old, notFound, notPermitted, running, commands, nothingToAdopt, interrupted, .helperTooOld, refused("a new code", "a new reason"),
                       refused(BelfryErrorCode.internal), refused(BelfryErrorCode.limitReached), .helperNotConnected]
         let states: [RunState] = [.running, .ending, .ended, .lost, .unknown("paused")]
         let runs = states.flatMap { state in [run("old", state), run("new", state, slots: ["s1"]), run("new", state, slots: ["x"])] }
@@ -252,16 +379,28 @@ nonisolated struct ProjectRunOpenStepTests {
             return [.joined(.success(run("new", .running))), .joined(.success(run("other", .running)))] + errors.map { .joined(.failure($0)) }
         case .wait:
             return [.waited]
+        case .mayRepeat:
+            return knows ? [no, .mayRepeat(nil), may] : [no]
         }
     }
 
     /// Every state that any order of answers leads to, with what was seen on the way.
-    @Test func noPathStartsMoreThanTwiceOrAfterASignOfTheProject() {
+    @Test(arguments: [false, true])
+    func noPathStartsMoreThanTwiceOrAfterASignOfTheProject(knows: Bool) {
         var visited: [Seen: [(State, Step)]] = [:]
         var stack: [(state: State, step: Step, seen: Seen, isStart: Bool, depth: Int)] = [
             (look.0, look.1, Seen(), false, 0), (adopting.0, adopting.1, Seen(), false, 0), (sent.0, sent.1, Seen(), true, 0),
         ]
         var repeats = 0, outcomes = 0
+        var ended: Set<String> = []
+        var known: [Int: [Answer]] = [:]
+        func answers(to question: Step.Question) -> [Answer] {
+            let index = Self.index(.ask(question))
+            if let answers = known[index] { return answers }
+            let answers = Self.answers(to: question, knows: knows)
+            known[index] = answers
+            return answers
+        }
         while let (state, step, before, isStart, depth) = stack.popLast() {
             var seen = before
             guard depth < 100 else {
@@ -272,15 +411,18 @@ nonisolated struct ProjectRunOpenStepTests {
             case .done(let outcome):
                 outcomes += 1
                 switch outcome {
-                case .refused where seen.hasFailed: #expect(seen.runIsOver && seen.listIsEmpty && !seen.hasSign)
+                // The server's answer to the id: nothing was started for it.
+                case .startOver where knows && seen.starts > 1: break
+                case .refused where seen.hasFailed: Self.hold(seen.runIsOver && seen.listIsEmpty && !seen.hasSign)
                 case .failed, .startOver, .notRunning, .older, .cancelled, .refused, .limit, .mayNotStart, .noRuns, .helperTooOld, .unknownState:
                     // They say that nothing was started.
-                    #expect(!seen.isOpen, "\(outcome)")
+                    Self.hold(!seen.isOpen, "\(outcome)")
                 default: break
                 }
-                if case .notRunning = outcome { #expect(!isStart && seen.runIsOver && seen.listIsEmpty) }
+                if case .notRunning = outcome { Self.hold(!isStart && seen.runIsOver && seen.listIsEmpty) }
+                // An end is an end, whatever led to it.
                 var state = state
-                for answer in Self.answers(to: .run) {
+                for answer in ended.insert(outcome.logName).inserted ? answers(to: .run) : [.waited] {
                     guard case .done = state.next(answer) else {
                         Issue.record("goes on after \(outcome)")
                         return
@@ -288,17 +430,29 @@ nonisolated struct ProjectRunOpenStepTests {
                 }
             case .ask(let question):
                 if question == .start {
-                    #expect(isStart)
+                    Self.hold(isStart)
                     seen.starts += 1
-                    #expect(seen.starts <= 2 && !seen.adopted && !seen.hasSign)
-                    if seen.starts == 2 {
+                    Self.hold(seen.starts <= (seen.isKnown ? 1 + State.mostRepeats : 2) && !seen.adopted && !seen.hasSign)
+                    if seen.starts > 1, !seen.mayRepeat {
+                        Self.hold(!seen.isKnown)
                         repeats += 1
-                        #expect(seen.isOpen && !seen.hasFailed && seen.runIsOver && seen.listIsEmpty)
+                        Self.hold(seen.isOpen && !seen.hasFailed && seen.runIsOver && seen.listIsEmpty)
                     }
                 }
                 if case .adopt = question { seen.adopted = true }
-                for answer in Self.answers(to: question) {
+                // The copies between the second and the last one differ only in their number.
+                // So do the polls between the second and the last one: only what leads to the next one is tried there.
+                let isInBetween = (2..<State.mostPolls).contains(seen.polls)
+                let tried: [Answer] = switch question {
+                case .start where (3...State.mostRepeats).contains(state.startsSent): [.started(.failure(Self.lost))]
+                case .run where isInBetween: [.run(.failure(Self.notFound))]
+                case .terminals where isInBetween: [.terminals(.success([Self.terminal("mine", labels: Self.mine)]))]
+                default: answers(to: question)
+                }
+                for answer in tried {
                     var next = state, after = seen
+                    after.mayRepeat = if case .mayRepeat(true) = answer { true } else { false }
+                    if after.mayRepeat { after.isKnown = true }
                     switch answer {
                     case .run(.success(let run)):
                         after.runIsOver = run.projectId == Self.project && (run.state == .ended || run.state == .lost)
@@ -311,13 +465,17 @@ nonisolated struct ProjectRunOpenStepTests {
                         }
                         if !after.listIsEmpty || list.contains(where: { $0.labels[State.startLabel] == "mine" }) { after.hasSign = true }
                     case .terminals(.failure): after.listIsEmpty = false
-                    case .started(.failure(let error)) where question == .start: 
-                        if error.leavesOutcomeOpen { after.isOpen = true } else { after.hasSign = true }
+                    case .started(.failure(let error)) where question == .start:
+                        if error.leavesOutcomeOpen || (seen.isOpen && (error == Self.unreachable || error == .helperNotConnected)) { after.isOpen = true } else { after.hasSign = true }
                         after.hasFailed = error == Self.refused(BelfryErrorCode.internal)
                     case .started(.success): if question == .start { after.hasSign = true }
                     default: break
                     }
                     let following = next.next(answer)
+                    if question == .wait, following == .ask(.run) { after.polls += 1 }
+                    if case .ask(.adopt) = following { after.polls = 0 }
+                    (after.next, after.startsSent, after.runBefore) = (Self.index(following), next.startsSent, next.runBefore)
+                    (after.isStartOpen, after.hasKeptAnswer) = (next.isStartOpen, next.hasKeptAnswer)
                     // Each outcome is checked where it comes up; only states to go on from are remembered.
                     if case .ask = following {
                         guard !visited[after, default: []].contains(where: { $0.1 == following && $0.0 == next }) else { continue }

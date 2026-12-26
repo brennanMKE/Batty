@@ -29,7 +29,10 @@ nonisolated struct ProjectRunServerModelTests {
         var isLost = false
     }
 
-    private enum Reply: Hashable { case started(Run), live(Run), busy, notStored, cutOff }
+    private enum Reply: Hashable { case started(Run), live(Run), busy, notStored, cutOff, interrupted }
+
+    /// What the server knows of starts. All starts sent here have one id, unless they get new ones.
+    private enum IDs: Hashable { case unknown, known, newForEachOpen, newForEachStart }
 
     /// A start sent here: not at the server yet, making its terminals, or done.
     private enum Flight: Hashable { case onTheWay, making(Int), done(Reply) }
@@ -45,6 +48,23 @@ nonisolated struct ProjectRunServerModelTests {
         var couldBeSeen = false
         /// A start's terminals went, with every trace, before the server could store the run.
         var lostTrace = false
+        var ids = IDs.unknown
+        /// The id of each flight, and what the server keeps for it.
+        var flightIDs: [Int] = []
+        var kept: [Int: Reply] = [:]
+
+        /// A copy sent by the open with this number.
+        mutating func send(open: Int) {
+            if ids == .known {
+                // Copies with one id are alike, so one other on its way stands for all of them.
+                let others = flights.indices.filter { if case .done = flights[$0] { false } else { true } }
+                let waiting = others.filter { flights[$0] == .onTheWay }.dropFirst()
+                flights = others.filter { !waiting.contains($0) }.map { flights[$0] }
+                flightIDs = flights.map { _ in 0 }
+            }
+            flights.append(.onTheWay)
+            flightIDs.append(ids == .newForEachStart ? flights.count : ids == .newForEachOpen ? open : 0)
+        }
 
         var isMaking: Bool { flights.contains { if case .making = $0 { true } else { false } } }
         var isRunning: Bool { run?.members.contains { groups[$0].isAlive } ?? false }
@@ -63,12 +83,24 @@ nonisolated struct ProjectRunServerModelTests {
             func add(_ change: (inout World) -> Void) {
                 var world = self
                 change(&world)
+                guard ids != .unknown else { return next.append(world) }
+                for (index, id) in world.flightIDs.enumerated() where world.kept[id] == nil {
+                    guard case .done(let reply) = world.flights[index] else { continue }
+                    switch reply {
+                    case .started, .live, .notStored: world.kept[id] = reply
+                    // Written down before its terminals were made.
+                    case .cutOff: world.kept[id] = .interrupted
+                    case .busy, .interrupted: break
+                    }
+                }
                 next.append(world)
             }
             for (index, flight) in flights.enumerated() {
                 switch flight {
                 case .onTheWay where !isMaking:
-                    if isRunning {
+                    if let reply = kept[flightIDs[index]] {
+                        add { $0.flights[index] = .done(reply) }
+                    } else if isRunning {
                         add { $0.flights[index] = .done(.live($0.run!)) }
                     } else if !loose.isEmpty {
                         add { $0.flights[index] = .done(.busy) }
@@ -125,7 +157,8 @@ nonisolated struct ProjectRunServerModelTests {
         }
 
         func status(of run: Run, _ state: RunState = .running) -> RunStatus {
-            var status = Fixture.run(run.id, state)
+            var status = Self.noRun
+            (status.id, status.state) = (run.id, state)
             status.slots = run.members.map { index in
                 RunSlot(slot: groups[index].maker == .mine ? "s1" : "x\(index)", terminal: "t\(index)",
                         state: groups[index].isAlive ? .running : .exited)
@@ -135,10 +168,16 @@ nonisolated struct ProjectRunServerModelTests {
 
         var list: [TerminalInfo] {
             groups.indices.filter { groups[$0].isListed }.map { index in
-                Fixture.terminal("t\(index)", groups[index].isAlive ? .running : .exited(code: 0),
-                                 labels: groups[index].maker == .mine ? Fixture.mine : ["batty.project": Fixture.project])
+                var terminal = groups[index].maker == .mine ? Self.mine : Self.other
+                (terminal.id, terminal.state) = ("t\(index)", groups[index].isAlive ? .running : .exited(code: 0))
+                return terminal
             }
         }
+
+        // Copied, since a search asks for them a hundred thousand times.
+        private static let noRun = Fixture.run("", .running)
+        private static let mine = Fixture.terminal("", labels: Fixture.mine)
+        private static let other = Fixture.terminal("")
 
         func answer(_ reply: Reply) -> Result<GatewayRunStarted, GatewayCallError> {
             switch reply {
@@ -147,6 +186,7 @@ nonisolated struct ProjectRunServerModelTests {
             case .busy: .failure(Fixture.running)
             case .notStored: .failure(Fixture.refused(BelfryErrorCode.internal))
             case .cutOff: .failure(Fixture.lost)
+            case .interrupted: .failure(Fixture.interrupted)
             }
         }
 
@@ -166,47 +206,103 @@ nonisolated struct ProjectRunServerModelTests {
         var eventsLeft: Int
         /// The second start was sent although an answer could have shown the first one.
         var repeatedBlindly = false
+        /// 2 once the user opened it again.
+        var open = 1
     }
 
     private struct Totals {
         var outcomes: [String: Int] = [:]
-        var repeats = 0, late = 0, traceless = 0
+        var repeats = 0, late = 0, traceless = 0, twice = 0, secondStarts = 0
     }
 
-    private func explore(_ begin: (State, Step), _ world: World, events: Int) throws -> Totals {
+    /// Tells the steps of one state apart. Writing out a whole step takes long.
+    private static func name(_ step: Step) -> String {
+        switch step {
+        case .done(let outcome): outcome.logName
+        case .ask(.run): "run"
+        case .ask(.terminals): "terminals"
+        case .ask(.start): "start"
+        case .ask(.mayRepeat): "mayRepeat"
+        case .ask(.adopt(let own)): own ? "adoptOwn" : "adopt"
+        case .ask(.join(let id)): id
+        case .ask(.wait): "wait"
+        }
+    }
+
+    private func explore(_ begin: (State, Step), _ world: World, events: Int, untilTwice: Bool = false) throws -> Totals {
         var totals = Totals()
         var visited: [Node: [State]] = [:]
-        var stack: [(state: State, step: Step, node: Node)] = [(begin.0, begin.1, Node(world: world, question: "\(begin.1)", eventsLeft: events))]
+        var stack: [(state: State, step: Step, node: Node)] = [(begin.0, begin.1, Node(world: world, question: Self.name(begin.1), eventsLeft: events))]
+
+        func isNew(_ node: Node, _ state: State) -> Bool {
+            func add(to states: inout [State]) -> Bool {
+                guard !states.contains(state) else { return false }
+                states.append(state)
+                return true
+            }
+            return add(to: &visited[node, default: []])
+        }
+
+        /// Whether what was sent can still run the commands twice.
+        var settled: [World: Bool] = [:]
+        func canRunTwice(_ world: World) -> Bool {
+            if let known = settled[world] { return known }
+            var worlds: Set<World> = [world]
+            for _ in 0..<2 { for world in worlds { worlds.formUnion(world.events()) } }
+            let twice = worlds.contains { $0.typed > 1 }
+            settled[world] = twice
+            return twice
+        }
 
         func go(_ state: State, _ step: Step, _ world: World, _ from: Node) {
-            var node = Node(world: world, question: "\(step)", eventsLeft: from.eventsLeft)
+            var node = Node(world: world, question: Self.name(step), eventsLeft: from.eventsLeft, open: from.open)
             if case .ask(.start) = step {
                 totals.repeats += 1
-                if world.couldBeSeen, !world.lostTrace { node.repeatedBlindly = true }
+                if world.ids == .unknown, world.couldBeSeen, !world.lostTrace { node.repeatedBlindly = true }
             }
-            guard !visited[node, default: []].contains(state) else { return }
-            visited[node, default: []].append(state)
+            guard isNew(node, state) else { return }
             stack.append((state, step, node))
         }
 
         while let (state, step, node) = stack.popLast() {
-            #expect(!node.repeatedBlindly)
+            if untilTwice, totals.twice > 0 { break }
+            Fixture.hold(!node.repeatedBlindly)
             // Once is right. Twice only as the issue says: see `everyWayToRunTwiceIsKnown`.
             guard case .ask(let question) = step else {
                 guard case .done(let outcome) = step else { continue }
                 totals.outcomes[outcome.logName, default: 0] += 1
+                if node.world.ids != .unknown {
+                    if canRunTwice(node.world) { totals.twice += 1 }
+                    if state.startsSent > 0 {
+                        if node.world.ids == .known { check(outcome, node.world, open: node.open) }
+                        // Once its outcome is known, the next open is another wish.
+                        guard node.open == 1, !ProjectRunOpener.isKnown(state, outcome, Fixture.start) else { continue }
+                        var again = node
+                        again.open = 2
+                        let look = State.look(projectID: Fixture.project)
+                        again.question = Self.name(look.1)
+                        stack.append((look.0, look.1, again))
+                    } else if case .notRunning = outcome {
+                        var kept = Fixture.start
+                        kept.isRepeat = node.world.ids == .known
+                        let begin = State.start(projectID: Fixture.project, runBefore: state.runBefore, kept)
+                        totals.secondStarts += 1
+                        go(begin.0, begin.1, node.world, node)
+                    }
+                    continue
+                }
                 check(outcome, node.world)
                 var worlds: Set<World> = [node.world]
                 // What was sent can still arrive.
                 for _ in 0..<2 { for world in worlds { worlds.formUnion(world.events()) } }
                 for world in worlds where world.typed > 1 { if world.lostTrace { totals.traceless += 1 } else { totals.late += 1 } }
-                #expect(worlds.allSatisfy { $0.typed <= 2 })
+                Fixture.hold(worlds.allSatisfy { $0.typed <= 2 })
                 continue
             }
             var world = node.world
             let isSent = question != .start || node.question == "sent"
             if !isSent {
-                world.flights.append(.onTheWay)
+                world.send(open: node.open)
                 var sent = node
                 sent.world = world
                 sent.question = "sent"
@@ -218,8 +314,7 @@ nonisolated struct ProjectRunServerModelTests {
                     var after = node
                     after.world = next
                     after.eventsLeft -= 1
-                    guard !visited[after, default: []].contains(state) else { continue }
-                    visited[after, default: []].append(state)
+                    guard isNew(after, state) else { continue }
                     stack.append((state, step, after))
                 }
             }
@@ -233,7 +328,10 @@ nonisolated struct ProjectRunServerModelTests {
                 world.couldBeSeen = world.couldBeSeen || world.typed > 0
                 answers.append((.terminals(.success(world.list)), world))
             case .start:
-                answers = [(.started(.failure(Fixture.lost)), world), (.started(.failure(State.noAnswer)), world)]
+                answers = [(.started(.failure(Fixture.lost)), world)]
+                // The copies between the second and the last one differ only in their number.
+                if world.ids != .unknown, (3...State.mostRepeats).contains(state.startsSent) { break }
+                answers.append((.started(.failure(State.noAnswer)), world))
                 if case .done(let reply)? = world.flights.last { answers.append((.started(world.answer(reply)), world)) }
             case .adopt:
                 if let answer = world.adopt() {
@@ -250,6 +348,8 @@ nonisolated struct ProjectRunServerModelTests {
                 answers.append((.joined(.failure(Fixture.refused(BelfryErrorCode.conflict))), world))
             case .wait:
                 answers = [(.waited, world)]
+            case .mayRepeat:
+                answers = world.ids == .unknown ? [(.mayRepeat(false), world)] : [(.mayRepeat(nil), world), (.mayRepeat(true), world)]
             }
             for (answer, world) in answers {
                 var next = state
@@ -261,19 +361,26 @@ nonisolated struct ProjectRunServerModelTests {
     }
 
     /// What the user is told is true.
-    private func check(_ outcome: ProjectRunOutcome, _ world: World) {
+    private func check(_ outcome: ProjectRunOutcome, _ world: World, open: Int = 1) {
         let mine = world.groups.filter { $0.maker == .mine }
         switch outcome {
         case .running(let running):
-            #expect(running.startedHere == running.run.slots.contains { $0.slot == "s1" })
+            Fixture.hold(running.startedHere == running.run.slots.contains { $0.slot == "s1" })
         case .startedAndEnded:
-            #expect(world.typed > 0 && !mine.contains(where: \.isAlive), "\(world)")
+            Fixture.hold(world.typed > 0 && !mine.contains(where: \.isAlive), "\(world)")
         case .unclear, .watchOnly, .ending: break
+        case .interrupted:
+            Fixture.hold(world.typed > 0 && !mine.contains(where: \.isAlive), "\(world)")
+        case .startOver where world.ids != .unknown:
+            Fixture.hold(world.typed == 0, "\(world)")
         case .refused:
             // The server said that it failed, and then showed nothing of it.
-            #expect((world.typed == 0 || world.lostTrace) && !mine.contains(where: \.isAlive), "\(world)")
+            Fixture.hold((world.typed == 0 || world.lostTrace) && !mine.contains(where: \.isAlive), "\(world)")
+        case _ where open == 2:
+            // The first open's copies can still be on their way, and have the same id.
+            Fixture.hold(world.typed == 0, "\(world)")
         default:
-            #expect(world.typed == 0 && !world.flights.contains(.onTheWay) && !world.isMaking, "\(outcome) \(world)")
+            Fixture.hold(world.typed == 0 && !world.flights.contains(.onTheWay) && !world.isMaking, "\(outcome) \(world)")
         }
     }
 
@@ -285,23 +392,43 @@ nonisolated struct ProjectRunServerModelTests {
 
     private static let older = World(groups: [Group(maker: .olderBatty)])
 
-    @Test func aLookAndAnAdoptionTypeNothing() throws {
-        for world in [World(), Self.ended, Self.older] {
-            for begin in [State.look(projectID: Fixture.project), State.adopt(projectID: Fixture.project)] {
-                let totals = try explore(begin, world, events: 4)
-                #expect(totals.repeats == 0 && totals.late == 0 && totals.outcomes.count > 3)
-            }
+    @Test(arguments: 0..<3) func aLookAndAnAdoptionTypeNothing(world: Int) throws {
+        let world = [World(), Self.ended, Self.older][world]
+        for begin in [State.look(projectID: Fixture.project), State.adopt(projectID: Fixture.project)] {
+            let totals = try explore(begin, world, events: 4)
+            #expect(totals.repeats == 0 && totals.late == 0 && totals.outcomes.count > 3)
         }
     }
 
     /// Two ways are left with a server that has no id for a start: the first one arrives only after
     /// the questions, or the server lost every trace of it before the run was stored. Both also need
     /// that everything the other start made has ended.
-    @Test func everyWayToRunTwiceIsKnown() throws {
-        for (world, before) in [(World(), nil), (Self.ended, "run1")] {
-            let totals = try explore(State.start(projectID: Fixture.project, runBefore: before, Fixture.start), world, events: 5)
-            #expect(totals.repeats > 0 && totals.late > 0 && totals.traceless > 0)
-            #expect(Set(totals.outcomes.keys).isSuperset(of: ["unclear", "started and ended", "start over"]))
+    @Test(arguments: [false, true]) func everyWayToRunTwiceIsKnown(ranBefore: Bool) throws {
+        let begin = State.start(projectID: Fixture.project, runBefore: ranBefore ? "run1" : nil, Fixture.start)
+        let totals = try explore(begin, ranBefore ? Self.ended : World(), events: 5)
+        #expect(totals.repeats > 0 && totals.late > 0 && totals.traceless > 0)
+        #expect(Set(totals.outcomes.keys).isSuperset(of: ["unclear", "started and ended", "start over"]))
+    }
+
+    private func world(_ ids: IDs, _ base: World = World()) -> World {
+        var world = base
+        world.ids = ids
+        return world
+    }
+
+    /// A server that knows a start by its id, over two opens of the user.
+    @Test(arguments: [false, true]) func withStartOnceNoCommandIsTypedTwice(ranBefore: Bool) throws {
+        let begin = State.start(projectID: Fixture.project, runBefore: ranBefore ? "run1" : nil, Fixture.start)
+        let totals = try explore(begin, world(.known, ranBefore ? Self.ended : World()), events: ranBefore ? 2 : 3)
+        #expect(totals.twice == 0 && totals.repeats > 0 && totals.secondStarts > 0)
+        if !ranBefore { #expect(Set(totals.outcomes.keys).isSuperset(of: ["unclear", "started and ended", "interrupted"])) }
+    }
+
+    /// The model sees it when an id isn't used again.
+    @Test func aNewIDForACopyTypesTwice() throws {
+        for ids in [IDs.newForEachOpen, .newForEachStart] {
+            let totals = try explore(State.start(projectID: Fixture.project, runBefore: nil, Fixture.start), world(ids), events: 3, untilTwice: true)
+            #expect(totals.twice > 0)
         }
     }
 }

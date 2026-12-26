@@ -58,7 +58,10 @@ If Keep terminals running is off, no Session comes back. The Project still runs 
 
 ## If something goes wrong
 
-- **"Batty got no clear answer…, so the Project may have started there."** The connection broke while the Project was starting. Open it again when the server answers: Batty then shows what runs.
+- **"Batty got no clear answer…, so the Project may have started there."** The connection broke while the Project was starting. Open it again when the server answers: Batty then shows what runs. If the server has Belfry 0.4.2 or later, Batty first repeats the same start by itself, and the server never carries it out twice. That is so too when you open the unchanged Project again within 8 minutes, until you quit Batty Beta.
+- **"The Project started on *server* and has ended already."** Its programs ended before Batty could show them. Open it again to start it once more.
+- **"The Project started on *server* when you opened it before, and has ended since."** This is what became of an open that got no clear answer. Nothing was started now. Open it again to start it once more.
+- **"*server* was restarted while it was starting this Project."** Some of its startup commands may have run, and nothing of it runs now. Open it again to start it.
 - **"2 of 6 Tabs couldn't start…"** names the Tabs and the reason. The others are open.
 - If Belfry was stopped on the server, or the server's Mac restarted, the Project no longer runs. Opening it starts it again as it is saved.
 

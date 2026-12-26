@@ -8,6 +8,11 @@ import Foundation
 import GatewayProtocol
 import Testing
 
+/// The fakes say what an older helper says, unless they say something else.
+extension GatewayCalling {
+    nonisolated func passesStartIDs() async -> Bool? { false }
+}
+
 /// Passes calls on to a Mac's gateway, and loses or delays the starts a test names.
 nonisolated final class RunCallProxy: GatewayCalling, @unchecked Sendable {
     enum Fate: Sendable {
@@ -25,12 +30,15 @@ nonisolated final class RunCallProxy: GatewayCalling, @unchecked Sendable {
 
     let lateAnswers = AsyncMailbox<Result<GatewayReply, GatewayCallError>>()
     private let forward: @Sendable (GatewayCall) async -> Result<GatewayReply, GatewayCallError>
+    /// Nil while no helper is connected.
+    private var passesIDs: Bool?
     private let lock = NSLock()
     private var fates: [Fate]
     private var recorded: [GatewayCall] = []
 
-    init(starts fates: [Fate] = [], _ forward: @escaping @Sendable (GatewayCall) async -> Result<GatewayReply, GatewayCallError>) {
+    init(starts fates: [Fate] = [], passesStartIDs: Bool? = false, _ forward: @escaping @Sendable (GatewayCall) async -> Result<GatewayReply, GatewayCallError>) {
         self.fates = fates
+        passesIDs = passesStartIDs
         self.forward = forward
     }
 
@@ -40,6 +48,11 @@ nonisolated final class RunCallProxy: GatewayCalling, @unchecked Sendable {
     var starts: [RunStartRequest] {
         calls.compactMap { if case .runStart(_, _, let request) = $0, request.adopt != true { request } else { nil } }
     }
+
+    func passesStartIDs() async -> Bool? { lock.withLock { passesIDs } }
+
+    /// Another helper answers from now on.
+    func replaceHelper(passesStartIDs: Bool?) { lock.withLock { passesIDs = passesStartIDs } }
 
     func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply {
         let fate = lock.withLock { () -> Fate in
@@ -125,6 +138,7 @@ struct ProjectRunOpenerTests {
 
     private nonisolated static func aimed(_ call: GatewayCall, at target: GatewayServerTarget) -> GatewayCall {
         switch call {
+        case .info: .info(target)
         case .run(_, let id): .run(target, projectID: id)
         case .terminals(_, let labels): .terminals(target, labels: labels)
         case .runStart(_, let id, let request): .runStart(target, projectID: id, request)
@@ -443,10 +457,11 @@ struct ProjectRunOpenerTests {
             let first = try #require(calls.starts.first)
             let late = await harness.call(.runStart(harness.target, projectID: started.run.projectId, first))
             guard case .success(.runStarted(let answer)) = late else {
-                Issue.record("expected the live run")
+                Issue.record("expected the run")
                 return
             }
-            #expect(!answer.started && answer.run.id == started.run.id)
+            // It has the second one's id, so this is what the server answered to that.
+            #expect(answer.started && answer.run.id == started.run.id)
             #expect(harness.provider.typed == Self.typed)
         }
     }
@@ -514,6 +529,405 @@ struct ProjectRunOpenerTests {
         }
     }
 
+    // MARK: - A server that knows a start by its id
+
+    private func knowing(_ harness: EndToEndHarness, _ starts: RunCallProxy.Fate...) -> RunCallProxy {
+        RunCallProxy(starts: starts, passesStartIDs: true) { await harness.call(Self.aimed($0, at: harness.target)) }
+    }
+
+    /// A Mac whose server is `first` until `restarted` has one.
+    private func across(_ first: EndToEndHarness, _ restarted: AsyncMailbox<EndToEndHarness>, _ starts: RunCallProxy.Fate...) -> RunCallProxy {
+        RunCallProxy(starts: starts, passesStartIDs: true) { call in
+            let harness = restarted.buffered.first ?? first
+            return await harness.call(Self.aimed(call, at: harness.target))
+        }
+    }
+
+    private func opener(_ calls: any GatewayCalling, clock: any SchedulingClock = PollClock(), keeping kept: ProjectSentStarts,
+                        unclear: AsyncMailbox<String> = AsyncMailbox()) -> ProjectRunOpener {
+        ProjectRunOpener(projectID: RunningProjectFixtures.projectID, server: RemoteServerRef(pin: "", name: "loopback"), calls: calls, clientName: "batty",
+                         clock: clock, sentStarts: kept) { unclear.put($0) }
+    }
+
+    private func withRunsFile(_ body: (URL) async throws -> Void) async throws {
+        let folder = TestTemporaryDirectory.directory("runs")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await body(folder.appending(path: RunStore.fileName))
+    }
+
+    @Test func everyStartHasAnIDOfItsOwn() async throws {
+        try await withServer { harness in
+            let calls = knowing(harness), kept = ProjectSentStarts()
+            for _ in 0..<2 {
+                _ = try running(await lookAndStart(opener(calls, keeping: kept)))
+                // An answer came, so the next open is another start.
+                #expect(kept.isEmpty)
+                await Self.endAll(harness)
+            }
+            let ids = calls.starts.compactMap(\.requestID)
+            #expect(ids.count == 2 && Set(ids).count == 2 && ids.allSatisfy(CreateRequestID.isValid))
+            #expect(harness.provider.typed == Self.typed + Self.typed)
+            #expect(calls.kinds.filter { $0 == "info" }.count == 2)
+        }
+    }
+
+    @Test func aStartWhoseAnswerIsLostTypesOnce() async throws {
+        try await withServer { harness in
+            // The server made it, and then two copies never arrive.
+            let calls = knowing(harness, .loseAnswer {}, .drop, .drop)
+            let clock = PollClock(), kept = ProjectSentStarts()
+            let found = try running(await lookAndStart(opener(calls, clock: clock, keeping: kept)))
+            #expect(found.startedHere && found.terminals.count == 3 && found.results.map(\.status) == [201, 201, 201])
+            #expect(calls.starts.count == 4 && calls.starts.allSatisfy { $0 == calls.starts[0] })
+            #expect(clock.polls == 2 && kept.isEmpty)
+            #expect(calls.kinds.filter { $0 == "info" }.count == 4 && calls.kinds.suffix(2) == ["run", "terminals"])
+            #expect(harness.provider.typed == Self.typed)
+        }
+    }
+
+    @Test func twoCopiesAtTheSameTimeMakeOneRun() async throws {
+        try await withServer { harness in
+            let gate = TestTeardownReapGate(), provider = harness.provider
+            provider.holdNextAnswer(at: gate)
+            // The second copy arrives while the server still makes the terminals of the first one.
+            let calls = RunCallProxy(starts: [.loseBeforeAnswer { _ = await provider.created.next() }], passesStartIDs: true) { call in
+                let answer = Task { await harness.call(Self.aimed(call, at: harness.target)) }
+                if case .runStart = call, provider.typed.count == 1 { gate.open() }
+                return await answer.value
+            }
+            let found = try running(await lookAndStart(opener(calls)))
+            gate.open()
+            guard case .success(.runStarted(let first))? = await calls.lateAnswers.next() else {
+                Issue.record("expected the first copy's answer")
+                return
+            }
+            #expect(first.started && first.run.id == found.run.id && found.startedHere)
+            #expect(calls.starts.count == 2 && provider.typed == Self.typed)
+        }
+    }
+
+    @Test func aRepeatAfterTheProjectEndedStartsNothing() async throws {
+        try await withServer { harness in
+            let calls = knowing(harness, .loseAnswer { await Self.endAll(harness) }), kept = ProjectSentStarts()
+            guard case .startedAndEnded(let run?) = try await lookAndStart(opener(calls, keeping: kept)) else {
+                Issue.record("expected that it ended")
+                return
+            }
+            #expect(run.state == .ended && calls.starts.count == 2 && kept.isEmpty)
+            #expect(harness.provider.typed == Self.typed)
+        }
+    }
+
+    @Test func aRepeatGetsTheTabsThatCouldNotStart() async throws {
+        try await withServer { harness in
+            let project = RunningProjectFixtures.project(tabs: [ProjectTab(title: "Server"), ProjectTab(title: "Tests", workingDirectory: "batty-no-such-folder")],
+                                                         folder: "/", runs: true)
+            let open = opener(knowing(harness, .loseAnswer {}))
+            let found = try running(await lookAndStart(open, project))
+            #expect(found.results.map(\.status) == [201, 400])
+            let definition = try #require(open.sent?.definition)
+            #expect(ProjectRunProblem.notStarted(found.results, of: definition, server: "loopback")?.title == "1 of 2 Tabs couldn't start on loopback: Tests.")
+        }
+    }
+
+    /// Such an answer has no terminal for a Tab that was made.
+    @Test func anAnswerFromDiskNamesNoTabAsFailed() async throws {
+        try await withRunsFile { file in
+            try await withServer(runsFile: file) { harness in
+                let restarted = AsyncMailbox<EndToEndHarness>()
+                let calls = across(harness, restarted, .loseAnswer {
+                    do { restarted.put(try await EndToEndHarness(runs: true, runsFile: file, after: harness, keepsTerminals: true)) } catch { Issue.record(error) }
+                })
+                let open = opener(calls)
+                let found = try running(await lookAndStart(open))
+                #expect(found.startedHere && found.terminals.count == 3)
+                #expect(found.results.count == 3 && found.results.allSatisfy { $0.status == 201 && $0.terminal == nil })
+                let definition = try #require(open.sent?.definition)
+                #expect(ProjectRunProblem.notStarted(found.results, of: definition, server: "loopback") == nil)
+                #expect(calls.starts.count == 2 && harness.provider.typed == Self.typed)
+                await restarted.buffered.first?.shutdown()
+            }
+        }
+    }
+
+    /// Also a repeat of a start that ended with the server's restart.
+    @Test func aRepeatAfterARestartStartsNothing() async throws {
+        try await withRunsFile { file in
+            try await withServer(runsFile: file) { harness in
+                let restarted = AsyncMailbox<EndToEndHarness>()
+                let calls = across(harness, restarted, .loseAnswer {
+                    do { restarted.put(try await EndToEndHarness(runs: true, runsFile: file, after: harness)) } catch { Issue.record(error) }
+                })
+                let kept = ProjectSentStarts()
+                guard case .startedAndEnded(let run?) = try await lookAndStart(opener(calls, keeping: kept)) else {
+                    Issue.record("expected that it ended")
+                    return
+                }
+                #expect(run.state == .lost && calls.starts.count == 2 && kept.isEmpty)
+                let next = try #require(restarted.buffered.first)
+                #expect(next.provider.typed.isEmpty)
+                // The next open is a new start.
+                let open = opener(calls, keeping: kept)
+                #expect(await open.look() == .notRunning(isLost: true))
+                let project = Self.project()
+                let reopened = try running(await open.start(try ProjectRunDefinition.make(project), of: project))
+                #expect(reopened.startedHere)
+                #expect(next.provider.typed == Self.typed)
+                await next.shutdown()
+            }
+        }
+    }
+
+    @Test func aStartCutOffByARestartIsNotRepeated() async throws {
+        try await withRunsFile { file in
+            try await withServer(runsFile: file) { harness in
+                let gate = TestTeardownReapGate(), restarted = AsyncMailbox<EndToEndHarness>()
+                harness.provider.holdNextAnswer(at: gate)
+                let calls = across(harness, restarted, .loseBeforeAnswer {
+                    _ = await harness.provider.created.next()
+                    do { restarted.put(try await EndToEndHarness(runs: true, runsFile: file, after: harness)) } catch { Issue.record(error) }
+                })
+                let kept = ProjectSentStarts()
+                let outcome = try await lookAndStart(opener(calls, keeping: kept))
+                #expect(outcome == .interrupted && kept.isEmpty)
+                #expect(calls.starts.count == 2 && calls.kinds.suffix(2) == ["runStart", "terminals"])
+                let next = try #require(restarted.buffered.first)
+                #expect(next.provider.typed.isEmpty)
+                // The next open starts it.
+                let reopened = try running(await lookAndStart(opener(calls, keeping: kept)))
+                #expect(reopened.startedHere)
+                #expect(next.provider.typed == Self.typed)
+                gate.open()
+                _ = await calls.lateAnswers.next()
+                await next.shutdown()
+            }
+        }
+    }
+
+    @Test func openingAgainAfterAnUnclearAnswerStartsOnce() async throws {
+        try await withServer { harness in
+            // None of the first open's copies arrives in time.
+            let calls = knowing(harness, .drop, .drop, .drop, .drop, .drop, .drop)
+            let kept = ProjectSentStarts(), unclear = AsyncMailbox<String>()
+            let blindly = try await lookAndStart(opener(calls, keeping: kept, unclear: unclear))
+            #expect(blindly == .unclear(RunCallProxy.lost))
+            #expect(calls.starts.count == 6 && unclear.buffered.count == 1 && !kept.isEmpty)
+            let again = opener(calls, keeping: kept)
+            let started = try running(await lookAndStart(again))
+            #expect(started.startedHere && kept.isEmpty)
+            #expect(calls.starts.count == 7 && calls.starts.allSatisfy { $0 == calls.starts[0] })
+            #expect(again.sent?.definition.origins.map(\.slot) == started.run.slots.map(\.slot))
+            // Everything ends, and then the first copy arrives after all.
+            await Self.endAll(harness)
+            guard case .success(.runStarted(let late)) = await harness.call(.runStart(harness.target, projectID: started.run.projectId, calls.starts[0])) else {
+                Issue.record("expected the kept answer")
+                return
+            }
+            #expect(late.run.id == started.run.id && harness.provider.typed == Self.typed)
+        }
+    }
+
+    @Test func openingAgainAfterItEndedStartsItOnceMore() async throws {
+        try await withServer { harness in
+            // The server made it, and nothing it says after that arrives.
+            let kept = ProjectSentStarts()
+            let blind = RunCallProxy(starts: [.loseAnswer {}], passesStartIDs: true) { call in
+                if !harness.provider.typed.isEmpty { return .failure(RunCallProxy.lost) }
+                return await harness.call(Self.aimed(call, at: harness.target))
+            }
+            let unclear = try await lookAndStart(opener(blind, keeping: kept))
+            #expect(unclear == .unclear(RunCallProxy.lost))
+            await Self.endAll(harness)
+            let mac = knowing(harness)
+            let again = opener(mac, keeping: kept)
+            guard case .startedAndEnded = try await lookAndStart(again) else {
+                Issue.record("expected that it ended")
+                return
+            }
+            #expect(again.hadEnded)
+            #expect(mac.starts == blind.starts && harness.provider.typed == Self.typed && kept.isEmpty)
+            let reopened = try running(await lookAndStart(opener(mac, keeping: kept)))
+            #expect(reopened.startedHere)
+            #expect(harness.provider.typed == Self.typed + Self.typed && mac.starts[0].requestID != mac.starts[1].requestID)
+        }
+    }
+
+    @Test func aChangedProjectOpenedAgainGetsANewID() async throws {
+        try await withServer { harness in
+            let calls = knowing(harness, .drop, .drop, .drop, .drop, .drop, .drop), kept = ProjectSentStarts()
+            _ = try await lookAndStart(opener(calls, keeping: kept))
+            #expect(!kept.isEmpty)
+            let reopened = try running(await lookAndStart(opener(calls, keeping: kept), Self.project(serve: "make other")))
+            #expect(reopened.startedHere)
+            #expect(calls.starts[0].requestID != calls.starts[6].requestID)
+            #expect(harness.provider.typed == ["make other\n", "swift test\n"] && kept.isEmpty)
+        }
+    }
+
+    @Test func aProjectFoundRunningForgetsTheID() async throws {
+        try await withServer { harness in
+            let blind = RunCallProxy(starts: [.loseAnswer {}], passesStartIDs: true) { call in
+                if !harness.provider.typed.isEmpty { return .failure(RunCallProxy.lost) }
+                return await harness.call(Self.aimed(call, at: harness.target))
+            }
+            let kept = ProjectSentStarts(), calls = knowing(harness)
+            let blindly = try await lookAndStart(opener(blind, keeping: kept))
+            #expect(blindly == .unclear(RunCallProxy.lost))
+            _ = try running(await opener(calls, keeping: kept).look())
+            #expect(kept.isEmpty)
+            await Self.endAll(harness)
+            let reopened = try running(await lookAndStart(opener(calls, keeping: kept)))
+            #expect(reopened.startedHere)
+        }
+    }
+
+    /// Belfry forgets the id 10 minutes after its answer.
+    @Test func anExpiredIDIsNotSentAgain() async throws {
+        let time = NowBox(EndToEndHarness.now)
+        let harness = try await EndToEndHarness(runs: true, runsNow: { time.now })
+        let clock = PollClock(), kept = ProjectSentStarts()
+        let blind = RunCallProxy(starts: [.loseAnswer {}], passesStartIDs: true) { call in
+            if !harness.provider.typed.isEmpty { return .failure(RunCallProxy.lost) }
+            return await harness.call(Self.aimed(call, at: harness.target))
+        }
+        let blindly = try await lookAndStart(opener(blind, clock: clock, keeping: kept))
+        #expect(blindly == .unclear(RunCallProxy.lost))
+        await Self.endAll(harness)
+        time.now += CreateRequestID.window
+        _ = await clock.base.advance(by: .seconds(ProjectSentStart.limit))
+        let calls = knowing(harness)
+        let reopened = try running(await lookAndStart(opener(calls, clock: clock, keeping: kept)))
+        #expect(reopened.startedHere)
+        // The user opened it after a long time, and nothing of it ran.
+        #expect(calls.starts[0].requestID != blind.starts[0].requestID)
+        // With the old id the server would have started it too.
+        await Self.endAll(harness)
+        let late = await harness.call(.runStart(harness.target, projectID: RunningProjectFixtures.projectID.uuidString.lowercased(), blind.starts[0]))
+        guard case .success(.runStarted(let answer)) = late else {
+            Issue.record("expected a start")
+            await harness.shutdown()
+            return
+        }
+        #expect(answer.started && harness.provider.typed == Self.typed + Self.typed + Self.typed)
+        await harness.shutdown()
+    }
+
+    /// The server may start it on the second copy, so nothing is sent once the time is up.
+    @Test func afterEightMinutesNothingIsRepeated() async throws {
+        try await withServer { harness in
+            let clock = PollClock()
+            let calls = knowing(harness, .loseAnswer { _ = await clock.base.advance(by: .seconds(ProjectSentStart.limit)) })
+            let reopened = try running(await lookAndStart(opener(calls, clock: clock)))
+            #expect(reopened.startedHere)
+            #expect(calls.starts.count == 1 && harness.provider.typed == Self.typed)
+        }
+    }
+
+    @Test func aServerWithoutTheCapabilityGetsNoRepeat() async throws {
+        try await withServer { harness in
+            let calls = RunCallProxy(starts: [.loseAnswer {}], passesStartIDs: true) { call in
+                let answer = await harness.call(Self.aimed(call, at: harness.target))
+                guard case .success(.info(var info)) = answer else { return answer }
+                info.capabilities?.removeAll { $0 == ServerCapability.projectsRunsStartOnce }
+                return .success(.info(info))
+            }
+            let reopened = try running(await lookAndStart(opener(calls)))
+            #expect(reopened.startedHere)
+            #expect(calls.starts.count == 1 && calls.kinds.suffix(4) == ["info", "runStart", "run", "terminals"])
+        }
+    }
+
+    /// Its first copy went to a server that didn't know ids, so the new one can't tell the second one from another start.
+    @Test func aServerUpdatedDuringTheStartGetsNoRepeat() async throws {
+        try await withRunsFile { file in
+            try await withServer(runsFile: file) { harness in
+                let restarted = AsyncMailbox<EndToEndHarness>()
+                let calls = RunCallProxy(starts: [.loseAnswer {
+                    do {
+                        // The older one has written no such file.
+                        try FileManager.default.removeItem(at: file.deletingLastPathComponent().appending(path: RunStore.startsFileName))
+                        restarted.put(try await EndToEndHarness(runs: true, runsFile: file, after: harness))
+                    } catch {
+                        Issue.record(error)
+                    }
+                }], passesStartIDs: true) { call in
+                    let next = restarted.buffered.first
+                    let answer = await (next ?? harness).call(Self.aimed(call, at: (next ?? harness).target))
+                    guard next == nil, case .success(.info(var info)) = answer else { return answer }
+                    info.capabilities?.removeAll { $0 == ServerCapability.projectsRunsStartOnce }
+                    return .success(.info(info))
+                }
+                let outcome = try await lookAndStart(opener(calls))
+                // This server keeps no records of its terminals, so it no longer says whose the lost run was.
+                #expect(outcome == .unclear(RunCallProxy.lost))
+                #expect(calls.starts.count == 1 && harness.provider.typed == Self.typed)
+                #expect(restarted.buffered.first?.provider.typed.isEmpty == true)
+                await restarted.buffered.first?.shutdown()
+            }
+        }
+    }
+
+    /// The older one dropped the id.
+    @Test func aHelperReplacedDuringTheStartGetsNoRepeat() async throws {
+        try await withServer { harness in
+            let proxy = AsyncMailbox<RunCallProxy>()
+            let calls = RunCallProxy(starts: [.loseAnswer {
+                await Self.endAll(harness)
+                proxy.buffered.first?.replaceHelper(passesStartIDs: true)
+            }]) { call in
+                guard case .runStart(let target, let id, var request) = Self.aimed(call, at: harness.target) else {
+                    return await harness.call(Self.aimed(call, at: harness.target))
+                }
+                if await proxy.buffered.first?.passesStartIDs() != true { request.requestID = nil }
+                return await harness.call(.runStart(target, projectID: id, request))
+            }
+            proxy.put(calls)
+            guard case .startedAndEnded = try await lookAndStart(opener(calls)) else {
+                Issue.record("expected that it ended")
+                return
+            }
+            #expect(calls.starts.count == 1 && harness.provider.typed == Self.typed)
+        }
+    }
+
+    @Test func aStartIsNotKeptLongerThanItCanBeRepeated() async throws {
+        try await withServer { harness in
+            let clock = PollClock(), kept = ProjectSentStarts()
+            let calls = knowing(harness, .drop, .drop, .drop, .drop, .drop, .drop)
+            _ = try await lookAndStart(opener(calls, clock: clock, keeping: kept))
+            let sent = try #require(kept[ProjectRunKey(projectID: RunningProjectFixtures.projectID, pin: ""), at: .init(clock)])
+            _ = await clock.base.advance(by: .seconds(ProjectSentStart.limit))
+            // A start of any other Project lets go of it.
+            let other = ProjectSentStart(request: sent.request, definition: sent.definition, layout: sent.layout, start: sent.start, sentAt: .init(clock))
+            kept.note(other, for: ProjectRunKey(projectID: UUID(), pin: ""), at: .init(clock))
+            #expect(kept.count == 1)
+        }
+    }
+
+    @Test func cancellingKeepsTheID() async throws {
+        try await withServer { harness in
+            let reached = AsyncMailbox<Void>(), go = AsyncMailbox<Void>()
+            let calls = knowing(harness, .drop {
+                reached.put(())
+                _ = await go.next()
+            })
+            let kept = ProjectSentStarts(), project = Self.project()
+            let open = opener(calls, keeping: kept)
+            #expect(await open.look() == .notRunning(isLost: false) && kept.isEmpty)
+            let definition = try ProjectRunDefinition.make(project)
+            let sent = Task { await open.start(definition, of: project) }
+            _ = await reached.next()
+            #expect(!kept.isEmpty)
+            sent.cancel()
+            go.put(())
+            #expect(await sent.value == .unclear(nil))
+            #expect(calls.starts.count == 1 && !kept.isEmpty)
+            let reopened = try running(await lookAndStart(opener(calls, keeping: kept)))
+            #expect(reopened.startedHere)
+            #expect(calls.starts.count == 2 && calls.starts[0] == calls.starts[1])
+        }
+    }
+
     // MARK: - Servers and helpers that can't
 
     @Test func anOlderHelperGetsNothing() async throws {
@@ -572,6 +986,47 @@ struct ProjectRunOpenerTests {
         #expect(await clock.advance(by: .seconds(1)) == 1)
         #expect(await start.value == .unclear(ProjectRunOpenState.noAnswer))
         #expect(calls.starts.count == 1 && calls.kinds.suffix(2) == ["run", "terminals"] && unclear.buffered.count == 1)
+    }
+
+    /// One that hangs at each copy, on a server that knows starts by their ids.
+    @Test func allCopiesOfAStartShareOneLimit() async throws {
+        let info = ServerInfo(name: "loopback", serverVersion: "t", keyHash: "aa", capabilities: [ServerCapability.projectsRunsStartOnce])
+        let hanging = AsyncMailbox<Void>()
+        let calls = RunCallProxy(passesStartIDs: true) { call in
+            switch call {
+            case .info: return .success(.info(info))
+            case .run: return .failure(.runRefused(RunRefusal(error: "no", code: BelfryErrorCode.notFound)))
+            case .runStart:
+                hanging.put(())
+                await Self.never()
+                return .failure(.gatewayUnavailable(reason: "cancelled"))
+            default: return .success(.terminals([]))
+            }
+        }
+        let clock = TestClock(), kept = ProjectSentStarts()
+        let open = opener(calls, clock: clock, keeping: kept)
+        #expect(await open.look() == .notRunning(isLost: false))
+        let project = Self.project(), definition = try ProjectRunDefinition.make(project)
+        let start = Task { await open.start(definition, of: project) }
+        for limit in [ProjectRunOpener.startLimit, ProjectRunOpener.repeatLimit - ProjectRunOpener.startLimit] {
+            _ = await hanging.next()
+            guard await clock.waitForSleepers(1) else {
+                Issue.record("no time limit")
+                start.cancel()
+                return
+            }
+            #expect(await clock.advance(by: limit - .seconds(1)) == 0)
+            #expect(await clock.advance(by: .seconds(1)) == 1)
+        }
+        // The pause before the next copy, for which there is no time left.
+        guard await clock.waitForSleepers(1) else {
+            Issue.record("no pause")
+            start.cancel()
+            return
+        }
+        _ = await clock.advance(by: ProjectRunOpener.pollInterval)
+        #expect(await start.value == .unclear(ProjectRunOpenState.noAnswer))
+        #expect(calls.starts.count == 2 && calls.kinds.suffix(2) == ["run", "terminals"] && !kept.isEmpty)
     }
 
     @Test func aCancelledLookIsNotAFailure() async throws {

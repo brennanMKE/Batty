@@ -350,6 +350,15 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         }
     }
 
+    func passesStartIDs() async -> Bool? {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                let passes: Bool? = if case .connected(let ack) = status { ack.passesStartIDs } else { nil }
+                continuation.resume(returning: passes)
+            }
+        }
+    }
+
     /// Sends `call` to the gateway and waits for its answer. Fails at once
     /// unless connected; fails when the connection closes or the caller's task
     /// is cancelled, so no caller is left waiting.

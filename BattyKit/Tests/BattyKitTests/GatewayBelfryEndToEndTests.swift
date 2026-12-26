@@ -330,18 +330,21 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     /// it isn't the one its TLS certificate carries.
     /// `prepaired: false` leaves both sides' stores without the other.
     /// With `runs`, the server keeps running Projects and may type their commands: in memory, or in `runsFile`.
+    /// `after` stands for a restart of that server: this one knows the same Mac, and reads the same `runsFile`.
+    /// With `keepsTerminals` its terminals still run too. `runsNow` is the clock that starts are remembered by.
     init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits(),
          pairing: PairingCoordinator.Limits? = nil, offersPIN: Bool = true, claimedPairingPin: KeyPin? = nil,
          prepaired: Bool = true, dataHub: DataHub? = nil,
          dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, account: AccountBinding? = nil,
          instanceID: String? = nil, limiterNow: (@Sendable () -> Date)? = nil, runs: Bool = false, runsFile: URL? = nil,
-         namesControllerStreams: Bool = false) async throws {
+         namesControllerStreams: Bool = false, after: EndToEndHarness? = nil, keepsTerminals: Bool = false,
+         runsNow: @escaping @Sendable () -> Date = { Date() }) async throws {
         self.dataClock = dataClock
-        let provider = InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled || namesControllerStreams, typesInput: runs,
+        let provider = keepsTerminals ? after!.provider : InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled || namesControllerStreams, typesInput: runs,
                                                namesControllerStreams: namesControllerStreams)
         self.provider = provider
-        let gateway = try DeviceIdentity.ephemeral(name: "gateway")
-        let serverIdentity = try DeviceIdentity.ephemeral(name: "server")
+        let gateway = try after?.gateway ?? DeviceIdentity.ephemeral(name: "gateway")
+        let serverIdentity = try after?.serverIdentity ?? DeviceIdentity.ephemeral(name: "server")
         self.gateway = gateway
         self.serverIdentity = serverIdentity
         let devices = InMemoryPairedDeviceStore(prepaired ? [PairedDevice(pin: gateway.pin, name: "Batty", pairedAt: Date(), permissions: permissions)] : [])
@@ -361,7 +364,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
                                      info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: serverIdentity.pin.hex,
                                                       platform: Self.platform, capabilities: Self.capabilities, instanceID: instanceID)),
             provider: provider, devices: devices, pairing: coordinator, account: account, limiter: limiter,
-            dataHub: dataHub, runs: runs ? try RunStore(url: runsFile, provider: provider, limiter: limiter) : nil
+            dataHub: dataHub, runs: runs ? try RunStore(url: runsFile, provider: provider, limiter: limiter, now: runsNow) : nil
         )
         let (listening, listened) = AsyncStream<[String]>.makeStream()
         let (stopSignal, stop) = AsyncStream<Void>.makeStream()

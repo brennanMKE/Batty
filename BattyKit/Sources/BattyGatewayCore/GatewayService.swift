@@ -279,7 +279,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             }
             let key = currentKey().status
             logger.info("hello from \(hello.clientKind, privacy: .public); key ready=\(key.isReady, privacy: .public), provides tokens=\(hello.providesTokens, privacy: .public)")
-            send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: GatewayProtocolVersion.gatewayVersion, pid: pid, key: key, readsRawOutput: true, passesCreateIDs: true, takesRunCalls: true)), to: client)
+            send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: GatewayProtocolVersion.gatewayVersion, pid: pid, key: key, readsRawOutput: true, passesCreateIDs: true, takesRunCalls: true, passesStartIDs: true)), to: client)
         case .request(let request) where client.greeted:
             switch request.call {
             case .networkChanged(let online):

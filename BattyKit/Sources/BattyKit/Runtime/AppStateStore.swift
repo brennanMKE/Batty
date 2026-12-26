@@ -456,6 +456,8 @@ public final class AppStateStore {
     @ObservationIgnored var pendingStartupOpens: [UUID: PendingStartupOpen] = [:]
     /// Opens of one Project on one server go one at a time.
     @ObservationIgnored var projectRunTurns = ProjectRunTurns()
+    /// Starts whose answers didn't come, for the next open of the same Project.
+    @ObservationIgnored let projectSentStarts = ProjectSentStarts()
     /// Every attach that `requestAttach` has started and that hasn't ended.
     @ObservationIgnored var pendingProjectAttaches: [UUID: PendingProjectAttach] = [:]
     /// The last attach; tests await it.

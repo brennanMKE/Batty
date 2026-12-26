@@ -172,8 +172,8 @@ public nonisolated struct GatewayRelay: Sendable {
         // An arrangement has a `writeId`: the server answers a second copy with the first's result.
         case .updateDescription, .updateTags, .runAddMembers, .runPutArrangement:
             .afterAnyTransportError
-        // A second start finds the live run, but it starts everything again if the first run has
-        // ended by then. Its `started: false` would also hide that this Mac started the run.
+        // A second start finds the live run, but an older Belfry starts everything again if the first
+        // run has ended by then. The app repeats a start whose `requestID` the server is sure to know.
         case .create, .terminate, .forget, .runStart, .runEnd, .runRestartSlot, .runRemoveSlot:
             .onlyIfNothingWasSent
         case .servers, .rename, .remove, .setDefault, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,

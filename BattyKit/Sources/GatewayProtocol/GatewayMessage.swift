@@ -75,9 +75,12 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
     /// The gateway takes the run calls (`GatewayCall.runs` and the others). As for `readsRawOutput`,
     /// they must not be sent to an older one.
     public var takesRunCalls: Bool
+    /// The gateway passes a start's `requestID` on to the server. As for `passesCreateIDs`: with an
+    /// older one a repeated start could run the Project's commands twice.
+    public var passesStartIDs: Bool
 
     public init(protocolVersion: Int, gatewayVersion: String, pid: Int32, key: GatewayKeyStatus, readsRawOutput: Bool = false,
-                passesCreateIDs: Bool = false, takesRunCalls: Bool = false) {
+                passesCreateIDs: Bool = false, takesRunCalls: Bool = false, passesStartIDs: Bool = false) {
         self.protocolVersion = protocolVersion
         self.gatewayVersion = gatewayVersion
         self.pid = pid
@@ -85,10 +88,11 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
         self.readsRawOutput = readsRawOutput
         self.passesCreateIDs = passesCreateIDs
         self.takesRunCalls = takesRunCalls
+        self.passesStartIDs = passesStartIDs
     }
 
     private enum CodingKeys: String, CodingKey {
-        case protocolVersion, gatewayVersion, pid, key, readsRawOutput, passesCreateIDs, takesRunCalls
+        case protocolVersion, gatewayVersion, pid, key, readsRawOutput, passesCreateIDs, takesRunCalls, passesStartIDs
     }
 
     public init(from decoder: any Decoder) throws {
@@ -100,6 +104,7 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
         readsRawOutput = try container.decodeIfPresent(Bool.self, forKey: .readsRawOutput) ?? false
         passesCreateIDs = try container.decodeIfPresent(Bool.self, forKey: .passesCreateIDs) ?? false
         takesRunCalls = try container.decodeIfPresent(Bool.self, forKey: .takesRunCalls) ?? false
+        passesStartIDs = try container.decodeIfPresent(Bool.self, forKey: .passesStartIDs) ?? false
     }
 }
 

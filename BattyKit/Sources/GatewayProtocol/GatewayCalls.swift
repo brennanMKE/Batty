@@ -203,7 +203,8 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     case runs(GatewayServerTarget)
     case run(GatewayServerTarget, projectID: String)
     /// Starts the Project's terminals and types their commands, or returns the live run with
-    /// `started: false`. Sent once: a lost answer fails with an error that `leavesOutcomeOpen`.
+    /// `started: false`. A lost answer fails with an error that `leavesOutcomeOpen`. The gateway
+    /// doesn't repeat it then: the app may, by its `requestID`, on a server that knows starts by it.
     case runStart(GatewayServerTarget, projectID: String, RunStartRequest)
     /// Ends every terminal of the run that this Mac may end.
     case runEnd(GatewayServerTarget, projectID: String, membersRevision: UInt64)

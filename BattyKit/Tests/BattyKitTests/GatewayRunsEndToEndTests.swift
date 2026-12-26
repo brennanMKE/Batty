@@ -138,6 +138,18 @@ nonisolated struct GatewayRunsEndToEndTests {
         }
     }
 
+    @Test func theHelperPassesAStartsID() async throws {
+        #expect(await GatewayClient(opener: GatewaySocketPairOpener(), clock: TestClock()).passesStartIDs() == nil)
+        try await withServer { harness in
+            #expect(await harness.client.passesStartIDs() == true)
+            guard case .success(.info(let info)) = await harness.call(.info(harness.target)) else {
+                Issue.record("expected the server's info")
+                return
+            }
+            #expect(info.offers(ServerCapability.projectsRunsStartOnce))
+        }
+    }
+
     @Test func terminalsWithoutARunRefuseAStartAndAdoptingTypesNothing() async throws {
         try await withServer { harness in
             harness.provider.add("old1", creator: harness.creator, replay: Data(), outputOffset: 0, labels: ["batty.project": Self.project.id.lowercased()])

@@ -14,6 +14,8 @@ nonisolated enum ProjectRunOpenStep: Sendable, Equatable {
         case terminals
         /// Send the start, always the same one.
         case start
+        /// May the same start be sent again now? Only if the server is sure to know it by its id.
+        case mayRepeat
         /// Have the server take the Project's running terminals into a run. `own` when some are
         /// those of the start sent here, so that its arrangement fits them.
         case adopt(own: Bool)
@@ -27,13 +29,15 @@ nonisolated enum ProjectRunOpenStep: Sendable, Equatable {
         case terminals(Result<[TerminalInfo], GatewayCallError>)
         /// To `start` and to `adopt`.
         case started(Result<GatewayRunStarted, GatewayCallError>)
+        /// Nil when the server didn't say.
+        case mayRepeat(Bool?)
         case joined(Result<RunStatus, GatewayCallError>)
         case waited
     }
 }
 
 /// How asking about, starting or adopting a Project ended. Only `running`, `ending`, `watchOnly`,
-/// `startedAndEnded` and `unclear` can follow a start that ran commands.
+/// `startedAndEnded`, `interrupted` and `unclear` can follow a start that ran commands.
 nonisolated enum ProjectRunOutcome: Sendable, Equatable {
     /// It runs: attach to it.
     case running(ProjectRunning)
@@ -57,7 +61,11 @@ nonisolated enum ProjectRunOutcome: Sendable, Equatable {
     case startOver
     /// The start worked, and nothing of it runs any more.
     case startedAndEnded(RunStatus?)
-    /// A start was sent, and whether it worked can't be told. Never send another one for it.
+    /// The server restarted while it was starting the Project, and nothing of it runs. Some
+    /// commands may have run.
+    case interrupted
+    /// A start was sent, and whether it worked can't be told. Never send another one for it, only
+    /// the same one again (`ProjectSentStart`).
     case unclear(GatewayCallError?)
     case helperTooOld
     /// The server says something that this version doesn't know.
@@ -84,19 +92,24 @@ nonisolated struct ProjectRunning: Sendable, Equatable {
     var terminals: [TerminalInfo]
     /// The run has the terminals of the start sent here, so its `origins` fit.
     var startedHere = false
-    /// One for each Tab of a start whose answer came; an entry without a terminal says why.
+    /// One for each Tab of a start whose answer came. Status 201 without a terminal means that it
+    /// was made: a server that restarted no longer has the terminal in its answer.
     var results: [GatewayRunSlotResult] = []
     /// Terminals of the Project that the server didn't let join. They still run.
     var notJoined: [String] = []
 }
 
 /// The rules for opening a Project on a server, without sending anything: each answer leads to
-/// one next step. They hold that a start is sent only after the server said that nothing runs, and
-/// a second time at most once, only when no sign of the first can be found on the server.
+/// one next step. They hold that a start is sent only after the server said that nothing runs. When
+/// its answer is lost, the same start is sent again if the server knows it by its id
+/// (`projects.runs.startOnce`): it then never runs twice. On any other server it is sent a second
+/// time at most once, only when no sign of the first can be found there.
 nonisolated struct ProjectRunOpenState: Sendable, Equatable {
     /// On each terminal of one start: tells them from every other start's.
     static let startLabel = "batty.start"
     static let mostPolls = 5
+    /// Of a start that the server knows by its id.
+    static let mostRepeats = 5
     /// `ProjectRunOpener` gave up waiting. What it asked for can still go out to the server.
     static let noAnswer = GatewayCallError.transport(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, message: "no answer in time")
 
@@ -105,6 +118,13 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         var label: String
         /// The slots it makes, which no other start has.
         var slots: Set<String>
+        /// An earlier open sent it and got no answer, so the server may answer with what was then.
+        var isRepeat = false
+
+        /// An adopted run has its slots too, without a terminal.
+        func hasTerminals(in run: RunStatus) -> Bool {
+            run.slots.contains { slots.contains($0.slot) && $0.terminal != nil }
+        }
     }
 
     private enum Phase: Sendable, Equatable {
@@ -113,6 +133,8 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         case starting, listingToAdopt, adopting, checkingAdoption(GatewayCallError)
         case checkingStart(GatewayCallError), listingAfterStart(GatewayCallError), waiting(GatewayCallError)
         case checkingBeforeRepeat(GatewayCallError)
+        case checkingRepeat(GatewayCallError), waitingToRepeat(GatewayCallError)
+        case checkingAnswer(GatewayRunStarted), listingInterrupted
         case finished
     }
 
@@ -126,6 +148,14 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
     private(set) var startsSent = 0
     /// A start was sent and its answer didn't come.
     private(set) var isStartOpen = false
+    /// The server gave the answer that it keeps for the start's id, so sending it again brings
+    /// nothing new.
+    private(set) var hasKeptAnswer = false
+    private var repeats = 0
+    /// The server didn't say whether it knows a start by its id.
+    private var mayKnowID = false
+    /// The answer to the start, when it was checked before anything was shown.
+    private var answer: GatewayRunStarted?
     private var sawOwnTerminal = false
     private var polls = 0
     private var hasCheckedEnd = false
@@ -175,6 +205,10 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         case (.checkingBeforeRepeat(let error), .run(let result)): checkedStart(result, after: error, nothingListed: true)
         case (.listingAfterStart(let error), .terminals(let result)): listedAfterStart(result, after: error)
         case (.waiting(let error), .waited): ask(.run, .checkingStart(error))
+        case (.checkingRepeat(let error), .mayRepeat(let may)): checkedRepeat(may, after: error)
+        case (.waitingToRepeat(let error), .waited): ask(.mayRepeat, .checkingRepeat(error))
+        case (.checkingAnswer(let answer), .run(let result)): checkedAnswer(result, answer)
+        case (.listingInterrupted, .terminals(let result)): listedInterrupted(result)
         // Not an answer to what was asked.
         default: startsSent > 0 ? done(.unclear(nil)) : done(.unknownState)
         }
@@ -278,6 +312,7 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
     /// Never starts it again: what ended may have been the start sent here.
     private mutating func ended(_ run: RunStatus?) -> ProjectRunOpenStep {
         if let run, hasOwnTerminals(run) { return done(.startedAndEnded(run)) }
+        if let answer { return answeredAndEnded(answer, now: run) }
         return done(isStartOpen ? .unclear(nil) : .startOver)
     }
 
@@ -285,7 +320,8 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
     private mutating func joinNext() -> ProjectRunOpenStep {
         guard let run else { return done(.unknownState) }
         guard !strays.isEmpty else {
-            return done(.running(ProjectRunning(run: run, terminals: terminals, startedHere: hasOwnTerminals(run), notJoined: notJoined)))
+            return done(.running(ProjectRunning(run: run, terminals: terminals, startedHere: hasOwnTerminals(run),
+                                                results: answer.flatMap { $0.run.id == run.id ? $0.results : nil } ?? [], notJoined: notJoined)))
         }
         let id = strays.removeFirst()
         return ask(.join(id), .joining(id))
@@ -307,13 +343,32 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
     private mutating func started(_ result: Result<GatewayRunStarted, GatewayCallError>) -> ProjectRunOpenStep {
         switch result {
         case .success(let answer):
+            hasKeptAnswer = true
             guard isOurs(answer.run) else { return done(.unclear(nil)) }
+            if isKnownByID || mayKnowID {
+                // It can say what was then.
+                isStartOpen = true
+                self.answer = answer
+                return ask(.run, .checkingAnswer(answer))
+            }
             guard answer.started else { return attachToLive(answer.run) }
             return done(.running(ProjectRunning(run: answer.run, terminals: answer.results.compactMap(\.terminal), startedHere: true, results: answer.results)))
-        case .failure(let error) where error.leavesOutcomeOpen:
+        case .failure(let error) where error.leavesOutcomeOpen || (repeats > 0 && Self.meansNoAnswer(error)):
             let isFirst = !isStartOpen
             isStartOpen = true
-            return isFirst ? ask(.run, .checkingStart(error)) : done(.unclear(error))
+            guard isFirst || repeats > 0 else { return done(.unclear(error)) }
+            if case .runRefused = error {
+                // An answer, and the server keeps it. Its terminals can run.
+                hasKeptAnswer = true
+                return ask(.run, .checkingStart(error))
+            }
+            if isFirst { return ask(.mayRepeat, .checkingRepeat(error)) }
+            return repeats < Self.mostRepeats ? ask(.wait, .waitingToRepeat(error)) : ask(.run, .checkingStart(error))
+        case .failure(.runRefused(let refusal)) where refusal.reason == RunRefusal.Reason.interrupted:
+            hasKeptAnswer = true
+            isStartOpen = true
+            // After an update of the server its terminals still run.
+            return ask(.terminals, .listingInterrupted)
         case .failure(.runRefused(let refusal)) where refusal.reason == RunRefusal.Reason.running:
             return ask(.terminals, .listingToAdopt)
         case .failure(let error) where Self.meansNotPermitted(error) && !isStartOpen:
@@ -334,6 +389,43 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
 
     // MARK: - After a start whose answer didn't come
 
+    /// Whether the server keeps its answer for the start's id.
+    private var isKnownByID: Bool { repeats > 0 || start?.isRepeat == true }
+
+    private mutating func checkedRepeat(_ may: Bool?, after error: GatewayCallError) -> ProjectRunOpenStep {
+        if may == nil { mayKnowID = true }
+        guard may == true else { return ask(.run, .checkingStart(error)) }
+        repeats += 1
+        startsSent += 1
+        return ask(.start, .starting)
+    }
+
+    private mutating func checkedAnswer(_ result: Result<RunStatus, GatewayCallError>, _ answer: GatewayRunStarted) -> ProjectRunOpenStep {
+        switch result {
+        case .success(let run):
+            guard isOurs(run) else { return done(.unclear(nil)) }
+            switch run.state {
+            case .running: return attach(run)
+            case .ending: return done(.ending)
+            case .ended, .lost: return answeredAndEnded(answer, now: run)
+            case .unknown: return done(.unclear(nil))
+            }
+        case .failure(let error): return Self.meansNotFound(error) ? answeredAndEnded(answer, now: nil) : done(.unclear(error))
+        }
+    }
+
+    private mutating func answeredAndEnded(_ answer: GatewayRunStarted, now run: RunStatus?) -> ProjectRunOpenStep {
+        // Nothing was started for it, because of a run that is over now.
+        guard answer.started else { return done(.startOver) }
+        return done(.startedAndEnded(run.flatMap { $0.id == answer.run.id ? $0 : nil } ?? answer.run))
+    }
+
+    private mutating func listedInterrupted(_ result: Result<[TerminalInfo], GatewayCallError>) -> ProjectRunOpenStep {
+        // Without a list `listedToAdopt` says that it isn't clear.
+        if case .success(let list) = result, labelled(list).isEmpty { return done(.interrupted) }
+        return listedToAdopt(result)
+    }
+
     private mutating func checkedStart(_ result: Result<RunStatus, GatewayCallError>, after error: GatewayCallError, nothingListed: Bool = false) -> ProjectRunOpenStep {
         switch result {
         case .success(let run):
@@ -342,15 +434,16 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
             case .running: return attach(run)
             case .ending: return done(.ending)
             case .ended, .lost:
+                if hasOwnTerminals(run) { return done(.startedAndEnded(run)) }
                 if run.id == runBefore { break }
-                return done(hasOwnTerminals(run) ? .startedAndEnded(run) : .unclear(error))
+                return done(.unclear(error))
             case .unknown: return done(.unclear(error))
             }
         case .failure(let failure):
             guard Self.meansNotFound(failure) else { return done(.unclear(error)) }
         }
         if nothingListed {
-            startsSent = 2
+            startsSent += 1
             return ask(.start, .starting)
         }
         // Not proof that it didn't start: a run is stored only once all its terminals are made.
@@ -371,8 +464,8 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         }
         if !labelled(list).isEmpty { return listedToAdopt(result) }
         // It answered, so it isn't starting anything any more, and it has nothing of ours.
-        if case .runRefused(let refusal) = error { return done(.refused(refusal)) }
-        guard startsSent == 1, error != Self.noAnswer else { return done(.unclear(error)) }
+        if case .runRefused(let refusal) = error, !isKnownByID { return done(.refused(refusal)) }
+        guard startsSent == 1, error != Self.noAnswer, !isKnownByID else { return done(.unclear(error)) }
         // It can have started, and its terminals be gone again, since the last answer about the run.
         return ask(.run, .checkingBeforeRepeat(error))
     }
@@ -441,6 +534,14 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         refusal.reason == RunRefusal.Reason.nothingToAdopt || refusal.reason == RunRefusal.Reason.commands
     }
 
+    /// Also when nothing was sent: the start before it was.
+    private static func meansNoAnswer(_ error: GatewayCallError) -> Bool {
+        switch error {
+        case .transport, .gatewayUnavailable: true
+        default: false
+        }
+    }
+
     private static func meansNotFound(_ error: GatewayCallError) -> Bool {
         if case .runRefused(let refusal) = error { refusal.code == BelfryErrorCode.notFound } else { false }
     }
@@ -453,12 +554,8 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         ProjectRuns.normalizedID(run.projectId) == projectID
     }
 
-    /// Whether the run has a terminal of the start sent here. An adopted run has its slots too,
-    /// without one.
-    private func hasOwnTerminals(_ run: RunStatus) -> Bool {
-        guard let start else { return false }
-        return run.slots.contains { start.slots.contains($0.slot) && $0.terminal != nil }
-    }
+    /// Whether the run has a terminal of the start sent here.
+    private func hasOwnTerminals(_ run: RunStatus) -> Bool { start?.hasTerminals(in: run) ?? false }
 
     /// Whether a terminal of the run was running when the list was made. This Mac may not see all.
     private func isRunning(_ run: RunStatus?, in list: [TerminalInfo]) -> Bool {

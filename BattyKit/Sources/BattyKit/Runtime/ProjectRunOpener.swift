@@ -15,6 +15,9 @@ final class ProjectRunOpener {
     /// The gateway gives up on a start after about a minute and a half. This is for a helper that hangs.
     static let startLimit: Duration = .seconds(120)
     static let pollInterval: Duration = .seconds(1)
+    /// For all copies of one start together, from the first one on, so that a helper that hangs at
+    /// each copy keeps the user a minute longer than one that hangs at a single one.
+    static let repeatLimit: Duration = .seconds(180)
 
     private let projectID: String
     private let server: RemoteServerRef
@@ -24,6 +27,17 @@ final class ProjectRunOpener {
     private let newLabel: () -> String
     /// A start got no clear answer, so terminals of ours may run on the server (its pin).
     private let onUnclear: (String) -> Void
+    private let sentStarts: ProjectSentStarts
+    private let key: ProjectRunKey
+    /// The start that `start` sends. After an open that got no answer it is that one's, not the
+    /// one that `start` was given.
+    private(set) var sent: ProjectSentStart?
+    /// The start's outcome is that it ended, and it had when this open began: the open started nothing.
+    private(set) var hadEnded = false
+    /// Whether the server was sure to know the start by its id when this open first sent it. A
+    /// helper or server that was replaced since then can't have learned it.
+    private var knewStarts: Bool?
+    private var firstSentAt: Duration?
     /// What the last look allows, once.
     private var allowed: Allowed?
 
@@ -34,7 +48,7 @@ final class ProjectRunOpener {
 
     init(projectID: UUID, server: RemoteServerRef, calls: any GatewayCalling, clientName: String = BelfryTerminalTags.currentClientName,
          clock: any SchedulingClock = SystemClock(), newLabel: @escaping () -> String = { UUID().uuidString.lowercased() },
-         onUnclear: @escaping (String) -> Void) {
+         sentStarts: ProjectSentStarts = ProjectSentStarts(), onUnclear: @escaping (String) -> Void) {
         self.projectID = projectID.uuidString.lowercased()
         self.server = server
         self.calls = calls
@@ -42,6 +56,8 @@ final class ProjectRunOpener {
         self.clock = clock
         self.newLabel = newLabel
         self.onUnclear = onUnclear
+        self.sentStarts = sentStarts
+        key = ProjectRunKey(projectID: projectID, pin: server.pin)
     }
 
     /// Whether the Project runs on the server. Starts nothing.
@@ -58,15 +74,36 @@ final class ProjectRunOpener {
 
     /// Starts the Project with the commands in `definition`, which the user approved. `project` is
     /// the one that `definition` was made from. Without a look right before that ended with
-    /// `.notRunning`, it sends nothing.
+    /// `.notRunning`, it sends nothing. If an earlier open sent the same start and got no answer,
+    /// that one is sent again, so that the two can't both run.
     func start(_ definition: ProjectRunDefinition, of project: Project, grid: TerminalGrid? = nil) async -> ProjectRunOutcome {
         guard case .start(let runBefore) = allowed, definition.project.id == projectID else { return .startOver }
         allowed = nil
-        let label = newLabel()
-        let start = startRequest(definition, of: project, label: label, grid: grid)
-        let begin = ProjectRunOpenState.start(projectID: projectID, runBefore: runBefore,
-                                              .init(label: label, slots: Set(definition.project.tabs.map(\.id))))
-        return await run(begin, start: start, adoption: Self.adoptionRequest(definition)).1
+        knewStarts = await knowsStarts()
+        var sent = newStart(definition, of: project, grid: grid)
+        if knewStarts != false, let unanswered = sentStarts[key, at: .init(clock)], unanswered.asksFor(definition, layout: project.layout) {
+            // Also when the server doesn't say now: no server does more for an old id than for a new one.
+            sent = unanswered
+            sent.start.isRepeat = true
+        }
+        self.sent = sent
+        let begin = ProjectRunOpenState.start(projectID: projectID, runBefore: runBefore, sent.start)
+        let (state, outcome) = await run(begin, start: sent.request, adoption: Self.adoptionRequest(sent.definition))
+        if Self.isKnown(state, outcome, sent.start) { sentStarts.forget(sent, for: key) }
+        if case .startedAndEnded(let run?) = outcome { hadEnded = run.id == runBefore }
+        return outcome
+    }
+
+    /// Whether nothing of the start can come any more that isn't known now. A refusal of a repeat
+    /// says nothing of the first one, which can still be on its way.
+    nonisolated static func isKnown(_ state: ProjectRunOpenState, _ outcome: ProjectRunOutcome, _ start: ProjectRunOpenState.Start) -> Bool {
+        if state.hasKeptAnswer { return true }
+        switch outcome {
+        case .running(let running): if running.startedHere { return true }
+        case .startedAndEnded: return true
+        default: break
+        }
+        return !state.isStartOpen && !start.isRepeat
     }
 
     /// Has the server take the Project's running terminals into a run. Starts nothing, also when
@@ -84,6 +121,14 @@ final class ProjectRunOpener {
 
     // MARK: - Requests
 
+    private func newStart(_ definition: ProjectRunDefinition, of project: Project, grid: TerminalGrid?) -> ProjectSentStart {
+        let label = newLabel()
+        return ProjectSentStart(
+            request: startRequest(definition, of: project, label: label, grid: grid), definition: definition, layout: project.layout,
+            start: .init(label: label, slots: Set(definition.project.tabs.map(\.id))), sentAt: .init(clock))
+    }
+
+    /// An older server ignores the `requestID`, and an older helper drops it.
     private func startRequest(_ definition: ProjectRunDefinition, of project: Project, label: String, grid: TerminalGrid?) -> RunStartRequest {
         // The labels that an older Batty finds a Project's terminals by. Nothing here reads the place.
         let places = definition.origins.map { ($0.slot, [ProjectSlotRequest.slotLabel: "\($0.pane).\($0.tab)"]) }
@@ -93,7 +138,8 @@ final class ProjectRunOpener {
             labels: [ProjectSlotRequest.projectLabel: projectID, ProjectRunOpenState.startLabel: label],
             slotLabels: Dictionary(places, uniquingKeysWith: { first, _ in first }),
             tags: BelfryTerminalTags.project(named: project.name),
-            arrangement: RunArrangement.initial(for: definition, layout: project.layout).encoded())
+            arrangement: RunArrangement.initial(for: definition, layout: project.layout).encoded(),
+            requestID: UUID().uuidString.lowercased())
     }
 
     /// A hash that no commands have. When nothing is left to adopt, a Belfry that doesn't know
@@ -142,7 +188,11 @@ final class ProjectRunOpener {
 
     private func finish(_ outcome: ProjectRunOutcome) {
         logger.notice("project run \(self.projectID, privacy: .public) on \(self.server.logLabel, privacy: .public): \(outcome.logName, privacy: .public)")
-        if case .unclear = outcome { onUnclear(server.pin) }
+        switch outcome {
+        case .unclear: onUnclear(server.pin)
+        case .running(let running): sentStarts.saw(running.run, for: key)
+        default: break
+        }
     }
 
     private func answer(_ question: ProjectRunOpenStep.Question, start: RunStartRequest?, adoption: RunStartRequest?) async -> ProjectRunOpenStep.Answer {
@@ -155,7 +205,17 @@ final class ProjectRunOpener {
         case .join(let id):
             return .joined(Self.reply(await ask(.runAddMembers(target, projectID: projectID, terminals: [id]))) { if case .run(let run) = $0 { run } else { nil } })
         case .start:
-            return .started(await sendStart(start))
+            if let sent { sentStarts.note(sent, for: key, at: .init(clock)) }
+            let since = firstSentAt ?? clock.uptime
+            firstSentAt = since
+            return .started(await sendStart(start, limit: max(Self.answerLimit, min(Self.startLimit, since + Self.repeatLimit - clock.uptime))))
+        case .mayRepeat:
+            guard knewStarts == true else { return .mayRepeat(knewStarts) }
+            guard let sent, let since = firstSentAt, let knows = await knowsStarts(), clock.uptime < since + Self.repeatLimit,
+                  sent.isRemembered(at: .init(clock)) else { return .mayRepeat(nil) }
+            guard knows else { return .mayRepeat(false) }
+            logger.notice("project run \(self.projectID, privacy: .public) on \(self.server.logLabel, privacy: .public): no answer; sending the same start again")
+            return .mayRepeat(true)
         case .adopt(let own):
             var request = adoption
             if own { request?.arrangement = start?.arrangement }
@@ -166,9 +226,18 @@ final class ProjectRunOpener {
         }
     }
 
-    private func sendStart(_ request: RunStartRequest?) async -> Result<GatewayRunStarted, GatewayCallError> {
+    /// Whether the server knows a start by its id, asked now: a wrong yes can run the commands
+    /// twice. Nil when it doesn't answer.
+    private func knowsStarts() async -> Bool? {
+        guard let passes = await calls.passesStartIDs() else { return nil }
+        guard passes else { return false }
+        guard case .success(.info(let info)) = await ask(.info(server.target)) else { return nil }
+        return info.offers(ServerCapability.projectsRunsStartOnce)
+    }
+
+    private func sendStart(_ request: RunStartRequest?, limit: Duration = startLimit) async -> Result<GatewayRunStarted, GatewayCallError> {
         guard let request else { return .failure(.helperNotConnected) }
-        return Self.reply(await ask(.runStart(server.target, projectID: projectID, request), limit: Self.startLimit)) {
+        return Self.reply(await ask(.runStart(server.target, projectID: projectID, request), limit: limit)) {
             if case .runStarted(let started) = $0 { started } else { nil }
         }
     }
@@ -216,6 +285,7 @@ extension ProjectRunOutcome {
         case .refused(let refusal): "refused: \(refusal.code) \(refusal.reason ?? "")"
         case .startOver: "start over"
         case .startedAndEnded: "started and ended"
+        case .interrupted: "interrupted"
         case .unclear: "unclear"
         case .helperTooOld: "helper too old"
         case .unknownState: "unknown state"

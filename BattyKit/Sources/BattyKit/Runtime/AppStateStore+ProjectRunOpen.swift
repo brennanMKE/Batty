@@ -151,7 +151,8 @@ extension AppStateStore {
 
     func runOpener(_ projectID: UUID, on server: RemoteServerRef) -> ProjectRunOpener {
         let registry = remoteTerminalRegistry
-        return ProjectRunOpener(projectID: projectID, server: server, calls: remoteCalls, clientName: belfryClientName, clock: projectRunClock) {
+        return ProjectRunOpener(projectID: projectID, server: server, calls: remoteCalls, clientName: belfryClientName, clock: projectRunClock,
+                                sentStarts: projectSentStarts) {
             registry.noteCreateUnanswered(pin: $0)
         }
     }
@@ -246,15 +247,15 @@ extension AppStateStore {
         case .running(let running):
             var known = ProjectServerRun(pin: server.pin, opener: run.opener, outcome: outcome)
             if !running.startedHere { known.device = await device(on: server) }
-            show(openID, known, server, project: project, folders: folders,
-                 start: running.startedHere ? ProjectRunStart(definition: definition, layout: sent.layout) : nil)
+            let own = run.opener.sent.map { ProjectRunStart(definition: $0.definition, layout: $0.layout) }
+            show(openID, known, server, project: project, folders: folders, start: running.startedHere ? own : nil)
         case .watchOnly(let terminals, _) where !terminals.isEmpty:
             let known = ProjectServerRun(pin: server.pin, opener: run.opener, outcome: outcome, device: await device(on: server))
             show(openID, known, server, project: project, folders: folders)
         case .startOver:
             lookAgain(openID, server: server)
         default:
-            endOpen(openID, on: server, outcome: outcome)
+            endOpen(openID, on: server, outcome: outcome, hadEnded: run.opener.hadEnded)
         }
     }
 
@@ -332,10 +333,10 @@ extension AppStateStore {
         }
     }
 
-    private func endOpen(_ openID: UUID, on server: RemoteServerRef, outcome: ProjectRunOutcome) {
+    private func endOpen(_ openID: UUID, on server: RemoteServerRef, outcome: ProjectRunOutcome, hadEnded: Bool = false) {
         noteSignIn(neededBy: outcome, on: server)
         let name = pendingStartupOpens[openID].flatMap { projectStore.project(id: $0.projectID)?.name } ?? ""
-        let problem = ProjectRunProblem.of(outcome, project: name, server: server.name)
+        let problem = ProjectRunProblem.of(outcome, project: name, server: server.name, hadEnded: hadEnded)
         endOpen(openID, with: .failure(problem.map(ProjectOpenError.onServer) ?? .cancelled))
     }
 

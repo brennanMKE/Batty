@@ -40,7 +40,8 @@ extension ProjectRunProblem {
 
     /// Why an open ended with `outcome`. Nil for an outcome that shows
     /// terminals, or that isn't an end.
-    static func of(_ outcome: ProjectRunOutcome, project: String, server: String) -> ProjectRunProblem? {
+    /// `hadEnded`: an earlier open started it, and it was over when this one began.
+    static func of(_ outcome: ProjectRunOutcome, project: String, server: String, hadEnded: Bool = false) -> ProjectRunProblem? {
         switch outcome {
         case .running, .older, .notRunning, .noRuns, .cancelled:
             nil
@@ -61,10 +62,19 @@ extension ProjectRunProblem {
                 title: String(localized: "\u{201C}\(project)\u{201D} kept changing on \(server) while it was opening.",
                               comment: "Opening a Project failed; the arguments are the Project's and the server's name"),
                 text: nothingDone, step: .tryAgain)
+        case .startedAndEnded where hadEnded:
+            ProjectRunProblem(
+                title: String(localized: "The Project started on \(server) when you opened it before, and has ended since.",
+                              comment: "Opening a Project started nothing; the argument is a server's name"),
+                text: String(localized: "Nothing was started now. Open it again to start it once more."))
         case .startedAndEnded:
             ProjectRunProblem(
                 title: String(localized: "The Project started on \(server) and has ended already.", comment: "Opening a Project failed; the argument is a server's name"),
                 text: String(localized: "Open it again to start it once more."))
+        case .interrupted:
+            ProjectRunProblem(
+                title: String(localized: "\(server) was restarted while it was starting this Project.", comment: "Opening a Project failed; the argument is a server's name"),
+                text: String(localized: "Some of its startup commands may have run. Open it again to start it."))
         case .unclear(let error):
             ProjectRunProblem(
                 title: unclearText(error, server: server),
@@ -221,7 +231,7 @@ extension ProjectRunProblem {
 
     /// Tabs of a start that the server couldn't make. Nil when it made all.
     static func notStarted(_ results: [GatewayRunSlotResult], of definition: ProjectRunDefinition, server: String) -> ProjectRunProblem? {
-        let missing = results.filter { $0.terminal == nil }
+        let missing = results.filter { $0.terminal == nil && $0.status != 201 }
         guard let first = missing.first else { return nil }
         let names = missing.compactMap { result -> String? in
             guard let origin = definition.origins.first(where: { $0.slot == result.slot }) else { return nil }
