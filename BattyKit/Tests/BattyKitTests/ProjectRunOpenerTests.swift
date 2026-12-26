@@ -11,6 +11,7 @@ import Testing
 /// The fakes say what an older helper says, unless they say something else.
 extension GatewayCalling {
     nonisolated func passesStartIDs() async -> Bool? { false }
+    nonisolated func passesInputNotTyped() async -> Bool { false }
 }
 
 /// Passes calls on to a Mac's gateway, and loses or delays the starts a test names.
@@ -32,13 +33,15 @@ nonisolated final class RunCallProxy: GatewayCalling, @unchecked Sendable {
     private let forward: @Sendable (GatewayCall) async -> Result<GatewayReply, GatewayCallError>
     /// Nil while no helper is connected.
     private var passesIDs: Bool?
+    private var passesNotTyped: Bool
     private let lock = NSLock()
     private var fates: [Fate]
     private var recorded: [GatewayCall] = []
 
-    init(starts fates: [Fate] = [], passesStartIDs: Bool? = false, _ forward: @escaping @Sendable (GatewayCall) async -> Result<GatewayReply, GatewayCallError>) {
+    init(starts fates: [Fate] = [], passesStartIDs: Bool? = false, passesInputNotTyped: Bool = false, _ forward: @escaping @Sendable (GatewayCall) async -> Result<GatewayReply, GatewayCallError>) {
         self.fates = fates
         passesIDs = passesStartIDs
+        passesNotTyped = passesInputNotTyped
         self.forward = forward
     }
 
@@ -51,8 +54,12 @@ nonisolated final class RunCallProxy: GatewayCalling, @unchecked Sendable {
 
     func passesStartIDs() async -> Bool? { lock.withLock { passesIDs } }
 
+    func passesInputNotTyped() async -> Bool { lock.withLock { passesNotTyped } }
+
     /// Another helper answers from now on.
-    func replaceHelper(passesStartIDs: Bool?) { lock.withLock { passesIDs = passesStartIDs } }
+    func replaceHelper(passesStartIDs: Bool?, passesInputNotTyped: Bool = false) {
+        lock.withLock { (passesIDs, passesNotTyped) = (passesStartIDs, passesInputNotTyped) }
+    }
 
     func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply {
         let fate = lock.withLock { () -> Fate in
@@ -165,6 +172,98 @@ struct ProjectRunOpenerTests {
     private static func endAll(_ harness: EndToEndHarness) async {
         for terminal in await harness.provider.terminals() where terminal.state == .running {
             try? await harness.provider.terminate(terminal.id, by: .init(deviceName: "", keyHash: harness.gateway.pin.hex))
+        }
+    }
+
+    // MARK: - Commands that only a paste carries
+
+    private static let tabbed = "for i in 1 2; do\n\techo $i\ndone"
+
+    /// A Mac whose helper is `isNew`, and a server that lists `terminals.input.paste` while `pastes` says so.
+    private func pasting(_ harness: EndToEndHarness, isNew: Bool = true, starts: [RunCallProxy.Fate] = [], pastes: @escaping @Sendable () -> Bool = { true }) -> RunCallProxy {
+        RunCallProxy(starts: starts, passesStartIDs: isNew, passesInputNotTyped: isNew) { call in
+            let result = await harness.call(Self.aimed(call, at: harness.target))
+            guard case .success(.info(var info)) = result, !pastes() else { return result }
+            info.capabilities?.removeAll { [ServerCapability.terminalsInputPaste, ServerCapability.projectsRunsStartOnce].contains($0) }
+            return .success(.info(info))
+        }
+    }
+
+    @Test func aServerThatPastesGetsTheCommandAsItIs() async throws {
+        let long = String(repeating: "x", count: 3_000)
+        for command in [Self.tabbed, long] {
+            try await withServer { harness in
+                let project = Self.project(serve: command), opener = opener(pasting(harness))
+                #expect(await opener.look() == .notRunning(isLost: false))
+                #expect(opener.pastesCommands)
+                let definition = try ProjectRunDefinition.make(project, pastesCommands: opener.pastesCommands)
+                #expect(try running(await opener.start(definition, of: project)).startedHere)
+                #expect(harness.provider.typed == [command + "\n", "swift test\n"])
+            }
+        }
+    }
+
+    /// Also when the server doesn't answer, and while something runs.
+    @Test func anOlderServerOrHelperKeepsTheLimits() async throws {
+        try await withServer { harness in
+            let older = opener(pasting(harness) { false })
+            #expect(await older.look() == .notRunning(isLost: false))
+            #expect(!older.pastesCommands)
+            let calls = pasting(harness, isNew: false), olderHelper = opener(calls)
+            #expect(await olderHelper.look() == .notRunning(isLost: false))
+            #expect(!olderHelper.pastesCommands && !calls.kinds.contains("info"))
+            let silent = opener(RunCallProxy(passesInputNotTyped: true) { call in
+                if case .info = call { return .failure(RunCallProxy.lost) }
+                return await harness.call(Self.aimed(call, at: harness.target))
+            })
+            #expect(await silent.look() == .notRunning(isLost: false))
+            #expect(!silent.pastesCommands)
+            let now = opener(pasting(harness))
+            _ = try running(await lookAndStart(now))
+            #expect(now.pastesCommands)
+            _ = try running(await now.look())
+            #expect(!now.pastesCommands)
+        }
+    }
+
+    /// Replaced by an older one after the look: nothing is sent. The next look knows it.
+    @Test(arguments: [false, true])
+    func aServerDowngradedAfterTheLookGetsNoSuchCommand(isHelper: Bool) async throws {
+        try await withServer { harness in
+            let downgraded = AsyncMailbox<Void>()
+            let calls = pasting(harness) { downgraded.buffered.isEmpty }
+            let project = Self.project(serve: Self.tabbed), opener = opener(calls)
+            #expect(await opener.look() == .notRunning(isLost: false))
+            let definition = try ProjectRunDefinition.make(project, pastesCommands: opener.pastesCommands)
+            if isHelper { calls.replaceHelper(passesStartIDs: false) } else { downgraded.put(()) }
+            #expect(await opener.start(definition, of: project) == .startOver)
+            #expect(calls.starts.isEmpty && harness.provider.typed.isEmpty)
+            #expect(await opener.look() == .notRunning(isLost: false))
+            #expect(!opener.pastesCommands)
+        }
+    }
+
+    /// The first copy got lost. An older server would type the second one as keys.
+    @Test func aServerDowngradedDuringTheStartGetsNoSecondCopy() async throws {
+        for (command, copies) in [(Self.tabbed, 1), ("make serve", 2)] {
+            try await withServer { harness in
+                let downgraded = AsyncMailbox<Void>()
+                let calls = pasting(harness, starts: [.drop { downgraded.put(()) }]) { downgraded.buffered.isEmpty }
+                let project = Self.project(serve: command), opener = opener(calls)
+                #expect(await opener.look() == .notRunning(isLost: false))
+                let definition = try ProjectRunDefinition.make(project, pastesCommands: opener.pastesCommands)
+                let outcome = await opener.start(definition, of: project)
+                #expect(calls.starts.count == copies)
+                if copies == 1 {
+                    guard case .unclear = outcome else {
+                        Issue.record("expected no clear answer, got \(outcome)")
+                        return
+                    }
+                    #expect(harness.provider.typed.isEmpty)
+                } else {
+                    #expect(harness.provider.typed == Self.typed)
+                }
+            }
         }
     }
 

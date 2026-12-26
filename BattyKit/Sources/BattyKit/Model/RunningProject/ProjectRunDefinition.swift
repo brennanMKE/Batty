@@ -28,10 +28,10 @@ nonisolated struct ProjectRunDefinition: Sendable, Equatable {
         case folder
         case noTerminalTabs
         case tooManyTabs(Int)
-        /// Over `maxCommandBytes`.
-        case commandTooLong(TabReference)
-        /// Belfry types a command as keys, and a shell takes the tab key as a
-        /// request to complete, so other text could run than was approved.
+        /// It can have `most` bytes.
+        case commandTooLong(TabReference, most: Int)
+        /// An older Belfry types a command as keys, and a shell takes the tab
+        /// key as a request to complete, so other text could run than was approved.
         case commandHasTabCharacter(TabReference)
         /// All of it together is more than a server takes in one request.
         case tooLarge
@@ -42,24 +42,29 @@ nonisolated struct ProjectRunDefinition: Sendable, Equatable {
     /// Belfry takes 6 × 64 KiB and a little for a start. The rest is for the arrangement.
     static let maxBytes = 4 * ProjectRuns.maxArrangementBytes
 
-    /// The longest command for one Tab, all lines together. Belfry writes it to
-    /// the terminal at once, often before the shell reads, and macOS keeps only
-    /// 1,024 bytes until then: of a longer one parts get lost, and what is left
-    /// can run. `BelfryProject.maxCommandBytes` is what Belfry stores.
-    static let maxCommandBytes = 1_000
+    /// The longest command for one Tab, all lines together, on a server without
+    /// `terminals.input.paste`. That one writes it to the terminal at once,
+    /// often before the shell reads, and macOS keeps only 1,024 bytes until
+    /// then: of a longer one parts get lost, and what is left can run.
+    static let maxTypedCommandBytes = 1_000
 
     var project: BelfryProject
     /// In the order of `project.tabs`.
     var origins: [SlotOrigin]
 
     var definition: RunDefinition { RunDefinition(inline: project.json) }
+    /// Whether it has a command that only a server with `terminals.input.paste`
+    /// may get.
+    var needsPaste: Bool { project.tabs.contains { $0.command.map { $0.contains("\t") || $0.utf8.count > Self.maxTypedCommandBytes } ?? false } }
     var commandsHash: String { ProjectRuns.commandsHash(for: project) }
 
     /// `project` is the one to open, so for an Open on Server it is
     /// `opening(on:)`. `newID` makes the Tabs' ids: new ones for every start,
-    /// never saved.
+    /// never saved. `pastesCommands`: the server never types a command in a way
+    /// that could change it, and says so when it left one out
+    /// (`ProjectRunOpener.pastesCommands`).
     @MainActor
-    static func make(_ project: Project, newID: () -> UUID = { UUID() }) throws(Problem) -> ProjectRunDefinition {
+    static func make(_ project: Project, pastesCommands: Bool = false, newID: () -> UUID = { UUID() }) throws(Problem) -> ProjectRunDefinition {
         guard project.opensRemotely, let remote = project.remote else { throw .noServer }
         var tabs: [BelfryProject.Tab] = []
         var origins: [SlotOrigin] = []
@@ -68,7 +73,7 @@ nonisolated struct ProjectRunDefinition: Sendable, Equatable {
             for (tabIndex, saved) in pane.tabs.enumerated() {
                 let reference = TabReference(title: RunText.title(saved.title), pane: paneIndex, tab: tabIndex)
                 let slot = newID().uuidString.lowercased()
-                let command = project.runStartupCommandsOnOpen ? try command(saved.startupCommand, of: reference) : nil
+                let command = project.runStartupCommandsOnOpen ? try command(saved.startupCommand, of: reference, isPasted: pastesCommands) : nil
                 tabs.append(BelfryProject.Tab(id: slot, title: reference.title, folder: folder(saved.workingDirectory), command: command))
                 origins.append(SlotOrigin(slot: slot, pane: paneIndex, tab: tabIndex))
                 references.append(reference)
@@ -102,11 +107,12 @@ nonisolated struct ProjectRunDefinition: Sendable, Equatable {
 
     /// The lines that Batty types itself for a Tab that Belfry didn't start.
     @MainActor
-    private static func command(_ saved: String?, of tab: TabReference) throws(Problem) -> String? {
+    private static func command(_ saved: String?, of tab: TabReference, isPasted: Bool) throws(Problem) -> String? {
         let command = StartupCommandDelivery.lines(from: saved ?? "").joined(separator: "\n")
         if command.isEmpty { return nil }
-        if command.contains("\t") { throw .commandHasTabCharacter(tab) }
-        guard command.utf8.count <= maxCommandBytes else { throw .commandTooLong(tab) }
+        if !isPasted, command.contains("\t") { throw .commandHasTabCharacter(tab) }
+        let most = isPasted ? BelfryProject.maxCommandBytes : maxTypedCommandBytes
+        guard command.utf8.count <= most else { throw .commandTooLong(tab, most: most) }
         return command
     }
 

@@ -91,6 +91,13 @@ nonisolated struct GatewayCallCodingTests {
         #expect(try roundTrip(newer) == newer)
     }
 
+    @Test func anAckWithoutTheFlagDropsWhatWasNotTyped() throws {
+        let json = #"{"protocolVersion":12,"gatewayVersion":"1306.2","pid":7,"key":{"failed":{"reason":"locked"}},"passesStartIDs":true}"#
+        #expect(try !BelfryJSON.decoder().decode(GatewayHelloAck.self, from: Data(json.utf8)).passesInputNotTyped)
+        let newer = GatewayHelloAck(protocolVersion: 12, gatewayVersion: "t", pid: 7, key: .failed(reason: "locked"), passesInputNotTyped: true)
+        #expect(try roundTrip(newer) == newer)
+    }
+
     @Test func anAckWithoutTheFlagPassesNoStartIDs() throws {
         let json = #"{"protocolVersion":12,"gatewayVersion":"1306.1","pid":7,"key":{"failed":{"reason":"locked"}},"passesCreateIDs":true,"takesRunCalls":true}"#
         #expect(try !BelfryJSON.decoder().decode(GatewayHelloAck.self, from: Data(json.utf8)).passesStartIDs)

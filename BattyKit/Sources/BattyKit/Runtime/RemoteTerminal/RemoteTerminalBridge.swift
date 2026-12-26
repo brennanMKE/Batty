@@ -370,6 +370,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// ends first sends the Tab back to observing, never retrying control.
     private var takingControl = false
     private var controlLookup: Task<Void, Never>?
+    /// By this Mac's clock, which can be off, so `recentStart` is generous.
+    private var startedLately = false
+    private static let recentStart: TimeInterval = 60
     private var demotion: RemoteDemotion?
     /// Demoted by the server; reported once the lookup names who took control.
     /// Take Control and Observe Only drop it, so a lookup that turned stale
@@ -1082,18 +1085,40 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         RemoteCreateFailure.of(error) == .unanswered
     }
 
-    /// Under the lock: stores the folder and description a create reply or
-    /// terminal list reported, except one that something newer told. Returns
+    /// Under the lock: stores the folder, the description and an untyped startup
+    /// command that a create reply or terminal list reported, except one that something newer told. Returns
     /// whether it changed anything.
     @discardableResult
     private func seedFromInfoLocked(_ info: TerminalInfo?, folder: Bool = true, description: Bool = true) -> Bool {
         guard let info else { return false }
         var changed = folder && seedWorkingDirectoryLocked(info.workingDirectory)
+        // The list says it for as long as the terminal is there. Once somebody typed in it, it is old news.
+        if !Self.wasTypedIn(info), noteInputNotTypedLocked(info.inputNotTyped) { changed = true }
         if description {
             serverDescription = .some(info.description)
             if mergeDescriptionLocked(info.description.map { .set($0) } ?? .cleared, quietWhenAbsent: true) { changed = true }
         }
         return changed
+    }
+
+    /// How long after a terminal's start its server can still give up on typing the startup command.
+    private static let startupTypingLimit: TimeInterval = 10
+
+    /// Input until `startupTypingLimit` may have come before the server gave up, and a terminal's own
+    /// replies count as input, so it says nothing. Both times are the server's.
+    private static func wasTypedIn(_ info: TerminalInfo) -> Bool {
+        info.lastInputAt.map { $0 >= info.createdAt.addingTimeInterval(startupTypingLimit) } ?? false
+    }
+
+    /// Under the lock: the server left a running Project's startup command
+    /// untyped. Returns whether that is new.
+    private func noteInputNotTypedLocked(_ skipped: InputNotTyped?) -> Bool {
+        guard isRunMember, let skipped, metadata?.inputNotTyped != skipped else { return false }
+        var merged = metadata ?? TerminalMetadata()
+        merged.inputNotTyped = skipped
+        metadata = merged
+        logger.notice("\(self.tabID, privacy: .public): the server left the startup command untyped, \(skipped.bytes, privacy: .public) bytes")
+        return true
     }
 
     /// Under the lock: puts a description change into `metadata`. With
@@ -1614,6 +1639,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         lock.withLock {
             self.control = controlInfo
             lastOutputAt = info.lastOutputAt
+            startedLately = abs(clock.now.timeIntervalSince(info.createdAt)) < Self.recentStart
             // No stream is open yet and a new attach gets no metadata
             // replay, so the list's folder and description are the newest there are.
             seedFromInfoLocked(info)
@@ -2718,7 +2744,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 connection = .live(role)
                 if takingControl, role == .controller { takeControlError = nil }
                 takingControl = false
-                if role == .observer { lookUpControlLocked(generation: generation) }
+                if role == .observer { lookUpControlLocked(generation: generation) } else { lookUpInputNotTypedLocked(generation: generation) }
                 let resize = role == .controller ? viewport.flatMap { grid in streamHandle.map { (grid, $0) } } : nil
                 return (holds ? nil : replay, unseenFrom, join, resize, snapshotLocked(), skipped)
             }
@@ -2812,6 +2838,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 }
                 if let labels = change.labels { merged.labels = labels }
                 bridge.metadata = merged
+                _ = bridge.noteInputNotTypedLocked(change.inputNotTyped)
                 if let descriptionChange = change.descriptionChange {
                     bridge.heardDescription = true
                     switch descriptionChange {
@@ -3720,6 +3747,22 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
+    /// Under the lock, once live as controller: a server that gave up on the startup command between
+    /// the list and the attach told nobody. Only for a terminal that started lately.
+    private func lookUpInputNotTypedLocked(generation expected: Int) {
+        guard isRunMember, startedLately, metadata?.inputNotTyped == nil else { return }
+        controlLookup?.cancel()
+        controlLookup = Task { [weak self] in
+            guard case .success(.terminals(let list))? = await self?.answerForRun(to: .terminals), !Task.isCancelled, let self else { return }
+            let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+                guard isCurrentLocked(expected), let info = list.first(where: { $0.id == terminalID }), !Self.wasTypedIn(info),
+                      noteInputNotTypedLocked(info.inputNotTyped) else { return nil }
+                return snapshotLocked()
+            }
+            if let snapshot { onStateChange(snapshot) }
+        }
+    }
+
     /// The surface attached. A Tab never shown while more live output than
     /// the detached cap arrived reattaches for a full replay, so it shows a
     /// clean screen rather than one missing the dropped bytes.
@@ -4068,7 +4111,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             connection = .live(role)
             if takingControl, role == .controller { takeControlError = nil }
             takingControl = false
-            if role == .observer { lookUpControlLocked(generation: generation) }
+            if role == .observer { lookUpControlLocked(generation: generation) } else { lookUpInputNotTypedLocked(generation: generation) }
             defer { listenDone = nil }
             return (snapshotLocked(), role, listenDone)
         }

@@ -645,6 +645,27 @@ public nonisolated enum RemoteTabStatusText {
         String(localized: "Some of what you typed may not have reached \(server). Check the line, then press Return again.")
     }
 
+    /// The server left a running Project's startup command untyped. The same
+    /// for a Tab that only watches.
+    static func commandNotRun(server: String) -> String {
+        String(localized: "The startup command didn't run: the shell on \(server) could have changed it. You can type it yourself.",
+               comment: "In a Tab of a Project that runs on a server; the argument is the server's name")
+    }
+
+    /// Why, and what helps. Never the command itself.
+    static func commandNotRunDetail(_ skipped: InputNotTyped) -> String {
+        switch skipped.reason {
+        case InputNotTyped.Reason.tab:
+            String(localized: "It has a tab character, which this shell takes as the Tab key. Use spaces instead.", comment: "Why a startup command didn't run on a server")
+        case InputNotTyped.Reason.tooLong:
+            String(localized: "It is too long for this shell. Put it in a script on the server, and run that.", comment: "Why a startup command didn't run on a server")
+        case InputNotTyped.Reason.controlCharacter:
+            String(localized: "It has a control character, which this shell takes as a key.", comment: "Why a startup command didn't run on a server")
+        default:
+            String(localized: "This version of Batty doesn't know the server's reason.", comment: "Why a startup command didn't run on a server")
+        }
+    }
+
     /// A live Tab whose server has stopped answering.
     static func silent(server: String) -> String {
         String(localized: "\(server) isn't answering. Batty keeps trying.")

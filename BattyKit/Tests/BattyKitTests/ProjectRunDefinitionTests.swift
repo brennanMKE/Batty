@@ -9,9 +9,9 @@ import Testing
 struct ProjectRunDefinitionTests {
     private typealias Fixtures = RunningProjectFixtures
 
-    private func problem(_ project: Project) -> ProjectRunDefinition.Problem? {
+    private func problem(_ project: Project, pastes: Bool = false) -> ProjectRunDefinition.Problem? {
         do throws(ProjectRunDefinition.Problem) {
-            _ = try ProjectRunDefinition.make(project)
+            _ = try ProjectRunDefinition.make(project, pastesCommands: pastes)
             return nil
         } catch {
             return error
@@ -124,8 +124,31 @@ struct ProjectRunDefinitionTests {
         let lines = Array(repeating: String(repeating: "x", count: 100), count: 10).joined(separator: "\n")
         for long in [fits + "x", lines] {
             let project = Fixtures.project(tabs: [ProjectTab(), ProjectTab(title: "Build", startupCommand: long)])
-            #expect(problem(project) == .commandTooLong(.init(title: "Build", pane: 0, tab: 1)))
+            #expect(problem(project) == .commandTooLong(.init(title: "Build", pane: 0, tab: 1), most: 1_000))
         }
+    }
+
+    /// The command is the text that was approved, and Belfry's hash is made from it.
+    @Test func aServerThatPastesTakesTabsAndLongCommands() throws {
+        for command in ["for i in 1 2; do\n\techo $i\ndone", String(repeating: "x", count: 1_001), String(repeating: "é", count: 2_048)] {
+            let project = Fixtures.project(tabs: [ProjectTab(startupCommand: "make"), ProjectTab(startupCommand: command)])
+            let definition = try ProjectRunDefinition.make(project, pastesCommands: true)
+            #expect(definition.needsPaste && definition.project.tabs[1].command == command)
+            #expect(command == ProjectStartupTrust.rows(for: project).last?.command)
+            #expect(definition.commandsHash == ProjectRuns.commandsHash(definition.project.tabs.compactMap { tab in tab.command.map { (tab.id, $0) } }))
+            #expect(BelfryProject.problems(in: try #require(definition.definition.inline)) == [])
+            #expect(problem(project) != nil, "an older server refuses it as before")
+        }
+        let plain = Fixtures.project(tabs: [ProjectTab(startupCommand: String(repeating: "x", count: 1_000)), ProjectTab()])
+        #expect(try !ProjectRunDefinition.make(plain, pastesCommands: true).needsPaste)
+        var quiet = Fixtures.project(tabs: [ProjectTab(startupCommand: "a\tb")])
+        quiet.runStartupCommandsOnOpen = false
+        #expect(try !ProjectRunDefinition.make(quiet, pastesCommands: true).needsPaste)
+    }
+
+    @Test func overBelfrysOwnLimitIsAlwaysAProblem() {
+        let project = Fixtures.project(tabs: [ProjectTab(title: "Build", startupCommand: String(repeating: "x", count: 4_097))])
+        #expect(problem(project, pastes: true) == .commandTooLong(.init(title: "Build", pane: 0, tab: 0), most: 4_096))
     }
 
     /// Whatever a shell's line editor takes for a key is dropped as Batty drops
@@ -135,12 +158,13 @@ struct ProjectRunDefinitionTests {
             let project = Fixtures.project(tabs: [ProjectTab(startupCommand: "a\(UnicodeScalar(value))b")])
             let command = try ProjectRunDefinition.make(project).project.tabs[0].command
             #expect(command == "ab" || command == "a\nb", "\(value)")
+            #expect(try ProjectRunDefinition.make(project, pastesCommands: true).project.tabs[0].command == command, "\(value)")
             #expect(command == ProjectStartupTrust.rows(for: project).first?.command, "\(value)")
         }
         #expect(try ProjectRunDefinition.make(Fixtures.project(tabs: [ProjectTab(startupCommand: "echo !!")])).project.tabs[0].command == "echo !!")
     }
 
-    /// Belfry types it as keys, where Batty pastes it.
+    /// An older Belfry types it as keys, where Batty pastes it.
     @Test func aCommandWithATabCharacterIsAProblem() {
         let project = Fixtures.project(tabs: [ProjectTab(title: "Loop", startupCommand: "for i in 1 2; do\n\techo $i\ndone")])
         #expect(problem(project) == .commandHasTabCharacter(.init(title: "Loop", pane: 0, tab: 0)))

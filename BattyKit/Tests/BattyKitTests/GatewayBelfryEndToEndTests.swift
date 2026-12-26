@@ -82,6 +82,8 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     let namesControllerStreams: Bool
     /// Whether a create may carry `input`, which this provider only records.
     let typesInput: Bool
+    /// Listed as `terminals.input.paste`. A test says with `leaveUntyped` what wasn't pasted.
+    var pastesInput: Bool { typesInput }
     /// Each create, once its terminal is in the list.
     let created = AsyncMailbox<String>()
     /// Each attachment made, for a test to await.
@@ -98,6 +100,17 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
 
     /// What creates asked to type, in order.
     var typed: [String] { lock.withLock { inputs } }
+
+    /// As the shell provider a few seconds after a create, when the shell takes keys only: the
+    /// list has it from now on, and streams that are attached hear it once.
+    func leaveUntyped(_ id: String, _ skipped: InputNotTyped) {
+        let attached = lock.withLock { () -> ScriptedTestAttachment? in
+            guard let index = list.firstIndex(where: { $0.id == id }) else { return nil }
+            list[index].inputNotTyped = skipped
+            return controllers[id]
+        }
+        attached?.emit(.metadata(TerminalMetadata(inputNotTyped: skipped)))
+    }
 
     /// The next create starts its terminal, but answers only once `gate` opens.
     func holdNextAnswer(at gate: TestTeardownReapGate) {

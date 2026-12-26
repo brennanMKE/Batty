@@ -452,7 +452,7 @@ extension AppStateStore {
             return .askServerRun(server)
         case .known(let run, let server):
             guard case .notRunning = run.outcome else { return .open(project) }
-            guard let problem = problemOfStarting(project, on: server) else { return nil }
+            guard let problem = problemOfStarting(project, run, on: server) else { return nil }
             endOpen(openID, with: .failure(ProjectOpenError.onServer(problem)))
             return ProjectOpenStep.none
         }
@@ -747,7 +747,7 @@ extension AppStateStore {
             return go(ProjectStartupOutcome(runCommands: true, approval: nil))
         case .prompt:
             logger.notice("requestOpenProject: the commands aren't approved for where the Project opens now; asking")
-            if let startsOn, let problem = problemOfStarting(project, on: startsOn.server) {
+            if let startsOn, let problem = problemOfStarting(project, startsOn.run, on: startsOn.server) {
                 endOpen(openID, with: .failure(ProjectOpenError.onServer(problem)))
                 return .none
             }

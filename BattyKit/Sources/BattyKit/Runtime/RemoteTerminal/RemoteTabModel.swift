@@ -103,8 +103,8 @@ public final class RemoteTabModel {
     /// Set while the server allows no new terminal yet, and this Tab waits
     /// for its own. Nothing runs on the server for it.
     public private(set) var createWait: RemoteCreateWait?
-    /// The Pane's one-line strip; nil while live, except for a
-    /// sentence about the last reconnect.
+    /// The Pane's one-line strip; nil while live, except for a sentence about
+    /// the last reconnect or a startup command that didn't run.
     public private(set) var stripText: String?
     /// Bumped once per demotion and once per burst of refused input; the
     /// chip pulses its glyph on each change.
@@ -161,6 +161,9 @@ public final class RemoteTabModel {
     @ObservationIgnored private var lastLostInput: RemoteLostInput?
     /// What a live Tab's strip says while it shows.
     @ObservationIgnored private var reconnectNotice: ReconnectNotice?
+    /// The user typed in the Tab after the strip said that the startup command
+    /// didn't run.
+    @ObservationIgnored private var commandNoteIsDone = false
     /// When `silenceNotice` came up.
     @ObservationIgnored private var silenceShownAt: Duration = .zero
     /// Takes `silenceNotice` down after an early answer; tests await it.
@@ -513,15 +516,30 @@ public final class RemoteTabModel {
     /// servers load; this gives it the current one. Event-origin only.
     func updateServerName(_ name: String) {
         guard server.name != name else { return }
+        let showedCommandNote = showsCommandNote
         server.name = name
         if silenceNotice != nil { silenceNotice = PaneNotice(message: RemoteTabStatusText.silent(server: name)) }
         guard stripText != nil else { return }
         if case .live = connection {
-            if let reconnectNotice { stripText = reconnectNotice.text(server: name) }
+            stripText = liveStrip
             return
         }
-        stripText = strip(for: connection)
+        stripText = showedCommandNote ? commandNote : strip(for: connection)
     }
+
+    /// Stays while the Tab is live, until the user types in it.
+    private var commandNote: String? {
+        metadata?.inputNotTyped == nil || commandNoteIsDone ? nil : RemoteTabStatusText.commandNotRun(server: server.name)
+    }
+
+    private var showsCommandNote: Bool { stripText != nil && stripText == commandNote }
+
+    /// More about what the strip says, for its tooltip.
+    var stripDetail: String? {
+        showsCommandNote ? metadata?.inputNotTyped.map(RemoteTabStatusText.commandNotRunDetail) : nil
+    }
+
+    private var liveStrip: String? { reconnectNotice?.text(server: server.name) ?? commandNote }
 
     /// The strip for `state`; an ended Tab whose Forget failed says why, and
     /// one whose last output isn't all there says so.
@@ -596,8 +614,11 @@ public final class RemoteTabModel {
     /// The agent terminal's name and reason; nil for any other terminal.
     public var agent: RemoteAgentLabels? { control?.agent }
 
-    /// The agent terminal's reason, under the status line.
-    public var statusSubtitle: String? { RemoteTabStatusText.statusSubtitle(control: control) }
+    /// Under the status line: the agent terminal's reason, or that the startup
+    /// command didn't run, which the strip can cut off.
+    public var statusSubtitle: String? {
+        RemoteTabStatusText.statusSubtitle(control: control) ?? stripDetail.map { [stripText ?? "", $0].joined(separator: " ") }
+    }
 
     /// Take Control or Observe Only, when one applies.
     func controlAction(gateOpen: Bool, canControlOnServer: Bool) -> RemoteTabControl.Action? {
@@ -707,7 +728,10 @@ public final class RemoteTabModel {
         defer { notifyWorkingDirectoryWaiters() }
         defer { notifySlotResolutionWaiters() }
         defer { notifyTerminalIDWaiters() }
-        if terminalID != snapshot.terminalID { terminalID = snapshot.terminalID }
+        if terminalID != snapshot.terminalID {
+            terminalID = snapshot.terminalID
+            commandNoteIsDone = false
+        }
         if lastGrid != snapshot.grid { lastGrid = snapshot.grid }
         if metadata != snapshot.metadata { metadata = snapshot.metadata }
         if home != snapshot.home { home = snapshot.home }
@@ -768,6 +792,7 @@ public final class RemoteTabModel {
         if missedOutput != nil || lostInput != nil, case .live = connection {
             showReconnectNotice(ReconnectNotice(lostInput: lostInput, missedOutput: missedOutput != nil))
         }
+        if case .live = connection, stripText != liveStrip { stripText = liveStrip }
         updateObservedGrid(snapshot)
     }
 
@@ -797,7 +822,7 @@ public final class RemoteTabModel {
             await clock.sleep(for: Self.reconnectNoticeDuration)
             guard !Task.isCancelled, let self, case .live = connection else { return }
             reconnectNotice = nil
-            stripText = nil
+            stripText = liveStrip
         }
     }
 
@@ -845,13 +870,16 @@ public final class RemoteTabModel {
         lastInputAt = clock.now
         switch connection {
         case .connecting, .reconnecting:
-            guard stripText == nil else { return }
+            guard stripText == nil || showsCommandNote else { return }
             stripTask?.cancel()
             stripTask = nil
             stripText = strip(for: connection)
             endSilence()
             updateDimsScreen()
             return
+        case .live where showsCommandNote:
+            commandNoteIsDone = true
+            stripText = nil
         default: break
         }
         guard case .live(.observer) = connection else { return }
@@ -888,7 +916,7 @@ public final class RemoteTabModel {
         defer { updateDimsScreen() }
         switch state {
         case .live:
-            stripText = nil
+            stripText = liveStrip
             // An answer that came early leaves it up for a moment.
             if !isSilent, silenceTask == nil { endSilence() }
         case .stopped, .ended, .unreachable:
@@ -897,7 +925,7 @@ public final class RemoteTabModel {
         case .connecting, .reconnecting:
             // Already showing: a later attempt keeps the strip up. A wait is
             // no quick reconnect, so it shows at once.
-            if stripText != nil || createWait != nil || trouble != nil {
+            if (stripText != nil && !showsCommandNote) || createWait != nil || trouble != nil {
                 stripText = strip(for: state)
                 endSilence()
                 return
@@ -917,7 +945,7 @@ public final class RemoteTabModel {
         let dims: Bool = switch connection {
         // Nothing was on screen yet.
         case .reconnecting where createWait != nil: false
-        case .reconnecting, .unreachable, .stopped: stripText != nil || silenceNotice != nil
+        case .reconnecting, .unreachable, .stopped: (stripText != nil && !showsCommandNote) || silenceNotice != nil
         case .live, .connecting: silenceNotice != nil
         case .ended: false
         }

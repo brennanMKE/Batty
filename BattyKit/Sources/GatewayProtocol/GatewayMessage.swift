@@ -78,9 +78,14 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
     /// The gateway passes a start's `requestID` on to the server. As for `passesCreateIDs`: with an
     /// older one a repeated start could run the Project's commands twice.
     public var passesStartIDs: Bool
+    /// The gateway passes on what a server says about a command that it left untyped
+    /// (`TerminalInfo.inputNotTyped`, and in a `metadata` frame). An older one drops it, so there
+    /// nobody would hear of it.
+    public var passesInputNotTyped: Bool
 
     public init(protocolVersion: Int, gatewayVersion: String, pid: Int32, key: GatewayKeyStatus, readsRawOutput: Bool = false,
-                passesCreateIDs: Bool = false, takesRunCalls: Bool = false, passesStartIDs: Bool = false) {
+                passesCreateIDs: Bool = false, takesRunCalls: Bool = false, passesStartIDs: Bool = false,
+                passesInputNotTyped: Bool = false) {
         self.protocolVersion = protocolVersion
         self.gatewayVersion = gatewayVersion
         self.pid = pid
@@ -89,10 +94,11 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
         self.passesCreateIDs = passesCreateIDs
         self.takesRunCalls = takesRunCalls
         self.passesStartIDs = passesStartIDs
+        self.passesInputNotTyped = passesInputNotTyped
     }
 
     private enum CodingKeys: String, CodingKey {
-        case protocolVersion, gatewayVersion, pid, key, readsRawOutput, passesCreateIDs, takesRunCalls, passesStartIDs
+        case protocolVersion, gatewayVersion, pid, key, readsRawOutput, passesCreateIDs, takesRunCalls, passesStartIDs, passesInputNotTyped
     }
 
     public init(from decoder: any Decoder) throws {
@@ -105,6 +111,7 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
         passesCreateIDs = try container.decodeIfPresent(Bool.self, forKey: .passesCreateIDs) ?? false
         takesRunCalls = try container.decodeIfPresent(Bool.self, forKey: .takesRunCalls) ?? false
         passesStartIDs = try container.decodeIfPresent(Bool.self, forKey: .passesStartIDs) ?? false
+        passesInputNotTyped = try container.decodeIfPresent(Bool.self, forKey: .passesInputNotTyped) ?? false
     }
 }
 

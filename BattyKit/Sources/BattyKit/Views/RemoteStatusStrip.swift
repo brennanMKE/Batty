@@ -9,6 +9,8 @@ struct RemoteStatusStrip: View {
     let text: String
     let paneID: UUID
     var showsAll = false
+    /// The tooltip.
+    var detail: String?
 
     @Environment(\.themeChrome) private var themeChrome
 
@@ -28,9 +30,11 @@ struct RemoteStatusStrip: View {
         .padding(.vertical, showsAll ? 4 : 0)
         .frame(minHeight: 22, maxHeight: showsAll ? nil : 22)
         .background(themeChrome?.chromeBackground ?? Color.clear)
-        .allowsHitTesting(false)
+        .help(detail ?? "")
+        .allowsHitTesting(detail != nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text)
+        .accessibilityHint(detail ?? "")
         .accessibilityAddTraits(.isStaticText)
         .accessibilityIdentifier("pane-status-strip.\(paneID)")
     }

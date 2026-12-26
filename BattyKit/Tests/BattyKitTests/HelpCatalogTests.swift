@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 import BattyXPCCore
+import BelfryProtocol
 @testable import BattyKit
 
 @MainActor
@@ -125,7 +126,11 @@ struct HelpCatalogTests {
         }
         let page = try String(contentsOf: Self.helpFolder().appending(path: "16-running-projects.md", directoryHint: .notDirectory), encoding: .utf8)
         #expect(page.contains("This page is about Batty Beta."))
-        #expect(page.contains("\(ProjectRunDefinition.maxCommandBytes.formatted(.number.locale(Locale(identifier: "en_US")))) bytes"))
+        for most in [ProjectRunDefinition.maxTypedCommandBytes, BelfryProject.maxCommandBytes] {
+            #expect(page.contains("\(most.formatted(.number.locale(Locale(identifier: "en_US")))) bytes"))
+        }
+        let sentence = RemoteTabStatusText.commandNotRun(server: "*server*")
+        #expect(page.contains(String(sentence.prefix { $0 != "." }) + "."))
     }
 
     @Test func panesPageDescribesTheLogsPane() throws {

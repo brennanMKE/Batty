@@ -229,7 +229,7 @@ struct RunRestoreTests {
         let pins = ["aa11", "bb22", "cc33"]
         let id = RunningProjectFixtures.projectID
         @Sendable nonisolated func list(_ pin: String) -> [TerminalInfo] {
-            (0..<20).map { TerminalInfo(id: "\(pin)-\($0)", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, creator: .device(name: "Mac", keyHash: "me"),
+            (0..<20).map { TerminalInfo(id: "\(pin)-\($0)", title: "zsh", createdAt: Date(timeIntervalSince1970: -3_600), columns: 80, rows: 24, creator: .device(name: "Mac", keyHash: "me"),
                                         labels: ["batty.project": id.uuidString.lowercased(), "belfry.run": "run-\(pin)", "belfry.slot": "\($0)"]) }
         }
         let w = try World(pin: pins[0]) { call in
@@ -272,11 +272,11 @@ struct RunRestoreTests {
         #expect(height(260, showsAll: true) > 34)
     }
 
-    /// All that a launch with 20 Tabs on one server asks, until each Tab is live again. None is on
-    /// screen, so four listen at a time.
+    /// All that a launch with 20 Tabs on one server asks, until each Tab is live again, for
+    /// terminals that run for an hour. None is on screen, so four listen at a time.
     @Test func twentyTabsAskAsLittleAsPlanned() async throws {
         let pin = "aa11", id = RunningProjectFixtures.projectID
-        let list = (0..<20).map { TerminalInfo(id: "t-\($0)", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, creator: .device(name: "Mac", keyHash: "me"),
+        let list = (0..<20).map { TerminalInfo(id: "t-\($0)", title: "zsh", createdAt: Date(timeIntervalSince1970: -3_600), columns: 80, rows: 24, creator: .device(name: "Mac", keyHash: "me"),
                                                labels: ["batty.project": id.uuidString.lowercased(), "belfry.run": "run-1", "belfry.slot": "\($0)"]) }
         @Sendable nonisolated func answer(_ call: GatewayCall) -> Result<GatewayReply, GatewayCallError> {
             switch call {

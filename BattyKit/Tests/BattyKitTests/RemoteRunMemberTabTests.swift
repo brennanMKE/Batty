@@ -117,10 +117,14 @@ nonisolated struct RemoteRunMemberTabTests {
 
     /// Measured for a Project with 20 Tabs: what each Tab asks before its stream and once it is
     /// live, shown or not. The open's own questions are in `RemoteProjectRunOpenTests`.
-    @Test func whatTheTabsOfTwentyTerminalsAsk() async throws {
+    /// A terminal that started within the last minute is listed once more, for a startup command
+    /// that wasn't typed. The Tabs of a Project share these lists (`RemoteAnswerShare`).
+    @Test(arguments: [(3_600, 20), (3, 40)])
+    func whatTheTabsOfTwentyTerminalsAsk(age: Int, lists: Int) async throws {
         var asked: [String: Int] = [:], streams = 0
         for n in 0..<20 {
             let harness = Harness()
+            harness.clock.setWallClock(Info.info().createdAt.addingTimeInterval(TimeInterval(age)))
             if n == 0 {
                 _ = try await harness.live()
             } else {
@@ -132,7 +136,7 @@ nonisolated struct RemoteRunMemberTabTests {
             streams += 1
             #expect(harness.channel.opens.buffered.isEmpty)
         }
-        #expect(asked == ["device": 20, "terminals": 20, "info": 20] && streams == 20)
+        #expect(asked == ["device": 20, "terminals": lists, "info": 20] && streams == 20)
     }
 
     @Test(arguments: [Info.otherKey, Info.myKey])
@@ -175,6 +179,123 @@ nonisolated struct RemoteRunMemberTabTests {
 
     @Test func aTabThatNeverHadControlIsSavedAsAnObserver() {
         #expect(Harness().bridge.persistedRecord?.role == .observer)
+    }
+
+    // MARK: - A startup command that the server left untyped
+
+    static let skipped = InputNotTyped(reason: InputNotTyped.Reason.tab, bytes: 12)
+    static let sentence = "The startup command didn't run: the shell on gordon could have changed it. You can type it yourself."
+
+    /// From the stream, some seconds after the start, and from the list for a Tab that wasn't attached then.
+    @MainActor @Test(arguments: [false, true])
+    func aCommandThatWasNotTypedIsSaid(isListed: Bool) async throws {
+        var info = Info.info()
+        if isListed { info.inputNotTyped = Self.skipped }
+        let harness = Harness(info), model = RemoteTabModel(server: Base.server, terminalID: "t1", clock: harness.clock)
+        let open = try await harness.live()
+        if !isListed {
+            model.apply(harness.bridge.snapshot)
+            #expect(model.stripText == nil && model.stripDetail == nil)
+            open.events(.frame(.metadata(TerminalMetadata(inputNotTyped: Self.skipped))))
+            // The next frame has other news.
+            open.events(.frame(.metadata(TerminalMetadata(title: "sh"))))
+        }
+        model.apply(harness.bridge.snapshot)
+        #expect(model.stripText == Self.sentence)
+        #expect(model.stripDetail == "It has a tab character, which this shell takes as the Tab key. Use spaces instead.")
+        #expect(model.statusSubtitle == "\(Self.sentence) \(model.stripDetail ?? "")")
+        #expect(!model.stripShowsAll && !model.dimsScreen && model.visibleNotice == nil)
+        // The user typed: said once, also after a reconnect whose list still has it.
+        model.noteUserInput { false }
+        #expect(model.stripText == nil && model.stripDetail == nil && model.statusSubtitle == nil)
+        info.inputNotTyped = Self.skipped
+        harness.serve(info)
+        try await harness.reopened(open).replay("$ ", start: 2)
+        model.apply(harness.bridge.snapshot)
+        #expect(model.connection == .live(.controller) && model.stripText == nil)
+    }
+
+    /// The Tab isn't on screen when the server gives up on the command.
+    @MainActor @Test func aTabThatListensHearsItToo() async throws {
+        let harness = Harness(), model = RemoteTabModel(server: Base.server, terminalID: "t1", clock: harness.clock)
+        let open = try await harness.listen()
+        open.replay("$ ")
+        #expect(await harness.outcomes.next() == .live(.controller))
+        open.events(.frame(.metadata(TerminalMetadata(inputNotTyped: Self.skipped))))
+        model.apply(harness.bridge.snapshot)
+        #expect(model.stripText == Self.sentence)
+    }
+
+    /// Another Mac, or a later launch: somebody typed there since, so it is no news. Input in the
+    /// first seconds came from before the server gave up, or from the terminal itself.
+    @Test(arguments: [(1, true), (10, false)])
+    func aCommandThatSomebodyHasSeenToIsNotSaid(typedAfter seconds: Int, isSaid: Bool) async throws {
+        var info = Info.info()
+        info.inputNotTyped = Self.skipped
+        info.lastInputAt = info.createdAt.addingTimeInterval(TimeInterval(seconds))
+        let harness = Harness(info)
+        _ = try await harness.live()
+        #expect(harness.bridge.snapshot.metadata?.inputNotTyped == (isSaid ? Self.skipped : nil))
+    }
+
+    /// The server tells only the streams that are attached when it gives up.
+    @MainActor @Test(arguments: [false, true])
+    func aCommandGivenUpOnBetweenTheListAndTheAttachIsSaid(listens: Bool) async throws {
+        let harness = Harness(), model = RemoteTabModel(server: Base.server, terminalID: "t1", clock: harness.clock)
+        let open = if listens { try await harness.listen() } else { try await harness.start() }
+        var info = Info.info()
+        info.inputNotTyped = Self.skipped
+        harness.serve(info)
+        open.replay("$ ")
+        await harness.bridge.pendingControlLookup?.value
+        model.apply(harness.bridge.snapshot)
+        #expect(model.connection == .live(.controller) && model.stripText == Self.sentence)
+    }
+
+    /// Only a running Project's Tab, so nothing changes in Batty, where there are none.
+    @Test func anOrdinaryTabSaysNothingOfIt() async throws {
+        let channel = FakeRemoteChannel()
+        let bridge = RemoteTerminalBridge(tabID: UUID(), server: Base.server, request: .attach(terminalID: "t1", role: .controller), channel: channel, clock: TestClock())
+        bridge.setSink(RecordingRemoteSink())
+        bridge.start()
+        bridge.handleResize(Base.grid)
+        let open = try #require(await channel.opens.next())
+        open.replay("$ ")
+        open.events(.frame(.metadata(TerminalMetadata(title: "sh", inputNotTyped: Self.skipped))))
+        #expect(bridge.snapshot.metadata?.title == "sh" && bridge.snapshot.metadata?.inputNotTyped == nil)
+    }
+
+    @MainActor @Test func theSentenceStaysThroughAQuickReconnect() async throws {
+        let clock = TestClock(), model = RemoteTabModel(server: Base.server, terminalID: "t1", clock: clock)
+        func snapshot(_ connection: RemoteConnectionState) -> RemoteTerminalSnapshot {
+            RemoteTerminalSnapshot(terminalID: "t1", connection: connection, metadata: TerminalMetadata(inputNotTyped: Self.skipped))
+        }
+        model.apply(snapshot(.live(.controller)))
+        #expect(model.stripText == Self.sentence)
+        model.apply(snapshot(.reconnecting(attempt: 1)))
+        #expect(model.stripText == Self.sentence && !model.dimsScreen)
+        model.updateServerName("rimu")
+        #expect(model.stripText == Self.sentence.replacingOccurrences(of: "gordon", with: "rimu"))
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: RemoteTabModel.stripDelay) == 1)
+        await model.stripTask?.value
+        #expect(model.stripText == "Reconnecting to rimu\u{2026}" && model.dimsScreen && model.stripDetail == nil)
+        // A sentence about the reconnect goes first, for its ten seconds.
+        var live = snapshot(.live(.observer))
+        live.missedOutput = RemoteMissedOutput(sequence: 1, droppedBytes: 1)
+        model.apply(live)
+        #expect(model.stripText == RemoteTabStatusText.missedOutput && model.stripDetail == nil)
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.advance(by: RemoteTabModel.reconnectNoticeDuration) == 1)
+        await model.stripTask?.value
+        #expect(model.stripText == RemoteTabStatusText.commandNotRun(server: "rimu"))
+    }
+
+    /// The texts name the reason and never what the server sent.
+    @Test func everyReasonHasAText() {
+        let reasons = [InputNotTyped.Reason.tab, InputNotTyped.Reason.tooLong, InputNotTyped.Reason.controlCharacter, "make TOKEN=secret"]
+        let texts = reasons.map { RemoteTabStatusText.commandNotRunDetail(InputNotTyped(reason: $0, bytes: 1)) }
+        #expect(Set(texts).count == 4 && texts.allSatisfy { !$0.contains("secret") })
     }
 
     // MARK: - Nothing starts

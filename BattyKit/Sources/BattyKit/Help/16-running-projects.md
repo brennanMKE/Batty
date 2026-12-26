@@ -19,8 +19,9 @@ If one of them started the Project and it still runs, Batty Beta shows its termi
 
 The server types each startup command into its terminal as soon as the shell starts, also in the Tabs that aren't on screen.
 
-- If your login script asks a question, for example whether to update something, it can take the command as its answer. Such a question shouldn't come up in a Project's terminals.
-- A command can have 1,000 bytes, all its lines together, and no tab characters. Otherwise Batty names the Tab and starts nothing. Choose **Edit Project…** to change it, or **Open Without Running**.
+- If your login script asks a question, for example whether to update something, it can take the command as its answer, with an older Belfry or in one of the shells named below. Such a question shouldn't come up in a Project's terminals.
+- If the server has Belfry 0.4.2 or later, a command can have 4,096 bytes, all its lines together, and tab characters. With an older Belfry it can have 1,000 bytes and no tab characters. Otherwise Batty names the Tab and starts nothing. Choose **Edit Project…** to change it, or **Open Without Running**.
+- **"The startup command didn't run: the shell on *server* could have changed it."** Some shells, for example `sh` and the `bash` that comes with macOS, take what the server types as single keys. A command with a tab character, or one of 1,000 bytes or more, could then arrive changed, so Belfry leaves it out. Its Tab says so until you type there. Point at the sentence to see the reason. Type the command yourself, or change it in the Project for the next start.
 
 ## In the Session
 

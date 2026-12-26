@@ -150,6 +150,35 @@ nonisolated struct GatewayRunsEndToEndTests {
         }
     }
 
+    /// In the list, in the run and on the stream, on the helper's real way.
+    @Test func theHelperPassesOnWhatWasNotTyped() async throws {
+        #expect(await !GatewayClient(opener: GatewaySocketPairOpener(), clock: TestClock()).passesInputNotTyped())
+        try await withServer { harness in
+            #expect(await harness.client.passesInputNotTyped())
+            guard case .success(.info(let info)) = await harness.call(.info(harness.target)) else {
+                Issue.record("expected the server's info")
+                return
+            }
+            #expect(info.offers(ServerCapability.terminalsInputPaste))
+            let run = try started(await harness.call(start(harness.target))).run
+            let id = try #require(run.slots.first?.terminal)
+            let events = AsyncMailbox<GatewayStreamEvent>()
+            let stream = harness.client.openStream(target: harness.target, terminalID: id, role: .controller, ifUncontrolled: false, since: nil, resume: false, accepts: [], app: nil) { events.put($0) }
+            defer { stream.close() }
+            #expect(await events.next { if case .frame(.replayEnd) = $0 { true } else { false } } != nil)
+            let skipped = InputNotTyped(reason: InputNotTyped.Reason.tab, bytes: 12)
+            harness.provider.leaveUntyped(id, skipped)
+            #expect(await events.next { $0 == .frame(.metadata(TerminalMetadata(inputNotTyped: skipped))) } != nil)
+            guard case .success(.terminals(let list)) = await harness.call(.terminals(harness.target, labels: [:])),
+                  case .success(.run(let status)) = await harness.call(.run(harness.target, projectID: Self.project.id)) else {
+                Issue.record("expected the list and the run")
+                return
+            }
+            #expect(list.first { $0.id == id }?.inputNotTyped == skipped)
+            #expect(status.slots.first { $0.terminal == id }?.inputNotTyped == skipped)
+        }
+    }
+
     @Test func terminalsWithoutARunRefuseAStartAndAdoptingTypesNothing() async throws {
         try await withServer { harness in
             harness.provider.add("old1", creator: harness.creator, replay: Data(), outputOffset: 0, labels: ["batty.project": Self.project.id.lowercased()])

@@ -206,9 +206,9 @@ extension AppStateStore {
     // MARK: - Starting
 
     /// Why the Project can't be started on `server`, whatever the user allows.
-    func problemOfStarting(_ project: Project, on server: RemoteServerRef) -> ProjectRunProblem? {
+    func problemOfStarting(_ project: Project, _ run: ProjectServerRun, on server: RemoteServerRef) -> ProjectRunProblem? {
         do throws(ProjectRunDefinition.Problem) {
-            _ = try ProjectRunDefinition.make(project)
+            _ = try ProjectRunDefinition.make(project, pastesCommands: run.opener.pastesCommands)
             return nil
         } catch {
             return .cannotStart(error, project: project, server: server.name)
@@ -225,7 +225,7 @@ extension AppStateStore {
         if !allowed.runCommands { started.runStartupCommandsOnOpen = false }
         let definition: ProjectRunDefinition
         do throws(ProjectRunDefinition.Problem) {
-            definition = try ProjectRunDefinition.make(started)
+            definition = try ProjectRunDefinition.make(started, pastesCommands: run.opener.pastesCommands)
         } catch {
             endOpen(openID, with: .failure(ProjectOpenError.onServer(.cannotStart(error, project: project, server: server.name))))
             return

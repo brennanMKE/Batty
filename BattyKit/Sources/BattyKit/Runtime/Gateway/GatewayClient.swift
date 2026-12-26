@@ -350,11 +350,16 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         }
     }
 
-    func passesStartIDs() async -> Bool? {
+    func passesStartIDs() async -> Bool? { await acknowledgement()?.passesStartIDs }
+
+    func passesInputNotTyped() async -> Bool { await acknowledgement()?.passesInputNotTyped ?? false }
+
+    /// The connected helper's.
+    private func acknowledgement() async -> GatewayHelloAck? {
         await withCheckedContinuation { continuation in
             queue.async { [self] in
-                let passes: Bool? = if case .connected(let ack) = status { ack.passesStartIDs } else { nil }
-                continuation.resume(returning: passes)
+                let ack: GatewayHelloAck? = if case .connected(let ack) = status { ack } else { nil }
+                continuation.resume(returning: ack)
             }
         }
     }

@@ -34,6 +34,9 @@ final class ProjectRunOpener {
     private(set) var sent: ProjectSentStart?
     /// The start's outcome is that it ended, and it had when this open began: the open started nothing.
     private(set) var hadEnded = false
+    /// The last look found nothing that runs, and the server takes commands with tab characters and
+    /// long ones: it pastes them, or leaves them untyped and says so.
+    private(set) var pastesCommands = false
     /// Whether the server was sure to know the start by its id when this open first sent it. A
     /// helper or server that was replaced since then can't have learned it.
     private var knewStarts: Bool?
@@ -63,9 +66,12 @@ final class ProjectRunOpener {
     /// Whether the Project runs on the server. Starts nothing.
     func look() async -> ProjectRunOutcome {
         allowed = nil
+        pastesCommands = false
         let (state, outcome) = await run(ProjectRunOpenState.look(projectID: projectID), start: nil, adoption: nil)
         switch outcome {
-        case .notRunning: allowed = .start(runBefore: state.runBefore)
+        case .notRunning:
+            allowed = .start(runBefore: state.runBefore)
+            pastesCommands = await pastesNow()
         case .older(let terminals): allowed = .adopt(terminals)
         default: break
         }
@@ -74,11 +80,14 @@ final class ProjectRunOpener {
 
     /// Starts the Project with the commands in `definition`, which the user approved. `project` is
     /// the one that `definition` was made from. Without a look right before that ended with
-    /// `.notRunning`, it sends nothing. If an earlier open sent the same start and got no answer,
+    /// `.notRunning`, it sends nothing, and also not when a command needs a paste and the server
+    /// doesn't paste any more. If an earlier open sent the same start and got no answer,
     /// that one is sent again, so that the two can't both run.
     func start(_ definition: ProjectRunDefinition, of project: Project, grid: TerminalGrid? = nil) async -> ProjectRunOutcome {
         guard case .start(let runBefore) = allowed, definition.project.id == projectID else { return .startOver }
         allowed = nil
+        // The server or the helper can be an older one by now.
+        if definition.needsPaste { guard await pastesNow() else { return .startOver } }
         knewStarts = await knowsStarts()
         var sent = newStart(definition, of: project, grid: grid)
         if knewStarts != false, let unanswered = sentStarts[key, at: .init(clock)], unanswered.asksFor(definition, layout: project.layout) {
@@ -205,6 +214,7 @@ final class ProjectRunOpener {
         case .join(let id):
             return .joined(Self.reply(await ask(.runAddMembers(target, projectID: projectID, terminals: [id]))) { if case .run(let run) = $0 { run } else { nil } })
         case .start:
+            if firstSentAt != nil, let sent, sent.definition.needsPaste, await !pastesNow() { return .started(.failure(ProjectRunOpenState.noAnswer)) }
             if let sent { sentStarts.note(sent, for: key, at: .init(clock)) }
             let since = firstSentAt ?? clock.uptime
             firstSentAt = since
@@ -233,6 +243,14 @@ final class ProjectRunOpener {
         guard passes else { return false }
         guard case .success(.info(let info)) = await ask(.info(server.target)) else { return nil }
         return info.offers(ServerCapability.projectsRunsStartOnce)
+    }
+
+    /// Asked now, since on a server that types commands as keys another text could run than was
+    /// approved. No answer means no. So does an older helper: a command that the server left out
+    /// would get no word.
+    private func pastesNow() async -> Bool {
+        guard await calls.passesInputNotTyped(), case .success(.info(let info)) = await ask(.info(server.target)) else { return false }
+        return info.offers(ServerCapability.terminalsInputPaste)
     }
 
     private func sendStart(_ request: RunStartRequest?, limit: Duration = startLimit) async -> Result<GatewayRunStarted, GatewayCallError> {

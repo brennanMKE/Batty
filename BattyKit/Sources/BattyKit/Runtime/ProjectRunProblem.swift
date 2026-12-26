@@ -202,8 +202,8 @@ extension ProjectRunProblem {
             ProjectRunProblem(title: title, text: nothingDone, step: .editProject(orOpenWithoutRunning: withoutRunning))
         }
         switch problem {
-        case .commandTooLong(let tab):
-            return edit(String(localized: "The startup command of \(name(tab)) is too long to run on \(server). It can have \(ProjectRunDefinition.maxCommandBytes) bytes.",
+        case .commandTooLong(let tab, let most):
+            return edit(String(localized: "The startup command of \(name(tab)) is too long to run on \(server). It can have \(most) bytes.",
                                comment: "The arguments are a Tab's name in quotation marks, a server's name and a number"), withoutRunning: true)
         case .commandHasTabCharacter(let tab):
             return edit(String(localized: "The startup command of \(name(tab)) has a tab character, which can't be typed on \(server). Use spaces.",
