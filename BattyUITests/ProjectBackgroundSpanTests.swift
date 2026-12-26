@@ -8,8 +8,9 @@ import XCTest
 
 /// A Project's image is one picture behind all of its Panes. The picture's
 /// colors name their place: red grows from left to right, green from top to
-/// bottom, blue stays at one half. One launch, because each step needs the
-/// state before it, and every step keeps a screenshot to look at.
+/// bottom, blue stays at one half. The first test checks the geometry; the
+/// second goes through the looks. One launch each, because a launch costs more
+/// than a step, and every step keeps a screenshot to look at.
 nonisolated final class ProjectBackgroundSpanTests: ProjectsUITestCase {
     /// A screen's own color profile moves a color a little.
     private static let tolerance = 0.09
@@ -19,6 +20,10 @@ nonisolated final class ProjectBackgroundSpanTests: ProjectsUITestCase {
     private static let viewCover = 0.8
 
     private var shownPanes: [UUID] = []
+
+    override func setUp() async throws {
+        await MainActor.run { XCUIDevice.shared.appearance = .dark }
+    }
 
     private struct RGB: CustomStringConvertible {
         var red: Double, green: Double, blue: Double
@@ -125,6 +130,121 @@ nonisolated final class ProjectBackgroundSpanTests: ProjectsUITestCase {
         }
     }
 
+    /// Real text over faint, strong and see-through pictures, with and without
+    /// a Theme. The Settings have a dark Theme and none for Light.
+    @MainActor
+    func testTextAndViewsOverPictures() throws {
+        let root = try BattyCLI.makeGitRepository(in: scratch)
+        let folder = storeFile.deletingLastPathComponent().appending(path: "ProjectBackgrounds")
+        let busy = try writeGradient(in: folder, named: "Busy", stripes: true)
+        let own = try writeGradient(in: folder, named: "Own", inverted: true)
+        func background(_ path: String, image: Double, terminal: Double = 1, fit: String = "stretch") -> [String: Any] {
+            ["imagePath": path, "fit": fit, "position": "center", "imageOpacity": image, "terminalOpacity": terminal, "opacityAffectsCells": false]
+        }
+        func project(_ name: String, _ background: [String: Any], _ layout: [String: Any], theme: [String: String]? = nil) -> [String: Any] {
+            var project = ProjectFixture.project(name: name, root: root, layout: layout)
+            project["background"] = background
+            if let theme { project["theme"] = theme }
+            return project
+        }
+        let logs: [String: Any] = ["type": "pane", "pane": ["kind": "logs", "tabs": [[String: Any]](), "predicate": "process == \"Batty Beta\"", "level": "debug"]]
+        let views = ProjectFixture.split("horizontal", [
+            ProjectFixture.split("vertical", [ProjectFixture.terminal(), ProjectFixture.view("git-status", repository: ".")]),
+            ProjectFixture.split("vertical", [ProjectFixture.view("system-metrics"), logs]),
+        ])
+        var ownPane = ProjectFixture.terminal()
+        var pane = ownPane["pane"] as? [String: Any] ?? [:]
+        pane["background"] = background(own, image: 1)
+        ownPane["pane"] = pane
+        let themes = ["dark": "TokyoNight", "light": "TokyoNight Day"]
+        let (app, _) = try launchApp(projects: [
+            project("Faint", background(busy, image: 0.15), views),
+            project("Strong", background(busy, image: 1), views, theme: themes),
+            project("Glass", background(busy, image: 0.5, terminal: 0.6), ProjectFixture.split("horizontal", [ProjectFixture.terminal(), ProjectFixture.view("git-status", repository: ".")])),
+            project("Fitted", background(busy, image: 1, fit: "contain"), ProjectFixture.terminal()),
+            project("Own Image", background(busy, image: 1), ProjectFixture.split("horizontal", [ProjectFixture.terminal(), ownPane])),
+        ], extraArguments: [
+            "-co.sstools.Batty.themeName.dark", "Dracula", "-co.sstools.Batty.themeName.light", "NoSuchTheme",
+        ])
+        defer { app.terminate() }
+        continueAfterFailure = true
+
+        // 15%, the Settings' dark Theme.
+        openThroughPicker("Faint", in: app)
+        waitForTerminals(1, in: app)
+        fillWithText(in: app)
+        waitForGradient(imageOpacity: 0.15, in: app)
+        keepShot("a1-faint-dark")
+        app.typeKey("t", modifierFlags: [.command])
+        XCTAssertTrue(waitUntil { self.lowerColors(in: app).map { $0.left.distance(to: $0.right) > 0.02 } ?? false }, "a new Tab shows the picture")
+        keepShot("a2-new-tab")
+
+        // A program's own background color, and its reset.
+        guard let paneID = shownPanes.first else { return XCTFail("no terminal") }
+        runInTerminal("printf '\\e]11;#802020\\a'", pane: paneID, app: app)
+        XCTAssertTrue(waitUntil { self.lowerColors(in: app).map { $0.left.red > $0.left.green + 0.2 } ?? false }, "a program's background color should show")
+        keepShot("a3-program-color")
+        runInTerminal("printf '\\e]111\\a'", pane: paneID, app: app)
+        XCTAssertTrue(waitUntil { self.lowerColors(in: app).map { $0.left.red < $0.left.green + 0.1 } ?? false }, "the reset should bring the Theme's color back")
+        keepShot("a4-program-color-reset")
+
+        BattyCLI.runExpectingSuccess(["pane", "split", "--view", "process-status", "--pane", paneID.uuidString])
+        XCTAssertTrue(element("process-status-view", in: app).waitForExistence(timeout: 10), "no Process Status Pane")
+        keepShot("a5-process-status")
+
+        // Light with no Theme for it, while the Project is open, and back.
+        XCUIDevice.shared.appearance = .light
+        XCTAssertTrue(waitUntil(timeout: 10) { self.lowerColors(in: app).map { $0.left.green > 0.7 } ?? false }, "the terminal should turn light")
+        keepShot("b1-faint-light-without-a-theme")
+        XCUIDevice.shared.appearance = .dark
+        XCTAssertTrue(waitUntil(timeout: 10) { self.lowerColors(in: app).map { $0.left.green < 0.4 } ?? false }, "the terminal should turn dark")
+        keepShot("b2-faint-dark-again")
+
+        // 100%, with a Theme for each appearance.
+        openThroughPicker("Strong", in: app)
+        waitForTerminals(1, in: app)
+        fillWithText(in: app)
+        waitForGradient(imageOpacity: 1, in: app)
+        keepShot("c1-strong-dark")
+        let headerDark = headerColor(in: app)
+        XCUIDevice.shared.appearance = .light
+        XCTAssertTrue(waitUntil(timeout: 10) { self.headerColor(in: app).green > headerDark.green + 0.3 }, "the Tab bar should turn light")
+        keepShot("c2-strong-light")
+        XCUIDevice.shared.appearance = .dark
+        XCTAssertTrue(waitUntil(timeout: 10) { self.headerColor(in: app).distance(to: headerDark) < 0.05 }, "the Tab bar should turn dark")
+
+        // Terminal Opacity 60% over the desktop.
+        openThroughPicker("Glass", in: app)
+        waitForTerminals(1, in: app)
+        fillWithText(in: app)
+        waitForGradient(imageOpacity: 0.3, in: app)
+        keepShot("d1-terminal-opacity-60")
+
+        // Fit: a square picture in a wide Window leaves the Theme's color beside it.
+        openThroughPicker("Fitted", in: app)
+        waitForTerminals(1, in: app)
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            guard let terminal = self.terminals(in: app).first?.frame else { return false }
+            let shot = self.takeShot()
+            let y = terminal.maxY - 14
+            return shot.color(at: CGPoint(x: terminal.minX + 6, y: y)).distance(to: shot.color(at: CGPoint(x: terminal.midX, y: y))) > 0.2
+        }, "the picture should leave space at its sides")
+        keepShot("e1-fit")
+
+        // One Pane with its own picture.
+        openThroughPicker("Own Image", in: app)
+        waitForTerminals(2, in: app)
+        waitForPicture(in: app)
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            guard let terminal = self.terminals(in: app).last?.frame else { return false }
+            let shot = self.takeShot()
+            let left = shot.color(at: CGPoint(x: terminal.minX + 12, y: terminal.maxY - 14))
+            let right = shot.color(at: CGPoint(x: terminal.maxX - 12, y: terminal.maxY - 14))
+            return left.red > right.red + 0.6
+        }, "the right Pane should show all of its own picture")
+        keepShot("f1-own-image")
+    }
+
     // MARK: - Checks
 
     /// Points without text: the lower part of each terminal.
@@ -183,6 +303,40 @@ nonisolated final class ProjectBackgroundSpanTests: ProjectsUITestCase {
     }
 
     // MARK: - Helpers
+
+    @MainActor
+    private func fillWithText(in app: XCUIApplication) {
+        guard let pane = shownPanes.first else { return }
+        let marker = scratch.appending(path: "text-\(UUID().uuidString.prefix(8))")
+        runInTerminal("ls -la /usr | head -8; touch \(BattyCLI.shellQuoted(marker.path))", pane: pane, app: app)
+        XCTAssertTrue(BattyUITestHarness.waitForFile(at: marker.path, timeout: 30), "the shell did not run a typed command")
+    }
+
+    /// The first terminal near its lower corners, below its text.
+    @MainActor
+    private func lowerColors(in app: XCUIApplication) -> (left: RGB, right: RGB)? {
+        guard let terminal = terminals(in: app).first?.frame else { return nil }
+        let shot = takeShot()
+        return (shot.color(at: CGPoint(x: terminal.minX + 12, y: terminal.maxY - 14)), shot.color(at: CGPoint(x: terminal.maxX - 12, y: terminal.maxY - 14)))
+    }
+
+    /// Red grows across the first terminal by about its share of the picture.
+    @MainActor
+    private func waitForGradient(imageOpacity: Double, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let shown = waitUntil(timeout: 10) {
+            guard let terminal = self.terminals(in: app).first?.frame, let colors = self.lowerColors(in: app) else { return false }
+            let growth = imageOpacity * terminal.width / self.paneArea(in: app).width
+            return colors.right.red - colors.left.red > growth * 0.5
+        }
+        XCTAssertTrue(shown, "the picture should show", file: file, line: line)
+    }
+
+    /// The Tab bar of the first terminal, right of its chip.
+    @MainActor
+    private func headerColor(in app: XCUIApplication) -> RGB {
+        guard let terminal = terminals(in: app).first?.frame else { return RGB(red: 0, green: 0, blue: 0) }
+        return takeShot().color(at: CGPoint(x: terminal.maxX - 90, y: terminal.minY - 4))
+    }
 
     /// The selected Session's terminals, from left to right. The other
     /// Sessions' may be in the accessibility tree too.
@@ -258,13 +412,20 @@ nonisolated final class ProjectBackgroundSpanTests: ProjectsUITestCase {
     }
 
     /// In a folder named for the file's digest, as Batty stores a copy.
-    private func writeGradient(in folder: URL) throws -> String {
+    /// `stripes` puts black and white bars in the upper part, where the text is;
+    /// `inverted` turns the red around, for a second picture.
+    private func writeGradient(in folder: URL, named name: String = "Gradient", stripes: Bool = false, inverted: Bool = false) throws -> String {
         let side = 256
         var bytes = [UInt8](repeating: 255, count: side * side * 4)
         for y in 0..<side {
             for x in 0..<side {
                 let offset = (y * side + x) * 4
-                bytes[offset] = UInt8(x)
+                if stripes, y < side * 3 / 10, x % 32 < 16 {
+                    let shade: UInt8 = x % 32 < 8 ? 0 : 255
+                    for channel in 0..<3 { bytes[offset + channel] = shade }
+                    continue
+                }
+                bytes[offset] = UInt8(inverted ? side - 1 - x : x)
                 bytes[offset + 1] = UInt8(y)
                 bytes[offset + 2] = 128
             }
@@ -283,7 +444,7 @@ nonisolated final class ProjectBackgroundSpanTests: ProjectsUITestCase {
         let digest = SHA256.hash(data: data as Data).map { String(format: "%02x", $0) }.joined()
         let digestFolder = folder.appending(path: digest)
         try FileManager.default.createDirectory(at: digestFolder, withIntermediateDirectories: true)
-        let file = digestFolder.appending(path: "Gradient.png")
+        let file = digestFolder.appending(path: "\(name).png")
         try (data as Data).write(to: file)
         return file.path
     }
