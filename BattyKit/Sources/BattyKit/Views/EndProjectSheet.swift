@@ -19,6 +19,8 @@ struct EndProjectSheet: View {
     let request: EndProjectRequest
     let onConfirm: () -> Void
     let onCancel: () -> Void
+    /// Ends nothing.
+    var onUpdateProject: () -> Void = {}
     var clock: any SchedulingClock = SystemClock()
     /// End is drawn as one that works; tests await it.
     var onCanEnd: () -> Void = {}
@@ -53,6 +55,16 @@ struct EndProjectSheet: View {
                 Text(remark)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let unsaved = summary.unsavedRemark {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(unsaved)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("end-project.unsaved")
+                    Button("Update Project\u{2026}", action: onUpdateProject)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("end-project.update")
+                }
             }
             DialogButtonRow(
                 confirm: confirmButton(canEnd: canEnd),

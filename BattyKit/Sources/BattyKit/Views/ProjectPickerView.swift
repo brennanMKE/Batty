@@ -240,7 +240,8 @@ struct ProjectPickerView: View {
                 ProjectPickerRunRowView(
                     run: run, isSelected: run.id == selected,
                     onSelect: { model.select(run.id) },
-                    onAttach: { if let action = model.attachAction(for: run.id) { onAction(action) } })
+                    onAttach: { if let action = model.attachAction(for: run.id) { onAction(action) } },
+                    onEnd: { if let action = model.endAction(for: run.id) { onAction(action) } })
                     .id(run.id)
             }
         }
@@ -447,6 +448,7 @@ private struct ProjectPickerRunRowView: View {
     let isSelected: Bool
     let onSelect: () -> Void
     let onAttach: () -> Void
+    let onEnd: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
@@ -491,6 +493,12 @@ private struct ProjectPickerRunRowView: View {
             RoundedRectangle(cornerRadius: 7)
                 .strokeBorder(isSelected ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: isSelected ? 2 : 1)
         )
+        .contextMenu {
+            if run.mayEnd {
+                Button(AppStateStore.endProjectTitle(on: run.server), role: .destructive, action: onEnd)
+                    .accessibilityIdentifier("project-picker.end.\(run.name)")
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(run.name))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)

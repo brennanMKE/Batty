@@ -115,11 +115,81 @@ public nonisolated struct RemoteAttachRequest: Codable, Sendable, Equatable {
 
 public nonisolated struct RemoteTerminateRequest: Codable, Sendable, Equatable {
     public var server: String?
+    /// Empty with `project`, so that an app that doesn't know that field finds no terminal.
     public var terminalID: String
+    /// `--project`, a name or an id: every terminal of that running Project, in place of one. The
+    /// answer is a `RemoteProjectEndReply`.
+    public var project: String?
+    /// `--force`, only with `project`.
+    public var force: Bool?
+    /// The Pane it was called from, only with `project`: `force` ends what that caller was shown.
+    public var callerPaneID: UUID?
 
     public init(server: String? = nil, terminalID: String) {
         self.server = server
         self.terminalID = terminalID
+    }
+
+    public init(server: String?, project: String, force: Bool, callerPaneID: UUID? = nil) {
+        self.server = server
+        self.terminalID = ""
+        self.project = project
+        self.force = force
+        self.callerPaneID = callerPaneID
+    }
+}
+
+/// What `remote terminate --project` did. Also when it ended nothing because something is in use:
+/// then `remaining` is what would have ended.
+public nonisolated struct RemoteProjectEndReply: Codable, Sendable, Equatable {
+    public enum State: String, Codable, Sendable {
+        /// The server ended all of it.
+        case ended
+        /// Some or all of it runs.
+        case running
+        /// An End was sent, and what became of it isn't known.
+        case unknown
+    }
+
+    public struct Terminal: Codable, Sendable, Equatable {
+        /// Nil for one that the server didn't name.
+        public var id: String?
+        public var name: String
+        /// Why it still runs, or what is lost with it.
+        public var reason: String?
+
+        public init(id: String?, name: String, reason: String? = nil) {
+            self.id = id
+            self.name = name
+            self.reason = reason
+        }
+    }
+
+    public var server: String
+    public var project: String
+    public var projectID: UUID
+    public var state: State
+    public var ended: [Terminal]
+    public var remaining: [Terminal]
+    public var note: String?
+
+    public init(server: String, project: String, projectID: UUID, state: State, ended: [Terminal] = [], remaining: [Terminal] = [], note: String? = nil) {
+        self.server = server
+        self.project = project
+        self.projectID = projectID
+        self.state = state
+        self.ended = ended
+        self.remaining = remaining
+        self.note = note
+    }
+
+    /// 4: not all of it ended, or nothing. 5: it may have ended, as when no answer comes from the app.
+    public var exitCode: Int32 {
+        switch state {
+        case .ended: 0
+        case .running: XPCExitCode.requestFailed
+        case .unknown: XPCExitCode.sessionTerminated
+        }
     }
 }
 
@@ -414,6 +484,10 @@ public nonisolated struct RemoteErrorPayload: Codable, Sendable, Equatable, Erro
     public static let serverNotFoundKind = "server-not-found"
     public static let terminalNotFoundKind = "terminal-not-found"
     public static let ambiguousKind = "ambiguous"
+    /// No Project with that name is saved here or runs on the server.
+    public static let projectNotFoundKind = "project-not-found"
+    /// An End Project that sent nothing, or that the server refused. Nothing was ended.
+    public static let projectNotEndedKind = "project-not-ended"
     public static let noTerminalPaneKind = "no-terminal-pane"
     /// A controller attach or a change on a terminal this app didn't create.
     public static let notOwnTerminalKind = "not-own-terminal"

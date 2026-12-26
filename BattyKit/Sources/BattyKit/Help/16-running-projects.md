@@ -69,7 +69,7 @@ If the Project ended meanwhile, Attach says that it isn't running any more, and 
 
 ## End a Project
 
-**End Project on *server*…** ends all terminals of a running Project, with everything that runs in them. It is in the **File** menu, in the Command Palette, and in the Session's menu in the Sidebar, below **Detach Project**. The saved Project stays as it is, and you can open it again to start it.
+**End Project on *server*…** ends all terminals of a running Project, with everything that runs in them. It is in the **File** menu, in the Command Palette, and in the Session's menu in the Sidebar, below **Detach Project**. Without a Session, right-click the Project under **Running on *server*** in **Open Project**. The saved Project stays as it is, and you can open it again to start it.
 
 **Batty always asks first, and lists what would end.** Nothing ends until you click **End 4 Terminals** in that question. That button works a second after the question appears. ↩ does nothing there, so a key that you typed for a terminal can't end anything. ⎋ cancels.
 
@@ -77,9 +77,12 @@ If the Project ended meanwhile, Attach says that it isn't running any more, and 
 - **Terminals that you or another Mac added** to the Project end as well.
 - **What the server doesn't let this Mac end keeps running.** The question names it, and the Session stays open for it. You can change that in Belfry on the server, under Devices.
 - **Other Tabs stay.** With a Tab on this Mac or on another server in it, the Session stays open.
+- **Tabs that were added since the Project started are counted,** since the saved Project may not have them. **Update Project…** closes the question, ends nothing and opens the Project Editor, so you can save them first.
 - **"This Project changed."** While the question was up, a terminal was added, an agent or another Mac began to use one, or the Project was started again. Nothing has ended yet: look at the list again.
 - **"*server* didn't answer. These still run."** The request got lost. Batty sends it again only if you say so.
 - **"Batty got no clear answer from *server*, so the Project may have ended there."** Batty sends nothing more. The Tabs say what became of them once the server answers.
+
+**For scripts and AI agents** there is `batty-beta remote terminate --project "My Project" --server cameron`. Batty shows no question for it, so it is refused until you turn on **Let agents open remote terminals as controller** under Remote Terminals (Preview) in Settings. Without `--force` it ends nothing when something is in use, and lists what would end. With `--force` it ends that too, unless the Project has changed or something in it is newly in use since the list. If you stop the command before the request goes to the server, nothing ends. Exit code 0 means that all of it has ended, 4 that it hasn't or not all, and 5 that Batty can't tell.
 
 A program can take a few seconds to end. If you open the Project again at once, also on another Mac, Batty waits until the old terminals are gone and then starts it. If they take longer, it says "*server* is still ending this Project. Try again in a moment."
 

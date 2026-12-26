@@ -97,6 +97,73 @@ nonisolated struct RemoteCommandParsingTests {
     }
 }
 
+/// `remote terminate --project` (#1022), an option of Batty Beta only.
+nonisolated struct RemoteTerminateProjectTests {
+    static let on = FeatureFlags(sharedProjectImages: false, remoteTerminals: true, projectRuns: true)
+    static let off = FeatureFlags(sharedProjectImages: false, remoteTerminals: true)
+
+    private func problem(_ arguments: [String], _ flags: FeatureFlags) -> String? {
+        do {
+            try RemoteTerminateCommand.parse(arguments).validate(flags: flags)
+            return nil
+        } catch {
+            return RemoteTerminateCommand.message(for: error)
+        }
+    }
+
+    @Test func projectAndAnIDAreExclusive() throws {
+        #expect(problem(["t1", "--project", "Batty", "--server", "cameron"], Self.on)?.contains("not both") == true)
+        #expect(problem(["t1", "--force"], Self.on)?.contains("--force goes with --project") == true)
+        #expect(throws: (any Error).self) { try RemoteTerminateCommand.parse([]) }
+        let one = try RemoteTerminateCommand.parse(["--project", "Batty", "--server", "cameron", "--force"])
+        #expect(one.project == "Batty" && one.force && one.id == nil)
+        #expect(try !RemoteTerminateCommand.parse(["--project", "Batty", "--server", "cameron"]).force)
+    }
+
+    @Test func projectNeedsAServer() {
+        #expect(problem(["--project", "Batty"], Self.on)?.contains("--project needs --server") == true)
+        #expect(problem(["--project", "Batty", "--server", "cameron"], Self.on) == nil)
+    }
+
+    @Test func withoutTheFlagItIsNotThere() throws {
+        // As before for a terminal.
+        #expect(problem(["t1"], Self.off) == nil)
+        let project = try RemoteTerminateCommand.parse(["--project", "Batty", "--server", "cameron"])
+        #expect(project.refusal(flags: Self.off) == "--project isn't available in this build" && project.refusal(flags: Self.on) == nil)
+        #expect(try RemoteTerminateCommand.parse(["t1"]).refusal(flags: Self.off) == nil)
+        #expect(RemoteTerminateCommand.usage(flags: Self.off) == "batty remote terminate <id> [--server <server>] [--json]" && RemoteTerminateCommand.usage(flags: Self.on) == nil)
+        #expect(!RemoteTerminateCommand.helpDiscussion(flags: Self.off).contains("Project") && RemoteTerminateCommand.helpDiscussion(flags: Self.on).contains("--force"))
+        // `swift test` builds the released `batty`.
+        let help = RemoteTerminateCommand.helpMessage()
+        #expect(help.contains("USAGE: batty remote terminate <id> [--server <server>] [--json]\n") && !help.contains("--project") && !help.contains("--force"))
+        #expect(RemoteTerminateCommand.jsonHelp(flags: Self.off) == "Emit JSON (server, terminalID, closedTabID, note).")
+        #expect(RemoteTerminateCommand.visibility(flags: Self.off) == .hidden && RemoteTerminateCommand.visibility(flags: Self.on) == .default)
+        let schema = RemoteTerminateCommand.capabilitiesInputSchema(flags: Self.off)
+        #expect(Set(schema.properties.keys) == ["id", "server", "json"] && schema.required == ["id"] && schema.conflicts.isEmpty)
+        #expect(Set(RemoteTerminateCommand.capabilitiesInputSchema(flags: Self.on).properties.keys) == ["id", "server", "json", "project", "force"])
+    }
+
+    /// An app that doesn't know `project` looks for a terminal without an id, and finds none.
+    @Test func anOlderAppEndsNothing() throws {
+        struct Older: Decodable { var server: String?; var terminalID: String }
+        let sent = try JSONEncoder().encode(RemoteTerminateRequest(server: "cameron", project: "Batty", force: true))
+        #expect(try JSONDecoder().decode(Older.self, from: sent).terminalID.isEmpty)
+        let one = try JSONDecoder().decode(RemoteTerminateRequest.self, from: Data(#"{"terminalID": "t1"}"#.utf8))
+        #expect(one == RemoteTerminateRequest(terminalID: "t1") && one.project == nil && one.callerPaneID == nil)
+    }
+
+    @Test func theExitCodeSaysWhatIsKnown() {
+        func reply(_ state: RemoteProjectEndReply.State, ended: [String] = [], remaining: [RemoteProjectEndReply.Terminal] = [], note: String? = nil) -> RemoteProjectEndReply {
+            RemoteProjectEndReply(server: "cameron", project: "Batty", projectID: UUID(), state: state, ended: ended.map { .init(id: $0, name: $0) }, remaining: remaining, note: note)
+        }
+        #expect([reply(.ended), reply(.running), reply(.unknown)].map(\.exitCode) == [0, 4, 5])
+        #expect(RemoteCLI.projectEndText(reply(.ended, ended: ["Server", "Shell"])) == ("Ended \"Batty\" on cameron: Server, Shell\n", ""))
+        let left = [RemoteProjectEndReply.Terminal(id: "t1", name: "Lo\tgs", reason: "Something is running: a\nb"), .init(id: "t2", name: "Shell")]
+        #expect(RemoteCLI.projectEndText(reply(.running, remaining: left, note: "It is in use.")) == ("", "batty: It is in use.\nt1\tLo gs\tSomething is running: a b\nt2\tShell\t-\n"))
+        #expect(RemoteCLI.projectEndText(reply(.running, ended: ["Server"], note: "x")).stdout == "Ended: Server\n", "never as if all of it had ended")
+    }
+}
+
 nonisolated struct RemoteCLIGateTests {
     static let on = FeatureFlags(sharedProjectImages: true, remoteTerminals: true)
     static let off = FeatureFlags(sharedProjectImages: true, remoteTerminals: false)

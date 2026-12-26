@@ -47,6 +47,8 @@ nonisolated enum ProjectRunEndOutcome: Sendable, Equatable {
         var names: [String]
         /// The server doesn't let this Mac end any of them.
         var mayNotEnd: Bool
+        /// Of those with a name, in the same order.
+        var terminals: [String] = []
     }
 
     case ended(ProjectRunEnded)
@@ -171,7 +173,7 @@ nonisolated struct ProjectRunEndState: Sendable, Equatable {
     /// says that nobody joined or left; an End also takes what only has the run's label. The
     /// question can be up for long: an agent, or another client in control, that it didn't name
     /// for a terminal is asked about too.
-    private static func isCovered(_ now: ProjectEndSummary, by confirmed: ProjectEndSummary) -> Bool {
+    static func isCovered(_ now: ProjectEndSummary, by confirmed: ProjectEndSummary) -> Bool {
         guard now.runID == confirmed.runID, now.revision == confirmed.revision else { return false }
         return now.rows.allSatisfy { row in
             guard let shown = confirmed.rows.first(where: { $0.id == row.id }) else { return false }
@@ -279,15 +281,16 @@ nonisolated struct ProjectRunEndState: Sendable, Equatable {
     }
 
     private static func remaining(_ now: ProjectEndSummary) -> ProjectRunEndOutcome.Remaining {
-        .init(count: now.staying.count + now.hidden, names: now.staying.map(\.name), mayNotEnd: true)
+        .init(count: now.staying.count + now.hidden, names: now.staying.map(\.name), mayNotEnd: true, terminals: now.staying.map(\.terminal))
     }
 
     private static func remaining(_ response: RunEndResponse, of sent: ProjectEndSummary) -> ProjectRunEndOutcome.Remaining {
-        let names = Dictionary((sent.rows.map { ($0.slot, $0.name) } + sent.staying.map { ($0.slot, $0.name) }).compactMap { slot, name in slot.map { ($0, name) } },
+        let known = Dictionary((sent.rows.map { ($0.slot, $0.id, $0.name) } + sent.staying.map { ($0.slot, $0.terminal, $0.name) }).compactMap { slot, id, name in slot.map { ($0, (id: id, name: name)) } },
                                uniquingKeysWith: { first, _ in first })
+        let left = response.remaining.compactMap { known[$0] }
         let refusals = response.results.filter { response.remaining.contains($0.slot) }.map { $0.error?.code }
-        return .init(count: response.remaining.count, names: response.remaining.compactMap { names[$0] },
-                     mayNotEnd: refusals.allSatisfy { $0 == BelfryErrorCode.notPermitted || $0 == BelfryErrorCode.notFound })
+        return .init(count: response.remaining.count, names: left.map(\.name),
+                     mayNotEnd: refusals.allSatisfy { $0 == BelfryErrorCode.notPermitted || $0 == BelfryErrorCode.notFound }, terminals: left.map(\.id))
     }
 }
 

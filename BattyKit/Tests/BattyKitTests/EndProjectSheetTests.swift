@@ -8,10 +8,10 @@ import Testing
 /// The question before a Project ends (#1022), in a window that is never shown.
 @MainActor
 struct EndProjectSheetTests {
-    private static func request(rows: Int = 3) -> EndProjectRequest {
+    private static func request(rows: Int = 3, unsaved: Int = 0) -> EndProjectRequest {
         EndProjectRequest(id: UUID(), endID: UUID(), summary: ProjectEndSummary(
             project: "Batty", server: "cameron", runID: "run", revision: 1,
-            rows: (1...rows).map { .init(id: "t\($0)", slot: "s\($0)", name: "Tab \($0)", activity: .running("npm run dev")) }, staying: [], hidden: 0), reason: .asked)
+            rows: (1...rows).map { .init(id: "t\($0)", slot: "s\($0)", name: "Tab \($0)", activity: .running("npm run dev")) }, staying: [], hidden: 0, unsavedTabs: unsaved), reason: .asked)
     }
 
     private func window(_ sheet: EndProjectSheet) -> NSWindow {
@@ -44,7 +44,8 @@ struct EndProjectSheetTests {
     private func answers(to characters: String, _ keyCode: UInt16, _ flags: NSEvent.ModifierFlags = []) async throws -> [String] {
         var answers: [String] = []
         let clock = TestClock(), ready = AsyncMailbox<Void>()
-        let window = window(EndProjectSheet(request: Self.request(), onConfirm: { answers.append("end") }, onCancel: { answers.append("cancel") },
+        let window = window(EndProjectSheet(request: Self.request(unsaved: 2), onConfirm: { answers.append("end") }, onCancel: { answers.append("cancel") },
+                                            onUpdateProject: { answers.append("update") },
                                             clock: clock, onCanEnd: { ready.put(()) }))
         #expect(await clock.waitForSleepers(1))
         await clock.advance(by: EndProjectSheet.restBeforeEnd)

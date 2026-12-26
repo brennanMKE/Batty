@@ -615,6 +615,9 @@ project_close() {
   record "$1" session close --session "$session" --json
   wait_run 20 "Batty Beta has let the Project go" "$1-run" "len(d['connected']) == ${2:-0}"
 }
+# project_end <name> [--force]: ends it as an agent would.
+project_end() { local name=$1; shift; record "$name" remote terminate --project "$project" --server "test-loop-$(state kind)" "$@" --json; }
+ends_sent() { /usr/bin/tail -c "+$(( since + 1 ))" "$STREAM" 2>/dev/null | /usr/bin/grep -aF ":AppStateStore+ProjectEnd] end project $project_id " | /usr/bin/grep -aF ": sending, members "; }
 # Ends what runs of it, so that no later scenario meets it.
 project_over() { record_belfry "over-${1:-project}" project end "$project_id" --yes --json; }
 project_term() {  # project_term <list> <title>: the id and the Tab of the terminal with this name
@@ -1096,6 +1099,73 @@ print(json.dumps({"root": {"kind": "terminal", "tabs": [{"title": f"Tab {n} " + 
       [[ -z "$tab" ]] || record "closed-$one" tab close --tab "$tab" --json
     done
     kill -TERM "$holding"; trap - EXIT
+    project_over ;;
+  project-end)
+    # The other device's Tab is in use, so nothing ends without --force. Shells only: the Open
+    # after it starts them, and a command would need the user's yes.
+    second_device end
+    project_new end "$PROJECT_TABS"
+    project_file shells
+    other_device_starts
+    one=$(/usr/bin/python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["terminals"][0])' "$D/other.json")
+    [[ -n "$one" ]] || err "the other device started nothing"
+    /usr/bin/python3 -I "$HELPER" guard "$$" "${BELFRY:h}/remote-loop-holder" "$STATE/second-client" "$one" > "$D/holder.txt" 2> "$D/holder.err" < /dev/null &!
+    holder=$!
+    trap "kill -TERM $holder 2>/dev/null" EXIT
+    wait_run 20 "the other device controls its Tab" taken-run "len(d['connected']) == 1"
+    project_open first
+    project_live remote 3 1
+    project_server server
+    mark
+    project_end refused
+    project_server server-refused
+    /bin/cp "$D/holder.txt" "$D/holder-refused.txt"
+    project_end ended --force
+    project_server server-ended
+    # The app's log can be a moment late.
+    for n in {1..20}; do [[ -n "$(ends_sent)" ]] && break; sleep 0.5; done
+    ends_sent > "$D/sent.txt"
+    record remote-ended remote list --json
+    record ended-list list --json
+    wait_for 20 "the other device's stream has ended" /usr/bin/grep -q '^ended' "$D/holder.txt"
+    trap - EXIT
+    # At once, as somebody who wants a fresh start would.
+    project_open again
+    project_live remote-again 3
+    project_server server-again
+    project_close closed
+    project_over
+    real_server loop ;;
+  project-end-frozen)
+    project_new endfrozen "$PROJECT_TABS"
+    project_open first
+    project_live remote 3
+    project_server server
+    pid=$(state pid)
+    trap "kill -CONT $pid" EXIT
+    # Before anything is asked.
+    mark
+    kill -STOP "$pid" || err "SIGSTOP"
+    project_end frozen --force
+    kill -CONT "$pid"
+    wait_json 60 "Batty Beta reaches the server again" reached "not d.get('errors')" remote list --json
+    ends_sent > "$D/frozen-sent.txt"
+    project_server server-frozen
+    # And as soon as the End goes out. What the server did by then is chance, so
+    # remote-loop-check.py compares what was said with what runs.
+    mark
+    ( project_end midway --force ) &
+    one=$!
+    n=$(( SECONDS + 30 ))
+    until [[ -n "$(ends_sent)" ]]; do (( SECONDS < n )) || err "timeout: Batty Beta sends the End"; sleep 0.05; done
+    kill -STOP "$pid" || err "SIGSTOP"
+    sleep 8
+    kill -CONT "$pid"; trap - EXIT
+    wait $one
+    [[ -s "$D/midway.rc" ]] || err "timeout: the End was answered"
+    wait_json 60 "Batty Beta reaches the server again" reached-again "not d.get('errors')" remote list --json
+    ends_sent > "$D/midway-sent.txt"
+    project_server server-midway
     project_over ;;
   project-commands)
     # The server types into the login shell, whose history keeps it. So never on a Mac

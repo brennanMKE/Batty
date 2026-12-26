@@ -54,6 +54,10 @@ nonisolated struct ProjectEndSummary: Sendable, Equatable {
     var hidden: Int
     /// The Session's terminal Tabs that stay. Nil without a Session.
     var otherTabs: Int?
+    /// The Tabs that close and that were added to the run. No Update here saved them, but one on
+    /// another Mac may have. None without a Session here, or
+    /// for a Project that isn't saved on this Mac.
+    var unsavedTabs = 0
 
     var ids: Set<String> { Set(rows.map(\.id)) }
 
@@ -132,6 +136,9 @@ nonisolated extension ProjectEndSummary.Row {
         return activity == .idle ? 3 : 2
     }
 
+    /// Nothing is known that would be lost. What can't be told isn't idle.
+    var isIdle: Bool { order == 3 }
+
     /// Nil when nothing is known that would be lost.
     var detail: String? {
         var parts: [String] = []
@@ -150,6 +157,19 @@ nonisolated extension ProjectEndSummary.Row {
 }
 
 nonisolated extension ProjectEndSummary {
+    /// An End takes something with it that somebody may still need.
+    var isInUse: Bool { !rows.allSatisfy(\.isIdle) }
+
+    /// Whether an End takes nothing that wasn't in `listed`, or wasn't in use there. The question
+    /// is new each time, but a program may go by an old list, so programs and viewers count here
+    /// too. A program's title changes too often to count.
+    func isAsListed(_ listed: ProjectEndSummary) -> Bool {
+        ProjectRunEndState.isCovered(self, by: listed) && rows.allSatisfy { row in
+            guard let then = listed.rows.first(where: { $0.id == row.id }) else { return false }
+            return (row.activity == .idle || then.activity != .idle) && (row.otherViewers == 0 || then.otherViewers > 0)
+        }
+    }
+
     var title: String {
         String(localized: "End \u{201C}\(project)\u{201D} on \(server)?", comment: "The arguments are a Project's and a server's name")
     }
@@ -183,6 +203,14 @@ nonisolated extension ProjectEndSummary {
         if otherTabs == 1 { lines.append(String(localized: "The Session stays open with its other Tab.")) }
         if let otherTabs, otherTabs > 1 { lines.append(String(localized: "The Session stays open with its \(otherTabs) other Tabs.")) }
         return lines
+    }
+
+    var unsavedRemark: String? {
+        switch unsavedTabs {
+        case 0: nil
+        case 1: String(localized: "1 Tab was added since the Project started, and may not be saved in it.", comment: "End Project?: beside the button Update Project…")
+        default: String(localized: "\(unsavedTabs) Tabs were added since the Project started, and may not be saved in it.", comment: "End Project?: beside the button Update Project…")
+        }
     }
 
     var confirmTitle: String {

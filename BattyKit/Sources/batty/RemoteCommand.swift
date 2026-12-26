@@ -117,6 +117,19 @@ nonisolated enum RemoteCLI {
         })
     }
 
+    /// What ended goes to standard output, and what didn't, with why, to standard error.
+    static func projectEndText(_ reply: RemoteProjectEndReply) -> (stdout: String, stderr: String) {
+        let names = reply.ended.map { clean($0.name) }.joined(separator: ", ")
+        let ended = switch (reply.state, reply.ended.isEmpty) {
+        case (.ended, false): "Ended \"\(clean(reply.project))\" on \(clean(reply.server)): \(names)\n"
+        case (.ended, true): "Ended \"\(clean(reply.project))\" on \(clean(reply.server))\n"
+        case (_, false): "Ended: \(names)\n"
+        case (_, true): ""
+        }
+        let note = reply.note.map { "batty: \(clean($0))\n" } ?? ""
+        return (ended, note + lines(reply.remaining.map { [$0.id ?? "-", $0.name, $0.reason ?? "-"] }))
+    }
+
     private static func lines(_ rows: [[String]]) -> String {
         rows.map { $0.map(clean).joined(separator: "\t") + "\n" }.joined()
     }
@@ -511,19 +524,106 @@ struct RemoteTerminateCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "terminate",
         abstract: "End a terminal on a paired server and close any Tab here showing it.",
-        discussion: "The terminal's processes end and the server forgets it, so remote list no longer shows it. To stop watching without ending it, close its Tab (tab close)."
+        usage: usage(flags: .current),
+        discussion: helpDiscussion(flags: .current)
     )
 
+    /// The id is only optional where `--project` can take its place. Nil: the parser's own.
+    nonisolated static func usage(flags: FeatureFlags) -> String? {
+        flags.projectRuns ? nil : "batty remote terminate <id> [--server <server>] [--json]"
+    }
+
+    nonisolated static func helpDiscussion(flags: FeatureFlags) -> String {
+        "The terminal's processes end and the server forgets it, so remote list no longer shows it. To stop watching without ending it, close its Tab (tab close)."
+            + (flags.projectRuns ? "\n\n" + projectText : "")
+    }
+
+    /// Only where `FeatureFlags.projectRuns` is on, as `project open`'s.
+    nonisolated static let projectText = """
+        --project ends every terminal of a Project that runs on --server, as \
+        End Project in Batty does, and closes its Session. The saved Project \
+        stays. Batty shows no question for it, so it needs "Let agents open \
+        remote terminals as controller" in Settings.
+
+        Without --force nothing ends when an agent works in one of the \
+        terminals, somebody else controls or watches one, something runs in \
+        one, or that can't be told. The terminals are listed then, with the \
+        reason. If the Project has changed since that list, or something in \
+        it is newly in use, --force ends nothing either and lists it again. Use --force only when the user \
+        asks for it.
+
+        Exit status: 0 when the server has ended all of it. 4 when nothing \
+        ended, or not all of it; what still runs is listed. 5 when it may \
+        have ended: look at the server's list before you try again.
+        """
+
+    nonisolated static let projectHelp = "End every terminal of this running Project instead: its name or id. Needs --server."
+    nonisolated static let forceHelp = "With --project: end what is in use too."
+    nonisolated static let neitherMessage = "give a terminal id or --project"
+    nonisolated static let bothMessage = "give a terminal id or --project, not both"
+    nonisolated static let serverMessage = "--project needs --server"
+    nonisolated static let forceMessage = "--force goes with --project"
+    /// The app gives up after 60 s if it hasn't sent the End, and waits 120 s for the answer.
+    nonisolated static let projectTimeout: TimeInterval = 210
+
+    nonisolated static func visibility(flags: FeatureFlags) -> ArgumentVisibility { flags.projectRuns ? .default : .hidden }
+
     @Argument(help: "Terminal id (from remote list).")
-    var id: String
+    var id: String?
+
+    @Option(name: .long, help: ArgumentHelp(RemoteTerminateCommand.projectHelp, visibility: RemoteTerminateCommand.visibility(flags: .current)))
+    var project: String?
 
     @Option(name: .long, help: ArgumentHelp(stringLiteral: RemoteCLI.serverHelp))
     var server: String?
 
-    @Flag(name: .long, help: "Emit JSON (server, terminalID, closedTabID, note).")
+    @Flag(name: .long, help: ArgumentHelp(RemoteTerminateCommand.forceHelp, visibility: RemoteTerminateCommand.visibility(flags: .current)))
+    var force = false
+
+    @Flag(name: .long, help: ArgumentHelp(stringLiteral: RemoteTerminateCommand.jsonHelp(flags: .current)))
     var json = false
 
+    nonisolated static func jsonHelp(flags: FeatureFlags) -> String { "Emit JSON (\(jsonFields(flags: flags)))." }
+
+    nonisolated static func jsonFields(flags: FeatureFlags) -> String {
+        "server, terminalID, closedTabID, note" + (flags.projectRuns ? "; with --project server, project, projectID, state, ended, remaining, note" : "")
+    }
+
+    nonisolated func validate() throws { try validate(flags: .current) }
+
+    /// With the flag off, `--project` is left to `run`, which says that this build hasn't got it.
+    nonisolated func validate(flags: FeatureFlags) throws {
+        guard flags.projectRuns else {
+            if id == nil, project == nil { throw ValidationError("Missing expected argument '<id>'") }
+            return
+        }
+        if id != nil, project != nil { throw ValidationError(Self.bothMessage) }
+        if id == nil, project == nil { throw ValidationError(Self.neitherMessage) }
+        if force, project == nil { throw ValidationError(Self.forceMessage) }
+        if project != nil, server == nil { throw ValidationError(Self.serverMessage) }
+    }
+
+    /// Why it is refused before any XPC call (exit 1), or nil.
+    nonisolated func refusal(flags: FeatureFlags) -> String? {
+        guard !flags.projectRuns else { return nil }
+        return project != nil ? "--project isn't available in this build" : force ? "--force isn't available in this build" : nil
+    }
+
     nonisolated func run() throws {
+        if let refusal = refusal(flags: .current) {
+            fputs("batty: \(refusal)\n", stderr)
+            throw ExitCode.failure
+        }
+        if let project {
+            let request = RemoteTerminateRequest(server: server, project: project, force: force, callerPaneID: try resolveTargetPaneID(flag: nil))
+            let reply: RemoteProjectEndReply = try RemoteCLI.send(XPCVerb.remoteTerminate, request, json: json, timeout: Self.projectTimeout)
+            let text = RemoteCLI.projectEndText(reply)
+            if json { try RemoteCLI.printJSON(reply) } else { print(text.stdout, terminator: "") }
+            fputs(text.stderr, stderr)
+            if reply.exitCode != 0 { throw ExitCode(reply.exitCode) }
+            return
+        }
+        guard let id else { throw ValidationError(Self.neitherMessage) }
         let reply: RemoteTerminateReply = try RemoteCLI.send(XPCVerb.remoteTerminate, RemoteTerminateRequest(server: server, terminalID: id), json: json)
         if json {
             try RemoteCLI.printJSON(reply)
@@ -534,7 +634,19 @@ struct RemoteTerminateCommand: ParsableCommand {
 }
 
 extension RemoteTerminateCommand: CapabilitiesDescribable {
-    nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
-        CapabilitiesInputSchemaPayload(properties: ["id": idProperty, "server": serverProperty, "json": jsonFlagProperty("server, terminalID, closedTabID, note")], required: ["id"])
+    nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload { capabilitiesInputSchema(flags: .current) }
+
+    /// `project` and `force` aren't in the MCP tool (`MCPToolCatalog.cliOnly`).
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        var properties = ["id": idProperty, "server": serverProperty, "json": jsonFlagProperty(jsonFields(flags: flags))]
+        guard flags.projectRuns else { return CapabilitiesInputSchemaPayload(properties: properties, required: ["id"]) }
+        properties["id"] = CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: idProperty.description, required: false)
+        properties["project"] = CapabilitiesPropertyPayload(cliKind: .option, names: ["--project"], type: "string", description: projectHelp, required: false)
+        properties["force"] = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--force"], type: "boolean", description: forceHelp, required: false, defaultValue: "false")
+        return CapabilitiesInputSchemaPayload(properties: properties, conflicts: [
+            .exactlyOne(["id", "project"], description: neitherMessage),
+            .requires(parameter: "project", requiresParameter: "server", allowedValues: nil, allowsOmission: false, description: serverMessage),
+            .requires(parameter: "force", requiresParameter: "project", allowedValues: nil, allowsOmission: false, description: forceMessage),
+        ])
     }
 }

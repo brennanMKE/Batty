@@ -25,9 +25,11 @@
                 Paired Servers, also a Project that isn&rsquo;t saved on this Mac. Attach shows the same Tabs and starts nothing.
                 While nothing runs, the menus and the picker are as before. (#1133)</li>
                 <li><strong>End a whole Project on its server.</strong> End Project in the File menu, and in the Session&rsquo;s
-                menu in the Sidebar, first lists every terminal that would end, and says where an agent works, something is
+                menu in the Sidebar or, without a Session, from its row in the Open Project picker, first lists every terminal that would end, and says where an agent works, something is
                 running, or another Mac has control. Nothing ends until you click the End button. What the server doesn&rsquo;t
-                let your Mac end keeps running and is named. (#1022)</li>
+                let your Mac end keeps running and is named. <code>batty remote terminate --project</code> does the same for scripts
+                and agents, if you let them control remote terminals; without <code>--force</code> it ends nothing that is in use.
+                (#1022)</li>
                 <li><strong>Restart one ended Tab of a running Project.</strong> Tab &gt; Restart starts its terminal again in
                 the same place and with the same name. Batty shows its startup command first, unless you approved it
                 before. (#1135)</li>

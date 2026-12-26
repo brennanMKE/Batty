@@ -134,7 +134,7 @@ struct ProjectRunEndStepTests {
         // Some stay by right, so the others may just need their moment.
         let some = Answer.run(.success(Self.run("run", .running, revision: 1, "a", "b", "c")))
         #expect(after(some, .waited, .run(.success(Self.run("run", .running, revision: 1, "c"))), Self.looked(Self.summary(rows: [], staying: ["c"])), staying: ["c"])
-            == [.ask(.wait), .ask(.read), .ask(.look), .done(.partly(Self.all(), .init(count: 1, names: ["C"], mayNotEnd: true)))])
+            == [.ask(.wait), .ask(.read), .ask(.look), .done(.partly(Self.all(), .init(count: 1, names: ["C"], mayNotEnd: true, terminals: ["t-c"])))])
         // While they go, the server has them without a run.
         #expect(after(runs, .looked(.older([]), nil)).last == ended && after(runs, .looked(.notRunning(isLost: false), nil)).last == ended)
         #expect(after(runs, Self.looked(Self.summary("new"))).last == ended)
@@ -165,9 +165,9 @@ struct ProjectRunEndStepTests {
     @Test func whatStaysIsNamed() {
         let shown = Self.summary(staying: ["c"], hidden: 1)
         func outcome(_ response: RunEndResponse) -> Step? { steps(Self.sent(shown) + [.ended(.success(response))]).last }
-        #expect(outcome(Self.response(.running, refused: ["c", "x"])) == .done(.partly(Self.all(), .init(count: 2, names: ["C"], mayNotEnd: true))))
+        #expect(outcome(Self.response(.running, refused: ["c", "x"])) == .done(.partly(Self.all(), .init(count: 2, names: ["C"], mayNotEnd: true, terminals: ["t-c"]))))
         #expect(outcome(Self.response(.running, ended: ["a"], refused: ["b", "c"], code: BelfryErrorCode.internal))
-            == .done(.partly(Self.all(["a"]), .init(count: 2, names: ["B", "C"], mayNotEnd: false))))
+            == .done(.partly(Self.all(["a"]), .init(count: 2, names: ["B", "C"], mayNotEnd: false, terminals: ["t-b", "t-c"]))))
         // Neither ended nor anything left isn't an end.
         #expect(outcome(Self.response(.running)) == .ask(.read))
         #expect(steps([Self.looked(Self.summary(rows: [], staying: ["c"]))]) == [.done(.mayNotEnd)])

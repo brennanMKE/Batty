@@ -14,6 +14,8 @@ struct EndProjectRequest: Identifiable, Equatable {
     let endID: UUID
     let summary: ProjectEndSummary
     let reason: ProjectEndReason
+    /// The Session with the Tabs that aren't saved, for Update Project….
+    var unsavedIn: UUID?
 }
 
 /// An End Project from its request until what it ended is gone.
@@ -27,10 +29,56 @@ struct PendingProjectEnd {
     var state: ProjectRunEndState
     /// Runs once, with what the user has to know.
     var completion: Completion?
+    /// Set for `batty remote terminate --project`: no sheet and no sign-in page. In place of the
+    /// question its caller gets a refusal.
+    var program: ProgramProjectEnd?
     var openingSheet: Task<Void, Never>?
     var look: Task<ProjectRunOutcome, Never>?
     /// The user stopped waiting after the End was sent. It goes on, and shows nothing.
     var isUnwatched = false
+    /// Ends a program's request that wasn't sent in time.
+    var limit: Task<Void, Never>?
+}
+
+/// An End that a program asked for.
+struct ProgramProjectEnd {
+    /// `--force`: also what is in use.
+    var isForced: Bool
+    /// The Pane it was called from; nil outside Batty.
+    var caller: UUID?
+    /// What runs beside the run that was ended.
+    var besides: ProjectRunEndOutcome.Remaining?
+    /// Runs once, when nothing more is done: the caller may ask again at once.
+    var answer: (ProjectEndNews) -> Void
+}
+
+/// What came of an End Project.
+enum ProjectEndNews: Equatable {
+    case outcome(ProjectRunEndOutcome)
+    /// `left`, terminal → name, were told to end and still run after more than the server's signals
+    /// need. `remaining`, for a program, it wasn't told to end, or it refused.
+    case notEndedYet(ProjectRunEnded, left: [String: String], remaining: ProjectRunEndOutcome.Remaining? = nil)
+    /// For a program: what the user would have been asked about. No End was sent for it.
+    case refused(ProjectEndRefusal, ProjectEndSummary)
+
+    /// For the user.
+    func problem(project: String, server: String) -> ProjectRunProblem? {
+        switch self {
+        case .outcome(let outcome): .ofEnd(outcome, project: project, server: server)
+        case .notEndedYet(let ended, let left, let remaining):
+            left.isEmpty ? remaining.flatMap { .ofEnd(.partly(ended, $0), project: project, server: server) } : .notEndedYet(left.values.sorted(), server: server)
+        case .refused: nil
+        }
+    }
+}
+
+enum ProjectEndRefusal: Equatable {
+    /// Something runs, or nobody can tell, and `--force` wasn't given.
+    case inUse
+    /// It isn't what was listed, or what the look just before had.
+    case changed
+    /// An End was sent and got no answer, and these still run.
+    case unanswered
 }
 
 /// The terminals of an End that Batty stopped following while some may still run.
@@ -52,8 +100,8 @@ extension AppStateStore {
     /// Project brings the question forward. Call from an event handler.
     func requestEndProject(_ key: ProjectRunKey, from sessionID: UUID? = nil, completion: PendingProjectEnd.Completion? = nil) {
         if let (id, pending) = pendingProjectEnds.first(where: { $0.value.key == key }) {
-            if pending.state.isFinished {
-                // What it ended isn't gone yet.
+            if pending.state.isFinished || pending.program != nil {
+                // What it ended isn't gone yet, or `batty` is ending it.
                 completion?(.ofEnd(.ending, project: pending.name, server: pending.server.name))
                 return
             }
@@ -70,13 +118,50 @@ extension AppStateStore {
             completion?(nil)
             return
         }
-        let id = UUID()
-        let (state, step) = ProjectRunEndState.begin()
         let shown = sessionID.flatMap { session(id: $0) }.map { runningProjectName(of: $0) }
         let name = shown ?? projectStore.project(id: key.projectID)?.name
             ?? runningProjects.server(key.pin)?.rows.first { $0.id == key }?.look.name ?? RunningProjectLook.unnamed
-        pendingProjectEnds[id] = PendingProjectEnd(key: key, sessionID: sessionID, name: name, server: server, state: state, completion: completion)
-        logger.notice("end project \(key.projectID, privacy: .public) on \(server.logLabel, privacy: .public) requested")
+        beginEnd { PendingProjectEnd(key: key, sessionID: sessionID, name: name, server: server, state: $0, completion: completion) }
+    }
+
+    /// The same for a program, which asks nobody. The answer always comes. Nil when an End of this
+    /// Project is under way already, or the user is being asked about one. Cancelling the task, as
+    /// when `batty` is gone, stops an End that wasn't sent yet.
+    func endProjectForProgram(_ key: ProjectRunKey, name: String, on server: RemoteServerRef, isForced: Bool, caller: UUID? = nil) async -> ProjectEndNews? {
+        guard !pendingProjectEnds.values.contains(where: { $0.key == key }) else { return nil }
+        guard featureFlags.projectRuns, listedEndStillApplies(pin: key.pin) else { return .outcome(.cancelled) }
+        let (clock, id) = (remoteListWaitClock, UUID())
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { answer in
+                beginEnd(id) {
+                    PendingProjectEnd(key: key, name: name, server: server, state: $0,
+                                      program: ProgramProjectEnd(isForced: isForced, caller: caller) { answer.resume(returning: $0) })
+                }
+                // The caller waits for a limited time, and nothing may end after it was told that nothing did.
+                pendingProjectEnds[id]?.limit = Task { [weak self] in
+                    await clock.sleep(for: Self.programEndLimit)
+                    guard !Task.isCancelled else { return }
+                    self?.stopUnsentEnd(id)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.stopUnsentEnd(id) }
+        }
+    }
+
+    private func stopUnsentEnd(_ id: UUID) {
+        guard let pending = pendingProjectEnds[id], !pending.state.mayHaveEnded, !pending.state.isFinished else { return }
+        finish(id, with: .cancelled)
+    }
+
+    /// Until an End that a program asked for must have been sent.
+    static let programEndLimit: Duration = .seconds(60)
+
+    private func beginEnd(_ id: UUID = UUID(), _ make: (ProjectRunEndState) -> PendingProjectEnd) {
+        let (state, step) = ProjectRunEndState.begin()
+        let pending = make(state)
+        pendingProjectEnds[id] = pending
+        logger.notice("end project \(pending.key.projectID, privacy: .public) on \(pending.server.logLabel, privacy: .public) requested\(pending.program == nil ? "" : " by batty", privacy: .public)")
         projectEndTask = Task { await goOn(id, with: step) }
     }
 
@@ -136,7 +221,10 @@ extension AppStateStore {
             case .done(.ended(let ended)):
                 let beside = pending.state.besideTheRun
                 close(ended, of: pending.key, isAll: true, besides: Set(beside.map(\.terminal)))
-                if !beside.isEmpty { tell(id, .partly(ended, .init(count: beside.count, names: beside.map(\.name), mayNotEnd: true))) }
+                if !beside.isEmpty {
+                    let remaining = ProjectRunEndOutcome.Remaining(count: beside.count, names: beside.map(\.name), mayNotEnd: true, terminals: beside.map(\.terminal))
+                    if pending.program == nil { tell(id, .partly(ended, remaining)) } else { pendingProjectEnds[id]?.program?.besides = remaining }
+                }
                 await clearUp(id, ended, remaining: nil)
                 return
             case .done(.partly(let ended, let remaining)):
@@ -146,15 +234,24 @@ extension AppStateStore {
             case .done(let outcome):
                 finish(id, with: outcome)
                 return
+            case .ask(.confirm(let reason)) where pending.program != nil:
+                guard let next = answerForProgram(reason, id) else { return }
+                step = next
             case .ask(.confirm(let reason)):
                 show(reason, id)
                 return
             case .ask(let question):
-                guard endStillApplies(pending), !windows.isEmpty else {
+                guard endStillApplies(pending), pending.program != nil || !windows.isEmpty else {
                     finish(id, with: pending.state.stopped)
                     return
                 }
                 let answer = await answer(to: question, id, pending)
+                if case .looked(_, let summary?) = answer, let now = pendingProjectEnds[id], now.program?.isForced == false, now.state.confirmed != nil, summary.isInUse {
+                    // Somebody began to use it since the first look.
+                    refuse(.inUse, summary, id)
+                    finish(id, with: now.state.stopped)
+                    return
+                }
                 // Cancelled meanwhile. Nothing more is sent.
                 guard let next = pendingProjectEnds[id]?.state.next(answer) else { return }
                 step = next
@@ -162,10 +259,36 @@ extension AppStateStore {
         }
     }
 
+    /// In place of the question: yes, or a refusal that lists what the user would have seen. What
+    /// was listed for a caller is what its later `--force` may end. Without a list before it,
+    /// `--force` ends what the look found.
+    private func answerForProgram(_ reason: ProjectEndReason, _ id: UUID) -> ProjectRunEndStep? {
+        guard let pending = pendingProjectEnds[id], let program = pending.program, let summary = pending.state.shown else { return nil }
+        let refusal: ProjectEndRefusal? = switch reason {
+        case .asked where program.isForced: listedProjectEnds[pending.key]?[program.caller].map(summary.isAsListed) == false ? .changed : nil
+        case .asked: summary.isInUse ? .inUse : nil
+        case .changed: .changed
+        case .unanswered: .unanswered
+        }
+        if let refusal {
+            refuse(refusal, summary, id)
+        } else {
+            logger.notice("end project: batty may end it, forced \(program.isForced, privacy: .public)")
+        }
+        return pendingProjectEnds[id]?.state.next(.confirmed(refusal == nil))
+    }
+
+    private func refuse(_ refusal: ProjectEndRefusal, _ summary: ProjectEndSummary, _ id: UUID) {
+        guard let pending = pendingProjectEnds[id], let program = pending.program else { return }
+        listedProjectEnds[pending.key, default: [:]][program.caller] = summary
+        tell(id, .refused(refusal, summary))
+    }
+
     /// The sign-in, if the server needs one, and the turn. False when it is over.
     private func enter(_ id: UUID) async -> Bool {
         guard let pending = pendingProjectEnds[id] else { return false }
-        if remoteSignInNeeded(pin: pending.key.pin) != nil {
+        // A program never opens the page. The server then refuses, and that is its answer.
+        if pending.program == nil, remoteSignInNeeded(pin: pending.key.pin) != nil {
             guard await signInIfAsked(on: pending.server, stillWanted: { pendingProjectEnds[id] != nil }) else {
                 finish(id, with: .cancelled)
                 return false
@@ -223,12 +346,16 @@ extension AppStateStore {
             run: running.run, terminals: running.terminals, notJoined: running.notJoined,
             rights: .init(keyHash: device.keyHash, permissions: RemoteDevicePermissions(names: device.permissions)), own: own,
             project: pending.name, server: pending.server.name)
-        if let session = pending.sessionID.flatMap({ session(id: $0) }) {
+        if let session = shownSession(pending) {
             // Those beside the run have no part in whether it ends.
             let isAll = !summary.staying.contains { $0.slot != nil } && summary.hidden == 0
             let besides = Set(summary.staying.map(\.terminal))
-            let gone = Set(tabs(of: session, thatShow: summary.ids, ofRun: isAll ? summary.runID : nil, besides: besides).map(\.id))
+            let closing = tabs(of: session, thatShow: summary.ids, ofRun: isAll ? summary.runID : nil, besides: besides)
+            let gone = Set(closing.map(\.id))
             summary.otherTabs = terminalTabs(of: session).count { !gone.contains($0.id) }
+            if session.projectID == pending.key.projectID, projectStore.project(id: pending.key.projectID) != nil {
+                summary.unsavedTabs = closing.count(where: \.isAddedToRun)
+            }
         }
         return .looked(outcome, summary)
     }
@@ -245,13 +372,14 @@ extension AppStateStore {
             return
         }
         setEnding(false, pending.key)
-        window.pendingProjectEnds.append(EndProjectRequest(id: UUID(), endID: id, summary: summary, reason: reason))
+        window.pendingProjectEnds.append(EndProjectRequest(id: UUID(), endID: id, summary: summary, reason: reason,
+                                                             unsavedIn: summary.unsavedTabs > 0 ? shownSession(pending)?.id : nil))
         if auxiliaryWindowIsKey { activateWindow(window) }
     }
 
     /// While the server takes its time, before the question and after it.
     private func showEndingSheetSoon(_ id: UUID) {
-        guard let pending = pendingProjectEnds[id] else { return }
+        guard let pending = pendingProjectEnds[id], pending.program == nil else { return }
         withdrawEndSheet(id)
         pendingProjectEnds[id]?.openingSheet = openingSheet(id) { [weak self] in
             guard let now = self?.pendingProjectEnds[id], !now.isUnwatched else { return nil }
@@ -280,6 +408,11 @@ extension AppStateStore {
 
     private func sessions(on key: ProjectRunKey) -> [SessionRuntime] {
         windows.flatMap(\.sessions).filter { $0.run?.pin == key.pin && $0.run?.projectID == key.projectID }
+    }
+
+    /// The Session it was asked for, or the one here that shows the Project.
+    private func shownSession(_ pending: PendingProjectEnd) -> SessionRuntime? {
+        pending.sessionID.flatMap { session(id: $0) } ?? sessions(on: pending.key).first
     }
 
     private func terminalTabs(of session: SessionRuntime) -> [TabRuntime] { session.tree.allPanes.filter { $0.kind == .terminal }.flatMap(\.tabs) }
@@ -322,7 +455,7 @@ extension AppStateStore {
     private func clearUp(_ id: UUID, _ ended: ProjectRunEnded, remaining: ProjectRunEndOutcome.Remaining?) async {
         withdrawEndSheet(id)
         guard let pending = pendingProjectEnds[id] else { return }
-        if let remaining { tell(id, .partly(ended, remaining)) }
+        if let remaining, pending.program == nil { tell(id, .partly(ended, remaining)) }
         let target = pending.server.target
         var left = Set(ended.terminals.keys)
         var isKnown = false
@@ -340,9 +473,12 @@ extension AppStateStore {
             remoteTerminalRegistry.noteChanged(pin: pending.key.pin)
         }
         if !left.isEmpty, remaining == nil { leftProjectEnds[pending.key] = LeftProjectEnd(terminals: left) }
-        if isKnown, !left.isEmpty, remaining == nil {
+        if isKnown, !left.isEmpty, remaining == nil, pending.program?.besides == nil {
             logger.notice("end project: \(left.count, privacy: .public) terminals still run")
-            tell(id, .notEndedYet(ended.terminals.filter { left.contains($0.key) }.map(\.value).sorted(), server: pending.server.name))
+            tell(id, .notEndedYet(ended, left: ended.terminals.filter { left.contains($0.key) }))
+        }
+        if let program = pending.program, let rest = remaining ?? program.besides {
+            tell(id, .notEndedYet(ended, left: isKnown ? ended.terminals.filter { left.contains($0.key) } : [:], remaining: rest))
         }
         finish(id, with: .ended(ended))
     }
@@ -387,15 +523,19 @@ extension AppStateStore {
 
     // MARK: - Its end
 
-    private func tell(_ id: UUID, _ outcome: ProjectRunEndOutcome) {
+    private func tell(_ id: UUID, _ outcome: ProjectRunEndOutcome) { tell(id, .outcome(outcome)) }
+
+    private func tell(_ id: UUID, _ news: ProjectEndNews) {
         guard let pending = pendingProjectEnds[id] else { return }
-        tell(id, ProjectRunProblem.ofEnd(outcome, project: pending.name, server: pending.server.name))
+        pendingProjectEnds[id]?.completion = nil
+        // It stays a program's.
+        pendingProjectEnds[id]?.program?.answer = { _ in }
+        Self.deliver(news, to: pending)
     }
 
-    private func tell(_ id: UUID, _ problem: ProjectRunProblem?) {
-        guard let completion = pendingProjectEnds[id]?.completion else { return }
-        pendingProjectEnds[id]?.completion = nil
-        completion(problem)
+    private static func deliver(_ news: ProjectEndNews, to pending: PendingProjectEnd) {
+        pending.program?.answer(news)
+        pending.completion?(news.problem(project: pending.name, server: pending.server.name))
     }
 
     private func finish(_ id: UUID, with outcome: ProjectRunEndOutcome) {
@@ -405,11 +545,13 @@ extension AppStateStore {
         if case .failed(let why) = outcome { noteSignIn(neededBy: why, on: pending.server) }
         if case .notRunning = outcome { runningProjects.remove(pending.key) }
         if outcome == .unclear || pending.state.isUnanswered && outcome == .cancelled { leftProjectEnds[pending.key] = LeftProjectEnd(terminals: pending.state.sentFor) }
+        if let program = pending.program, case .ended = outcome { listedProjectEnds[pending.key]?[program.caller] = nil }
         setEnding(false, pending.key)
         pending.look?.cancel()
+        pending.limit?.cancel()
         projectRunTurns.leave(id)
         pendingProjectEnds[id] = nil
-        pending.completion?(ProjectRunProblem.ofEnd(outcome, project: pending.name, server: pending.server.name))
+        Self.deliver(.outcome(outcome), to: pending)
     }
 }
 

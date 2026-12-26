@@ -103,6 +103,33 @@ struct ProjectPickerRunningTests {
         #expect(m.openAction(optionHeld: false) == nil && m.attachAction(for: key(id)) == nil && m.hint == "Ending\u{2026}")
     }
 
+    @Test func endIsOfferedForAnUnsavedProject() {
+        let site = F.project("Site", on: F.cameron), theirs = UUID()
+        let m = F.model([site], servers: [F.answered(F.run(site.id), F.run(theirs))])
+        // For the row that was clicked, whatever is selected.
+        #expect(m.selection == .run(key(site.id)))
+        #expect(m.endAction(for: key(theirs)) == .end(key(theirs)) && m.endAction(for: key(site.id)) == .end(key(site.id)))
+        #expect(m.runSections[0].runs.allSatisfy(\.mayEnd) && m.endAction(for: key(theirs, F.gordon)) == nil && m.endAction(for: key(UUID())) == nil)
+        // Return never ends anything.
+        #expect(m.openAction(optionHeld: false) == .attach(key(site.id)))
+    }
+
+    @Test func endIsNotOfferedWhileEndingOrAway() {
+        let id = UUID()
+        func offered(_ server: ProjectPickerServer) -> Bool {
+            let m = F.model([], servers: [server])
+            #expect(m.runSections.first?.runs.map(\.id) == [key(id)])
+            return m.endAction(for: key(id)) != nil || m.runSections[0].runs[0].mayEnd
+        }
+        #expect(offered(F.answered(F.run(id))))
+        #expect(!offered(F.answered(F.run(id, state: .ending))))
+        #expect(!offered(F.server(F.cameron, .unknown, [F.run(id)])) && !offered(F.server(F.cameron, .signInRequired, [F.run(id)])))
+        // The server lets this Mac end nothing.
+        var watched = F.answered(F.run(id))
+        watched.mayEnd = false
+        #expect(!offered(watched))
+    }
+
     @Test func onlyBesideARunningOneACardSaysNotRunning() {
         let site = F.project("Site", on: F.cameron), here = F.project("Here")
         func notRunning(_ servers: ProjectPickerServer...) -> [String] { F.model([site, here], servers: servers).cards.filter(\.isNotRunning).map(\.name) }

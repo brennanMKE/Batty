@@ -162,7 +162,8 @@ enum ProjectOpenPresenter {
         end(ProjectRunKey(projectID: run.projectID, pin: run.pin), from: sessionID, in: store, showProblem: showProblem)
     }
 
-    private static func end(_ key: ProjectRunKey, from sessionID: UUID?, in store: AppStateStore, showProblem: @escaping ProblemAlert) {
+    /// The same without a Session, for the picker. A Session here that shows it closes with it.
+    static func end(_ key: ProjectRunKey, from sessionID: UUID? = nil, in store: AppStateStore, showProblem: @escaping ProblemAlert = problemAlert) {
         store.requestEndProject(key, from: sessionID) { problem in
             guard let problem else { return }
             logger.notice("end project: \(problem.title, privacy: .private)")
@@ -171,6 +172,18 @@ enum ProjectOpenPresenter {
                 end(key, from: sessionID, in: store, showProblem: showProblem)
             }
         }
+    }
+
+    /// Update Project… in the question before an End: the question goes, nothing ends, and the
+    /// Project Editor comes up as for the menu's Update.
+    static func updateInsteadOfEnding(
+        questionID: UUID, in store: AppStateStore,
+        update: @MainActor (SessionRuntime, UUID) -> Void
+    ) {
+        guard let request = store.windows.flatMap(\.pendingProjectEnds).first(where: { $0.id == questionID }) else { return }
+        store.cancelProjectEnd(questionID: questionID)
+        guard let session = request.unsavedIn.flatMap({ store.session(id: $0) }), let projectID = session.projectID else { return }
+        update(session, projectID)
     }
 
     /// Restart for the ended Tab `tabID`: says why its terminal didn't start. Try Again looks at the

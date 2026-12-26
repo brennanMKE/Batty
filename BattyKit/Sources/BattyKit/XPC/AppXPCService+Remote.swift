@@ -33,6 +33,7 @@ extension AppXPCService {
             return remoteReply(await store.remoteAttachForCLI(request))
         case XPCVerb.remoteTerminate:
             guard let request = decode(RemoteTerminateRequest.self) else { return malformed }
+            if let project = request.project { return remoteReply(await store.remoteEndProjectForCLI(project, server: request.server, isForced: request.force == true, caller: request.callerPaneID)) }
             return remoteReply(await store.remoteTerminateForCLI(request))
         case XPCVerb.remoteSet:
             guard let request = decode(RemoteSetRequest.self) else { return malformed }

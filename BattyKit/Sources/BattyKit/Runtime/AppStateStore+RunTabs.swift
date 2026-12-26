@@ -128,14 +128,21 @@ extension AppStateStore {
     func endProjectServer(_ session: SessionRuntime) -> RemoteServerRef? {
         guard canDetach(session), let run = session.run, heldRemoteLayout?.holds(sessionID: session.id) != true,
               let server = remoteServerDirectory.servers.first(where: { $0.pin == run.pin }) else { return nil }
-        if let access = remoteTerminalRegistry.snapshots[run.pin]?.access, access.deviceKeyHash != nil, !access.permissions.contains(.controlOwn) { return nil }
-        return server
+        return mayEndProjects(on: run.pin) ? server : nil
+    }
+
+    /// False when the server is known to let this Mac end no terminal.
+    func mayEndProjects(on pin: String) -> Bool {
+        guard let access = remoteTerminalRegistry.snapshots[pin]?.access, access.deviceKeyHash != nil else { return true }
+        return access.permissions.contains(.controlOwn)
     }
 
     func canEndProject(_ session: SessionRuntime) -> Bool { endProjectServer(session) != nil }
 
-    static func endProjectTitle(on server: RemoteServerRef) -> String {
-        String(localized: "End Project on \(server.name)\u{2026}", comment: "Menu item that ends all terminals of a Project on a server, after a question; the argument is the server's name")
+    static func endProjectTitle(on server: RemoteServerRef) -> String { endProjectTitle(on: server.name) }
+
+    static func endProjectTitle(on server: String) -> String {
+        String(localized: "End Project on \(server)\u{2026}", comment: "Menu item that ends all terminals of a Project on a server, after a question; the argument is the server's name")
     }
 
     /// Closes the Session and ends nothing on the server, which isn't even

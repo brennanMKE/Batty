@@ -2,6 +2,7 @@
 
 import AppKit
 @testable import BattyKit
+import BattyXPCCore
 import BelfryIdentity
 import BelfryProtocol
 import Foundation
@@ -205,6 +206,103 @@ struct ProjectEndTests {
             #expect(try #require(f.questions.first).summary.rows.map(\.id).suffix(2) == [added, "old"])
             try await f.confirm()
             #expect(await f.running().isEmpty && f.told == [nil] && f.w.sessions.isEmpty)
+        }
+    }
+
+    // MARK: - From the picker
+
+    /// End Project of a row in the picker, up to the question.
+    private func endFromPicker(_ f: Fixture) async throws {
+        _ = await f.store.runningProjects.ask(f.key.pin).value
+        let model = ProjectPickerModel(projects: f.store.projectStore.projects, openProjectIDs: f.store.openProjectIDs, homeDirectory: "/Users/test",
+                                       remoteServers: f.store.remoteServerDirectory.servers, servers: f.store.projectPickerServers())
+        #expect(model.endAction(for: f.key) == .end(f.key))
+        ProjectOpenPresenter.end(f.key, in: f.store, showProblem: { problem, _ in f.told.append(problem) })
+        await awaitTaskBounded(f.store.projectEndTask)
+    }
+
+    @Test(arguments: [true, false]) func endWithoutASessionOpensNone(isSaved: Bool) async throws {
+        try await withOpen { f, session in
+            f.store.detachProject(sessionID: session.id)
+            if !isSaved { try f.store.projectStore.delete(id: f.w.id) }
+            #expect(f.w.sessions.isEmpty)
+            try await endFromPicker(f)
+            let question = try #require(f.questions.first)
+            #expect(question.summary.title == "End \u{201C}Batty\u{201D} on cameron?" && question.summary.rows.count == 3 && question.summary.remarks.isEmpty)
+            #expect(question.summary.unsavedRemark == nil && question.unsavedIn == nil)
+            // Nothing without a yes, here either.
+            f.store.cancelProjectEnd(questionID: question.id)
+            #expect(await f.running().count == 3)
+            try await endFromPicker(f)
+            try await f.confirm()
+            #expect(await f.running().isEmpty && f.ends == 1 && f.told.isEmpty && f.w.sessions.isEmpty)
+            #expect(f.store.projectPickerServers().flatMap(\.rows).isEmpty)
+        }
+    }
+
+    /// A Project that isn't saved here has its row also while it is open.
+    @Test func endFromThePickerClosesTheOpenSession() async throws {
+        try await withOpen { f, session in
+            try f.store.projectStore.delete(id: f.w.id)
+            let window = try f.w.f.window(of: session)
+            window.setSelectedSession(id: session.id)
+            let local = try #require(f.store.newLocalTab(in: window))
+            try await endFromPicker(f)
+            // It says what stays, as from the Session itself.
+            #expect(try #require(f.questions.first).summary.remarks == ["The Session stays open with its other Tab."])
+            f.store.cancelProjectEnd(questionID: try #require(f.questions.first).id)
+            window.closeTab(id: local.id)
+            try await endFromPicker(f)
+            #expect(try #require(f.questions.first).summary.remarks.isEmpty)
+            try await f.confirm()
+            #expect(f.w.sessions.isEmpty && f.told.isEmpty)
+            #expect(await f.running().isEmpty)
+        }
+    }
+
+    // MARK: - Tabs that aren't saved
+
+    @Test func unsavedTabsAreNamed() async throws {
+        try await withOpen { f, session in
+            await f.request(from: session)
+            #expect(try #require(f.questions.first).summary.unsavedRemark == nil)
+            f.store.cancelProjectEnd(questionID: try #require(f.questions.first).id)
+            let all = tabs(session)
+            all[1].isAddedToRun = true
+            await f.request(from: session)
+            #expect(try #require(f.questions.first).summary.unsavedRemark == "1 Tab was added since the Project started, and may not be saved in it.")
+            f.store.cancelProjectEnd(questionID: try #require(f.questions.first).id)
+            all[2].isAddedToRun = true
+            // Also from the picker, for the Session that shows it.
+            await f.request()
+            let question = try #require(f.questions.first)
+            #expect(question.summary.unsavedRemark == "2 Tabs were added since the Project started, and may not be saved in it." && question.unsavedIn == session.id)
+            f.store.cancelProjectEnd(questionID: question.id)
+            // There is nothing to update for one that isn't saved here.
+            try f.store.projectStore.delete(id: f.w.id)
+            await f.request(from: session)
+            #expect(try #require(f.questions.first).summary.unsavedRemark == nil && f.questions.first?.unsavedIn == nil)
+        }
+    }
+
+    @Test func updateProjectEndsNothing() async throws {
+        try await withOpen { f, session in
+            tabs(session)[1].isAddedToRun = true
+            let alive = await f.running()
+            await f.request(from: session)
+            let question = try #require(f.questions.first)
+            var updated: [UUID] = []
+            @MainActor func update() {
+                ProjectOpenPresenter.updateInsteadOfEnding(questionID: question.id, in: f.store) { updated += [$0.id, $1] }
+            }
+            update()
+            #expect(updated == [session.id, f.w.id] && f.questions.isEmpty && f.told == [nil] && f.store.pendingProjectEnds.isEmpty)
+            // Neither button of a question that is gone does anything.
+            update()
+            f.store.confirmProjectEnd(questionID: question.id)
+            await awaitTaskBounded(f.store.projectEndTask)
+            #expect(updated.count == 2 && f.ends == 0 && f.w.sessions.count == 1)
+            #expect(await f.running() == alive)
         }
     }
 
@@ -606,6 +704,367 @@ struct ProjectEndTests {
         }
     }
 
+    // MARK: - batty remote terminate --project
+
+    /// Agents may control remote terminals, and nothing runs in the shells.
+    private func forAgents(_ f: Fixture) async {
+        f.w.f.defaults.set(true, forKey: SettingsPreference.remoteAgentControlKey)
+        for id in await f.running() { f.harness.provider.change(id) { ($0.pid, $0.foregroundPid) = (10, 10) } }
+    }
+
+    private func terminate(_ f: Fixture, _ project: String = "batty", force: Bool = false, from caller: UUID? = nil) async -> Result<RemoteProjectEndReply, RemoteErrorPayload> {
+        await f.store.remoteEndProjectForCLI(project, server: "cameron", isForced: force, caller: caller)
+    }
+
+    private func refusal(_ result: Result<RemoteProjectEndReply, RemoteErrorPayload>) -> RemoteErrorPayload? {
+        if case .failure(let error) = result { error } else { nil }
+    }
+
+    @Test func terminateProjectEndsAnIdleOne() async throws {
+        try await withOpen { f, _ in
+            await forAgents(f)
+            let all = await f.running()
+            let reply = try await terminate(f).get()
+            #expect(reply.state == .ended && reply.exitCode == 0 && reply.project == "Batty" && reply.projectID == f.w.id && reply.server == "cameron")
+            #expect(reply.ended.map(\.name) == ["Server", "Shell", "Tests"] && Set(reply.ended.compactMap(\.id)) == Set(all) && reply.remaining.isEmpty && reply.note == nil)
+            #expect(await f.running().isEmpty)
+            #expect(f.w.sessions.isEmpty && f.ends == 1 && f.w.openings.isEmpty && f.questions.isEmpty && f.store.pendingProjectEnds.isEmpty)
+        }
+    }
+
+    @Test func terminateProjectRefusesWithoutForce() async throws {
+        try await withOpen { f, _ in
+            await forAgents(f)
+            let all = await f.running(), provider = f.harness.provider
+            let uses: [(inout TerminalInfo) -> Void] = [
+                { ($0.foregroundPid, $0.title) = (11, "npm run dev") }, { $0.pid = nil }, { $0.observerCount = 2 }, { $0.controller = "MacBook" }, { $0.purpose = .agent },
+            ]
+            let reasons = ["Something is running: npm run dev", "Can't tell whether something is running", "2 other viewers", "Controlled from MacBook", "An agent is working in it"]
+            for (use, reason) in zip(uses, reasons) {
+                let before = try #require(await provider.terminals().first { $0.id == all[1] })
+                provider.change(all[1], use)
+                let reply = try await terminate(f).get()
+                #expect(reply.state == .running && reply.exitCode == 4 && reply.ended.isEmpty && Set(reply.remaining.compactMap(\.id)) == Set(all))
+                let first = try #require(reply.remaining.first)
+                #expect(first.id == all[1] && first.reason == reason, "what is in use comes first")
+                #expect(reply.note == "\"Batty\" is in use on cameron, so nothing was ended. With --force 3 terminals would end, with everything that runs in them.")
+                provider.change(all[1]) { $0 = before }
+            }
+            #expect(await f.running() == all)
+            #expect(f.ends == 0 && f.w.sessions.count == 1 && f.w.sessions[0].isEndingRun == false && f.questions.isEmpty && f.store.pendingProjectEnds.isEmpty && f.store.projectRunTurns.waitingCount == 0)
+            provider.change(all[1], uses[0])
+            #expect(try await terminate(f).get().state == .running)
+            #expect(try await terminate(f, force: true).get().state == .ended)
+            #expect(await f.running().isEmpty)
+            #expect(f.ends == 1 && f.w.sessions.isEmpty)
+        }
+    }
+
+    @Test func aListNamesTheTabsThatAreNotSaved() async throws {
+        try await withOpen { f, session in
+            f.w.f.defaults.set(true, forKey: SettingsPreference.remoteAgentControlKey)
+            tabs(session)[1].isAddedToRun = true
+            let note = try await terminate(f).get().note
+            #expect(note?.hasSuffix(" 1 Tab was added since the Project started, and may not be saved in it.") == true)
+        }
+    }
+
+    /// Between the first look and the End.
+    @Test func terminateProjectLooksAgainBeforeItEnds() async throws {
+        try await withOpen { f, _ in
+            await forAgents(f)
+            let one = try #require(await f.running().first), provider = f.harness.provider
+            var looks = 0
+            f.hook.body = { call in
+                if call.kind == "device" {
+                    looks += 1
+                    if looks == 1 { provider.change(one) { $0.foregroundPid = 11 } }
+                }
+                return nil
+            }
+            let reply = try await terminate(f).get()
+            #expect(reply.state == .running && f.ends == 0 && looks == 2)
+            #expect(reply.remaining.first?.id == one && reply.remaining.first?.reason?.hasPrefix("Something is running") == true)
+            #expect(await f.running().count == 3)
+        }
+    }
+
+    /// What was listed is what `--force` may end.
+    @Test func forceEndsNoOtherRunThanTheOneListed() async throws {
+        try await withOpen { f, _ in
+            f.w.f.defaults.set(true, forKey: SettingsPreference.remoteAgentControlKey)
+            let first = try await terminate(f).get()
+            #expect(first.state == .running)
+            // Another Mac ends it and starts it again.
+            let run = try await f.run(), project = try f.w.stored(), harness = f.harness
+            _ = await harness.call(.runEnd(harness.target, projectID: f.projectID, membersRevision: run.membersRevision))
+            let opener = ProjectRunOpener(projectID: project.id, server: RemoteServerRef(pin: f.key.pin, name: "cameron"), calls: RunCallProxy { await harness.call($0) }, clock: PollClock()) { _ in }
+            _ = await opener.look()
+            _ = await opener.start(try ProjectRunDefinition.make(project), of: project)
+            let other = await f.running()
+            let second = try await terminate(f, force: true).get()
+            #expect(second.state == .running && second.exitCode == 4 && Set(second.remaining.compactMap(\.id)) == Set(other) && f.ends == 0)
+            #expect(second.note == "\"Batty\" changed on cameron since it was looked at, so nothing was ended. This is what runs now.")
+            // An agent that came since the list is a change too.
+            harness.provider.change(other[0]) { $0.purpose = .agent }
+            #expect(try await terminate(f, force: true).get().remaining.first?.reason?.hasPrefix("An agent is working in it") == true)
+            #expect(await f.running() == other)
+            #expect(try await terminate(f, force: true).get().state == .ended)
+            #expect(await f.running().isEmpty && f.ends == 1 && f.store.listedProjectEnds[f.key]?.isEmpty == true)
+        }
+    }
+
+    /// The list can be old: what was idle in it may have a program or a viewer by now.
+    @Test func forceEndsNothingThatIsNewlyInUse() async throws {
+        try await withOpen { f, _ in
+            await forAgents(f)
+            let all = await f.running(), provider = f.harness.provider
+            provider.change(all[0]) { ($0.foregroundPid, $0.title) = (11, "npm run dev") }
+            #expect(try await terminate(f).get().state == .running)
+            let news: [(inout TerminalInfo) -> Void] = [{ $0.foregroundPid = 12 }, { $0.observerCount = 2 }]
+            for (new, reason) in zip(news, ["Something is running", "2 other viewers"]) {
+                provider.change(all[1], new)
+                let reply = try await terminate(f, force: true).get()
+                #expect(reply.state == .running && reply.note?.contains("changed on cameron since it was looked at") == true)
+                #expect(reply.remaining.first { $0.id == all[1] }?.reason?.contains(reason) == true)
+            }
+            #expect(f.ends == 0)
+            #expect(await f.running() == all)
+            // The same program with another title, and what stopped meanwhile, are no news.
+            provider.change(all[0]) { $0.title = "npm run dev (2)" }
+            provider.change(all[1]) { $0.observerCount = 0 }
+            #expect(try await terminate(f, force: true).get().state == .ended)
+        }
+    }
+
+    /// The list of one agent is no permission for another's older one.
+    @Test func eachCallerHasItsOwnList() async throws {
+        try await withOpen { f, _ in
+            await forAgents(f)
+            let (first, second) = (UUID(), UUID())
+            f.harness.provider.change(await f.running()[0]) { $0.foregroundPid = 11 }
+            #expect(try await terminate(f, from: first).get().remaining.count == 3)
+            try await f.add("Extra")
+            #expect(try await terminate(f, from: second).get().remaining.count == 4)
+            let reply = try await terminate(f, force: true, from: first).get()
+            #expect(reply.state == .running && reply.remaining.count == 4 && f.ends == 0)
+            #expect(try await terminate(f, force: true, from: second).get().state == .ended)
+        }
+    }
+
+    /// The user ended it here meanwhile, and started it again.
+    @Test func aListIsNoPermissionForTheNextRun() async throws {
+        try await withOpen { f, session in
+            await forAgents(f)
+            f.harness.provider.change(await f.running()[0]) { $0.foregroundPid = 11 }
+            #expect(try await terminate(f).get().state == .running)
+            await f.request(from: session)
+            try await f.confirm()
+            #expect(refusal(await terminate(f, force: true))?.message.contains("Nothing was ended.") == true)
+            _ = await f.w.open(answer: .run(rememberApproval: true))
+            let next = await f.running()
+            let reply = try await terminate(f, force: true).get()
+            #expect(next.count == 3 && reply.state == .running && Set(reply.remaining.compactMap(\.id)) == Set(next) && f.ends == 1)
+            #expect(await f.running() == next)
+        }
+    }
+
+    /// After the last look, so that the server refuses.
+    @Test func aChangeAtTheLastMomentEndsNothingForAProgramEither() async throws {
+        try await withOpen { f, _ in
+            await forAgents(f)
+            f.hook.body = { call in
+                guard call.kind == "runEnd", f.ends == 1 else { return nil }
+                _ = try? await f.add("Extra")
+                return nil
+            }
+            let reply = try await terminate(f, force: true).get()
+            #expect(reply.state == .running && reply.remaining.count == 4 && f.ends == 1 && reply.note?.contains("nothing was ended") == true)
+            #expect(await f.running().count == 4)
+        }
+    }
+
+    @Test func terminateProjectNamesWhatStays() async throws {
+        try await withOpen { f, session in
+            let deploy = try await f.add("Deploy", by: try f.harness.otherMac())
+            await forAgents(f)
+            let reply = try await terminate(f).get()
+            #expect(reply.state == .running && reply.exitCode == 4 && reply.ended.map(\.name) == ["Server", "Shell", "Tests"])
+            #expect(reply.remaining == [.init(id: deploy, name: "Deploy", reason: "cameron doesn't let this Mac end it")])
+            #expect(reply.note == "1 terminal of \u{201C}Batty\u{201D} still runs on cameron: Deploy. cameron doesn't let this Mac end it.")
+            #expect(await f.running() == [deploy])
+            #expect(refusal(await terminate(f, force: true))?.message.hasPrefix("cameron doesn't let this Mac end this Project's terminals. Nothing was ended.") == true)
+        }
+    }
+
+    @Test func terminateProjectSaysWhatHasNotEndedYet() async throws {
+        try await withOpen { f, session in
+            await forAgents(f)
+            f.store.remoteForgetClock = GoneClock { _ in }
+            let slow = terminals(session)[1]
+            f.harness.provider.delayExits(of: [slow])
+            let reply = try await terminate(f).get()
+            #expect(reply.state == .running && reply.exitCode == 4 && reply.ended.map(\.name) == ["Server", "Shell"])
+            #expect(reply.remaining == [.init(id: slow, name: "Tests", reason: "told to end, and still running")])
+        }
+    }
+
+    /// The exit code says that it isn't known, and nothing is sent again.
+    @Test(arguments: [true, false]) func anEndWithoutAnAnswerIsUnknownToAProgram(serverAnswersAgain: Bool) async throws {
+        try await withOpen { f, _ in
+            await forAgents(f)
+            f.hook.body = { call in
+                guard f.ends > 0, call.kind == "runEnd" || !serverAnswersAgain else { return nil }
+                return .failure(RunCallProxy.lost)
+            }
+            let reply = try await terminate(f, force: true).get()
+            #expect(reply.state == .unknown && reply.exitCode == 5 && reply.ended.isEmpty && f.ends == 1)
+            if serverAnswersAgain {
+                #expect(reply.remaining.count == 3 && reply.note?.hasPrefix("cameron didn't answer. These still ran a moment later, but the request may still arrive.") == true)
+            } else {
+                #expect(reply.remaining.isEmpty && reply.note?.hasPrefix("Batty got no clear answer from cameron, so the Project may have ended there.") == true)
+            }
+            #expect(f.store.leftProjectEnds[f.key] != nil && f.store.pendingProjectEnds.isEmpty && f.w.openings.isEmpty && f.w.sessions.count == 1)
+        }
+    }
+
+    @Test func terminateProjectOfAnAbsentServerEndsNothing() async throws {
+        try await withOpen { f, _ in
+            await forAgents(f)
+            f.hook.body = { _ in .failure(GatewayCallError.transport(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost, message: "")) }
+            let error = try #require(refusal(await terminate(f, force: true)))
+            #expect(error.message == "Can't reach cameron. Nothing was ended." && error.exitCode == 4 && f.ends == 0)
+        }
+    }
+
+    @Test func anUnsavedProjectIsFoundByItsRun() async throws {
+        try await withOpen { f, session in
+            await forAgents(f)
+            try f.store.projectStore.delete(id: f.w.id)
+            #expect(refusal(await terminate(f, "Other"))?.message == "no Project named \"Other\" is saved here or runs on cameron")
+            // A saved one that doesn't run has the same name: nobody knows which is meant.
+            var other = Project(name: "BATTY", rootPath: "/", layout: .preset(.singlePane))
+            try f.store.projectStore.upsert(other)
+            let both = try #require(refusal(await terminate(f, force: true)))
+            #expect(both.kind == RemoteErrorPayload.ambiguousKind && both.message.contains(f.w.id.uuidString) && both.message.contains(other.id.uuidString))
+            #expect(await f.running().count == 3 && f.ends == 0)
+            #expect(try await terminate(f, f.projectID).get().state == .ended)
+            // A name that looks like an id is one only when nothing has that id.
+            other.name = UUID().uuidString
+            try f.store.projectStore.upsert(other)
+            #expect(refusal(await terminate(f, other.name))?.message.hasPrefix("\u{201C}\(other.name)\u{201D} isn't running on cameron") == true)
+            other.name = "Else"
+            try f.store.projectStore.upsert(other)
+            #expect(refusal(await terminate(f, "else"))?.message == "\u{201C}Else\u{201D} isn't running on cameron any more. Nothing was ended.")
+            #expect(refusal(await terminate(f))?.kind == RemoteErrorPayload.projectNotFoundKind)
+        }
+    }
+
+    /// The question in the app is the user's to answer.
+    @Test func aProgramNeverAnswersTheUsersQuestion() async throws {
+        try await withOpen { f, session in
+            await forAgents(f)
+            await f.request(from: session)
+            let question = try #require(f.questions.first)
+            let message = "Batty is ending \"Batty\" on cameron already, or asks the user about it. This command ended nothing."
+            #expect(refusal(await terminate(f, force: true))?.message == message)
+            #expect(f.questions == [question] && f.ends == 0 && f.told.isEmpty)
+            f.store.cancelProjectEnd(questionID: question.id)
+            // And a click during the program's End opens no question.
+            f.told = []
+            var duringTheLook: [String?] = []
+            f.hook.body = { call in
+                if call.kind == "device", duringTheLook.isEmpty {
+                    f.store.requestEndProject(f.key, from: session.id) { f.told.append($0) }
+                    duringTheLook = f.told.map { $0?.title } + ["asked"]
+                }
+                return nil
+            }
+            #expect(try await terminate(f).get().state == .ended)
+            #expect(duringTheLook == ["cameron is still ending this Project.", "asked"] && f.questions.isEmpty && f.ends == 1)
+        }
+    }
+
+    @Test func aProgramNeedsTheSettingForAgents() async throws {
+        try await withOpen { f, _ in
+            await forAgents(f)
+            f.w.f.defaults.set(false, forKey: SettingsPreference.remoteAgentControlKey)
+            let before = f.w.calls.calls.count
+            for force in [false, true] {
+                let error = try #require(refusal(await terminate(f, force: force)))
+                #expect(error.kind == RemoteErrorPayload.agentControlOffKind && error.exitCode == 4 && error.message.contains("Let agents open remote terminals as controller"))
+            }
+            f.w.f.defaults.set(true, forKey: SettingsPreference.remoteAgentControlKey)
+            #expect(refusal(await f.store.remoteEndProjectForCLI("Batty", server: nil, isForced: true))?.message == "--project needs --server")
+            #expect(f.w.calls.calls.count == before)
+            #expect(await f.running().count == 3)
+        }
+    }
+
+    /// An Open that asks the user has the turn. Nothing may end after the caller was told no.
+    @Test func aProgramThatWaitsTooLongEndsNothingLater() async throws {
+        try await withOpen { f, _ in
+            await forAgents(f)
+            let open = UUID()
+            let isTaken = f.store.projectRunTurns.take(f.key, for: open)
+            #expect(isTaken)
+            // The question before it is answered at once, so that only the wait for the turn is left.
+            f.hook.body = { $0.kind == "runs" ? .success(.runs(RunList(runs: []))) : nil }
+            let waiting = Task { await terminate(f, force: true) }
+            await awaitTerminalStatePublish(maxTurns: 400) { f.store.projectRunTurns.waitingCount == 1 }
+            #expect(await f.w.clock.waitForSleepers(1))
+            await f.w.clock.advance(by: AppStateStore.programEndLimit)
+            let error = try #require(refusal(await waiting.value))
+            #expect(error.message == "Batty couldn't ask cameron in time, or Remote Terminals was turned off. Nothing was ended.")
+            f.store.projectRunTurns.leave(open)
+            await awaitTaskBounded(f.store.projectEndTask)
+            #expect(await f.running().count == 3 && f.ends == 0 && f.store.pendingProjectEnds.isEmpty)
+        }
+    }
+
+    /// Somebody interrupts `batty` while its request waits.
+    @Test(arguments: [true, false]) func aProgramThatIsGoneEndsNothingLater(isForced: Bool) async throws {
+        try await withOpen { f, _ in
+            await forAgents(f)
+            let connection = NSXPCConnection(listenerEndpoint: NSXPCListener.anonymous().endpoint), registry = AppXPCConnectionRegistry()
+            registry.register(connection)
+            let service = AppXPCService(store: { f.store }, connectionRegistry: registry)
+            let request = RemoteTerminateRequest(server: "cameron", project: "Batty", force: isForced)
+            let data = try JSONEncoder().encode(XPCRequest(verb: XPCVerb.remoteTerminate, payload: try JSONEncoder().encode(request)))
+            // While Batty asks the server.
+            f.hook.body = { call in
+                if call.kind == "device" { registry.unregister(id: ObjectIdentifier(connection)) }
+                return nil
+            }
+            let answer: Data = await withCheckedContinuation { reply in
+                service.perform(data, connectionID: ObjectIdentifier(connection)) { reply.resume(returning: $0) }
+            }
+            let response = try JSONDecoder().decode(XPCResponse.self, from: answer)
+            #expect(!response.ok && response.error?.contains("Nothing was ended.") == true)
+            await awaitTaskBounded(f.store.projectEndTask)
+            #expect(f.ends == 0 && f.store.pendingProjectEnds.isEmpty && f.store.projectRunTurns.waitingCount == 0)
+            #expect(await f.running().count == 3)
+        }
+    }
+
+    @Test func aProgramSeesNoSignInPage() async throws {
+        let signIn = GatewaySignInNeeded(account: FakeOIDCServer.account, serverName: "cameron", recent: true, appUnavailable: false)
+        let w = try World(pin: "aa11", calls: RunCallProxy { call in
+            // As a server that a page would be opened for.
+            guard case .info = call else { return .failure(.signInRequired(signIn)) }
+            return .success(.info(ServerInfo(name: "cameron", serverVersion: "1", keyHash: "aa11", account: FakeOIDCServer.account, platform: EndToEndHarness.platform, capabilities: [])))
+        })
+        defer { w.tearDown() }
+        w.f.defaults.set(true, forKey: SettingsPreference.remoteAgentControlKey)
+        let kit = SignInKit()
+        w.store.accountSignIn = kit.store
+        for _ in 0..<2 {
+            let error = try #require(refusal(await w.store.remoteEndProjectForCLI("Batty", server: "cameron", isForced: true)))
+            #expect(error.message == "cameron needs a recent sign-in to do that. Nothing was ended." && error.exitCode == 4)
+        }
+        #expect(kit.presenter.urls.isEmpty && w.calls.kinds.allSatisfy { $0 != "runEnd" })
+    }
+
     // MARK: - The sign-in, the words and the rest
 
     @Test func aPendingSignInComesFirst() async throws {
@@ -693,6 +1152,9 @@ struct ProjectEndTests {
         defer { w.tearDown() }
         var told = 0
         w.store.requestEndProject(ProjectRunKey(projectID: w.id, pin: "aa11")) { _ in told += 1 }
+        w.f.defaults.set(true, forKey: SettingsPreference.remoteAgentControlKey)
+        let refused = refusal(await w.store.remoteEndProjectForCLI("Batty", server: "cameron", isForced: true))
+        #expect(refused?.message == "--project isn't available in this build" && refused?.kind == RemoteErrorPayload.featureOffKind)
         #expect(told == 1 && w.store.projectEndTask == nil && w.calls.calls.isEmpty && w.store.pendingProjectEnds.isEmpty)
     }
 }

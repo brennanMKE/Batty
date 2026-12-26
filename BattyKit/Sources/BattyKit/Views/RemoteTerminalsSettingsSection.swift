@@ -102,6 +102,11 @@ struct RemoteTerminalsSettingsSection: View {
                     Text("Lets batty remote open, and remote attach without --observe, type into a server's terminals. Off, agents can still list, read and observe them.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if FeatureFlags.current.projectRuns {
+                        Text("It also lets batty remote terminate --project end a running Project without a question in Batty.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             } else {
                 Text("Not available in this build.")

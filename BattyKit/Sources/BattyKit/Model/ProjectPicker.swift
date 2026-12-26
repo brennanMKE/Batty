@@ -14,6 +14,9 @@ enum ProjectPickerAction: Equatable {
     case openOnServer(UUID)
     /// Shows what runs there; starts nothing.
     case attach(ProjectRunKey)
+    /// Asks the server and then the user; ends nothing by itself. What is typed while that
+    /// question comes up is never for it, so no key is held for this one (#1309).
+    case end(ProjectRunKey)
     case edit(UUID)
     case newProject
 }
@@ -257,6 +260,12 @@ struct ProjectPickerModel: Equatable {
 
     func attachAction(for key: ProjectRunKey) -> ProjectPickerAction? {
         runs.first { $0.id == key }.flatMap { $0.isEnding ? nil : .attach(key) }
+    }
+
+    /// End Project for a row, whatever is selected. Nil while its server can't be asked, doesn't
+    /// let this Mac end anything, or is ending it already.
+    func endAction(for key: ProjectRunKey) -> ProjectPickerAction? {
+        runs.first { $0.id == key }.flatMap { $0.mayEnd ? .end(key) : nil }
     }
 
     /// The same query and selection over current data, for a view that reads

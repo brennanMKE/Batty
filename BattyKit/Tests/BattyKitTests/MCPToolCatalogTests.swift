@@ -20,6 +20,22 @@ struct MCPToolCatalogTests {
 
     // MARK: - Tool list mirrors capabilities
 
+    /// The tool list has no room for it (#1013): `remote_terminate` is as it was.
+    @Test func terminateHidesProject() throws {
+        func tool(projectRuns: Bool) throws -> (MCPToolCatalog, MCPTool) {
+            let flags = FeatureFlags(sharedProjectImages: false, remoteTerminals: true, projectRuns: projectRuns)
+            let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: flags))
+            return (catalog, try #require(catalog.tool(named: "remote_terminate")))
+        }
+        let (catalog, on) = try tool(projectRuns: true), (_, off) = try tool(projectRuns: false)
+        #expect(on.listEntry == off.listEntry)
+        for key in ["project", "force"] {
+            #expect(throws: MCPArgumentError.unknownArgument(key)) { try catalog.arguments(forToolName: "remote_terminate", callArguments: ["id": .string("t1"), key: key == "force" ? .bool(true) : .string("Batty")]) }
+        }
+        #expect(throws: MCPArgumentError.missingRequired("id")) { try catalog.arguments(forToolName: "remote_terminate", callArguments: [:]) }
+        #expect(try catalog.arguments(forToolName: "remote_terminate", callArguments: ["id": .string("t1")]) == ["remote", "terminate", "--json", "--", "t1"])
+    }
+
     @Test func toolsMatchCapabilitiesVerbsMinusExclusions() {
         let flags = Self.flagOn
         let verbs = Set(CapabilitiesCommand.verbs(flags: flags).map(\.name)).subtracting(MCPToolCatalog.excludedVerbPaths)

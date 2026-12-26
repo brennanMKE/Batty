@@ -1249,6 +1249,76 @@ def project_reconnect_held(s):
     p.same_run("server", "server-after")
 
 
+def lines_of(s, file):
+    return len([line for line in s.text(file).split("\n") if line.strip()])
+
+
+def alive(p, stem):
+    return sorted(str(row.get("id")) for row in labelled(server_rows(p.s, f"{stem}-all"), p.id) if "running" in (row.get("state") or {}))
+
+
+def ids_of(found):
+    return sorted(str(row.get("id")) for row in rows(found))
+
+
+def project_end(s):
+    p = ProjectRuns(s, "end")
+    s.check("other-started", [other_device(s).get(key) for key in ("started", "adopted")], [True, False])
+    p.opened("first", attached=True)
+    p.shown("remote", "server")
+    # Without --force: a list, and nothing else.
+    s.check("refused-exit-code", s.text("refused.rc").strip(), "4")
+    refused = s.load("refused.json")
+    s.check("refused-says", [refused.get("state", MISSING), refused.get("ended"), refused.get("projectID", "").lower() == str(p.id).lower()], ["running", [], True])
+    s.check("refused-names-them", ids_of(refused.get("remaining")), p.members("server"))
+    s.check("refused-says-why", any(str(row.get("reason")).startswith("Controlled from ") for row in rows(refused.get("remaining"))), True)
+    s.check("refused-ends-nothing", [p.run("server-refused").get("id"), alive(p, "server-refused")], [p.run("server").get("id"), p.members("server")])
+    s.check("never-lost-control", s.text("holder-refused.txt").split("\n")[:-1], ["controls"])
+    ended = s.reply("ended")
+    s.check("ended-says", [ended.get("state"), ids_of(ended.get("ended")), ended.get("remaining")], ["ended", p.members("server"), []])
+    s.check("sent-once", lines_of(s, "sent.txt"), 1)
+    s.check("nothing-runs", [alive(p, "server-ended"), p.run("server-ended").get("state")], [[], "ended"])
+    s.check("not-in-a-tab", p.in_tabs("remote-ended"), [])
+    s.check("session-gone", s.load("first.json").get("sessionID") in [one.get("id") for w in rows(s.reply("ended-list").get("windows")) for one in rows(w.get("sessions"))], False)
+    s.check("other-stream-ended", [line.split(":")[0] for line in s.text("holder.txt").split("\n")[:-1]], ["controls", "ended"])
+    # The next one is new, and has none of the old terminals.
+    p.opened("again", attached=False)
+    s.check("another-run", p.run("server").get("id") != p.run("server-again").get("id"), True)
+    s.check("no-old-terminal", sorted(set(p.members("server")) & set(p.members("server-again"))), [])
+    s.check("again-terminals", [len(p.members("server-again")), alive(p, "server-again") == p.members("server-again")], [3, True])
+    p.shown("remote-again", "server-again")
+
+
+def end_fits(p, stem, server):
+    """What `remote terminate --project` said, beside what runs."""
+    s, said, running = p.s, p.s.load(f"{stem}.json"), alive(p, server)
+    error, state, code = said.get("error"), said.get("state", MISSING), s.text(f"{stem}.rc").strip()
+    if isinstance(error, dict):
+        s.check(f"{stem}-fits", [code, "Nothing was ended." in str(error.get("message")), running], ["4", True, p.members("server")])
+    elif state == "unknown":
+        s.check(f"{stem}-fits", [code, state], ["5", "unknown"])
+    elif state == "running":
+        # One that was told to end may be gone by the time the server is asked.
+        left = rows(said.get("remaining"))
+        going = {str(row.get("id")) for row in left if str(row.get("reason")).startswith("told to end")}
+        s.check(f"{stem}-fits", [code, state, sorted(set(running) | going)], ["4", "running", ids_of(left)])
+    else:
+        s.check(f"{stem}-fits", [code, state, running], ["0", "ended", []])
+
+
+def project_end_frozen(s):
+    p = ProjectRuns(s, "endfrozen")
+    p.started_once("first", "remote", "server")
+    # The server stood still before it was asked, so no End went out.
+    s.check("frozen-exit-code", s.text("frozen.rc").strip(), "4")
+    s.check("frozen-sent", lines_of(s, "frozen-sent.txt"), 0)
+    end_fits(p, "frozen", "server-frozen")
+    s.check("frozen-ends-nothing", alive(p, "server-frozen"), p.members("server"))
+    s.check("midway-sent", lines_of(s, "midway-sent.txt"), 1, needed=True)
+    end_fits(p, "midway", "server-midway")
+    s.check("nothing-started", p.on_server("server", "server-frozen", "server-midway"), p.members("server"))
+
+
 def project_commands(s):
     p = ProjectRuns(s, "commands")
     s.check("other-started", [other_device(s).get(key) for key in ("started", "adopted")], [True, False])
@@ -1270,12 +1340,12 @@ REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path"
         "project-relaunch-elsewhere": project_relaunch_elsewhere, "project-relaunch-closed": project_relaunch_closed,
         "project-relaunch-ended": project_relaunch_ended, "project-relaunch-away": project_relaunch_away, "project-ended": project_ended,
         "project-frozen": project_frozen, "project-dropped": project_dropped, "project-twice": project_twice, "project-elsewhere": project_elsewhere,
-        "project-ended-tab": project_ended_tab, "project-detach": project_detach, "project-reconnect-held": project_reconnect_held, "project-commands": project_commands, "server-gone": server_gone, "view-only": view_only}
+        "project-ended-tab": project_ended_tab, "project-detach": project_detach, "project-reconnect-held": project_reconnect_held, "project-end": project_end, "project-end-frozen": project_end_frozen, "project-commands": project_commands, "server-gone": server_gone, "view-only": view_only}
 SCENARIOS = {**STAND_IN, **REAL}
 SLOW = {"ask-unanswered", "show-unanswered", "unshown-many", "needs-you-alone", "server-back"}
 TYPES = {"project-commands"}  # into a login shell, whose history keeps it
 SAVES = {name for name in REAL if name.startswith("project-")} - TYPES
-RESTARTS = {"off", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-commands", "relaunch", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
+RESTARTS = {"off", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-end", "project-commands", "relaunch", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
 
 
 # `only_reads` in remote-loop-scenarios.zsh: calls that may be asked again though nothing says whether they were done.

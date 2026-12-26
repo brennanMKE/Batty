@@ -56,7 +56,8 @@ extension AppStateStore {
             guard let last = runningProjects.server(server.pin) else { return nil }
             return ProjectPickerServer(
                 pin: server.pin, name: server.name, status: last.status, rows: last.rows,
-                openHere: Set(last.rows.filter { attachedSession($0.id, look: $0.look) != nil }.map(\.id)), hadRuns: runningProjects.hadRuns(server.pin))
+                openHere: Set(last.rows.filter { attachedSession($0.id, look: $0.look) != nil }.map(\.id)), hadRuns: runningProjects.hadRuns(server.pin),
+                mayEnd: mayEndProjects(on: server.pin))
         }
     }
 

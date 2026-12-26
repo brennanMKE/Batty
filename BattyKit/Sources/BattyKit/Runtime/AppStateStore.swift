@@ -466,6 +466,9 @@ public final class AppStateStore {
     @ObservationIgnored var projectAttachTask: Task<Void, Never>?
     /// Every End Project that hasn't ended.
     @ObservationIgnored var pendingProjectEnds: [UUID: PendingProjectEnd] = [:]
+    /// What `batty remote terminate --project` last listed for each caller, by its Pane, until an
+    /// End for that caller. Not when the Project ended otherwise: the next run isn't what was listed.
+    @ObservationIgnored var listedProjectEnds: [ProjectRunKey: [UUID?: ProjectEndSummary]] = [:]
     @ObservationIgnored var leftProjectEnds: [ProjectRunKey: LeftProjectEnd] = [:]
     /// The last step of one, up to its question or its end; tests await it.
     @ObservationIgnored var projectEndTask: Task<Void, Never>?

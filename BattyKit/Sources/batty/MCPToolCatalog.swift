@@ -142,7 +142,7 @@ nonisolated struct MCPToolCatalog: Sendable {
             }
             properties[key] = .object(schema)
         }
-        let required = verb.inputSchema.required.filter { !hidden.contains($0) }.sorted()
+        let required = requiredKeys(verb, hidden: hidden).sorted()
         var schema: [String: MCPJSONValue] = [
             "type": .string("object"),
             "properties": .object(properties),
@@ -162,11 +162,24 @@ nonisolated struct MCPToolCatalog: Sendable {
     /// CLI aliases of another parameter, hidden so the tool shows one name.
     static let cliOnlyAliases: [String: Set<String>] = ["session remind": ["note"]]
 
+    /// Parameters that only the CLI has, because the tool list has no room for them (#1013).
+    static let cliOnly: [String: Set<String>] = ["remote terminate": ["project", "force"]]
+
+    /// What a call must have: also the only one that is left of several to choose from.
+    private static func requiredKeys(_ verb: CapabilitiesVerbPayload, hidden: Set<String>) -> [String] {
+        verb.inputSchema.required.filter { !hidden.contains($0) } + verb.inputSchema.conflicts.compactMap { conflict in
+            guard conflict.kind == .exactlyOne, let parameters = conflict.parameters, parameters.contains(where: hidden.contains) else { return nil }
+            let left = parameters.filter { !hidden.contains($0) }
+            return left.count == 1 ? left[0] : nil
+        }
+    }
+
     /// Parameters a tool never exposes: `json`, `on`,
-    /// deprecated no-ops and `cliOnlyAliases`.
+    /// deprecated no-ops, `cliOnlyAliases` and `cliOnly`.
     static func hiddenKeys(_ verb: CapabilitiesVerbPayload) -> Set<String> {
         var keys: Set<String> = [jsonProperty, RemoteTargetOption.key]
         keys.formUnion(cliOnlyAliases[verb.name] ?? [])
+        keys.formUnion(cliOnly[verb.name] ?? [])
         for (key, property) in verb.inputSchema.properties where property.deprecated == true {
             keys.insert(key)
         }
@@ -196,7 +209,7 @@ nonisolated struct MCPToolCatalog: Sendable {
             guard !hidden.contains(key), let property = properties[key] else { throw .unknownArgument(key) }
             try Self.validate(value, for: property, named: key)
         }
-        for key in verb.inputSchema.required where !hidden.contains(key) && callArguments[key] == nil {
+        for key in Self.requiredKeys(verb, hidden: hidden) where callArguments[key] == nil {
             throw .missingRequired(key)
         }
         for conflict in verb.inputSchema.conflicts where conflict.kind == .exactlyOne {

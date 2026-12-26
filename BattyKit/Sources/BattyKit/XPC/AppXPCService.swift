@@ -799,8 +799,12 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol, Sendable {
             }
 
         case XPCVerb.remoteServers, XPCVerb.remoteList, XPCVerb.remoteOutput, XPCVerb.remoteUsage, XPCVerb.remoteOpen, XPCVerb.remoteAttach, XPCVerb.remoteTerminate, XPCVerb.remoteSet:
-            Task { @MainActor [pendingRequests, storeProvider] in
-                pendingRequests.resolve(requestID, with: Self.encode(await Self.remoteResponse(verb: decoded.verb, payload: decoded.payload, store: storeProvider())))
+            let task = Task<Void, Never> { @MainActor [pendingRequests, storeProvider] in
+                _ = pendingRequests.resolve(requestID, with: Self.encode(await Self.remoteResponse(verb: decoded.verb, payload: decoded.payload, store: storeProvider())))
+            }
+            // Nothing may end after somebody stopped `batty`. A single terminal's End is sent at once.
+            if decoded.verb == XPCVerb.remoteTerminate, decoded.payload.flatMap({ try? JSONDecoder().decode(RemoteTerminateRequest.self, from: $0) })?.project != nil {
+                cancel(task, whenGone: connectionID)
             }
 
         case XPCVerb.bellList, XPCVerb.bellClear, XPCVerb.bellJump, XPCVerb.sessionMute:
@@ -841,6 +845,10 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol, Sendable {
             )
             pendingRequests.resolve(requestID, with: Self.encode(response))
         }
+        cancel(task, whenGone: connectionID)
+    }
+
+    private func cancel(_ task: Task<Void, Never>, whenGone connectionID: ObjectIdentifier?) {
         guard let connectionID, let registry = connectionRegistry else { return }
         let token = registry.onUnregister(id: connectionID) { task.cancel() }
         guard let token else { return }

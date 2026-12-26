@@ -13,6 +13,8 @@ struct ProjectPickerServer: Equatable {
     var openHere: Set<ProjectRunKey> = []
     /// Something ran there since Batty was opened.
     var hadRuns = false
+    /// The server isn't known to refuse this Mac every End.
+    var mayEnd = true
 }
 
 /// What is selected in the picker. A running Project has the key of its server
@@ -35,6 +37,8 @@ struct ProjectPickerRun: Equatable, Identifiable {
     let isSaved: Bool
     /// Only for one that isn't saved here: a saved one is in Open now then.
     let isOpen: Bool
+    /// Whether End Project is offered: the server has just answered, and nobody is ending it.
+    let mayEnd: Bool
     private let row: RunningProjectRow
 
     var isEnding: Bool { row.isEnding }
@@ -54,6 +58,7 @@ struct ProjectPickerRun: Equatable, Identifiable {
         self.server = server.name
         isSaved = saved != nil
         isOpen = server.openHere.contains(row.id)
+        mayEnd = server.status == .answered && server.mayEnd && !row.isEnding
         self.row = row
     }
 

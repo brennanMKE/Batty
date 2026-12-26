@@ -199,7 +199,12 @@ public struct SessionDetailView: View {
             EndProjectSheet(
                 request: request,
                 onConfirm: { store.confirmProjectEnd(questionID: request.id) },
-                onCancel: { store.cancelProjectEnd(questionID: request.id) }
+                onCancel: { store.cancelProjectEnd(questionID: request.id) },
+                onUpdateProject: {
+                    ProjectOpenPresenter.updateInsteadOfEnding(questionID: request.id, in: store) { session, projectID in
+                        _ = SaveSessionAsProject.begin(session: session, destination: .update(projectID), store: store)
+                    }
+                }
             )
             // Each question starts with End switched off, also right after another one.
             .id(request.id)
@@ -464,6 +469,8 @@ public struct SessionDetailView: View {
             store.sheetClosed(on: windowRuntime.id) { store.openProjectOnServer(id: id, in: windowRuntime) }
         case .attach(let key):
             ProjectOpenPresenter.attach(key, in: store)
+        case .end(let key):
+            ProjectOpenPresenter.end(key, in: store)
         case .edit(let id):
             ProjectEditorWindowController.shared.show(store: store, selecting: id)
         case .newProject:

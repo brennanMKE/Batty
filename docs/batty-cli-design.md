@@ -287,7 +287,26 @@ every paired server (an id on two servers is an error naming them).
 | `remote attach <id>\|--last [--server S] [--observe] [--pane P] [--split right\|down] [--json]` | `remote_attach` (`remote` group) | the terminal id |
 | `remote set <id> [--server S] [--add-tag T]… [--remove-tag T]… [--description D \| --no-description] [--json]` | `remote_set` (`remote` group) | nothing |
 | `remote terminate <id> [--server S] [--json]` | `remote_terminate` (`remote` group) | nothing |
+| `remote terminate --project <name or id> --server S [--force] [--json]` (#1022, Batty Beta, the `projectRuns` flag) | none: its list has no room (#1013) | `Ended "<name>" on <server>: <terminals>` |
 
+- **`remote terminate --project`** (#1022) is End Project for a program: the same look, comparison and End as in the
+  app (`AppStateStore+ProjectEnd.swift`), with a refusal in place of the question. It needs "Let agents open remote
+  terminals as controller", which `remote terminate <id>` doesn't.
+  - Without `--force` nothing ends when an agent works in one of the terminals, another client controls or watches one,
+    something runs in one, or that can't be told. All that would end is listed, with the reasons.
+  - **The list is what `--force` may end.** If the run, its terminals, or an agent or another client in one of them is
+    new since the last list, or a program or a viewer is in one that had none, `--force` ends nothing and lists again.
+    The last list is kept for each calling Pane (`BATTY_PANE_ID`; one for all callers outside Batty), as long as the app
+    runs and until that caller's End, also when the Project ended otherwise and was started again. Without a list before
+    it, `--force` ends what it finds. The list also says how many Tabs may not be saved.
+  - The name is the saved Project's, else that of a run on the server, case-insensitive. Two with one name are refused
+    with their ids (`ambiguous`), also when only one runs.
+  - **Exit status:** `0` the server ended all of it; `4` nothing ended, or not all of it, and what runs is listed; `5` an
+    End was sent and what became of it isn't known, as for any request without an answer. The End is sent once.
+  - `--json`: `server`, `project`, `projectID`, `state` (`ended`, `running`, `unknown`), `ended` and `remaining` (`id`,
+    `name`, `reason`), `note`. When nothing was asked, or nothing runs, it is the usual `error`.
+  - It never opens a sign-in page and never answers the question of the app: while that is up, or another End of the
+    Project goes on, it is refused. What can't be sent within 60 seconds isn't sent any more, nor anything after `batty` was interrupted.
 - **`terminal show <id> [--observe] [--split right|down] [--reason <text>] [--json]`** (MCP `terminal_show`, `remote` group, #1234) is the
   twin of `remote attach` for a program in a remote terminal: it asks the user to open another
   terminal of the same server beside this one, over the channel (`terminal.show`). Its text output is the new Tab's id. It has no `--server`,

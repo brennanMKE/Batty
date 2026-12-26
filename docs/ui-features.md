@@ -1445,6 +1445,9 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
     has closed. ⌘E works on a saved one.
   - A server that can't be asked keeps its rows under "· can't reach it", and is never called "not running".
     Sign In… opens the page from its button only, and the sheet stays up.
+  - **End Project on <server>…** (#1022) is in the row's context menu, also for a Project that isn't saved here. Not
+    while it is being ended, while the server can't be asked, or when it lets this Mac end nothing
+    (`ProjectPickerModel.endAction(for:)`). The picker closes, then the question comes. No key is held for it.
   - Covered by `ProjectPickerRunningTests`, `ProjectPickerRunningViewTests` (the hosted sheet) and
     `RunningProjectsTests`; end to end by `ProjectAttachUITests`.
 - **Detach Project** and **File › Attach Project** (#1133) are in the menus only while a Project runs;
@@ -1460,6 +1463,8 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
   - `ProjectRunEndState` has the rules: an End is sent once for each yes, after a look and one more read of the run,
     and only when run, revision and terminals are those that were shown, and no agent or other client has begun to use one.
     Otherwise the question comes again.
+  - "2 Tabs were added since the Project started, and may not be saved in it." with **Update Project…** is there when Tabs with `isAddedToRun`
+    would close and the Project is saved here. The button ends nothing and opens the Project Editor.
   - The Session closes on the server's word. The Project's turn (`projectRunTurns`) is kept until the server lists none of
     it as running, up to 6 seconds, so an Open right after it starts anew and adopts nothing.
   - After an End without a clear answer, `leftProjectEnds` keeps its terminals. An Open or Attach that finds them running
@@ -1467,6 +1472,8 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
   - **Terminals that are being ended, by any Mac, are left alone** (#1310). They carry the ended run's `belfry.run`.
     `ProjectRunOpenState` waits for them up to 6 seconds before an Open, Attach or End Project goes on, and neither it
     nor `RunRestoreCheck` has them join another run. One that a Tab of the Session shows is left to the server.
+  - **`batty remote terminate --project`** is the same End (`endProjectForProgram`). It shows no sheet, and while it runs the
+    menu item says that the server is still ending the Project. See `docs/batty-cli-design.md`.
   - Covered by `ProjectEndSummaryTests` (what is shown), `ProjectRunEndStepTests` (the rules), `ProjectEndTests` (a real
     `BelfryServer`), `EndProjectSheetTests` (the keys) and one step of `ProjectAttachUITests`.
 - **Restart** (#1135) is in the menus of an ended Tab of a running Project in place of Forget, and in the Command
