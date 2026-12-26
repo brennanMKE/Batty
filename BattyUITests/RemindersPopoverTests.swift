@@ -308,5 +308,17 @@ nonisolated final class RemindersPopoverTests: XCTestCase {
         XCTAssertTrue(waitFor({ self.isSelected("Alpha", in: app) }, timeout: 5), "Open Session must select Alpha")
         XCTAssertTrue(waitFor({ self.remindersValue(in: app) == "none" }, timeout: 5), "The visit must remove the fired Reminder")
         XCTAssertTrue(waitFor({ self.reminderState("Alpha", in: app) == nil }, timeout: 5), "The visit must clear the Sidebar row")
+
+        // Return right after the shortcut is the popover's. Had it run the
+        // command, the rest of the line would be a command of its own.
+        let paths = ["reminders-return-1", "reminders-return-2"].map { BattyUITestHarness.sentinelPath(named: $0) }
+        app.typeText("touch '\(paths[0])'")
+        app.typeKey("r", modifierFlags: [.command, .option])
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(waitFor({ self.popoverIsOpen(in: app) }, timeout: 5), "⌥⌘R must open the popover")
+        closeReminders(in: app)
+        app.typeText(" '\(paths[1])'")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(BattyUITestHarness.waitForFile(at: paths[1], timeout: 10), "Return right after ⌥⌘R ran the command, or the line was lost")
     }
 }

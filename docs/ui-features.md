@@ -752,12 +752,12 @@ Quickly was caught as `[0150]`.
 - Search tiers: title prefix, title interior, server or folder name, folder path, Tab title, letters
   scattered in the title. A row found only by a Tab shows "Tab: <title>" instead of its folder.
 - Keys pressed before the search field has the keyboard go to it, so a quick `Cmd-K` Return never reaches
-  the terminal (see "Typing before a sheet is there").
+  the terminal (see "Typing before a sheet or popover is there").
 - Return and click select the Session as `Cmd-1..9` does, at once in this Window; another Window is
   brought forward from the sheet's `onDismiss`. The Session's focused Pane gets the keyboard.
 - Identifiers: `session-picker.root`, `session-picker.filter`, `session-picker.row.<Session title>`.
 
-**Typing before a sheet is there (#1307, #1309):**
+**Typing before a sheet or popover is there (#1307, #1309, #1320):**
 
 A sheet takes a moment to appear, and the terminal has the keyboard until then. Every sheet that the user
 asks for and that takes typing or Return uses one mechanism, `Commands/PickerTypeAhead.swift`:
@@ -786,6 +786,29 @@ asks for and that takes typing or Return uses one mechanism, `Commands/PickerTyp
   choice, the Quick Reminder bar, Rename Tab, Rename Session, the Session symbol and color pickers.
 - Not for a question the user didn't ask for (a close, End or paste confirmation, a startup command, a
   Project that already runs): a key typed for the terminal must not answer it.
+
+The Bell Feed, Reminders, Remote Terminals and Servers open as popovers, by shortcut, menu, Command Palette
+or toolbar button. They hold keys in the same way, with other rules, because a popover may never come (its
+button can be hidden or in the overflow menu) and because a key can delete something in it:
+
+- Every command goes through `AppStateStore.togglePopover(_:isShown:on:)`, which begins the hold when the
+  popover opens and none when it closes. What else closes one calls `popoverCloses(_:on:)`. The content has
+  `.takesTypeAhead(popover:in:)`; only the popover that was asked for, on that Window, gets the keys.
+- It gets arrows, then at most one Return, Enter, Escape or ⌘ chord. ⌘⌫ is not among them. The first other
+  key, such as Delete, `e`, `r` or Space, ends the delivery, and the rest is dropped: nothing changes a row
+  that the user hasn't seen.
+- A key that was dropped, or that chose something, can still be down. Its repeats are dropped too, until
+  another press: a held Delete must not go on in the list, nor a held Return in the terminal.
+- A popover that its command closes gets no more keys, though it can keep the keyboard for a moment. A Return
+  typed for the terminal then must not jump, nor a Delete remove a Reminder.
+- When no popover comes, the terminal gets its text back, up to the first Return, Enter, Delete, Escape,
+  arrow, Tab, or ⌃, ⌥ or ⌘ chord. So text stands at the prompt and nothing runs. ⌥ counts because a terminal
+  can take it for Alt, and Alt-A runs the command in zsh. This happens at once when the popover is closed
+  before it came, and otherwise after 2 seconds, by a timer. If the Window isn't key any more, has a sheet,
+  or another view has its keyboard, all is dropped. After a click into another Pane meanwhile, that Pane's
+  terminal gets what was typed in it.
+- The Bell Feed and Reminders have their keys as key equivalents too, because the focus can be on a header
+  button instead of the list.
 
 **Open Quickly Project rows (#0491):**
 

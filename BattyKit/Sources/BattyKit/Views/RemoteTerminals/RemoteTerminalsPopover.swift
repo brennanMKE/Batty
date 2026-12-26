@@ -13,6 +13,9 @@ struct RemoteTerminalsPopover: View {
     @State private var model: RemoteTerminalListModel
     @State private var showAll = false
     @State private var selection: String?
+    /// A second Return can come before the first one's Tab is there.
+    @State private var isOpening = false
+    @FocusState private var isFocused: Bool
 
     /// About twelve rows before the list scrolls.
     private static let listMaxHeight: CGFloat = 12 * 50
@@ -55,9 +58,12 @@ struct RemoteTerminalsPopover: View {
         .frame(width: 420)
         .focusable()
         .focusEffectDisabled()
+        .focused($isFocused)
         .onKeyPress(phases: .down) { press in
             handle(press, rows: rows)
         }
+        .takesTypeAhead(popover: .remoteTerminals, in: { store.nsWindow(for: windowRuntime.id) }, when: isFocused)
+        .onAppear { isFocused = true }
         .task { await model.registry.refreshWhileOpen() }
         .task { await model.keepAgesCurrent() }
     }
@@ -203,7 +209,15 @@ struct RemoteTerminalsPopover: View {
         default: action = nil
         }
         guard let action, row.actions.contains(action) else { return .ignored }
-        run(action, row: row, server: server)
+        guard press.key == .return else {
+            run(action, row: row, server: server)
+            return .handled
+        }
+        guard !isOpening else { return .handled }
+        isOpening = true
+        Task {
+            if await model.perform(action, row: row, server: server) { onDismiss() } else { isOpening = false }
+        }
         return .handled
     }
 }

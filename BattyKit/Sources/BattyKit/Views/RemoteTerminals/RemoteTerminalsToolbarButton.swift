@@ -33,7 +33,7 @@ struct RemoteTerminalsToolbarItem: View {
             alwaysShow: alwaysShow, isShown: isShown, summary: { store.remoteTerminalRegistry.summary() }
         ) {
             Button {
-                isShown.toggle()
+                isShown = store.togglePopover(.remoteTerminals, isShown: isShown, on: windowRuntime.id)
             } label: {
                 RemoteTerminalsToolbarLabel(tint: summary.tint)
             }

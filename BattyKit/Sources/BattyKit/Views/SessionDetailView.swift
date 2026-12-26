@@ -43,25 +43,27 @@ public struct SessionDetailView: View {
         // single Cmd-shortcut opens the picker in all windows (#0242). Same
         // guard as the sidebar toggle in RootWindowView.
         .onReceive(NotificationCenter.default.publisher(for: .battyToggleBellFeed)) { note in
-            guard accepts(note, isKey: isKeyWindow) else { return }
-            bellFeedShown.toggle()
+            guard accepts(note, isKey: RemindersPopoverToggle.shouldHandle(isKeyWindow: isKeyWindow, isShown: bellFeedShown)) else { return }
+            bellFeedShown = store.togglePopover(.bellFeed, isShown: bellFeedShown, on: windowRuntime.id)
         }
         // Not key-guarded: a jump can move key to another Window, and at
         // most one popover is open, so every Window closes its own.
         .onReceive(NotificationCenter.default.publisher(for: .battyCloseBellFeed)) { _ in
             bellFeedShown = false
+            store.popoverCloses(.bellFeed, on: windowRuntime.id)
         }
         .onReceive(NotificationCenter.default.publisher(for: .battyToggleReminders)) { note in
             guard accepts(note, isKey: RemindersPopoverToggle.shouldHandle(isKeyWindow: isKeyWindow, isShown: remindersShown)) else { return }
-            remindersShown.toggle()
+            remindersShown = store.togglePopover(.reminders, isShown: remindersShown, on: windowRuntime.id)
         }
         .onReceive(NotificationCenter.default.publisher(for: .battyToggleRemoteTerminals)) { note in
             guard accepts(note, isKey: RemindersPopoverToggle.shouldHandle(isKeyWindow: isKeyWindow, isShown: remoteTerminalsShown)),
                   remoteTerminalsShown || store.remoteMenuState().isVisible else { return }
-            remoteTerminalsShown.toggle()
+            remoteTerminalsShown = store.togglePopover(.remoteTerminals, isShown: remoteTerminalsShown, on: windowRuntime.id)
         }
         .onReceive(NotificationCenter.default.publisher(for: .battyRemoteTerminalsGateClosed)) { _ in
             if remoteTerminalsShown { remoteTerminalsShown = false }
+            store.popoverCloses(.remoteTerminals, on: windowRuntime.id)
         }
         .onReceive(NotificationCenter.default.publisher(for: .battyToggleCommandPalette)) { _ in
             guard isKeyWindow else { return }
@@ -301,10 +303,10 @@ public struct SessionDetailView: View {
         ToolbarItemGroup {
             SplitToolbarButton(windowRuntime: windowRuntime, direction: .horizontal)
             SplitToolbarButton(windowRuntime: windowRuntime, direction: .vertical)
-            ServersToolbarItem(store: store)
+            ServersToolbarItem(store: store, windowID: windowRuntime.id)
             RemoteTerminalsToolbarItem(store: store, windowRuntime: windowRuntime, isShown: $remoteTerminalsShown)
             RemindersToolbarButton(store: store, windowRuntime: windowRuntime, isShown: $remindersShown)
-            BellFeedToolbarButton(store: store, isShown: $bellFeedShown)
+            BellFeedToolbarButton(store: store, windowID: windowRuntime.id, isShown: $bellFeedShown)
         }
     }
 
@@ -678,11 +680,12 @@ private struct SplitToolbarButton: View {
 /// `SessionDetailView.body`.
 private struct BellFeedToolbarButton: View {
     let store: AppStateStore
+    let windowID: WindowID
     @Binding var isShown: Bool
 
     var body: some View {
         Button {
-            isShown.toggle()
+            isShown = store.togglePopover(.bellFeed, isShown: isShown, on: windowID)
         } label: {
             Label(
                 "Bell Feed",
@@ -695,6 +698,7 @@ private struct BellFeedToolbarButton: View {
         .popover(isPresented: $isShown, arrowEdge: .top) {
             BellFeedView(
                 store: store,
+                windowID: windowID,
                 onJump: { entry in
                     isShown = false
                     store.jumpToBellEntry(entry)

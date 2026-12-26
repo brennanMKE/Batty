@@ -28,7 +28,7 @@ struct ServersListViewTests {
     }
 
     private func list() async -> HeaderSnapshot {
-        let snapshot = HeaderSnapshot(ServersListView(store: store), size: CGSize(width: 460, height: 200))
+        let snapshot = HeaderSnapshot(ServersListView(store: store, windowID: store.windows[0].id), size: CGSize(width: 460, height: 200))
         await snapshot.probe.settleConverged()
         return snapshot
     }
@@ -79,7 +79,7 @@ struct ServersListViewTests {
 
     @Test func theToolbarButtonIsThereOnlyWhileAServerRuns() async throws {
         defer { base.testDefaults.tearDown() }
-        let snapshot = HeaderSnapshot(ServersToolbarItem(store: store).defaultAppStorage(base.defaults), size: CGSize(width: 200, height: 60))
+        let snapshot = HeaderSnapshot(ServersToolbarItem(store: store, windowID: store.windows[0].id).defaultAppStorage(base.defaults), size: CGSize(width: 200, height: 60))
         defer { snapshot.probe.tearDown() }
         await snapshot.probe.settleConverged()
         #expect(snapshot.texts.isEmpty)

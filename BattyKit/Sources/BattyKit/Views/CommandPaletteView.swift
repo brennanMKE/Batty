@@ -657,7 +657,7 @@ struct CommandPaletteView: View {
         case .toggleSidebar:
             WindowCommandPost.post(.battyToggleSidebar, to: window.id)
         case .toggleBellFeed:
-            postAfterDismiss(.battyToggleBellFeed, to: window)
+            postAfterDismiss(.battyToggleBellFeed, to: window, opensSheet: true)
         case .commandPalette:
             break
         case .openQuickly:
@@ -683,9 +683,9 @@ struct CommandPaletteView: View {
         case .remindMe:
             ReminderActions.openBar(in: window, store: store)
         case .toggleReminders:
-            postAfterDismiss(.battyToggleReminders, to: window)
+            postAfterDismiss(.battyToggleReminders, to: window, opensSheet: true)
         case .toggleRemoteTerminals:
-            postAfterDismiss(.battyToggleRemoteTerminals, to: window)
+            postAfterDismiss(.battyToggleRemoteTerminals, to: window, opensSheet: true)
         case .toggleSidebarStyle:
             WindowCommandPost.post(.battyToggleSidebarStyle, to: window.id)
         case .jumpToLatestBell:

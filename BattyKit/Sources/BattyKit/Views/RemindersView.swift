@@ -12,6 +12,8 @@ struct RemindersView: View {
 
     @State private var selection: RemindersRowID?
     @State private var hovered: RemindersRowID?
+    /// A second Return can come while the popover closes.
+    @State private var isClosing = false
 
     var body: some View {
         let list = RemindersListModel.current(in: store)
@@ -26,8 +28,10 @@ struct RemindersView: View {
         }
         .frame(width: 360, height: 420)
         // Escape from the empty state, where no List holds focus.
-        .onExitCommand { onDismiss() }
+        .onExitCommand { close() }
+        .takesTypeAhead(popover: .reminders, in: { store.nsWindow(for: windowRuntime.id) })
         .onAppear {
+            isClosing = false
             // Only this view's own selection, never store state.
             if selection == nil { selection = list.initialSelection }
         }
@@ -124,7 +128,7 @@ struct RemindersView: View {
         .onKeyPress(.downArrow) { press(.down) }
         .onKeyPress(.return) { press(.open) }
         .onKeyPress(.escape) {
-            onDismiss()
+            close()
             return .handled
         }
         .onKeyPress(.delete) { press(.delete) }
@@ -162,6 +166,7 @@ struct RemindersView: View {
     /// action closure from an earlier body evaluation, so rows captured in
     /// it were stale after Remind Again replaced a row.
     private func perform(_ key: RemindersListKey) -> Bool {
+        guard !isClosing else { return true }
         let list = RemindersListModel.current(in: store)
         guard let action = list.action(for: key, selection: selection) else { return false }
         switch action {
@@ -282,8 +287,13 @@ struct RemindersView: View {
         selection = RemindersListModel.selection(selection, after: before, in: .current(in: store))
     }
 
-    private func openSession(_ sessionID: UUID) {
+    private func close() {
+        isClosing = true
         onDismiss()
+    }
+
+    private func openSession(_ sessionID: UUID) {
+        close()
         store.openReminderSession(sessionID: sessionID)
     }
 
@@ -300,12 +310,12 @@ struct RemindersView: View {
     }
 
     private func edit(_ row: RemindersUpcomingRow) {
-        onDismiss()
+        close()
         ReminderActions.openBarFromList(sessionID: row.sessionID, store: store)
     }
 
     private func newReminder() {
-        onDismiss()
+        close()
         guard let session = windowRuntime.selectedSession else { return }
         ReminderActions.openBar(
             for: session, in: windowRuntime, store: store,

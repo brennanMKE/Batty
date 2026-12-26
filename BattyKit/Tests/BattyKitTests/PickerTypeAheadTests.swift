@@ -287,8 +287,328 @@ struct PickerTypeAheadTests {
         #expect(!typeAhead.isHolding)
     }
 
+    // MARK: - Popovers
+
+    /// Stands for the terminal that has the keyboard in `host`.
+    private final class Terminal: NSView {
+        override var acceptsFirstResponder: Bool { true }
+    }
+
+    private final class Received {
+        var keys: [NSEvent] = []
+        var characters: [String?] { keys.map(\.characters) }
+    }
+
+    private static let returnKey = ("\r", UInt16(36)), down = ("\u{F701}", UInt16(125)), delete = ("\u{7f}", UInt16(51))
+
+    /// What the terminal gets back. Its window is `host`.
+    private func terminalGetsKeysBack() throws -> (Terminal, Received) {
+        let terminal = Terminal(frame: CGRect(x: 0, y: 0, width: 10, height: 10)), back = Received()
+        try #require(host.contentView).addSubview(terminal)
+        #expect(host.makeFirstResponder(terminal))
+        typeAhead.terminalWithKeyboard = { $0.firstResponder as? Terminal }
+        typeAhead.sendBack = { event, view in
+            #expect(view is Terminal)
+            back.keys.append(event)
+        }
+        return (terminal, back)
+    }
+
+    private func hold(_ keys: [(String, UInt16)], _ modifiers: NSEvent.ModifierFlags = []) throws {
+        for (characters, code) in keys { #expect(typeAhead.hold(try press(characters, modifiers, keyCode: code))) }
+    }
+
+    private func popoverGets() -> Received {
+        let got = Received()
+        typeAhead.send = { event, window in
+            #expect(window === sheet)
+            got.keys.append(event)
+        }
+        return got
+    }
+
+    @Test func aPopoverGetsArrowsAndReturnInOrder() throws {
+        let (_, back) = try terminalGetsKeysBack()
+        let got = popoverGets()
+        typeAhead.begin(on: host, for: .bellFeed, opener: nil, at: 10)
+        try hold([Self.down, Self.down])
+        // Its window can be key before it takes keys.
+        typeAhead.popoverIsHere(.bellFeed, of: host, in: sheet) { false }
+        #expect(typeAhead.hold(try press("\r", in: sheet, keyCode: 36)))
+        #expect(got.keys.isEmpty)
+        typeAhead.popoverIsHere(.bellFeed, of: host, in: sheet) { true }
+        #expect(got.keys.map(\.keyCode) == [125, 125, 36])
+        #expect(!typeAhead.isHolding && typeAhead.timer == nil)
+        #expect(back.keys.isEmpty)
+        #expect(!typeAhead.hold(try press("x", in: sheet)))
+        #expect(!typeAhead.hold(try press("x")))
+    }
+
+    nonisolated static let unseen: [(String, UInt16, NSEvent.ModifierFlags)] = [
+        ("\u{7f}", 51, []), ("\u{7f}", 51, .command), ("\u{F728}", 117, []), ("e", 14, []), ("r", 15, []), (" ", 49, []), ("\u{3}", 8, .control),
+    ]
+
+    /// Reminders and Remote Terminals delete with Delete, and the list hasn't been seen yet.
+    @Test(arguments: unseen)
+    func aPopoverNeverGetsAnUnseenDelete(characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags) throws {
+        let got = popoverGets()
+        typeAhead.begin(on: host, for: .reminders, opener: nil, at: 10)
+        try hold([Self.down])
+        try hold([(characters, code)], modifiers)
+        try hold([Self.down, Self.returnKey])
+        typeAhead.popoverIsHere(.reminders, of: host, in: sheet) { true }
+        #expect(got.keys.map(\.keyCode) == [125], "nor what was typed after it")
+    }
+
+    /// Return and Escape close it, and a chord can.
+    @Test(arguments: [("\r", 36, []), ("\u{1b}", 53, []), ("b", 11, [.command, .shift])] as [(String, UInt16, NSEvent.ModifierFlags)])
+    func nothingFollowsTheKeyThatClosesAPopover(characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags) throws {
+        let got = popoverGets()
+        typeAhead.begin(on: host, for: .bellFeed, opener: nil, at: 10)
+        try hold([(characters, code)], modifiers)
+        try hold([Self.returnKey])
+        typeAhead.popoverIsHere(.bellFeed, of: host, in: sheet) { true }
+        #expect(got.keys.map(\.keyCode) == [code])
+    }
+
+    @Test func onlyThePopoverThatWasAskedForGetsThem() throws {
+        let got = popoverGets()
+        typeAhead.begin(on: host, for: .bellFeed, opener: nil, at: 10)
+        try hold([Self.returnKey])
+        typeAhead.popoverIsHere(.reminders, of: host, in: sheet) { true }
+        typeAhead.popoverIsHere(.bellFeed, of: HostWindow(), in: sheet) { true }
+        typeAhead.popoverIsHere(.bellFeed, of: nil, in: sheet) { true }
+        typeAhead.sheetIsReady(sheet)
+        #expect(got.keys.isEmpty && typeAhead.isHolding)
+        // A click on another popover's button: the Return wasn't for that one.
+        typeAhead.begin(on: host, for: .reminders, opener: nil, at: 10)
+        typeAhead.popoverIsHere(.reminders, of: host, in: sheet) { true }
+        #expect(got.keys.isEmpty && !typeAhead.isHolding)
+    }
+
+    nonisolated static let notText: [(String, UInt16, NSEvent.ModifierFlags)] = [
+        ("\r", 36, []), ("\u{3}", 76, []), ("\u{7f}", 51, []), ("\u{1b}", 53, []), ("\u{F700}", 126, []), ("\t", 48, []), ("\u{3}", 8, .control), ("v", 9, .command),
+        ("\u{e5}", 0, .option),
+    ]
+
+    /// The toolbar button can be hidden. The time limit is the only event then.
+    @Test(arguments: notText)
+    func withoutAPopoverTheTextGoesBackAndReturnDoesnt(characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags) async throws {
+        let clock = TestClock()
+        typeAhead.clock = clock
+        let (_, back) = try terminalGetsKeysBack()
+        typeAhead.send = { _, _ in Issue.record("there is no popover") }
+        typeAhead.begin(on: host, for: .remoteTerminals, opener: nil, at: 10)
+        // The one in the middle is a dead key, which has no characters yet.
+        let text = try [press("l", keyCode: 37), press("", keyCode: 33), press("S", .shift, keyCode: 1), press(" ", keyCode: 49)]
+        for key in text { #expect(typeAhead.hold(key)) }
+        try hold([(characters, code)], modifiers)
+        try hold([("x", 7), Self.returnKey])
+        let timer = try #require(typeAhead.timer)
+        #expect(await clock.waitForSleepers(1))
+        await clock.advance(by: .milliseconds(1900))
+        #expect(typeAhead.isHolding && back.keys.isEmpty)
+        await clock.advance(by: .milliseconds(100))
+        await timer.value
+        #expect(!typeAhead.isHolding)
+        #expect(back.keys.count == 4 && zip(back.keys, text).allSatisfy { $0 === $1 }, "the events themselves")
+        #expect(!typeAhead.hold(try press("x")))
+        // One that comes later gets nothing.
+        typeAhead.popoverIsHere(.remoteTerminals, of: host, in: sheet) { true }
+    }
+
+    /// The next key can come before the timer's turn. It must not overtake the others.
+    @Test func aKeyAfterTheLimitComesBehindTheTextGivenBack() throws {
+        let (_, back) = try terminalGetsKeysBack()
+        typeAhead.begin(on: host, for: .servers, opener: nil, at: 10)
+        try hold([("l", 37)])
+        #expect(!typeAhead.hold(try press("s", at: 10.1 + PickerTypeAhead.limit)))
+        #expect(back.characters == ["l"])
+        #expect(!typeAhead.isHolding && typeAhead.timer == nil)
+    }
+
+    @Test func closedBeforeItCameGivesTheTextBackAtOnce() throws {
+        let (_, back) = try terminalGetsKeysBack()
+        typeAhead.begin(on: host, for: .bellFeed, opener: nil, at: 10)
+        try hold([("l", 37), Self.returnKey])
+        typeAhead.popoverCloses(.reminders, on: host)
+        typeAhead.popoverCloses(.bellFeed, on: sheet)
+        typeAhead.popoverCloses(.bellFeed, on: nil)
+        #expect(typeAhead.isHolding && back.keys.isEmpty)
+        typeAhead.popoverCloses(.bellFeed, on: host)
+        #expect(!typeAhead.isHolding)
+        #expect(back.characters == ["l"])
+    }
+
+    enum Change: CaseIterable { case focus, terminalIsGone, anotherWindowIsKey, sheet, longAgo }
+
+    @Test(arguments: Change.allCases)
+    func nothingGoesBackToAnotherTerminal(change: Change) throws {
+        let covered = HostWindow()
+        covered.isKey = true
+        let terminal = Terminal(), other = Terminal()
+        let content = try #require(covered.contentView)
+        content.addSubview(terminal)
+        content.addSubview(other)
+        #expect(covered.makeFirstResponder(terminal))
+        typeAhead.terminalWithKeyboard = { $0.firstResponder as? Terminal }
+        var back = 0
+        typeAhead.sendBack = { _, _ in back += 1 }
+        for changes in [false, true] {
+            typeAhead.begin(on: covered, for: .bellFeed, opener: nil, at: 10)
+            #expect(typeAhead.hold(try press("l", in: covered)))
+            if changes {
+                switch change {
+                case .focus: covered.makeFirstResponder(other)
+                case .terminalIsGone: terminal.removeFromSuperview()
+                case .anotherWindowIsKey: covered.isKey = false
+                case .sheet: covered.shown = sheet
+                case .longAgo: typeAhead.now = { 10.1 + PickerTypeAhead.staleAfter }
+                }
+            }
+            typeAhead.popoverCloses(.bellFeed, on: covered)
+            #expect(!typeAhead.isHolding)
+            #expect(back == 1, "only before the change")
+        }
+    }
+
+    /// Without a popover, a Return that is still down must not run the text given back.
+    @Test(arguments: [true, false])
+    func aHeldReturnDoesNotGoOnInTheTerminal(isClosed: Bool) throws {
+        let (_, back) = try terminalGetsKeysBack()
+        typeAhead.begin(on: host, for: .bellFeed, opener: nil, at: 10)
+        try hold([("l", 37), Self.returnKey])
+        if isClosed { typeAhead.popoverCloses(.bellFeed, on: host) }
+        let late = 10.1 + PickerTypeAhead.limit
+        #expect(typeAhead.hold(try press("\r", at: late, isARepeat: true, keyCode: 36)))
+        #expect(typeAhead.hold(try press("\r", at: late, isARepeat: true, keyCode: 36)))
+        #expect(back.characters == ["l"])
+        #expect(!typeAhead.hold(try press("\r", at: late, keyCode: 36)), "a new press")
+        #expect(!typeAhead.hold(try press("\r", at: late, isARepeat: true, keyCode: 36)))
+    }
+
+    @Test func aNewReturnAfterTheLimitGoesOnWithItsRepeats() throws {
+        _ = try terminalGetsKeysBack()
+        typeAhead.begin(on: host, for: .bellFeed, opener: nil, at: 10)
+        try hold([Self.returnKey])
+        let late = 10.1 + PickerTypeAhead.limit
+        #expect(!typeAhead.hold(try press("\r", at: late, keyCode: 36)))
+        #expect(!typeAhead.hold(try press("\r", at: late, isARepeat: true, keyCode: 36)))
+    }
+
+    /// `x` held in vim: its press was given back, so its repeats belong to the terminal too.
+    @Test func aHeldLetterGoesOnInTheTerminal() throws {
+        let (_, back) = try terminalGetsKeysBack()
+        typeAhead.begin(on: host, for: .bellFeed, opener: nil, at: 10)
+        try hold([("x", 7)])
+        #expect(typeAhead.hold(try press("x", isARepeat: true, keyCode: 7)))
+        typeAhead.popoverCloses(.bellFeed, on: host)
+        #expect(back.characters == ["x", "x"])
+        #expect(!typeAhead.hold(try press("x", isARepeat: true, keyCode: 7)))
+    }
+
+    /// The press came before the list was seen, and Return's closes it: the
+    /// repeats would delete Reminders, or run what stands in the terminal.
+    @Test(arguments: [("\u{7f}", 51), ("\r", 36)] as [(String, UInt16)])
+    func theRestOfAHeldKeyDoesNotGoOnInOrBehindThePopover(characters: String, code: UInt16) throws {
+        _ = popoverGets()
+        typeAhead.begin(on: host, for: .reminders, opener: nil, at: 10)
+        try hold([(characters, code)])
+        typeAhead.popoverIsHere(.reminders, of: host, in: sheet) { true }
+        #expect(!typeAhead.isHolding)
+        for window in [sheet, host] { #expect(typeAhead.hold(try press(characters, isARepeat: true, in: window, keyCode: code))) }
+        #expect(!typeAhead.hold(try press(characters, in: sheet, keyCode: code)), "a new press")
+    }
+
+    @Test func aHeldArrowGoesOnInThePopover() throws {
+        let got = popoverGets()
+        typeAhead.begin(on: host, for: .reminders, opener: nil, at: 10)
+        try hold([Self.down])
+        typeAhead.popoverIsHere(.reminders, of: host, in: sheet) { true }
+        #expect(got.keys.count == 1)
+        #expect(!typeAhead.hold(try press("\u{F701}", isARepeat: true, in: sheet, keyCode: 125)))
+    }
+
+    /// No popover came, and the user clicked another Pane and typed on.
+    @Test func aTerminalThatGotTheKeyboardMeanwhileGetsWhatWasTypedInIt() throws {
+        let (_, back) = try terminalGetsKeysBack()
+        typeAhead.begin(on: host, for: .bellFeed, opener: nil, at: 10)
+        try hold([("a", 0), Self.returnKey])
+        let other = Terminal(frame: CGRect(x: 0, y: 20, width: 10, height: 10))
+        try #require(host.contentView).addSubview(other)
+        #expect(host.makeFirstResponder(other))
+        try hold([("l", 37), ("s", 1), Self.returnKey])
+        typeAhead.sendBack = { event, view in
+            #expect(view === other)
+            back.keys.append(event)
+        }
+        typeAhead.popoverCloses(.bellFeed, on: host)
+        #expect(back.characters == ["l", "s"])
+    }
+
+    /// ⇧⌘B closes the Bell Feed, and a Return typed for the terminal comes while
+    /// the popover still has the keyboard. It must not jump, nor a Delete remove a Reminder.
+    @Test func aPopoverThatClosesGetsNothingMore() throws {
+        _ = popoverGets()
+        let other = HostWindow()
+        for popover in [TypeAheadPopover.bellFeed, .reminders] {
+            typeAhead.begin(on: host, for: popover, opener: nil, at: 10)
+            typeAhead.popoverIsHere(popover, of: host, in: sheet) { true }
+            #expect(!typeAhead.hold(try press("\r", in: sheet, keyCode: 36)))
+            typeAhead.popoverCloses(.servers, on: host)
+            typeAhead.popoverCloses(popover, on: other)
+            #expect(!typeAhead.hold(try press("\r", in: sheet, keyCode: 36)), "it stays")
+            typeAhead.popoverCloses(popover, on: host)
+            #expect(typeAhead.hold(try press("\r", in: sheet, keyCode: 36)))
+            #expect(typeAhead.hold(try press("\u{7f}", in: sheet, keyCode: 51)))
+            #expect(typeAhead.hold(try press("\u{7f}", .command, in: sheet, keyCode: 51)))
+            #expect(!typeAhead.hold(try press("b", [.command, .shift], in: sheet)), "opens it again")
+            #expect(!typeAhead.hold(try press("x")), "the terminal's")
+            #expect(!typeAhead.hold(try press("x", at: 10.1 + PickerTypeAhead.closingTime, in: sheet)), "another popover in the same window")
+        }
+        // The same window again, as AppKit may do.
+        typeAhead.begin(on: host, for: .reminders, opener: nil, at: 10)
+        typeAhead.popoverIsHere(.reminders, of: host, in: sheet) { true }
+        #expect(!typeAhead.hold(try press("\r", in: sheet, keyCode: 36)))
+    }
+
+    @Test func aSheetStillDropsThem() throws {
+        let (_, back) = try terminalGetsKeysBack()
+        typeAhead.begin(on: host, at: 10)
+        #expect(typeAhead.timer == nil)
+        try hold([("l", 37)])
+        #expect(!typeAhead.hold(try press("s", at: 10.1 + PickerTypeAhead.limit)))
+        #expect(back.keys.isEmpty)
+    }
+
+    /// The Command Palette's row: its keys are held before the popover is asked for.
+    @Test func keysAfterAPaletteRowWaitForThePopover() throws {
+        let covered = HostWindow()
+        covered.shown = SheetWindow(on: covered)
+        let got = popoverGets()
+        typeAhead.begin(on: covered, afterSheet: true, opener: nil, at: 10)
+        #expect(typeAhead.hold(try press("\u{F701}", in: covered, keyCode: 125)))
+        typeAhead.sheetClosed(on: covered) { typeAhead.begin(on: covered, for: .bellFeed, opener: nil, at: 11) }
+        #expect(typeAhead.hold(try press("\r", at: 11, in: covered, keyCode: 36)))
+        typeAhead.popoverIsHere(.bellFeed, of: covered, in: sheet) { true }
+        #expect(got.keys.map(\.keyCode) == [125, 36])
+    }
+
+    /// A held chord opens or closes once.
+    @Test func theRestOfAHeldShortcutDoesNothing() throws {
+        typeAhead.begin(on: host, for: .bellFeed, opener: try press("b", [.command, .shift]), at: 10)
+        typeAhead.end()
+        #expect(typeAhead.hold(try press("b", [.command, .shift], isARepeat: true)))
+        #expect(!typeAhead.hold(try press("b", [.command, .shift])))
+        typeAhead.noteOpeningKey(try press("b", [.command, .shift]))
+        #expect(typeAhead.hold(try press("b", [.command, .shift], isARepeat: true)))
+        #expect(!typeAhead.isHolding)
+    }
+
     private final class HostWindow: OffscreenTestWindow {
         var shown: NSWindow?
+        var isKey = false
+        override var isKeyWindow: Bool { isKey }
         override var attachedSheet: NSWindow? { shown }
 
         convenience init() {

@@ -33,7 +33,7 @@ struct BellFeedViewTests {
     }
 
     private func withFeed(_ body: @MainActor (HeaderSnapshot) async throws -> Void) async throws {
-        let feed = HeaderSnapshot(BellFeedView(store: store), size: CGSize(width: 360, height: 420))
+        let feed = HeaderSnapshot(BellFeedView(store: store, windowID: store.windows[0].id), size: CGSize(width: 360, height: 420))
         defer { feed.probe.tearDown() }
         await feed.probe.settleConverged()
         try await body(feed)
@@ -61,6 +61,25 @@ struct BellFeedViewTests {
             #expect(store.bellFeed.entries.map(\.seen) == [false])
             await feed.wait { feed.text(Self.clearRead) == nil }
         }
+    }
+
+    /// The focus can be on a header button.
+    @Test func keysWorkWithoutTheListsFocus() async throws {
+        for title in ["one", "two", "three"] { notify(title) }
+        var jumps: [UUID] = []
+        let entries = store.bellFeed.entries.map(\.id)
+        let feed = HeaderSnapshot(
+            BellFeedView(store: store, windowID: store.windows[0].id, onJump: { jumps.append($0.id) }), size: CGSize(width: 360, height: 420))
+        defer { feed.probe.tearDown() }
+        await feed.probe.settleConverged()
+        let window = feed.probe.window
+        #expect(window.makeFirstResponder(nil))
+        for (characters, code) in [("\u{F701}", 125), ("\u{F701}", 125), ("\u{F700}", 126), ("\r", 36), ("\r", 36)] as [(String, UInt16)] {
+            window.sendEvent(try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+        }
+        #expect(jumps == [entries[1]])
     }
 
     @Test(arguments: [true, false])

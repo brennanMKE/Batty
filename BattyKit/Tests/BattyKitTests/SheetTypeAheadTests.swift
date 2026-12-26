@@ -242,7 +242,7 @@ struct SheetTypeAheadTests {
         }
     }
 
-    @Test func onlyPaletteRowsThatOpenASheetHoldKeys() {
+    @Test func onlyPaletteRowsThatOpenASheetOrAPopoverHoldKeys() {
         let store = AppStateStore()
         var opens = 0
         let view = CommandPaletteView(
@@ -255,8 +255,10 @@ struct SheetTypeAheadTests {
             view.allCommands.first { $0.id == id }?.action()
         }
         #expect(opens == 7)
-        for action in [ShortcutAction.toggleBellFeed, .toggleReminders, .toggleRemoteTerminals, .jumpToLatestBell] { view.dispatch(action) }
-        #expect(opens == 7)
+        for action in [ShortcutAction.toggleBellFeed, .toggleReminders, .toggleRemoteTerminals] { view.dispatch(action) }
+        #expect(opens == 10, "popovers")
+        view.dispatch(.jumpToLatestBell)
+        #expect(opens == 10)
     }
 
     // MARK: - A sheet that closes

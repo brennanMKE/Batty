@@ -4,19 +4,25 @@ import SwiftUI
 
 public struct BellFeedView: View {
     let store: AppStateStore
+    /// The Window that shows the popover.
+    let windowID: WindowID
     let onJump: ((BellFeedEntry) -> Void)?
     let onDismiss: (() -> Void)?
 
     @State private var selectedEntryID: UUID?
     @State private var suggestion: SuggestionTarget?
+    /// A second Return can come while the popover closes.
+    @State private var isClosing = false
     @FocusState private var focusedRegion: FocusRegion?
 
     public init(
         store: AppStateStore,
+        windowID: WindowID,
         onJump: ((BellFeedEntry) -> Void)? = nil,
         onDismiss: (() -> Void)? = nil
     ) {
         self.store = store
+        self.windowID = windowID
         self.onJump = onJump
         self.onDismiss = onDismiss
     }
@@ -62,14 +68,10 @@ public struct BellFeedView: View {
                 }
                 .accessibilityIdentifier("bell-feed.list")
                 .listStyle(.plain)
-                .onKeyPress(.return) {
-                    guard let id = selectedEntryID,
-                          let entry = store.bellFeed.entries.first(where: { $0.id == id })
-                    else { return .ignored }
-                    handleJump(to: entry)
-                    return .handled
-                }
+                .background { keyEquivalents }
+                .onKeyPress(.return) { jumpToSelection() ? .handled : .ignored }
                 .onKeyPress(.escape) {
+                    isClosing = onDismiss != nil
                     onDismiss?()
                     return .handled
                 }
@@ -84,7 +86,9 @@ public struct BellFeedView: View {
             }
         }
         .frame(width: 360, height: 420)
+        .takesTypeAhead(popover: .bellFeed, in: { store.nsWindow(for: windowID) })
         .onAppear {
+            isClosing = false
             selectedEntryID = ReadStateHeaderActions.selection(
                 selectedEntryID, afterRemovalIn: store.bellFeed.entries.map(\.id))
         }
@@ -124,6 +128,26 @@ public struct BellFeedView: View {
         }
     }
 
+    /// Focus can sit on a header button instead of the List, as in
+    /// `RemindersView.keyEquivalents`.
+    private var keyEquivalents: some View {
+        ZStack {
+            Button("") { moveSelection(by: -1) }.keyboardShortcut(.upArrow, modifiers: []).focusable(false)
+            Button("") { moveSelection(by: 1) }.keyboardShortcut(.downArrow, modifiers: []).focusable(false)
+            Button("") { _ = jumpToSelection() }.keyboardShortcut(.return, modifiers: []).focusable(false)
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func jumpToSelection() -> Bool {
+        guard let entry = store.bellFeed.entries.first(where: { $0.id == selectedEntryID }) else { return false }
+        handleJump(to: entry)
+        return true
+    }
+
     private func moveSelection(by delta: Int) {
         let entries = store.bellFeed.entries
         guard !entries.isEmpty else { return }
@@ -156,7 +180,9 @@ public struct BellFeedView: View {
     }
 
     private func handleJump(to entry: BellFeedEntry) {
+        guard !isClosing else { return }
         store.markBellSeen(id: entry.id)
+        isClosing = onJump != nil
         onJump?(entry)
     }
 

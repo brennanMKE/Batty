@@ -6,12 +6,13 @@ import SwiftUI
 /// re-renders this item rather than `SessionDetailView.body`.
 struct ServersToolbarItem: View {
     let store: AppStateStore
+    let windowID: WindowID
     @AppStorage(SettingsPreference.alwaysShowServersKey) private var alwaysShow: Bool = SettingsPreference.defaultAlwaysShowServers
 
     var body: some View {
         let activeCount = store.servers.activeEntries.count
         if ServersToolbarVisibility.isVisible(activeCount: activeCount, alwaysShow: alwaysShow) {
-            ServersToolbarButton(store: store, activeCount: activeCount)
+            ServersToolbarButton(store: store, windowID: windowID, activeCount: activeCount)
         }
     }
 }
@@ -20,12 +21,13 @@ struct ServersToolbarItem: View {
 /// toolbar and a stale `true` can never reopen the popover.
 private struct ServersToolbarButton: View {
     let store: AppStateStore
+    let windowID: WindowID
     let activeCount: Int
     @State private var isShown = false
 
     var body: some View {
         Button {
-            isShown.toggle()
+            isShown = store.togglePopover(.servers, isShown: isShown, on: windowID)
             if isShown { store.tailnet.refreshStatusIfStale() }
         } label: {
             Label("Servers", systemImage: "server.rack")
@@ -36,7 +38,7 @@ private struct ServersToolbarButton: View {
         .accessibilityLabel("Servers")
         .accessibilityValue(String(localized: "\(activeCount) running", comment: "Servers toolbar button: the number of running servers"))
         .popover(isPresented: $isShown, arrowEdge: .top) {
-            ServersListView(store: store)
+            ServersListView(store: store, windowID: windowID)
         }
     }
 }

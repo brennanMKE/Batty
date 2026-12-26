@@ -12,7 +12,7 @@ struct RemindersToolbarButton: View {
     var body: some View {
         let list = RemindersListModel.current(in: store)
         Button {
-            isShown.toggle()
+            isShown = store.togglePopover(.reminders, isShown: isShown, on: windowRuntime.id)
         } label: {
             Label("Reminders", systemImage: list.glyph.systemImage)
                 .symbolRenderingMode(.hierarchical)
