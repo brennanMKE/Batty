@@ -374,6 +374,8 @@ nonisolated class ProjectsUITestCase: XCTestCase {
     @MainActor
     func closeEditor(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let window = editorWindow(in: app)
+        // The close button does nothing while a sheet is still closing.
+        XCTAssertTrue(waitFor({ window.sheets.count == 0 }, timeout: 5), "a sheet of the Project Editor is still open", file: file, line: line)
         let close = window.buttons[XCUIIdentifierCloseWindow]
         XCTAssertTrue(close.waitForExistence(timeout: 5), "the Project Editor has no close button", file: file, line: line)
         close.click()
@@ -383,6 +385,19 @@ nonisolated class ProjectsUITestCase: XCTestCase {
             file: file,
             line: line
         )
+    }
+
+    /// Closes the editor and discards an edit or a draft it may hold, so that the
+    /// next open is a fresh one.
+    @MainActor
+    func closeEditorDiscarding(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let window = editorWindow(in: app)
+        XCTAssertTrue(waitFor({ window.sheets.count == 0 }, timeout: 5), "a sheet of the Project Editor is still open", file: file, line: line)
+        window.buttons[XCUIIdentifierCloseWindow].click()
+        let discard = window.sheets.firstMatch.buttons["Discard Changes"]
+        XCTAssertTrue(waitFor({ discard.exists || !window.exists }, timeout: 10), "the Project Editor neither closed nor asked", file: file, line: line)
+        if discard.exists { discard.click() }
+        XCTAssertTrue(waitFor({ !window.exists }, timeout: 10), "the Project Editor did not close", file: file, line: line)
     }
 
     /// Clicks a saved Project's row in the editor's list and waits for its

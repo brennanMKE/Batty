@@ -14,14 +14,38 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         )
     }
 
+    /// Between two steps the editor is closed.
+    @MainActor
+    private func sharedLaunch() -> SharedLaunch {
+        SharedLaunch(self, isReady: { $0.sheets.count == 0 && !self.editorWindow(in: $0).exists }) {
+            try self.launchApp(projects: [try self.existingProject()]).app
+        }
+    }
+
+    /// Without a draft or a selection of an earlier step.
+    @MainActor
+    private func openFreshEditor(in app: XCUIApplication) {
+        openEditorFromFileMenu(in: app)
+        assertBrowseState(in: app)
+        XCTAssertFalse(element("project-editor.list.row.new", in: app).exists, "the editor opened with a draft")
+    }
+
     // MARK: - 5. Project Editor
 
+    /// The last step changes the stored Project.
     @MainActor
-    func testFileMenuProjectsOpensTheEditorOnTheStoredProjects() throws {
-        let (app, initial) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
+    func testOpeningTheEditorDraftsAndSaving() throws {
+        let shared = sharedLaunch()
+        defer { shared.end() }
+        shared.step("BrowseNewProjectButtonStartsADraft", browseNewProjectButtonStartsADraft)
+        shared.step("CommandNInProjectsWindowStartsNewProjectNotASession", commandNInProjectsWindowStartsNewProjectNotASession)
+        shared.step("FileMenuProjectsOpensTheEditorOnTheStoredProjects", fileMenuProjectsOpensTheEditorOnTheStoredProjects)
+        shared.step("CommandSSavesAndEscapeLeavesTheEditorOpen", commandSSavesAndEscapeLeavesTheEditorOpen)
+    }
 
-        openEditorFromFileMenu(in: app)
+    @MainActor
+    private func fileMenuProjectsOpensTheEditorOnTheStoredProjects(_ app: XCUIApplication) throws {
+        openFreshEditor(in: app)
         XCTAssertTrue(element("project-editor.list.row.Existing", in: app).waitForExistence(timeout: 5), "the editor does not list the stored Project")
 
         let windowMenu = openMenu("Window", in: app)
@@ -34,7 +58,8 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
 
         // The Projects menu starts a Project from the Session behind the editor. An empty new one has one Pane.
         closeEditor(in: app)
-        let session = try XCTUnwrap(initial?.selectedSession)
+        let session = try XCTUnwrap(BattyCLI.topology()?.selectedSession)
+        XCTAssertEqual(session.panes.count, 1, "the Session has more than one Pane already")
         BattyCLI.runExpectingSuccess(["pane", "split", "--view", "system-metrics", "--pane", session.focusedPaneID.uuidString])
         let save = menuItem("Save Session as Project", in: openMenu("Projects", in: app))
         XCTAssertTrue(save.waitForExistence(timeout: 5), "the Projects menu has no Save Session as Project")
@@ -42,31 +67,29 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         XCTAssertTrue(editorWindow(in: app).waitForExistence(timeout: 10), "Save Session as Project did not open the editor")
         XCTAssertTrue(element("project-editor.list.row.new", in: app).waitForExistence(timeout: 5), "Save Session as Project started no Project")
         XCTAssertTrue(paneCard(2, in: app).waitForExistence(timeout: 10), "the new Project does not have the Session's two Panes")
+        closeEditorDiscarding(in: app)
     }
 
     @MainActor
-    func testBrowseNewProjectButtonStartsADraft() throws {
-        let (app, _) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
-
-        openEditorFromFileMenu(in: app)
+    private func browseNewProjectButtonStartsADraft(_ app: XCUIApplication) throws {
+        openFreshEditor(in: app)
         assertBrowseState(in: app)
         element("project-editor.browse.new-project", in: app).click()
         XCTAssertTrue(element("project-editor.list.row.new", in: app).waitForExistence(timeout: 5), "no Untitled row")
         XCTAssertTrue(element("project-editor.name", in: app).waitForExistence(timeout: 5), "the new draft's fields are not shown")
+        closeEditorDiscarding(in: app)
     }
 
     @MainActor
-    func testCommandNInProjectsWindowStartsNewProjectNotASession() throws {
-        let (app, initial) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
-        let sessionCount = try XCTUnwrap(initial).sessions.count
+    private func commandNInProjectsWindowStartsNewProjectNotASession(_ app: XCUIApplication) throws {
+        let sessionCount = try XCTUnwrap(BattyCLI.topology()).sessions.count
 
-        openEditorFromFileMenu(in: app)
+        openFreshEditor(in: app)
         assertBrowseState(in: app)
         app.typeKey("n", modifierFlags: .command)
         XCTAssertTrue(element("project-editor.list.row.new", in: app).waitForExistence(timeout: 5), "Cmd-N did not start a New Project")
         XCTAssertEqual(BattyCLI.topology()?.sessions.count, sessionCount, "Cmd-N in the Projects window opened a Session")
+        closeEditorDiscarding(in: app)
     }
 
     /// Closing the last content window quits Batty unless the editor holds
@@ -155,11 +178,8 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
     /// Escape is not bound in the editor window, so it can't lose edits;
     /// Command-S saves and leaves the window open.
     @MainActor
-    func testCommandSSavesAndEscapeLeavesTheEditorOpen() throws {
-        let (app, _) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
-
-        openEditorFromFileMenu(in: app)
+    private func commandSSavesAndEscapeLeavesTheEditorOpen(_ app: XCUIApplication) throws {
+        openFreshEditor(in: app)
         click("project-editor.list.row.Existing", in: app)
         replaceText(in: "project-editor.name", with: "Existing Renamed", app: app)
 
@@ -364,12 +384,30 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
 
     // MARK: - Background
 
+    /// The file is written before the editor is clean again, and a dirty one asks.
     @MainActor
-    func testBackgroundRowOpensTheSheetShowingFollow() throws {
+    private func closeSavedEditor(in app: XCUIApplication) {
+        let save = element("project-editor.save", in: app)
+        XCTAssertTrue(waitFor({ !save.isEnabled }, timeout: 5), "Save is still enabled")
+        closeEditor(in: app)
+    }
+
+    /// A Pane counts its Tabs' own backgrounds, and a Tab's Custom starts from the
+    /// Project's, so the order is Pane, Tab and then Project.
+    @MainActor
+    func testBackgroundAndThemeRowsOpenTheirSheets() throws {
+        let shared = sharedLaunch()
+        defer { shared.end() }
+        shared.step("PaneBackgroundRowOpensThePaneSheet", paneBackgroundRowOpensThePaneSheet)
+        shared.step("TabBackgroundRowOpensTheSheetShowingFollowProject", tabBackgroundRowOpensTheSheetShowingFollowProject)
+        shared.step("ThemeRowOpensTheSheetShowingFollow", themeRowOpensTheSheetShowingFollow)
+        shared.step("BackgroundRowOpensTheSheetShowingFollow", backgroundRowOpensTheSheetShowingFollow)
+    }
+
+    @MainActor
+    private func backgroundRowOpensTheSheetShowingFollow(_ app: XCUIApplication) throws {
         let support = storeFile.deletingLastPathComponent()
         _ = try BackgroundImageFixture.write(named: "Harbor-copy", in: support.appending(path: "BackgroundImages"))
-        let (app, _) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
 
         openEditorFromFileMenu(in: app)
         selectProjectInEditor(named: "Existing", in: app)
@@ -406,10 +444,7 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testTabBackgroundRowOpensTheSheetShowingFollowProject() throws {
-        let (app, _) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
-
+    private func tabBackgroundRowOpensTheSheetShowingFollowProject(_ app: XCUIApplication) throws {
         openEditorFromFileMenu(in: app)
         selectProjectInEditor(named: "Existing", in: app)
         click("project-editor.tab.1.background.edit", in: app)
@@ -440,13 +475,11 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
             }, timeout: 10),
             "Save did not write the Tab's background"
         )
+        closeSavedEditor(in: app)
     }
 
     @MainActor
-    func testPaneBackgroundRowOpensThePaneSheet() throws {
-        let (app, _) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
-
+    private func paneBackgroundRowOpensThePaneSheet(_ app: XCUIApplication) throws {
         openEditorFromFileMenu(in: app)
         selectProjectInEditor(named: "Existing", in: app)
         click("project-editor.pane.background.edit", in: app)
@@ -455,15 +488,13 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         XCTAssertEqual(follow.value as? String, "selected")
         XCTAssertTrue(app.staticTexts["project-pane-background-sheet.source"].waitForExistence(timeout: 5))
         app.buttons["project-pane-background-sheet.cancel"].click()
+        closeEditor(in: app)
     }
 
     // MARK: - Theme
 
     @MainActor
-    func testThemeRowOpensTheSheetShowingFollow() throws {
-        let (app, _) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
-
+    private func themeRowOpensTheSheetShowingFollow(_ app: XCUIApplication) throws {
         openEditorFromFileMenu(in: app)
         selectProjectInEditor(named: "Existing", in: app)
         click("project-editor.theme.edit", in: app)
@@ -494,5 +525,6 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
             }, timeout: 10),
             "Save did not write the Project's Dark Theme alone"
         )
+        closeSavedEditor(in: app)
     }
 }

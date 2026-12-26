@@ -22,14 +22,14 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
     private var fixturePath: String!
     private var fixtureLogPath: String!
     private var terminalPane: UUID?
+    private var statusPane: UUID?
     private var scratch: URL!
 
     override func setUpWithError() throws {
         continueAfterFailure = false
         BattyUITestHarness.sweepSentinels()
         scratch = try BattyCLI.makeScratchDirectory()
-        fixtureName = "bt-follow-" + UUID().uuidString.prefix(5).lowercased()
-        fixturePath = "/tmp/" + fixtureName
+        nameFixture()
         fixtureLogPath = NSTemporaryDirectory() + "batty-ui-test-fixture-\(UUID().uuidString.prefix(8)).log"
         FileManager.default.createFile(atPath: fixtureLogPath, contents: nil)
     }
@@ -47,26 +47,53 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
 
     // MARK: - Helpers
 
+    private func nameFixture() {
+        fixtureName = "bt-follow-" + UUID().uuidString.prefix(5).lowercased()
+        fixturePath = "/tmp/" + fixtureName
+    }
+
     @MainActor
     private func launchWithProcessStatusPane() throws -> (app: XCUIApplication, terminal: UUID) {
+        let (app, terminal) = try launchConnected()
+        try openNewProcessStatusPane(in: app)
+        return (app, terminal)
+    }
+
+    @MainActor
+    private func launchConnected() throws -> (app: XCUIApplication, terminal: UUID) {
         let app = BattyUITestHarness.launchBatty()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10), "Batty did not open a window")
         app.activate()
         let (_, initial) = try BattyCLI.connect(to: app, from: ProcessStatusPickerTests.self)
         let session = try XCTUnwrap(initial.selectedSession)
-        let result = BattyCLI.runExpectingSuccess(["pane", "split", "--view", "process-status", "--pane", session.focusedPaneID.uuidString])
-        XCTAssertNotNil(result.ids.last, "pane split --view process-status printed no id")
-        XCTAssertTrue(BattyScreen.element("process-status-view", in: app).waitForExistence(timeout: 15))
         terminalPane = session.focusedPaneID
+        statusPane = nil
         return (app, session.focusedPaneID)
+    }
+
+    /// Opens a Process Status Pane beside the terminal, and closes the one an
+    /// earlier step used with the process it was pinned to.
+    @MainActor
+    private func openNewProcessStatusPane(in app: XCUIApplication) throws {
+        let view = BattyScreen.element("process-status-view", in: app)
+        if let old = statusPane {
+            BattyCLI.runExpectingSuccess(["pane", "close", "--pane", old.uuidString])
+            XCTAssertTrue(waitFor({ !view.exists }, timeout: 10), "the last step's Process Status Pane stayed")
+        }
+        let terminal = try XCTUnwrap(terminalPane)
+        let result = BattyCLI.runExpectingSuccess(["pane", "split", "--view", "process-status", "--pane", terminal.uuidString])
+        XCTAssertNotNil(result.ids.last, "pane split --view process-status printed no id")
+        statusPane = result.ids.last
+        XCTAssertTrue(view.waitForExistence(timeout: 15))
     }
 
     /// Splits `terminal` with a Pane that copies `/bin/sleep` to the fixture
     /// path (once) and runs it, so the fixture is a child of the Pane's shell.
-    /// Returns once the script has logged its `exec` line.
+    /// Returns once the script has logged its `exec` line. `below` leaves
+    /// `terminal` its width, for a status Pane that is split off afterwards.
     @MainActor
     @discardableResult
-    private func startFixture(from terminal: UUID) throws -> UUID {
+    private func startFixture(from terminal: UUID, below: Bool = false) throws -> UUID {
         let token = UUID().uuidString.prefix(6).lowercased()
         let log = fixtureLogPath!, path = fixturePath!
         let body = """
@@ -78,11 +105,11 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
           echo "\(token) $$ $(/bin/date +%s) copied rc=$?" >>\(log)
         fi
         echo "\(token) $$ $(/bin/date +%s) exec" >>\(log)
-        \(path) 300 2>>\(log)
+        \(path) 900 2>>\(log)
         echo "\(token) $$ $(/bin/date +%s) rc=$?" >>\(log)
         """
         let command = try BattyCLI.makeScript(in: scratch, named: "fixture-\(UUID().uuidString.prefix(6)).sh", body: body)
-        let result = BattyCLI.runExpectingSuccess(["pane", "split", "--pane", terminal.uuidString, "--command", command])
+        let result = BattyCLI.runExpectingSuccess(["pane", "split", below ? "--vertical" : "--horizontal", "--pane", terminal.uuidString, "--command", command])
         let pane = try XCTUnwrap(result.ids.last, "pane split --command printed no id")
         guard waitFor({
             guard let text = try? String(contentsOfFile: log, encoding: .utf8) else { return false }
@@ -218,10 +245,8 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
     }
 
     @MainActor
-    func testFilterByNameNarrowsToTheFixtureAndReturnPinsIt() throws {
-        let (app, terminal) = try launchWithProcessStatusPane()
-        defer { app.terminate() }
-        try startFixture(from: terminal)
+    private func filterByNameNarrowsToTheFixtureAndReturnPinsIt(_ app: XCUIApplication) throws {
+        try openNewProcessStatusPane(in: app)
 
         let pid = try openPickerOnFixture(app)
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
@@ -230,10 +255,8 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
     }
 
     @MainActor
-    func testPinnedProcessShowsItsFolderRow() throws {
-        let (app, terminal) = try launchWithProcessStatusPane()
-        defer { app.terminate() }
-        try startFixture(from: terminal)
+    private func pinnedProcessShowsItsFolderRow(_ app: XCUIApplication) throws {
+        try openNewProcessStatusPane(in: app)
 
         let pid = try openPickerOnFixture(app)
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
@@ -243,10 +266,8 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
     }
 
     @MainActor
-    func testFilterByPidListsItFirstAndEscapeClearsThenDismisses() throws {
-        let (app, terminal) = try launchWithProcessStatusPane()
-        defer { app.terminate() }
-        try startFixture(from: terminal)
+    private func filterByPidListsItFirstAndEscapeClearsThenDismisses(_ app: XCUIApplication) throws {
+        try openNewProcessStatusPane(in: app)
 
         let pid = try openPickerOnFixture(app)
         let expected = "process-status.picker.row.\(pid)"
@@ -274,15 +295,33 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
         XCTAssertTrue(waitFor({ self.value("process-status.pid", in: app) == String(pid) }, timeout: 15), "Down then Return should pick the highlighted exact-pid row")
     }
 
+    /// One fixture for all: closing its Pane or the app ends it, so a new launch
+    /// starts another one under a new name.
     @MainActor
-    func testNoMatchShowsTheEmptyState() throws {
-        let (app, _) = try launchWithProcessStatusPane()
-        defer { app.terminate() }
+    func testFilteringAndPinningAProcess() throws {
+        let shared = SharedLaunch(self) {
+            self.nameFixture()
+            let (app, terminal) = try self.launchConnected()
+            try self.startFixture(from: terminal, below: true)
+            return app
+        }
+        defer { shared.end() }
+        shared.step("NoMatchShowsTheEmptyState", noMatchShowsTheEmptyState)
+        shared.step("FilterByPidListsItFirstAndEscapeClearsThenDismisses", filterByPidListsItFirstAndEscapeClearsThenDismisses)
+        shared.step("FilterByNameNarrowsToTheFixtureAndReturnPinsIt", filterByNameNarrowsToTheFixtureAndReturnPinsIt)
+        shared.step("PinnedProcessShowsItsFolderRow", pinnedProcessShowsItsFolderRow)
+    }
+
+    @MainActor
+    private func noMatchShowsTheEmptyState(_ app: XCUIApplication) throws {
+        try openNewProcessStatusPane(in: app)
 
         openPicker(app)
         app.typeText("zz-no-such-process-\(UUID().uuidString.prefix(8))")
         XCTAssertTrue(BattyScreen.element("process-status.picker.empty", in: app).waitForExistence(timeout: 10))
         XCTAssertEqual(rows(app).count, 0)
+        for _ in 0..<2 { app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: []) }
+        XCTAssertTrue(waitFor({ !app.popovers.firstMatch.exists }, timeout: 10), "Escape twice did not close the picker")
     }
 
     @MainActor

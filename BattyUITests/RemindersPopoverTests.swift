@@ -145,6 +145,13 @@ nonisolated final class RemindersPopoverTests: XCTestCase {
         XCTAssertTrue(waitFor({ !self.popoverIsOpen(in: app) }, timeout: 5), "Escape must close the Reminders popover")
     }
 
+    /// Escape closes the bar and sets nothing.
+    @MainActor
+    private func closeBar(in app: XCUIApplication) {
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(waitFor({ !self.bar(in: app).exists }, timeout: 5), "Escape must close the bar")
+    }
+
     @MainActor
     private func dueValue(_ title: String, in app: XCUIApplication) -> String? {
         element("reminders-due.\(title)", in: app).value as? String
@@ -152,10 +159,23 @@ nonisolated final class RemindersPopoverTests: XCTestCase {
 
     // MARK: - Tests
 
+    /// Between two steps the popover, the bar and any sheet are closed, and
+    /// there is no Reminder.
     @MainActor
-    func testRemindersButtonOpensThePopoverWithUpcoming() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
+    func testOpeningThePopoverAndTheBar() throws {
+        let shared = SharedLaunch(self, isReady: { app in
+            app.sheets.count == 0 && !self.popoverIsOpen(in: app) && !self.bar(in: app).exists && self.remindersValue(in: app) == "none"
+        }) { self.launch(script: [["intent": "createSession", "name": "Alpha"]]) }
+        defer { shared.end() }
+        shared.step("RemindersButtonOpensThePopoverWithUpcoming", remindersButtonOpensThePopoverWithUpcoming)
+        shared.step("OptionCommandRTogglesTheRemindersPopover", optionCommandRTogglesTheRemindersPopover)
+        shared.step("OptionCommandRWhileAnotherSheetIsUpDoesNotOpenThePopover", optionCommandRWhileAnotherSheetIsUpDoesNotOpenThePopover)
+        shared.step("NewReminderFromTheHeaderOpensTheBar", newReminderFromTheHeaderOpensTheBar)
+        shared.step("EmptyStateOffersNewReminder", emptyStateOffersNewReminder)
+    }
+
+    @MainActor
+    private func remindersButtonOpensThePopoverWithUpcoming(_ app: XCUIApplication) throws {
         XCTAssertEqual(remindersValue(in: app), "none")
 
         setReminder(on: "Alpha", text: "check CI", digit: "1", in: app)
@@ -185,10 +205,7 @@ nonisolated final class RemindersPopoverTests: XCTestCase {
     }
 
     @MainActor
-    func testOptionCommandRTogglesTheRemindersPopover() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
-
+    private func optionCommandRTogglesTheRemindersPopover(_ app: XCUIApplication) throws {
         app.typeKey("r", modifierFlags: [.command, .option])
         XCTAssertTrue(waitFor({ self.popoverIsOpen(in: app) }, timeout: 5), "⌥⌘R must open the popover")
         app.typeKey("r", modifierFlags: [.command, .option])
@@ -199,20 +216,18 @@ nonisolated final class RemindersPopoverTests: XCTestCase {
     }
 
     @MainActor
-    func testOptionCommandRWhileAnotherSheetIsUpDoesNotOpenThePopover() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
+    private func optionCommandRWhileAnotherSheetIsUpDoesNotOpenThePopover(_ app: XCUIApplication) throws {
         let field = openRenameSheet(onRowNamed: "Alpha", in: app)
 
         app.typeKey("r", modifierFlags: [.command, .option])
         XCTAssertFalse(waitFor({ self.popoverIsOpen(in: app) }, timeout: 2), "⌥⌘R must not open the popover over a sheet")
         XCTAssertTrue(hasKeyboardFocus(field), "the rename field must keep keyboard focus")
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(waitFor({ !field.exists }, timeout: 5), "Escape must close the rename sheet")
     }
 
     @MainActor
-    func testNewReminderFromTheHeaderOpensTheBar() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
+    private func newReminderFromTheHeaderOpensTheBar(_ app: XCUIApplication) throws {
         selectRow("Alpha", in: app)
 
         openReminders(in: app)
@@ -220,13 +235,11 @@ nonisolated final class RemindersPopoverTests: XCTestCase {
         XCTAssertTrue(waitFor({ !self.popoverIsOpen(in: app) }, timeout: 5), "New Reminder… must close the popover")
         XCTAssertTrue(bar(in: app).waitForExistence(timeout: 5), "New Reminder… must open the Quick Reminder bar")
         XCTAssertTrue(waitFor({ self.hasKeyboardFocus(self.barText(in: app)) }, timeout: 5), "The bar's field must take focus")
+        closeBar(in: app)
     }
 
     @MainActor
-    func testEmptyStateOffersNewReminder() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
-
+    private func emptyStateOffersNewReminder(_ app: XCUIApplication) throws {
         openReminders(in: app)
         XCTAssertTrue(element("reminders.empty", in: app).exists, "No Reminders must show the empty state")
         let new = element("reminders.empty.new", in: app)
@@ -234,6 +247,7 @@ nonisolated final class RemindersPopoverTests: XCTestCase {
         new.click()
         XCTAssertTrue(bar(in: app).waitForExistence(timeout: 5), "The empty state's button must open the bar")
         XCTAssertTrue(waitFor({ self.hasKeyboardFocus(self.barText(in: app)) }, timeout: 5), "The bar's field must take focus")
+        closeBar(in: app)
     }
 
     /// The popover opens with focus on New Reminder…, not the List; the keys must still act.

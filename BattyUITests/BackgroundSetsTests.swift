@@ -66,14 +66,21 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
         return target
     }
 
+    /// Each step picks an image that no earlier one downloaded. The first counts
+    /// the downloads, and the last adds a set to the catalog.
     @MainActor
-    func testChoosingAHostedImageInSettingsDownloadsAndAppliesIt() throws {
-        let app = try launch()
-        defer { app.terminate() }
-        app.typeKey(",", modifierFlags: [.command])
-        let appearance = app.toolbars.buttons["Appearance"]
-        XCTAssertTrue(appearance.waitForExistence(timeout: 10))
-        appearance.click()
+    func testPickingASetImageInSettingsAndForAPane() throws {
+        let shared = SharedLaunch(self) { try self.launch() }
+        defer { shared.end() }
+        shared.step("ChoosingAHostedImageInSettingsDownloadsAndAppliesIt", choosingAHostedImageInSettingsDownloadsAndAppliesIt)
+        shared.step("SingleClickAppliesASetImageAndKeepsThePickerOpen", singleClickAppliesASetImageAndKeepsThePickerOpen)
+        shared.step("ReturnAfterASingleClickClosesThePickerWithThatImage", returnAfterASingleClickClosesThePickerWithThatImage)
+        shared.step("DoubleClickPicksASetImageAndClosesThePicker", doubleClickPicksASetImageAndClosesThePicker)
+    }
+
+    @MainActor
+    private func choosingAHostedImageInSettingsDownloadsAndAppliesIt(_ app: XCUIApplication) throws {
+        _ = openSettingsChooser(in: app)
         let choose = app.buttons["appearance-background.choose-image"]
         XCTAssertTrue(choose.waitForExistence(timeout: 5))
         choose.click()
@@ -82,6 +89,7 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
         XCTAssertEqual(fullSizeRequests(), [BackgroundCatalogFixture.fullPath("cool-vehicles-01")])
         XCTAssertTrue(waitFor({ app.buttons["appearance-background.no-image"].isEnabled }, timeout: 10), "the pick did not set an image")
         XCTAssertEqual(hostedDigestFoldersInMyImages(), [])
+        removeImageAndCloseSettings(in: app)
     }
 
     @MainActor
@@ -92,14 +100,24 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
         appearance.click()
         let none = app.buttons["appearance-background.no-image"]
         XCTAssertTrue(none.waitForExistence(timeout: 5))
+        // The setting outlives a launch, so a step that failed can leave an image.
+        if none.isEnabled { none.click() }
+        XCTAssertTrue(waitFor({ !none.isEnabled }, timeout: 5), "None did not remove the image")
         return none
     }
 
     @MainActor
-    func testSingleClickAppliesASetImageAndKeepsThePickerOpen() throws {
-        let id = "cool-vehicles-01"
-        let app = try launch()
-        defer { app.terminate() }
+    private func removeImageAndCloseSettings(in app: XCUIApplication) {
+        let none = app.buttons["appearance-background.no-image"]
+        none.click()
+        XCTAssertTrue(waitFor({ !none.isEnabled }, timeout: 5), "None did not remove the image")
+        app.windows.containing(.button, identifier: "appearance-background.no-image").firstMatch.buttons[XCUIIdentifierCloseWindow].click()
+        XCTAssertTrue(waitFor({ !none.exists }, timeout: 5), "Settings did not close")
+    }
+
+    @MainActor
+    private func singleClickAppliesASetImageAndKeepsThePickerOpen(_ app: XCUIApplication) throws {
+        let id = "future-cities-01"
         let none = openSettingsChooser(in: app)
         app.buttons["appearance-background.choose-image"].click()
         pick(id, in: app, closing: false)
@@ -109,6 +127,7 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 5), "Escape did not close the picker")
         XCTAssertTrue(none.isEnabled, "Escape dropped the clicked image")
+        removeImageAndCloseSettings(in: app)
     }
 
     /// The filter field, its clear button and Refresh reach the model, in the open picker.
@@ -131,10 +150,8 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testDoubleClickPicksASetImageAndClosesThePicker() throws {
+    private func doubleClickPicksASetImageAndClosesThePicker(_ app: XCUIApplication) throws {
         let id = "future-cities-02"
-        let app = try launch()
-        defer { app.terminate() }
         try BackgroundCatalogFixture.hold(id, in: catalogFolder)
         defer { BackgroundCatalogFixture.release(id, in: catalogFolder) }
         let disclosure = app.descendants(matching: .disclosureTriangle).firstMatch
@@ -167,10 +184,8 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testReturnAfterASingleClickClosesThePickerWithThatImage() throws {
+    private func returnAfterASingleClickClosesThePickerWithThatImage(_ app: XCUIApplication) throws {
         let id = "cool-vehicles-02"
-        let app = try launch()
-        defer { app.terminate() }
         let none = openSettingsChooser(in: app)
         app.buttons["appearance-background.choose-image"].click()
         pick(id, in: app, closing: false)
@@ -178,6 +193,7 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 10), "Return did not close the picker")
         XCTAssertTrue(none.isEnabled)
+        removeImageAndCloseSettings(in: app)
     }
 
     @MainActor

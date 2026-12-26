@@ -20,6 +20,8 @@ nonisolated final class BellFeedRatingTests: XCTestCase {
         BattyUITestHarness.sweepSentinels()
     }
 
+    private var fixture: Fixture?
+
     private struct Fixture {
         let app: XCUIApplication
         let entry: XCUIElement
@@ -76,11 +78,28 @@ nonisolated final class BellFeedRatingTests: XCTestCase {
         )
     }
 
+    /// One entry for all: no step but the last marks it read, and the first
+    /// needs it unrated. Between two steps the feed is open without the editor.
     @MainActor
-    func testVerdictCheckmarkMovesBetweenGoodAndBad() throws {
-        let f = try launchWithUnseenEntry()
-        defer { f.app.terminate() }
-        let app = f.app
+    func testRatingAnEntryAndSuggestingItsText() throws {
+        let shared = SharedLaunch(self, isReady: { app in
+            app.popovers.count > 0 && !BattyScreen.element("bell-feed.suggest.field", in: app).exists
+                && self.fixture?.entry.exists == true
+        }) {
+            let fixture = try self.launchWithUnseenEntry()
+            self.fixture = fixture
+            return fixture.app
+        }
+        defer { shared.end() }
+        shared.step("VerdictCheckmarkMovesBetweenGoodAndBad", verdictCheckmarkMovesBetweenGoodAndBad)
+        shared.step("SuggestBetterTextSaveAndCancelBothCloseTheEditor", suggestBetterTextSaveAndCancelBothCloseTheEditor)
+        shared.step("EditorTakesFocusOnOpenReturnSavesAndEscapeCancels", editorTakesFocusOnOpenReturnSavesAndEscapeCancels)
+        shared.step("RightClickAndRatingLeaveTheEntryUnseen", rightClickAndRatingLeaveTheEntryUnseen)
+    }
+
+    @MainActor
+    private func verdictCheckmarkMovesBetweenGoodAndBad(_ app: XCUIApplication) throws {
+        let f = try XCTUnwrap(fixture)
 
         f.entry.rightClick()
         // XCUITest reports no checked state for these menu items, so the
@@ -103,10 +122,8 @@ nonisolated final class BellFeedRatingTests: XCTestCase {
     }
 
     @MainActor
-    func testSuggestBetterTextSaveAndCancelBothCloseTheEditor() throws {
-        let f = try launchWithUnseenEntry()
-        defer { f.app.terminate() }
-        let app = f.app
+    private func suggestBetterTextSaveAndCancelBothCloseTheEditor(_ app: XCUIApplication) throws {
+        let f = try XCTUnwrap(fixture)
 
         let field = openEditor(f)
         field.click()
@@ -123,10 +140,8 @@ nonisolated final class BellFeedRatingTests: XCTestCase {
     }
 
     @MainActor
-    func testEditorTakesFocusOnOpenReturnSavesAndEscapeCancels() throws {
-        let f = try launchWithUnseenEntry()
-        defer { f.app.terminate() }
-        let app = f.app
+    private func editorTakesFocusOnOpenReturnSavesAndEscapeCancels(_ app: XCUIApplication) throws {
+        let f = try XCTUnwrap(fixture)
 
         let field = openEditor(f)
         waitForEditorFocus(field, in: app)
@@ -143,10 +158,8 @@ nonisolated final class BellFeedRatingTests: XCTestCase {
     }
 
     @MainActor
-    func testRightClickAndRatingLeaveTheEntryUnseen() throws {
-        let f = try launchWithUnseenEntry()
-        defer { f.app.terminate() }
-        let app = f.app
+    private func rightClickAndRatingLeaveTheEntryUnseen(_ app: XCUIApplication) throws {
+        let f = try XCTUnwrap(fixture)
         // The dot's identifier encodes its state: bell-feed-unseen.<id> or bell-feed-seen.<id>.
         let unseen = BattyScreen.element("bell-feed-unseen.\(f.entryID)", in: app)
         let seen = BattyScreen.element("bell-feed-seen.\(f.entryID)", in: app)

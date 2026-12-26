@@ -73,6 +73,12 @@ Write a unit test unless the check needs real focus, keys, clicks, drags,
 windows, a relaunch or a real shell: the whole suite runs only once a week
 and before a release ("Verification tiers" in `issues/Issues.md`).
 
+A launch takes about 8 seconds, so tests that need the same launch are steps
+of one test, through `Support/SharedLaunch.swift` (#1314). A step makes or
+checks the state it starts from and puts back what it changed. After a failed
+step the next one gets a new launch, and the log names the step. Keep a test
+alone if it needs a fresh app, other launch settings or an empty store.
+
 `Support/BattyUITestHarness.swift` carries the shared helpers (launch,
 sidebar/row/chip lookups, sentinel utilities). Reach for those before
 hand-rolling a new lookup.

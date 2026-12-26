@@ -1740,7 +1740,7 @@ unchanged; these are the ones they do not cover):
 | Shared checkbox on every card, missing-folder caption (#0501) | unit: `ProjectPickerShownStateTests/everyCardHasTheSharedCheckboxAndOnlyAMissingFolderIsNamed` |
 | The checkbox flips without selecting, opening or dismissing; persists (#0501) | `ProjectsSharingTests.testClickingACompactCheckboxFlipsItWithoutSelectingOpeningOrDismissing` |
 | The Open now chip's own Shared toggle (#0501) | `ProjectsSharingTests.testTheOpenNowChipHasItsOwnSharedToggle` |
-| Editor Shared checkbox: dirty, Save, Cancel, new Project (#0501) | unit: `ProjectEditorSharingTests`; the checkbox itself: `ProjectsEditorTests.testCommandSSavesAndEscapeLeavesTheEditorOpen` |
+| Editor Shared checkbox: dirty, Save, Cancel, new Project (#0501) | unit: `ProjectEditorSharingTests`; the checkbox itself: `ProjectsEditorTests.testOpeningTheEditorDraftsAndSaving`, step `CommandSSavesAndEscapeLeavesTheEditorOpen` |
 | The UI-test build has no iCloud entitlement and no embedded profile; sharing shows no `project-picker.sync-error` caption (#0503) | `ProjectsSyncEntitlementTests.testTheUITestBuildHasNoICloudEntitlementAndNoEmbeddedProfile`, `ProjectsSharingTests.testClickingACompactCheckboxFlipsItWithoutSelectingOpeningOrDismissing` |
 | iCloud key-value backend: keys, limits, change notifications, pruning; refused share leaves the flag and file; picker and editor error (#0503) | `ICloudKeyValueProjectSyncBackendTests`, `ProjectSharingStoreTests`, `ProjectSharingPickerTests`, `ProjectEditorSharingTests` (BattyKit) |
 | Record split, portable path, merge rules, store and backend routing, picker card fields, editor draft (#0501) | `ProjectSharingModelTests`, `PortablePathTests`, `ProjectSyncMergeTests`, `ProjectSharingStoreTests`, `ProjectSharingPickerTests`, `ProjectEditorSharingTests` (BattyKit) |
@@ -1749,22 +1749,22 @@ unchanged; these are the ones they do not cover):
 | Palette "Open Project: <name>" and "Open Project..." | `ProjectsOpenTests.testCommandPaletteOpensAProject`, `...OpenProjectRowPresentsThePicker` and `...WithReturn` (both assert that the picker presents, #0483) |
 | Trust sheet, Open Without Running, Run Commands, remembered approval, edited command | `ProjectsStartupTests.testTrustSheetGatesStartupCommandsAndRemembersApproval` |
 | Waiting indicator for a shell that never reports OSC 7 (`/bin/sh`), Run Now, Dismiss (#0479) | `ProjectsStartupTests.testShellThatNeverReportsShowsWaitingIndicatorWithRunNowAndDismiss` |
-| File ▸ Open Project ▸ Projects..., Window menu entry | `ProjectsEditorTests.testFileMenuProjectsOpensTheEditorOnTheStoredProjects` |
-| Projects... selects the Session's Project, browse state for a plain Session | `ProjectsAuxiliaryOpenTests.testProjectsFromSettingsOpensTheEditorOnTheTargetSessionsProject`, `ProjectsEditorTests.testBrowseNewProjectButtonStartsADraft`; `ProjectFileMenuModelTests` (BattyKit) |
+| File ▸ Open Project ▸ Projects..., Window menu entry | `ProjectsEditorTests.testOpeningTheEditorDraftsAndSaving`, step `FileMenuProjectsOpensTheEditorOnTheStoredProjects` |
+| Projects... selects the Session's Project, browse state for a plain Session | `ProjectsAuxiliaryOpenTests.testProjectsFromSettingsOpensTheEditorOnTheTargetSessionsProject`, `ProjectsEditorTests.testOpeningTheEditorDraftsAndSaving`, step `BrowseNewProjectButtonStartsADraft`; `ProjectFileMenuModelTests` (BattyKit) |
 | Projects... with Settings key | `ProjectsAuxiliaryOpenTests.testProjectsFromSettingsOpensTheEditorOnTheTargetSessionsProject` |
 | Create, Save, Open, Tab directory | `ProjectsEditorTests.testEditorCreatesAProjectAndOpenOpensIt` |
-| Revert leaves the store unchanged and the window open | `ProjectEditorSaveTests` (BattyKit); the button: `ProjectsEditorTests.testCommandSSavesAndEscapeLeavesTheEditorOpen` |
-| ⌘S saves, Escape does nothing in the editor (#0654) | `ProjectsEditorTests.testCommandSSavesAndEscapeLeavesTheEditorOpen` |
+| Revert leaves the store unchanged and the window open | `ProjectEditorSaveTests` (BattyKit); the button: `ProjectsEditorTests.testOpeningTheEditorDraftsAndSaving`, step `CommandSSavesAndEscapeLeavesTheEditorOpen` |
+| ⌘S saves, Escape does nothing in the editor (#0654) | `ProjectsEditorTests.testOpeningTheEditorDraftsAndSaving`, step `CommandSSavesAndEscapeLeavesTheEditorOpen` |
 | Trust sheet: Escape cancels the open, Return runs nothing (#0654) | `ProjectsStartupTests.testTrustSheetEscapeCancelsTheOpenAndReturnRunsNothing` |
 | Sidebar Save as Project, round trip, equal sizes | `ProjectsEditorTests.testSidebarSaveAsProjectRoundTripsTheSessionShape` |
-| Commands-off hint follows the toggle | `ProjectEditorShownStateTests` (BattyKit); the toggle: `ProjectsEditorTests.testBackgroundRowOpensTheSheetShowingFollow` |
+| Commands-off hint follows the toggle | `ProjectEditorShownStateTests` (BattyKit); the toggle: `ProjectsEditorTests.testBackgroundAndThemeRowsOpenTheirSheets`, step `BackgroundRowOpensTheSheetShowingFollow` |
 | Save Session as Project draft has the run toggle on | `SaveSessionAsProjectEntryTests` (BattyKit), `ProjectsEditorTests.testSidebarSaveAsProjectRoundTripsTheSessionShape` |
 | Palette Save Session as Project... | `ProjectsEditorTests.testCommandPaletteSaveSessionAsProjectOpensTheEditor` |
 | `batty project list` / `open` | unit: `ProjectXPCTests/listReturnsSeededProjectsInStoreOrderWithOpenMarkers`, `openCreatesThenFocusesAndOpenNewCreatesAnother`; the real CLI: `ProjectsOpenTests.testCommandPaletteOpensAProject` |
-| Every Projects entry point is present: Sidebar button, File items, palette rows | unit: `ProjectMenuItemsTests`, `ProjectPaletteEntryTests`; the Projects menu: `ProjectsEditorTests.testFileMenuProjectsOpensTheEditorOnTheStoredProjects` |
+| Every Projects entry point is present: Sidebar button, File items, palette rows | unit: `ProjectMenuItemsTests`, `ProjectPaletteEntryTests`; the Projects menu: `ProjectsEditorTests.testOpeningTheEditorDraftsAndSaving`, step `FileMenuProjectsOpensTheEditorOnTheStoredProjects` |
 | Using the app with no Projects action never creates `projects.json` or `projects.json.bak` | unit: `ProjectStoreTests/readingTheProjectsOfNoFileWritesNone` |
-| Plain row is a circle, Project row shows its symbol, an editor Save updates the open row; keyboard picks from the Symbol popover (#0482) | `ProjectsSymbolTests.testTypingAFullSymbolNameAndPressingReturnChoosesItAndSavesTheName`; the arrow keys: `...testReturnOnTheFocusedSymbolButtonOpensThePicker` |
-| Escape closes the Symbol popover without a change (#0482) | `ProjectsSymbolTests.testEscapeClosesThePopoverWithoutChangingTheSymbol` |
+| Plain row is a circle, Project row shows its symbol, an editor Save updates the open row; keyboard picks from the Symbol popover (#0482) | `ProjectsSymbolTests.testKeysInTheSymbolPicker`, step `TypingAFullSymbolNameAndPressingReturnChoosesItAndSavesTheName`; the arrow keys: step `ReturnOnTheFocusedSymbolButtonOpensThePicker` |
+| Escape closes the Symbol popover without a change (#0482) | `ProjectsSymbolTests.testKeysInTheSymbolPicker`, step `EscapeClosesThePickerWithoutChangingTheSymbol` |
 | A Project with no stored symbol shows the folder (#0482) | `ProjectsOpenTests.testPickerOpensProjectWithGlyphLayoutAndTabTitles`; unit: `ProjectSymbolCodingTests/aMissingSymbolDecodesToTheFolder` |
 | Cmd-Q with unsaved editor edits asks; Cancel keeps the app and the edit; Discard quits (#0481) | `ProjectsEditorQuitTests.testQuitWithUnsavedEditsAsksAndCancelKeepsTheAppAndTheEdit` |
 | Last content window closed with unsaved editor edits keeps the app; Cmd-W with no content window asks, then quits (#0481) | `ProjectsEditorQuitTests.testClosingTheLastContentWindowKeepsTheAppWhileTheEditorHasUnsavedEditsAndCmdWClosesTheEditor` |

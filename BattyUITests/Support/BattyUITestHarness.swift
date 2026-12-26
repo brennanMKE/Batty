@@ -105,6 +105,8 @@ nonisolated enum BattyUITestHarness {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
+    private static let driverErrorPrefix = "batty-ui-test-driver-error-"
+
     /// Poll for a driver-error sentinel. Returns the error string on failure,
     /// nil on success (no error file found within `timeout`).
     nonisolated static func waitForDriverErrors(timeout: TimeInterval = 3) -> String? {
@@ -112,9 +114,8 @@ nonisolated enum BattyUITestHarness {
         _ = waitFor({
             let fm = FileManager.default
             let tmp = NSTemporaryDirectory()
-            let prefix = "batty-ui-test-driver-error-"
             if let entries = try? fm.contentsOfDirectory(atPath: tmp) {
-                for entry in entries where entry.hasPrefix(prefix) {
+                for entry in entries where entry.hasPrefix(driverErrorPrefix) {
                     let path = (tmp as NSString).appendingPathComponent(entry)
                     found = (try? String(contentsOfFile: path)) ?? "unknown driver error"
                     return true
@@ -135,6 +136,16 @@ nonisolated enum BattyUITestHarness {
             for entry in entries where entry.hasPrefix(prefix) {
                 try? fm.removeItem(atPath: (tmp as NSString).appendingPathComponent(entry))
             }
+        }
+    }
+
+    /// Forgets what an earlier launch's driver reported, and leaves the test's
+    /// other files alone: its scratch folder has the sentinels' prefix.
+    static func removeDriverErrors() {
+        let folder = URL(filePath: NSTemporaryDirectory())
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.lastPathComponent.hasPrefix(driverErrorPrefix) {
+            try? FileManager.default.removeItem(at: file)
         }
     }
 

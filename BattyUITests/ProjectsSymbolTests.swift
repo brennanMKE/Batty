@@ -21,11 +21,20 @@ nonisolated final class ProjectsSymbolTests: ProjectsUITestCase {
         return "ids=\(ids) sheets=\(app.sheets.count) tree=\(app.sheets.firstMatch.debugDescription)"
     }
 
+    /// The last step saves, the others leave the stored Project alone.
     @MainActor
-    func testEscapeClosesThePickerWithoutChangingTheSymbol() throws {
-        let (app, _) = try launchApp(projects: try seed(symbol: "terminal"))
-        defer { app.terminate() }
+    func testKeysInTheSymbolPicker() throws {
+        let shared = SharedLaunch(self, isReady: { $0.sheets.count == 0 && !self.editorWindow(in: $0).exists }) {
+            try self.launchApp(projects: try self.seed(symbol: "terminal")).app
+        }
+        defer { shared.end() }
+        shared.step("EscapeClosesThePickerWithoutChangingTheSymbol", escapeClosesThePickerWithoutChangingTheSymbol)
+        shared.step("ReturnOnTheFocusedSymbolButtonOpensThePicker", returnOnTheFocusedSymbolButtonOpensThePicker)
+        shared.step("TypingAFullSymbolNameAndPressingReturnChoosesItAndSavesTheName", typingAFullSymbolNameAndPressingReturnChoosesItAndSavesTheName)
+    }
 
+    @MainActor
+    private func escapeClosesThePickerWithoutChangingTheSymbol(_ app: XCUIApplication) throws {
         openEditorFromFileMenu(in: app)
         click("project-editor.list.row.Board", in: app)
         let button = element("project-editor.symbol", in: app)
@@ -37,17 +46,16 @@ nonisolated final class ProjectsSymbolTests: ProjectsUITestCase {
 
         XCTAssertTrue(waitFor({ !self.element("project-editor.symbol.chip", in: app).exists }, timeout: 5), "Escape did not close the picker")
         XCTAssertEqual(button.value as? String, "Terminal")
+        closeEditorDiscarding(in: app)
     }
 
     @MainActor
-    func testReturnOnTheFocusedSymbolButtonOpensThePicker() throws {
-        let (app, _) = try launchApp(projects: try seed(symbol: "terminal"))
-        defer { app.terminate() }
-
+    private func returnOnTheFocusedSymbolButtonOpensThePicker(_ app: XCUIApplication) throws {
         openEditorFromFileMenu(in: app)
         click("project-editor.list.row.Board", in: app)
         let button = element("project-editor.symbol", in: app)
         XCTAssertTrue(button.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitFor({ (button.value as? String) == "Terminal" }, timeout: 5), "the Symbol button reads \(String(describing: button.value))")
         dismissBanners(in: app)
         button.click()
         XCTAssertTrue(element("project-editor.symbol.chip", in: app).waitForExistence(timeout: 5))
@@ -64,14 +72,13 @@ nonisolated final class ProjectsSymbolTests: ProjectsUITestCase {
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
         XCTAssertTrue(waitFor({ !self.element("project-editor.symbol.chip", in: app).exists }, timeout: 5), "Return did not choose a symbol")
         XCTAssertTrue(waitFor({ (button.value as? String) == "Chip" }, timeout: 5), "the arrow keys chose \(String(describing: button.value))")
+        closeEditorDiscarding(in: app)
     }
 
     /// The open Session's row follows the save, and a plain Session's row doesn't.
     @MainActor
-    func testTypingAFullSymbolNameAndPressingReturnChoosesItAndSavesTheName() throws {
-        let (app, initial) = try launchApp(projects: try seed(symbol: "terminal"))
-        defer { app.terminate() }
-        let original = try XCTUnwrap(initial?.selectedSession)
+    private func typingAFullSymbolNameAndPressingReturnChoosesItAndSavesTheName(_ app: XCUIApplication) throws {
+        let original = try XCTUnwrap(BattyCLI.topology()?.selectedSession)
         openThroughPicker("Board", in: app)
         waitForRowIcon("Board", "terminal.fill", in: app)
 

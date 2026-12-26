@@ -25,6 +25,21 @@ nonisolated final class CommandPaletteRowTests: XCTestCase {
         return app
     }
 
+    /// With a committed Theme, which one step looks for.
+    @MainActor
+    private func launchWithTheme() -> XCUIApplication {
+        let app = BattyUITestHarness.launchBatty(script: [["intent": "applyTheme", "name": "Dracula"]])
+        XCTAssertNil(BattyUITestHarness.waitForDriverErrors(), "Driver script failed")
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        return app
+    }
+
+    @MainActor
+    private func closeWithEscape(_ identifiers: String..., in app: XCUIApplication) {
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitFor({ identifiers.allSatisfy { !self.element($0, in: app).exists } }, timeout: 5), "Escape must close \(identifiers[0])")
+    }
+
     @MainActor
     private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
         BattyUITestHarness.element(identifier, in: app)
@@ -38,15 +53,28 @@ nonisolated final class CommandPaletteRowTests: XCTestCase {
     /// It opens, and is still there after the Window took the keyboard back.
     @MainActor
     private func assertOpensAndStays(_ title: String, in app: XCUIApplication, _ isOpen: @escaping @MainActor () -> Bool) {
+        XCTAssertFalse(isOpen(), "\(title): it is open already")
         run(title, in: app)
         XCTAssertTrue(waitFor({ isOpen() }, timeout: 5), "\(title) opened nothing")
         XCTAssertFalse(waitFor({ !isOpen() }, timeout: 2), "\(title) opened, then closed again")
     }
 
+    /// The Bell Feed comes last and stays open.
     @MainActor
-    func testToggleSidebarRowHidesTheSidebar() throws {
-        let app = launch()
-        defer { app.terminate() }
+    func testRowsActInThePalettesWindow() throws {
+        let shared = SharedLaunch(self) { self.launchWithTheme() }
+        defer { shared.end() }
+        shared.step("ToggleSidebarRowHidesTheSidebar", toggleSidebarRowHidesTheSidebar)
+        shared.step("SidebarStyleRowSwitchesTheStyle", sidebarStyleRowSwitchesTheStyle)
+        shared.step("OpenQuicklyRowOpensIt", openQuicklyRowOpensIt)
+        shared.step("LayoutPickerRowOpensIt", layoutPickerRowOpensIt)
+        shared.step("ThemeSelectorRowOpensIt", themeSelectorRowOpensIt)
+        shared.step("RemindersRowOpensThePopover", remindersRowOpensThePopover)
+        shared.step("BellFeedRowOpensTheBellFeed", bellFeedRowOpensTheBellFeed)
+    }
+
+    @MainActor
+    private func toggleSidebarRowHidesTheSidebar(_ app: XCUIApplication) throws {
         let width = try XCTUnwrap(BattyUITestHarness.sidebarWidth(in: app))
         run("Toggle Sidebar", in: app)
         XCTAssertTrue(waitFor({ BattyUITestHarness.isSidebarCollapsed(in: app, expandedWidth: width) }, timeout: 5))
@@ -55,9 +83,8 @@ nonisolated final class CommandPaletteRowTests: XCTestCase {
     }
 
     @MainActor
-    func testSidebarStyleRowSwitchesTheStyle() throws {
-        let app = launch()
-        defer { app.terminate() }
+    private func sidebarStyleRowSwitchesTheStyle(_ app: XCUIApplication) throws {
+        XCTAssertTrue(waitFor({ (BattyUITestHarness.sidebarWidth(in: app) ?? 0) > Self.railRange.upperBound }, timeout: 5), "the Sidebar shows no names yet")
         run("Show Symbols Only", in: app)
         XCTAssertTrue(waitFor({ BattyUITestHarness.sidebarWidth(in: app).map(Self.railRange.contains) == true }, timeout: 5))
         run("Show Session Names", in: app)
@@ -65,36 +92,28 @@ nonisolated final class CommandPaletteRowTests: XCTestCase {
     }
 
     @MainActor
-    func testBellFeedRowOpensTheBellFeed() throws {
-        let app = launch()
-        defer { app.terminate() }
+    private func bellFeedRowOpensTheBellFeed(_ app: XCUIApplication) throws {
         assertOpensAndStays("Toggle Bell Feed", in: app) {
             self.element("bell-feed.list", in: app).exists || app.staticTexts["No bell events"].exists
         }
     }
 
     @MainActor
-    func testOpenQuicklyRowOpensIt() throws {
-        let app = launch()
-        defer { app.terminate() }
+    private func openQuicklyRowOpensIt(_ app: XCUIApplication) throws {
         assertOpensAndStays("Open Quickly", in: app) { self.element("open-quickly.root", in: app).exists }
+        closeWithEscape("open-quickly.root", in: app)
     }
 
     @MainActor
-    func testLayoutPickerRowOpensIt() throws {
-        let app = launch()
-        defer { app.terminate() }
+    private func layoutPickerRowOpensIt(_ app: XCUIApplication) throws {
         assertOpensAndStays("Open Layout Picker", in: app) { self.element("layout-picker.root", in: app).exists }
+        closeWithEscape("layout-picker.root", in: app)
     }
 
     /// Then its keys: Escape after two previews leaves the committed Theme
     /// marked, and the shortcut opens it again.
     @MainActor
-    func testThemeSelectorRowOpensIt() throws {
-        let app = BattyUITestHarness.launchBatty(script: [["intent": "applyTheme", "name": "Dracula"]])
-        defer { app.terminate() }
-        XCTAssertNil(BattyUITestHarness.waitForDriverErrors(), "Driver script failed")
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+    private func themeSelectorRowOpensIt(_ app: XCUIApplication) throws {
         let root = element("theme-selector.root", in: app)
         assertOpensAndStays("Open Theme Selector", in: app) { root.exists }
         let marked = app.descendants(matching: .any)
@@ -111,15 +130,15 @@ nonisolated final class CommandPaletteRowTests: XCTestCase {
         app.typeKey("t", modifierFlags: [.command, .shift])
         XCTAssertTrue(root.waitForExistence(timeout: 5), "Command-Shift-T must open the Theme Selector")
         XCTAssertTrue(waitFor({ onlyDraculaIsMarked() }, timeout: 5), "a cancelled preview must not move the mark")
+        closeWithEscape("theme-selector.root", in: app)
     }
 
     @MainActor
-    func testRemindersRowOpensThePopover() throws {
-        let app = launch()
-        defer { app.terminate() }
+    private func remindersRowOpensThePopover(_ app: XCUIApplication) throws {
         assertOpensAndStays("Show Reminders", in: app) {
             self.element("reminders.empty", in: app).exists || self.element("reminders.list", in: app).exists
         }
+        closeWithEscape("reminders.empty", "reminders.list", in: app)
     }
 
     @MainActor

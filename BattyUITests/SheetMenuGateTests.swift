@@ -13,6 +13,8 @@ import XCTest
 ///
 /// Runs only through `tools/run-ui-tests-vm.sh`, never on a host Mac.
 nonisolated final class SheetMenuGateTests: ProjectsUITestCase {
+    private var session = UUID()
+    private var pane = UUID()
 
     // MARK: - Helpers
 
@@ -68,6 +70,14 @@ nonisolated final class SheetMenuGateTests: ProjectsUITestCase {
         return (app, session.id, pane)
     }
 
+    /// Alpha is selected and its Pane has two Tabs: where each step starts.
+    @MainActor
+    private func assertTwoTabs() {
+        let topology = BattyCLI.topology()
+        XCTAssertEqual(topology?.selectedSessionID, session, "Alpha isn't selected")
+        XCTAssertEqual(topology?.session(session)?.pane(pane)?.tabIDs.count, 2, "Alpha doesn't have two Tabs")
+    }
+
     @MainActor
     private func tabCount(session: UUID, pane: UUID) throws -> Int {
         try XCTUnwrap(BattyCLI.topology()?.session(session)?.pane(pane)?.tabIDs.count)
@@ -80,10 +90,25 @@ nonisolated final class SheetMenuGateTests: ProjectsUITestCase {
 
     // MARK: - Chords
 
+    /// The last two change the numbers of Tabs and Sessions and leave them so.
     @MainActor
-    func testCommandWWhileRenameSheetIsUpDoesNotCloseTheTab() throws {
-        let (app, session, pane) = try launchWithTwoTabs()
-        defer { app.terminate() }
+    func testMenuChordsAndItemsWhileRenameSheetIsUp() throws {
+        let shared = SharedLaunch(self) {
+            let launched = try self.launchWithTwoTabs()
+            (self.session, self.pane) = (launched.session, launched.pane)
+            return launched.app
+        }
+        defer { shared.end() }
+        shared.step("CommandWWhileRenameSheetIsUpDoesNotCloseTheTab", commandWWhileRenameSheetIsUpDoesNotCloseTheTab)
+        shared.step("PaneBackgroundImagesWhileRenameSheetIsUpDoesNotStackASheet", paneBackgroundImagesWhileRenameSheetIsUpDoesNotStackASheet)
+        shared.step("CommandTWhileRenameSheetIsUpDoesNotAddATab", commandTWhileRenameSheetIsUpDoesNotAddATab)
+        shared.step("CommandNWhileRenameSheetIsUpDoesNotAddASession", commandNWhileRenameSheetIsUpDoesNotAddASession)
+    }
+
+    @MainActor
+    private func commandWWhileRenameSheetIsUpDoesNotCloseTheTab(_ app: XCUIApplication) throws {
+        let (session, pane) = (self.session, self.pane)
+        assertTwoTabs()
         let field = openRenameSheet(onRowNamed: "Alpha", in: app)
 
         app.typeKey("w", modifierFlags: [.command])
@@ -94,12 +119,16 @@ nonisolated final class SheetMenuGateTests: ProjectsUITestCase {
         app.typeKey("w", modifierFlags: [.command])
         XCTAssertNotNil(BattyCLI.waitForTopology { $0.session(session)?.pane(pane)?.tabIDs.count == 1 },
                         "Cmd-W did not close a Tab once the sheet was gone")
+
+        app.typeKey("t", modifierFlags: [.command])
+        XCTAssertNotNil(BattyCLI.waitForTopology { $0.session(session)?.pane(pane)?.tabIDs.count == 2 },
+                        "Cmd-T did not put the second Tab back")
     }
 
     @MainActor
-    func testCommandTWhileRenameSheetIsUpDoesNotAddATab() throws {
-        let (app, session, pane) = try launchWithTwoTabs()
-        defer { app.terminate() }
+    private func commandTWhileRenameSheetIsUpDoesNotAddATab(_ app: XCUIApplication) throws {
+        let (session, pane) = (self.session, self.pane)
+        assertTwoTabs()
         let field = openRenameSheet(onRowNamed: "Alpha", in: app)
 
         app.typeKey("t", modifierFlags: [.command])
@@ -113,9 +142,8 @@ nonisolated final class SheetMenuGateTests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testCommandNWhileRenameSheetIsUpDoesNotAddASession() throws {
-        let (app, _, _) = try launchWithTwoTabs()
-        defer { app.terminate() }
+    private func commandNWhileRenameSheetIsUpDoesNotAddASession(_ app: XCUIApplication) throws {
+        XCTAssertEqual(BattyCLI.topology()?.selectedSessionID, session, "Alpha isn't selected")
         let before = try sessionCount()
         let field = openRenameSheet(onRowNamed: "Alpha", in: app)
 
@@ -130,9 +158,8 @@ nonisolated final class SheetMenuGateTests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testPaneBackgroundImagesWhileRenameSheetIsUpDoesNotStackASheet() throws {
-        let (app, _, _) = try launchWithTwoTabs()
-        defer { app.terminate() }
+    private func paneBackgroundImagesWhileRenameSheetIsUpDoesNotStackASheet(_ app: XCUIApplication) throws {
+        assertTwoTabs()
         let field = openRenameSheet(onRowNamed: "Alpha", in: app)
         let sheetsBefore = app.sheets.count
 

@@ -108,15 +108,44 @@ nonisolated final class SessionReminderTests: XCTestCase {
                       "\(title) must be selected")
     }
 
+    /// From the row's context menu, so that the next step starts without one.
+    @MainActor
+    private func cancelReminder(on title: String, in app: XCUIApplication) {
+        chooseFromContextMenu("Cancel Reminder", onRowNamed: title, in: app)
+        XCTAssertTrue(waitFor({ self.reminderState(title, in: app) == nil }, timeout: 5), "Cancel Reminder must remove the Reminder")
+    }
+
+    /// Between two steps the bar and any sheet are closed, and Alpha has no Reminder.
+    @MainActor
+    private func sharedLaunch(script: [[String: Any]]) -> SharedLaunch {
+        SharedLaunch(self, isReady: { app in
+            app.sheets.count == 0 && !self.bar(in: app).exists && self.reminderState("Alpha", in: app) == nil
+        }) { self.launch(script: script) }
+    }
+
     // MARK: - Tests
+
+    @MainActor
+    func testSettingAReminderInTheBar() throws {
+        let shared = sharedLaunch(script: [
+            ["intent": "createSession", "name": "Alpha"],
+            ["intent": "createSession", "name": "Beta"],
+            ["intent": "createSession", "name": "Gamma"],
+        ])
+        defer { shared.end() }
+        shared.step("RemindMeFromContextMenuShowsPendingBadge", remindMeFromContextMenuShowsPendingBadge)
+        shared.step("ShiftCommandROpensTheBarReadyToType", shiftCommandROpensTheBarReadyToType)
+        shared.step("CommandDigitChoosesItsRowWithTheTypedText", commandDigitChoosesItsRowWithTheTypedText)
+        shared.step("PickDateAndTimeSetsTheReminder", pickDateAndTimeSetsTheReminder)
+        shared.step("EscapeClosesTheBarAndSetsNothing", escapeClosesTheBarAndSetsNothing)
+    }
 
     /// Remind Me… from the row's context menu opens the bar; typed text and
     /// Return set a Reminder that carries the text. The Session menu then
     /// offers to edit or cancel it, and Cancel Reminder does.
     @MainActor
-    func testRemindMeFromContextMenuShowsPendingBadge() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
+    private func remindMeFromContextMenuShowsPendingBadge(_ app: XCUIApplication) throws {
+        selectRow("Alpha", in: app)
 
         openBarFromContextMenu(onRowNamed: "Alpha", in: app)
         setReminder("check the deploy", in: app)
@@ -138,9 +167,8 @@ nonisolated final class SessionReminderTests: XCTestCase {
     /// ⇧⌘R opens the bar with the cursor already in its field: typing with
     /// no click, then Return, sets the Reminder with that text.
     @MainActor
-    func testShiftCommandROpensTheBarReadyToType() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
+    private func shiftCommandROpensTheBarReadyToType(_ app: XCUIApplication) throws {
+        selectRow("Alpha", in: app)
 
         openBarWithShortcut(in: app)
         setReminder("ship the release", in: app)
@@ -148,18 +176,13 @@ nonisolated final class SessionReminderTests: XCTestCase {
         XCTAssertTrue(waitFor({ self.hasPendingReminder("Alpha", in: app) }, timeout: 5))
         XCTAssertTrue(reminderState("Alpha", in: app)?.contains("ship the release") == true,
                       "Typing without a click must land in the bar's field, got: \(String(describing: reminderState("Alpha", in: app)))")
+        cancelReminder(on: "Alpha", in: app)
     }
 
     /// ⌘3 chooses In 30 Minutes with the typed text, and is not taken by the
     /// Session menu's ⌘3 "Session 3" item: the selected Session stays.
     @MainActor
-    func testCommandDigitChoosesItsRowWithTheTypedText() throws {
-        let app = launch(script: [
-            ["intent": "createSession", "name": "Alpha"],
-            ["intent": "createSession", "name": "Beta"],
-            ["intent": "createSession", "name": "Gamma"],
-        ])
-        defer { app.terminate() }
+    private func commandDigitChoosesItsRowWithTheTypedText(_ app: XCUIApplication) throws {
         selectRow("Alpha", in: app)
 
         openBarWithShortcut(in: app)
@@ -172,13 +195,13 @@ nonisolated final class SessionReminderTests: XCTestCase {
         XCTAssertTrue((BattyUITestHarness.sessionRow(named: "Alpha", in: app).value as? String)?.hasPrefix("selected") == true,
                       "⌘3 in the bar must not switch Sessions")
         XCTAssertNil(reminderState("Beta", in: app), "⌘3 must not reach Session 3")
+        cancelReminder(on: "Alpha", in: app)
     }
 
     /// ⌘6 opens Pick Date & Time…; Return takes the default time.
     @MainActor
-    func testPickDateAndTimeSetsTheReminder() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
+    private func pickDateAndTimeSetsTheReminder(_ app: XCUIApplication) throws {
+        selectRow("Alpha", in: app)
 
         openBarWithShortcut(in: app)
         app.typeText("picked")
@@ -190,13 +213,13 @@ nonisolated final class SessionReminderTests: XCTestCase {
 
         XCTAssertTrue(waitFor({ self.hasPendingReminder("Alpha", in: app) }, timeout: 5))
         XCTAssertTrue(reminderState("Alpha", in: app)?.contains("picked") == true)
+        cancelReminder(on: "Alpha", in: app)
     }
 
     /// Escape closes the bar and sets nothing.
     @MainActor
-    func testEscapeClosesTheBarAndSetsNothing() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
+    private func escapeClosesTheBarAndSetsNothing(_ app: XCUIApplication) throws {
+        selectRow("Alpha", in: app)
 
         openBarWithShortcut(in: app)
         app.typeText("never mind")
@@ -269,11 +292,17 @@ nonisolated final class SessionReminderTests: XCTestCase {
         element.exists && (element.value(forKey: "hasKeyboardFocus") as? Bool) == true
     }
 
+    @MainActor
+    func testTheBarStaysClosedWhileAnotherSheetIsUp() throws {
+        let shared = sharedLaunch(script: [["intent": "createSession", "name": "Alpha"]])
+        defer { shared.end() }
+        shared.step("ShiftCommandRWhileAnotherSheetIsUpDoesNotOpenTheBar", shiftCommandRWhileAnotherSheetIsUpDoesNotOpenTheBar)
+        shared.step("SessionMenuRemindMeWhileAnotherSheetIsUpDoesNothing", sessionMenuRemindMeWhileAnotherSheetIsUpDoesNothing)
+    }
+
     /// ⇧⌘R over another sheet does nothing, now or after that sheet closes.
     @MainActor
-    func testShiftCommandRWhileAnotherSheetIsUpDoesNotOpenTheBar() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
+    private func shiftCommandRWhileAnotherSheetIsUpDoesNotOpenTheBar(_ app: XCUIApplication) throws {
         let field = openRenameSheet(onRowNamed: "Alpha", in: app)
 
         app.typeKey("r", modifierFlags: [.command, .shift])
@@ -285,13 +314,13 @@ nonisolated final class SessionReminderTests: XCTestCase {
         XCTAssertFalse(bar(in: app).waitForExistence(timeout: 2), "the bar must not appear once the sheet closes")
 
         openBarWithShortcut(in: app)
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(waitFor({ !self.bar(in: app).exists }, timeout: 5), "Escape must close the bar")
     }
 
     /// Session ▸ Remind Me… chosen over another sheet does nothing.
     @MainActor
-    func testSessionMenuRemindMeWhileAnotherSheetIsUpDoesNothing() throws {
-        let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
-        defer { app.terminate() }
+    private func sessionMenuRemindMeWhileAnotherSheetIsUpDoesNothing(_ app: XCUIApplication) throws {
         let field = openRenameSheet(onRowNamed: "Alpha", in: app)
         let menuBar = app.menuBars.firstMatch
 

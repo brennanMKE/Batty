@@ -25,11 +25,16 @@ nonisolated final class SessionPickerUITests: XCTestCase {
         ])
         XCTAssertNil(BattyUITestHarness.waitForDriverErrors(), "Driver script failed")
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        selectSessionOneAfterAlpha(in: app)
+        return app
+    }
+
+    @MainActor
+    private func selectSessionOneAfterAlpha(in app: XCUIApplication) {
         app.typeKey("2", modifierFlags: .command)
         assertSelected("Alpha", in: app)
         app.typeKey("1", modifierFlags: .command)
         assertSelected("Session 1", in: app)
-        return app
     }
 
     @MainActor
@@ -74,9 +79,20 @@ nonisolated final class SessionPickerUITests: XCTestCase {
     }
 
     @MainActor
-    func testTypeAndReturnSwitchesAndTheTerminalHasTheKeyboard() throws {
-        let app = launch()
-        defer { app.terminate() }
+    func testEveryWayToOpenChooseAndClose() throws {
+        let shared = SharedLaunch(self, isReady: { $0.sheets.count == 0 && !self.picker(in: $0).exists }) { self.launch() }
+        defer { shared.end() }
+        shared.step("TypeAndReturnSwitchesAndTheTerminalHasTheKeyboard", typeAndReturnSwitchesAndTheTerminalHasTheKeyboard)
+        shared.step("CommandKReturnGoesBackAndForth", commandKReturnGoesBackAndForth)
+        shared.step("ArrowsMoveTheSelection", arrowsMoveTheSelection)
+        shared.step("ClickSwitches", clickSwitches)
+        shared.step("EscapeAndASecondCommandKCloseItAndGiveTheKeyboardBack", escapeAndASecondCommandKCloseItAndGiveTheKeyboardBack)
+        shared.step("TheMenuItemAndThePaletteRowOpenIt", theMenuItemAndThePaletteRowOpenIt)
+    }
+
+    @MainActor
+    private func typeAndReturnSwitchesAndTheTerminalHasTheKeyboard(_ app: XCUIApplication) throws {
+        selectSessionOneAfterAlpha(in: app)
         open(in: app)
         attachScreenshot("session-picker-open", of: app)
         app.typeText("bet")
@@ -90,9 +106,8 @@ nonisolated final class SessionPickerUITests: XCTestCase {
     }
 
     @MainActor
-    func testCommandKReturnGoesBackAndForth() throws {
-        let app = launch()
-        defer { app.terminate() }
+    private func commandKReturnGoesBackAndForth(_ app: XCUIApplication) throws {
+        selectSessionOneAfterAlpha(in: app)
         for title in ["Alpha", "Session 1", "Alpha"] {
             open(in: app)
             app.typeKey(.return, modifierFlags: [])
@@ -118,9 +133,8 @@ nonisolated final class SessionPickerUITests: XCTestCase {
     }
 
     @MainActor
-    func testArrowsMoveTheSelection() throws {
-        let app = launch()
-        defer { app.terminate() }
+    private func arrowsMoveTheSelection(_ app: XCUIApplication) throws {
+        selectSessionOneAfterAlpha(in: app)
         open(in: app)
         app.typeKey(.downArrow, modifierFlags: [])
         app.typeKey(.return, modifierFlags: [])
@@ -129,9 +143,8 @@ nonisolated final class SessionPickerUITests: XCTestCase {
     }
 
     @MainActor
-    func testClickSwitches() throws {
-        let app = launch()
-        defer { app.terminate() }
+    private func clickSwitches(_ app: XCUIApplication) throws {
+        selectSessionOneAfterAlpha(in: app)
         open(in: app)
         let beta = BattyUITestHarness.element("session-picker.row.Beta", in: app)
         XCTAssertTrue(beta.waitForExistence(timeout: 5))
@@ -141,9 +154,8 @@ nonisolated final class SessionPickerUITests: XCTestCase {
     }
 
     @MainActor
-    func testEscapeAndASecondCommandKCloseItAndGiveTheKeyboardBack() throws {
-        let app = launch()
-        defer { app.terminate() }
+    private func escapeAndASecondCommandKCloseItAndGiveTheKeyboardBack(_ app: XCUIApplication) throws {
+        selectSessionOneAfterAlpha(in: app)
         open(in: app)
         app.typeKey(.escape, modifierFlags: [])
         assertCloses(in: app)
@@ -158,9 +170,8 @@ nonisolated final class SessionPickerUITests: XCTestCase {
     }
 
     @MainActor
-    func testTheMenuItemAndThePaletteRowOpenIt() throws {
-        let app = launch()
-        defer { app.terminate() }
+    private func theMenuItemAndThePaletteRowOpenIt(_ app: XCUIApplication) throws {
+        selectSessionOneAfterAlpha(in: app)
         app.menuBars.menuBarItems["Session"].click()
         app.menuItems["Switch Session\u{2026}"].firstMatch.click()
         XCTAssertTrue(picker(in: app).waitForExistence(timeout: 5))
@@ -168,6 +179,8 @@ nonisolated final class SessionPickerUITests: XCTestCase {
         assertCloses(in: app)
         BattyUITestHarness.runPaletteRow("Switch Session", in: app)
         XCTAssertTrue(picker(in: app).waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        assertCloses(in: app)
     }
 
     @MainActor

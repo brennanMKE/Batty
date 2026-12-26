@@ -69,15 +69,60 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
 
     @MainActor
     private func openPaneSheet(in app: XCUIApplication) {
-        let disclosure = app.descendants(matching: .disclosureTriangle).firstMatch
-        XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
-        disclosure.click()
+        openPaneSheetAsItIs(in: app)
+        XCTAssertEqual(app.buttons["pane-background-sheet.follow"].value as? String, "selected", "the Pane has a background of its own already")
+        app.buttons["pane-background-sheet.custom"].click()
+    }
+
+    /// The Pane's row stays open in the Sidebar for the next step.
+    @MainActor
+    private func openPaneSheetAsItIs(in app: XCUIApplication) {
+        let custom = app.buttons["pane-background-sheet.custom"]
+        XCTAssertTrue(waitFor({ !custom.exists }, timeout: 5), "the Pane's sheet is still open")
         let gear = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane-background-settings.'")).firstMatch
+        if !gear.exists {
+            let disclosure = app.descendants(matching: .disclosureTriangle).firstMatch
+            XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
+            disclosure.click()
+        }
         XCTAssertTrue(gear.waitForExistence(timeout: 5))
         gear.click()
-        let custom = app.buttons["pane-background-sheet.custom"]
         XCTAssertTrue(custom.waitForExistence(timeout: 5))
-        custom.click()
+    }
+
+    /// Done is disabled while an image is still being copied.
+    @MainActor
+    private func closePaneSheet(in app: XCUIApplication) {
+        let done = app.buttons["pane-background-sheet.done"]
+        XCTAssertTrue(waitFor({ done.isEnabled }, timeout: 10), "the image was never copied")
+        done.click()
+        XCTAssertTrue(waitFor({ !done.exists }, timeout: 5), "Done did not close the Pane's sheet")
+    }
+
+    /// Gives up the background a step gave the Pane.
+    @MainActor
+    private func followAgain(in app: XCUIApplication) {
+        openPaneSheetAsItIs(in: app)
+        let follow = app.buttons["pane-background-sheet.follow"]
+        follow.click()
+        XCTAssertTrue(waitFor({ follow.value as? String == "selected" }, timeout: 5), "the Pane doesn't follow again")
+        closePaneSheet(in: app)
+    }
+
+    @MainActor
+    private func donePicking(in app: XCUIApplication) {
+        app.buttons["background-images.picker.done"].click()
+        XCTAssertTrue(waitFor({ !self.pickerRoot(in: app).exists }, timeout: 5), "Done did not close the picker")
+    }
+
+    /// `images` are written to the library before each launch. At most three,
+    /// one row of the grid: a picture is looked for on the screen.
+    @MainActor
+    private func sharedLaunch(images: [String]) -> SharedLaunch {
+        SharedLaunch(self) {
+            for name in images { _ = try BackgroundImageFixture.write(named: name, in: self.libraryFolder) }
+            return try self.launchApp(projects: [], connectCLI: false).app
+        }
     }
 
     @MainActor
@@ -96,11 +141,21 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
 
     // MARK: - Entry points
 
+    /// Each step starts with a Pane that follows, and ends so.
     @MainActor
-    func testPaneMenuOpensThePickerAndPickingSetsThePanesImage() throws {
-        _ = try BackgroundImageFixture.write(named: "Harbor-menu", in: libraryFolder)
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
+    func testPickingAnImageForAPane() throws {
+        let shared = sharedLaunch(images: ["Harbor-menu", "Harbor-pane", "Harbor-single"])
+        defer { shared.end() }
+        shared.step("PaneMenuOpensThePickerAndPickingSetsThePanesImage", paneMenuOpensThePickerAndPickingSetsThePanesImage)
+        shared.step("PaneChooseOpensThePickerAndPickingSetsTheImage", paneChooseOpensThePickerAndPickingSetsTheImage)
+        shared.step("PickerOffersAddFromFileAndDoneLeavesTheImageAlone", pickerOffersAddFromFileAndDoneLeavesTheImageAlone)
+        shared.step("SingleClickAppliesTheImageAndKeepsThePickerOpen", singleClickAppliesTheImageAndKeepsThePickerOpen)
+        shared.step("GearSheetCancelRevertsAnImageAppliedFromThePicker", gearSheetCancelRevertsAnImageAppliedFromThePicker)
+        shared.step("DoubleClickPicksTheImageAndClosesThePicker", doubleClickPicksTheImageAndClosesThePicker)
+    }
+
+    @MainActor
+    private func paneMenuOpensThePickerAndPickingSetsThePanesImage(_ app: XCUIApplication) throws {
         let file = openMenu("File", in: app)
         XCTAssertTrue(file.menuItems["Open Project"].waitForExistence(timeout: 5))
         XCTAssertFalse(menuItem("Background Images", in: file).exists, "File has Background Images: \(menuTitles(file))")
@@ -110,27 +165,36 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         waitForPicture("Harbor-menu", in: app)
         cell("Harbor-menu", in: app).doubleClick()
         XCTAssertTrue(waitFor({ !self.pickerRoot(in: app).exists }, timeout: 10), "the picker stayed open")
-        let disclosure = app.descendants(matching: .disclosureTriangle).firstMatch
-        XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
-        disclosure.click()
-        let gear = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane-background-settings.'")).firstMatch
-        XCTAssertTrue(gear.waitForExistence(timeout: 5))
-        gear.click()
+        openPaneSheetAsItIs(in: app)
         let custom = app.buttons["pane-background-sheet.custom"]
-        XCTAssertTrue(custom.waitForExistence(timeout: 5))
         XCTAssertEqual(custom.value as? String, "selected", "the Pane still follows")
         XCTAssertTrue(waitFor({ app.buttons["pane-background-sheet.no-image"].isEnabled }, timeout: 10), "the pick did not set the Pane's image")
-        app.buttons["pane-background-sheet.done"].click()
+        closePaneSheet(in: app)
+        followAgain(in: app)
     }
 
-    // MARK: - Removing images
+    // MARK: - Keys, and removing images
+
+    private func libraryPath(of name: String) -> String? {
+        let files = FileManager.default.enumerator(at: libraryFolder, includingPropertiesForKeys: nil)
+        return files?.lazy.compactMap { $0 as? URL }.first { $0.lastPathComponent == "\(name).png" }?.path
+    }
+
+    /// The first step needs the first open of a launch.
+    @MainActor
+    func testKeysAndRemovingInMyImages() throws {
+        let shared = sharedLaunch(images: ["Harbor-remove", "Harbor-delete", "Harbor-return"])
+        defer { shared.end() }
+        shared.step("ArrowKeySelectsACellOnTheFirstOpen", arrowKeySelectsACellOnTheFirstOpen)
+        shared.step("RemovingAnUnusedImageRemovesItsCell", removingAnUnusedImageRemovesItsCell)
+        shared.step("DeleteKeyRemovesTheSelectedImageInThePicker", deleteKeyRemovesTheSelectedImageInThePicker)
+        shared.step("ReturnPicksTheSelectedImageAndClosesThePicker", returnPicksTheSelectedImageAndClosesThePicker)
+    }
 
     /// A click picks, so the context menu is how a pointer removes an image.
     @MainActor
-    func testRemovingAnUnusedImageRemovesItsCell() throws {
-        let path = try BackgroundImageFixture.write(named: "Harbor-remove", in: libraryFolder)
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
+    private func removingAnUnusedImageRemovesItsCell(_ app: XCUIApplication) throws {
+        let path = try XCTUnwrap(libraryPath(of: "Harbor-remove"), "the image is gone already")
         openPaneBackgroundPicker(in: app)
         showMyImages(in: app)
         waitForPicture("Harbor-remove", in: app)
@@ -144,13 +208,12 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         XCTAssertTrue(waitFor({ !self.cell("Harbor-remove", in: app).exists }, timeout: 10), "the cell stayed")
         XCTAssertTrue(pickerRoot(in: app).exists, "the picker closed")
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+        donePicking(in: app)
     }
 
     @MainActor
-    func testDeleteKeyRemovesTheSelectedImageInThePicker() throws {
-        let path = try BackgroundImageFixture.write(named: "Harbor-delete", in: libraryFolder)
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
+    private func deleteKeyRemovesTheSelectedImageInThePicker(_ app: XCUIApplication) throws {
+        let path = try XCTUnwrap(libraryPath(of: "Harbor-delete"), "the image is gone already")
         openPaneBackgroundPicker(in: app)
         showMyImages(in: app)
         waitForPicture("Harbor-delete", in: app)
@@ -165,44 +228,53 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         confirm.click()
         XCTAssertTrue(waitFor({ !self.cell("Harbor-delete", in: app).exists }, timeout: 10), "the cell stayed")
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+        donePicking(in: app)
     }
 
     /// Selects by arrow key, since a click picks, and asks to remove with
-    /// `trigger`. The app-wide folder scanned here is the guest's real one, so
-    /// the fixture may not be the first cell: until the dialog names `name`,
-    /// it is dismissed and the next cell selected. The step count only bounds
-    /// a regression. Returns with the dialog for `name` up.
+    /// `trigger`. The library holds other images, also the guest's own, so the
+    /// arrow keys go on until the cell of `name` is selected; no question comes up
+    /// on the way, after which the grid might not have the keyboard. The step
+    /// count only bounds a regression. Returns with the dialog for `name` up.
     @MainActor
     private func requestRemoval(of name: String, in app: XCUIApplication, using trigger: () -> Void) {
         let confirm = app.buttons["background-images.confirm-remove"]
         let title = app.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", "Remove \(name)?", "Remove \(name)?")).firstMatch
         app.typeKey(.rightArrow, modifierFlags: [])
         XCTAssertTrue(waitFor({ app.buttons["background-images.remove"].isEnabled }, timeout: 5), "the arrow key selected nothing")
+        guard selectWithArrowKeys(name, in: app) else {
+            XCTFail("the arrow keys never reached \(name)")
+            return
+        }
+        trigger()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Remove asked nothing")
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "the question is not about \(name)")
+    }
+
+    /// The guest's app-wide folder may put another image first. Right Arrow
+    /// stops at the last cell, so check before each press.
+    @MainActor
+    private func selectWithArrowKeys(_ name: String, in app: XCUIApplication) -> Bool {
+        let target = cell(name, in: app)
         for _ in 0..<40 {
-            trigger()
-            XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Remove asked nothing")
-            if title.waitForExistence(timeout: 1) { return }
-            app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-            XCTAssertTrue(waitFor({ !confirm.exists }, timeout: 5), "the dialog stayed")
+            if waitFor({ target.isSelected }, timeout: 1) { return true }
             app.typeKey(.rightArrow, modifierFlags: [])
         }
-        XCTFail("the arrow keys never reached \(name)")
+        return waitFor({ target.isSelected }, timeout: 1)
     }
 
     /// A fresh launch, so this is the first open: the grid only exists once the
     /// scan has finished, and no click has given it focus.
     @MainActor
-    func testArrowKeySelectsACellOnTheFirstOpen() throws {
-        _ = try BackgroundImageFixture.write(named: "Harbor-keys", in: libraryFolder)
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
+    private func arrowKeySelectsACellOnTheFirstOpen(_ app: XCUIApplication) throws {
         openPaneBackgroundPicker(in: app)
         showMyImages(in: app)
-        waitForPicture("Harbor-keys", in: app)
+        waitForPicture("Harbor-return", in: app)
         let remove = app.buttons["background-images.remove"]
         XCTAssertFalse(remove.isEnabled)
         app.typeKey(.rightArrow, modifierFlags: [])
         XCTAssertTrue(waitFor({ remove.isEnabled }, timeout: 5), "the arrow key selected nothing")
+        donePicking(in: app)
     }
 
     // MARK: - Selecting keeps the grid still
@@ -297,10 +369,7 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
     // MARK: - The picker
 
     @MainActor
-    func testPaneChooseOpensThePickerAndPickingSetsTheImage() throws {
-        _ = try BackgroundImageFixture.write(named: "Harbor-pane", in: libraryFolder)
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
+    private func paneChooseOpensThePickerAndPickingSetsTheImage(_ app: XCUIApplication) throws {
         openPaneSheet(in: app)
         let none = app.buttons["pane-background-sheet.no-image"]
         XCTAssertFalse(none.isEnabled)
@@ -321,13 +390,21 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         XCTAssertTrue(waitFor({ picked.exists && picked.isSelected }, timeout: 10), "the Pane's image is not selected")
         app.buttons["background-images.picker.done"].click()
         XCTAssertTrue(waitFor({ !self.pickerRoot(in: app).exists }, timeout: 5))
-        app.buttons["pane-background-sheet.done"].click()
+        closePaneSheet(in: app)
+        followAgain(in: app)
     }
 
     @MainActor
-    func testSessionChooseOpensThePicker() throws {
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
+    func testChooseForASessionAndInSettingsOpensThePicker() throws {
+        let shared = sharedLaunch(images: [])
+        defer { shared.end() }
+        shared.step("SessionChooseOpensThePicker", sessionChooseOpensThePicker)
+        shared.step("SettingsChooseOpensThePicker", settingsChooseOpensThePicker)
+    }
+
+    @MainActor
+    private func sessionChooseOpensThePicker(_ app: XCUIApplication) throws {
+        XCTAssertFalse(pickerRoot(in: app).exists)
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'session-row.'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.rightClick()
@@ -339,12 +416,13 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         custom.click()
         app.buttons["session-background-sheet.choose-image"].click()
         expectPicker(in: app)
+        donePicking(in: app)
+        app.buttons["session-background-sheet.cancel"].click()
     }
 
     @MainActor
-    func testSettingsChooseOpensThePicker() throws {
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
+    private func settingsChooseOpensThePicker(_ app: XCUIApplication) throws {
+        XCTAssertFalse(pickerRoot(in: app).exists)
         openSettingsAppearance(in: app)
         let choose = app.buttons["appearance-background.choose-image"]
         XCTAssertTrue(choose.waitForExistence(timeout: 5))
@@ -353,9 +431,7 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testPickerOffersAddFromFileAndDoneLeavesTheImageAlone() throws {
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
+    private func pickerOffersAddFromFileAndDoneLeavesTheImageAlone(_ app: XCUIApplication) throws {
         openPaneSheet(in: app)
         app.buttons["pane-background-sheet.choose-image"].click()
         expectPicker(in: app)
@@ -364,6 +440,7 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         app.buttons["background-images.picker.done"].click()
         XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 5))
         XCTAssertFalse(app.buttons["pane-background-sheet.no-image"].isEnabled)
+        app.buttons["pane-background-sheet.cancel"].click()
     }
 
     @MainActor
@@ -379,10 +456,7 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testSingleClickAppliesTheImageAndKeepsThePickerOpen() throws {
-        _ = try BackgroundImageFixture.write(named: "Harbor-single", in: libraryFolder)
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
+    private func singleClickAppliesTheImageAndKeepsThePickerOpen(_ app: XCUIApplication) throws {
         let none = openPaneChooser(with: "Harbor-single", in: app)
         let target = cell("Harbor-single", in: app)
         target.click()
@@ -392,16 +466,14 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 5), "Escape did not close the picker")
         XCTAssertTrue(none.isEnabled, "Escape dropped the clicked image")
-        app.buttons["pane-background-sheet.done"].click()
+        closePaneSheet(in: app)
+        followAgain(in: app)
     }
 
     @MainActor
-    func testGearSheetCancelRevertsAnImageAppliedFromThePicker() throws {
-        _ = try BackgroundImageFixture.write(named: "Harbor-revert", in: libraryFolder)
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
-        let none = openPaneChooser(with: "Harbor-revert", in: app)
-        cell("Harbor-revert", in: app).click()
+    private func gearSheetCancelRevertsAnImageAppliedFromThePicker(_ app: XCUIApplication) throws {
+        let none = openPaneChooser(with: "Harbor-single", in: app)
+        cell("Harbor-single", in: app).click()
         XCTAssertTrue(waitFor({ none.isEnabled }, timeout: 10), "the single click did not apply the image")
         app.buttons["background-images.picker.done"].click()
         XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 5))
@@ -413,36 +485,24 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         XCTAssertTrue(custom.waitForExistence(timeout: 5))
         custom.click()
         XCTAssertFalse(app.buttons["pane-background-sheet.no-image"].isEnabled, "the gear sheet's Cancel kept the image")
+        app.buttons["pane-background-sheet.cancel"].click()
     }
 
     @MainActor
-    func testDoubleClickPicksTheImageAndClosesThePicker() throws {
-        _ = try BackgroundImageFixture.write(named: "Harbor-double", in: libraryFolder)
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
-        let none = openPaneChooser(with: "Harbor-double", in: app)
-        cell("Harbor-double", in: app).doubleClick()
+    private func doubleClickPicksTheImageAndClosesThePicker(_ app: XCUIApplication) throws {
+        let none = openPaneChooser(with: "Harbor-pane", in: app)
+        cell("Harbor-pane", in: app).doubleClick()
         XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 5), "the picker stayed open")
         XCTAssertTrue(waitFor({ none.isEnabled }, timeout: 10), "the pick did not set an image")
         app.buttons["pane-background-sheet.done"].click()
     }
 
     @MainActor
-    func testReturnPicksTheSelectedImageAndClosesThePicker() throws {
-        _ = try BackgroundImageFixture.write(named: "Harbor-return", in: libraryFolder)
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
+    private func returnPicksTheSelectedImageAndClosesThePicker(_ app: XCUIApplication) throws {
         let none = openPaneChooser(with: "Harbor-return", in: app)
         app.typeKey(.rightArrow, modifierFlags: [])
         XCTAssertTrue(waitFor({ app.buttons["background-images.remove"].isEnabled }, timeout: 5), "the arrow key selected nothing")
-        // The guest's app-wide folder may put another image first. Right Arrow
-        // stops at the last cell, so check before each press.
-        let target = cell("Harbor-return", in: app)
-        for _ in 0..<40 {
-            if waitFor({ target.isSelected }, timeout: 1) { break }
-            app.typeKey(.rightArrow, modifierFlags: [])
-        }
-        XCTAssertTrue(waitFor({ target.isSelected }, timeout: 1), "the arrow keys never reached Harbor-return")
+        XCTAssertTrue(selectWithArrowKeys("Harbor-return", in: app), "the arrow keys never reached Harbor-return")
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 5), "Return did not close the picker")
         XCTAssertTrue(waitFor({ none.isEnabled }, timeout: 10), "Return did not set an image")
