@@ -118,13 +118,6 @@ nonisolated enum BackgroundCatalogFixture {
         return ["\(stem)-01", "\(stem)-02"]
     }
 
-    /// An HTML page where a catalog is expected.
-    static func writeHTML(in folder: URL, host: String, path: String = "catalog.json") throws {
-        let root = folder.appending(path: "hosts/\(host)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try Data("<html><body>Not a catalog</body></html>".utf8).write(to: root.appending(path: path))
-    }
-
     static func requests(in folder: URL) -> [String] {
         let text = (try? String(contentsOf: folder.appending(path: "requests.log"), encoding: .utf8)) ?? ""
         return text.split(separator: "\n").map(String.init)

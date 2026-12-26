@@ -6,16 +6,26 @@ import SwiftUI
 /// each with a recorder and a per-row reset button. Surfaces collisions and reserved-shortcut conflicts
 /// inline beneath the offending row.
 public struct ShortcutsSettingsView: View {
-    private let store = ShortcutsStore.shared
+    private let store: ShortcutsStore
+    private let flags: FeatureFlags
+    private let directory: RemoteServerDirectory
     @AppStorage(SettingsPreference.remoteTerminalsEnabledKey) private var remoteOptIn = false
 
-    public init() {}
+    public init() {
+        self.init(store: .shared, flags: AppStateStore.shared.featureFlags, directory: .shared)
+    }
+
+    init(store: ShortcutsStore, flags: FeatureFlags, directory: RemoteServerDirectory) {
+        self.store = store
+        self.flags = flags
+        self.directory = directory
+    }
 
     public var body: some View {
         let remoteOpen = RemoteTerminalsMenu.isVisible(
-            flags: AppStateStore.shared.featureFlags,
+            flags: flags,
             optIn: remoteOptIn,
-            servers: RemoteServerDirectory.shared.servers
+            servers: directory.servers
         )
         let isOpen: (ShortcutGate) -> Bool = { gate in
             switch gate {

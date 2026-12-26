@@ -23,16 +23,6 @@ nonisolated final class AppearanceBackgroundSettingsTests: XCTestCase {
     }
 
     @MainActor
-    func testBackgroundControlsAppearInAppearanceSettings() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-        openAppearanceSettings(in: app)
-
-        XCTAssertTrue(app.buttons["appearance-background.restore-defaults"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["appearance-background.choose-image"].exists)
-    }
-
-    @MainActor
     func testOpacityFieldsAcceptTypedValuesAndClamp() throws {
         let app = BattyUITestHarness.launchBatty()
         defer { app.terminate() }
@@ -40,6 +30,7 @@ nonisolated final class AppearanceBackgroundSettingsTests: XCTestCase {
 
         let restore = app.buttons["appearance-background.restore-defaults"]
         XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["appearance-background.choose-image"].exists)
         restore.click()
 
         let terminal = app.textFields["appearance-background.terminal-opacity-field"]

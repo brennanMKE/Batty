@@ -1,6 +1,7 @@
 // ThemeSelectorViewTests.swift
 
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 @testable import BattyKit
 
@@ -180,5 +181,79 @@ struct ThemeSelectorInitPurityTests {
         store.setGlobalTheme(named: committed.name)
         let view = ThemeSelectorView(isPresented: .constant(true), store: store)
         #expect(view.activeThemeName == committed.name)
+    }
+}
+
+/// The real selector in a window that is never shown.
+@MainActor
+struct ThemeSelectorHostedTests {
+    private static let size = CGSize(width: 620, height: 500)
+    private let testDefaults = TestDefaults()
+    private let store: AppStateStore
+    private let committed: GhosttyThemeDefinition
+
+    /// The committed Theme is deep in the list, so it isn't what a list opens on by itself.
+    init() throws {
+        let cacheURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("batty-selector-\(UUID().uuidString)")
+            .appendingPathComponent("session-name-cache.json")
+        store = AppStateStore(nameCache: SessionNameCache(fileURL: cacheURL, debounce: .zero, homeDirectory: "/Users/test"), preferences: testDefaults.defaults)
+        committed = try #require(themeDisplayOrder(pinnedIDs: []).dropFirst(200).first)
+        store.setGlobalTheme(named: committed.name)
+    }
+
+    private func scrollView(in snapshot: HeaderSnapshot) throws -> NSScrollView {
+        try #require(snapshot.probe.scrollViews().first { ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height }, "nothing scrolls")
+    }
+
+    /// Both filters match more Themes than fit, so only a scroll goes back to the top.
+    @Test func everyChangeOfTheFilterScrollsToTheTop() async throws {
+        let snapshot = HeaderSnapshot(ThemeSelectorView(isPresented: .constant(true), store: store), size: Self.size)
+        defer { snapshot.probe.tearDown() }
+        await snapshot.probe.settleConverged()
+        #expect(try scrollView(in: snapshot).contentView.bounds.minY > 0, "the committed Theme was not scrolled into view")
+        for filter in ["a", "ac"] {
+            let list = try scrollView(in: snapshot)
+            list.contentView.scroll(to: CGPoint(x: 0, y: 900))
+            list.reflectScrolledClipView(list.contentView)
+            await snapshot.probe.settleConverged()
+            #expect(try scrollView(in: snapshot).contentView.bounds.minY > 500)
+            try await snapshot.enter(filter)
+            await snapshot.probe.pump { ((try? scrollView(in: snapshot))?.contentView.bounds.minY ?? 900) < 20 }
+        }
+    }
+
+    @Test func theFooterSaysHowToDismissIt() async throws {
+        let snapshot = HeaderSnapshot(ThemeSelectorView(isPresented: .constant(true), store: store), size: Self.size)
+        defer { snapshot.probe.tearDown() }
+        await snapshot.probe.settleConverged()
+        let hint = PickerEscapeHint.dismiss.title
+        let footer = snapshot.texts.filter { $0.characters == hint.count && $0.frame.minY > Self.size.height - 40 }
+        #expect(footer.count == 1 && footer.allSatisfy { $0.frame.maxX > Self.size.width - 40 }, "\(snapshot.texts)")
+    }
+
+    /// Down previews the next Theme and stores nothing; Escape closes.
+    @Test func arrowsPreviewAndEscapeCommitsNothing() throws {
+        var isPresented = true
+        let window = SessionPickerViewTests.KeyWindow(contentRect: CGRect(origin: .zero, size: Self.size), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: ThemeSelectorView(isPresented: Binding(get: { isPresented }, set: { isPresented = $0 }), store: store))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let field = try #require(SessionPickerViewTests.textField(in: host))
+        window.makeFirstResponder(field)
+        func press(_ key: Int, _ code: UInt16) throws {
+            let characters = String(try #require(UnicodeScalar(key)))
+            window.sendEvent(try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+        }
+        let next = themeDisplayOrder(pinnedIDs: [])[201]
+        try press(NSDownArrowFunctionKey, 125)
+        #expect(store.globalThemePreviewName == next.name)
+        #expect(isPresented)
+        try press(27, 53)
+        #expect(!isPresented)
+        #expect(ThemeSelectorView(isPresented: .constant(true), store: store).activeThemeName == committed.name)
     }
 }

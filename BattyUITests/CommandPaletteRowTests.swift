@@ -87,11 +87,30 @@ nonisolated final class CommandPaletteRowTests: XCTestCase {
         assertOpensAndStays("Open Layout Picker", in: app) { self.element("layout-picker.root", in: app).exists }
     }
 
+    /// Then its keys: Escape after two previews leaves the committed Theme
+    /// marked, and the shortcut opens it again.
     @MainActor
     func testThemeSelectorRowOpensIt() throws {
-        let app = launch()
+        let app = BattyUITestHarness.launchBatty(script: [["intent": "applyTheme", "name": "Dracula"]])
         defer { app.terminate() }
-        assertOpensAndStays("Open Theme Selector", in: app) { self.element("theme-selector.root", in: app).exists }
+        XCTAssertNil(BattyUITestHarness.waitForDriverErrors(), "Driver script failed")
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        let root = element("theme-selector.root", in: app)
+        assertOpensAndStays("Open Theme Selector", in: app) { root.exists }
+        let marked = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'theme-card.' AND value == 'active'"))
+        func onlyDraculaIsMarked() -> Bool {
+            marked.count == 1 && marked.firstMatch.identifier == "theme-card.Dracula.preview"
+        }
+        XCTAssertTrue(waitFor({ onlyDraculaIsMarked() }, timeout: 5), "the committed Theme must be marked on open")
+
+        app.typeKey(.downArrow, modifierFlags: [])
+        app.typeKey(.downArrow, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitFor({ !root.exists }, timeout: 5), "Escape must close the Theme Selector")
+        app.typeKey("t", modifierFlags: [.command, .shift])
+        XCTAssertTrue(root.waitForExistence(timeout: 5), "Command-Shift-T must open the Theme Selector")
+        XCTAssertTrue(waitFor({ onlyDraculaIsMarked() }, timeout: 5), "a cancelled preview must not move the mark")
     }
 
     @MainActor

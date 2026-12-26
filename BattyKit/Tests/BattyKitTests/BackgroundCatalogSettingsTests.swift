@@ -217,11 +217,14 @@ struct BackgroundCatalogSettingsTests {
         let importer = TerminalBackgroundImageImporter(directory: f.appWideFolder, cleanup: .allButRetained)
         let adopted = try #require(await importer.adoptImage(path: hostedPath, from: store.backgroundImages.pickSources))
         let digest = try #require(TerminalBackgroundImageImporter.digest(ofPath: hostedPath))
+        AppWideBackgroundEditor(store: store).pickImage(path: adopted)
         await hosted.removeCatalog(userURL)
         #expect(FileManager.default.fileExists(atPath: adopted))
         #expect(FileManager.default.fileExists(atPath: f.hostedFolder.appendingPathComponent(digest).path))
         await store.backgroundImages.refresh()
         #expect(!store.backgroundImages.entries.contains { $0.digest == digest })
+        let inUse = AppWideBackgroundEditor(store: store).inspect()
+        #expect(inUse.settings.imagePath == adopted && inUse.imageState == .usable)
     }
 
     @Test func removingKeepsRecordsForAnImageAnotherCatalogAlsoLists() async throws {

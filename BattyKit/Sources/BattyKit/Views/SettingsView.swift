@@ -15,7 +15,7 @@ public struct SettingsView: View {
 
     public var body: some View {
         TabView {
-            GeneralSettingsView(store: store)
+            GeneralSettingsView(store: store, updates: UpdaterController.shared.settings)
                 .tabItem { Label("General", systemImage: "gearshape") }
 
             AppearanceSettingsView(store: store)
@@ -34,7 +34,7 @@ public struct SettingsView: View {
     }
 }
 
-private struct GeneralSettingsView: View {
+struct GeneralSettingsView: View {
     @AppStorage(SettingsPreference.defaultShellKey) private var shellOverride: String = ""
     @AppStorage(SettingsPreference.pasteStrictnessKey) private var pasteStrictness: String = SettingsPreference.defaultPasteStrictness
     @AppStorage(SettingsPreference.clipboardReadKey) private var clipboardRead: String = SettingsPreference.defaultClipboardRead
@@ -47,7 +47,14 @@ private struct GeneralSettingsView: View {
     @AppStorage(SettingsPreference.autoAppearanceWithAIKey) private var autoAppearanceWithAI: Bool = SettingsPreference.defaultAutoAppearanceWithAI
     @AppStorage(SettingsPreference.alwaysShowServersKey) private var alwaysShowServers: Bool = SettingsPreference.defaultAlwaysShowServers
     let store: AppStateStore?
+    /// Nil in a build without an update feed.
+    let updates: UpdateSettingsModel?
     @State private var photonModel: PhotonSettingsModel?
+
+    init(store: AppStateStore?, updates: UpdateSettingsModel?) {
+        self.store = store
+        self.updates = updates
+    }
 
     private var aiNamingSupported: Bool {
         if #available(macOS 26, *) { return true }
@@ -159,7 +166,7 @@ private struct GeneralSettingsView: View {
                 }
             }
 
-            if let updates = UpdaterController.shared.settings {
+            if let updates {
                 UpdatesSettingsSection(model: updates)
             }
         }
@@ -385,12 +392,17 @@ struct AppWideBackgroundEditor {
 /// `onChange` and no `@AppStorage` here. `snapshot` is a local copy owned by
 /// the parent, refreshed when Settings appears and after each edit, and feeds
 /// no AppKit call.
-private struct TerminalBackgroundSettingsSection: View {
+struct TerminalBackgroundSettingsSection: View {
     let store: AppStateStore
     @Binding var snapshot: AppWideBackgroundEditor.Snapshot
 
     @State private var importError: String?
     @State private var importTask: Task<Void, Never>?
+
+    init(store: AppStateStore, snapshot: Binding<AppWideBackgroundEditor.Snapshot>) {
+        self.store = store
+        _snapshot = snapshot
+    }
 
     private var editor: AppWideBackgroundEditor { AppWideBackgroundEditor(store: store) }
 
@@ -570,8 +582,10 @@ private final class CLIInstallModel {
     }
 }
 
-private struct MCPAllToolsRow: View {
+struct MCPAllToolsRow: View {
     @AppStorage(MCPToolGroupsPreference.loadAllKey) private var loadAll = MCPToolGroupsPreference.defaultLoadAll
+
+    init() {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -612,9 +626,7 @@ private struct AdvancedSettingsView: View {
                 }
             }
             HostTerminalSettings()
-            if let flags = store?.featureFlags, RemoteTerminalsSettingsModel.sectionVisible(flags: flags) {
-                RemoteTerminalsSettings(flags: flags)
-            }
+            RemoteTerminalsSettingsGate(flags: store?.featureFlags) { RemoteTerminalsSettings(flags: $0) }
             Section("Memory") {
                 FootprintSoftLimitRow()
             }
@@ -650,7 +662,7 @@ private struct AgentSetupIntro: View {
     }
 }
 
-private struct AgentHostRows: View {
+struct AgentHostRows: View {
     @Bindable var model: AgentIntegrationModel
 
     var body: some View {

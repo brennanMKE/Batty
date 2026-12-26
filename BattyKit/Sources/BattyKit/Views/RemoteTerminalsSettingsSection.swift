@@ -4,6 +4,18 @@ import BattyXPCCore
 import GatewayProtocol
 import SwiftUI
 
+/// Draws nothing, and builds nothing, while the flag is off.
+struct RemoteTerminalsSettingsGate<Content: View>: View {
+    let flags: FeatureFlags?
+    @ViewBuilder let content: (FeatureFlags) -> Content
+
+    var body: some View {
+        if let flags, RemoteTerminalsSettingsModel.sectionVisible(flags: flags) {
+            content(flags)
+        }
+    }
+}
+
 /// Owns the model, so nothing gateway-related is built unless the section is
 /// shown (flag on).
 struct RemoteTerminalsSettings: View {
@@ -36,6 +48,13 @@ struct RemoteTerminalsSettingsSection: View {
     @AppStorage(SettingsPreference.remoteAgentControlKey) private var agentControl = false
     @AppStorage(SettingsPreference.alwaysShowRemoteTerminalsKey) private var alwaysShowToolbar = SettingsPreference.defaultAlwaysShowRemoteTerminals
     @Environment(\.openWindow) private var openWindow
+
+    init(model: RemoteTerminalsSettingsModel, servers: RemoteServersModel, pairing: RemoteServerPairingModel, discovery: RemoteDiscoveryModel) {
+        self.model = model
+        self.servers = servers
+        self.pairing = pairing
+        self.discovery = discovery
+    }
 
     var body: some View {
         Section("Remote Terminals (Preview)") {

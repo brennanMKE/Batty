@@ -5,10 +5,8 @@ import XCTest
 
 /// Settings window regression suite for [[0166]].
 ///
-/// Tests that the Settings window opens, the panes are reachable, and
-/// key preferences round-trip. Accessibility identifiers on Settings
-/// pane content would enable more granular assertions; these tests cover
-/// the structural (window open, pane visible) layer.
+/// The Settings window opens with its panes and closes by itself. What the
+/// panes hold is in the unit tests `SettingsPaneContentTests`.
 nonisolated final class SettingsTests: XCTestCase {
 
     override func setUpWithError() throws {
@@ -29,6 +27,7 @@ nonisolated final class SettingsTests: XCTestCase {
         defer { app.terminate() }
 
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.sheets.count, 0, "a fresh launch must ask nothing")
         app.typeKey(",", modifierFlags: [.command])
 
         // Settings opens as a separate window titled "Batty Settings" or
@@ -37,13 +36,56 @@ nonisolated final class SettingsTests: XCTestCase {
             waitFor({ app.windows.count >= 2 }, timeout: 5),
             "Cmd-, must open the Settings window ([[0034]] regression)"
         )
+
+        // What the panes hold and how each switch works is in
+        // `SettingsPaneContentTests`. Here: the real app draws those parts, with
+        // its own defaults, helpers and update feed.
+        let general = app.toolbars.buttons["General"]
+        XCTAssertTrue(general.waitForExistence(timeout: 10))
+        general.click()
+        assertOff("settings.autoPromoteSessions", in: app)
+        XCTAssertTrue(BattyScreen.element("settings.photon.install", in: app).waitForExistence(timeout: 10), "no Install PhotonHTTP… button")
+        XCTAssertFalse(BattyScreen.element("settings.updates.checkAutomatically", in: app).exists, "Batty Beta has no update feed")
+
+        app.toolbars.buttons["Advanced"].click()
+        assertOff("settings.agents.mcpAllTools", in: app)
+        assertOff("settings.remoteTerminals.enabled", in: app)
+        XCTAssertFalse(app.buttons["settings.remoteTerminals.addServer"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["settings.cli.row"].exists)
+        XCTAssertTrue(app.buttons["settings.agents.help"].exists)
+        XCTAssertTrue(app.buttons["settings.agents.addToProject"].exists)
+
+        // Never clicks Install: nothing may be written to the VM's home.
+        let install = app.buttons["settings.agents.install"]
+        let checkbox = app.checkBoxes["settings.agents.host.agents.checkbox"]
+        XCTAssertTrue(checkbox.waitForExistence(timeout: 5))
+        XCTAssertFalse(install.isEnabled, "Install Selected… must wait for a checked host")
+        checkbox.click()
+        XCTAssertTrue(waitFor({ install.isEnabled }, timeout: 5))
+
+        let sentinel = "batty-uitest-sentinel-\(UUID().uuidString)"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(sentinel, forType: .string)
+        app.buttons["settings.agents.copyGlobalPrompt"].click()
+        XCTAssertTrue(
+            waitFor({ NSPasteboard.general.string(forType: .string)?.contains("~/.codex/AGENTS.md") == true }, timeout: 5),
+            "Copy Prompt must copy the global instructions prompt"
+        )
+    }
+
+    @MainActor
+    private func assertOff(_ toggle: String, in app: XCUIApplication, line: UInt = #line) {
+        let element = app.descendants(matching: .any)[toggle]
+        XCTAssertTrue(element.waitForExistence(timeout: 10), "no \(toggle)", line: line)
+        XCTAssertEqual("\(element.value ?? "")", "0", "\(toggle) must be off by default", line: line)
     }
 
     /// Settings window can be dismissed with Cmd-W, and the Cmd-W belongs to
     /// Settings: the content window behind it keeps every Tab (#0196, #0480).
+    /// Also: Advanced has no Remote Terminals with their flag off.
     @MainActor
     func testSettingsWindowCanBeDismissed() throws {
-        let app = BattyUITestHarness.launchBatty()
+        let app = BattyUITestHarness.launchBatty(script: [], extraEnvironment: ["BATTY_UI_TEST_FORCE_REMOTE_TERMINALS_OFF": "1"])
         defer { app.terminate() }
 
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
@@ -59,6 +101,13 @@ nonisolated final class SettingsTests: XCTestCase {
         XCTAssertTrue(waitFor({ app.windows.count >= 2 }, timeout: 5),
                       "Settings must open first")
 
+        let advanced = app.toolbars.buttons["Advanced"]
+        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
+        advanced.click()
+        XCTAssertTrue(app.buttons["settings.agents.install"].waitForExistence(timeout: 5), "Advanced must have loaded")
+        XCTAssertFalse(app.descendants(matching: .any)["settings.remoteTerminals.enabled"].exists,
+                       "Remote Terminals must be hidden with the flag forced off")
+
         app.typeKey("w", modifierFlags: [.command])
         XCTAssertTrue(
             waitFor({ app.windows.count < 2 }, timeout: 5),
@@ -73,213 +122,4 @@ nonisolated final class SettingsTests: XCTestCase {
             "Cmd-W in Settings must not close a Tab in the content window behind it"
         )
     }
-
-    // MARK: - Settings pane navigation — [[0034]]
-
-    /// Advanced shows the AI Agents section (#0647).
-    @MainActor
-    func testAdvancedSettingsShowsAIAgentsSection() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        app.typeKey(",", modifierFlags: [.command])
-        let advanced = app.toolbars.buttons["Advanced"]
-        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
-        advanced.click()
-
-        XCTAssertTrue(app.buttons["settings.agents.install"].waitForExistence(timeout: 5),
-                      "Advanced must show the AI Agents Install… button")
-        XCTAssertTrue(app.buttons["settings.agents.addToProject"].exists,
-                      "Advanced must show the AI Agents Add to Project… button")
-    }
-
-    /// Never clicks Install: nothing may be written to the VM's home.
-    @MainActor
-    func testAdvancedSettingsShowsGuidedAgentSetup() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        app.typeKey(",", modifierFlags: [.command])
-        let advanced = app.toolbars.buttons["Advanced"]
-        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
-        advanced.click()
-
-        XCTAssertTrue(app.descendants(matching: .any)["settings.cli.row"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["settings.agents.help"].exists)
-        let otherAgents = app.descendants(matching: .any)["settings.agents.host.agents"]
-        XCTAssertTrue(otherAgents.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["settings.agents.host.agents.status"].exists)
-
-        let install = app.buttons["settings.agents.install"]
-        XCTAssertTrue(install.exists)
-        XCTAssertFalse(install.isEnabled, "Install Selected… must wait for a checked host")
-        let checkbox = app.checkBoxes["settings.agents.host.agents.checkbox"]
-        XCTAssertTrue(checkbox.waitForExistence(timeout: 5))
-        checkbox.click()
-        XCTAssertTrue(install.isEnabled)
-    }
-
-    /// Never toggles it: the VM app's preference must stay at its default.
-    @MainActor
-    func testAdvancedSettingsShowsMCPAllToolsToggleOffByDefault() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        app.typeKey(",", modifierFlags: [.command])
-        let advanced = app.toolbars.buttons["Advanced"]
-        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
-        advanced.click()
-
-        let toggle = app.descendants(matching: .any)["settings.agents.mcpAllTools"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Advanced must show Load every MCP tool at start")
-        XCTAssertEqual("\(toggle.value ?? "")", "0", "Load every MCP tool at start must be off by default")
-    }
-
-    @MainActor
-    func testGeneralSettingsShowsAutoPromoteSessionsToggleOffByDefault() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        app.typeKey(",", modifierFlags: [.command])
-        let general = app.toolbars.buttons["General"]
-        XCTAssertTrue(general.waitForExistence(timeout: 10))
-        general.click()
-
-        let toggle = app.descendants(matching: .any)["settings.autoPromoteSessions"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "General must show Move sessions you work in into the top 5")
-        XCTAssertEqual("\(toggle.value ?? "")", "0", "Move sessions you work in into the top 5 must be off by default")
-    }
-
-    /// Batty Beta has no update feed, so it has no update settings to show.
-    @MainActor
-    func testGeneralSettingsHidesUpdatesWithoutAFeed() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        app.typeKey(",", modifierFlags: [.command])
-        let general = app.toolbars.buttons["General"]
-        XCTAssertTrue(general.waitForExistence(timeout: 10))
-        general.click()
-
-        XCTAssertTrue(app.descendants(matching: .any)["settings-always-show-servers"].waitForExistence(timeout: 10),
-                      "General must have loaded down to Servers, the section above Updates")
-        XCTAssertFalse(app.descendants(matching: .any)["settings.updates.checkAutomatically"].exists,
-                       "Updates must be hidden in a build with no feed URL")
-    }
-
-    @MainActor
-    func testAdvancedSettingsHidesRemoteTerminalsWhenFlagForcedOff() throws {
-        let app = BattyUITestHarness.launchBatty(
-            script: [],
-            extraEnvironment: ["BATTY_UI_TEST_FORCE_REMOTE_TERMINALS_OFF": "1"]
-        )
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        app.typeKey(",", modifierFlags: [.command])
-        let advanced = app.toolbars.buttons["Advanced"]
-        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
-        advanced.click()
-
-        XCTAssertTrue(app.buttons["settings.agents.install"].waitForExistence(timeout: 5),
-                      "Advanced must have loaded")
-        XCTAssertFalse(app.descendants(matching: .any)["settings.remoteTerminals.enabled"].exists,
-                       "Remote Terminals must be hidden with the flag forced off")
-    }
-
-    /// Never toggles it: the VM app's preference must stay at its default.
-    @MainActor
-    func testAdvancedSettingsShowsRemoteTerminalsToggleOffByDefault() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        app.typeKey(",", modifierFlags: [.command])
-        let advanced = app.toolbars.buttons["Advanced"]
-        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
-        advanced.click()
-
-        let toggle = app.descendants(matching: .any)["settings.remoteTerminals.enabled"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Advanced must show Remote Terminals (Preview)")
-        XCTAssertEqual("\(toggle.value ?? "")", "0", "Remote Terminals must be off by default")
-    }
-
-    @MainActor
-    func testRemoteTerminalsServerListHiddenWhileOptInOff() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        app.typeKey(",", modifierFlags: [.command])
-        let advanced = app.toolbars.buttons["Advanced"]
-        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
-        advanced.click()
-
-        let toggle = app.descendants(matching: .any)["settings.remoteTerminals.enabled"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Advanced must show Remote Terminals (Preview)")
-        XCTAssertEqual("\(toggle.value ?? "")", "0", "Remote Terminals must be off by default")
-        XCTAssertFalse(app.descendants(matching: .any)["settings.remoteTerminals.addServer"].exists, "Add Server… must stay hidden while the opt-in is off")
-    }
-
-    @MainActor
-    func testRemoteTerminalsDiscoveryHiddenWhileOptInOff() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        app.typeKey(",", modifierFlags: [.command])
-        let advanced = app.toolbars.buttons["Advanced"]
-        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
-        advanced.click()
-
-        let toggle = app.descendants(matching: .any)["settings.remoteTerminals.enabled"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Advanced must show Remote Terminals (Preview)")
-        XCTAssertEqual("\(toggle.value ?? "")", "0", "Remote Terminals must be off by default")
-        XCTAssertFalse(app.descendants(matching: .any)["settings.remoteTerminals.findNearby"].exists, "Find Nearby must stay hidden while the opt-in is off")
-        XCTAssertFalse(app.descendants(matching: .any)["settings.remoteTerminals.tailnet.refresh"].exists, "On Your Tailnet must stay hidden while the opt-in is off")
-    }
-
-    @MainActor
-    func testFreshLaunchShowsNoAgentSetupPrompt() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        XCTAssertEqual(app.sheets.count, 0)
-        XCTAssertFalse(app.descendants(matching: .any)["agent-setup-offer"].exists)
-    }
-
-    @MainActor
-    func testAdvancedSettingsCopiesGlobalInstructionsPrompt() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        app.typeKey(",", modifierFlags: [.command])
-        let advanced = app.toolbars.buttons["Advanced"]
-        XCTAssertTrue(advanced.waitForExistence(timeout: 10))
-        advanced.click()
-
-        let sentinel = "batty-uitest-sentinel-\(UUID().uuidString)"
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(sentinel, forType: .string)
-
-        let copy = app.buttons["settings.agents.copyGlobalPrompt"]
-        XCTAssertTrue(copy.waitForExistence(timeout: 5))
-        copy.click()
-
-        let copied = NSPasteboard.general.string(forType: .string) ?? ""
-        XCTAssertNotEqual(copied, sentinel)
-        XCTAssertFalse(copied.isEmpty)
-        XCTAssertTrue(copied.contains("~/.codex/AGENTS.md"))
-        XCTAssertTrue(copied.contains("If neither `BATTY_PANE_ID` nor `BELFRY_TERMINAL_ID` is set, you are not in Batty; ignore this section."))
-        XCTAssertTrue(copied.contains("`belfry context`"))
-    }
-
-    // MARK: - Helpers
 }

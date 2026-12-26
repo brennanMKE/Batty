@@ -88,6 +88,29 @@ struct ThemeSelectionOwnershipTests {
         #expect(on(g, session))
     }
 
+    /// The new Session takes the Theme from the store's preferences when it is selected.
+    @Test func aNewSessionTakesTheGlobalTheme() throws {
+        let store = makeStore()
+        store.setGlobalTheme(named: a.name)
+        let session = try #require(store.addSession())
+        #expect(store.selectedSessionID == session.id)
+        #expect(on(a, session))
+        #expect(session.themeOverride == nil)
+    }
+
+    @Test func aSessionThemeLeavesTheOtherSessionsAlone() throws {
+        let store = makeStore()
+        store.setGlobalTheme(named: a.name)
+        let before = try #require(store.sessions.first)
+        store.applyTerminalTheme(a, to: before)
+        let themed = try #require(store.addSession())
+        store.setSessionTheme(b, for: themed)
+        let after = try #require(store.addSession())
+        #expect(on(a, before) && on(b, themed) && on(a, after))
+        #expect(before.themeOverride == nil && after.themeOverride == nil)
+        #expect(store.sessions.map(\.id) == [before.id, themed.id, after.id])
+    }
+
     // MARK: - Global preview
 
     @Test func endingGlobalPreviewRestoresTheCommittedTheme() throws {

@@ -37,6 +37,10 @@ struct ShortcutSectionTests {
         ])
     }
 
+    @Test func theBellFeedShortcutIsInItsSection() {
+        #expect(ShortcutSection.allCases.filter { $0.actions.contains(.toggleBellFeed) } == [.bellFeedAndReminders])
+    }
+
     @Test func sectionDisplayNamesAreDistinct() {
         let names = ShortcutSection.allCases.map(\.displayName)
         #expect(names.count == Set(names).count)
