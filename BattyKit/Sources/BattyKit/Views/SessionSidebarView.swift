@@ -798,6 +798,10 @@ private struct SessionCloseMenuItem: View {
                     .accessibilityIdentifier("menu.sidebar.endProject")
             }
         } else {
+            if store.canStartAgain(session) {
+                Button("Start Project Again") { ProjectOpenPresenter.startAgain(sessionID: session.id, in: store) }
+                    .accessibilityIdentifier("menu.sidebar.startProjectAgain")
+            }
             Button("Close", role: .destructive) { windowRuntime.requestRemoveSession(id: session.id) }
         }
     }

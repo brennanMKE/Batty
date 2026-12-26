@@ -112,7 +112,8 @@ extension AppStateStore {
             default: tab.remote?.projectEnd != nil
             }
         }
-        return !says.isEmpty && says.allSatisfy(\.self)
+        // The user can have closed all of its Tabs since.
+        return says.isEmpty ? session.runEnd != nil : says.allSatisfy(\.self)
     }
 
     /// Whether closing `session` leaves a running Project that can be attached
@@ -237,7 +238,8 @@ extension AppStateStore {
     /// another Mac started there since. So the terminal's record is forgotten only after this
     /// (`thenForgets`): without one the server doesn't say whose the place is. When the server
     /// dropped the record itself, or doesn't answer, the place stays. A server that has no run of
-    /// the Project any more has no place either, so the record goes.
+    /// the Project any more has no place either, so the record goes. After a restart of the
+    /// server nothing is removed: the user closed what the restart had ended.
     private func removeRunPlace(of terminalID: String, in run: SessionRun, of session: SessionRuntime, on server: RemoteServerRef, isExiting: Bool, thenForgets: Bool) {
         let (calls, target, projectID, previous, clock) = (remoteCalls, server.target, run.projectID.uuidString.lowercased(), runPlaceTask, remoteForgetClock)
         runPlaceTask = Task { [weak session] in
@@ -247,6 +249,8 @@ extension AppStateStore {
                 func place() async throws(GatewayCallError) -> RunSlot? {
                     do throws(GatewayCallError) {
                         guard case .run(let status) = try await calls.call(.run(target, projectID: projectID)), status.id == run.runID else { return nil }
+                        // Start Project Again brings back every place, and this one's name.
+                        if status.state == .lost { throw .other("the server lost the run") }
                         return status.slots.first { $0.terminal == terminalID }
                     } catch {
                         guard ProjectRunOpenState.meansNotFound(error) || error.meansNoRuns else { throw error }

@@ -550,7 +550,7 @@ public final class RemoteTabModel {
 
     private var projectEndToShow: RemoteProjectEnd? {
         if joinsUnsavedProject, case .stopped(.createFailed(let error)) = connection, error.meansRunEnded {
-            return projectEnd ?? RemoteProjectEnd(isRunningAgain: false, canOpen: false)
+            return projectEnd ?? RemoteProjectEnd(reason: .ended, canOpen: false)
         }
         return projectEnd
     }

@@ -119,6 +119,11 @@ public final class SessionRuntime: Identifiable {
     /// The run that End Project ended from this Mac, while the Session stays for
     /// its other Tabs.
     var endedRunID: String?
+    /// What became of the Project of `run`, once the server said that it isn't running any more. Its
+    /// Tabs say so (`RemoteTabModel.projectEnd`), and the menus still know it when those are closed.
+    var runEnd: RemoteProjectEnd?
+    /// The run that was asked about because its terminals were gone.
+    @ObservationIgnored var goneRunID: String?
     /// End Project was sent for `run`, and its outcome isn't known yet
     /// (`AppStateStore.noteClosingRunTabs`).
     @ObservationIgnored var isEndingRun = false
@@ -427,6 +432,7 @@ extension SessionRuntime {
 
     func forgetRun() {
         run = nil
+        runEnd = nil
         runPlace = nil
         runSlots = [:]
         runClosed = []

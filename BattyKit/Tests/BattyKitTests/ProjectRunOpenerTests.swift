@@ -822,7 +822,7 @@ struct ProjectRunOpenerTests {
             let started = try running(await lookAndStart(again))
             #expect(started.startedHere && kept.isEmpty)
             #expect(calls.starts.count == 7 && calls.starts.allSatisfy { $0 == calls.starts[0] })
-            #expect(again.sent?.definition.origins.map(\.slot) == started.run.slots.map(\.slot))
+            #expect(again.sent?.definition?.origins.map(\.slot) == started.run.slots.map(\.slot))
             // Everything ends, and then the first copy arrives after all.
             await Self.endAll(harness)
             guard case .success(.runStarted(let late)) = await harness.call(.runStart(harness.target, projectID: started.run.projectId, calls.starts[0])) else {
@@ -1004,7 +1004,7 @@ struct ProjectRunOpenerTests {
             let sent = try #require(kept[ProjectRunKey(projectID: RunningProjectFixtures.projectID, pin: ""), at: .init(clock)])
             _ = await clock.base.advance(by: .seconds(ProjectSentStart.limit))
             // A start of any other Project lets go of it.
-            let other = ProjectSentStart(request: sent.request, definition: sent.definition, layout: sent.layout, start: sent.start, sentAt: .init(clock))
+            let other = ProjectSentStart(request: sent.request, source: sent.source, start: sent.start, sentAt: .init(clock))
             kept.note(other, for: ProjectRunKey(projectID: UUID(), pin: ""), at: .init(clock))
             #expect(kept.count == 1)
         }

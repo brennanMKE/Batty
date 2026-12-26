@@ -184,13 +184,25 @@ extension TerminalInfo {
 
 /// Why the running Project of an ended Tab isn't running any more.
 public nonisolated struct RemoteProjectEnd: Sendable, Equatable {
-    /// It runs again, with other terminals.
-    var isRunningAgain: Bool
-    /// False for a Project that isn't saved on this Mac.
+    enum Reason: Sendable, Equatable {
+        /// Its terminals ended, or were ended.
+        case ended
+        /// The server restarted while it ran. Only ever the server's own word.
+        case lost
+        /// It runs again, with other terminals.
+        case startedAgain
+    }
+
+    var reason: Reason
+    /// False for a Project that isn't saved on this Mac. For `lost` that doesn't matter, only
+    /// whether the server lets this Mac start terminals.
     var canOpen: Bool
 
-    static let ended = RemoteProjectEnd(isRunningAgain: false, canOpen: true)
-    static let startedAgain = RemoteProjectEnd(isRunningAgain: true, canOpen: true)
+    var isRunningAgain: Bool { reason == .startedAgain }
+
+    static let ended = RemoteProjectEnd(reason: .ended, canOpen: true)
+    static let lost = RemoteProjectEnd(reason: .lost, canOpen: true)
+    static let startedAgain = RemoteProjectEnd(reason: .startedAgain, canOpen: true)
 }
 
 /// How a Project slot found its terminal.
@@ -690,6 +702,9 @@ public nonisolated enum RemoteTabStatusText {
         let text = strip(state, server: server, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: hint, trouble: trouble)
         guard let projectEnd else { return text }
         switch state {
+        // The restart is why it is gone.
+        case .stopped(.gone) where projectEnd.reason == .lost: return projectText(projectEnd, server: server)
+        case .stopped(.createFailed(let error)) where error.meansRunEnded && projectEnd.reason == .lost: return projectText(projectEnd, server: server)
         // The error's own text says to open it, which this Mac can't.
         case .stopped(.createFailed(let error)) where error.meansRunEnded && !projectEnd.canOpen:
             if projectEnd.isRunningAgain { return projectText(projectEnd, server: server) }
@@ -700,17 +715,23 @@ public nonisolated enum RemoteTabStatusText {
     }
 
     private static func projectText(_ end: RemoteProjectEnd, server: String) -> String {
-        switch (end.isRunningAgain, end.canOpen) {
-        case (false, true):
-            String(localized: "This Project isn't running on \(server) any more. Open it again to start it.",
-                   comment: "Follows the sentence that a remote Tab's terminal ended or is gone; the argument is a server's name")
-        case (true, true):
+        switch (end.reason, end.canOpen) {
+        case (.lost, true):
+            String(localized: "\(server) restarted. This Project's terminals ended. Choose File \u{203A} Start Project Again.",
+                   comment: "In place of a remote Tab's terminal, or after the sentence that it ended; File › Start Project Again is a menu item; the argument is a server's name")
+        case (.lost, false):
+            String(localized: "\(server) restarted. This Project's terminals ended.",
+                   comment: "In place of a remote Tab's terminal, or after the sentence that it ended; the argument is a server's name")
+        case (.ended, true):
+            String(localized: "This Project isn't running on \(server) any more. Choose File \u{203A} Start Project Again.",
+                   comment: "Follows the sentence that a remote Tab's terminal ended or is gone; File › Start Project Again is a menu item; the argument is a server's name")
+        case (.startedAgain, true):
             String(localized: "This Project was started again on \(server). Open it to see it.",
                    comment: "Follows the sentence that a remote Tab's terminal ended or is gone; the argument is a server's name")
-        case (false, false):
+        case (.ended, false):
             String(localized: "This Project isn't running on \(server) any more.",
                    comment: "Follows the sentence that a remote Tab's terminal ended or is gone, when the Project was deleted; the argument is a server's name")
-        case (true, false):
+        case (.startedAgain, false):
             String(localized: "This Project was started again on \(server). Choose File \u{203A} Attach Project to see it.",
                    comment: "Follows the sentence that a remote Tab's terminal ended or is gone, when the Project isn't saved on this Mac; File › Attach Project is a menu item; the argument is a server's name")
         }

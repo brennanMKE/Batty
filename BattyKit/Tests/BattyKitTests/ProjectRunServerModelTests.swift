@@ -38,7 +38,7 @@ nonisolated struct ProjectRunServerModelTests {
     /// Whether another Mac can end the run, and what a start of this server does with terminals that are being ended.
     private enum Ends: Hashable { case never, countAsRunning, areLeftOut }
 
-    private enum Reply: Hashable { case started(Run), live(Run), busy, notStored, cutOff, interrupted }
+    private enum Reply: Hashable { case started(Run), live(Run), busy, notStored, cutOff, interrupted, notLost }
 
     /// What the server knows of starts. All starts sent here have one id, unless they get new ones.
     private enum IDs: Hashable { case unknown, known, newForEachOpen, newForEachStart }
@@ -59,6 +59,10 @@ nonisolated struct ProjectRunServerModelTests {
         var lostTrace = false
         var ids = IDs.unknown
         var ends = Ends.never
+        /// Every start is `from: "arrangement"`: only for a lost run, and with that one's places.
+        var isAgain = false
+        /// The server can restart, or fail to store a run.
+        var hasFaults = true
         /// The id of each flight, and what the server keeps for it.
         var flightIDs: [Int] = []
         var kept: [Int: Reply] = [:]
@@ -88,7 +92,7 @@ nonisolated struct ProjectRunServerModelTests {
             runs += 1
             let new = Run(id: "run\(runs)", members: members)
             run = new
-            if ends != .never { for index in members { groups[index].run = new.id } }
+            if ends != .never || isAgain { for index in members { groups[index].run = new.id } }
             return new
         }
 
@@ -105,7 +109,7 @@ nonisolated struct ProjectRunServerModelTests {
                     case .started, .live, .notStored: world.kept[id] = reply
                     // Written down before its terminals were made.
                     case .cutOff: world.kept[id] = .interrupted
-                    case .busy, .interrupted: break
+                    case .busy, .interrupted, .notLost: break
                     }
                 }
                 next.append(world)
@@ -119,6 +123,8 @@ nonisolated struct ProjectRunServerModelTests {
                         add { $0.flights[index] = .done(.live($0.run!)) }
                     } else if !loose.isEmpty {
                         add { $0.flights[index] = .done(.busy) }
+                    } else if isAgain, run?.isLost != true {
+                        add { $0.flights[index] = .done(.notLost) }
                     } else {
                         add {
                             $0.groups.append(Group(maker: .mine))
@@ -128,7 +134,7 @@ nonisolated struct ProjectRunServerModelTests {
                     }
                 case .making(let group):
                     add { $0.flights[index] = .done(.started($0.store([group]))) }
-                    add { $0.flights[index] = .done(.notStored) }
+                    if hasFaults { add { $0.flights[index] = .done(.notStored) } }
                 default: break
                 }
             }
@@ -155,7 +161,7 @@ nonisolated struct ProjectRunServerModelTests {
                     }
                 }
             }
-            if !groups.isEmpty {
+            if !groups.isEmpty, hasFaults {
                 // The server restarts without a hand-off.
                 add { world in
                     if world.isRunning { world.run?.isLost = true }
@@ -181,7 +187,7 @@ nonisolated struct ProjectRunServerModelTests {
             var status = Self.noRun
             (status.id, status.state) = (run.id, state)
             status.slots = run.members.map { index in
-                RunSlot(slot: groups[index].maker == .mine ? "s1" : "x\(index)", terminal: "t\(index)",
+                RunSlot(slot: groups[index].maker == .mine || (isAgain && groups[index].maker == .otherMac) ? "s1" : "x\(index)", terminal: "t\(index)",
                         state: groups[index].isAlive ? .running : .exited)
             }
             return status
@@ -209,6 +215,7 @@ nonisolated struct ProjectRunServerModelTests {
             case .notStored: .failure(Fixture.refused(BelfryErrorCode.internal))
             case .cutOff: .failure(Fixture.lost)
             case .interrupted: .failure(Fixture.interrupted)
+            case .notLost: .failure(Fixture.refused(BelfryErrorCode.conflict, RunRefusal.Reason.notLost))
             }
         }
 
@@ -239,6 +246,9 @@ nonisolated struct ProjectRunServerModelTests {
         var repeats = 0, late = 0, traceless = 0, twice = 0, secondStarts = 0
         /// Adoptions that took a terminal that was being ended.
         var takenWhileEnding = 0
+        /// Outcomes of a Start Again that took a run for its own, or for nobody's, and were wrong.
+        var wrong = 0
+        var firstWrong = ""
     }
 
     /// Tells the steps of one state apart. Writing out a whole step takes long.
@@ -285,7 +295,7 @@ nonisolated struct ProjectRunServerModelTests {
             if case .ask(.join(let id)) = step { Fixture.hold(!world.groups.indices.contains { "t\($0)" == id && world.groups[$0].isEnding }, "\(world)") }
             if case .ask(.start) = step {
                 totals.repeats += 1
-                if world.ids == .unknown, world.couldBeSeen, !world.lostTrace { node.repeatedBlindly = true }
+                if world.ids == .unknown, world.couldBeSeen, !world.lostTrace, !world.isAgain || node.open == 1 { node.repeatedBlindly = true }
             }
             guard isNew(node, state) else { return }
             stack.append((state, step, node))
@@ -299,6 +309,34 @@ nonisolated struct ProjectRunServerModelTests {
             guard case .ask(let question) = step else {
                 guard case .done(let outcome) = step else { continue }
                 totals.outcomes[outcome.logName, default: 0] += 1
+                if node.world.isAgain {
+                    if canRunTwice(node.world) { totals.twice += 1 }
+                    if node.world.ids == .unknown {
+                        var worlds: Set<World> = [node.world]
+                        for _ in 0..<2 { for world in worlds { worlds.formUnion(world.events()) } }
+                        totals.late += worlds.count { $0.typed > 1 && !$0.lostTrace }
+                    }
+                    if !isTrue(outcome, node.world, startsSent: state.startsSent, open: node.open) {
+                        totals.wrong += 1
+                        if totals.wrong == 1 { totals.firstWrong = "\(outcome.logName) \(node.world)" }
+                    }
+                    if state.startsSent > 0 {
+                        guard node.open == 1, !ProjectRunOpener.isKnown(state, outcome, Fixture.again) else { continue }
+                        var next = node
+                        next.open = 2
+                        let look = State.look(projectID: Fixture.project)
+                        next.question = Self.name(look.1)
+                        stack.append((look.0, look.1, next))
+                    } else if case .notRunning(isLost: true) = outcome, state.runBefore == "run1" {
+                        // Of any other run it is another start, which the user is asked about.
+                        var kept = Fixture.again
+                        kept.isRepeat = node.world.ids == .known
+                        let begin = State.start(projectID: Fixture.project, runBefore: state.runBefore, kept)
+                        totals.secondStarts += 1
+                        go(begin.0, begin.1, node.world, node)
+                    }
+                    continue
+                }
                 if node.world.ends != .never {
                     Fixture.hold(node.world.typed == 0)
                     if case .older(let terminals) = outcome {
@@ -405,6 +443,20 @@ nonisolated struct ProjectRunServerModelTests {
         return totals
     }
 
+    /// Whether a Start Again tells the truth about its own terminals.
+    private func isTrue(_ outcome: ProjectRunOutcome, _ world: World, startsSent: Int, open: Int) -> Bool {
+        switch outcome {
+        case .running(let running):
+            !running.startedHere || running.run.slots.contains { slot in world.groups.indices.contains { "t\($0)" == slot.terminal && world.groups[$0].maker == .mine } }
+        case .startedAndEnded, .interrupted: world.typed > 0 && !world.groups.contains { $0.maker == .mine && $0.isAlive }
+        case .unclear, .watchOnly, .ending: true
+        // The server said that it failed, and then showed nothing of it.
+        case .refused: world.typed == 0 || world.lostTrace
+        // Nothing of this open's start. An older server can't tell what became of the one before.
+        default: startsSent == 0 || world.typed == 0 || (open == 2 && world.ids == .unknown)
+        }
+    }
+
     /// What the user is told is true.
     private func check(_ outcome: ProjectRunOutcome, _ world: World, open: Int = 1) {
         let mine = world.groups.filter { $0.maker == .mine }
@@ -483,6 +535,42 @@ nonisolated struct ProjectRunServerModelTests {
         let totals = try explore(begin, world(.known, ranBefore ? Self.ended : World()), events: ranBefore ? 2 : 3)
         #expect(totals.twice == 0 && totals.repeats > 0 && totals.secondStarts > 0)
         if !ranBefore { #expect(Set(totals.outcomes.keys).isSuperset(of: ["unclear", "started and ended", "interrupted"])) }
+    }
+
+    // MARK: - Start Project Again
+
+    /// "run1", another Mac's, was lost with the server's restart.
+    private func lostWorld(_ ids: IDs, hasFaults: Bool = true) -> World {
+        var world = World(groups: [Group(maker: .otherMac, isAlive: false, isListed: false)])
+        world.isAgain = true
+        _ = world.store([0])
+        world.run?.isLost = true
+        (world.ids, world.hasFaults) = (ids, hasFaults)
+        return world
+    }
+
+    /// Every order of late, lost and repeated copies, of another Mac that starts it too, and of one
+    /// more restart, over two clicks of the user.
+    @Test func startAgainNeverTypesTwice() throws {
+        let begin = State.start(projectID: Fixture.project, runBefore: "run1", Fixture.again)
+        let totals = try explore(begin, lostWorld(.known), events: 3)
+        #expect(totals.twice == 0 && totals.wrong == 0, "\(totals.twice) \(totals.firstWrong)")
+        #expect(totals.repeats > 0 && totals.secondStarts > 0)
+        #expect(Set(totals.outcomes.keys).isSuperset(of: ["unclear", "started and ended", "interrupted", "start over"]))
+        // A server that doesn't know ids refuses the second copy, as long as it stored
+        // the first one's run and isn't restarted once more.
+        let older = try explore(begin, lostWorld(.unknown, hasFaults: false), events: 3)
+        #expect(older.late == 0 && older.wrong == 0, "\(older.late) \(older.firstWrong)")
+        #expect(older.repeats > 0)
+    }
+
+    /// The model sees both faults: a new id for a copy, and the new run told by its places.
+    @Test func startAgainNeedsItsIDAndItsLabel() throws {
+        for ids in [IDs.newForEachOpen, .newForEachStart] {
+            #expect(try explore(State.start(projectID: Fixture.project, runBefore: "run1", Fixture.again), lostWorld(ids), events: 4, untilTwice: true).twice > 0)
+        }
+        let byPlaces = State.Start(label: "mine", slots: ["s1"])
+        #expect(try explore(State.start(projectID: Fixture.project, runBefore: "run1", byPlaces), lostWorld(.known), events: 2).wrong > 0)
     }
 
     /// The model sees it when an id isn't used again.

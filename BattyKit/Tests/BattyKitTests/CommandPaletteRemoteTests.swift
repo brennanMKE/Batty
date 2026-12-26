@@ -134,6 +134,34 @@ struct CommandPaletteRemoteTests {
         }
     }
 
+    /// Start Project Again (#1135): for the Session and the server that it names.
+    @Test func startAgainNamesItsServer() async throws {
+        for isOn in [true, false] {
+            let f = MenuBarFixture(projectRuns: isOn)
+            defer { f.tearDown() }
+            var waiting: [@MainActor () -> Void] = []
+            let view = CommandPaletteView(isPresented: .constant(true), store: f.store, hostWindow: f.window, afterDismiss: { waiting.append($0) })
+            func row() -> PaletteCommand? { view.allCommands.first { $0.id == "project.startAgain" } }
+            let session = f.window.sessions[0]
+            session.run = SessionRun(pin: "aa11", projectID: UUID(), runID: "run")
+            session.title = "Batty"
+            #expect(row() == nil)
+            session.runEnd = .lost
+            guard isOn else {
+                #expect(row() == nil)
+                continue
+            }
+            let start = try #require(row())
+            #expect(start.title == "Start Project Again: Batty on gordon" && start.keyHint == nil)
+            start.action()
+            #expect(f.store.pendingStartsAgain.isEmpty && waiting.count == 1, "it shows a sheet, so it waits for the palette's")
+            waiting.removeFirst()()
+            #expect(f.store.pendingStartsAgain.values.map(\.sessionID) == [session.id])
+            f.store.cancelStartAgain(id: try #require(f.store.pendingStartsAgain.keys.first))
+            await awaitTaskBounded(f.store.startAgainTask)
+        }
+    }
+
     /// Attach and Detach (#1133), by the servers' last answers. Opening the palette asks nothing.
     @Test func attachAndDetachAreThereOnlyWithARun() async throws {
         func rows(_ view: CommandPaletteView) -> [PaletteCommand] { view.allCommands.filter { $0.id.hasPrefix("project.attach.") || $0.id == "project.detach" } }

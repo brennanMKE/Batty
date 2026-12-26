@@ -1492,6 +1492,22 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
     server doesn't say whose the place is, and another Mac's terminal could be in it (`removeRunPlace`).
   - Covered by `RunRestartTests` (a real `BelfryServer`), `RunCommandApprovalTests`, `RestartTabSheetTests` and
     `RunSessionActionTests`.
+- **Start Project Again** (#1135) is in the File menu and the Session's Sidebar menu where Detach Project was, in the
+  context menu of the Project's Tabs, and in the Command Palette ("Start Project Again: Batty on cameron").
+  `AppStateStore.canStartAgain(_:)` decides. No shortcut, no button.
+  - **Nothing starts by itself.** `RunRestoreCheck` only learns that the server lost the run (`SessionRuntime.runEnd`);
+    "cameron restarted" is said only after the server's own answer.
+  - `ProjectRunOpener.startAgain` is the only sender: `from: "arrangement"` without a definition, since a new definition has
+    new places and no command would run. A lost answer is repeated by its id, as for a start (#1306).
+  - The new run has the old one's places, so they don't tell whose start it was. Only the label `batty.start` on its
+    terminals does, or the server's answer (`ProjectRunOpenState`).
+  - `StartAgainSheet` shows the commands by the rule of Restart. No default button, and no click in the first second.
+  - The Session, its Panes and its other Tabs stay. Each Tab is found by its place alone; a place without a Tab gets one.
+  - **After a server restart a closed Tab keeps its place** (`removeRunPlace`), so it comes back too.
+  - A run that ended without a restart can't be brought back: the saved Project opens, and takes the old Session's place
+    if that has nothing else (`takePlace(of:by:)`).
+  - Covered by `ProjectStartAgainTests` (a real `BelfryServer`, and a second one on its files as the restart),
+    `ProjectRunOpenStepTests`, `ProjectRunServerModelTests` and `StartAgainSheetTests`.
 - The File menu items have no key equivalents and there is no new
   `ShortcutAction`. The submenu is always enabled; only its Project items are
   disabled when no window is registered (#0656).

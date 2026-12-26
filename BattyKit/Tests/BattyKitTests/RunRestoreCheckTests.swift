@@ -47,8 +47,8 @@ struct RunRestoreCheckTests {
         #expect(check(.init(id: "r1", state: .running, slots: both + [Self.slot("c")]), change: more) == .runs(runID: "r1", adding: [Self.slot("c")]))
         // It ended.
         for state in [RunState.ended, .lost] {
-            #expect(check(.init(id: "r1", state: state), change: ended) == .over(startedAgain: false))
-            #expect(check(.init(id: "r2", state: state), change: ended) == .over(startedAgain: false))
+            #expect(check(.init(id: "r1", state: state), change: ended) == .over(startedAgain: false, isLost: state == .lost))
+            #expect(check(.init(id: "r2", state: state), change: ended) == .over(startedAgain: false, isLost: state == .lost))
         }
         #expect(check(nil, change: ended) == .over(startedAgain: false))
         #expect(check(.init(id: "r2", state: .running), change: ended) == .askRun)

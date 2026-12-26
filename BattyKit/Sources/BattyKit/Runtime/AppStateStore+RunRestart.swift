@@ -226,7 +226,7 @@ extension AppStateStore {
     }
 
     /// The new terminal starts with the size that the Tab has here.
-    private func grid(for tabID: UUID) -> TerminalGrid? {
+    func grid(for tabID: UUID) -> TerminalGrid? {
         guard let pane = window(holdingTab: tabID)?.locate(tabID: tabID)?.pane else { return nil }
         return pane.tabs.first { $0.id == tabID }?.remoteBridge?.lastViewport
             ?? pane.activeTab?.terminal.surfaceSize.map { TerminalGrid(columns: $0.columns, rows: $0.rows) }
@@ -302,7 +302,7 @@ extension AppStateStore {
 
     /// A Tab on `slot`'s terminal in place of the ended `tab`, with its place in the Pane, its name,
     /// background and what is saved for it. It takes no focus from another Tab or Pane.
-    private func replaceRunTab(_ tab: TabRuntime, on server: RemoteServerRef, with slot: RunSlot) {
+    func replaceRunTab(_ tab: TabRuntime, on server: RemoteServerRef, with slot: RunSlot) {
         guard let terminalID = slot.terminal, let window = window(holdingTab: tab.id), let place = window.locate(tabID: tab.id),
               let index = place.pane.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         let isActive = place.pane.activeTabID == tab.id

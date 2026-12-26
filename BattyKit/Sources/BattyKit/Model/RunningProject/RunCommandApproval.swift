@@ -44,6 +44,11 @@ nonisolated struct RunCommandApproval: Sendable, Equatable {
         return entry.command.contains("\t") ? .tabCharacter : .tooLong
     }
 
+    /// Whether the same commands would run at the same places in the same folders.
+    func runsTheSame(as other: RunCommandApproval) -> Bool {
+        entries.map { [$0.slot, $0.command, $0.folder] } == other.entries.map { [$0.slot, $0.command, $0.folder] }
+    }
+
     /// Whether the user approved all of it already, with “Don't ask again”: each command is one of
     /// the saved Project's in the same folder, and that Project opens in `runFolder` on that server.
     /// A folder that the server doesn't name wasn't approved.

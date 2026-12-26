@@ -479,6 +479,13 @@ public final class AppStateStore {
     /// The Tabs whose last Restart had no clear answer, and what they showed then. The next one
     /// always asks about the command.
     @ObservationIgnored var unclearRestarts: [UUID: RunPlace] = [:]
+    /// Every Start Project Again that hasn't ended.
+    @ObservationIgnored var pendingStartsAgain: [UUID: PendingStartAgain] = [:]
+    /// The last step of one, up to its question or its end; tests await it.
+    @ObservationIgnored var startAgainTask: Task<Void, Never>?
+    /// The Sessions whose last Start Project Again had no clear answer, and the run that each showed
+    /// then. The next one looks first, and always asks about commands.
+    var unclearStartsAgain: [UUID: String] = [:]
     /// The lasting notes about each Project's Sessions that the user has seen.
     @ObservationIgnored var shownProjectNotes: [UUID: Set<String>] = [:]
     /// Limits each question and start that an open sends to its server. Tests
@@ -777,6 +784,9 @@ public final class AppStateStore {
         for request in windows.first(where: { $0.id == windowID })?.pendingRestarts ?? [] {
             cancelRestart(questionID: request.id)
         }
+        for request in windows.first(where: { $0.id == windowID })?.pendingStartsAgain ?? [] {
+            cancelStartAgain(questionID: request.id)
+        }
         if let closing = windows.first(where: { $0.id == windowID }) {
             for session in closing.sessions {
                 cancelReminderState(sessionID: session.id, keepSystemRequest: isLastWindow)
@@ -786,6 +796,7 @@ public final class AppStateStore {
         let wasPresent = windows.contains { $0.id == windowID }
         windows.removeAll { $0.id == windowID }
         if wasPresent { closedWindowCount += 1 }
+        dropStaleStartsAgain()
         refreshKeyContentWindowID()
         closedWindowIDs.insert(windowID)
         if windows.isEmpty, closedWindowIDs.contains(fallbackWindowID) {

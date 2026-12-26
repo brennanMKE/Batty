@@ -171,9 +171,10 @@ struct MenuBarSnapshotTests {
         defer { f.tearDown() }
         let before = f.model.snapshot
         f.window.sessions[0].run = SessionRun(pin: "aa11", projectID: UUID(), runID: "run")
+        f.window.sessions[0].runEnd = .lost
         await f.answerRuns([Self.run(Self.id(9), "Site")])
         #expect(snapshot(f.remote) == before && f.store.runningProjectItems().isEmpty)
-        #expect(!f.store.canDetach(f.window.sessions[0]) && !f.store.canEndProject(f.window.sessions[0]))
+        #expect(!f.store.canDetach(f.window.sessions[0]) && !f.store.canEndProject(f.window.sessions[0]) && !f.store.canStartAgain(f.window.sessions[0]))
         f.window.sessions[0].tree.allPanes[0].tabs[0].needsConfirmCloseOverride = true
         f.window.requestRemoveSession(id: f.window.sessions[0].id)
         #expect(f.window.pendingCloseRequest?.kind == .session(sessionID: f.window.sessions[0].id))
@@ -225,6 +226,55 @@ struct MenuBarSnapshotTests {
         f.store.cancelProjectEnd(id: try #require(f.store.pendingProjectEnds.keys.first))
         await awaitTaskBounded(f.store.projectEndTask)
         #expect(f.window.sessions.count == 2 && !f.calls.calls.contains { $0.kind == "runEnd" })
+    }
+
+    /// Start Project Again (#1135) is where Detach Project was, once the server said why.
+    @Test func startAgainIsThereOnlyWhenItIsOver() {
+        let f = MenuBarFixture(projectRuns: true)
+        defer { f.tearDown() }
+        let session = f.window.sessions[0]
+        func shows() -> (start: Bool?, detach: Bool?) {
+            f.turns.runOne()
+            let remote = f.model.snapshot.remote
+            return (remote?.canStartAgain, remote?.canDetach)
+        }
+        #expect(shows() == (false, false))
+        session.run = SessionRun(pin: "aa11", projectID: UUID(), runID: "run")
+        #expect(shows() == (false, true))
+        for (end, isThere) in [(RemoteProjectEnd.lost, true), (.ended, false), (.startedAgain, false)] {
+            session.runEnd = end
+            #expect(shows() == (isThere, false), "\(end)")
+        }
+        // Started again elsewhere, perhaps by this Session's own start, whose answer was lost.
+        f.store.unclearStartsAgain[session.id] = "older"
+        #expect(shows().start == false)
+        f.store.unclearStartsAgain[session.id] = "run"
+        #expect(shows().start == true)
+        f.store.unclearStartsAgain = [:]
+        session.runEnd = .lost
+        #expect(f.store.canStartAgain(session))
+        f.store.remoteServerDirectory.replace(with: [])
+        #expect(!f.store.canStartAgain(session))
+    }
+
+    /// An item chosen in an open menu acts on the Session it was shown for, or on nothing.
+    @Test func startAgainActsOnTheSessionItWasShownFor() async throws {
+        let f = MenuBarFixture(projectRuns: true)
+        defer { f.tearDown() }
+        let commands = BattyCommands(model: f.model, store: f.store)
+        let first = f.window.sessions[0], second = f.window.addSession()
+        for session in [first, second] {
+            session.run = SessionRun(pin: "aa11", projectID: UUID(), runID: "run")
+            session.runEnd = .lost
+        }
+        f.window.setSelectedSession(id: second.id)
+        commands.startProjectAgain(shownFor: first.id, in: f.window, event: nil)
+        #expect(f.store.pendingStartsAgain.isEmpty)
+        commands.startProjectAgain(shownFor: second.id, in: f.window, event: nil)
+        #expect(f.store.pendingStartsAgain.values.map(\.sessionID) == [second.id])
+        f.store.cancelStartAgain(id: try #require(f.store.pendingStartsAgain.keys.first))
+        await awaitTaskBounded(f.store.startAgainTask)
+        #expect(!f.calls.calls.contains { $0.kind == "runStart" })
     }
 
     /// The menus follow the Session, not only the servers.

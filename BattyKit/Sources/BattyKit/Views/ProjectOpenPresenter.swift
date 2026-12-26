@@ -86,9 +86,11 @@ enum ProjectOpenPresenter {
         chooseFolder: @escaping FolderChooser = folderPanel,
         showProblem: @escaping ProblemAlert = problemAlert,
         editProject: @escaping @MainActor (AppStateStore, UUID) -> Void = { ProjectEditorWindowController.shared.show(store: $0, selecting: $1) },
-        showError: @escaping @MainActor (Error) -> Void = { showErrorAlert($0) }
+        showError: @escaping @MainActor (Error) -> Void = { showErrorAlert($0) },
+        onOpened: @escaping @MainActor (SessionRuntime) -> Void = { _ in }
     ) {
         store.requestOpenProject(id: id, mode: mode, onServer: onServer, withoutRunning: withoutRunning, completion: { result in
+            if case .success(let opened) = result { onOpened(opened.session) }
             if case .success(let opened) = result, let note = opened.note {
                 if store.shouldShow(note, of: id) { showProblem(note) { _ in } }
                 return
@@ -101,7 +103,7 @@ enum ProjectOpenPresenter {
                     case .editProject: editProject(store, id)
                     case .tryAgain, .openWithoutRunning:
                         open(id: id, mode: mode, onServer: onServer, withoutRunning: withoutRunning || answer == .openWithoutRunning, in: store,
-                             chooseFolder: chooseFolder, showProblem: showProblem, editProject: editProject, showError: showError)
+                             chooseFolder: chooseFolder, showProblem: showProblem, editProject: editProject, showError: showError, onOpened: onOpened)
                     }
                 }
                 return
@@ -118,7 +120,7 @@ enum ProjectOpenPresenter {
                         return
                     }
                     open(id: id, mode: mode, onServer: onServer, withoutRunning: withoutRunning, in: store,
-                         chooseFolder: chooseFolder, showProblem: showProblem, editProject: editProject, showError: showError)
+                         chooseFolder: chooseFolder, showProblem: showProblem, editProject: editProject, showError: showError, onOpened: onOpened)
                 }
                 return
             }
@@ -133,19 +135,21 @@ enum ProjectOpenPresenter {
         _ key: ProjectRunKey,
         in store: AppStateStore,
         showProblem: @escaping ProblemAlert = problemAlert,
-        showError: @escaping @MainActor (Error) -> Void = { showErrorAlert($0) }
+        showError: @escaping @MainActor (Error) -> Void = { showErrorAlert($0) },
+        onOpened: @escaping @MainActor (SessionRuntime) -> Void = { _ in }
     ) {
         // A second click while the first one waits: it shows its problem once.
         guard !store.pendingProjectAttaches.contains(where: { $0.value.key == key }) else { return }
         store.requestAttach(key) { result in
             switch result {
             case .success(let opened):
+                onOpened(opened.session)
                 if let note = opened.note, store.shouldShow(note, of: key.projectID) { showProblem(note) { _ in } }
             case .failure(ProjectOpenError.onServer(let problem)):
                 logger.error("attach failed: \(problem.title, privacy: .public)")
                 showProblem(problem) { answer in
                     guard answer == .tryAgain else { return }
-                    attach(key, in: store, showProblem: showProblem, showError: showError)
+                    attach(key, in: store, showProblem: showProblem, showError: showError, onOpened: onOpened)
                 }
             case .failure(let error):
                 guard shouldAlert(for: error) else { return }
@@ -195,6 +199,34 @@ enum ProjectOpenPresenter {
             showProblem(problem) { answer in
                 guard answer == .tryAgain else { return }
                 restart(tabID: tabID, in: store, showProblem: showProblem)
+            }
+        }
+    }
+
+    /// Start Project Again for the Session `sessionID`: its Tabs come back in it, or the Project opens
+    /// as it is saved when the server has nothing to bring back, and takes that Session's place. Try
+    /// Again looks at the server first.
+    static func startAgain(
+        sessionID: UUID,
+        in store: AppStateStore,
+        showProblem: @escaping ProblemAlert = problemAlert,
+        showError: @escaping @MainActor (Error) -> Void = { showErrorAlert($0) }
+    ) {
+        store.requestStartAgain(sessionID: sessionID) { end in
+            let takesPlace: @MainActor (SessionRuntime) -> Void = { store.takePlace(of: sessionID, by: $0) }
+            switch end {
+            case .cancelled, .shown(note: nil): break
+            case .shown(let note?): showProblem(note) { _ in }
+            case .opensAsSaved(let key, let onServer):
+                open(id: key.projectID, mode: .focusExistingOrOpen, onServer: onServer, in: store, showProblem: showProblem, showError: showError, onOpened: takesPlace)
+            case .attaches(let key):
+                attach(key, in: store, showProblem: showProblem, showError: showError, onOpened: takesPlace)
+            case .failed(let problem):
+                logger.notice("start again: \(problem.title, privacy: .private)")
+                showProblem(problem) { answer in
+                    guard answer == .tryAgain else { return }
+                    startAgain(sessionID: sessionID, in: store, showProblem: showProblem, showError: showError)
+                }
             }
         }
     }

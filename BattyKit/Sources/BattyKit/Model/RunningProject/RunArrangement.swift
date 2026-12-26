@@ -104,6 +104,25 @@ extension RunArrangement {
     }
 }
 
+extension RunArrangement {
+    /// Where each slot is, as the places of a `ProjectLayout`.
+    var places: [String: (pane: Int, tab: Int)] {
+        var places: [String: (pane: Int, tab: Int)] = [:]
+        var pane = 0
+        func add(_ node: Node) {
+            switch node {
+            case .split(let split): split.children.forEach(add)
+            case .terminals(let terminals):
+                for (tab, slot) in terminals.slots.enumerated() where places[slot] == nil { places[slot] = (pane, tab) }
+                pane += 1
+            case .view, .unknown: pane += 1
+            }
+        }
+        add(root)
+        return places
+    }
+}
+
 extension RunArrangement.View {
     @MainActor
     init(_ pane: ProjectPane, isFocused: Bool) {

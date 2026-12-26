@@ -217,6 +217,14 @@ public struct SessionDetailView: View {
             )
             .id(request.id)
         }
+        .sheet(item: startAgainBinding) { request in
+            StartAgainSheet(
+                request: request,
+                onStart: { store.confirmStartAgain(questionID: request.id, runsCommands: $0) },
+                onCancel: { store.cancelStartAgain(questionID: request.id) }
+            )
+            .id(request.id)
+        }
         .sheet(item: pendingRemoteEndBinding) { request in
             EndRemoteTerminalSheet(
                 request: request,
@@ -533,6 +541,18 @@ public struct SessionDetailView: View {
             set: { newValue in
                 if newValue == nil, let shown {
                     store.cancelRestart(questionID: shown.id)
+                }
+            }
+        )
+    }
+
+    private var startAgainBinding: Binding<StartAgainRequest?> {
+        let shown = windowRuntime.pendingStartsAgain.first
+        return Binding(
+            get: { shown },
+            set: { newValue in
+                if newValue == nil, let shown {
+                    store.cancelStartAgain(questionID: shown.id)
                 }
             }
         )

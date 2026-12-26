@@ -395,7 +395,7 @@ struct RunRestartTests {
             try f.end(tab)
             for terminal in terminals(session) { f.harness.provider.change(terminal) { $0.state = .exited(code: 0) } }
             await f.restart(tab)
-            #expect(f.told.last??.message == "\u{201C}Batty\u{201D} isn't running on cameron any more. Nothing was started. Open the Project to start it.")
+            #expect(f.told.last??.message == "\u{201C}Batty\u{201D} isn't running on cameron any more. Nothing was started. Choose File › Start Project Again.")
             #expect(f.restarts.isEmpty && tabs(session)[2] === tab)
             // It ended while the question was up, and another Mac started it again.
             f.told = []
@@ -715,7 +715,7 @@ struct RunRestartTests {
             session.isEndingRun = true
             #expect(!offers().restart)
             session.isEndingRun = false
-            tab.remote?.noteProjectEnd(RemoteProjectEnd(isRunningAgain: false, canOpen: true))
+            tab.remote?.noteProjectEnd(.ended)
             #expect(!offers().restart && offers().forget)
             await f.restart(tab)
             #expect(f.told == [nil] && f.restarts.isEmpty)

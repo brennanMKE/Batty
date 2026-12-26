@@ -65,6 +65,8 @@ struct MenuBarSnapshot: Equatable {
         var hasMoreRunning = false
         /// The selected Session shows a running Project.
         var canDetach = false
+        /// What it showed isn't running any more, and can be started again.
+        var canStartAgain = false
         /// “End Project on cameron…” for the selected Session; nil when it isn't offered.
         var endProjectTitle: String?
     }
@@ -224,6 +226,7 @@ struct MenuBarSnapshot: Equatable {
         remote.running = Array(running.prefix(mostRunning))
         remote.hasMoreRunning = running.count > mostRunning
         remote.canDetach = session.map(store.canDetach) ?? false
+        remote.canStartAgain = session.map(store.canStartAgain) ?? false
         remote.endProjectTitle = session.flatMap(store.endProjectServer).map(AppStateStore.endProjectTitle)
         return remote
     }

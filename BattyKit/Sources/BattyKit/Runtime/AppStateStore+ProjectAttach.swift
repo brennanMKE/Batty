@@ -225,7 +225,7 @@ extension AppStateStore {
 
     /// For this one time, as an Open on Server: the saved Project can open
     /// somewhere else. Its own place there when it has one.
-    private func attachPlace(of project: Project, on server: RemoteServerRef, folder: String?) -> ProjectRemote {
+    func attachPlace(of project: Project, on server: RemoteServerRef, folder: String?) -> ProjectRemote {
         if let remote = project.remote, remote.serverKeyHash == server.pin { return remote }
         let root = folder.flatMap { ProjectValidator.isRemoteFolderShape($0) ? $0 : nil } ?? "~"
         return ProjectRemote(serverKeyHash: server.pin, serverName: server.name, rootPath: root)

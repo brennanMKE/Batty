@@ -65,8 +65,9 @@ nonisolated struct RunRestoreCheck: Sendable, Equatable {
         case join([String])
         /// It runs as `runID`: these slots need a Tab.
         case runs(runID: String, adding: [RunSlot])
-        /// It isn't running, and nor is anything that the Session shows of it.
-        case over(startedAgain: Bool)
+        /// It isn't running, and nor is anything that the Session shows of it. `isLost`: the
+        /// server says that it restarted while the Project ran.
+        case over(startedAgain: Bool, isLost: Bool = false)
         /// The server has no run for terminals of the Session that still run.
         case noRun
         /// Nothing can be said now. Look again with the server's next answer.
@@ -105,7 +106,9 @@ nonisolated struct RunRestoreCheck: Sendable, Equatable {
     }
 
     private func notRunning(startedAgain: Bool) -> Result {
-        guard terminals.contains(where: { shown.contains($0.id) && Self.mayRun($0) }) else { return .over(startedAgain: startedAgain) }
+        guard terminals.contains(where: { shown.contains($0.id) && Self.mayRun($0) }) else {
+            return .over(startedAgain: startedAgain, isLost: found?.state == .lost)
+        }
         // It can have ended between the two answers.
         guard isListFresh else { return .askTerminals }
         return isBeingEnded ? .later : .noRun

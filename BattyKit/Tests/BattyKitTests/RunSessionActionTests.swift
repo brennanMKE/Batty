@@ -881,7 +881,7 @@ struct RunSessionActionTests {
             #expect(remote.stripText == text && remote.statusLine == text)
             guard !isSaved else { return }
             // The server said meanwhile that it runs again.
-            remote.noteProjectEnd(RemoteProjectEnd(isRunningAgain: true, canOpen: false))
+            remote.noteProjectEnd(RemoteProjectEnd(reason: .startedAgain, canOpen: false))
             #expect(remote.stripText == "This Project was started again on loopback. Choose File \u{203A} Attach Project to see it.")
         }
     }

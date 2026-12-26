@@ -412,6 +412,10 @@ public struct BattyCommands: Commands {
                         let shownSession = snapshot.selectedSessionID
                         Button("Detach Project") { detachProject(shownFor: shownSession, in: actionWindow) }
                     }
+                    if remote.canStartAgain {
+                        let shownSession = snapshot.selectedSessionID
+                        Button("Start Project Again") { startProjectAgain(shownFor: shownSession, in: actionWindow) }
+                    }
                     if let title = remote.endProjectTitle {
                         let shownSession = snapshot.selectedSessionID
                         Button(title) { endProject(shownFor: shownSession, in: actionWindow) }
@@ -1081,6 +1085,13 @@ public struct BattyCommands: Commands {
         guard let window, let sessionID, sessionIsCurrent(sessionID, in: window, event: event) else { return }
         logger.notice("File → End Project")
         ProjectOpenPresenter.end(sessionID: sessionID, in: store)
+    }
+
+    /// The server is asked first, and then the user when commands would run.
+    func startProjectAgain(shownFor sessionID: UUID?, in window: WindowRuntime?, event: NSEvent? = NSApp?.currentEvent) {
+        guard let window, let sessionID, sessionIsCurrent(sessionID, in: window, event: event) else { return }
+        logger.notice("File → Start Project Again")
+        ProjectOpenPresenter.startAgain(sessionID: sessionID, in: store)
     }
 
     func closeFocusedTab(shownFor tabID: UUID?, in window: WindowRuntime?, event: NSEvent? = NSApp?.currentEvent) {

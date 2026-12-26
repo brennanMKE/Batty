@@ -314,7 +314,11 @@ extension ProjectRunProblem {
         case .gone:
             ProjectRunProblem(title: String(localized: "This Tab isn't part of the Project any more."), text: nothingStarted)
         case .over(false):
-            notRunning(project: project, server: server, isSaved: isSaved)
+            isSaved
+                ? ProjectRunProblem(
+                    title: notRunning(project: project, server: server, isSaved: true).title,
+                    text: "\(nothingStarted) \(String(localized: "Choose File \u{203A} Start Project Again.", comment: "Follows: Nothing was started; File › Start Project Again is a menu item"))")
+                : notRunning(project: project, server: server, isSaved: false)
         case .over(true):
             ProjectRunProblem(
                 title: String(localized: "\u{201C}\(project)\u{201D} was started again on \(server).", comment: "Restart of a Tab failed; the arguments are the Project's and the server's name"),
@@ -342,6 +346,39 @@ extension ProjectRunProblem {
     /// The server's word about the pairing or its owner, and not about terminals.
     private static func isAboutThisMac(_ refusal: RunRefusal) -> Bool {
         RemoteTerminalError(.runRefused(refusal), operation: .runs, serverName: "").kind != .notPermitted
+    }
+
+    // MARK: - Start Project Again
+
+    /// Why Start Project Again ended with `outcome`: as for an open, except that a click on the same
+    /// item looks what became of it. Nil for an outcome that isn't an end.
+    static func ofStartAgain(_ outcome: ProjectRunOutcome, project: String, server: String, hadEnded: Bool = false, isSaved: Bool = true) -> ProjectRunProblem? {
+        guard var problem = of(outcome, project: project, server: server, hadEnded: hadEnded) else { return nil }
+        switch outcome {
+        case .unclear: problem.text = lookAtStartAgain
+        // An Open would start it as it is saved, and not bring its Tabs back.
+        case .interrupted:
+            problem.text = String(localized: "Some of its startup commands may have run. Choose File \u{203A} Start Project Again to start it.",
+                                  comment: "Follows: a server was restarted while it was starting a Project; File › Start Project Again is a menu item")
+        // Nothing is kept of it, so without the saved Project there is nothing to start.
+        case .startedAndEnded:
+            problem.text = [hadEnded ? String(localized: "Nothing was started now.") : nil,
+                            isSaved ? String(localized: "Choose File \u{203A} Start Project Again to start it once more.", comment: "Follows: a Project started on a server and has ended; File › Start Project Again is a menu item") : nil]
+                .compactMap(\.self).joined(separator: " ")
+        // The folder is the one that the run was started in.
+        case .refused: if case .editProject = problem.step { problem.step = .none }
+        default: break
+        }
+        return problem
+    }
+
+    /// Cancelled after the start was sent.
+    static func mayHaveStartedAgain(server: String) -> ProjectRunProblem {
+        ProjectRunProblem(title: mayStillStart(server: server).title, text: lookAtStartAgain)
+    }
+
+    private static var lookAtStartAgain: String {
+        String(localized: "Choose File \u{203A} Start Project Again to look.", comment: "Follows: a Project may have started on a server; File › Start Project Again is a menu item, which asks the server first")
     }
 
     // MARK: - What can't be started
@@ -380,12 +417,17 @@ extension ProjectRunProblem {
 
     /// Tabs of a start that the server couldn't make. Nil when it made all.
     static func notStarted(_ results: [GatewayRunSlotResult], of definition: ProjectRunDefinition, server: String) -> ProjectRunProblem? {
+        let names = definition.origins.map { origin in
+            (origin.slot, tabName(title: definition.project.tabs.first { $0.id == origin.slot }?.title, tab: origin.tab))
+        }
+        return notStarted(results, names: Dictionary(names, uniquingKeysWith: { first, _ in first }), server: server)
+    }
+
+    /// `names` are by place.
+    static func notStarted(_ results: [GatewayRunSlotResult], names: [String: String], server: String) -> ProjectRunProblem? {
         let missing = results.filter { $0.terminal == nil && $0.status != 201 }
         guard let first = missing.first else { return nil }
-        let names = missing.compactMap { result -> String? in
-            guard let origin = definition.origins.first(where: { $0.slot == result.slot }) else { return nil }
-            return tabName(title: definition.project.tabs.first { $0.id == result.slot }?.title, tab: origin.tab)
-        }
+        let names = missing.compactMap { names[$0.slot] }
         let error = GatewayCallError.runRefused(RunRefusal(error: first.error?.error ?? "", code: first.error?.code ?? BelfryErrorCode.internal))
         let isLimit = [BelfryErrorCode.limitReached, BelfryErrorCode.rateLimited, BelfryErrorCode.atCapacity].contains(first.error?.code ?? "")
         let shown = RemoteTerminalError(error, operation: .runs, serverName: server)

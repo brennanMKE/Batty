@@ -123,10 +123,20 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         var slots: Set<String>
         /// An earlier open sent it and got no answer, so the server may answer with what was then.
         var isRepeat = false
+        /// It brings back the places of a lost run, so `slots` is empty: every run that comes from
+        /// that one has them. Only the label on its terminals tells it from another Mac's.
+        var isFromArrangement = false
 
         /// An adopted run has its slots too, without a terminal.
         func hasTerminals(in run: RunStatus) -> Bool {
             run.slots.contains { slots.contains($0.slot) && $0.terminal != nil }
+        }
+
+        /// Whether `running` has terminals of this start. Its list has their labels.
+        func isSeen(in running: ProjectRunning) -> Bool {
+            guard isFromArrangement else { return hasTerminals(in: running.run) }
+            let members = Set(running.run.slots.compactMap(\.terminal))
+            return running.terminals.contains { $0.labels[startLabel] == label && members.contains($0.id) }
         }
     }
 
@@ -165,6 +175,8 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
     /// The answer to the start, when it was checked before anything was shown.
     private var answer: GatewayRunStarted?
     private var sawOwnTerminal = false
+    /// The run that a start from the arrangement made, once an answer or a terminal's label said so.
+    private var ownRun: String?
     private var polls = 0
     private var hasCheckedEnd = false
     private var run: RunStatus?
@@ -300,6 +312,7 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         case .failure(let error): return done(outcome(error))
         case .success(let list):
             terminals = list
+            noteOwnRun(in: list)
             let members = Set(run?.slots.compactMap(\.terminal) ?? [])
             strays = list.filter { terminal in
                 // What an earlier run left is being ended.
@@ -375,6 +388,7 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         case .success(let answer):
             hasKeptAnswer = true
             guard isOurs(answer.run) else { return done(.unclear(nil)) }
+            if answer.started, start?.isFromArrangement == true { ownRun = answer.run.id.lowercased() }
             if isKnownByID || mayKnowID {
                 // It can say what was then.
                 isStartOpen = true
@@ -401,6 +415,9 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
             return ask(.terminals, .listingInterrupted)
         case .failure(.runRefused(let refusal)) where refusal.reason == RunRefusal.Reason.running:
             return ask(.terminals, .listingToAdopt)
+        case .failure(.runRefused(let refusal)) where refusal.reason == RunRefusal.Reason.notLost && isStartOpen:
+            // Somebody was faster, and that can be the first copy. Its end is known, unlike this answer's.
+            return ask(.run, .checkingStart(Self.noAnswer))
         case .failure(let error) where Self.meansNotPermitted(error) && !isStartOpen:
             return done(.mayNotStart)
         case .failure(let error):
@@ -466,6 +483,8 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
             case .ended, .lost:
                 if hasOwnTerminals(run) { return done(.startedAndEnded(run)) }
                 if run.id == runBefore { break }
+                // Whose it is, only its terminals say.
+                if start?.isFromArrangement == true, !nothingListed { break }
                 return done(.unclear(error))
             case .unknown: return done(.unclear(error))
             }
@@ -482,6 +501,7 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
 
     private mutating func listedAfterStart(_ result: Result<[TerminalInfo], GatewayCallError>, after error: GatewayCallError) -> ProjectRunOpenStep {
         guard case .success(let list) = result else { return done(.unclear(error)) }
+        noteOwnRun(in: list)
         let own = list.filter(isOwn)
         if !own.isEmpty { sawOwnTerminal = true }
         if sawOwnTerminal {
@@ -503,6 +523,11 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
     // MARK: - Adopting
 
     private mutating func listedToAdopt(_ result: Result<[TerminalInfo], GatewayCallError>) -> ProjectRunOpenStep {
+        // An adoption needs a definition, which a start from the arrangement doesn't have.
+        if start?.isFromArrangement == true {
+            if case .failure(let error) = result { return done(outcome(error)) }
+            return done(isStartOpen ? .unclear(nil) : .startOver)
+        }
         switch result {
         case .failure(let error): return done(outcome(error))
         case .success(let list):
@@ -554,7 +579,7 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         case .runRefused(let refusal):
             switch (refusal.code, refusal.reason) {
             case (BelfryErrorCode.limitReached, _), (BelfryErrorCode.rateLimited, _), (BelfryErrorCode.atCapacity, _): return .limit(error)
-            case (_, RunRefusal.Reason.changed), (_, RunRefusal.Reason.running): return .startOver
+            case (_, RunRefusal.Reason.changed), (_, RunRefusal.Reason.running), (_, RunRefusal.Reason.notLost): return .startOver
             case _ where Self.meansNothingToAdopt(refusal): return .startOver
             default: return .refused(refusal)
             }
@@ -588,7 +613,15 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
     }
 
     /// Whether the run has a terminal of the start sent here.
-    private func hasOwnTerminals(_ run: RunStatus) -> Bool { start?.hasTerminals(in: run) ?? false }
+    private func hasOwnTerminals(_ run: RunStatus) -> Bool {
+        guard let start else { return false }
+        return start.isFromArrangement ? ownRun != nil && run.id.lowercased() == ownRun : start.hasTerminals(in: run)
+    }
+
+    private mutating func noteOwnRun(in list: [TerminalInfo]) {
+        guard start?.isFromArrangement == true, let run = list.first(where: isOwn)?.labels[ProjectRuns.runLabel] else { return }
+        ownRun = run.lowercased()
+    }
 
     /// Whether a terminal of the run was running when the list was made. This Mac may not see all.
     private func isRunning(_ run: RunStatus?, in list: [TerminalInfo]) -> Bool {

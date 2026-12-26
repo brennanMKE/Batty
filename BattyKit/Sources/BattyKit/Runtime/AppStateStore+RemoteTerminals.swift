@@ -668,6 +668,7 @@ extension AppStateStore {
     func dropStaleListedEnds() {
         dropStaleProjectEnds()
         dropStaleRestarts()
+        dropStaleStartsAgain()
         for window in windows {
             guard case .terminal(let pin, let terminalID)? = window.pendingRemoteEnd?.target else { continue }
             let stillRunning: Bool = {

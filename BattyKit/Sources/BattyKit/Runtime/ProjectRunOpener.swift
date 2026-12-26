@@ -34,6 +34,9 @@ final class ProjectRunOpener {
     private(set) var sent: ProjectSentStart?
     /// The start's outcome is that it ended, and it had when this open began: the open started nothing.
     private(set) var hadEnded = false
+    /// The run that the last look found, when the server lost it. It has the commands that
+    /// `startAgain` runs.
+    private(set) var lostRun: RunStatus?
     /// The last look found nothing that runs, and the server takes commands with tab characters and
     /// long ones: it pastes them, or leaves them untyped and says so.
     private(set) var pastesCommands = false
@@ -42,8 +45,13 @@ final class ProjectRunOpener {
     private var knewStarts: Bool?
     /// Of this opener's one start or restart.
     var firstSentAt: Duration?
+    /// Asked right before each question and each copy. Once it says no, nothing more is sent, as
+    /// after a cancel.
+    var isWanted: () -> Bool = { true }
     /// What the last look allows, once.
     private var allowed: Allowed?
+    private var lastRun: RunStatus?
+    private var lastList: [TerminalInfo] = []
 
     private enum Allowed {
         case start(runBefore: String?)
@@ -66,12 +74,20 @@ final class ProjectRunOpener {
 
     /// Whether the Project runs on the server. Starts nothing. While an End of it, this Mac's or
     /// another one's, is still going, it waits a few seconds for that.
-    func look() async -> ProjectRunOutcome {
-        allowed = nil
+    ///
+    /// A Start Again that got no answer can have run and ended. With `beforeStart` the outcome says
+    /// so once (`hadEnded`), or the user would start it a second time without knowing.
+    func look(beforeStart: Bool = false) async -> ProjectRunOutcome {
+        (allowed, lostRun, lastRun, lastList) = (nil, nil, nil, [])
         pastesCommands = false
         let (state, outcome) = await run(ProjectRunOpenState.look(projectID: projectID), start: nil, adoption: nil)
         switch outcome {
-        case .notRunning:
+        case .notRunning(let isLost):
+            if beforeStart, noteEndedStartAgain() {
+                hadEnded = true
+                return .startedAndEnded(nil)
+            }
+            if isLost, let run = lastRun, run.id == state.runBefore { lostRun = run }
             allowed = .start(runBefore: state.runBefore)
             pastesCommands = await pastesNow()
         case .older(let terminals): allowed = .adopt(terminals, outlastsItsEnd: state.outlastsItsEnd)
@@ -86,23 +102,45 @@ final class ProjectRunOpener {
     /// doesn't paste any more. If an earlier open sent the same start and got no answer,
     /// that one is sent again, so that the two can't both run.
     func start(_ definition: ProjectRunDefinition, of project: Project, grid: TerminalGrid? = nil) async -> ProjectRunOutcome {
-        guard case .start(let runBefore) = allowed, definition.project.id == projectID else { return .startOver }
+        guard definition.project.id == projectID else { return .startOver }
+        return await send(newStart(definition, of: project, grid: grid))
+    }
+
+    /// Brings back all places of `lostRun`, with the names and commands that the server keeps.
+    /// Without a definition, since a new one has new places, and no kept place would get its
+    /// command. `runsCommands`: the user approved them, as `lostRun` has them. Otherwise as `start`.
+    func startAgain(named name: String, runsCommands: Bool, grid: TerminalGrid? = nil) async -> ProjectRunOutcome {
+        guard let run = lostRun, case .start(let runBefore) = allowed, run.id == runBefore else { return .startOver }
+        return await send(newStart(from: run, named: name, runsCommands: runsCommands, grid: grid))
+    }
+
+    private func send(_ new: ProjectSentStart) async -> ProjectRunOutcome {
+        guard case .start(let runBefore) = allowed else { return .startOver }
         allowed = nil
         // The server or the helper can be an older one by now.
-        if definition.needsPaste { guard await pastesNow() else { return .startOver } }
+        if new.needsPaste { guard await pastesNow() else { return .startOver } }
         knewStarts = await knowsStarts()
-        var sent = newStart(definition, of: project, grid: grid)
-        if knewStarts != false, let unanswered = sentStarts[key, at: .init(clock)], unanswered.asksFor(definition, layout: project.layout) {
+        var sent = new
+        if knewStarts != false, let unanswered = sentStarts[key, at: .init(clock)], unanswered.asksFor(new.source) {
             // Also when the server doesn't say now: no server does more for an old id than for a new one.
             sent = unanswered
             sent.start.isRepeat = true
         }
         self.sent = sent
         let begin = ProjectRunOpenState.start(projectID: projectID, runBefore: runBefore, sent.start)
-        let (state, outcome) = await run(begin, start: sent.request, adoption: Self.adoptionRequest(sent.definition))
+        let (state, outcome) = await run(begin, start: sent.request, adoption: sent.definition.map(Self.adoptionRequest))
         if Self.isKnown(state, outcome, sent.start) { sentStarts.forget(sent, for: key) }
         if case .startedAndEnded(let run?) = outcome { hadEnded = run.id == runBefore }
         return outcome
+    }
+
+    /// Whether the server still lists a terminal of a Start Again without an answer, now that
+    /// nothing runs: it ran, and nobody knew that.
+    private func noteEndedStartAgain() -> Bool {
+        guard let kept = sentStarts[key, at: .init(clock)], case .lostRun = kept.source,
+              lastList.contains(where: { $0.labels[ProjectRunOpenState.startLabel] == kept.start.label }) else { return false }
+        sentStarts.forget(kept, for: key)
+        return true
     }
 
     /// Whether nothing of the start can come any more that isn't known now. A refusal of a repeat
@@ -135,7 +173,7 @@ final class ProjectRunOpener {
     private func newStart(_ definition: ProjectRunDefinition, of project: Project, grid: TerminalGrid?) -> ProjectSentStart {
         let label = newLabel()
         return ProjectSentStart(
-            request: startRequest(definition, of: project, label: label, grid: grid), definition: definition, layout: project.layout,
+            request: startRequest(definition, of: project, label: label, grid: grid), source: .project(definition, project.layout),
             start: .init(label: label, slots: Set(definition.project.tabs.map(\.id))), sentAt: .init(clock))
     }
 
@@ -151,6 +189,28 @@ final class ProjectRunOpener {
             tags: BelfryTerminalTags.project(named: project.name),
             arrangement: RunArrangement.initial(for: definition, layout: project.layout).encoded(),
             requestID: UUID().uuidString.lowercased())
+    }
+
+    private func newStart(from run: RunStatus, named name: String, runsCommands: Bool, grid: TerminalGrid?) -> ProjectSentStart {
+        let label = newLabel()
+        let commands = RunCommandApproval(run.slots)
+        // The server keeps no labels for this. Only what the arrangement has was there at the start.
+        let slots = Set(run.slots.map(\.slot))
+        let places = (run.arrangement.flatMap(RunArrangement.init(decoding:))?.places ?? [:]).filter { slots.contains($0.key) }
+        let request = RunStartRequest(
+            commandsHash: runsCommands && !commands.isEmpty ? commands.hash : nil,
+            // Without a hash the server refuses to type anything that wasn't shown.
+            commands: runsCommands || commands.isEmpty ? nil : false,
+            from: ProjectRuns.fromArrangement, client: clientName,
+            columns: grid.map { Int($0.columns) }, rows: grid.map { Int($0.rows) },
+            labels: [ProjectSlotRequest.projectLabel: projectID, ProjectRunOpenState.startLabel: label],
+            slotLabels: places.isEmpty ? nil : places.mapValues { [ProjectSlotRequest.slotLabel: "\($0.pane).\($0.tab)"] },
+            tags: BelfryTerminalTags.project(named: name),
+            requestID: UUID().uuidString.lowercased())
+        return ProjectSentStart(
+            request: request, source: .lostRun(.init(
+                id: run.id, slots: run.slots.map(\.slot), commandsHash: commands.hash, runsCommands: runsCommands, needsPaste: commands.needsPaste)),
+            start: .init(label: label, slots: [], isFromArrangement: true), sentAt: .init(clock))
     }
 
     /// A hash that no commands have. When nothing is left to adopt, a Belfry that doesn't know
@@ -185,7 +245,7 @@ final class ProjectRunOpener {
                 finish(outcome)
                 return (state, outcome)
             case .ask(let question):
-                guard !Task.isCancelled else {
+                guard !Task.isCancelled, isWanted() else {
                     let outcome = state.cancelled()
                     finish(outcome)
                     return (state, outcome)
@@ -201,7 +261,7 @@ final class ProjectRunOpener {
         logger.notice("project run \(self.projectID, privacy: .public) on \(self.server.logLabel, privacy: .public): \(outcome.logName, privacy: .public)")
         switch outcome {
         case .unclear: onUnclear(server.pin)
-        case .running(let running): sentStarts.saw(running.run, for: key)
+        case .running(let running): sentStarts.saw(running, for: key)
         default: break
         }
     }
@@ -210,13 +270,20 @@ final class ProjectRunOpener {
         let target = server.target
         switch question {
         case .run:
-            return .run(Self.reply(await ask(.run(target, projectID: projectID))) { if case .run(let run) = $0 { run } else { nil } })
+            let answer = Self.reply(await ask(.run(target, projectID: projectID))) { if case .run(let run) = $0 { run } else { nil } }
+            lastRun = try? answer.get()
+            return .run(answer)
         case .terminals:
-            return .terminals(Self.reply(await ask(.terminals(target, labels: [:]))) { if case .terminals(let list) = $0 { list } else { nil } })
+            let answer = Self.reply(await ask(.terminals(target, labels: [:]))) { if case .terminals(let list) = $0 { list } else { nil } }
+            lastList = (try? answer.get()) ?? []
+            return .terminals(answer)
         case .join(let id):
             return .joined(Self.reply(await ask(.runAddMembers(target, projectID: projectID, terminals: [id]))) { if case .run(let run) = $0 { run } else { nil } })
         case .start:
-            if firstSentAt != nil, let sent, sent.definition.needsPaste, await !pastesNow() { return .started(.failure(ProjectRunOpenState.noAnswer)) }
+            if firstSentAt != nil, let sent, sent.needsPaste {
+                // Cancelled while the server was asked: nothing more goes out.
+                guard await pastesNow(), !Task.isCancelled, isWanted() else { return .started(.failure(ProjectRunOpenState.noAnswer)) }
+            }
             if let sent { sentStarts.note(sent, for: key, at: .init(clock)) }
             return .started(await sendStart(start, limit: limitOfNextCopy()))
         case .mayRepeat:

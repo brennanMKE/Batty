@@ -127,7 +127,7 @@ extension AppStateStore {
         await waitForRunPlaces()
         guard pendingStartupOpens[openID] != nil else { return }
         let opener = runOpener(projectID, on: server)
-        var outcome = await serverWork(openID) { await opener.look() }
+        var outcome = await serverWork(openID) { await opener.look(beforeStart: true) }
         if isStillEnding(outcome, key) { outcome = .ending }
         await keep(outcome, from: opener, server, in: openID)
     }
@@ -248,7 +248,9 @@ extension AppStateStore {
         case .running(let running):
             var known = ProjectServerRun(pin: server.pin, opener: run.opener, outcome: outcome)
             if !running.startedHere { known.device = await device(on: server) }
-            let own = run.opener.sent.map { ProjectRunStart(definition: $0.definition, layout: $0.layout) }
+            let own = run.opener.sent.flatMap { sent in
+                if case .project(let definition, let layout) = sent.source { ProjectRunStart(definition: definition, layout: layout) } else { nil }
+            }
             show(openID, known, server, project: project, folders: folders, start: running.startedHere ? own : nil)
         case .watchOnly(let terminals, _) where !terminals.isEmpty:
             let known = ProjectServerRun(pin: server.pin, opener: run.opener, outcome: outcome, device: await device(on: server))
@@ -289,7 +291,7 @@ extension AppStateStore {
         case .watchOnly(let some, let why) where !some.isEmpty:
             (status, terminals, reason) = (nil, some, why)
         default:
-            endOpen(openID, on: server, outcome: run.outcome)
+            endOpen(openID, on: server, outcome: run.outcome, hadEnded: run.opener.hadEnded)
             return
         }
         // What the user allowed is still remembered, as for a faster open.
@@ -405,6 +407,7 @@ extension AppStateStore {
         cancelProjectAttach(id: requestID)
         cancelProjectEnd(id: requestID)
         cancelRestart(id: requestID)
+        cancelStartAgain(id: requestID)
         cancelProjectOpen(id: requestID)
     }
 }

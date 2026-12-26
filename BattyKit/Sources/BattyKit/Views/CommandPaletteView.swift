@@ -290,6 +290,17 @@ struct CommandPaletteView: View {
                 ))
             }
         }
+        if let session = targetWindow?.selectedSession, store.canStartAgain(session), let pin = session.run?.pin,
+           let server = store.remoteServerDirectory.servers.first(where: { $0.pin == pin }) {
+            let id = session.id
+            cmds.append(PaletteCommand(
+                id: "project.startAgain",
+                title: String(localized: "Start Project Again: \(store.runningProjectName(of: session)) on \(server.name)",
+                              comment: "Command Palette: bring back all Tabs of a Project whose server restarted; the arguments are the Project's and the server's name"),
+                keyHint: nil,
+                action: { runAfterDismiss { ProjectOpenPresenter.startAgain(sessionID: id, in: store) } }
+            ))
+        }
         for item in store.runningProjectItems() where !item.isOpen {
             cmds.append(PaletteCommand(
                 id: "project.attach.\(item.id.pin).\(item.id.projectID.uuidString)",

@@ -11,10 +11,25 @@ nonisolated struct ProjectSentStart: Sendable {
     /// one that is slow to arrive is still in time.
     static let limit = CreateRequestID.window - 120
 
+    /// What `request` was made from.
+    enum Source: Sendable {
+        /// The saved Project, for the places of its Tabs.
+        case project(ProjectRunDefinition, ProjectLayout)
+        /// What the server keeps of a run that it lost.
+        case lostRun(LostRun)
+    }
+
+    struct LostRun: Sendable, Equatable {
+        var id: String
+        var slots: [String]
+        /// Of all that the run has, also when `runsCommands` is false.
+        var commandsHash: String
+        var runsCommands: Bool
+        var needsPaste: Bool
+    }
+
     let request: RunStartRequest
-    /// What `request` was made from, for the places of its Tabs.
-    let definition: ProjectRunDefinition
-    let layout: ProjectLayout
+    let source: Source
     var start: ProjectRunOpenState.Start
     let sentAt: RemoteSentCreate.Moment
 
@@ -26,10 +41,23 @@ nonisolated struct ProjectSentStart: Sendable {
     }
 
     /// Whether `other` starts the same: the same Tabs, folders and commands in the same layout.
-    /// Only the Tabs' ids differ, which are new for each start.
+    /// Only the Tabs' ids differ, which are new for each start. Or the same run again, with the
+    /// same commands.
     @MainActor
-    func asksFor(_ other: ProjectRunDefinition, layout: ProjectLayout) -> Bool {
-        Self.withoutIDs(definition) == Self.withoutIDs(other) && self.layout == layout
+    func asksFor(_ other: Source) -> Bool {
+        switch (source, other) {
+        case (.project(let mine, let layout), .project(let other, let otherLayout)): Self.withoutIDs(mine) == Self.withoutIDs(other) && layout == otherLayout
+        case (.lostRun(let mine), .lostRun(let other)): mine == other
+        case (.project, .lostRun), (.lostRun, .project): false
+        }
+    }
+
+    var definition: ProjectRunDefinition? { if case .project(let definition, _) = source { definition } else { nil } }
+    var needsPaste: Bool {
+        switch source {
+        case .project(let definition, _): definition.needsPaste
+        case .lostRun(let run): run.runsCommands && run.needsPaste
+        }
     }
 
     private static func withoutIDs(_ definition: ProjectRunDefinition) -> ProjectRunDefinition {
@@ -67,9 +95,9 @@ final class ProjectSentStarts {
         if starts[key]?.request.requestID == sent.request.requestID { starts[key] = nil }
     }
 
-    /// `run` runs, so the start that made it is known.
-    func saw(_ run: RunStatus, for key: ProjectRunKey) {
-        guard let sent = starts[key], sent.start.hasTerminals(in: run) else { return }
+    /// It runs, so the start that made it is known.
+    func saw(_ running: ProjectRunning, for key: ProjectRunKey) {
+        guard let sent = starts[key], sent.start.isSeen(in: running) else { return }
         starts[key] = nil
     }
 }

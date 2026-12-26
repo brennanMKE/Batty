@@ -156,7 +156,7 @@ final class RunRestoreWorld {
 @MainActor
 struct RunRestoreTests {
     private typealias World = RunRestoreWorld
-    private static let ended = "This Project isn't running on cameron any more. Open it again to start it."
+    private static let ended = "This Project isn't running on cameron any more. Choose File › Start Project Again."
     private static let startedAgain = "This Project was started again on cameron. Open it to see it."
     private static let quiet = ["terminals": 1, "device": 1]
 

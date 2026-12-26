@@ -717,6 +717,9 @@ public struct PaneView: View {
                         .accessibilityIdentifier("tab-context.remedy")
                 }
             }
+            if let appStore, let session = appStore.canStartAgain(from: tab) {
+                Button("Start Project Again") { ProjectOpenPresenter.startAgain(sessionID: session.id, in: appStore) }
+            }
             if let appStore, appStore.remoteTabOffers(for: tab).restart {
                 Button("Restart") { ProjectOpenPresenter.restart(tabID: tab.id, in: appStore) }
                     .accessibilityIdentifier("tab-context.restart")

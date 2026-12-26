@@ -29,7 +29,7 @@ The server types each startup command into its terminal as soon as the shell sta
 - **⌘W** closes the Tab, and the terminal keeps running. So does everything when you close the Session or quit Batty Beta. To see it, open the Project again. After you quit, the Session also comes back by itself, as the next part says.
 - **End Remote Terminal**, or a program that ends in the Tab in front of you, takes the Tab out of the running Project.
 - **A program that ended while you didn't look** keeps its place. If something else of the Project still runs when you open it again, the Tab is back, says **Ended** with the exit code and shows the last output. It comes back until you close it or restart it.
-- **When everything has ended,** open the Project again to start it. If its old Session is still there, it stays beside the new one, with the last output. Close it when you no longer need it.
+- **When everything has ended,** choose **File › Start Project Again**, or open the Project. The next part says what is different.
 - **A Project has one Session.** Opening it again brings that Session to the front, also with ⌥, since two Sessions would show the same terminals.
 - **Tab and Pane backgrounds** are missing when Batty shows a Project that already runs. The Project's own background is there.
 - **Update Project** saves only what you changed since the Session opened. **Save as Project** makes another Project; the Session stays with the running one.
@@ -43,6 +43,20 @@ While something else of the Project runs, **Tab › Restart** starts the termina
 - **If another Mac restarted the Tab already,** Batty shows that terminal and starts nothing.
 - **"This terminal hasn't ended yet on *server*."** Its program is still ending. Try again in a moment.
 - **"Batty got no clear answer from *server*, so the terminal may have started again."** The connection broke. With Belfry 0.4.4 or later Batty first repeats the same Restart by itself, and the server never carries it out twice. Choose **Restart** again: Batty looks first, and asks before it runs a command.
+
+## Start a Project again
+
+When nothing of a Project runs any more, its Tabs say why, and **nothing starts by itself.** **File › Start Project Again** starts it. It is also in the Session's menu in the Sidebar, in the Tab's context menu and in the Command Palette.
+
+**"*server* restarted. This Project's terminals ended."** Belfry was stopped there, or the server's Mac restarted. Start Project Again brings back every Tab that the Project had, also those you added with ⌘T, in the same Session, with their names and places. A Tab that you closed comes back too: it is the last one in the first terminal Pane. What ran in the Tabs and their output are gone. Your other Tabs in that Session aren't touched.
+
+- **Batty shows the startup commands before they run again.** They are those that the Project was started with, even if you changed it since. Choose **Start Again**, or **Start Without Running** for shells only. Both work a second after the question appears, and ↩ does nothing there. Batty doesn't ask when there are no commands, or when you approved each of them for its folder with **Don't ask again**. A server with Belfry older than 0.4.4 doesn't name the folders, so there Batty always asks.
+- **To start it with your changes,** open the Project instead. It then starts in a new Session as it is saved.
+- **If another Mac started it again already,** Batty shows those terminals and starts nothing.
+- **"2 of 5 Tabs couldn't start…"** names the Tabs and the reason. They stay as they were, and you can start each with **Restart**.
+- **"Batty got no clear answer from *server*, so the Project may have started there."** The connection broke. With Belfry 0.4.2 or later Batty first repeats the same start by itself, and the server never carries it out twice. Choose **Start Project Again** again: Batty looks first, and asks before it runs commands.
+
+**"This Project isn't running on *server* any more."** All its programs ended, or somebody ended the Project. The server keeps nothing to bring back then, so Start Project Again opens the Project as it is saved, with its usual question. The new Session takes the old one's place. If the old one has other Tabs, a Reminder, or a Pane such as Git Status that the saved Project doesn't have, both stay. For a Project that isn't saved on this Mac there is nothing to start.
 
 ## Detach and attach
 
@@ -94,11 +108,11 @@ If **Keep terminals running when Batty quits** is on in **Settings › Advanced 
 - **A terminal that was added elsewhere**, for example with ⌘T on another Mac, gets a Tab: the last one in the first terminal Pane. It isn't selected, and **it only watches at first,** also when it says "Observing · no one in control". You may be typing on the other Mac, so Batty takes control only when you ask for it. Choose **Tab › Take Control** to type there.
 - **A Tab that you closed** stays closed. Its terminal still runs: close the Session and open the Project again to see it.
 - **A program that ended meanwhile** has its Tab, with the exit code and the last output, until you close it.
-- **"This Project isn't running on *server* any more. Open it again to start it."** Everything of it ended meanwhile, or the server was restarted. The Tabs stay, with the last output if the server still has it. When you open the Project, it starts in a new Session; then close the old one.
+- **"*server* restarted. This Project's terminals ended."** or **"This Project isn't running on *server* any more."** The Tabs stay, with the last output if the server still has it. Choose **File › Start Project Again**.
 - **"This Project was started again on *server*. Open it to see it."** Somebody ended it and started it anew, for example on another Mac. Open it to see the new terminals.
 - **If the server can't be reached,** the Tabs say so and connect once it answers. Batty doesn't take the Project for ended.
 
-Both sentences are above the terminal of each of the Project's Tabs, in full also in a narrow Pane. Other text there can be cut; the Tab's context menu has all of it.
+These sentences are above the terminal of each of the Project's Tabs, in full also in a narrow Pane. Other text there can be cut; the Tab's context menu has all of it.
 
 If Keep terminals running is off, no Session comes back. The Project still runs on the server: open it again.
 
@@ -117,7 +131,7 @@ If Keep terminals running is off, no Session comes back. The Project still runs 
 - **"The Project started on *server* when you opened it before, and has ended since."** This is what became of an open that got no clear answer. Nothing was started now. Open it again to start it once more.
 - **"*server* was restarted while it was starting this Project."** Some of its startup commands may have run, and nothing of it runs now. Open it again to start it.
 - **"2 of 6 Tabs couldn't start…"** names the Tabs and the reason. The others are open.
-- If Belfry was stopped on the server, or the server's Mac restarted, the Project no longer runs. Opening it starts it again as it is saved.
+- If Belfry was stopped on the server, or the server's Mac restarted, the Project no longer runs. **File › Start Project Again** brings its Tabs back. Opening the Project starts it as it is saved.
 
 ## From the command line
 

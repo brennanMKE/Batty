@@ -213,6 +213,8 @@ public final class WindowRuntime {
     var pendingProjectEnds: [EndProjectRequest] = []
     /// The questions before a Tab's command runs again on its server, as `pendingProjectEnds`.
     var pendingRestarts: [RestartTabRequest] = []
+    /// The questions before a lost Project's commands run again, as `pendingProjectEnds`.
+    var pendingStartsAgain: [StartAgainRequest] = []
     /// Called when `removeSession` empties `sessions`. Set by `AppStateStore`
     /// on new runtimes to close the owning window; `RootWindowView` replaces
     /// it with a closure that calls `NSWindow.performClose` on the live window.
@@ -796,6 +798,14 @@ public final class WindowRuntime {
         sessions.insert(copy, at: index + 1)
         selectedSessionID = copy.id
         return copy
+    }
+
+    /// The Session `old` closes, and `new` gets its position. Nobody dragged it, so the order by work
+    /// may still move it.
+    func replaceSession(_ old: UUID, with new: UUID) {
+        guard old != new, let from = sessions.firstIndex(where: { $0.id == new }), let to = sessions.firstIndex(where: { $0.id == old }) else { return }
+        if from != to { sessions.move(fromOffsets: [from], toOffset: to) }
+        removeSession(id: old)
     }
 
     public func moveSessions(fromOffsets source: IndexSet, toOffset destination: Int) {

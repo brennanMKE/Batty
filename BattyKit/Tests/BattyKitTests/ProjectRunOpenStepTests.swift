@@ -381,6 +381,74 @@ nonisolated struct ProjectRunOpenStepTests {
         #expect(last(again, .started(.failure(Self.notPermitted))) == .done(.mayNotStart))
     }
 
+    // MARK: - A start from what the server keeps of a lost run
+
+    static let again = State.Start(label: "mine", slots: [], isFromArrangement: true)
+    private static let lostRun = Answer.run(.success(run("old", .lost, slots: ["s1", "s2"])))
+    private static let notLost = refused(BelfryErrorCode.conflict, RunRefusal.Reason.notLost)
+    private var sentAgain: (State, Step) { State.start(projectID: Self.project, runBefore: "old", Self.again) }
+
+    private static func member(_ slot: String, of run: String, label: String, _ state: TerminalState = .running) -> TerminalInfo {
+        terminal("t-\(slot)", state, labels: ["batty.project": project, State.startLabel: label, ProjectRuns.runLabel: run])
+    }
+
+    /// The new run has the places of the lost one, so they say nothing.
+    @Test func aLostRunIsNotTakenForTheStartFromIt() {
+        // The start never arrived. Once more, on a server that doesn't know ids.
+        #expect(steps(sentAgain, .started(.failure(Self.lost)), Self.no, Self.lostRun, .terminals(.success([])), Self.lostRun)
+            == [.ask(.mayRepeat), .ask(.run), .ask(.terminals), .ask(.run), .ask(.start)])
+        // Known by its id, and still no answer: nobody can say that it ran.
+        var state = sentAgain.0
+        _ = state.next(.started(.failure(Self.lost)))
+        for _ in 0..<State.mostRepeats {
+            #expect(state.next(.mayRepeat(true)) == .ask(.start))
+            if state.next(.started(.failure(Self.lost))) == .ask(.wait) { _ = state.next(.waited) }
+        }
+        #expect(state.next(Self.lostRun) == .ask(.terminals))
+        #expect(state.next(.terminals(.success([]))) == .done(.unclear(Self.lost)))
+    }
+
+    @Test func anotherMacsStartAgainIsNotOurs() {
+        let theirs = Self.run("new", .running, slots: ["s1", "s2"])
+        let list = [Self.member("s1", of: "new", label: "theirs"), Self.member("s2", of: "new", label: "theirs")]
+        // It was faster: shown, and not taken for this one.
+        #expect(last(sentAgain, .started(.success(GatewayRunStarted(started: false, adopted: false, run: theirs, results: []))), .terminals(.success(list)))
+            == .done(.running(ProjectRunning(run: theirs, terminals: list))))
+        #expect(last(sentAgain, .started(.failure(Self.lost)), Self.no, .run(.success(theirs)), .terminals(.success(list)))
+            == .done(.running(ProjectRunning(run: theirs, terminals: list))))
+        // The same places with this start's label: ours.
+        let own = [Self.member("s1", of: "new", label: "mine"), Self.member("s2", of: "new", label: "mine")]
+        #expect(last(sentAgain, .started(.failure(Self.lost)), Self.no, .run(.success(theirs)), .terminals(.success(own)))
+            == .done(.running(ProjectRunning(run: theirs, terminals: own, startedHere: true))))
+        // It ended already: only the terminals' label tells whose it was.
+        let over = Self.run("new", .ended, slots: ["s1", "s2"])
+        func ended(_ label: String) -> [Step] {
+            let list = [Self.member("s1", of: "new", label: label, .exited(code: 0))]
+            return steps(sentAgain, .started(.failure(Self.lost)), Self.no, .run(.success(over)), .terminals(.success(list)), .waited, .run(.success(over)))
+        }
+        #expect(ended("mine").suffix(2) == [.ask(.run), .done(.startedAndEnded(over))])
+        #expect(steps(sentAgain, .started(.failure(Self.lost)), Self.no, .run(.success(over)),
+                      .terminals(.success([Self.member("s1", of: "new", label: "theirs", .exited(code: 0))])), .run(.success(over))).suffix(2)
+            == [.ask(.run), .done(.unclear(Self.lost))])
+    }
+
+    @Test func notLostLooksAgain() {
+        #expect(last(sentAgain, .started(.failure(Self.notLost))) == .done(.startOver))
+        // After a lost answer the first copy can be why.
+        let over = Self.run("new", .ended, slots: ["s1"])
+        #expect(steps(sentAgain, .started(.failure(Self.lost)), .mayRepeat(true), .started(.failure(Self.notLost)), .run(.success(over)),
+                      .terminals(.success([Self.member("s1", of: "new", label: "mine", .exited(code: 0))])), .waited, .run(.success(over))).suffix(5)
+            == [.ask(.run), .ask(.terminals), .ask(.wait), .ask(.run), .done(.startedAndEnded(over))])
+    }
+
+    /// Terminals that run without a run: an adoption would need a definition.
+    @Test func aStartFromTheArrangementNeverAdopts() {
+        #expect(steps(sentAgain, .started(.failure(Self.running)), .terminals(.success([Self.terminal("t")]))) == [.ask(.terminals), .done(.startOver)])
+        #expect(last(sentAgain, .started(.failure(Self.lost)), Self.no, Self.lostRun, .terminals(.success([Self.terminal("t")]))) == .done(.unclear(nil)))
+        #expect(last(sentAgain, .started(.failure(Self.interrupted)), .terminals(.success([]))) == .done(.interrupted))
+        #expect(last(sentAgain, .started(.failure(Self.interrupted)), .terminals(.success([Self.terminal("t")]))) == .done(.unclear(nil)))
+    }
+
     @Test func anUnknownStateNeverStarts() {
         #expect(last(look, .run(.success(Self.run("r", .unknown("paused"))))) == .done(.unknownState))
         #expect(last(look, .run(.success(Self.run("r", .ended, project: "0b8f3c1e-6a55-4c0e-9d0c-3f5a7c1b2d4e")))) == .done(.unknownState))

@@ -131,8 +131,10 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
         lock.withLock { answerGate = gate }
     }
 
+    /// `after`: no terminal gets an id that this one's had, as after a restart of a real server.
     init(tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, typesInput: Bool = false, namesControllerStreams: Bool = false,
-         reportsTerminalChanges: Bool = false) {
+         reportsTerminalChanges: Bool = false, after: InMemoryTestPTYProvider? = nil) {
+        next = after.map { old in old.lock.withLock { old.next } } ?? 0
         self.reportsTerminalChanges = reportsTerminalChanges
         self.typesInput = typesInput
         self.namesControllerStreams = namesControllerStreams
@@ -392,7 +394,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
          runsNow: @escaping @Sendable () -> Date = { Date() }, provider ownProvider: InMemoryTestPTYProvider? = nil) async throws {
         self.dataClock = dataClock
         let provider = ownProvider ?? (keepsTerminals ? after!.provider : InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled || namesControllerStreams, typesInput: runs,
-                                               namesControllerStreams: namesControllerStreams))
+                                               namesControllerStreams: namesControllerStreams, after: after?.provider))
         self.provider = provider
         let gateway = try after?.gateway ?? DeviceIdentity.ephemeral(name: "gateway")
         let serverIdentity = try after?.serverIdentity ?? DeviceIdentity.ephemeral(name: "server")
