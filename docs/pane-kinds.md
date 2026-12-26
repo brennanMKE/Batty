@@ -953,3 +953,7 @@ non-terminal view (most likely `#0304`) should re-read this note in full:
 if that view's own requirements need the fuller `tabs: []` shape, or
 `TopologyPanePayload.kind`, that migration still has to happen then — it
 was sized here, not required by `#0315`, and not performed by it either.
+
+---
+
+**View Panes over a Session's picture (#1241).** The shell that every non-terminal kind shares (`PaneView.nonTerminalShell`) paints a solid fill, except over a Session's background image: then the fill lets the picture through (`ViewPaneFill`; see [view-hierarchy.md](view-hierarchy.md), "A Session's picture behind its Panes"). A conformer's view must not cover it with a solid background of its own: check `\.viewShowsPicture`, as `LogsPaneView` does for its `List`.

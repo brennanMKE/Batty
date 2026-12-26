@@ -28,7 +28,15 @@ Tab, Pane and Session backgrounds aren't saved. They end when you quit Batty, an
 - **Terminal Opacity:** below 100%, the desktop and other windows show through.
 - **Include programs that paint their own background:** programs such as vim or htop that paint their own colors stay opaque unless you turn this on. It is available below 100%.
 
-Each Pane draws its own copy of the image, so one picture doesn't span a split, and each Tab keeps its own copy in memory.
+## One picture behind all Panes
+
+The image of a Session, and so of a Project, is one picture behind all of that session's Panes. Splitting, closing or resizing Panes doesn't move or scale it; resizing the window does. **Image Size** and **Position** apply to the whole area that holds the Panes. The sidebar, title bar and tab bars stay solid.
+
+Git Status, Process Status, System Metrics, LM Studio Dashboard and Logs let the picture through too. They always keep at least 80% of their own color over it, so most text stays readable at any **Image Opacity**, and their header row stays solid. With **Reduce Transparency** on in the Mac's Accessibility settings, they are solid.
+
+A Tab or Pane with its own background keeps it, drawn in its own Pane. If its **Terminal Opacity** is below 100%, the session's picture shows through it. The image from **Settings** is still drawn separately in each Pane, and each Tab keeps its own copy in memory. To get one picture behind all Panes, set it on the session or on a [Project](10-projects.md).
+
+While a session has a picture and **Image Opacity** is above 50%, programs that paint their own background stay opaque, also with **Include programs that paint their own background** on.
 
 ## Background Images
 
@@ -62,7 +70,7 @@ Agents read descriptions with `batty background list --json` or the MCP tool `ba
 
 While any terminal Pane in any session of a window is below 100% **Terminal Opacity**, that window lets the desktop and other apps show through those terminals.
 
-- A Pane at 100% stays solid, and so do the sidebar, title bar, tab bars and dividers.
+- A Pane at 100% stays solid, and so do the other views in a session without a picture, the sidebar, title bar, tab bars and, unless the session has a picture, the dividers.
 - Native full screen is always opaque.
 - Each window decides for itself.
 - There is no blur, so what is behind the window stays sharp.

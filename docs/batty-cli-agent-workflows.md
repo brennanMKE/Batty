@@ -124,7 +124,7 @@ failure, including the case below where stdout is legitimately empty.
 - **Exit `5`:** no answer came back. The Session may have been opened: look at
   `batty list --json` before trying again.
 
-With a Batty from before 1.6.8 that is still running, `batty new` compares
+With a Batty from before 1.6.9 that is still running, `batty new` compares
 `list` before and after the URL as it used to. Only then can it exit `4` with
 "session may not have been created" or "multiple sessions matched"; look for the
 Session by its path instead of running `new` again.

@@ -16,6 +16,7 @@ import SwiftUI
 /// model-owned" split between model and view.
 public struct SystemMetricsPaneView: View {
     @Environment(\.themeChrome) private var themeChrome
+    @Environment(\.viewShowsPicture) private var showsPicture
 
     let content: SystemMetricsPaneContent
 
@@ -516,7 +517,7 @@ public struct SystemMetricsPaneView: View {
                 Row(row: row, colors: colors, isRemote: remote, showsPID: showsPID).equatable()
             }
         }
-        .background(colors.tableBackground ?? Color.clear)
+        .background((colors.tableBackground ?? Color.clear).opacity(showsPicture ? 0.5 : 1))
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(colors.border))
     }

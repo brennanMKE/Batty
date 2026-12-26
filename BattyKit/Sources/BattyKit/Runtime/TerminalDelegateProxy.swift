@@ -19,7 +19,8 @@ final class TerminalDelegateProxy: NSObject,
     TerminalSurfaceLifecycleDelegate,
     TerminalSurfaceOpenURLDelegate,
     TerminalSurfaceHoverLinkDelegate,
-    TerminalSurfaceClipboardConfirmationDelegate
+    TerminalSurfaceClipboardConfirmationDelegate,
+    TerminalSurfaceColorChangeDelegate
 {
     private let state: TerminalViewState
     private var didPushHoverCursor: Bool = false
@@ -371,6 +372,10 @@ final class TerminalDelegateProxy: NSObject,
     func terminalDidAttachSurface(_ surface: TerminalSurface) {
         state.terminalDidAttachSurface(surface)
         surfaceDidAttach()
+    }
+
+    func terminalDidChangeColor(_ change: TerminalColorChange) {
+        state.terminalDidChangeColor(change)
     }
 
     func terminalDidDetachSurface() {

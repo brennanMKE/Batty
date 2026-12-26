@@ -327,6 +327,30 @@ struct RunSessionTests {
 
     // MARK: - A start sent here
 
+    /// The Project's image is one picture behind the Panes of what runs, as in any
+    /// other Session: also behind a Tab that comes later, and after a relaunch.
+    @Test func aRunningProjectsImageIsOnePictureBehindItsTerminals() async throws {
+        let w = try World([.terminal(tabs: [Self.build, Self.web]), .terminal(tabs: [Self.docs])])
+        defer { w.tearDown() }
+        let source = w.f.base.appendingPathComponent("photo.png")
+        try BackgroundTestImage.encoded().write(to: source)
+        var project = try w.stored()
+        project.background = TerminalBackgroundSettings(imagePath: try await w.store.projectBackgrounds.importer.importImage(from: source), imageOpacity: 0.3)
+        try w.store.projectStore.upsert(project)
+        func expectOnePicture(_ session: SessionRuntime, tabs count: Int, sourceLocation: SourceLocation = #_sourceLocation) async {
+            await session.pictureLoad?.value
+            #expect(session.spanningBackground != nil, sourceLocation: sourceLocation)
+            #expect(tabs(session).map(backgroundLines) == Array(repeating: ["background-opacity = 0"], count: count), sourceLocation: sourceLocation)
+        }
+
+        let started = try w.started()
+        let session = try w.opened(started.slots, started.terminals, start: started.start)
+        await expectOnePicture(session, tabs: 3)
+        w.store.addTab(for: Fixtures.running("later", terminal: "t-later"), info: Self.info("t-later"), to: session, pin: "aa11")
+        await expectOnePicture(session, tabs: 4)
+        await expectOnePicture(try #require(try w.relaunch()), tabs: 4)
+    }
+
     private func look(_ alpha: Double) -> TerminalBackgroundSettings { TerminalBackgroundSettings(imagePath: nil, terminalOpacity: alpha) }
 
     private var savedWithLooks: [ProjectPane] {

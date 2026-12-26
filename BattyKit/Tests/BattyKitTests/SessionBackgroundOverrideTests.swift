@@ -28,11 +28,10 @@ final class SessionBackgroundOverrideTests {
         "background-image-opacity = 0.35",
         "background-opacity = 0.5",
     ]
+    /// Batty draws a Session's image itself, and no file is at `sessionPath`,
+    /// so a following terminal gets the opacities only (`SessionPictureTests`
+    /// has a real image).
     private static let sessionLines = [
-        "background-image = \"\(sessionPath)\"",
-        "background-image-fit = contain",
-        "background-image-position = bottom-center",
-        "background-image-opacity = 0.55",
         "background-opacity = 0.7",
         "background-opacity-cells = true",
     ]
@@ -383,7 +382,7 @@ final class SessionBackgroundOverrideTests {
         let session = session(pane)
         editor(for: session).selectCustom()
         #expect(session.backgroundOverride == appWide)
-        #expect(backgroundLines(pane.tabs[0]) == Self.appWideLines)
+        #expect(backgroundLines(pane.tabs[0]) == ["background-opacity = 0.6"], "a Session's image is Batty's to draw")
     }
 
     @Test func sessionEditorCancelRestoresTheOriginalOverride() {

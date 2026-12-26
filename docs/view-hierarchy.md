@@ -159,6 +159,16 @@ Notes on the layout:
 
 A content window is non-opaque while `AppStateStore.isWindowSeeThrough` is true: the window isn't in native full screen, and some terminal Pane in any of its Sessions is below full terminal opacity. A Pane's opacity resolves through its own override, its Session's, then the app-wide value. The value is computed, not stored, so it has no writer of its own. `WindowSeeThroughScope`, which wraps the `NavigationSplitView` in `RootWindowView`, is its only reader in views and hands it to `WindowChromeApplier` and to `\.windowIsSeeThrough`, so a structural change in any Session re-evaluates only that scope, not `RootWindowView.body` (#0608). It sits inside `WindowChromeScope`, the only view that derives the window's chrome (`AppStateStore.themeChrome(for:)`), and takes the palette it hands to `WindowChromeApplier` from `\.themeChrome` (#0612). `WindowSeeThrough.apply` is the only writer of `isOpaque` and `backgroundColor`, writes only the properties that differ, and runs in the applier's deferred hop, never inside the layout pass. The fills sit in `.background`s below or beside the surface, and the terminal host's position doesn't change.
 
+### A Session's picture behind its Panes (#1240)
+
+A Session's background image, which is also where a Project's arrives, is drawn once: `SessionBackdrop`, the innermost `.background` of `SessionDetailView`'s `ZStack`, behind the terminal host and in front of the backdrop fill. It follows the selected Session and fills the area that holds the Panes, not the Sidebar or title bar. `SpanningPictureView` is a plain `NSView` whose `hitTest` is `nil`, that registers no drag types and takes no focus, so it doesn't change §4's rules for clicks and drops.
+
+- **The picture's layer carries the Theme's color too** (`SpanningBackground`). The terminals over it are clear (`background-opacity = 0`, no `background-image`), so one without a frame yet looks the same as one with a frame. A terminal paints a background only while a program has set its color (OSC 11), or when the user lets programs' own backgrounds fade.
+- **Surfaces can be clear in an opaque window.** `isWindowSeeThrough` reads the settings, never the surfaces.
+- **Terminals are solid until the picture is decoded**, and stay solid if its file is missing or broken. `SessionRuntime` owns that order: `updateSpanningPicture()` runs from the override's setters, decodes off the main thread and then tells its Tabs. The decoded copy lives as long as a Session has the image, so a Session switch decodes nothing.
+- **View Panes paint a fill over it** (`ViewPaneFill`, #1241), at least `SpanningBackground.minimumViewCover` of their own color with what the layer already has. Their header stays solid. Without a picture, or with Reduce Transparency on, the fill is solid, also in a see-through Window (#0334). `\.viewShowsPicture` tells a view to leave out solid backgrounds of its own.
+- **A Tab's or Pane's own image, and the one in Settings,** are still drawn by libghostty in each terminal.
+
 A press on the title strip's empty views doesn't drag a non-opaque window on macOS 27.0, for a reason not known, though it does reach the app (#0548). So `TerminalClickFocusMonitor` calls `performDrag(with:)` for those presses, by an exact class name allowlist in `TitleStripDrag`. Opaque windows don't take this path.
 
 ---

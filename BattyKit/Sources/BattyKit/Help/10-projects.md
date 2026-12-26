@@ -42,7 +42,7 @@ On a server, a command runs only in a terminal that the Project has just started
 
 A Project can carry a terminal background. The **Background** row in the editor shows **Follows Settings** or what the Project sets, and **Edit…** opens a sheet with **Follow Settings**, **Custom for This Project** and the controls described in [Backgrounds and See-Through](11-backgrounds.md). A custom background with no image hides any image set in Settings.
 
-Opening a Project gives its new session that background, as if you had chosen **Set Session Background…**. Saving the Project doesn't change a session that is already open. **Clear Session Background** then follows Settings, not the Project.
+Opening a Project gives its new session that background, as if you had chosen **Set Session Background…**. Its image is one picture behind all Panes, not one in each. Saving the Project doesn't change a session that is already open. **Clear Session Background** then follows Settings, not the Project.
 
 Each Terminal Pane in the editor, and each of its Tab cards, has its own **Background** row. A Tab says **Follows Pane**, **Follows Project** or **Follows Settings** until you choose **Custom for This Tab** in its sheet. A change to a Pane's background replaces its Tabs' own, as the Pane's gear does in the Sidebar. Opening the Project gives each Pane and Tab the background it was saved with.
 

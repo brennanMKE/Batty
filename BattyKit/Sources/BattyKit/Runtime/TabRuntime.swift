@@ -127,6 +127,8 @@ public final class TabRuntime: Identifiable {
     private(set) var paneBackgroundOverride: TerminalBackgroundSettings?
     @ObservationIgnored
     private(set) var sessionBackgroundOverride: TerminalBackgroundSettings?
+    @ObservationIgnored private var isSessionPictureShown: Bool
+    @ObservationIgnored private var programSetsColor = false
 
     /// This Tab's own background, the narrowest level of the chain. `nil`
     /// follows the Pane. Observed because see-through and the chip menu read it.
@@ -316,6 +318,7 @@ public final class TabRuntime: Identifiable {
     /// change re-renders with the same font and cursor values.
     @ObservationIgnored private var lastAppearance: TerminalAppearance?
     @ObservationIgnored private var surfaceSizeSubscription: AnyCancellable?
+    @ObservationIgnored private var backgroundColorSubscription: AnyCancellable?
 
     /// True when BattyHost or a Belfry server holds this Tab's Terminal
     /// Session, so it survives a quit. Read only by the quit path.
@@ -341,6 +344,7 @@ public final class TabRuntime: Identifiable {
         backgroundGate: AppWideBackgroundGate = .live,
         paneBackgroundOverride: TerminalBackgroundSettings? = nil,
         sessionBackgroundOverride: TerminalBackgroundSettings? = nil,
+        isSessionPictureShown: Bool = false,
         backgroundOverride: TerminalBackgroundSettings? = nil,
         sessionThemeOverride: ThemePair? = nil,
         commandRunClock: any SchedulingClock = SystemClock(),
@@ -357,6 +361,7 @@ public final class TabRuntime: Identifiable {
         self.backgroundOverride = backgroundOverride
         self.paneBackgroundOverride = paneBackgroundOverride
         self.sessionBackgroundOverride = sessionBackgroundOverride
+        self.isSessionPictureShown = isSessionPictureShown
         self.titleOverride = titleOverride
         self.workingDirectory = workingDirectory
         self.commandOverride = command
@@ -437,7 +442,7 @@ public final class TabRuntime: Identifiable {
         if let workingDirectory {
             self.terminal.configuration.workingDirectory = workingDirectory
         }
-        Self.applyShellAndAppearancePreferences(to: self.terminal, tabID: id, paneID: nil, sessionID: nil, command: command, exitReport: commandExitReport, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate))
+        Self.applyShellAndAppearancePreferences(to: self.terminal, tabID: id, paneID: nil, sessionID: nil, command: command, exitReport: commandExitReport, background: .forTerminal(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: backgroundGate.settings(), isPictureShown: isSessionPictureShown, programSetsColor: false))
         self.bellCount = bellCount
         self.unseenBellCount = unseenBellCount
         self.lastBellAt = lastBellAt
@@ -483,6 +488,14 @@ public final class TabRuntime: Identifiable {
         hostBridge?.observeMissedAlerts { [weak self] missed in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.receiveMissedAlerts(.answered(missed)) } }
         }
+        // Published from libghostty's delegate a main-queue turn later, like
+        // the surface size below.
+        backgroundColorSubscription = terminal.$backgroundColor.sink { [weak self] color in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.programSetsColorChanged(color != self.terminal.controller.backgroundColor)
+            }
+        }
         if let model = self.remote {
             // With the model gone a link does nothing: the local opener
             // would open the server's path on this Mac.
@@ -505,7 +518,7 @@ public final class TabRuntime: Identifiable {
         let observing = grid != nil
         if observing != observerCursor {
             observerCursor = observing
-            Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate), appearance: lastAppearance ?? .resolved(defaults: .standard), observerCursor: observing)
+            Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: surfaceBackground(appWide: backgroundGate.settings()), appearance: lastAppearance ?? .resolved(defaults: .standard), observerCursor: observing)
         }
         TerminalHostStore.shared.setObservedGrid(grid, forTabID: id)
     }
@@ -706,7 +719,7 @@ public final class TabRuntime: Identifiable {
             inputs.paneID = paneID
             inputs.sessionID = sessionID
         }
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate), observerCursor: observerCursor)
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: surfaceBackground(appWide: backgroundGate.settings()), observerCursor: observerCursor)
     }
 
     /// Goes through this Tab's own builder, so the per-Tab lines
@@ -716,24 +729,24 @@ public final class TabRuntime: Identifiable {
     /// cleared, without touching its configuration. `clearingOwn` drops this
     /// Tab's own value, because a write from the Pane replaces it.
     func setBackgroundOverrides(pane: TerminalBackgroundSettings?, session: TerminalBackgroundSettings?, clearingOwn: Bool = false) {
-        let previous = backgroundOverride ?? paneBackgroundOverride ?? sessionBackgroundOverride
+        let previous = winningBackground
         paneBackgroundOverride = pane
         sessionBackgroundOverride = session
         if clearingOwn {
             pendingTabImage = nil
             if backgroundOverride != nil { backgroundOverride = nil }
         }
-        guard (backgroundOverride ?? pane ?? session) != previous else { return }
+        guard winningBackground != previous else { return }
         render()
     }
 
     /// This Tab's own value. Idempotent, so a re-asserted value doesn't re-render.
     public func setBackgroundOverride(_ newOverride: TerminalBackgroundSettings?) {
         guard newOverride != backgroundOverride else { return }
-        let previous = backgroundOverride ?? paneBackgroundOverride ?? sessionBackgroundOverride
+        let previous = winningBackground
         backgroundOverride = newOverride
         pendingTabImage = nil
-        guard (newOverride ?? paneBackgroundOverride ?? sessionBackgroundOverride) != previous else { return }
+        guard winningBackground != previous else { return }
         render()
     }
 
@@ -756,22 +769,22 @@ public final class TabRuntime: Identifiable {
     /// state together.
     func restoreBackgroundOverride(_ value: TerminalBackgroundSettings?, pendingImage: ProjectTabImage?) {
         if value != backgroundOverride {
-            let previous = backgroundOverride ?? paneBackgroundOverride ?? sessionBackgroundOverride
+            let previous = winningBackground
             backgroundOverride = value
-            if (value ?? paneBackgroundOverride ?? sessionBackgroundOverride) != previous { render() }
+            if winningBackground != previous { render() }
         }
         if pendingTabImage != pendingImage { pendingTabImage = pendingImage }
     }
 
     private func render() {
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: Self.effectiveBackground(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, gate: backgroundGate), observerCursor: observerCursor)
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: surfaceBackground(appWide: backgroundGate.settings()), observerCursor: observerCursor)
     }
 
     /// A new app-wide value, through this Tab's own builder for the same
     /// reason as ``setBackgroundOverrides(pane:session:)``.
     func refreshAppWideBackground(_ appWide: TerminalBackgroundSettings) {
         guard backgroundOverride == nil else { return }
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: .effective(tab: nil, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: appWide), observerCursor: observerCursor)
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: surfaceBackground(appWide: appWide), observerCursor: observerCursor)
     }
 
     /// New font and cursor values, through this Tab's own builder for the same
@@ -779,16 +792,37 @@ public final class TabRuntime: Identifiable {
     /// from the store, whose `UserDefaults` and gate may not be this Tab's.
     func refreshAppearance(_ appearance: TerminalAppearance, appWide: TerminalBackgroundSettings) {
         lastAppearance = appearance
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: .effective(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: appWide), appearance: appearance, observerCursor: observerCursor)
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: surfaceBackground(appWide: appWide), appearance: appearance, observerCursor: observerCursor)
     }
 
-    private static func effectiveBackground(
-        tab: TerminalBackgroundSettings?,
-        pane: TerminalBackgroundSettings?,
-        session: TerminalBackgroundSettings?,
-        gate: AppWideBackgroundGate
-    ) -> TerminalBackgroundSettings {
-        .effective(tab: tab, pane: pane, session: session, appWide: gate.settings())
+    /// Whether the Session's image is drawn behind this Tab's terminal. Pushed
+    /// down from `SessionRuntime` like the overrides.
+    func setSessionPictureShown(_ shown: Bool) {
+        guard shown != isSessionPictureShown else { return }
+        isSessionPictureShown = shown
+        if followsSessionPicture { render() }
+    }
+
+    /// OSC 11, or its reset. The Session's picture carries the Theme's color,
+    /// so a terminal over it paints a background only for a program's own.
+    private func programSetsColorChanged(_ setsColor: Bool) {
+        guard setsColor != programSetsColor else { return }
+        programSetsColor = setsColor
+        if followsSessionPicture, isSessionPictureShown { render() }
+    }
+
+    private var followsSessionPicture: Bool {
+        backgroundOverride == nil && paneBackgroundOverride == nil && sessionBackgroundOverride?.imagePath != nil
+    }
+
+    /// The value that wins and who draws it. An equal value on the Pane and on
+    /// the Session differ: this terminal draws the Pane's image, not the Session's.
+    private var winningBackground: (settings: TerminalBackgroundSettings?, isSessionPicture: Bool) {
+        (backgroundOverride ?? paneBackgroundOverride ?? sessionBackgroundOverride, followsSessionPicture)
+    }
+
+    private func surfaceBackground(appWide: TerminalBackgroundSettings) -> TerminalBackgroundSettings {
+        .forTerminal(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: appWide, isPictureShown: isSessionPictureShown, programSetsColor: programSetsColor)
     }
 
     /// Left on the zero-arg, `.standard`-only `resolved…()` readers (#0426):

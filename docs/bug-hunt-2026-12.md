@@ -52,7 +52,7 @@ As of the end of the hunt, 2026-12-24, 21:30, `main` at d678416a23. An issue cou
 
 - **1.6.6**: published on 2026-12-24 at 17:08, from `release/1.6` at 1e5873112b (tag `v1.6.6`). Its fixes are in 1.6.7 too.
 - **1.6.7**: in the branch `prep/1.6.7`. The candidate is 1517b22897, **being tested**, not released.
-- **1.6.8**: only on `main`.
+- **1.6.8**: only on `main`. (2026-12-26: 1.6.8 was then made from 1.6.7 with only #1240, #1241 and #1313. What this page counts for 1.6.8 is planned for 1.6.9; its changelog draft is `website/drafts/changelog-1.6.9.html`.)
 
 | Round | Issues filed | Fixed, 1.6.6 | Fixed, 1.6.7 | Fixed, 1.6.8 | Not finished |
 |---|---|---|---|---|---|

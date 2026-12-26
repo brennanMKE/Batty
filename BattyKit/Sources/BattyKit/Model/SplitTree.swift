@@ -187,6 +187,7 @@ public final class SplitTree {
     /// Held so a Pane created later can be told. `SessionRuntime` owns the value.
     @ObservationIgnored
     private(set) var sessionBackgroundOverride: TerminalBackgroundSettings?
+    @ObservationIgnored private(set) var isSessionPictureShown = false
 
     /// Whether this tree's Session is its window's selected Session, so a
     /// Pane created later knows whether its terminal is shown. Written only
@@ -302,6 +303,12 @@ public final class SplitTree {
         }
     }
 
+    func setSessionPictureShown(_ shown: Bool) {
+        guard shown != isSessionPictureShown else { return }
+        isSessionPictureShown = shown
+        for pane in allPanes { pane.setSessionPictureShown(shown) }
+    }
+
     func setSessionThemeOverride(_ newOverride: ThemePair?) {
         sessionThemeOverride = newOverride
         for pane in allPanes {
@@ -316,6 +323,7 @@ public final class SplitTree {
         if let sessionID {
             newPane.attachToSession(sessionID)
         }
+        newPane.setSessionPictureShown(isSessionPictureShown)
         newPane.setSessionBackgroundOverride(sessionBackgroundOverride)
         newPane.setSessionThemeOverride(sessionThemeOverride)
         guard newPane.kind == .terminal else { return }

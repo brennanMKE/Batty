@@ -16,6 +16,8 @@ public struct PaneView: View {
     @Environment(\.appStateStore) private var appStore
     @Environment(\.themeChrome) private var themeChrome
     @Environment(\.windowIsSeeThrough) private var windowIsSeeThrough
+    @Environment(\.spanningBackground) private var spanningBackground
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.paneAllottedSize) private var allottedSize
     @State private var bellFlashOpacity: Double = 0
     @State private var renamingTab: TabRuntime?
@@ -244,7 +246,7 @@ public struct PaneView: View {
             }
             .background(themeChrome?.chromeBackground ?? Color.clear)
             .background(WindowSeeThrough.chromeBacking(
-                isSeeThrough: windowIsSeeThrough,
+                isSeeThrough: windowIsSeeThrough || spanningBackground != nil,
                 windowBackground: themeChrome?.windowBackground
             ))
 
@@ -386,10 +388,13 @@ public struct PaneView: View {
     /// row (close button, drag handle, and hide/eye button — the drag
     /// handle and eye button re-hosted here per #0334 since the tab bar
     /// that used to carry them is terminal-only now; the close button
-    /// added per #0378), the opaque themed background, and click-to-focus.
+    /// added per #0378), the themed background, solid unless the Session has a
+    /// picture (`ViewPaneFill`), and click-to-focus.
     /// `content()` is the one thing that varies per kind.
     @ViewBuilder
     private func nonTerminalShell<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let color = themeChrome?.chromeBackground ?? Color(nsColor: .windowBackgroundColor)
+        let fill = ViewPaneFill(spanning: spanningBackground, reduceTransparency: reduceTransparency)
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 paneCloseButton
@@ -405,6 +410,7 @@ public struct PaneView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: Self.nonTerminalHeaderHeight)
+            .background(fill.showsPicture ? color : .clear)
             .modifier(ReadFromContextMenu(items: readFromItems) { source in
                 appStore?.readFrom(paneID: pane.id, source: source)
             })
@@ -419,8 +425,9 @@ public struct PaneView: View {
             content()
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
                 .clipped()
+                .environment(\.viewShowsPicture, fill.showsPicture)
         }
-        .background(themeChrome?.chromeBackground ?? Color(nsColor: .windowBackgroundColor))
+        .background(color.opacity(fill.opacity))
         .contentShape(Rectangle())
         .onTapGesture {
             appStore?.focusPane(id: pane.id)

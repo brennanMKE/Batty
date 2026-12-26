@@ -238,9 +238,12 @@ extension AppStateStore {
             globalLightThemeName = stored
         }
         globalThemePreviewName = nil
+        guard isDark == appearanceIsDark else { return }
         // An empty name ("Default") or an unknown one persists without applying.
-        guard isDark == appearanceIsDark, !name.isEmpty,
-              let theme = BattyThemeCatalog.theme(named: name) else { return }
+        guard !name.isEmpty, let theme = BattyThemeCatalog.theme(named: name) else {
+            globalThemeBecameNone(isDark: isDark)
+            return
+        }
         applyThemeToAllSurfaces(theme, isDark: appearanceIsDark)
     }
 
@@ -266,6 +269,7 @@ extension AppStateStore {
         globalThemePreviewName = nil
         guard let theme = ThemePreference.storedTheme(isDark: isDark, defaults: preferences) else {
             logger.debug("endGlobalThemePreview: no stored theme to restore")
+            globalThemeBecameNone(isDark: isDark)
             return
         }
         logger.info("endGlobalThemePreview: restoring theme=\(theme.name, privacy: .public)")
@@ -368,6 +372,7 @@ extension AppStateStore {
             logger.info("applyActiveSessionTheme: session=\(session.title, privacy: .public) theme=\(theme.name, privacy: .public)")
             applyTheme(theme, to: session)
         } else {
+            session.replaceLeftoverTheme()
             logger.info("applyActiveSessionTheme: session=\(session.title, privacy: .public) no theme")
         }
     }
@@ -385,6 +390,8 @@ extension AppStateStore {
         appearanceIsDark = isDark
         if let theme = ThemePreference.activeTheme(isDark: isDark, defaults: preferences) {
             applyThemeToAllSurfaces(theme, isDark: isDark)
+        } else {
+            globalThemeBecameNone(isDark: isDark)
         }
         for session in windows.flatMap({ $0.sessions }) {
             if let own = ThemePreference.overrideTheme(session.themeOverride, isDark: isDark) {
@@ -403,9 +410,19 @@ extension AppStateStore {
     }
 
     func applySelectionTheme(for window: WindowRuntime, isDark: Bool) {
-        guard let session = window.selectedSession,
-              let theme = ThemePreference.effectiveTheme(override: session.themeOverride, isDark: isDark, defaults: preferences),
-              session.appliedTerminalThemeName != theme.name else { return }
+        guard let session = window.selectedSession else { return }
+        guard let theme = ThemePreference.effectiveTheme(override: session.themeOverride, isDark: isDark, defaults: preferences) else {
+            session.replaceLeftoverTheme()
+            return
+        }
+        guard session.appliedTerminalThemeName != theme.name else { return }
         applyTerminalTheme(theme, to: session)
+    }
+
+    /// Terminals keep their last Theme, except over a Session's picture.
+    private func globalThemeBecameNone(isDark: Bool) {
+        for session in windows.flatMap(\.sessions) where ThemePreference.overrideTheme(session.themeOverride, isDark: isDark) == nil {
+            session.replaceLeftoverTheme()
+        }
     }
 }
