@@ -76,6 +76,23 @@ struct RemoteTerminalRowLayoutTests {
         }
     }
 
+    @Test func anAgentsStatusIsNeverCut() async throws {
+        let info = RemoteNamedAgentTests.agent(name: Self.longName, attention: TerminalAttention(level: .approval, reason: Self.longName), controller: "MacBook Pro")
+        let row = RemoteTerminalListModel.row(
+            info, server: RemoteTerminalListModelTests.gordon,
+            access: RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: RemoteTerminalListModelTests.me, permissions: ["controlOwn"]), clientName: "batty"),
+            open: [], group: .needsYou, now: Self.now)
+        let lead = "Agent · Needs approval: "
+        #expect(row.statusLine.hasPrefix(lead))
+        try await withRow(row) { snapshot in
+            let lines = lines(snapshot)
+            #expect(lines.count == 3)
+            #expect(lines.allSatisfy { $0.lines == 1 }, "\(lines)")
+            let status = try #require(lines.last)
+            #expect(status.characters > lead.count, "\(status) for \(lead)")
+        }
+    }
+
     @Test func theStatusStaysOnOneLine() async {
         await withRow(Self.row(name: Self.longName, disconnected: -345 * 86_400)) { snapshot in
             let lines = lines(snapshot)

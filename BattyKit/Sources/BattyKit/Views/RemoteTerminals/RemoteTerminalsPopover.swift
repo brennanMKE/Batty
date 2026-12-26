@@ -127,9 +127,6 @@ struct RemoteTerminalsPopover: View {
         let directory = store.remoteServerDirectory
         let creatable = RemoteTerminalsMenu.createServers(directory.servers, denied: directory.createDenied)
         let hidden = sections.filter { $0.hiddenCount > 0 }
-        let hasEnded = sections.contains { section in
-            section.groups.contains { group in group.rows.contains { !$0.isRunning && $0.openTabID == nil && $0.actions.contains(.forget) } }
-        }
         HStack {
             if creatable.count == 1, let server = creatable.first {
                 Button("New Remote Terminal") { create(on: server) }
@@ -153,7 +150,7 @@ struct RemoteTerminalsPopover: View {
                     .joined(separator: ", "))
                 .accessibilityIdentifier("remote-terminals.show-all")
             }
-            if hasEnded {
+            if RemoteTerminalListModel.offersForgetAllEnded(sections) {
                 Button("Forget All Ended") { Task { await model.registry.forgetAllEnded() } }
                     .accessibilityIdentifier("remote-terminals.forget-all-ended")
             }

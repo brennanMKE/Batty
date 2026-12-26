@@ -1481,6 +1481,84 @@ struct RemoteTerminalStartedFromMineRegistryTests {
     }
 }
 
+/// The icon, the poll and Forget All Ended for agents that a program in one of
+/// this Mac's remote terminals started and named (#1311).
+@MainActor
+struct RemoteTerminalNamedAgentRegistryTests {
+    private typealias F = RemoteRegistryFixture
+    private typealias A = RemoteNamedAgentTests
+
+    private func refreshed(_ f: F, _ list: [TerminalInfo]) async -> RemoteTerminalRegistry {
+        f.device()
+        f.terminals(list)
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        return registry
+    }
+
+    @Test func aRunningAgentKeepsTheIcon() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [A.agent()])
+        #expect(registry.summary() == .init(active: 1, needsYou: 0, tint: .plain, disconnected: 0))
+        #expect(registry.pollablePins() == ["aa11"])
+        registry.stop()
+    }
+
+    @Test func anEndedAgentDoesNot() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [A.agent(state: .exited(code: 0), attention: TerminalAttention(level: .question))])
+        #expect(registry.listed().map(\.isListedEndedAgent) == [true])
+        #expect(registry.summary() == .init(active: 0, needsYou: 0, tint: .plain, disconnected: 0))
+        #expect(registry.pollablePins().isEmpty)
+        registry.stop()
+    }
+
+    /// Also with a Tab here, and with a question it no longer asks.
+    @Test(arguments: [true, false])
+    func aFailedAgentDoesNotColorTheIcon(hasTab: Bool) async {
+        let f = F()
+        defer { f.tearDown() }
+        if hasTab { f.openTabs = [OpenRemoteTab(pin: "aa11", terminalID: "a1", tabID: UUID(), isController: true)] }
+        let registry = await refreshed(f, [A.agent()])
+        f.terminals([A.agent(state: .exited(code: 129), attention: TerminalAttention(level: .question))])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary() == .init(active: hasTab ? 1 : 0, needsYou: 0, tint: .plain, disconnected: 0))
+        registry.stop()
+    }
+
+    /// Its server is asked for more than the 30 seconds after which a terminal
+    /// of this app turns the icon orange.
+    @Test func anAgentIsNeverOwnDroppedOrRemembered() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [A.agent()])
+        for _ in 0..<3 {
+            await f.clock.advance(by: .seconds(31))
+            await registry.refresh(pins: ["aa11"])
+        }
+        f.terminals([A.agent(state: .exited(code: 1))])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.own.isEmpty)
+        #expect(registry.dropped.isEmpty)
+        #expect(registry.dropTasks.isEmpty)
+        #expect(registry.disconnectedNewestFirst().isEmpty)
+        registry.stop()
+    }
+
+    @Test func forgetAllEndedLeavesAgents() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await refreshed(f, [F.terminal("t1"), A.agent()])
+        f.terminals([F.terminal("t1", state: .exited(code: 0)), A.agent(state: .exited(code: 0))])
+        await registry.refresh(pins: ["aa11"])
+        await registry.forgetAllEnded()
+        #expect(f.calls.calls.filter { $0.kind == "forget" } == [.forget(GatewayServerTarget(pin: "aa11"), id: "t1")])
+        registry.stop()
+    }
+}
+
 /// What tells the Tabs that their server is back (#1281).
 @MainActor
 struct RemoteServerAnswerTests {

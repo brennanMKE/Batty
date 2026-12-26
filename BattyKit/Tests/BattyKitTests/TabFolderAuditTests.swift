@@ -40,7 +40,7 @@ nonisolated enum TabFolderAudit {
               "`terminal` is Belfry's description of a server's terminal"),
         .init("AppStateStore+RemoteCLI.swift", "server: server.name, id: terminal.id, title: terminal.title, workingDirectory: terminal.workingDirectory, command: terminal.command,",
               "`terminal` is Belfry's description of a server's terminal"),
-        .init("RemoteTerminalListModel.swift", #"?? [terminal.workingDirectory, terminal.command].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")"#,
+        .init("RemoteTerminalListModel.swift", #"?? [terminal.workingDirectory, runs].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")"#,
               "`terminal` is Belfry's description of a server's terminal"),
     ]
 

@@ -1634,6 +1634,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
         let controlInfo = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed, toControl: toControl, runMember: runMember)
         let mayControl = myKeyHash == nil || RemoteTerminalOwnership.mayControl(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed)
+        // An agreement only to watch leaves such a terminal to its creator.
+        let mayAskForControl = mayControl && !(agreed && !toControl && controlInfo.creatorOnlyByOther)
         // Take Control, not Start My Own, where the user allowed it.
         let observed = mayControl ? nil : ObservedSlot.of(info, myKeyHash: myKeyHash, myClient: clientName)
         lock.withLock {
@@ -1663,7 +1665,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 lock.withLock { observedSlot = observed }
                 return .observeAgent
             }
-            guard mayControl, RemoteAttachRole.choose(preferred: wanted, info: info, myKeyHash: myKeyHash, myClient: clientName) == .controller else {
+            guard mayAskForControl, RemoteAttachRole.choose(preferred: wanted, info: info, myKeyHash: myKeyHash, myClient: clientName) == .controller else {
                 logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): controller=\(String(describing: control), privacy: .public) own=\(own, privacy: .public) agreed=\(agreed, privacy: .public) state=running")
                 lock.withLock { observedSlot = observed }
                 return .attach(.observer)

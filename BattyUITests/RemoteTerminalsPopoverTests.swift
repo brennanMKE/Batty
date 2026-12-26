@@ -168,7 +168,7 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
         let app = launchAndOpen(scenario: "mixed")
         defer { app.terminate() }
 
-        let order = ["needsYou", "disconnected", "agents", "running", "ended"]
+        let order = ["needsYou", "agents", "disconnected", "running", "ended"]
         // Ended needs a second listing, which the popover's own refresh brings.
         XCTAssertTrue(element("remote-terminals.group.ended", in: app).waitForExistence(timeout: 15), "the Ended group shows")
         var headers: [(id: String, y: CGFloat)] = []

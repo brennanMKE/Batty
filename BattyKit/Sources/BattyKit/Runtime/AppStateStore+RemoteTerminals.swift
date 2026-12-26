@@ -78,17 +78,42 @@ extension AppStateStore {
     @discardableResult
     func openRemoteTerminalInSplit(on server: RemoteServerRef, _ request: RemoteTerminalRequest, isAgreed: Bool = false, in window: WindowRuntime?) -> TabRuntime? {
         guard remoteTerminalsEnabled, let (_, pane) = remoteTargetPane(paneID: nil, in: window), pane.kind == .terminal else { return nil }
-        let own = locate(paneID: pane.id).map { [$0.1] } ?? []
+        let (spec, member) = reopenSpec(server, request, isAgreed: isAgreed, besidePaneID: pane.id)
+        let tab = splitRemoteTerminal(spec, from: pane.id, direction: .horizontal)
+        if let tab, let member { mark(tab, as: member) }
+        return tab
+    }
+
+    /// The spec for a terminal opened next to what the Pane shows, and what it
+    /// is of the running Project in that Pane's Session, if anything.
+    private func reopenSpec(_ server: RemoteServerRef, _ request: RemoteTerminalRequest, isAgreed: Bool, besidePaneID paneID: UUID) -> (RemoteTabSpec, RunMember?) {
+        let own = locate(paneID: paneID).map { [$0.1] } ?? []
         let terminalID = request.reopenedTerminalID
         let labels = terminalID.flatMap { remoteTerminalRegistry.placementLabels(pin: server.pin, terminalID: $0) } ?? [:]
         func member(among sessions: [SessionRuntime]) -> RunMember? {
             terminalID.flatMap { runMember($0, pin: server.pin, labels: labels, among: sessions) }
         }
         let isRunMember = member(among: windows.flatMap(\.sessions)) != nil || isLabelledRunMember(labels)
-        let spec = reopenSpec(server, request, isAgreed: isAgreed, isRunMember: isRunMember)
-        let ownMember = member(among: own)
-        let tab = splitRemoteTerminal(spec, from: pane.id, direction: .horizontal)
-        if let tab, let ownMember { mark(tab, as: ownMember) }
+        return (reopenSpec(server, request, isAgreed: isAgreed, isRunMember: isRunMember), member(among: own))
+    }
+
+    /// Watches a terminal that a program in one of ours started, in a new Tab
+    /// at the end of `window`'s focused terminal Pane, which the user agreed to.
+    /// Selects and focuses nothing, and isn't a Tab that local agents may read.
+    /// A terminal that has a Tab here keeps that one. Call from user-event handlers.
+    @discardableResult
+    func openRemoteTerminalInBackground(on server: RemoteServerRef, terminalID: String, in window: WindowRuntime?) -> TabRuntime? {
+        if let open = remoteTabs().first(where: { $0.remote?.terminalID == terminalID && $0.remote?.server.pin == server.pin }) { return open }
+        guard remoteTerminalsEnabled, let (_, pane) = remoteTargetPane(paneID: nil, in: window), pane.kind == .terminal else { return nil }
+        let (reopened, member) = reopenSpec(server, .attach(terminalID: terminalID, role: .observer), isAgreed: true, besidePaneID: pane.id)
+        let spec = stampingRemoteControl(reopened)
+        guard let tab = pane.addRemoteTab(spec, select: false) else { return nil }
+        wireCreateRefusal(tab)
+        wireRegistry(tab, spec: spec)
+        wireDemotion(tab)
+        wireProgramRequests(tab)
+        if let member { mark(tab, as: member) }
+        logger.notice("opened remote tab \(tab.id, privacy: .public) in the background on \(server.logLabel, privacy: .public)")
         return tab
     }
 
@@ -518,7 +543,10 @@ extension AppStateStore {
                 return nil
             }
             window.pendingRemoteEnd = PendingRemoteEnd(
-                target: target, terminalTitle: RemoteTerminalRegistry.name(of: terminal), server: server.name, others: others,
+                target: target,
+                // A named agent by the name its row has, not by its description.
+                terminalTitle: RemoteNamedAgent.name(of: terminal, myKeyHash: access?.deviceKeyHash) ?? RemoteTerminalRegistry.name(of: terminal),
+                server: server.name, others: others,
                 access: access)
             return nil
         }

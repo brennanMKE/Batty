@@ -47,6 +47,7 @@ struct RemoteTerminalListModelTests {
         var split: [(RemoteServerRef, RemoteTerminalRequest)] = []
         /// The agreement of each open, in a Tab or a split.
         var agreed: [Bool] = []
+        var background: [String] = []
         var shown: [UUID] = []
         var endedTabs: [UUID] = []
         var endedListed: [String] = []
@@ -68,6 +69,7 @@ struct RemoteTerminalListModelTests {
                 recorder.agreed.append(agreed)
                 return true
             },
+            openInBackground: { recorder.background.append("\($0.pin)/\($1.id)") },
             showTab: { recorder.shown.append($0) },
             tabOffers: { _ in recorder.offers },
             control: { _, _ in },
@@ -621,6 +623,208 @@ struct RemoteTerminalListModelTests {
         #expect(row.group == .others)
         #expect(recorder.opened.map(\.1) == [.attach(terminalID: "t2", role: .observer)])
         #expect(recorder.agreed == [true])
+    }
+
+    // MARK: - Agents that a program in one of this Mac's terminals named (#1311)
+
+    private typealias A = RemoteNamedAgentTests
+
+    private func agentRow(_ info: TerminalInfo, open: [OpenRemoteTab] = [], group: RemoteTerminalPopoverGroup = .agents, isStale: Bool = false) -> RemoteTerminalListModel.Row {
+        RemoteTerminalListModel.row(info, server: Self.gordon, access: access(["controlOwn"]), open: open, group: group, isStale: isStale, now: Self.now)
+    }
+
+    @Test func anAgentsRowLeadsWithItsName() {
+        var info = A.agent()
+        let row = agentRow(info)
+        #expect(row.name == "AWS")
+        #expect(row.agent == nil)
+        #expect(row.detail == "/Developer/AWS · claude: AWS")
+        #expect(row.accessibilityLabel == "AWS, /Developer/AWS, claude: AWS, on gordon, Running, last output 12 minutes ago, Started from another terminal")
+        #expect(row.tooltip.components(separatedBy: "\n").prefix(2)
+            == ["Running · last output 12 minutes ago", "Started from another terminal · started 1 hour ago"])
+        #expect(row.tooltip.contains("Size: 120×40"))
+        info.description = "AWS"
+        #expect(agentRow(info).detail == "/Developer/AWS · make")
+        info.description = nil
+        #expect(agentRow(info).detail == "/Developer/AWS · make")
+    }
+
+    @Test func runningSaysWhenItLastPrinted() {
+        #expect(agentRow(A.agent()).statusLine == "Running · last output 12 minutes ago")
+        #expect(agentRow(A.agent(lastOutput: 5)).statusLine == "Running · last output just now")
+        #expect(agentRow(A.agent(lastOutput: nil)).statusLine == "Running · started 1 hour ago")
+        #expect(agentRow(A.agent(state: .exited(code: 1), attention: TerminalAttention(level: .question), controller: "MacBook")).statusLine
+            == "Ended (exit 1) · last output 12 minutes ago")
+    }
+
+    @Test(arguments: [(AttentionLevel.question, "Needs an answer"), (.approval, "Needs approval"), (.review, "Ready for review")])
+    func eachAttentionLevelHasItsWords(level: AttentionLevel, words: String) {
+        #expect(agentRow(A.agent(attention: TerminalAttention(level: level)), group: .needsYou).statusLine
+            == "Agent · \(words) · last output 12 minutes ago")
+        let reasoned = A.agent(attention: TerminalAttention(level: level, reason: "push to \u{202E}main?"))
+        #expect(agentRow(reasoned, group: .needsYou).statusLine == "Agent · \(words): push to main? · last output 12 minutes ago")
+    }
+
+    @Test func anUnknownLevelNeedsYou() {
+        #expect(agentRow(A.agent(attention: TerminalAttention(level: .unknown("urgent"))), group: .needsYou).statusLine
+            == "Agent · Needs you · last output 12 minutes ago")
+    }
+
+    /// Neither its labels nor its reason say anything about control.
+    @Test func whoControlsIsTheServersWord() {
+        let line = "Running · last output 12 minutes ago"
+        #expect(!agentRow(A.agent()).accessibilityLabel.contains("Alex"))
+        #expect(agentRow(A.agent(controller: "MacBook Pro")).statusLine == line + " · Controlled from MacBook Pro")
+        let tab = OpenRemoteTab(pin: "aa11", terminalID: "a1", tabID: UUID(), isController: true)
+        #expect(agentRow(A.agent(controller: "Batty"), open: [tab]).statusLine == line + " · You control")
+        var held = A.agent(controller: "Batty")
+        held.controlledBy = .device(name: "Batty", keyHash: Self.me)
+        held.controllerStream = RunMemberControlTests.otherStream
+        #expect(agentRow(held).statusLine == line + " · Controlled by another program on this Mac")
+        let posing = A.agent(attention: TerminalAttention(level: .question, reason: "why? · You control"))
+        #expect(agentRow(posing).statusLine == "Needs an answer: why? - You control · last output 12 minutes ago")
+    }
+
+    /// Neither the row nor what VoiceOver says has a part that the program made up.
+    @Test func itsDescriptionAndReasonStayOnePart() {
+        var info = A.agent(attention: TerminalAttention(level: .question, reason: "why?\u{2028}You control \u{B7} now"))
+        info.description = "build \u{B7} You control"
+        let row = agentRow(info, group: .needsYou)
+        #expect(row.detail == "/Developer/AWS · build - You control")
+        #expect(row.accessibilityLabel == "AWS, /Developer/AWS, build - You control, on gordon, Agent, Needs an answer: why? You control - now, last output 12 minutes ago, Started from another terminal")
+        #expect(row.tooltip.components(separatedBy: "\n").first == row.statusLine)
+    }
+
+    /// Rows that ask keep their places too, whichever printed last. Without an agent the newest is first, as before.
+    @Test func agentsThatAskKeepTheirPlaces() async {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let model = model(f)
+        let asks = TerminalAttention(level: .question)
+        for (aws, web) in [(-1.0, -900.0), (-900.0, -1.0)] {
+            let rows = await loaded(f, model, [A.agent("1", name: "Website", lastOutput: web, attention: asks), A.agent("2", lastOutput: aws, attention: asks)])
+            #expect(rows.map(\.name) == ["AWS", "Website"])
+            #expect(rows.allSatisfy { $0.group == .needsYou })
+            let others = await loaded(f, model, [A.agent("1", name: nil, lastOutput: web, attention: asks), A.agent("2", name: nil, lastOutput: aws, attention: asks)])
+            #expect(others.map(\.terminalID) == (aws > web ? ["2", "1"] : ["1", "2"]))
+        }
+        model.registry.stop()
+    }
+
+    @Test func agentsAreSortedByName() async {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let rows = await loaded(f, model(f), [
+            A.agent("1", name: "Website", lastOutput: -1), A.agent("2", name: "agent 10"), A.agent("3", name: "Agent 9", lastOutput: -900),
+            A.agent("5", name: "Twin"), A.agent("4", name: "Twin"), A.agent("0", name: "AAA", state: .exited(code: 0)),
+        ])
+        #expect(rows.map(\.name) == ["Agent 9", "agent 10", "Twin", "Twin", "Website", "AAA"])
+        #expect(rows.map(\.terminalID) == ["3", "2", "4", "5", "1", "0"])
+        #expect(rows.allSatisfy { $0.group == .agents })
+    }
+
+    @Test func itsButtonIsObserve() async throws {
+        let (recorder, row) = try await performed(try #require(agentRow(A.agent()).actions.first), on: A.agent(), showAll: false)
+        #expect(row.primaryAccessibilityLabel == "Observe AWS on gordon")
+        #expect(recorder.opened.map(\.1) == [.attach(terminalID: "a1", role: .observer)])
+        #expect(recorder.agreed == [true])
+        #expect(row.title(for: .endRemoteTerminal) == "End Remote Terminal\u{2026}")
+        #expect(agentRow(A.agent(state: .exited(code: 0))).actions == [.observe, .forget])
+    }
+
+    @Test func anAgentOffersControlInTheMenuNotOnTheButton() async throws {
+        let (recorder, row) = try await performed(.control, on: A.agent(), showAll: false)
+        #expect(row.actions == [.observe, .control, .openInBackground, .openInSplit, .endRemoteTerminal])
+        #expect(row.actions.map(row.title(for:)) == ["Observe", "Control", "Open in Background", "Open in Split", "End Remote Terminal\u{2026}"])
+        #expect(recorder.opened.map(\.1) == [.attach(terminalID: "a1", role: .controller)])
+        #expect(recorder.agreed == [true], "so the Tab asks before it takes control")
+        #expect(agentRow(A.agent(attention: TerminalAttention(level: .question)), group: .needsYou).actions.first == .observe)
+    }
+
+    private static let watchOnly: [RemoteTerminalListModel.Action] = [.observe, .openInBackground, .openInSplit, .endRemoteTerminal]
+
+    /// Also by this Mac's key without a stream's name: `belfry` may have it.
+    @Test(arguments: [TerminalCreator.device(name: "Joe", keyHash: "dd44"), .device(name: "Batty", keyHash: "cc33"), .local(client: "dumont"), nil])
+    func heldByAnotherItOffersNoControl(by holder: TerminalCreator?) {
+        var held = A.agent(controller: "MacBook Pro")
+        held.controlledBy = holder
+        #expect(agentRow(held).actions == Self.watchOnly)
+    }
+
+    @Test(arguments: [ControllerPolicy.creatorOnly, .unknown("nobody")])
+    func creatorOnlyOffersNoControl(policy: ControllerPolicy) {
+        var info = A.agent()
+        info.controllerPolicy = policy
+        #expect(agentRow(info).actions == Self.watchOnly)
+    }
+
+    @Test func withoutControlOwnItOffersNone() {
+        #expect(RemoteTerminalListModel.actions(A.agent(), access: access([]), tabOffers: nil) == [.observe, .openInBackground, .openInSplit])
+        #expect(RemoteTerminalListModel.actions(A.agent(), access: RemoteServerAccess(server: nil, device: nil), tabOffers: nil).isEmpty)
+    }
+
+    @Test func anotherTerminalWithAParentStillOffersNone() {
+        for info in [Self.child(), A.agent(name: nil), A.agent(mine: false)] {
+            let actions = RemoteTerminalListModel.actions(info, access: access(["controlOwn", "observeOthers"]), tabOffers: nil)
+            #expect(actions.first == .observe)
+            #expect(!actions.contains(.control) && !actions.contains(.openInBackground))
+        }
+    }
+
+    @Test func openInSplitStillWatches() async throws {
+        let (recorder, row) = try await performed(.openInSplit, on: A.agent())
+        #expect(row.actions.contains(.control))
+        #expect(recorder.split.map(\.1) == [.attach(terminalID: "a1", role: .observer)])
+        #expect(recorder.agreed == [true])
+    }
+
+    @Test func openInBackgroundKeepsTheListOpen() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let recorder = Recorder()
+        let model = model(f, recorder: recorder)
+        let row = try #require(await loaded(f, model, [A.agent()]).first)
+        #expect(!(await model.perform(.openInBackground, row: row, server: Self.gordon)))
+        #expect(recorder.background == ["aa11/a1"])
+        #expect(recorder.opened.isEmpty && recorder.shown.isEmpty)
+        model.registry.stop()
+    }
+
+    @Test func aTerminalWithoutTheLabelReadsAsBefore() async throws {
+        let (_, row) = try await performed(.observe, on: A.agent(name: nil))
+        #expect(row.group == .others)
+        #expect(row.agentName == nil)
+        #expect(row.name == "deploy")
+        #expect(row.detail == "claude: AWS")
+        #expect(row.statusLine == "Started from another terminal · No one in control · Not open here · started 1 hour ago · 120×40")
+    }
+
+    @Test func forgetAllEndedIsNotOfferedForAgentsOnly() async {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let model = model(f)
+        _ = await loaded(f, model, [Self.terminal("t1"), A.agent()])
+        let agent = A.agent(state: .exited(code: 0))
+        _ = await loaded(f, model, [Self.terminal("t1"), agent])
+        #expect(model.sections(showAll: true).flatMap(\.groups).flatMap(\.rows).contains { $0.actions.contains(.forget) })
+        #expect(!RemoteTerminalListModel.offersForgetAllEnded(model.sections(showAll: true)))
+        _ = await loaded(f, model, [Self.terminal("t1", state: .exited(code: 0)), agent])
+        #expect(RemoteTerminalListModel.offersForgetAllEnded(model.sections(showAll: false)))
+    }
+
+    @Test func anAwayServerKeepsItsAgentsDimmed() async throws {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let model = model(f)
+        _ = await loaded(f, model, [A.agent(attention: TerminalAttention(level: .question)), A.agent("a2", name: "Lint")])
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        await model.registry.refresh(pins: ["aa11"])
+        let section = try #require(model.sections(showAll: false).first)
+        #expect(section.status == .unreachable(lastSeen: f.now))
+        let rows = section.groups.flatMap(\.rows)
+        #expect(rows.map(\.name) == ["AWS", "Lint"])
+        #expect(rows.allSatisfy { $0.isStale && $0.status == "checking\u{2026}" })
+        model.registry.stop()
     }
 
     @Test func refreshNotesAccessInTheDirectory() async {

@@ -101,6 +101,25 @@ struct RemoteTerminalsProdGateTests {
         #expect(s.shortcutGateOpen)
     }
 
+    @Test func agentsShowNothingWhileTheGateIsClosed() async {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([RemoteNamedAgentTests.agent(attention: .init(level: .question))])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.summary().needsYou == 1)
+        let asked = f.calls.calls.count
+        f.gate = false
+        registry.stop()
+        await registry.refresh(pins: ["aa11"])
+        registry.start()
+        #expect(registry.listed().isEmpty)
+        #expect(registry.summary() == .init(active: 0, needsYou: 0, tint: .plain))
+        #expect(f.calls.calls.count == asked)
+        #expect(registry.pollTask == nil)
+    }
+
     @Test func prodSettingsModelRegistersNothingUntilTurnedOn() {
         let testDefaults = TestDefaults()
         defer { testDefaults.tearDown() }

@@ -62,6 +62,11 @@ final class RemoteTerminalRegistry {
         /// `RemoteTerminalOwnership.listsAsDisconnected`, judged only once
         /// its server has answered with this Mac's key.
         var isDisconnected = false
+        /// `RemoteNamedAgent.name`.
+        var agentName: String? = nil
+        /// Such an agent that ended and still stands under Agents: it has a Tab
+        /// here, or it ended lately and no newer one has its name.
+        var isListedEndedAgent = false
     }
 
     private(set) var snapshots: [String: ServerSnapshot] = [:]
@@ -128,6 +133,8 @@ final class RemoteTerminalRegistry {
     /// Also how soon a Tab that gave up on its server comes back (`onAnswered`).
     static let pollInterval: Duration = .seconds(60)
     static let openInterval: Duration = .seconds(15)
+    /// How long an ended agent stays under Agents after its last output, in seconds.
+    static let endedAgentStays: TimeInterval = 24 * 60 * 60
     /// How long a server may take to make a terminal after the create's caller
     /// gave up, in seconds. A list asked for sooner can come too early to name it.
     static let createSettles: TimeInterval = 30
@@ -234,7 +241,7 @@ final class RemoteTerminalRegistry {
     }
 
     /// Servers with an open remote Tab here, a running terminal of ours, one
-    /// that may ask for the user (`promotesAttention`): nothing else would
+    /// that may ask for the user (`mayBePromoted`): nothing else would
     /// notice that it asks, or that it no longer does, a create without an
     /// answer, or a Tab that waits for the server, with a terminal or without.
     /// Any other server is never polled.
@@ -247,13 +254,17 @@ final class RemoteTerminalRegistry {
 
     private func mayAsk(pin: String) -> Bool {
         guard let snapshot = snapshots[pin] else { return false }
-        return snapshot.terminals.contains { $0.isLive && Self.promotesAttention($0, myKeyHash: snapshot.access?.deviceKeyHash) }
+        return snapshot.terminals.contains { $0.isLive && Self.mayBePromoted($0, myKeyHash: snapshot.access?.deviceKeyHash) }
     }
 
-    /// Whether this terminal is listed under Needs You while it runs and asks,
-    /// though it isn't ours: a program in one of our terminals made it, and it
-    /// can be opened here.
-    private static func promotesAttention(_ terminal: TerminalInfo, myKeyHash: String?) -> Bool {
+    /// Whether this terminal is listed without Show All while it runs, though it
+    /// isn't ours: it asks for the user, or it is an agent with a name.
+    private static func isPromoted(_ terminal: TerminalInfo, agentName: String?, myKeyHash: String?) -> Bool {
+        mayBePromoted(terminal, myKeyHash: myKeyHash) && (agentName != nil || RemoteTerminalGroups.needsYou(terminal))
+    }
+
+    /// A program in one of our terminals made it, and it can be opened here.
+    private static func mayBePromoted(_ terminal: TerminalInfo, myKeyHash: String?) -> Bool {
         RemoteTerminalOwnership.isStartedFromMine(terminal, myKeyHash: myKeyHash) && terminal.isAttachable
     }
 
@@ -713,6 +724,10 @@ final class RemoteTerminalRegistry {
             }
             let myKey = snapshot?.access?.deviceKeyHash
             let judged = snapshot?.lastSeen != nil && myKey != nil
+            let agentNames = Dictionary(terminals.compactMap { terminal in
+                RemoteNamedAgent.name(of: terminal, myKeyHash: myKey).map { (terminal.id, $0) }
+            }, uniquingKeysWith: { first, _ in first })
+            let newestAgents = Self.newestAgents(terminals, names: agentNames)
             for listedTerminal in RemoteTerminalListModel.sorted(terminals) {
                 let openTab = open.first { $0.pin == server.pin && $0.terminalID == listedTerminal.id }
                 var terminal = listedTerminal
@@ -733,14 +748,34 @@ final class RemoteTerminalRegistry {
                 }
                 let unseen = ownList.first { $0.id == terminal.id }?.endedUnseen ?? false
                 let group = RemoteTerminalGroups.classify(terminal, mine: mine, openHere: openTab != nil, endedUnseen: unseen,
-                                                          promotesAttention: Self.promotesAttention(terminal, myKeyHash: myKey))
+                                                          isPromoted: Self.isPromoted(terminal, agentName: agentNames[terminal.id], myKeyHash: myKey))
                 let disconnected = judged && lostAt == nil
                     && RemoteTerminalOwnership.listsAsDisconnected(terminal, myKeyHash: myKey, myClient: clientName, shownHere: openTab != nil)
                 all.append(Listed(server: server, terminal: terminal, group: group, openTab: openTab, access: snapshot?.access,
-                                  isStale: lostAt == nil && stale, lostAt: lostAt, isDisconnected: disconnected))
+                                  isStale: lostAt == nil && stale, lostAt: lostAt, isDisconnected: disconnected, agentName: agentNames[terminal.id],
+                                  isListedEndedAgent: isListedEndedAgent(terminal, name: agentNames[terminal.id], newest: newestAgents, shownHere: openTab != nil)))
             }
         }
         return all
+    }
+
+    /// Agent name → the id of the last one started with it.
+    private static func newestAgents(_ terminals: [TerminalInfo], names: [String: String]) -> [String: String] {
+        var newest: [String: TerminalInfo] = [:]
+        for terminal in terminals {
+            guard let name = names[terminal.id] else { continue }
+            if let other = newest[name], (other.createdAt, other.id) > (terminal.createdAt, terminal.id) { continue }
+            newest[name] = terminal
+        }
+        return newest.mapValues(\.id)
+    }
+
+    /// The list doesn't say when a terminal ended, so its last output counts.
+    private func isListedEndedAgent(_ terminal: TerminalInfo, name: String?, newest: [String: String], shownHere: Bool) -> Bool {
+        guard let name, !terminal.isLive else { return false }
+        if shownHere { return true }
+        return newest[name] == terminal.id
+            && now().timeIntervalSince(terminal.lastOutputAt ?? terminal.createdAt) < Self.endedAgentStays
     }
 
     /// The disconnected terminals on every server, newest first. Rows of a
@@ -776,8 +811,10 @@ final class RemoteTerminalRegistry {
         var keys = Set(listed.map { "\($0.server.pin)/\($0.terminal.id)" })
         let paired = Set(servers().map(\.pin))
         for tab in openTabs() where paired.contains(tab.pin) { keys.insert("\(tab.pin)/\(tab.terminalID)") }
-        let needsYou = listed.filter { RemoteTerminalGroups.needsYou($0.terminal) }.count
+        let needsYou = listed.filter { RemoteTerminalGroups.needsYou($0.terminal) && !$0.isListedEndedAgent }.count
         let agentFailed = listed.contains { entry in
+            // Whoever started a named agent also ends it, and that exit code is never 0.
+            guard entry.agentName == nil else { return false }
             if case .exited(let code) = entry.terminal.state, code != 0, RemoteTerminalGroups.isAgent(entry.terminal) { return true }
             return false
         }

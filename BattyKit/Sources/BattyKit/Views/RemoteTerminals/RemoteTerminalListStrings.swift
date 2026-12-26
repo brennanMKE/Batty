@@ -1,5 +1,6 @@
 // RemoteTerminalListStrings.swift
 
+import BelfryProtocol
 import Foundation
 
 /// The Remote Terminals list's user-facing strings for the Disconnected
@@ -63,6 +64,37 @@ nonisolated enum RemoteTerminalListStrings {
 
     static func started(_ relative: String) -> String {
         String(localized: "started \(relative)", comment: "Remote Terminals list: when the terminal started, e.g. 'started 8 min ago'")
+    }
+
+    static var openInBackground: String {
+        String(localized: "Open in Background", comment: "Remote Terminals list: watch an agent's terminal in a new Tab without going to it")
+    }
+
+    static var agentRunning: String {
+        String(localized: "Running", comment: "Remote Terminals list: status of an agent's terminal that runs, when nothing more is known")
+    }
+
+    static var agentLead: String {
+        String(localized: "Agent", comment: "Remote Terminals list: under Needs You, begins the status line of an agent's terminal")
+    }
+
+    static var startedFromAnotherTerminal: String {
+        String(localized: "Started from another terminal", comment: "Remote Terminals list: a program in one of this Mac's remote terminals started the terminal")
+    }
+
+    /// What an agent asks for; nil when it doesn't. The reason is the program's
+    /// text, so it can't look like another part of the line.
+    static func attention(_ attention: TerminalAttention) -> String? {
+        let words: String
+        switch attention.level {
+        case .none: return nil
+        case .question: words = String(localized: "Needs an answer", comment: "Remote Terminals list: an agent asks the user a question")
+        case .approval: words = String(localized: "Needs approval", comment: "Remote Terminals list: an agent asks the user to allow something")
+        case .review: words = String(localized: "Ready for review", comment: "Remote Terminals list: an agent asks the user to review its work")
+        case .unknown: words = String(localized: "Needs you", comment: "Remote Terminals list: an agent needs the user, for a reason this version doesn't know")
+        }
+        guard let reason = RemoteNamedAgent.words(attention.reason) else { return words }
+        return String(localized: "\(words): \(reason)", comment: "Remote Terminals list: what an agent needs, and the reason it gave, e.g. 'Needs approval: push to main?'")
     }
 
     static func onHost(_ host: String) -> String {

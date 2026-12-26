@@ -322,14 +322,19 @@ nonisolated struct RemoteAgreedTabTests {
         let bridge: RemoteTerminalBridge
         let open: FakeRemoteChannel.Open
 
-        init(_ change: (inout TerminalInfo) -> Void = { _ in }) async throws {
+        /// `meanwhile`: what changed on the server since the list was read.
+        /// `isOffered` false: the row doesn't offer `action`, and it is performed all the same.
+        init(_ action: RemoteTerminalListModel.Action = .observe, isOffered: Bool = true, meanwhile: (inout TerminalInfo) -> Void = { _ in },
+             _ change: (inout TerminalInfo) -> Void = { _ in }) async throws {
             fixture = RemoteCreateFixture()
             var info = RemoteAgreedTabTests.theirs(labels: Base.slot.labels)
             info.parent = "t0"
             info.attention = TerminalAttention(level: .question)
             change(&info)
             let (store, channel, clock) = (fixture.store, channel, clock)
-            channel.reply(Base.serving([info], capabilities: Base.offered))
+            var now = info
+            meanwhile(&now)
+            channel.reply(Base.serving([now], capabilities: Base.offered))
             store.remoteTabSpecFactory = { RemoteTabSpec(server: $0, request: $1, channel: channel, clock: clock) }
             let calls = FakeTargetedGatewayCalls()
             store.remoteCalls = calls
@@ -341,7 +346,9 @@ nonisolated struct RemoteAgreedTabTests {
             #expect(model.registry.summary().tint == .accent)
             let section = try #require(model.sections(showAll: false).first)
             let row = try #require(section.groups.first { $0.group == .needsYou }?.rows.first)
-            #expect(await model.perform(try #require(row.actions.first), row: row, server: section.server))
+            #expect(row.actions.first == .observe)
+            #expect(row.actions.contains(action) == isOffered)
+            #expect(await model.perform(action, row: row, server: section.server))
             model.registry.stop()
             bridge = try #require(store.remoteTabs().first?.remoteBridge)
             bridge.start()
@@ -420,6 +427,62 @@ nonisolated struct RemoteAgreedTabTests {
         defer { tab.fixture.tearDown() }
         #expect(tab.fixture.store.bellFeed.entries.isEmpty)
         #expect(tab.fixture.store.bellDecisionHistory.records.isEmpty)
+        tab.bridge.close()
+    }
+
+    // MARK: - Control from the row of a named agent (#1311)
+
+    private static func named(_ info: inout TerminalInfo) {
+        info.purpose = .agent
+        info.labels[RemoteNamedAgent.label] = "AWS"
+    }
+
+    @MainActor @Test func controlFromTheListTakesAFreeAgent() async throws {
+        let tab = try await FromTheList(.control, Self.named)
+        defer { tab.fixture.tearDown() }
+        #expect(tab.open.role == .controller)
+        #expect(tab.open.ifUncontrolled, "also when somebody takes it at that moment")
+        #expect(tab.bridge.snapshot.connection == .live(.controller))
+        #expect(tab.bridge.persistedRecord?.agreedToControl == false)
+        #expect(tab.offer == .observeOnly)
+        tab.bridge.close()
+    }
+
+    /// The list can be a minute old.
+    @MainActor @Test(arguments: [TerminalCreator.device(name: "MacBook", keyHash: "ffee"), .device(name: "Mac", keyHash: Base.myKey)])
+    func takenMeanwhileItWatches(by holder: TerminalCreator) async throws {
+        let tab = try await FromTheList(.control, meanwhile: { $0.controller = "MacBook"; $0.controlledBy = holder }, Self.named)
+        defer { tab.fixture.tearDown() }
+        #expect(tab.open.role == .observer)
+        #expect(tab.bridge.persistedRecord?.role == .observer)
+        #expect(tab.offer == .takeControl)
+        tab.bridge.close()
+    }
+
+    @MainActor @Test func itComesBackWithControlAfterARelaunch() async throws {
+        let tab = try await FromTheList(.control, Self.named)
+        defer { tab.fixture.tearDown() }
+        let record = try #require(tab.bridge.persistedRecord)
+        #expect(record.role == .controller)
+        tab.bridge.close()
+        func relaunched(_ info: TerminalInfo) async throws -> TerminalRole {
+            let harness = Self.harness(.restore(terminalID: record.terminalID, savedRole: record.role), [info], isAgreed: record.agreed, toControl: record.agreedToControl)
+            let open = try await harness.start()
+            #expect(open.role == .observer || open.ifUncontrolled)
+            return open.role
+        }
+        #expect(try await relaunched(Self.theirs()) == .controller)
+        #expect(try await relaunched(Self.theirs(controller: "MacBook")) == .observer)
+    }
+
+    @MainActor @Test func controlFromTheListIsNoAgreementForCreatorOnly() async throws {
+        let tab = try await FromTheList(.control, isOffered: false) {
+            Self.named(&$0)
+            $0.controllerPolicy = .creatorOnly
+        }
+        defer { tab.fixture.tearDown() }
+        #expect(tab.open.role == .observer)
+        #expect(tab.offer == nil)
         tab.bridge.close()
     }
 }

@@ -28,7 +28,7 @@ nonisolated enum RemoteTerminalGroup: Sendable, Equatable {
 
 /// The popover's sub-headers inside each server's section, in order.
 nonisolated enum RemoteTerminalPopoverGroup: Int, Sendable, Equatable, Comparable, CaseIterable {
-    case needsYou, disconnected, agents, running, ended, others
+    case needsYou, agents, disconnected, running, ended, others
 
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 
@@ -48,7 +48,7 @@ nonisolated enum RemoteTerminalPopoverGroup: Int, Sendable, Equatable, Comparabl
         switch self {
         case .needsYou: String(localized: "Needs You", comment: "Remote Terminals popover: terminals waiting for a person")
         case .disconnected: RemoteTerminalListStrings.disconnectedGroupTitle
-        case .agents: String(localized: "Agents", comment: "Remote Terminals popover: terminals agents started")
+        case .agents: String(localized: "Agents", comment: "Remote Terminals popover: terminals agents work in")
         case .running: String(localized: "Running", comment: "Remote Terminals popover: running terminals")
         case .ended: String(localized: "Ended", comment: "Remote Terminals popover: ended terminals")
         case .others: String(localized: "Others", comment: "Remote Terminals popover: other terminals on the server, under Show All")
@@ -66,15 +66,15 @@ nonisolated enum RemoteTerminalsTint: Sendable, Equatable {
 }
 
 nonisolated enum RemoteTerminalGroups {
-    /// `promotesAttention` lets a running group-4 terminal count as started
-    /// here while it needs a person: `RemoteTerminalRegistry.promotesAttention`.
+    /// `isPromoted` lets a running group-4 terminal count as started here:
+    /// `RemoteTerminalRegistry.isPromoted`.
     static func classify(_ terminal: TerminalInfo, mine: Bool, openHere: Bool, endedUnseen: Bool,
-                         promotesAttention: Bool = false) -> RemoteTerminalGroup {
+                         isPromoted: Bool = false) -> RemoteTerminalGroup {
         if openHere { return .openHere }
         let running = terminal.isLive
         if mine && running { return .startedHere }
         if mine && !running && endedUnseen { return .endedUnseen }
-        if promotesAttention && running && needsYou(terminal) { return .startedHere }
+        if isPromoted && running { return .startedHere }
         return .other
     }
 
@@ -88,8 +88,11 @@ nonisolated enum RemoteTerminalGroups {
 
     /// Nil for a group-4 terminal while Show All is off. `disconnected` is
     /// `RemoteTerminalOwnership.listsAsDisconnected`'s answer for it.
+    /// `endedAgent`: one that ended but is still listed as an agent
+    /// (`RemoteTerminalRegistry.Listed.isListedEndedAgent`), whatever it last asked.
     static func popoverGroup(_ terminal: TerminalInfo, group: RemoteTerminalGroup, showAll: Bool,
-                             disconnected: Bool = false) -> RemoteTerminalPopoverGroup? {
+                             disconnected: Bool = false, endedAgent: Bool = false) -> RemoteTerminalPopoverGroup? {
+        if endedAgent { return .agents }
         guard group.isActive else { return showAll ? .others : nil }
         if needsYou(terminal) { return .needsYou }
         if disconnected { return .disconnected }

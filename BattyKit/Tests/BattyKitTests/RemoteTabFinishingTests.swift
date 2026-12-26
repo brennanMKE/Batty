@@ -765,6 +765,18 @@ struct RemoteListedEndTests {
         #expect(f.window.pendingRemoteEnd?.terminalTitle == "abc")
     }
 
+    /// Its description and an agent terminal's label can name anything else (#1311).
+    @Test func endConfirmationNamesAnAgentAsItsRowDoes() async throws {
+        var listed = Self.mine(purpose: .agent, labels: [RemoteNamedAgent.label: "AWS", RemoteAgentLabels.nameKey: "Homelab"])
+        listed.parent = "t0"
+        listed.description = "Website"
+        let (f, _) = fixture(listing: [listed])
+        defer { f.tearDown() }
+        let task = try #require(f.store.requestEndRemoteTerminal(terminal: listed, on: server, access: access, in: f.window))
+        #expect(try #require(await finish(task)) == nil)
+        #expect(f.window.pendingRemoteEnd?.terminalTitle == "AWS")
+    }
+
     @Test func endWithoutTabAgentInControlAsks() async throws {
         let (f, calls) = fixture(listing: [Self.mine(purpose: .agent)])
         defer { f.tearDown() }
