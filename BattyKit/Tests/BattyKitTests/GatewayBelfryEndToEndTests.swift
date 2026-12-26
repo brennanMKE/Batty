@@ -110,6 +110,8 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     let attachments = AsyncMailbox<ScriptedTestAttachment>()
     private let lock = NSLock()
     private var list: [TerminalInfo] = []
+    /// Of terminals of the server before the restart.
+    private var kept: [String: TerminalRecord] = [:]
     private var scripts: [String: Script] = [:]
     private var secrets: [String: ProcessSecrets] = [:]
     private var controllers: [String: ScriptedTestAttachment] = [:]
@@ -140,10 +142,13 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
         lock.withLock { answerGate = gate }
     }
 
-    /// `after`: no terminal gets an id that this one's had, as after a restart of a real server.
+    /// `after`: no terminal gets an id that this one's had, as after a restart of a real server. With
+    /// `keepsRecords` those that ran are lost, and their names, labels and creators are still known. A
+    /// real server does that for seven days.
     init(tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, typesInput: Bool = false, namesControllerStreams: Bool = false,
-         reportsTerminalChanges: Bool = false, after: InMemoryTestPTYProvider? = nil) {
+         reportsTerminalChanges: Bool = false, after: InMemoryTestPTYProvider? = nil, keepsRecords: Bool = false) {
         next = after.map { old in old.lock.withLock { old.next } } ?? 0
+        kept = keepsRecords ? after?.recordsAfterRestart() ?? [:] : [:]
         self.reportsTerminalChanges = reportsTerminalChanges
         self.typesInput = typesInput
         self.namesControllerStreams = namesControllerStreams
@@ -185,9 +190,21 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
         }
     }
 
-    func terminalRecords(_ ids: [String]) async -> [String: TerminalRecord] {
+    func terminalRecords(_ ids: [String]) async -> [String: TerminalRecord] { records(ids) }
+
+    private func recordsAfterRestart() -> [String: TerminalRecord] {
+        records(lock.withLock { list.map(\.id) + kept.keys }).mapValues { record in
+            var record = record
+            // A record has no title.
+            record.title = ""
+            if record.state == .running { (record.state, record.endedAt) = (.lost, record.createdAt) }
+            return record
+        }
+    }
+
+    private func records(_ ids: [String]) -> [String: TerminalRecord] {
         lock.withLock {
-            var records: [String: TerminalRecord] = [:]
+            var records = kept.filter { ids.contains($0.key) }
             for info in list where ids.contains(info.id) {
                 records[info.id] = TerminalRecord(info, outputOffset: tracksOutputOffsets ? scripts[info.id]?.outputOffset : nil)
             }
@@ -291,6 +308,7 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
 
     func forget(_ id: String, by client: ClientIdentity) async throws {
         try lock.withLock {
+            if kept.removeValue(forKey: id) != nil { return }
             guard let index = list.firstIndex(where: { $0.id == id }) else { throw PTYProviderError.notFound(id) }
             guard list[index].state != .running else { throw PTYProviderError.conflict("terminal \(id) is still running") }
             list.remove(at: index)
@@ -406,17 +424,17 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     /// `prepaired: false` leaves both sides' stores without the other.
     /// With `runs`, the server keeps running Projects and may type their commands: in memory, or in `runsFile`.
     /// `after` stands for a restart of that server: this one knows the same Mac, and reads the same `runsFile`.
-    /// With `keepsTerminals` its terminals still run too. `runsNow` is the clock that starts are remembered by.
+    /// With `keepsTerminals` its terminals still run too, with `keepsRecords` it knows what they were. `runsNow` is the clock that starts are remembered by.
     init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits(),
          pairing: PairingCoordinator.Limits? = nil, offersPIN: Bool = true, claimedPairingPin: KeyPin? = nil,
          prepaired: Bool = true, dataHub: DataHub? = nil,
          dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, account: AccountBinding? = nil,
          instanceID: String? = nil, limiterNow: (@Sendable () -> Date)? = nil, runs: Bool = false, runsFile: URL? = nil,
-         namesControllerStreams: Bool = false, after: EndToEndHarness? = nil, keepsTerminals: Bool = false,
+         namesControllerStreams: Bool = false, after: EndToEndHarness? = nil, keepsTerminals: Bool = false, keepsRecords: Bool = false,
          runsNow: @escaping @Sendable () -> Date = { Date() }, provider ownProvider: InMemoryTestPTYProvider? = nil) async throws {
         self.dataClock = dataClock
         let provider = ownProvider ?? (keepsTerminals ? after!.provider : InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled || namesControllerStreams, typesInput: runs,
-                                               namesControllerStreams: namesControllerStreams, after: after?.provider))
+                                               namesControllerStreams: namesControllerStreams, after: after?.provider, keepsRecords: keepsRecords))
         self.provider = provider
         let gateway = try after?.gateway ?? DeviceIdentity.ephemeral(name: "gateway")
         let serverIdentity = try after?.serverIdentity ?? DeviceIdentity.ephemeral(name: "server")

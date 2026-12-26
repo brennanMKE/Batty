@@ -124,15 +124,37 @@ extension AppStateStore {
         }
         let arrangement = run?.arrangement.flatMap(RunArrangement.init(decoding:))
             ?? start.map { RunArrangement.initial(for: $0.definition, layout: $0.layout) }
+        let origins = arrangement?.origins ?? [:]
+        // Only a saved Project has looks. The Tabs of a start sent here have theirs from `saved`.
+        var looks: ProjectLayout?
+        if start == nil, run != nil, !origins.isEmpty, let stored = projectStore.project(id: projectID) {
+            looks = stored.layout
+            if !stored.tabImages.isEmpty {
+                let resolved = resolveTabImages(of: stored)
+                if resolved.project.layout.isSameDefinition(as: stored.layout) { looks = resolved.project.layout }
+                cachedDigests = resolved.cachedDigests
+            }
+        }
         var plan = RunAttachPlan.make(slots: slots, terminals: terminals, arrangement: arrangement, savedLayout: project.layout, notStarted: Set(notStarted.keys))
         let slotFolders = Dictionary(slots.compactMap { slot in RemoteCreateRule.nonEmpty(slot.folder).map { (slot.slot, $0) } }, uniquingKeysWith: { first, _ in first })
         let commands = Dictionary(slots.map { ($0.slot, $0.command) }, uniquingKeysWith: { first, _ in first })
+
+        /// What tells whether a saved Tab is still the one that `tab` was started from.
+        func known(_ tab: RunAttachPlan.Tab, in layout: ProjectLayout) -> RunSavedLook.Tab {
+            RunSavedLook.Tab(
+                slot: tab.slot, pane: tab.pane, command: commands[tab.slot] ?? nil,
+                folder: slotFolders[tab.slot].flatMap { folder in run.flatMap { RunSavedLook.relativeFolder(folder, in: $0.snapshot.folder) } },
+                name: layout.panes[tab.pane].tabs[tab.tab].title)
+        }
 
         let projectBackgrounds = self.projectBackgrounds
         var tabProblem: BackgroundImageState?
         func build(_ layout: ProjectLayout) throws -> (opened: Project, tree: SplitTree, placesAreSaved: Bool) {
             var opened = effective
             opened.layout = Self.dressed(layout, plan: plan, saved: saved, commands: commands, stored: project.layout)
+            if let looks {
+                opened.layout = RunSavedLook(plan.tabs.map { known($0, in: layout) }, origins: origins, saved: looks).dressing(opened.layout)
+            }
             // Hidden in the arrangement, so perhaps not by this Mac's user.
             if start == nil, layout.panes.contains(where: \.isHidden) { opened.paneListExpanded = true }
             let placesAreSaved = saved?.places(plan, in: opened.layout) ?? false
@@ -192,7 +214,7 @@ extension AppStateStore {
             if run != nil { tab.runSlot = planned.slot }
             if planned.ended != nil { tab.remoteBridge?.noteFoundOver() }
             tab.isAddedToRun = !built.placesAreSaved && saved?.tab(ofSlot: planned.slot) == nil
-                && Self.wasAdded(planned.terminalID.flatMap { infos[$0] }, command: commands[planned.slot] ?? nil)
+                && Self.wasAdded(planned.slot, info: planned.terminalID.flatMap { infos[$0] }, command: commands[planned.slot] ?? nil, origins: origins)
             tab.startupCommandRecord = built.placesAreSaved ? .sure : .unsure
         }
 
@@ -220,10 +242,12 @@ extension AppStateStore {
         return .opened(session, notShown: plan.notShown)
     }
 
-    /// Whether this terminal was certainly opened with ⌘T, so that it isn't one
-    /// of the Tabs that the Project was started with: a single create made it,
-    /// for no place of the saved Project. Never used to find the saved Tab.
-    static func wasAdded(_ info: TerminalInfo?, command: String?) -> Bool {
+    /// Whether the terminal at `slot` certainly isn't one of the Tabs that the
+    /// Project was started with. The arrangement's `origins` say so. When they
+    /// say nothing at all, one opened with ⌘T is: a single create made it, for
+    /// no place of the saved Project. Never used to find the saved Tab.
+    static func wasAdded(_ slot: String, info: TerminalInfo?, command: String?, origins: [String: RunArrangement.Place]) -> Bool {
+        if !origins.isEmpty { return origins[slot] == nil }
         guard command == nil, let labels = info?.labels, labels[RemoteSentCreate.label] != nil else { return false }
         return labels[ProjectRunOpenState.startLabel] == nil && labels[ProjectSlotRequest.slotLabel] == nil
     }

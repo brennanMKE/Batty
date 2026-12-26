@@ -32,7 +32,7 @@ The server types each startup command into its terminal as soon as the shell sta
 - **A program that ended while you didn't look** keeps its place. If something else of the Project still runs when you open it again, the Tab is back, says **Ended** with the exit code and shows the last output. It comes back until you close it or restart it.
 - **When everything has ended,** choose **File › Start Project Again**, or open the Project. The next part says what is different.
 - **A Project has one Session.** Opening it again brings that Session to the front, also with ⌥, since two Sessions would show the same terminals.
-- **Tab and Pane backgrounds** are missing when Batty shows a Project that already runs. The Project's own background is there.
+- **Tab and Pane backgrounds** come from the Project as it is saved on this Mac. A Tab that was changed there since, or that was added later, has none.
 - **Update Project** saves only what you changed since the Session opened. **Save as Project** makes another Project; the Session stays with the running one.
 
 ## Restart an ended Tab

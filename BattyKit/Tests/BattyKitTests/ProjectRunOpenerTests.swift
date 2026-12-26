@@ -294,6 +294,37 @@ struct ProjectRunOpenerTests {
         }
     }
 
+    /// After a later write a place says where a Tab is now.
+    @Test func labelsComeFromTheStartAndNotFromThePlaces() async throws {
+        let lost: (RunArrangement) -> RunStatus = { arrangement in
+            var run = RunningProjectFixtures.run(["a", "b", "new"].map { RunSlot(slot: $0, state: .lost) }, state: .lost)
+            run.arrangement = arrangement.encoded()
+            return run
+        }
+        func labels(_ arrangement: RunArrangement) async throws -> [String: String]? {
+            let run = lost(arrangement)
+            let calls = RunCallProxy { call in
+                switch call {
+                case .run: .success(.run(run))
+                case .terminals: .success(.terminals([]))
+                default: .failure(RunCallProxy.lost)
+                }
+            }
+            let opener = opener(calls)
+            #expect(await opener.look() == .notRunning(isLost: true))
+            _ = await opener.startAgain(named: "Site", runsCommands: true)
+            return try #require(calls.starts.first).slotLabels?.compactMapValues { $0[ProjectSlotRequest.slotLabel] }
+        }
+        var arrangement = RunArrangement(root: RunningProjectFixtures.terminals("b", "new", "a"), saved: ["a": .init(pane: 0, tab: 0), "b": .init(pane: 2, tab: 1), "gone": .init(pane: 3, tab: 0)])
+        #expect(try await labels(arrangement) == ["a": "0.0", "b": "2.1"])
+        // Nobody knows.
+        arrangement.saved = [:]
+        #expect(try await labels(arrangement) == nil)
+        // From an older Batty, which wrote it at the start.
+        arrangement = RunArrangement(root: RunningProjectFixtures.terminals("a", "b"))
+        #expect(try await labels(arrangement) == ["a": "0.0", "b": "0.1"])
+    }
+
     @Test func aProjectThatRunsNoCommandsSendsNone() async throws {
         try await withServer { harness in
             let calls = here(harness)

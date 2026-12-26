@@ -187,16 +187,16 @@ final class ProjectRunOpener {
             labels: [ProjectSlotRequest.projectLabel: projectID, ProjectRunOpenState.startLabel: label],
             slotLabels: Dictionary(places, uniquingKeysWith: { first, _ in first }),
             tags: BelfryTerminalTags.project(named: project.name),
-            arrangement: RunArrangement.initial(for: definition, layout: project.layout).encoded(),
+            arrangement: RunArrangement.initial(for: definition, layout: project.layout).encodedForStart(),
             requestID: UUID().uuidString.lowercased())
     }
 
     private func newStart(from run: RunStatus, named name: String, runsCommands: Bool, grid: TerminalGrid?) -> ProjectSentStart {
         let label = newLabel()
         let commands = RunCommandApproval(run.slots)
-        // The server keeps no labels for this. Only what the arrangement has was there at the start.
+        // The server keeps no labels for this. A Tab that was added since the start gets none, wherever it is now.
         let slots = Set(run.slots.map(\.slot))
-        let places = (run.arrangement.flatMap(RunArrangement.init(decoding:))?.places ?? [:]).filter { slots.contains($0.key) }
+        let origins = (run.arrangement.flatMap(RunArrangement.init(decoding:))?.origins ?? [:]).filter { slots.contains($0.key) }
         let request = RunStartRequest(
             commandsHash: runsCommands && !commands.isEmpty ? commands.hash : nil,
             // Without a hash the server refuses to type anything that wasn't shown.
@@ -204,7 +204,7 @@ final class ProjectRunOpener {
             from: ProjectRuns.fromArrangement, client: clientName,
             columns: grid.map { Int($0.columns) }, rows: grid.map { Int($0.rows) },
             labels: [ProjectSlotRequest.projectLabel: projectID, ProjectRunOpenState.startLabel: label],
-            slotLabels: places.isEmpty ? nil : places.mapValues { [ProjectSlotRequest.slotLabel: "\($0.pane).\($0.tab)"] },
+            slotLabels: origins.isEmpty ? nil : origins.mapValues { [ProjectSlotRequest.slotLabel: $0.text] },
             tags: BelfryTerminalTags.project(named: name),
             requestID: UUID().uuidString.lowercased())
         return ProjectSentStart(

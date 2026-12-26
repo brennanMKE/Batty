@@ -112,6 +112,7 @@ extension AppStateStore {
         let run = session(id: sessionID)?.run
         var found = found
         var folder: String?
+        var origins: [String: RunArrangement.Place] = [:]
         var fresh: [TerminalInfo]?
         var refused: Set<String> = []
         var asked: Set<String> = []
@@ -133,6 +134,7 @@ extension AppStateStore {
                 guard asked.insert("run").inserted, case .success(.run(let status)) = await askAboutRuns(.run(target, projectID: project)),
                       ProjectRuns.normalizedID(status.projectId) == project else { return later() }
                 (found, folder) = (.init(id: status.id, state: status.state, slots: status.slots), status.snapshot.folder)
+                origins = status.arrangement.flatMap(RunArrangement.init(decoding:))?.origins ?? [:]
             case .askTerminals:
                 guard case .success(.terminals(let list)) = await askAboutRuns(.terminals(target, labels: [:])) else { return later() }
                 fresh = list
@@ -156,7 +158,7 @@ extension AppStateStore {
                     return later()
                 }
             case .runs(let runID, let slots):
-                show(slots, ofRun: runID, places: found?.slots ?? [], folder: folder, terminals: terminals, in: session, pin: pin)
+                show(slots, ofRun: runID, places: found?.slots ?? [], origins: origins, folder: folder, terminals: terminals, in: session, pin: pin)
                 return
             case .over(let startedAgain, let isLost):
                 // It shows the new terminals itself in a moment.
@@ -225,8 +227,8 @@ extension AppStateStore {
     }
 
     /// `slots` are the running ones that need a Tab, `places` all that the
-    /// server named, if it was asked.
-    private func show(_ slots: [RunSlot], ofRun runID: String, places: [RunSlot], folder: String?, terminals: [TerminalInfo], in session: SessionRuntime, pin: String) {
+    /// server named, if it was asked, and `origins` the arrangement's.
+    private func show(_ slots: [RunSlot], ofRun runID: String, places: [RunSlot], origins: [String: RunArrangement.Place], folder: String?, terminals: [TerminalInfo], in session: SessionRuntime, pin: String) {
         guard let projectID = session.projectID else { return }
         if session.run?.runID != runID {
             logger.notice("session \(session.id, privacy: .public) shows run \(runID, privacy: .public) now")
@@ -253,15 +255,16 @@ extension AppStateStore {
                 replaceRunTab(unstarted, on: server, with: slot, watches: true)
                 continue
             }
-            addTab(for: slot, info: slot.terminal.flatMap { infos[$0] }, to: session, pin: pin)
+            addTab(for: slot, info: slot.terminal.flatMap { infos[$0] }, origins: origins, places: places, to: session, pin: pin)
         }
     }
 
     /// One more Tab, last in the first terminal Pane that the user can see. It
     /// isn't selected and only watches: control stays the user's to take. With `watches` false it
     /// has the role that an Open gives it. For a place that never got a terminal it says so, and
-    /// `notStarted` is why.
-    func addTab(for slot: RunSlot, info: TerminalInfo?, to session: SessionRuntime, pin: String, watches: Bool = true, notStarted: GatewayCallError? = nil) {
+    /// `notStarted` is why. `origins` are the arrangement's, and `places` all of the run's.
+    /// It has the background that is saved for it, and no image is asked for.
+    func addTab(for slot: RunSlot, info: TerminalInfo?, origins: [String: RunArrangement.Place] = [:], places: [RunSlot] = [], to session: SessionRuntime, pin: String, watches: Bool = true, notStarted: GatewayCallError? = nil) {
         guard slot.terminal != nil || slot.state == .empty, let server = remoteServerDirectory.servers.first(where: { $0.pin == pin }) else { return }
         let panes = session.tree.allPanes.filter { $0.kind == .terminal }
         guard let pane = panes.first(where: { !$0.isHidden }) ?? panes.first else {
@@ -280,7 +283,7 @@ extension AppStateStore {
         // As an attach names it. `RunSlot.title` can be the program's.
         tab.titleOverride = RunText.title(slot.terminal == nil ? slot.title : info?.description)
         tab.runSlot = slot.slot
-        tab.isAddedToRun = Self.wasAdded(info, command: slot.command)
+        tab.isAddedToRun = Self.wasAdded(slot.slot, info: info, command: slot.command, origins: origins)
         tab.startupCommandRecord = .unsure
         if let saved = base ?? session.projectID.flatMap({ projectStore.project(id: $0) }) {
             tab.projectStartupCommand = Self.spelled(slot.command, asIn: saved.layout)
@@ -289,8 +292,52 @@ extension AppStateStore {
         wireRegistry(tab, spec: spec)
         wireDemotion(tab)
         wireProgramRequests(tab)
-        if isAsInBase, let base { takeIntoBase(tab, in: pane, of: session, base: base) }
+        let look = savedLook(of: tab, in: pane, of: session, base: base, origins: origins, places: places, info: info)
+        if let look { dress(tab, with: look, in: session) }
+        if isAsInBase, let base { takeIntoBase(tab, look, in: pane, of: session, base: base) }
         logger.notice("added a tab for place \(slot.slot, privacy: .public) of a running Project to session \(session.id, privacy: .public)")
+    }
+
+    // MARK: - Its background
+
+    /// The background of `tab`, which came back or appeared: what the Session gave it before, or an
+    /// Update would find it removed, and otherwise that of the saved Tab that it was started from.
+    private func savedLook(
+        of tab: TabRuntime, in pane: PaneRuntime, of session: SessionRuntime, base: Project?,
+        origins: [String: RunArrangement.Place], places: [RunSlot], info: TerminalInfo?
+    ) -> ProjectBackgroundEntry? {
+        guard let id = session.projectID, let stored = projectStore.project(id: id) else { return nil }
+        func entry(_ tab: ProjectTab) -> ProjectBackgroundEntry { ProjectBackgroundEntry(background: tab.background, image: tab.image) }
+        if let base {
+            // With a command that isn't saved any more: it still tells which Tab this was.
+            let captured = startupCapture(of: session, for: stored, links: FolderLinks()).keepingUnansweredFolders(of: session, base: base)
+            if let slot = captured.paneIDs.first(where: { $0.value == pane.id })?.key, let own = captured.layout.panes[slot].tabs.last {
+                func alike(_ layout: ProjectLayout) -> [ProjectTab] { layout.panes.flatMap(\.tabs).filter { $0.isSamePlace(as: own) && ($0.commandText == nil || $0.commandText == own.commandText) } }
+                let before = alike(base.layout)
+                if let first = before.first {
+                    // This one is in the captured layout too.
+                    let isSure = before.count >= alike(captured.layout).count && before.allSatisfy { entry($0).isSameLook(as: entry(first)) }
+                    return isSure && first.background != nil ? entry(first) : nil
+                }
+            }
+        }
+        guard let slot = tab.runSlot, let folder = session.runPlace?.folder else { return nil }
+        let shown = places.map { place in
+            RunSavedLook.Tab(
+                slot: place.slot, pane: 0, command: place.command, folder: place.folder.flatMap { RunSavedLook.relativeFolder($0, in: folder) },
+                name: place.slot == slot && place.terminal != nil ? info?.description : place.title)
+        }
+        return RunSavedLook(shown, origins: origins, saved: stored.layout).source(of: slot).flatMap { $0.background == nil ? nil : entry($0) }
+    }
+
+    private func dress(_ tab: TabRuntime, with look: ProjectBackgroundEntry, in session: SessionRuntime) {
+        guard var background = look.background else { return }
+        // The image can have arrived since `look` was noted.
+        if background.imagePath == nil, let image = look.image, let stored = session.projectID.flatMap({ projectStore.project(id: $0) }) {
+            background = background.withImagePath(stored.layout.backgroundEntries.first { $0.image == image && $0.background?.imagePath != nil }?.background?.imagePath)
+        }
+        let settings = projectBackgrounds.checked(background).settings
+        tab.restoreBackgroundOverride(settings, pendingImage: settings.imagePath == nil ? look.image : nil)
     }
 
     // MARK: - Update Project
@@ -309,10 +356,11 @@ extension AppStateStore {
 
     /// The user didn't add `tab`, the last one of `pane`, so an Update must not
     /// find it as a change.
-    private func takeIntoBase(_ tab: TabRuntime, in pane: PaneRuntime, of session: SessionRuntime, base: Project) {
+    private func takeIntoBase(_ tab: TabRuntime, _ look: ProjectBackgroundEntry?, in pane: PaneRuntime, of session: SessionRuntime, base: Project) {
         let project = projectStore.project(id: base.id) ?? base
         let captured = startupCapture(of: session, for: project, links: FolderLinks())
-        guard let slot = captured.paneIDs.first(where: { $0.value == pane.id })?.key, let own = captured.layout.panes[slot].tabs.last else { return }
+        guard let slot = captured.paneIDs.first(where: { $0.value == pane.id })?.key, var own = captured.layout.panes[slot].tabs.last else { return }
+        (own.background, own.image) = (tab.backgroundOverride, look?.image)
         var base = base
         base.layout.root = base.layout.root.mappingPanes { index, pane in
             guard index == slot else { return pane }

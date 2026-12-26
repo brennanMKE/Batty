@@ -686,12 +686,13 @@ extension AppStateStore {
         let infos = Dictionary(running.terminals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // A place without a terminal keeps the ended Tab that it has here, with Restart.
         let errors = ProjectRunProblem.errors(of: running.results)
-        let arranged = Set(run.arrangement.flatMap(RunArrangement.init(decoding:))?.root.leaves.flatMap(\.slots) ?? []).union(errors.keys)
+        let arrangement = run.arrangement.flatMap(RunArrangement.init(decoding:))
+        let arranged = Set(arrangement?.root.leaves.flatMap(\.slots) ?? []).union(errors.keys)
         for slot in run.slots where slot.visible {
             if let tab = tabs[slot.slot] {
                 if slot.terminal != nil, tab.remote?.terminalID != slot.terminal { replaceRunTab(tab, on: server, with: slot) }
             } else if slot.terminal != nil || (slot.state == .empty && arranged.contains(slot.slot)) {
-                addTab(for: slot, info: slot.terminal.flatMap { infos[$0] }, to: session, pin: old.pin, watches: false, notStarted: errors[slot.slot])
+                addTab(for: slot, info: slot.terminal.flatMap { infos[$0] }, origins: arrangement?.origins ?? [:], places: run.slots, to: session, pin: old.pin, watches: false, notStarted: errors[slot.slot])
             }
         }
         updateRemoteHomes()
@@ -725,9 +726,22 @@ extension AppStateStore {
     private func hasUnsavedTabs(_ session: SessionRuntime) -> Bool {
         guard let id = session.projectID, let base = session.projectBase(for: id) ?? projectStore.project(id: id) else { return true }
         let names = Set(base.layout.panes.flatMap(\.tabs).compactMap { RunText.title($0.title) })
-        func isGiven(_ background: TerminalBackgroundSettings?, _ seed: ProjectBackgroundSeed?) -> Bool { background != nil && background != seed?.value }
-        return session.tree.allPanes.contains { isGiven($0.backgroundOverride, $0.projectBackgroundSeed) } || runTabs(of: session).contains { tab in
-            tab.isAddedToRun || isGiven(tab.backgroundOverride, tab.projectBackgroundSeed) || RunText.title(tab.titleOverride).map { !names.contains($0) } == true
+        // Each of these was given to one Pane or Tab. After an attach only the base knows them.
+        var looks = base.layout.backgroundEntries
+        func isGiven(_ own: TerminalBackgroundSettings?, _ seed: ProjectBackgroundSeed?, pending: ProjectTabImage?, arrived: [ProjectTabImage: String]) -> Bool {
+            guard let own else { return false }
+            let known = looks.firstIndex { look in
+                if look.background == own { return true }
+                guard let image = look.image, look.background?.withImagePath(nil) == own.withImagePath(nil) else { return false }
+                return own.imagePath == nil ? pending == image : arrived[image] == own.imagePath
+            }
+            if let known { looks.remove(at: known) }
+            return own != seed?.value && (seed != nil || known == nil)
+        }
+        for pane in session.tree.allPanes where isGiven(pane.backgroundOverride, pane.projectBackgroundSeed, pending: pane.pendingImage, arrived: pane.arrivedImages) { return true }
+        return runTabs(of: session).contains { tab in
+            tab.isAddedToRun || isGiven(tab.backgroundOverride, tab.projectBackgroundSeed, pending: tab.pendingTabImage, arrived: tab.arrivedImages)
+                || RunText.title(tab.titleOverride).map { !names.contains($0) } == true
         }
     }
 

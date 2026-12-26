@@ -12,13 +12,17 @@ import Foundation
 ///  "root": {"split": "horizontal", "sizes": [0.6, 0.4], "children": [
 ///    {"pane": ["<slot>", "<slot>"], "active": "<slot>"},
 ///    {"view": {"kind": "git-status", "repositoryPath": "web"}, "hidden": true}]},
-///  "titles": {"<slot>": "Tests"}}
+///  "titles": {"<slot>": "Tests"},
+///  "saved": {"<slot>": "0.1"}}
 /// ```
 ///
 /// Terminals go by their slot. A view has the members and kinds of a
 /// `ProjectPane`. It holds no folder of a Mac, no image, no command and no
 /// terminal's id. `active`, `hidden` and `focused` are how the saved Project
 /// starts; a change to one of them alone is no reason to write.
+///
+/// `saved` is the Pane and Tab in the saved Project that a slot was started
+/// from. Only the start writes it, and nothing changes it afterwards.
 nonisolated struct RunArrangement: Sendable, Equatable {
     static let version = 1
     static let maxPanes = 64
@@ -26,8 +30,18 @@ nonisolated struct RunArrangement: Sendable, Equatable {
     var root: Node
     /// By slot. Only for a terminal that the server no longer lists.
     var titles: [String: String] = [:]
+    /// Nil in an arrangement from before this member. Read it with `origins`.
+    var saved: [String: Place]?
     /// Members that this version doesn't know, written back as they were.
     var others: [String: ProjectJSONValue] = [:]
+
+    /// A Tab's place in a `ProjectLayout`. A `batty.slot` label has the same text.
+    struct Place: Sendable, Hashable {
+        var pane: Int
+        var tab: Int
+
+        var text: String { "\(pane).\(tab)" }
+    }
 
     indirect enum Node: Sendable, Equatable {
         case terminals(Terminals)
@@ -74,6 +88,7 @@ extension RunArrangement {
         let byPane = Dictionary(grouping: definition.origins, by: \.pane)
         var arrangement = RunArrangement(layout: layout) { byPane[$0, default: []].map(\.slot) }
         for tab in definition.project.tabs { arrangement.titles[tab.id] = tab.title }
+        arrangement.saved = Dictionary(definition.origins.map { ($0.slot, Place(pane: $0.pane, tab: $0.tab)) }, uniquingKeysWith: { first, _ in first })
         return arrangement
     }
 
@@ -106,14 +121,14 @@ extension RunArrangement {
 
 extension RunArrangement {
     /// Where each slot is, as the places of a `ProjectLayout`.
-    var places: [String: (pane: Int, tab: Int)] {
-        var places: [String: (pane: Int, tab: Int)] = [:]
+    var places: [String: Place] {
+        var places: [String: Place] = [:]
         var pane = 0
         func add(_ node: Node) {
             switch node {
             case .split(let split): split.children.forEach(add)
             case .terminals(let terminals):
-                for (tab, slot) in terminals.slots.enumerated() where places[slot] == nil { places[slot] = (pane, tab) }
+                for (tab, slot) in terminals.slots.enumerated() where places[slot] == nil { places[slot] = Place(pane: pane, tab: tab) }
                 pane += 1
             case .view, .unknown: pane += 1
             }
@@ -121,6 +136,13 @@ extension RunArrangement {
         add(root)
         return places
     }
+
+    /// Which saved Tab each slot was started from: for its look, its label and
+    /// to tell an added Tab, never to find a terminal. Empty when nobody knows.
+    ///
+    /// Without `saved` nothing but the start wrote the arrangement, so there
+    /// the places say it.
+    var origins: [String: Place] { saved ?? places }
 }
 
 extension RunArrangement.View {
@@ -212,7 +234,32 @@ extension RunArrangement {
         if case .object(let written)? = object.removeValue(forKey: "titles") {
             for case (let slot, .string(let title)) in written { titles[slot] = RunText.title(title) }
         }
+        saved = object.removeValue(forKey: "saved").map(Self.origins)
         others = object
+    }
+
+    /// Without the entries that make no sense. One place for two slots says
+    /// nothing about either.
+    private static func origins(_ written: ProjectJSONValue) -> [String: Place] {
+        guard case .object(let written) = written else { return [:] }
+        var origins: [String: Place] = [:]
+        for case (let slot, .string(let text)) in written {
+            guard DocumentsService.isValidID(slot), let (pane, tab) = ProjectSlotRequest.parseSlot(text) else { continue }
+            let place = Place(pane: pane, tab: tab)
+            guard place.text == text, pane < maxPanes, tab < BelfryProject.maxTabs else { continue }
+            origins[slot] = place
+        }
+        let counts = Dictionary(origins.values.map { ($0, 1) }, uniquingKeysWith: +)
+        return origins.filter { counts[$0.value] == 1 }
+    }
+
+    /// For the start. One that only fits without `saved` goes without: at the
+    /// start the places say the same.
+    func encodedForStart() -> String? {
+        if let text = encoded() { return text }
+        var smaller = self
+        smaller.saved = nil
+        return smaller.encoded()
     }
 
     /// Nil when a server or another Mac would refuse it: too large, nested
@@ -222,6 +269,7 @@ extension RunArrangement {
         object["v"] = .int(Self.version)
         object["root"] = root.json
         object["titles"] = titles.isEmpty ? nil : .object(titles.mapValues(ProjectJSONValue.string))
+        if let saved { object["saved"] = .object(saved.mapValues { .string($0.text) }) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(ProjectJSONValue.object(object)) else { return nil }

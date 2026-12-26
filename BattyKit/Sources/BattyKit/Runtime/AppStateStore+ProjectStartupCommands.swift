@@ -222,6 +222,10 @@ extension AppStateStore {
         guard recordStartupCommands(of: session, source: source, saved: saved),
               let matched = matchedSlots(of: session, source: source, layout: saved.layout)
         else { return false }
+        // What an attach gave it, or the user, is what is saved now.
+        func given(_ own: TerminalBackgroundSettings?, _ seed: ProjectBackgroundSeed?) -> TerminalBackgroundSettings? {
+            seed == nil && session.showsWhatRuns ? own : seed?.value
+        }
         for (slot, pane, tabs) in matched {
             let stored = saved.layout.panes[slot]
             func isSavedPane() -> Bool {
@@ -231,10 +235,10 @@ extension AppStateStore {
                 return ProjectBackgroundEntry(background: own.background, image: own.image)
                     .isSameLook(as: ProjectBackgroundEntry(background: stored.background, image: stored.image))
             }
-            if isSavedPane() { pane.projectBackgroundSeed = ProjectBackgroundSeed(slot: slot, tab: nil, value: pane.projectBackgroundSeed?.value) }
+            if isSavedPane() { pane.projectBackgroundSeed = ProjectBackgroundSeed(slot: slot, tab: nil, value: given(pane.backgroundOverride, pane.projectBackgroundSeed)) }
             for (index, tab) in tabs.enumerated() {
                 guard isSavedTab(tab, of: session, stored.tabs[index], capturedAs: source.captured?.layout, slot: slot, index: index) else { continue }
-                tab.projectBackgroundSeed = ProjectBackgroundSeed(slot: slot, tab: index, value: tab.projectBackgroundSeed?.value)
+                tab.projectBackgroundSeed = ProjectBackgroundSeed(slot: slot, tab: index, value: given(tab.backgroundOverride, tab.projectBackgroundSeed))
             }
         }
         return true

@@ -114,6 +114,72 @@ struct RunArrangementTests {
         }
     }
 
+    // MARK: - Where a Tab was saved
+
+    private var twoPanes: ProjectLayout {
+        ProjectLayout(root: .split(direction: .horizontal, children: [
+            .pane(ProjectPane(kind: .gitStatus)), .pane(.terminal(tabs: [ProjectTab(title: "A"), ProjectTab(title: "B")])), .pane(.terminal(tabs: [ProjectTab(title: "C")])),
+        ]))
+    }
+
+    @Test func theStartSaysWhereEachTabWasSaved() throws {
+        let (definition, arrangement) = try initial(twoPanes)
+        let slots = definition.project.tabs.map(\.id)
+        let text = try #require(arrangement.encoded())
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        #expect(object["saved"] as? [String: String] == [slots[0]: "1.0", slots[1]: "1.1", slots[2]: "2.0"])
+        // Whatever becomes of the places afterwards.
+        var later = try #require(RunArrangement(decoding: text))
+        later.root = Fixtures.terminals(slots[2], "new", slots[0], slots[1])
+        later = try #require(later.encoded().flatMap(RunArrangement.init(decoding:)))
+        #expect(later.origins == [slots[0]: .init(pane: 1, tab: 0), slots[1]: .init(pane: 1, tab: 1), slots[2]: .init(pane: 2, tab: 0)])
+        #expect(later.places["new"] == .init(pane: 0, tab: 1))
+    }
+
+    /// One that an older Batty wrote, which is as old as its start.
+    @Test func withoutThatMemberThePlacesSayIt() throws {
+        let text = #"{"root":{"children":[{"view":{"kind":"logs"}},{"pane":["a","b"]}],"split":"horizontal"},"v":1}"#
+        let arrangement = try #require(RunArrangement(decoding: text))
+        #expect(arrangement.saved == nil && arrangement.origins == ["a": .init(pane: 1, tab: 0), "b": .init(pane: 1, tab: 1)])
+        #expect(arrangement.encoded() == text)
+        // An empty one says that nobody knows.
+        let unknown = try #require(RunArrangement(decoding: #"{"root":{"pane":["a"]},"saved":{},"v":1}"#))
+        #expect(unknown.origins.isEmpty && unknown.encoded() == #"{"root":{"pane":["a"]},"saved":{},"v":1}"#)
+    }
+
+    /// An older Batty reads everything that it doesn't know into `others`, and writes that back.
+    @Test func anOlderVersionKeepsIt() throws {
+        let arrangement = try initial(twoPanes).1
+        let text = try #require(arrangement.encoded())
+        guard case .object(var object) = try JSONDecoder().decode(ProjectJSONValue.self, from: Data(text.utf8)) else { return }
+        var older = try #require(RunArrangement(decoding: text))
+        #expect(older.root == arrangement.root && older.titles == arrangement.titles)
+        older.saved = nil
+        older.others["saved"] = object.removeValue(forKey: "saved")
+        #expect(older.others["saved"] != nil)
+        #expect(try #require(older.encoded().flatMap(RunArrangement.init(decoding:))) == arrangement)
+    }
+
+    @Test func damagedOriginsAreDropped() throws {
+        let written = #"{"a":"0.1","b":"0.64","c":"64.0","d":"01.0","e":"1","f":"1.2.3","g":2,"h":"-1.0","i":"2.2","j":"2.2","k k":"3.0","l":"+3.1","m":"63.63"}"#
+        let arrangement = try #require(RunArrangement(decoding: #"{"v":1,"root":{"pane":["a","b"]},"saved":\#(written)}"#))
+        #expect(arrangement.origins == ["a": .init(pane: 0, tab: 1), "m": .init(pane: 63, tab: 63)])
+        for damaged in ["[]", "3", "null", "\"0.1\""] {
+            let arrangement = try #require(RunArrangement(decoding: #"{"v":1,"root":{"pane":["a"]},"saved":\#(damaged)}"#))
+            #expect(arrangement.origins.isEmpty && arrangement.root.slots == ["a"], "\(damaged)")
+        }
+    }
+
+    @Test func aStartThatOnlyFitsWithoutItStillHasItsPlaces() throws {
+        var (_, arrangement) = try initial(twoPanes)
+        let size = try #require(arrangement.encoded()).utf8.count
+        #expect(arrangement.encodedForStart() == arrangement.encoded())
+        arrangement.others["later"] = .string(String(repeating: "x", count: ProjectRuns.maxArrangementBytes - size - 10))
+        #expect(arrangement.encoded() == nil)
+        let sent = try #require(arrangement.encodedForStart().flatMap(RunArrangement.init(decoding:)))
+        #expect(sent.saved == nil && sent.origins == arrangement.origins && sent.root == arrangement.root)
+    }
+
     @Test func aTooLargeOneIsNotWritten() {
         var arrangement = RunArrangement(root: Fixtures.terminals("a"))
         #expect(arrangement.encoded() != nil)

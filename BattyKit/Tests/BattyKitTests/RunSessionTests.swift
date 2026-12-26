@@ -66,6 +66,12 @@ struct RunSessionTests {
             return session
         }
 
+        func close(_ session: SessionRuntime) throws {
+            let window = try #require(store.windowOwning(sessionID: session.id))
+            if window.sessions.count == 1 { window.addSession() }
+            window.removeSession(id: session.id)
+        }
+
         /// The slots and terminals right after a start of the stored Project.
         func started() throws -> (start: ProjectRunStart, slots: [RunSlot], terminals: [TerminalInfo]) {
             let project = try stored()
@@ -73,7 +79,7 @@ struct RunSessionTests {
             let tabs = definition.project.tabs
             return (
                 ProjectRunStart(definition: definition, layout: project.layout),
-                tabs.map { RunSlot(slot: $0.id, terminal: "t-\($0.id)", state: .running, title: $0.title, command: $0.command) },
+                tabs.map { RunSlot(slot: $0.id, terminal: "t-\($0.id)", state: .running, title: $0.title, command: $0.command, folder: RunSessionTests.root + ($0.folder.map { "/" + $0 } ?? "")) },
                 // Of different ages: without a run they are shown in that order, and the ids are random.
                 tabs.enumerated().map { RunSessionTests.info("t-\($1.id)", $1.title, folder: RunSessionTests.root0 + ($1.folder.map { "/" + $0 } ?? ""), at: TimeInterval($0)) })
         }
@@ -451,9 +457,163 @@ struct RunSessionTests {
         defer { w.tearDown() }
         let session = try attached(w)
         for pane in session.tree.allPanes {
-            #expect(pane.projectBackgroundSeed == nil && pane.backgroundOverride == nil)
-            #expect(pane.tabs.allSatisfy { $0.projectBackgroundSeed == nil && $0.backgroundOverride == nil })
+            #expect(pane.projectBackgroundSeed == nil && pane.tabs.allSatisfy { $0.projectBackgroundSeed == nil })
         }
+        // The saved "web" and its Pane, wherever they are now.
+        #expect(opacities(session) == [[0.6, 0.4, nil]])
+    }
+
+    // MARK: - Backgrounds after an attach
+
+    private func opacities(_ session: SessionRuntime) -> [[Double?]] {
+        session.tree.allPanes.filter { $0.kind == .terminal }.map { [$0.backgroundOverride?.terminalOpacity] + $0.tabs.map { $0.backgroundOverride?.terminalOpacity } }
+    }
+
+    /// What this Mac started is shown again after a Detach, with a Tab from ⌘T, and another Pane order.
+    @Test func backgroundsAreThereAfterAnAttach() throws {
+        let w = try World(savedWithLooks, remoteViews: true)
+        defer { w.tearDown() }
+        let (start, slots, terminals) = try w.started()
+        var arrangement = try #require(RunArrangement.initial(for: start.definition, layout: start.layout).encoded().flatMap(RunArrangement.init(decoding:)))
+        let session = try w.opened(slots + [Fixtures.running("x")], terminals + [Self.info("t-x", "added", at: 50)], arrangement: arrangement)
+        #expect(opacities(session) == [[0.6, nil, 0.4, nil], [nil, nil]], "\(opacities(session))")
+        #expect(tabs(session).map(\.isAddedToRun) == [false, false, true, false])
+        #expect(tabs(session).allSatisfy { $0.projectBackgroundSeed == nil && $0.startupCommandRecord == .unsure })
+        let unchanged = try w.update(session)
+        #expect(try unchanged.conflicts.isEmpty && !unchanged.project.isDifferent(from: ProjectDraft.normalized(w.stored())))
+        // One that the user takes away is a change.
+        tabs(session)[1].setBackgroundOverride(nil)
+        let removed = try w.update(session)
+        #expect(!removed.conflicts.isEmpty || removed.project.layout.panes[0].tabs[1].background == nil)
+        try w.close(session)
+
+        // The Project was put in another order meanwhile, and so was what runs.
+        var changed = try w.stored()
+        changed.layout.root = .split(direction: .vertical, children: [changed.layout.panes[2], changed.layout.panes[0]].map(ProjectLayoutNode.pane))
+        try w.store.projectStore.upsert(changed)
+        arrangement.root = Fixtures.split(.vertical, [Fixtures.terminals(slots[2].slot), Fixtures.terminals(slots[1].slot, "x", slots[0].slot)])
+        let again = try w.opened(slots + [Fixtures.running("x")], terminals + [Self.info("t-x", "added", at: 50)], arrangement: arrangement)
+        #expect(opacities(again) == [[nil, nil], [0.6, 0.4, nil, nil]], "\(opacities(again))")
+        #expect(tabs(again).map(\.isAddedToRun) == [false, false, true, false])
+        let update = try w.update(again)
+        #expect(try update.conflicts.isEmpty && !update.project.isDifferent(from: ProjectDraft.normalized(w.stored())))
+    }
+
+    /// The other Mac has the Project saved too, one image under a path of its own and one that hasn't arrived.
+    @Test func anotherMacsAttachHasThem() async throws {
+        let mine = try World([.terminal(tabs: [Self.build, Self.web, Self.docs])])
+        defer { mine.tearDown() }
+        let source = mine.f.base.appendingPathComponent("photo.png")
+        try BackgroundTestImage.encoded().write(to: source)
+        let path = try await mine.store.projectBackgrounds.importer.importImage(from: source)
+        let here = ProjectTabImage.custom(digest: try #require(TerminalBackgroundImageImporter.digest(ofPath: path)), name: "photo")
+        let away = ProjectTabImage.custom(digest: String(repeating: "c", count: 64), name: "away")
+        func panes(_ path: String?) -> [ProjectPane] {
+            var (build, web) = (Self.build, Self.web)
+            (build.background, build.image) = (TerminalBackgroundSettings(imagePath: path, terminalOpacity: 0.4), here)
+            (web.background, web.image) = (look(0.3), away)
+            return [.terminal(tabs: [build, web, Self.docs])]
+        }
+        var project = try mine.stored()
+        project.layout.root = .pane(panes(path)[0])
+        try mine.store.projectStore.upsert(project)
+        let (start, slots, terminals) = try mine.started()
+        let text = try #require(RunArrangement.initial(for: start.definition, layout: start.layout).encoded())
+        #expect(!text.contains("photo") && !text.contains("/") && !text.contains(here.digest ?? "-"), "nothing of an image goes to the server")
+
+        let other = try World(panes(nil))
+        defer { other.tearDown() }
+        let copy = other.f.base.appendingPathComponent("photo.png")
+        try BackgroundTestImage.encoded().write(to: copy)
+        let otherPath = try await other.store.projectBackgrounds.importer.importImage(from: copy)
+        let session = try other.opened(slots, terminals, arrangement: RunArrangement(decoding: text))
+        #expect(tabs(session).map { $0.backgroundOverride?.terminalOpacity } == [0.4, 0.3, nil])
+        #expect(tabs(session).map { $0.backgroundOverride?.imagePath } == [otherPath, nil, nil] && otherPath != path)
+        #expect(tabs(session).map(\.pendingTabImage) == [nil, away, nil])
+        let before = ProjectDraft.normalized(try other.stored())
+        let update = try other.update(session)
+        #expect(update.conflicts.isEmpty && !update.project.isDifferent(from: before))
+        // A relaunch keeps them, and a rename saves nothing else.
+        let restored = try #require(try other.relaunch())
+        #expect(tabs(restored).map { $0.backgroundOverride?.imagePath } == [otherPath, nil, nil])
+        tabs(restored)[2].titleOverride = "guide"
+        let renamed = try other.update(restored)
+        #expect(renamed.conflicts.isEmpty && renamed.project.layout.panes[0].tabs.map(\.title) == ["build", "web", "guide"])
+        #expect(renamed.project.layout.panes[0].tabs.map(\.image) == [here, away, nil])
+        #expect(renamed.project.layout.panes[0].tabs.map { $0.background?.terminalOpacity } == [0.4, 0.3, nil])
+    }
+
+    /// Another Mac's Tab, or one that this Mac couldn't see before, shows up in the open Session.
+    @Test func aTabThatAppearsHasItsSavedBackground() throws {
+        let away = ProjectTabImage.custom(digest: String(repeating: "c", count: 64), name: "away")
+        var (web, docs) = (Self.web, Self.docs)
+        web.background = look(0.4)
+        (docs.background, docs.image) = (look(0.3), away)
+        let w = try World([.terminal(tabs: [Self.build, web, docs])])
+        defer { w.tearDown() }
+        let (start, slots, terminals) = try w.started()
+        let arrangement = RunArrangement.initial(for: start.definition, layout: start.layout)
+        let session = try w.opened([slots[0]], [terminals[0]], arrangement: arrangement)
+        let downloads = w.store.tabImageDownloads.count
+        let added = Fixtures.running("x")
+        for (slot, info) in [(slots[1], terminals[1]), (added, Self.info("t-x", "web", folder: Self.root0 + "/src")), (slots[2], terminals[2])] {
+            w.store.addTab(for: slot, info: info, origins: arrangement.origins, places: slots + [added], to: session, pin: "aa11")
+        }
+        #expect(opacities(session) == [[nil, nil, 0.4, nil, 0.3]])
+        #expect(tabs(session).map(\.pendingTabImage) == [nil, nil, nil, away] && w.store.tabImageDownloads.count == downloads, "no image is asked for")
+        let update = try w.update(session)
+        #expect(try update.conflicts.isEmpty && !update.project.isDifferent(from: ProjectDraft.normalized(w.stored())))
+    }
+
+    /// Closed here, changed in the saved Project meanwhile, and brought back: an Update must not take it for a Tab
+    /// whose background the user removed.
+    @Test func aTabThatComesBackHasWhatTheSessionGaveIt() throws {
+        var web = Self.web
+        web.background = look(0.4)
+        let w = try World([.terminal(tabs: [Self.build, web, Self.docs])])
+        defer { w.tearDown() }
+        let (start, slots, terminals) = try w.started()
+        let arrangement = RunArrangement.initial(for: start.definition, layout: start.layout)
+        let session = try w.opened(slots, terminals, arrangement: arrangement)
+        session.tree.allPanes[0].removeTab(id: tabs(session)[1].id)
+        var changed = try w.stored()
+        changed.layout.root = changed.layout.root.mappingPanes { _, pane in
+            var pane = pane
+            pane.tabs[1].startupCommand = "npm run dev"
+            return pane
+        }
+        try w.store.projectStore.upsert(changed)
+        w.store.addTab(for: slots[1], info: terminals[1], origins: arrangement.origins, places: slots, to: session, pin: "aa11")
+        #expect(opacities(session) == [[nil, nil, nil, 0.4]])
+        let update = try w.update(session)
+        #expect(!update.conflicts.isEmpty || update.project.layout.panes[0].tabs.first { $0.title == "web" }?.background == web.background)
+    }
+
+    /// After an Update from an attached Session it follows the saved backgrounds, as one that was started here.
+    @Test func aSavedBackgroundIsFollowedAfterAnUpdate() throws {
+        let w = try World([.terminal(tabs: [Self.build, Self.web, Self.docs])]) { project in
+            project.layout.root = project.layout.root.mappingPanes { _, pane in
+                var pane = pane
+                pane.tabs[1].background = TerminalBackgroundSettings(imagePath: nil, terminalOpacity: 0.4)
+                return pane
+            }
+        }
+        defer { w.tearDown() }
+        let (start, slots, terminals) = try w.started()
+        let session = try w.opened(slots, terminals, arrangement: RunArrangement.initial(for: start.definition, layout: start.layout))
+        tabs(session)[2].titleOverride = "guide"
+        let model = w.editor(session)
+        #expect(model.openConflicts.isEmpty && model.save() != nil)
+        #expect(tabs(session).map { $0.projectBackgroundSeed?.value?.terminalOpacity } == [nil, 0.4, nil])
+        let previous = try w.stored()
+        var changed = previous
+        changed.layout.root = changed.layout.root.mappingPanes { _, pane in
+            var pane = pane
+            pane.tabs[1].background = TerminalBackgroundSettings(imagePath: nil, terminalOpacity: 0.7)
+            return pane
+        }
+        _ = w.store.applyProjectSlotBackgrounds(previous: previous, saved: changed, to: session)
+        #expect(tabs(session)[1].backgroundOverride?.terminalOpacity == 0.7)
     }
 
     @Test func updateRightAfterAnAttachChangesNothing() throws {
@@ -674,6 +834,8 @@ struct RunSessionTests {
         var kinds: [Int: Int] = [:], unasked = 0, relaunches = 0
         // Its own, so that the rounds stay the same without it.
         var appearing = RunningProjectRandom(state: 1132), appeared = 0
+        var arranging = RunningProjectRandom(state: 1134), looked = 0
+        var returning = RunningProjectRandom(state: 11341), returned = 0
         for round in 0..<230 {
             // What is saved.
             var number = 0
@@ -736,6 +898,10 @@ struct RunSessionTests {
                 default: break
                 }
             }
+            // Rearranged since the start, by a Batty that says where the Tabs came from.
+            if kind >= 2, arrangement?.saved == nil, arranging.chance(70) {
+                arrangement?.saved = RunArrangement.initial(for: start.definition, layout: project.layout).saved
+            }
             var splits = random.chance(15) ? 0 : Int.max
             if kind == 1, random.chance(30) {
                 var changed = project
@@ -749,6 +915,7 @@ struct RunSessionTests {
                 slots, infos, arrangement: arrangement, start: kind <= 1 ? start : nil, isRun: kind != 4,
                 canSplit: { splits -= 1; return splits >= 0 }) else { throw Unexpected() }
 
+            if kind >= 2, tabs(session).contains(where: { $0.backgroundOverride != nil }) { looked += 1 }
             let stored = ProjectDraft.normalized(try w.stored())
             let untouched = try w.update(session)
             #expect(untouched.conflicts.isEmpty && !untouched.project.isDifferent(from: stored), "round \(round): an attach is no change")
@@ -845,6 +1012,14 @@ struct RunSessionTests {
                 }
                 try maybeRelaunch(at: 1 + step)
                 _ = maybeAppear()
+                // Start Project Again brings back what was closed.
+                if session.run != nil, let gone = closed.subtracting(touched).sorted().randomElement(using: &returning), running.contains(gone),
+                   let slot = slots.first(where: { $0.slot == start.definition.origins[gone].slot }), let info = infos.first(where: { $0.id == slot.terminal }) {
+                    returned += 1
+                    closed.remove(gone)
+                    w.store.addTab(for: slot, info: info, origins: arrangement?.origins ?? [:], places: slots, to: session, pin: "aa11")
+                    #expect(tabs(session).contains { index($0) == gone })
+                }
                 let update = try w.update(session)
                 guard update.conflicts.isEmpty, !lostUnstarted else { break }
                 var kept = update.project.layout.panes.flatMap(\.tabs)
@@ -888,7 +1063,7 @@ struct RunSessionTests {
                 }
             }
         }
-        #expect(kinds.count == 5 && unasked > 100 && relaunches > 100 && appeared > 100, "\(unasked) \(relaunches) \(appeared)")
+        #expect(kinds.count == 5 && unasked > 100 && relaunches > 100 && appeared > 100 && looked > 30 && returned > 15, "\(unasked) \(relaunches) \(appeared) \(looked) \(returned)")
     }
 
     // MARK: - The old way

@@ -78,8 +78,8 @@ struct ProjectStartAgainTests {
         }
 
         /// The server's Mac restarts. Its terminals are gone, and the Tabs notice.
-        func restartServer(tabsNotice: Bool = true) async throws {
-            servers.put(try await EndToEndHarness(permissions: permissions, runs: true, runsFile: file, after: harness))
+        func restartServer(tabsNotice: Bool = true, keepsRecords: Bool = false) async throws {
+            servers.put(try await EndToEndHarness(permissions: permissions, runs: true, runsFile: file, after: harness, keepsRecords: keepsRecords))
             guard tabsNotice else { return }
             for tab in store.windows.flatMap(\.sessions).filter({ $0.projectID == w.id }).flatMap({ $0.tree.allPanes }).flatMap(\.tabs) where tab.isRemote {
                 see(tab, .stopped(.gone))
@@ -885,7 +885,7 @@ struct ProjectStartAgainTests {
             try await addTab(f, session)
             let places = tabs(session).map(\.runSlot)
             if !hasSession { try f.w.first.close(session) }
-            try await f.restartServer()
+            try await f.restartServer(keepsRecords: true)
             await f.open()
             let question = try #require(f.questions.first)
             #expect(f.changes.isEmpty && f.w.first.trusts.isEmpty && f.starts.isEmpty && f.opens.isEmpty)
@@ -894,8 +894,8 @@ struct ProjectStartAgainTests {
             try await f.confirm()
             let opened = try f.result(), run = try await f.run()
             #expect(opened.wasCreated != hasSession && (opened.session === session) == hasSession && !opened.attached && opened.note == nil)
-            // Belfry has the last name in the lost terminal's record, and this second server has no records.
-            #expect(names(opened.session) == ["Server", "Tests", "Shell", hasSession ? "Extra" : nil] && tabs(opened.session).map(\.runSlot) == places)
+            // The run has no name for the last one. Belfry has it in the lost terminal's record.
+            #expect(names(opened.session) == ["Server", "Tests", "Shell", "Extra"] && tabs(opened.session).map(\.runSlot) == places)
             #expect(run.slots.compactMap(\.terminal) == terminals(opened.session) && opened.session.run?.runID == run.id)
             #expect(f.typed == ProjectRunOpenWorld.typed && f.starts.count == 1 && f.w.first.sessions.count == 1 && f.w.first.armed == 0)
             #expect(f.store.pendingStartupOpens.isEmpty && f.store.pendingStartsAgain.isEmpty && isFree(f))
@@ -1434,6 +1434,94 @@ struct ProjectStartAgainTests {
         }
     }
 
+    /// The saved backgrounds that an attach shows are nothing unsaved, also after an Update.
+    /// `isCopied`: the user gave another Tab the same one, and that isn't saved.
+    @Test(arguments: [(false, false), (true, false), (false, true)])
+    func aBattyCallReplacesAnAttachedSessionWithSavedBackgrounds(updated: Bool, isCopied: Bool) async throws {
+        var saved = ProjectRunOpenWorld.tabs
+        saved[1].background = TerminalBackgroundSettings(imagePath: nil, terminalOpacity: 0.4)
+        try await withOpen(tabs: saved) { f, started in
+            try f.w.first.close(started)
+            await f.open()
+            let session = try f.result().session
+            #expect(session !== started && tabs(session).map { $0.backgroundOverride?.terminalOpacity } == [nil, 0.4, nil])
+            if updated {
+                let model = ProjectEditorViewModel(store: f.store.projectStore, initialSelection: nil, folders: .allPresent(), backgrounds: f.store.projectBackgrounds)
+                ProjectEditorWindowController.connectSaves(of: model, to: f.store)
+                tabs(session)[2].titleOverride = "Notes"
+                model.requestNavigation(.newDraft(SaveSessionAsProject.draft(for: session, destination: .update(f.w.id), store: f.store)))
+                #expect(model.save() != nil)
+            }
+            if isCopied { tabs(session)[2].setBackgroundOverride(tabs(session)[1].backgroundOverride) }
+            await end(f, session)
+            await f.open(fromCli: true)
+            try await f.trust()
+            let new = try f.result().session
+            #expect(new !== session && f.w.first.sessions.count == (isCopied ? 2 : 1) && f.w.first.sessions.contains { $0 === session } == isCopied)
+        }
+    }
+
+    /// Closed with ⌘W and brought back by Start Project Again, in a Session that was started here or attached.
+    @Test(arguments: [false, true], [false, true]) func aTabThatComesBackHasItsSavedBackground(attached: Bool, isAlone: Bool) async throws {
+        var saved = ProjectRunOpenWorld.tabs
+        saved[1].background = TerminalBackgroundSettings(imagePath: nil, terminalOpacity: 0.4)
+        try await withOpen(permissions: [.controlOwn, .observeLocal], tabs: saved) { f, started in
+            var session = started
+            if attached {
+                try f.w.first.close(started)
+                await f.open()
+                session = try f.result().session
+            }
+            await f.w.close(tabs(session)[1])
+            if !isAlone { await f.w.close(tabs(session)[1]) }
+            try await f.restartServer()
+            await f.startAgain(session)
+            try await f.confirm()
+            let back = try #require(tabs(session).first { $0.titleOverride == "Tests" })
+            #expect(tabs(session).count == 3 && back.backgroundOverride?.terminalOpacity == 0.4)
+            let stored = ProjectDraft.normalized(try f.w.stored())
+            for name in [nil, "Notes"] {
+                if let name { tabs(session)[0].titleOverride = name }
+                let update = try f.w.update(session)
+                let kept = update.project.layout.panes.flatMap(\.tabs).first { $0.title == "Tests" }?.background
+                #expect(!update.conflicts.isEmpty || kept == stored.layout.panes[0].tabs[1].background, "\(update.project.layout)")
+            }
+        }
+    }
+
+    // MARK: - End Project
+
+    /// Belfry ends a lost run at once, whatever its members, and throws its arrangement away. So no End may
+    /// reach one: not from a question that was up when the server restarted, nor from an open Session or `batty`.
+    @Test func aLostProjectIsNeverEnded() async throws {
+        try await withOpen { f, session in
+            let key = ProjectRunKey(projectID: f.w.id, pin: f.w.pin)
+            @MainActor func end(_ confirm: () async throws -> Void) async throws -> ProjectRunProblem? {
+                var told: [ProjectRunProblem?] = []
+                f.store.projectRunClock = PollClock()
+                f.store.requestEndProject(key, from: session.id) { told.append($0) }
+                await awaitTaskBounded(f.store.projectEndTask)
+                try await confirm()
+                #expect(told.count == 1)
+                return told.first ?? nil
+            }
+            let asked = try await end {
+                let question = try #require(f.store.windows.flatMap(\.pendingProjectEnds).first)
+                try await f.restartServer(tabsNotice: false)
+                f.store.confirmProjectEnd(questionID: question.id)
+                await awaitTaskBounded(f.store.projectEndTask)
+            }
+            #expect(asked?.text == "Nothing was ended.")
+            #expect(try await end {}?.text == "Nothing was ended.")
+            for isForced in [false, true] {
+                #expect(await f.store.endProjectForProgram(key, name: "Batty", on: RemoteServerRef(pin: f.w.pin, name: "cameron"), isForced: isForced) == .outcome(.notRunning))
+            }
+            let run = try await f.run()
+            #expect(!f.w.calls.kinds.contains("runEnd") && run.state == .lost && run.arrangement != nil)
+            #expect(f.w.first.sessions.contains { $0 === session })
+        }
+    }
+
     // MARK: - What others need
 
     /// The server keeps no labels for a start from the arrangement.
@@ -1447,6 +1535,31 @@ struct ProjectStartAgainTests {
             #expect(made.count == 4 && made.allSatisfy { $0.labels[ProjectSlotRequest.projectLabel] == f.w.id.uuidString.lowercased() })
             #expect(made.map { $0.labels[ProjectSlotRequest.slotLabel] } == ["0.0", "0.1", "0.2", nil], "one added with ⌘T is no saved Tab")
             #expect(made.allSatisfy { $0.tags == BelfryTerminalTags.project(named: "Batty") && $0.labels[ProjectRunOpenState.startLabel] != nil })
+        }
+    }
+
+    /// Another Mac wrote the arrangement since, with a Tab from ⌘T between the saved ones.
+    @Test func aTabFromCommandTIsNotLabelledAsASavedOne() async throws {
+        try await withOpen { f, session in
+            try await addTab(f, session)
+            #expect(tabs(session).map(\.isAddedToRun) == [false, false, false, true])
+            let run = try await f.run(), slots = run.slots.map(\.slot)
+            var arrangement = try #require(run.arrangement.flatMap(RunArrangement.init(decoding:)))
+            arrangement.root = .terminals(.init(slots: [slots[3], slots[1], slots[0], slots[2]]))
+            let put = RunArrangementPut(arrangement: try #require(arrangement.encoded()), ifRevision: run.arrangementRevision, writeId: "w")
+            guard case .success = await f.harness.call(.runPutArrangement(f.harness.target, projectID: f.w.id.uuidString.lowercased(), put)) else { throw CancellationError() }
+            try await f.restartServer(keepsRecords: true)
+            await f.startAgain(session)
+            try await f.confirm()
+            let labels = Dictionary(uniqueKeysWithValues: await f.harness.provider.terminals().map { ($0.id, $0.labels[ProjectSlotRequest.slotLabel]) })
+            #expect(tabs(session).map { $0.remote?.terminalID.flatMap { labels[$0] } ?? nil } == ["0.0", "0.1", "0.2", nil])
+            // The restart gave its terminal the labels of a started one, and it still counts as added.
+            try f.w.first.close(session)
+            await f.open()
+            let again = try f.result().session
+            #expect(again !== session && tabs(again).map(\.runSlot) == [slots[3], slots[1], slots[0], slots[2]])
+            #expect(tabs(again).map(\.isAddedToRun) == [true, false, false, false])
+            #expect(names(again) == ["Extra", "Tests", "Server", "Shell"])
         }
     }
 
