@@ -1,0 +1,138 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$BELFRY_TERMINAL_ID\" ] || exit 0; { belfry info | grep -Eq '^attention: (approval: (wants to use a tool|has a plan to approve)|question: (asks a question|a tool asks for input))$' && belfry attention --level none; printf '{\"state\":\"idle\"}' | belfry status --schema batty.agent/1 --set -; } >/dev/null 2>&1; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$BELFRY_TERMINAL_ID\" ] || exit 0; { belfry attention --level none; printf '{\"state\":\"busy\",\"at\":\"%s\"}' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" | belfry status --schema batty.agent/1 --set -; } >/dev/null 2>&1; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$BELFRY_TERMINAL_ID\" ] || exit 0; { belfry attention --level question --reason \"asks a question\"; } >/dev/null 2>&1; exit 0",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "ExitPlanMode",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$BELFRY_TERMINAL_ID\" ] || exit 0; { belfry attention --level approval --reason \"has a plan to approve\"; } >/dev/null 2>&1; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$BELFRY_TERMINAL_ID\" ] || exit 0; { belfry info | grep -Eq '^attention: (approval: (wants to use a tool|has a plan to approve)|question: (asks a question|a tool asks for input))$' && belfry attention --level none; printf '{\"state\":\"busy\",\"at\":\"%s\"}' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" | belfry status --schema batty.agent/1 --set -; } >/dev/null 2>&1; exit 0",
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$BELFRY_TERMINAL_ID\" ] || exit 0; { belfry info | grep -Eq '^attention: (approval: (wants to use a tool|has a plan to approve)|question: (asks a question|a tool asks for input))$' && belfry attention --level none; printf '{\"state\":\"busy\",\"at\":\"%s\"}' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" | belfry status --schema batty.agent/1 --set -; } >/dev/null 2>&1; exit 0",
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$BELFRY_TERMINAL_ID\" ] || exit 0; { belfry attention --level approval --reason \"wants to use a tool\"; } >/dev/null 2>&1; exit 0",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "elicitation_dialog|elicitation_url_dialog",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$BELFRY_TERMINAL_ID\" ] || exit 0; { belfry attention --level question --reason \"a tool asks for input\"; } >/dev/null 2>&1; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$BELFRY_TERMINAL_ID\" ] || exit 0; { belfry info | grep -Eq '^attention: (approval: (wants to use a tool|has a plan to approve)|question: (asks a question|a tool asks for input))$' && belfry attention --level none; printf '{\"state\":\"idle\",\"at\":\"%s\"}' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" | belfry status --schema batty.agent/1 --set -; } >/dev/null 2>&1; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$BELFRY_TERMINAL_ID\" ] || exit 0; { belfry info | grep -Eq '^attention: (approval: (wants to use a tool|has a plan to approve)|question: (asks a question|a tool asks for input))$' && belfry attention --level none; printf '{\"state\":\"idle\"}' | belfry status --schema batty.agent/1 --set -; } >/dev/null 2>&1; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$BELFRY_TERMINAL_ID\" ] || exit 0; { belfry info | grep -Eq '^attention: (approval: (wants to use a tool|has a plan to approve)|question: (asks a question|a tool asks for input))$' && belfry attention --level none; printf '{\"state\":\"idle\"}' | belfry status --schema batty.agent/1 --set -; } >/dev/null 2>&1; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "matcher": "logout|prompt_input_exit|other",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$BELFRY_TERMINAL_ID\" ] || exit 0; { belfry attention --level none; belfry status --clear; } >/dev/null 2>&1; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

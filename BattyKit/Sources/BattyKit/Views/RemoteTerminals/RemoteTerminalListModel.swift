@@ -235,6 +235,7 @@ final class RemoteTerminalListModel {
             ?? [terminal.workingDirectory, runs].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
         let isLost = lostAt != nil
         let heldByOtherProgram = RemoteAttachRole.control(of: terminal, myKeyHash: access.deviceKeyHash, myClient: access.clientName) == .otherProgram
+        let reported = agentName == nil || isStale ? nil : RemoteAgentStatus.of(terminal, now: now)
         let status = isLost
             ? lostPhrase(serverName: server.name)
             : isStale
@@ -242,7 +243,7 @@ final class RemoteTerminalListModel {
             : disconnected
             ? disconnectedStatus(terminal, projectName: projectName, now: now)
             : agentName != nil
-            ? agentStatus(terminal, openTab: openTab, heldByOtherProgram: heldByOtherProgram, needsYou: group == .needsYou, now: now)
+            ? agentStatus(terminal, reported: reported, openTab: openTab, heldByOtherProgram: heldByOtherProgram, needsYou: group == .needsYou, now: now)
             : statusPhrase(terminal, openTab: openTab, heldByOtherProgram: heldByOtherProgram, now: now)
         let name = agentName ?? RemoteTerminalRegistry.name(of: terminal)
         let isStartedFromMine = RemoteTerminalOwnership.isStartedFromMine(terminal, myKeyHash: access.deviceKeyHash)
@@ -275,7 +276,7 @@ final class RemoteTerminalListModel {
             isDisconnected: disconnected,
             isStartedFromMine: isStartedFromMine,
             serverName: server.name,
-            tooltip: tooltipLines(terminal, name: name, statusLine: fullLine, started: started, now: now).joined(separator: "\n"),
+            tooltip: tooltipLines(terminal, name: name, statusLine: fullLine, reported: reported != nil, started: started, now: now).joined(separator: "\n"),
             accessibilityLabel: spoken.joined(separator: ", "),
             accessibilityValue: identityLines(terminal).joined(separator: ", ")
         )
@@ -314,9 +315,10 @@ final class RemoteTerminalListModel {
     }
 
     /// `statusLine`: a disconnected or agent row's line in full, which the row
-    /// cuts at its end. `started`: who started it and when, if the row doesn't say.
-    static func tooltipLines(_ terminal: TerminalInfo, name: String, statusLine: String? = nil, started: String? = nil, now: Date) -> [String] {
-        var lines = [statusLine, started].compactMap { $0 }
+    /// cuts at its end. `reported`: that line has the agent's own word for how it is.
+    /// `started`: who started it and when, if the row doesn't say.
+    static func tooltipLines(_ terminal: TerminalInfo, name: String, statusLine: String? = nil, reported: Bool = false, started: String? = nil, now: Date) -> [String] {
+        var lines = [statusLine, reported ? RemoteTerminalListStrings.reportedByAgent : nil, started].compactMap { $0 }
         if name != terminal.title, !terminal.title.isEmpty { lines.append(RemoteTerminalListStrings.tooltipTitle(terminal.title)) }
         lines += identityLines(terminal)
         if terminal.columns > 0, terminal.rows > 0 {
@@ -351,17 +353,24 @@ final class RemoteTerminalListModel {
     }
 
     /// How an agent is, first, since the row cuts the line at its end. Its
-    /// program says what it asks for; the rest is the server's. One that ended
+    /// program says what it asks for, else whether it is busy or idle
+    /// (`reported`); the rest is the server's. One that ended
     /// asks for nothing, though the server keeps what it last asked.
-    static func agentStatus(_ terminal: TerminalInfo, openTab: OpenRemoteTab?, heldByOtherProgram: Bool = false, needsYou: Bool = false, now: Date) -> String {
+    static func agentStatus(_ terminal: TerminalInfo, reported: RemoteAgentStatus? = nil, openTab: OpenRemoteTab?, heldByOtherProgram: Bool = false, needsYou: Bool = false, now: Date) -> String {
         let lead: String? = switch terminal.state {
         case .exited(let code): endedPhrase(code)
-        case .running: RemoteTerminalListStrings.attention(terminal.attention) ?? RemoteTerminalListStrings.agentRunning
+        case .running: RemoteTerminalListStrings.attention(terminal.attention) ?? reported.map(RemoteTerminalListStrings.reported) ?? RemoteTerminalListStrings.agentRunning
         case .unknown: RemoteTerminalListStrings.attention(terminal.attention)
         }
-        let last = terminal.lastOutputAt.map { RemoteTerminalListStrings.lastOutput(RemoteTerminalListStrings.relative($0, to: now)) }
+        var finished: String?
+        var last: String? = terminal.lastOutputAt.map { RemoteTerminalListStrings.lastOutput(RemoteTerminalListStrings.relative($0, to: now)) }
             ?? RemoteTerminalListStrings.started(RemoteTerminalListStrings.relative(terminal.createdAt, to: now))
-        return [needsYou ? RemoteTerminalListStrings.agentLead : nil, lead, last,
+        if case .idle(let at?)? = reported {
+            finished = RemoteTerminalListStrings.finished(RemoteTerminalListStrings.relative(at, to: now))
+            // Ending a turn prints too; only later output says something new.
+            if (terminal.lastOutputAt ?? at).timeIntervalSince(at) < 60 { last = nil }
+        }
+        return [needsYou ? RemoteTerminalListStrings.agentLead : nil, lead, finished, last,
                 terminal.isLive ? controlPhrase(terminal, openTab: openTab, heldByOtherProgram: heldByOtherProgram) : nil]
             .compactMap { $0 }.joined(separator: " · ")
     }

@@ -670,6 +670,65 @@ struct RemoteTerminalListModelTests {
             == "Agent · Needs you · last output 12 minutes ago")
     }
 
+    private static func reporting(_ body: String, schema: String = RemoteAgentStatus.schema, lastOutput: TimeInterval? = -120, state: TerminalState = .running,
+                                  attention: TerminalAttention = .none, controller: String? = nil) -> TerminalInfo {
+        var info = A.agent(state: state, lastOutput: lastOutput, attention: attention, controller: controller)
+        info.status = TerminalStatus(schema: schema, body: body)
+        return info
+    }
+
+    private static func busy(_ at: TimeInterval) -> String { RemoteAgentStatusTests.body("busy", at) }
+    private static func idle(_ at: TimeInterval) -> String { RemoteAgentStatusTests.body("idle", at) }
+
+    @Test func busyLeadsTheLine() {
+        let row = agentRow(Self.reporting(Self.busy(-300), controller: "MacBook Pro"))
+        #expect(row.statusLine == "Busy · last output 2 minutes ago · Controlled from MacBook Pro")
+        #expect(row.accessibilityLabel.contains("on gordon, Busy, last output 2 minutes ago, "))
+        #expect(row.tooltip.components(separatedBy: "\n").prefix(3)
+            == [row.statusLine, "Busy and Idle are what the agent reports", "Started from another terminal · started 1 hour ago"])
+    }
+
+    @Test func idleSaysSinceWhen() {
+        #expect(agentRow(Self.reporting(Self.idle(-125))).statusLine == "Idle · finished 2 minutes ago")
+        #expect(agentRow(Self.reporting(Self.idle(-720), controller: "MacBook Pro")).statusLine
+            == "Idle · finished 12 minutes ago · last output 2 minutes ago · Controlled from MacBook Pro")
+        #expect(agentRow(Self.reporting(#"{"state":"idle"}"#)).statusLine == "Idle · last output 2 minutes ago")
+        #expect(agentRow(Self.reporting(#"{"state":"idle"}"#, lastOutput: nil)).statusLine == "Idle · started 1 hour ago")
+    }
+
+    @Test func attentionWinsOverBusy() {
+        let row = agentRow(Self.reporting(Self.busy(-300), attention: TerminalAttention(level: .approval)), group: .needsYou)
+        #expect(row.statusLine == "Agent · Needs approval · last output 2 minutes ago")
+        #expect(!row.tooltip.contains("reports"))
+    }
+
+    /// Word for word the row of the same agent without a status.
+    @Test func whatIsntAStatusReadsAsWithoutOne() {
+        func reads(_ info: TerminalInfo, _ line: String, sourceLocation: SourceLocation = #_sourceLocation) {
+            var plain = info
+            plain.status = nil
+            let row = agentRow(info), without = agentRow(plain)
+            #expect(row.statusLine == line, sourceLocation: sourceLocation)
+            #expect([row.statusLine, row.tooltip, row.accessibilityLabel] == [without.statusLine, without.tooltip, without.accessibilityLabel], sourceLocation: sourceLocation)
+        }
+        reads(Self.reporting(Self.busy(-300), schema: "agora.agent/1"), "Running · last output 2 minutes ago")
+        reads(Self.reporting(#"{"state":"You control"}"#), "Running · last output 2 minutes ago")
+        reads(Self.reporting(Self.busy(-840), lastOutput: -840), "Running · last output 14 minutes ago")
+        reads(Self.reporting(Self.busy(-300), state: .exited(code: 1)), "Ended (exit 1) · last output 2 minutes ago")
+        reads(Self.reporting(Self.idle(-300), state: .exited(code: 0)), "Ended (exit 0) · last output 2 minutes ago")
+    }
+
+    /// Only an agent that its starter named, and only while its server answers.
+    @Test func aStatusChangesNoOtherRow() {
+        var unnamed = Self.reporting(Self.busy(-300))
+        unnamed.labels[RemoteNamedAgent.label] = nil
+        let row = agentRow(unnamed, group: .others)
+        #expect(!row.statusLine.contains("Busy") && !row.tooltip.contains("reports"))
+        let away = agentRow(Self.reporting(Self.busy(-300)), isStale: true)
+        #expect(away.status == "checking\u{2026}")
+        #expect(!away.tooltip.contains("reports"))
+    }
+
     /// Neither its labels nor its reason say anything about control.
     @Test func whoControlsIsTheServersWord() {
         let line = "Running · last output 12 minutes ago"

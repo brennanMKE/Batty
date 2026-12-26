@@ -105,6 +105,8 @@ The list is up to a minute old while it is closed, and there is no bell for it. 
 
 To make an agent appear here, start it from inside a remote terminal that this Mac opened: `belfry create --as-parent --label agent=<name> -- <command>`.
 
+**Busy** means that the agent works on something, **Idle** that it waits for its next instruction: both come from the agent, if it reports them, for example with the Claude Code hooks in [`docs/agent-status.md`](https://github.com/brennanMKE/Batty/blob/main/docs/agent-status.md) of Batty's repository.
+
 ## After a relaunch
 
 If **Keep terminals running when Batty quits** is on in **Settings › Advanced › Terminals**, remote Tabs come back after Batty relaunches, in the same Pane and position, and reconnect in the role they had. All of them reconnect, a few at a time, not only those on screen, so bells, notifications and requests from their programs reach you before you open the Tab. What rang while Batty was closed is in the Bell Feed, as long as the server still has that output; the time shown is that of the terminal's last output. A program isn't resized until you do. If another client took control while Batty was closed, the Tab comes back as an observer. Take Control and Observe Only change the role a Tab comes back in. A terminal that ended or is gone shows that when you open its Tab, even after several relaunches. Once you have seen it, the Tab isn't reopened. A server you removed shows as not paired. With either setting off, remote Tabs aren't reopened; open them again from Show Remote Terminals.

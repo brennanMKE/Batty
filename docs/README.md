@@ -290,6 +290,9 @@ top-level project documents at the repo root (`PRD.md`, `Concepts.md`,
   deterministic recipes for agents: target-resolution precedence, topology
   discovery, exit-code handling, and creating a project Session followed by
   right-hand command Panes without racing the one-way `batty new` URL event.
+- [`agent-status.md`](agent-status.md) — how an agent that another agent started says **Busy**
+  or **Idle** in the Remote Terminals list (#1311): the status `batty.agent/1`, when Batty
+  believes it, and the Claude Code hooks that post it (`claude-code-agent-hooks.json`).
 - [`beta-demo-script.md`](beta-demo-script.md) — a runnable walkthrough of the
   CLI / agentic-workflow / view-type surface for Beta testing, using
   `batty-beta` so Prod is never touched. Written from source and unit tests;

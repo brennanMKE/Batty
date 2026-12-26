@@ -74,6 +74,21 @@ nonisolated enum RemoteTerminalListStrings {
         String(localized: "Running", comment: "Remote Terminals list: status of an agent's terminal that runs, when nothing more is known")
     }
 
+    static func reported(_ status: RemoteAgentStatus) -> String {
+        switch status {
+        case .busy: String(localized: "Busy", comment: "Remote Terminals list: status of an agent's terminal, as the agent reports it: it works on something")
+        case .idle: String(localized: "Idle", comment: "Remote Terminals list: status of an agent's terminal, as the agent reports it: it waits for its next instruction")
+        }
+    }
+
+    static func finished(_ relative: String) -> String {
+        String(localized: "finished \(relative)", comment: "Remote Terminals list: when an idle agent finished its last turn, e.g. 'finished 12 minutes ago'")
+    }
+
+    static var reportedByAgent: String {
+        String(localized: "Busy and Idle are what the agent reports", comment: "Remote Terminals list tooltip: the status Busy or Idle comes from the agent, not from the server")
+    }
+
     static var agentLead: String {
         String(localized: "Agent", comment: "Remote Terminals list: under Needs You, begins the status line of an agent's terminal")
     }
