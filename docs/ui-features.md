@@ -1712,15 +1712,15 @@ unchanged; these are the ones they do not cover):
 | Trust sheet, Open Without Running, Run Commands, remembered approval, edited command | `ProjectsStartupTests.testTrustSheetGatesStartupCommandsAndRemembersApproval` |
 | Waiting indicator for a shell that never reports OSC 7 (`/bin/sh`), Run Now, Dismiss (#0479) | `ProjectsStartupTests.testShellThatNeverReportsShowsWaitingIndicatorWithRunNowAndDismiss` |
 | File ▸ Open Project ▸ Projects..., Window menu entry | `ProjectsEditorTests.testFileMenuProjectsOpensTheEditorOnTheStoredProjects` |
-| Projects... selects the Session's Project, browse state for a plain Session | `ProjectsEditorTests.testFileMenuProjectsSelectsTheCurrentSessionsProject`, `...OpensInBrowseStateForAPlainSession` |
+| Projects... selects the Session's Project, browse state for a plain Session | `ProjectsAuxiliaryOpenTests.testProjectsFromSettingsOpensTheEditorOnTheTargetSessionsProject`, `ProjectsEditorTests.testBrowseNewProjectButtonStartsADraft`; `ProjectFileMenuModelTests` (BattyKit) |
 | Projects... with Settings key | `ProjectsAuxiliaryOpenTests.testProjectsFromSettingsOpensTheEditorOnTheTargetSessionsProject` |
 | Create, Save, Open, Tab directory | `ProjectsEditorTests.testEditorCreatesAProjectAndOpenOpensIt` |
-| Revert leaves the store unchanged and the window open | `ProjectsEditorTests.testRevertLeavesTheStoredProjectUnchanged` |
+| Revert leaves the store unchanged and the window open | `ProjectEditorSaveTests` (BattyKit); the button: `ProjectsEditorTests.testCommandSSavesAndEscapeLeavesTheEditorOpen` |
 | ⌘S saves, Escape does nothing in the editor (#0654) | `ProjectsEditorTests.testCommandSSavesAndEscapeLeavesTheEditorOpen` |
 | Trust sheet: Escape cancels the open, Return runs nothing (#0654) | `ProjectsStartupTests.testTrustSheetEscapeCancelsTheOpenAndReturnRunsNothing` |
 | Sidebar Save as Project, round trip, equal sizes | `ProjectsEditorTests.testSidebarSaveAsProjectRoundTripsTheSessionShape` |
-| Commands-off hint follows the toggle | `ProjectsEditorTests.testCommandsOffHintTracksTheToggleWhenCommandsExist` |
-| Save Session as Project draft has the run toggle on | `ProjectsEditorTests.testSavedSessionProjectHasTheRunToggleOn` |
+| Commands-off hint follows the toggle | `ProjectEditorShownStateTests` (BattyKit); the toggle: `ProjectsEditorTests.testBackgroundRowOpensTheSheetShowingFollow` |
+| Save Session as Project draft has the run toggle on | `SaveSessionAsProjectEntryTests` (BattyKit), `ProjectsEditorTests.testSidebarSaveAsProjectRoundTripsTheSessionShape` |
 | Palette Save Session as Project... | `ProjectsEditorTests.testCommandPaletteSaveSessionAsProjectOpensTheEditor` |
 | `batty project list` / `open` | `ProjectsCLITests.testProjectListShowsSeededProjectsAndOpenMarker` |
 | Every Projects entry point is present: Sidebar button, File items, palette rows | `ProjectsOpenTests.testEveryProjectsEntryPointIsPresent` |

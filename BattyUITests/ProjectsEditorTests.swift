@@ -33,40 +33,6 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         closeMenus(app)
     }
 
-    private func secondProject() throws -> [String: Any] {
-        ProjectFixture.project(
-            name: "Second", root: try makeDirectory("second-root"), layout: ProjectFixture.terminal(), preset: "singlePane"
-        )
-    }
-
-    @MainActor
-    func testFileMenuProjectsSelectsTheCurrentSessionsProject() throws {
-        let (app, _) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
-
-        openThroughPicker("Existing", in: app)
-        XCTAssertNotNil(waitForSessions(named: "Existing").first, "the Project did not open")
-        openEditorFromFileMenu(in: app)
-        XCTAssertTrue(
-            waitFor({ (self.element("project-editor.name", in: app).value as? String) == "Existing" }, timeout: 5),
-            "the editor did not select the current Session's Project"
-        )
-        XCTAssertFalse(element("project-editor.browse", in: app).exists, "the editor opened in browse state")
-    }
-
-    @MainActor
-    func testFileMenuProjectsOpensInBrowseStateForAPlainSession() throws {
-        let (app, _) = try launchApp(projects: [try existingProject(), try secondProject()])
-        defer { app.terminate() }
-
-        openEditorFromFileMenu(in: app)
-        assertBrowseState(in: app)
-        XCTAssertFalse(paneCard(1, in: app).exists, "the browse state shows a Project's layout")
-        XCTAssertFalse(element("project-editor.name", in: app).exists, "the browse state shows a Project's fields")
-        selectProjectInEditor(named: "Second", in: app)
-        XCTAssertFalse(element("project-editor.browse", in: app).exists)
-    }
-
     @MainActor
     func testBrowseNewProjectButtonStartsADraft() throws {
         let (app, _) = try launchApp(projects: [try existingProject()])
@@ -120,19 +86,6 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         sheet.buttons["Discard Changes"].click()
         XCTAssertTrue(element("project-editor.list.row.new", in: app).waitForExistence(timeout: 5), "Cmd-N did not start a New Project")
         XCTAssertEqual(BattyCLI.topology()?.sessions.count, 0, "Cmd-N opened a Session")
-    }
-
-    @MainActor
-    func testReopeningProjectsKeepsTheCurrentDraft() throws {
-        let (app, _) = try launchApp(projects: [try existingProject(), try secondProject()])
-        defer { app.terminate() }
-
-        openEditorFromFileMenu(in: app)
-        selectProjectInEditor(named: "Second", in: app)
-        replaceText(in: "project-editor.name", with: "Second Edited", app: app)
-        openEditorFromFileMenu(in: app)
-        XCTAssertFalse(app.sheets.firstMatch.waitForExistence(timeout: 1), "reopening asked about unsaved changes")
-        XCTAssertEqual(element("project-editor.name", in: app).value as? String, "Second Edited")
     }
 
     @MainActor
@@ -210,55 +163,14 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
             "Command-S did not save: \(element("project-editor.save-error", in: app).debugDescription)"
         )
         XCTAssertTrue(editorWindow(in: app).exists, "Command-S closed the editor")
-    }
 
-    /// Saving never needs the root folder to be on this Mac.
-    @MainActor
-    func testAProjectWhoseFolderIsMissingCanBeRenamed() throws {
-        let gone = try makeDirectory("unplugged-root")
-        let project = ProjectFixture.project(name: "Unplugged", root: gone, layout: ProjectFixture.terminal(), preset: "singlePane")
-        try FileManager.default.removeItem(at: gone)
-        let (app, _) = try launchApp(projects: [project])
-        defer { app.terminate() }
-
-        openEditorFromFileMenu(in: app)
-        click("project-editor.list.row.Unplugged", in: app)
-        replaceText(in: "project-editor.name", with: "Unplugged Renamed", app: app)
-        click("project-editor.save", in: app)
-
-        XCTAssertTrue(
-            waitFor({ ProjectFixture.names(in: self.storeFile) == ["Unplugged Renamed"] }, timeout: 10),
-            "Save did not save a Project whose folder is missing: \(element("project-editor.save-error", in: app).debugDescription)"
-        )
-        XCTAssertEqual(ProjectFixture.read(storeFile)?.first?["rootPath"] as? String, project["rootPath"] as? String)
-    }
-
-    @MainActor
-    func testRevertLeavesTheStoredProjectUnchanged() throws {
-        let (app, _) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
-
-        openEditorFromFileMenu(in: app)
-        click("project-editor.list.row.Existing", in: app)
         let revert = element("project-editor.revert", in: app)
-        XCTAssertTrue(revert.waitForExistence(timeout: 5), "no Revert button in the editor footer")
-        XCTAssertFalse(revert.isEnabled, "Revert is enabled before any edit")
-        replaceText(in: "project-editor.name", with: "Existing Changed", app: app)
+        XCTAssertTrue(waitFor({ !revert.isEnabled }, timeout: 5), "Revert is enabled without an edit")
+        click("project-editor.color.teal", in: app)
         XCTAssertTrue(waitFor({ revert.isEnabled }, timeout: 5), "an edit did not enable Revert")
         revert.click()
-
-        XCTAssertTrue(
-            waitFor({ (self.element("project-editor.name", in: app).value as? String) == "Existing" }, timeout: 5),
-            "Revert did not restore the stored name"
-        )
-        XCTAssertTrue(editorWindow(in: app).exists, "Revert closed the editor")
-        XCTAssertEqual(ProjectFixture.names(in: storeFile), ["Existing"], "Revert wrote the edit to the store")
-        closeEditor(in: app)
-
-        openThroughPicker("Existing", in: app)
-        let session = try XCTUnwrap(waitForSessions(named: "Existing").first)
-        XCTAssertEqual(try XCTUnwrap(BattyCLI.topology()).session(session.id)?.panes.count, 2, "the reopened Project lost its layout")
-        XCTAssertTrue(BattyCLI.topology()?.sessions.contains { $0.name == "Existing Changed" } != true)
+        XCTAssertTrue(waitFor({ !revert.isEnabled }, timeout: 5), "Revert did not take the edit back")
+        XCTAssertEqual(ProjectFixture.read(storeFile)?.first?["color"] as? Int, 0, "Revert wrote the edit to the store")
     }
 
     // MARK: - 6. Save Session as Project
@@ -294,129 +206,32 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
 
         waitForRowTint("Board", "teal", in: app)
         XCTAssertTrue(waitFor({ (ProjectFixture.read(self.storeFile)?.first?["color"] as? Int) == 4 }, timeout: 5), "the stored color is not teal")
-    }
 
-    @MainActor
-    func testSavingInTheQuestionBeforeAnUpdateKeepsTheSymbol() throws {
-        let board = ProjectFixture.project(name: "Board", root: try makeDirectory("board-root"), layout: ProjectFixture.terminal(), preset: "singlePane", symbol: "terminal")
-        let (app, _) = try launchApp(projects: [board])
-        defer { app.terminate() }
-
-        openThroughPicker("Board", in: app)
-        openEditorFromFileMenu(in: app)
-        selectProjectInEditor(named: "Board", in: app)
-        dismissBanners(in: app)
-        let symbol = element("project-editor.symbol", in: app)
-        XCTAssertTrue(symbol.waitForExistence(timeout: 5))
-        symbol.click()
-        XCTAssertTrue(element("project-editor.symbol.chip", in: app).waitForExistence(timeout: 5), "the Symbol picker did not open")
-        app.typeText("flame.circle.fill\n")
-        XCTAssertTrue(waitFor({ (symbol.value as? String) == "flame.circle.fill" }, timeout: 5), "the Symbol button reads \(String(describing: symbol.value))")
-
-        let windowMenu = openMenu("Window", in: app)
-        let contentItem = menuItem("Board", in: windowMenu)
-        XCTAssertTrue(contentItem.waitForExistence(timeout: 5), "the Window menu does not list the content window: \(menuTitles(windowMenu))")
-        contentItem.click()
-        BattyUITestHarness.sessionRow(named: "Board", in: app).rightClick()
+        // Update takes the Session as it is now to the editor.
+        closeEditor(in: app)
+        let session = try XCTUnwrap(waitForSessions(named: "Board").first)
+        BattyCLI.runExpectingSuccess(["pane", "split", "--view", "system-metrics", "--pane", try XCTUnwrap(session.panes.first).id.uuidString])
+        row.rightClick()
         let update = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Update \u{201C}Board")).firstMatch
         XCTAssertTrue(update.waitForExistence(timeout: 5), "the Sidebar menu has no Update item")
         update.click()
-
-        let sheet = editorWindow(in: app).sheets.firstMatch
-        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "Update with unsaved edits did not ask")
-        sheet.buttons["Save"].click()
-        XCTAssertTrue(waitFor({ (ProjectFixture.read(self.storeFile)?.first?["symbolName"] as? String) == "flame.circle.fill" }, timeout: 10), "Save in the question did not store the symbol")
-        XCTAssertTrue(waitFor({ (symbol.value as? String) == "flame.circle.fill" }, timeout: 5), "the update shows \(String(describing: symbol.value))")
-
+        XCTAssertTrue(paneCard(2, in: app).waitForExistence(timeout: 10), "the update does not show the Session's new Pane")
         let save = element("project-editor.save", in: app)
         XCTAssertTrue(waitFor({ save.isEnabled }, timeout: 10), "the update can't be saved")
         save.click()
         XCTAssertTrue(waitFor({ !save.isEnabled }, timeout: 10), "the update was not saved")
-        XCTAssertEqual(ProjectFixture.read(storeFile)?.first?["symbolName"] as? String, "flame.circle.fill", "the update put the old symbol back")
-    }
+        let stored = try XCTUnwrap(ProjectFixture.read(storeFile)?.first)
+        let root = (stored["layout"] as? [String: Any])?["root"] as? [String: Any]
+        XCTAssertEqual((root?["children"] as? [[String: Any]])?.count, 2, "the new Pane was not stored")
+        XCTAssertEqual(stored["color"] as? Int, 4, "the update put the old color back")
 
-    /// The Tab is added with the CLI while the Session is open, which keeps its
-    /// own Tabs and is then older than the Project.
-    @MainActor
-    func testUpdateFromAnOlderSessionKeepsATabAddedMeanwhile() throws {
-        let board = ProjectFixture.project(name: "Board", root: try makeDirectory("board-root"), layout: ProjectFixture.terminal(), preset: "singlePane", symbol: "terminal")
-        let (app, _) = try launchApp(projects: [board])
-        defer { app.terminate() }
-        openThroughPicker("Board", in: app)
-        XCTAssertNotNil(BattyCLI.waitForTopology(timeout: 10) { $0.sessions.contains { $0.name == "Board" } }, "Board did not open")
-
-        let layout = #"{"preset":"singlePane","panes":[{"kind":"terminal","tabs":[{},{"title":"server"}]}]}"#
-        _ = BattyCLI.runExpectingSuccess(["project", "edit", "Board", "--layout-json", layout])
-        BattyUITestHarness.sessionRow(named: "Board", in: app).rightClick()
-        let update = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Update \u{201C}Board")).firstMatch
-        XCTAssertTrue(update.waitForExistence(timeout: 5), "the Sidebar menu has no Update item")
-        update.click()
-
-        XCTAssertTrue(element("project-editor.changed", in: app).waitForExistence(timeout: 10), "the update doesn't say that the Project was changed")
-        let save = element("project-editor.save", in: app)
-        XCTAssertTrue(waitFor({ save.isEnabled }, timeout: 10), "the update can't be saved")
-        save.click()
-        XCTAssertTrue(waitFor({ !save.isEnabled }, timeout: 10), "the update was not saved")
-        let root = (ProjectFixture.read(storeFile)?.first?["layout"] as? [String: Any])?["root"] as? [String: Any]
-        let tabs = (root?["pane"] as? [String: Any])?["tabs"] as? [[String: Any]]
-        XCTAssertEqual(tabs?.map { $0["title"] as? String }, [nil, "server"], "the update removed the Tab")
-    }
-
-    @MainActor
-    private func openEditor(onNew name: String) throws -> XCUIApplication {
-        let board = ProjectFixture.project(name: name, root: try makeDirectory("board-root"), layout: ProjectFixture.terminal(), preset: "singlePane", symbol: "terminal")
-        let (app, _) = try launchApp(projects: [board])
-        openEditorFromFileMenu(in: app)
-        selectProjectInEditor(named: name, in: app)
-        dismissBanners(in: app)
-        return app
-    }
-
-    @MainActor
-    func testAChangeFromTheCLIShowsInTheOpenEditor() throws {
-        let app = try openEditor(onNew: "Board")
-        defer { app.terminate() }
-        let name = element("project-editor.name", in: app)
-
-        _ = BattyCLI.runExpectingSuccess(["project", "edit", "Board", "--name", "From the CLI"])
-        XCTAssertTrue(waitFor({ (name.value as? String) == "From the CLI" }, timeout: 10), "the editor shows \(String(describing: name.value))")
-        XCTAssertFalse(element("project-editor.changed", in: app).exists, "an unedited Project shows the line above the header")
-        XCTAssertFalse(element("project-editor.save", in: app).isEnabled, "the change from the CLI counts as an edit")
-
-        click("project-editor.color.teal", in: app)
-        _ = BattyCLI.runExpectingSuccess(["project", "edit", "From the CLI", "--name", "Again"])
-        XCTAssertTrue(waitFor({ (name.value as? String) == "Again" }, timeout: 10))
-        XCTAssertTrue(element("project-editor.changed", in: app).waitForExistence(timeout: 5), "an edited Project doesn't say that it was changed")
-        click("project-editor.save", in: app)
-        XCTAssertTrue(waitFor({ (ProjectFixture.read(self.storeFile)?.first?["color"] as? Int) == 4 }, timeout: 5))
-        XCTAssertEqual(ProjectFixture.names(in: storeFile), ["Again"])
-    }
-
-    /// Also through the unsaved-changes question, whose Save leads to the
-    /// second one.
-    @MainActor
-    func testChangingTheSameNameTwiceAsksBeforeSaving() throws {
-        let app = try openEditor(onNew: "Board")
-        defer { app.terminate() }
-        replaceText(in: "project-editor.name", with: "Mine", app: app)
-        _ = BattyCLI.runExpectingSuccess(["project", "edit", "Board", "--name", "Theirs"])
-        XCTAssertTrue(element("project-editor.changed", in: app).waitForExistence(timeout: 10))
-
-        let sheet = editorWindow(in: app).sheets.firstMatch
-        click("project-editor.save", in: app)
-        XCTAssertTrue(sheet.buttons["Keep Mine"].waitForExistence(timeout: 10), "Save did not ask")
-        XCTAssertTrue(sheet.buttons["Use the Saved Ones"].exists)
-        sheet.buttons["Cancel"].click()
-        XCTAssertTrue(waitFor({ !sheet.exists }, timeout: 10))
-        XCTAssertEqual(ProjectFixture.names(in: storeFile), ["Theirs"], "Cancel saved")
-
-        click("project-editor.new-project", in: app)
-        XCTAssertTrue(sheet.buttons["Discard Changes"].waitForExistence(timeout: 10), "New Project did not ask")
-        sheet.buttons["Save"].click()
-        XCTAssertTrue(sheet.buttons["Keep Mine"].waitForExistence(timeout: 10), "Save in the first question did not lead to the second")
-        sheet.buttons["Keep Mine"].click()
-        XCTAssertTrue(waitFor({ ProjectFixture.names(in: self.storeFile) == ["Mine"] }, timeout: 10), "Keep Mine did not save")
-        XCTAssertTrue(waitFor({ (self.element("project-editor.name", in: app).value as? String) != "Mine" }, timeout: 5), "New Project did not follow")
+        closeEditor(in: app)
+        row.rightClick()
+        let saveAsNew = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Save as New Project")).firstMatch
+        XCTAssertTrue(saveAsNew.waitForExistence(timeout: 5), "the Sidebar menu has no Save as New Project")
+        saveAsNew.click()
+        XCTAssertTrue(element("project-editor.list.row.new", in: app).waitForExistence(timeout: 10), "Save as New Project did not start a new Project")
+        XCTAssertEqual(ProjectFixture.names(in: storeFile), ["Board"], "the draft was stored before Save")
     }
 
     @MainActor
@@ -471,10 +286,12 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
 
         let name = try XCTUnwrap(element("project-editor.name", in: app).value as? String)
         XCTAssertFalse(name.isEmpty)
+        XCTAssertTrue(isChecked(element("project-editor.run-commands", in: app)), "the captured draft starts with the run toggle off")
         let save = element("project-editor.save", in: app)
         XCTAssertTrue(waitFor({ save.isEnabled }, timeout: 10), "Save stayed disabled: \(element("project-editor.save-error", in: app).debugDescription)")
         save.click()
         XCTAssertTrue(waitFor({ ProjectFixture.names(in: self.storeFile) == [name] }, timeout: 10), "Save did not store \(name)")
+        XCTAssertEqual(ProjectFixture.read(storeFile)?.first?["runStartupCommandsOnOpen"] as? Bool, true)
         closeEditor(in: app)
 
         closeSession(built.id)
@@ -503,118 +320,6 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         let reopenedWidths = sized.session(reopened.id)?.panes.compactMap { $0.frame?.width } ?? []
         XCTAssertGreaterThan((reopenedWidths.max() ?? 0) - (reopenedWidths.min() ?? 0), 20, "the reopened Panes are equal; sizes were not restored")
         XCTAssertEqual(sized.session(reopened.id)?.panes.count, 3)
-    }
-
-    @MainActor
-    func testCommandsOffHintTracksTheToggleWhenCommandsExist() throws {
-        let withCommand = ProjectFixture.project(
-            name: "Commanded",
-            root: try makeDirectory("commanded-root"),
-            layout: ProjectFixture.terminal([ProjectFixture.tab(command: "claude")]),
-            runStartupCommands: false
-        )
-        let withoutCommand = ProjectFixture.project(
-            name: "Bare",
-            root: try makeDirectory("bare-root"),
-            layout: ProjectFixture.terminal(),
-            runStartupCommands: false
-        )
-        let (app, _) = try launchApp(projects: [withCommand, withoutCommand])
-        defer { app.terminate() }
-
-        openEditorFromFileMenu(in: app)
-        let hint = element("project-editor.commands-off-hint", in: app)
-
-        click("project-editor.list.row.Commanded", in: app)
-        XCTAssertTrue(hint.waitForExistence(timeout: 5), "commands with the toggle off show no hint")
-        click("project-editor.run-commands", in: app)
-        XCTAssertTrue(waitFor({ !hint.exists }, timeout: 5), "the hint stayed after the toggle was turned on")
-        click("project-editor.run-commands", in: app)
-        XCTAssertTrue(hint.waitForExistence(timeout: 5), "the hint did not return when the toggle went off again")
-
-        click("project-editor.list.row.Bare", in: app)
-        XCTAssertTrue(element("project-editor.run-commands", in: app).waitForExistence(timeout: 5))
-        XCTAssertTrue(waitFor({ !hint.exists }, timeout: 5), "a Project with no commands shows the hint")
-    }
-
-    @MainActor
-    func testFooterStaysInsideTheWindowWithACustomLayout() throws {
-        let custom = ProjectFixture.project(
-            name: "Custom",
-            root: try makeDirectory("custom-root"),
-            layout: ProjectFixture.terminal(),
-            runStartupCommands: false
-        )
-        let (app, _) = try launchApp(projects: [custom])
-        defer { app.terminate() }
-
-        openEditorFromFileMenu(in: app)
-        click("project-editor.list.row.Custom", in: app)
-        XCTAssertTrue(element("project-editor.layout.custom", in: app).waitForExistence(timeout: 5))
-
-        var window = app.windows["project-editor"]
-        if !window.exists {
-            window = app.windows.containing(.any, identifier: "project-editor.save").firstMatch
-        }
-        XCTAssertTrue(window.waitForExistence(timeout: 5), "no Project Editor window")
-        let windowFrame = window.frame
-        for id in ["project-editor.run-commands", "project-editor.open", "project-editor.revert", "project-editor.save"] {
-            let frame = element(id, in: app).frame
-            XCTAssertTrue(windowFrame.contains(frame), "\(id) at \(frame) is outside the window \(windowFrame)")
-        }
-    }
-
-    @MainActor
-    func testSavedSessionProjectHasTheRunToggleOn() throws {
-        let (app, _) = try launchApp(script: [["intent": "createSession", "name": "Toggled"]])
-        defer { app.terminate() }
-
-        let row = BattyUITestHarness.sessionRow(named: "Toggled", in: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
-        row.rightClick()
-        let saveItem = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Save as Project")).firstMatch
-        XCTAssertTrue(saveItem.waitForExistence(timeout: 5))
-        saveItem.click()
-
-        XCTAssertTrue(editorWindow(in: app).waitForExistence(timeout: 10))
-        let toggle = element("project-editor.run-commands", in: app)
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        XCTAssertTrue(isChecked(toggle), "the captured draft starts with the run toggle off")
-        let save = element("project-editor.save", in: app)
-        XCTAssertTrue(waitFor({ save.isEnabled }, timeout: 10))
-        save.click()
-        XCTAssertTrue(waitFor({ (ProjectFixture.read(self.storeFile) ?? []).count == 1 }, timeout: 10))
-        let stored = try XCTUnwrap(ProjectFixture.read(storeFile)?.first)
-        XCTAssertEqual(stored["runStartupCommandsOnOpen"] as? Bool, true)
-    }
-
-    /// The root starts as the first Tab's folder, which leaves the second Tab
-    /// outside until the folder above is typed.
-    @MainActor
-    func testTypingAHigherRootKeepsTheTabFolders() throws {
-        let root = try makeDirectory("folders-root")
-        for name in ["api", "web"] { _ = try makeDirectory(name, in: root) }
-        let tabs = ["api", "web"].map { ProjectFixture.tab(directory: $0) }
-        let project = ProjectFixture.project(name: "Folders", root: root, layout: ProjectFixture.terminal(tabs), preset: "singlePane")
-        let (app, _) = try launchApp(projects: [project])
-        defer { app.terminate() }
-
-        openThroughPicker("Folders", in: app)
-        XCTAssertNotNil(BattyCLI.waitForTopology(timeout: 10) { $0.sessions.contains { $0.name == "Folders" } }, "Folders did not open")
-        BattyUITestHarness.sessionRow(named: "Folders", in: app).rightClick()
-        let saveItem = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Save as New Project")).firstMatch
-        XCTAssertTrue(saveItem.waitForExistence(timeout: 5), "the Sidebar menu has no Save as New Project")
-        saveItem.click()
-
-        XCTAssertTrue(editorWindow(in: app).waitForExistence(timeout: 10))
-        let warning = element("project-editor.tab.2.directory.warning", in: app)
-        XCTAssertTrue(warning.waitForExistence(timeout: 5), "the Tab outside the root has no warning")
-        replaceText(in: "project-editor.root", with: root.path, app: app)
-        for (number, folder) in [(1, "api"), (2, "web")] {
-            let field = element("project-editor.tab.\(number).directory", in: app)
-            XCTAssertTrue(waitFor({ (field.value as? String) == folder }, timeout: 5), "Tab \(number) is in \(String(describing: field.value))")
-        }
-        XCTAssertFalse(warning.exists, "the warning stayed although the folder fits now")
     }
 
     // MARK: - 7. Command Palette
@@ -647,27 +352,16 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         let follow = app.buttons["project-background-sheet.follow"]
         XCTAssertTrue(follow.waitForExistence(timeout: 5), "the Background row did not open its sheet")
         XCTAssertEqual(follow.value as? String, "selected")
-        app.buttons["project-background-sheet.cancel"].click()
-    }
 
-    @MainActor
-    func testCustomBackgroundIsWrittenToTheProject() throws {
-        let (app, _) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
-
-        openEditorFromFileMenu(in: app)
-        selectProjectInEditor(named: "Existing", in: app)
-        click("project-editor.background.edit", in: app)
-        let custom = app.buttons["project-background-sheet.custom"]
-        XCTAssertTrue(custom.waitForExistence(timeout: 5))
-        custom.click()
+        app.buttons["project-background-sheet.custom"].click()
         app.buttons["project-background-sheet.done"].click()
+        click("project-editor.run-commands", in: app)
         click("project-editor.save", in: app)
-
         XCTAssertTrue(
             waitFor({ ProjectFixture.read(self.storeFile)?.first?["background"] != nil }, timeout: 10),
             "Save did not write the Project's background"
         )
+        XCTAssertEqual(ProjectFixture.read(storeFile)?.first?["runStartupCommandsOnOpen"] as? Bool, true, "the toggle did not reach the Project")
     }
 
     @MainActor
@@ -681,35 +375,8 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         let follow = app.buttons["project-tab-background-sheet.follow"]
         XCTAssertTrue(follow.waitForExistence(timeout: 5), "the Tab's Background row did not open its sheet")
         XCTAssertEqual(follow.value as? String, "selected")
-        app.buttons["project-tab-background-sheet.cancel"].click()
-    }
 
-    @MainActor
-    func testPaneBackgroundRowOpensThePaneSheet() throws {
-        let (app, _) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
-
-        openEditorFromFileMenu(in: app)
-        selectProjectInEditor(named: "Existing", in: app)
-        click("project-editor.pane.background.edit", in: app)
-        let follow = app.buttons["project-pane-background-sheet.follow"]
-        XCTAssertTrue(follow.waitForExistence(timeout: 5), "the Pane's Background row did not open its sheet")
-        XCTAssertEqual(follow.value as? String, "selected")
-        XCTAssertTrue(app.staticTexts["project-pane-background-sheet.source"].waitForExistence(timeout: 5))
-        app.buttons["project-pane-background-sheet.cancel"].click()
-    }
-
-    @MainActor
-    func testCustomTabBackgroundIsWrittenToTheProject() throws {
-        let (app, _) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
-
-        openEditorFromFileMenu(in: app)
-        selectProjectInEditor(named: "Existing", in: app)
-        click("project-editor.tab.1.background.edit", in: app)
-        let custom = app.buttons["project-tab-background-sheet.custom"]
-        XCTAssertTrue(custom.waitForExistence(timeout: 5))
-        custom.click()
+        app.buttons["project-tab-background-sheet.custom"].click()
         app.buttons["project-tab-background-sheet.done"].click()
         click("project-editor.save", in: app)
 
@@ -734,6 +401,21 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         )
     }
 
+    @MainActor
+    func testPaneBackgroundRowOpensThePaneSheet() throws {
+        let (app, _) = try launchApp(projects: [try existingProject()])
+        defer { app.terminate() }
+
+        openEditorFromFileMenu(in: app)
+        selectProjectInEditor(named: "Existing", in: app)
+        click("project-editor.pane.background.edit", in: app)
+        let follow = app.buttons["project-pane-background-sheet.follow"]
+        XCTAssertTrue(follow.waitForExistence(timeout: 5), "the Pane's Background row did not open its sheet")
+        XCTAssertEqual(follow.value as? String, "selected")
+        XCTAssertTrue(app.staticTexts["project-pane-background-sheet.source"].waitForExistence(timeout: 5))
+        app.buttons["project-pane-background-sheet.cancel"].click()
+    }
+
     // MARK: - Theme
 
     @MainActor
@@ -747,17 +429,7 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         let follow = app.buttons["project-theme-sheet.follow"]
         XCTAssertTrue(follow.waitForExistence(timeout: 5), "the Theme row did not open its sheet")
         XCTAssertEqual(follow.value as? String, "selected")
-        app.buttons["project-theme-sheet.cancel"].click()
-    }
 
-    @MainActor
-    func testDarkThemeIsWrittenToTheProject() throws {
-        let (app, _) = try launchApp(projects: [try existingProject()])
-        defer { app.terminate() }
-
-        openEditorFromFileMenu(in: app)
-        selectProjectInEditor(named: "Existing", in: app)
-        click("project-editor.theme.edit", in: app)
         let slot = app.radioButtons["Dark"]
         XCTAssertTrue(slot.waitForExistence(timeout: 5), "the Theme sheet has no Dark slot")
         slot.click()

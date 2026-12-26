@@ -428,13 +428,15 @@ struct ProjectEditorValidationTests {
         #expect(model.validationIssues.isEmpty)
     }
 
-    @Test func aLocalProjectWhoseFolderIsMissingCanBeRenamedAndRecolored() throws {
+    @Test func aLocalProjectWhoseFolderIsMissingCanBeRenamedAndRecolored() async throws {
         let fixture = try EditorFixture()
         var project = fixture.richProject()
         project.rootPath = fixture.base.appendingPathComponent("unplugged").path
         let store = fixture.store()
         try store.upsert(project)
         let model = fixture.model(store: store, selecting: project.id)
+        await model.folderCheck?.value
+        #expect(model.validate().warnings[.root] != nil, "the editor knows that the folder is missing")
         #expect(!model.isDirty)
 
         model.setName("Renamed")
@@ -1477,6 +1479,30 @@ struct ProjectEditorWindowTests {
         #expect(controller.model == nil)
     }
 
+    /// Projects… again while the editor is open.
+    @Test func reopeningKeepsTheDraft() throws {
+        let fixture = try EditorFixture()
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        let store = AppStateStore(
+            nameCache: SessionNameCache(fileURL: fixture.cacheFile),
+            preferences: testDefaults.defaults,
+            projectsFileURL: fixture.projectsFile)
+        let project = fixture.richProject()
+        try store.projectStore.upsert(project)
+        let controller = ProjectEditorWindowController()
+        defer { controller.window?.close() }
+        #expect(controller.prepare(store: store, selecting: project.id))
+        let model = try #require(controller.model)
+        model.setName("Edited")
+
+        #expect(controller.prepare(store: store))
+
+        #expect(controller.model === model)
+        #expect(model.selectedID == project.id && model.draft?.name == "Edited" && model.isDirty)
+        #expect(model.pendingNavigation == nil, "reopening asks nothing")
+    }
+
     @Test func aDraftHandedToTheEditorOpensAsAnUnsavedProject() throws {
         let fixture = try EditorFixture()
         let store = AppStateStore(nameCache: SessionNameCache(fileURL: fixture.cacheFile), projectsFileURL: fixture.projectsFile)
@@ -1709,6 +1735,14 @@ struct ProjectEditorThemeTests {
         #expect(model.draft?.theme == .both(known))
         model.setTheme(ThemePair(dark: nil, light: nil))
         #expect(model.draft?.theme == nil)
+    }
+
+    @Test func savingADarkThemeStoresItAlone() throws {
+        let fixture = try EditorFixture()
+        let model = try model(fixture, theme: nil)
+        model.setTheme(ThemePair(dark: known, light: nil))
+        let saved = try #require(model.save())
+        #expect(fixture.reloaded().project(id: saved.id)?.theme == ThemePair(dark: known, light: nil))
     }
 
     @Test func setThemeWithEqualValueDoesNotWrite() throws {

@@ -70,6 +70,23 @@ struct CapturedFoldersTests {
         #expect(saved.layout.panes[0].tabs.map(\.workingDirectory) == ["api", "web"])
     }
 
+    /// The same in the editor's fields.
+    @Test func theFieldsShowTheMeasuredFoldersWithoutTheWarning() async throws {
+        let world = try World()
+        let model = world.newProject(["proj/api", "proj/web"])
+        let warning = try #require(model.draft?.captureNotes[Self.tab(1)])
+        let snapshot = HeaderSnapshot(ProjectEditorView(model: model), size: CGSize(width: 1120, height: 1000))
+        defer { snapshot.probe.tearDown() }
+        await snapshot.probe.settleConverged()
+        #expect(snapshot.texts.contains { $0.characters == warning.count }, "\(snapshot.texts)")
+
+        model.setRootPath(world.proj)
+        await snapshot.probe.settleConverged()
+        let (api, web) = (try snapshot.field("api"), try snapshot.field("web"))
+        #expect(api.maxY < web.minY)
+        #expect(!snapshot.texts.contains { $0.characters == warning.count })
+    }
+
     @Test func typingTheRootLetterByLetterEndsTheSame() throws {
         let world = try World()
         let model = world.newProject(["proj/api", "proj/web"])
