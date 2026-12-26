@@ -7,8 +7,10 @@ import BelfryClient
 import BelfryIdentity
 import BelfryProtocol
 import BelfryServer
+import BelfryShell
 import Foundation
 import GatewayProtocol
+import HostProtocol
 import Testing
 
 /// One attach to an `InMemoryTestPTYProvider` terminal: a fixed replay and
@@ -17,6 +19,7 @@ nonisolated final class ScriptedTestAttachment: TerminalAttachment, @unchecked S
     let terminalID: String
     let replay: Data
     let replayEndOffset: UInt64?
+    let replayRestore: Data
     let grid: TerminalGrid
     let frames: AsyncStream<StreamFrame>
     /// Each frame Belfry forwards after `StreamGate`, in order.
@@ -27,11 +30,12 @@ nonisolated final class ScriptedTestAttachment: TerminalAttachment, @unchecked S
     private let lock = NSLock()
     private var currentRole: TerminalRole
 
-    init(terminalID: String, role: TerminalRole, replay: Data, replayEndOffset: UInt64?, grid: TerminalGrid) {
+    init(terminalID: String, role: TerminalRole, replay: Data, replayEndOffset: UInt64?, replayRestore: Data = Data(), grid: TerminalGrid) {
         self.terminalID = terminalID
         self.currentRole = role
         self.replay = replay
         self.replayEndOffset = replayEndOffset
+        self.replayRestore = replayRestore
         self.grid = grid
         (frames, continuation) = AsyncStream<StreamFrame>.makeStream()
     }
@@ -71,9 +75,13 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
         var replay: Data
         var outputOffset: UInt64
         var grid: TerminalGrid
+        /// The modes at the first byte of `replay`.
+        var modes = TerminalModes()
     }
 
     let tracksOutputOffsets: Bool
+    /// Listed as `stream.modes`: it follows the modes through the output that it doesn't keep.
+    var restoresModes: Bool { tracksOutputOffsets }
     /// Listed as `stream.ifUncontrolled`: an attach then takes only a terminal that nobody controls.
     /// Without it, every such attach finds another client in control.
     let attachesIfUncontrolled: Bool
@@ -148,12 +156,19 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     /// `shell` and `secrets` let a process of `shell` use the local tier's routes for it.
     func add(_ id: String, creator: TerminalCreator, replay: Data, outputOffset: UInt64, grid: TerminalGrid = TerminalGrid(columns: 80, rows: 24),
              shell: Int32? = nil, createdAt: Date = Date(timeIntervalSince1970: 1_800_000_000), secrets: ProcessSecrets? = nil,
-             labels: [String: String] = [:]) {
+             labels: [String: String] = [:], executable: String? = nil) {
         lock.withLock {
             self.secrets[id] = secrets
-            list.append(TerminalInfo(id: id, title: "zsh", pid: shell, createdAt: createdAt, columns: Int(grid.columns), rows: Int(grid.rows), creator: creator, labels: labels))
+            list.append(TerminalInfo(id: id, title: "zsh", pid: shell, createdAt: createdAt, columns: Int(grid.columns), rows: Int(grid.rows), creator: creator, labels: labels, executable: executable))
             scripts[id] = Script(replay: replay, outputOffset: outputOffset, grid: grid)
         }
+    }
+
+    /// As the shell provider with a buffer of `keeping` bytes, cut at a line, after the program printed `output`.
+    func add(_ id: String, creator: TerminalCreator, output: Data, keeping: Int, grid: TerminalGrid = TerminalGrid(columns: 80, rows: 24)) {
+        let kept = Data(output.suffix(keeping)), cut = Data(kept.dropFirst((kept.firstIndex(of: 0x0A) ?? -1) + 1))
+        add(id, creator: creator, replay: cut, outputOffset: UInt64(output.count), grid: grid, executable: "/bin/zsh")
+        lock.withLock { scripts[id]?.modes.feed(output.prefix(output.count - cut.count)) }
     }
 
     func outputOffset(of id: String) async -> UInt64? {
@@ -289,7 +304,8 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
             guard let script = scripts[id], list.contains(where: { $0.id == id }) else { throw PTYProviderError.notFound(id) }
             if list.contains(where: { $0.id == id && $0.state != .running }) { throw PTYProviderError.conflict("terminal \(id) has exited") }
             let attachment = ScriptedTestAttachment(terminalID: id, role: role, replay: script.replay,
-                                                    replayEndOffset: tracksOutputOffsets ? script.outputOffset : nil, grid: script.grid)
+                                                    replayEndOffset: tracksOutputOffsets ? script.outputOffset : nil,
+                                                    replayRestore: script.modes.restore, grid: script.grid)
             guard role == .controller else { return (attachment, nil) }
             let demoted = controllers[id]
             controllers[id] = attachment
@@ -1017,6 +1033,45 @@ nonisolated struct GatewayBelfryEndToEndTests {
         #expect(tab.bridge.snapshot.endedOutput == .complete)
         #expect(tab.sink.calls == drawn, "nothing was missed")
         #expect(harness.provider.attachments.buffered.isEmpty)
+        tab.bridge.close()
+        await harness.shutdown()
+    }
+
+    /// The real server keeps 64 KiB, and the program switched the screen before that. The modes
+    /// come with the reply, by way of the helper; without any on, the server's details tell that too.
+    @Test(arguments: [false, true])
+    func theModesOfATerminalSeenLateComeFromTheServer(isBackAtItsPrompt: Bool) async throws {
+        let harness = try await EndToEndHarness(tracksOutputOffsets: true)
+        guard case .success(.info(let info)) = await harness.call(.info(harness.target)) else {
+            Issue.record("expected info")
+            await harness.shutdown()
+            return
+        }
+        #expect(info.capabilities?.contains(ServerCapability.streamModes) == true)
+        #expect(harness.client.offers(ServerCapability.streamModes, pin: harness.target.pin))
+        var output = Data("$ vi\r\n\u{1B}[?1049h\u{1B}[?2004h\u{1B}[?1002h".utf8)
+        if isBackAtItsPrompt { output.append(Data("\u{1B}[?1002l\u{1B}[?2004l\u{1B}[?1049l".utf8)) }
+        output.append(Data(String(repeating: "text\r\n", count: 20_000).utf8))
+        harness.provider.add("t1", creator: harness.creator, output: output, keeping: 64 * 1024)
+        guard case .success(.terminals) = await harness.call(.terminals(harness.target, labels: [:])) else {
+            Issue.record("expected a list")
+            await harness.shutdown()
+            return
+        }
+        #expect(harness.client.namesProgram(terminalID: "t1", pin: harness.target.pin))
+        let tab = ObservingTab(harness)
+        #expect(await tab.settled() == .live(.observer))
+        guard case .replay(let drawn)? = tab.sink.calls.last else {
+            Issue.record("no replay in \(tab.sink.calls.count) calls")
+            await harness.shutdown()
+            return
+        }
+        var modes = OutputModeTracker()
+        modes.feed(drawn)
+        #expect(modes.alternateScreenActive == !isBackAtItsPrompt)
+        #expect(modes.modes.filter(\.value).keys.sorted() == (isBackAtItsPrompt ? [] : [1002, 2004]))
+        #expect(modes.modes[2004] != nil)
+        #expect(tab.bridge.persistedModes?.offset ?? 0 > UInt64(output.count - 64 * 1024))
         tab.bridge.close()
         await harness.shutdown()
     }

@@ -5,6 +5,7 @@ import BattyXPCCore
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
+import HostProtocol
 import Testing
 
 nonisolated final class FakeRemoteHandle: RemoteStreamHandle, @unchecked Sendable {
@@ -35,12 +36,19 @@ nonisolated final class FakeRemoteChannel: RemoteGatewayChannel, @unchecked Send
     }
 
     private let lock = NSLock()
-    private var currentStatus: GatewayClient.Status = .connected(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey, readsRawOutput: true))
+    private var currentStatus: GatewayClient.Status = .connected(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey, readsRawOutput: true, takesRunCalls: true))
     private var replies: (GatewayCall) -> Result<GatewayReply, GatewayCallError> = { _ in .success(.done) }
     let opens = AsyncMailbox<Open>()
     let calls = AsyncMailbox<GatewayCall>()
 
     func setStatus(_ status: GatewayClient.Status) { lock.withLock { currentStatus = status } }
+    /// What the server's details list, for `offers`.
+    /// `handedOver`: the server has the terminals from an older one, and names no program.
+    func offer(_ capabilities: Set<String>, handedOver: Bool = false) { lock.withLock { (offered, namesPrograms) = (capabilities, !handedOver) } }
+    private var offered: Set<String> = []
+    func offers(_ capability: String, pin: String) -> Bool { lock.withLock { offered.contains(capability) } }
+    private var namesPrograms = false
+    func namesProgram(terminalID: String, pin: String) -> Bool { lock.withLock { namesPrograms } }
     func reply(_ replies: @escaping (GatewayCall) -> Result<GatewayReply, GatewayCallError>) { lock.withLock { self.replies = replies } }
 
     /// Runs once, in the `count`th wait for the helper from now, before it is answered.
@@ -169,15 +177,16 @@ nonisolated struct RemoteTerminalBridgeTests {
     static let grid = TerminalGrid(columns: 100, rows: 30, pixelWidth: 800, pixelHeight: 600)
 
     final class Harness: @unchecked Sendable {
-        let channel = FakeRemoteChannel()
+        let channel: FakeRemoteChannel
         let sink = RecordingRemoteSink()
         let clock = TestClock()
         let states = AsyncMailbox<RemoteTerminalSnapshot>()
         let bridge: RemoteTerminalBridge
 
-        init(request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.clientName(for: .prod), isAgreed: Bool = false, isAgreedToControl: Bool = false) {
+        init(request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel = FakeRemoteChannel(), savedModes: SavedTerminalModes? = nil, controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.clientName(for: .prod), isAgreed: Bool = false, isAgreedToControl: Bool = false) {
+            self.channel = channel
             let states = states
-            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request, channel: channel, clock: clock, controls: controls, network: network, clientName: clientName, isAgreed: isAgreed, isAgreedToControl: isAgreedToControl) { states.put($0) }
+            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request, channel: channel, clock: clock, controls: controls, network: network, clientName: clientName, savedModes: savedModes, isAgreed: isAgreed, isAgreedToControl: isAgreedToControl) { states.put($0) }
             bridge.setSink(sink)
         }
 

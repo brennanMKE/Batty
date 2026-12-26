@@ -67,6 +67,12 @@
                 <li><strong>A New Remote Terminal survives a lost connection while it starts.</strong> The Tab gave up although
                 the server may have started the terminal. Now it finds that terminal, or asks for it again without
                 starting a second one, if the server has Belfry 0.4.1. (#1291)</li>
+                <li><strong>Pasting, the mouse and full-screen programs work in a remote terminal you attach late.</strong>
+                When a program had printed more than its server keeps, a new Tab, or one that was away for long, didn't know
+                that <code>vim</code> wanted the mouse and marked pastes, or still thought so after it had ended. Lines that
+                the program hasn't drawn again since can still be missing until it does. It needs Belfry 0.4.0 on the
+                server. A terminal that was already running when its server was updated to that keeps the modes Batty knows,
+                so pastes into it stay marked. (#1197)</li>
                 <li><strong>A remote Tab leaves a terminal to <code>belfry control</code>.</strong> When a Tab reconnected, it
                 took control from the <code>belfry</code> command on the same Mac. Now it watches until you choose Take
                 Control, if the server and the command have Belfry 0.4.2 or later. (#1306)</li>

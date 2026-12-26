@@ -56,6 +56,11 @@ assert helper.programs(PROCESSES + "   23    20 -htop\n", [10], [20]) == ["htop"
 assert helper.programs(PROCESSES + "   12    10 /usr/bin/login\n   13    12 -zsh\n   14    13 make\n", [10], [20]) == ["make"]
 assert helper.programs(PROCESSES, [], []) == []
 
+program, wrote = helper.Terminal.__new__(helper.Terminal), []
+program.write = wrote.append
+assert [program.do("editor", "300"), program.do("leave")] == [{}, {}]
+assert wrote[0].startswith("\x1b[?1049h") and sum(map(len, wrote[1:-2])) >= 300 and wrote[-2].endswith("editor-1\neditor-2\n") and wrote[-1].endswith("\x1b[?1049l")
+
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
     domain, saved = str(root / "settings"), root / "saved.plist"

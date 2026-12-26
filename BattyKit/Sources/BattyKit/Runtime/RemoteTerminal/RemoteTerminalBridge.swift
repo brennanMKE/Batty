@@ -35,10 +35,17 @@ nonisolated protocol RemoteGatewayChannel: Sendable {
     func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply
     /// Which start of the server answered last (`ServerInfo.instanceID`), if known.
     func lastInstanceID(pin: String) -> String?
+    /// Whether the server's details, as last heard here, list `capability`.
+    func offers(_ capability: String, pin: String) -> Bool
+    /// Whether the server, as last heard here, names the program that it
+    /// started in the terminal (`TerminalInfo.executable`).
+    func namesProgram(terminalID: String, pin: String) -> Bool
 }
 
 nonisolated extension RemoteGatewayChannel {
     func lastInstanceID(pin: String) -> String? { nil }
+    func offers(_ capability: String, pin: String) -> Bool { false }
+    func namesProgram(terminalID: String, pin: String) -> Bool { false }
 }
 
 nonisolated extension GatewayClient: RemoteGatewayChannel {
@@ -116,6 +123,10 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
 /// bells and notifications raised while it was away ring once. Likewise the
 /// clipboard: a screen drawn again has its old copies and reads taken out,
 /// while a copy in appended output runs, once.
+///
+/// When older output is lost, a server that follows the terminal's modes says
+/// what they were where its reply starts (`RemoteServerModes`), and the screen
+/// is put into them before the reply.
 ///
 /// An observer's replay is held at `replayEnd` until its surface has the
 /// controller's grid (`geometry`), so a full-screen program's screen isn't
@@ -436,6 +447,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var streamOffset: UInt64?
     /// The current stream's `replayPosition`; nil from a server that sends none.
     private var streamPosition: ReplayPosition?
+    /// The helper passes on what a server says about modes. One from before
+    /// Belfry 0.4 drops it, and silence then means nothing.
+    private var helperPassesModes = false
     /// The current stream's `refusal` frame, read by the `ended` that follows.
     private var streamRefusal: StreamRefusal?
     private var streamSentSavedOffset = false
@@ -2233,7 +2247,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private func attach(role: TerminalRole, ifUncontrolled: Bool = false) async {
         let status = await awaitHelper()
         let connected = if case .connected = status { true } else { false }
-        if case .connected(let ack) = status, case .ready(let key) = ack.key { lock.withLock { myKeyHash = key.pin } }
+        if case .connected(let ack) = status {
+            lock.withLock {
+                if case .ready(let key) = ack.key { myKeyHash = key.pin }
+                helperPassesModes = ack.takesRunCalls
+            }
+        }
         open(role: role, ifUncontrolled: ifUncontrolled, connected: connected)
     }
 
@@ -2449,10 +2468,20 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// would replace the program's saved cursor then.
     static let gapPrefix = Data("\u{18}\u{1B}[?2026l\u{1B}[?6l\u{1B}[r\u{1B}[1s\u{1B}[0m\u{1B}(B\u{0F}\u{1B}[22J\u{1B}[H".utf8)
 
+    /// Under the lock: what the server says about the modes at `position`.
+    private func serverModesLocked(_ position: ReplayPosition?) -> RemoteServerModes? {
+        guard let position, position.truncated else { return nil }
+        // Belfry names the program only of a terminal that it started itself,
+        // and has done so for a shorter time (0222) than it follows modes (0192).
+        let fromStart = terminalID.map { channel.namesProgram(terminalID: $0, pin: server.pin) } ?? false
+        return RemoteServerModes(position, fromStart: fromStart, tellsSilence: helperPassesModes && channel.offers(ServerCapability.streamModes, pin: server.pin))
+    }
+
     /// Follows a replay's `body`, which starts at `start`, and returns what
-    /// to draw. A gap keeps the modes the surface has. A new or reset surface
-    /// gets the ones known from before, unless the body ends before they were
-    /// read; else it starts with none.
+    /// to draw, for a server that says nothing about modes. A gap keeps the
+    /// modes the surface has. A new or reset surface gets the ones known from
+    /// before, unless the body ends before they were read; else it starts with
+    /// none.
     private static func trackReplay(_ tracker: inout OutputModeTracker?, saved: SavedTerminalModes?, body: Data, start: UInt64, gap: Bool) -> Data {
         if gap {
             tracker?.skip(to: start)
@@ -2493,6 +2522,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         var modes: OutputModeTracker?
         /// Bytes left out at the front, the rest of a string's payload.
         var skipped: Int
+        /// `data` begins with the modes that the server named.
+        var usesServerModes = false
     }
 
     /// A replay without its finished clipboard sequences, and `unseenFrom`
@@ -2517,8 +2548,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             modes?.feed(replay)
             return Reply(data: replay, unseenFrom: 0, modes: modes, skipped: 0)
         case .gap, .rebuild:
+            var usesServerModes = false
             var replay = if join == .gap { Self.gapPrefix } else { hasAttached ? Self.reset : Data() }
-            let prefix = replay.count
+            var prefix = replay.count
             // A server that cut its buffer at any byte (Belfry before
             // 642e03a) can start inside a string payload, which would
             // print as text. Only the string rule: a server that already
@@ -2526,7 +2558,16 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             // `streamOffset` counted every byte sent, so it stays exact.
             let skipped = (position?.start ?? 0) > 0 ? ReplayBoundary.dropCount(received, newlineFallback: false) : 0
             let body = Data(received.dropFirst(skipped))
-            if let start = position?.start {
+            let known = savedModes.map { OutputModeTracker($0) } ?? tracker
+            if let position, var told = serverModesLocked(position)?.tracker(at: position.start, end: position.end, known: known) {
+                if join == .gap { replay = told.opening(after: known, clearing: Self.gapPrefix) } else { replay.append(told.opening) }
+                prefix = replay.count
+                told.skip(to: position.start + UInt64(skipped))
+                told.feed(body)
+                modes = told
+                usesServerModes = true
+                replay.append(body)
+            } else if let start = position?.start {
                 replay.append(Self.trackReplay(&modes, saved: savedModes, body: body, start: start + UInt64(skipped), gap: join == .gap))
             } else {
                 modes = nil
@@ -2537,10 +2578,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 received: received.count, skipped: skipped, prefix: prefix)
             // All of it is new: a copy in it runs, as its bells ring.
             if join == .gap, unseenFrom != nil {
-                return Reply(data: replay, unseenFrom: unseenFrom, modes: modes, skipped: skipped)
+                return Reply(data: replay, unseenFrom: unseenFrom, modes: modes, skipped: skipped, usesServerModes: usesServerModes)
             }
             let quiet = Self.withoutClipboard(replay, unseenFrom: unseenFrom)
-            return Reply(data: quiet.data, unseenFrom: quiet.unseenFrom, modes: modes, skipped: skipped)
+            return Reply(data: quiet.data, unseenFrom: quiet.unseenFrom, modes: modes, skipped: skipped, usesServerModes: usesServerModes)
         }
     }
 
@@ -2678,11 +2719,16 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private func handle(_ frame: StreamFrame, sink: any RemoteSurfaceSink, generation: Int) {
         switch frame {
         case .replayPosition(let position):
+            // Counting on from such an offset would overflow.
+            guard position.start <= position.end, position.end <= UInt64(Int64.max) else {
+                logger.error("\(self.logLabel, privacy: .public) a replay position that can't be; ignored")
+                return
+            }
             lock.withLock {
                 guard isCurrentLocked(generation) else { return }
                 streamPosition = position
                 streamOffset = position.start
-                listener.startReplay(at: position)
+                listener.startReplay(at: position, serverModes: serverModesLocked(position))
                 guard listening == .none else { return }
                 // Only an offset this Tab saw can be missed; a first attach's 0 can't.
                 if streamSentSavedOffset, let since = streamSince {
@@ -2701,7 +2747,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             if listenReplayEnded(generation: generation) { return }
             deliveryLock.lock()
             defer { deliveryLock.unlock() }
-            let ready = lock.withLock { () -> (Data?, Int?, ReplayJoin, (TerminalGrid, any RemoteStreamHandle)?, RemoteTerminalSnapshot, Int)? in
+            let ready = lock.withLock { () -> (Data?, Int?, ReplayJoin, (TerminalGrid, any RemoteStreamHandle)?, RemoteTerminalSnapshot, Int, Bool)? in
                 guard isCurrentLocked(generation) else { return nil }
                 let join = Self.join(since: streamSince, sentSavedOffset: streamSentSavedOffset, position: streamPosition, received: pendingReplay.count)
                 let reply = replyLocked(pendingReplay, join: join, position: streamPosition, since: streamSince, sentSavedOffset: streamSentSavedOffset)
@@ -2761,9 +2807,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 takingControl = false
                 if role == .observer { lookUpControlLocked(generation: generation) } else { lookUpInputNotTypedLocked(generation: generation) }
                 let resize = role == .controller ? viewport.flatMap { grid in streamHandle.map { (grid, $0) } } : nil
-                return (holds ? nil : replay, unseenFrom, join, resize, snapshotLocked(), skipped)
+                return (holds ? nil : replay, unseenFrom, join, resize, snapshotLocked(), skipped, reply.usesServerModes)
             }
-            guard let (replay, unseenFrom, join, resize, snapshot, skipped) = ready else { return }
+            guard let (replay, unseenFrom, join, resize, snapshot, skipped, usesServerModes) = ready else { return }
+            if usesServerModes { logger.notice("\(self.logLabel, privacy: .public) modes from the server before the replay") }
             if skipped > 0 {
                 logger.notice("\(self.logLabel, privacy: .public) replay started inside a string payload; skipped \(skipped, privacy: .public) bytes")
             }

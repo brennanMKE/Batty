@@ -104,9 +104,9 @@ struct RemoteReconnectScreenTests {
         }
 
         /// The server's reply: everything printed from `start` on.
-        func reply(_ open: FakeRemoteChannel.Open, start: Int, truncated: Bool = false) {
+        func reply(_ open: FakeRemoteChannel.Open, start: Int, truncated: Bool = false, restore: String? = nil) {
             let dropped = truncated ? UInt64(start) - (open.since ?? 0) : 0
-            open.events(.frame(.replayPosition(ReplayPosition(start: UInt64(start), end: UInt64(printed.count), truncated: truncated, droppedBytes: dropped))))
+            open.events(.frame(.replayPosition(ReplayPosition(start: UInt64(start), end: UInt64(printed.count), truncated: truncated, droppedBytes: dropped, restore: restore))))
             let body = Data(printed.dropFirst(start))
             if !body.isEmpty { open.events(.frame(.replay(body))) }
             open.events(.frame(.replayEnd))

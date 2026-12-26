@@ -94,13 +94,16 @@ nonisolated struct RemoteOutputListener {
         missed = []
     }
 
-    mutating func startReplay(at position: ReplayPosition) {
+    /// `serverModes`: what the server says about the modes at `position.start`.
+    mutating func startReplay(at position: ReplayPosition, serverModes: RemoteServerModes? = nil) {
         replayBegan = true
         replayRings = isPlaced
         next = position.start
         // The server counts anew, so the saved offset means nothing.
         if let saved = savedReportedTo, saved > position.end { savedReportedTo = nil }
         let read = since
+        // Before the place moves on: it tells whether what is known is older.
+        if followsModes, let serverModes, let told = serverModes.tracker(at: position.start, end: position.end, known: modes) { modes = told }
         if modes == nil, followsModes { modes = OutputModeTracker() }
         if position.start > read {
             // The output in between is gone.
@@ -179,12 +182,12 @@ nonisolated struct RemoteOutputListener {
             }
         }
         var alerts: [(alert: TerminalAlert, end: UInt64)] = []
-        let start = scanner.position
         scanner.feed(unread) { alert, end in alerts.append((alert, end)) }
-        if next != nil {
-            // A replay can start before the saved modes, for its alerts.
-            if let known = modes?.position, known > start { unread = Data(unread.dropFirst(Int(clamping: known - start))) }
-            modes?.feed(unread)
+        if let next {
+            // A replay can start before the saved modes, for its alerts, and
+            // before what was read, when the server counts anew.
+            let start = next - UInt64(data.count)
+            if let known = modes?.position { modes?.feed(Data(data.dropFirst(Int(clamping: known - min(known, start))))) }
             offset = scanner.position
         }
         return alerts

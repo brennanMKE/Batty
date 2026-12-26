@@ -221,6 +221,17 @@ class Terminal:
         if command == "alert":
             self.write(f"\x1b]9;{words[0]}\x07")
             return {}
+        if command == "editor":
+            # A full-screen program that has printed `words[0]` bytes since its start.
+            self.write("\x1b[?1049h\x1b[?2004h")
+            line = "old-" + "x" * 95 + "\n"
+            for _ in range(int(words[0]) // len(line) + 1):
+                self.write(line)
+            self.write("\x1b[2J\x1b[Heditor-1\neditor-2\n")
+            return {}
+        if command == "leave":
+            self.write("\x1b[?2004l\x1b[?1049l")
+            return {}
         if command == "cursor":
             return self.cursor()
         if command == "stray":

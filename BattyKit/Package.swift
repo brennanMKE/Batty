@@ -213,6 +213,8 @@ let package = Package(
                 .product(name: "BelfryIdentity", package: "Belfry"),
                 .product(name: "BelfryClient", package: "Belfry"),
                 .product(name: "BelfryServer", package: "Belfry"),
+                // `TerminalModes` only; no test starts a shell with it.
+                .product(name: "BelfryShell", package: "Belfry"),
             ],
             resources: [
                 .copy("Fixtures"),

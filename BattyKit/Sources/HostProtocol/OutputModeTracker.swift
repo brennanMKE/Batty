@@ -12,13 +12,13 @@ public nonisolated struct OutputModeTracker: Sendable, Codable, Equatable {
     /// Modes re-asserted after a replay. Not 2026 (synchronized output: left
     /// on it would hold the screen) and not the alternate screen (entering it
     /// again would clear it).
-    public static let trackedModes: Set<Int> = [1, 7, 25, applicationKeypad, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 1015, 1016, 2004, 2031]
+    public static let trackedModes: Set<Int> = [1, 7, 9, 25, applicationKeypad, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 1015, 1016, 2004, 2031]
     /// DECNKM, which `ESC =` and `ESC >` also set and reset.
     private static let applicationKeypad = 66
     static let alternateScreenModes: Set<Int> = [47, 1047, 1049]
     /// Which mouse events are reported, and in which format. Within each
     /// group the last mode set or reset decides, whatever the others say.
-    private static let mouseEventModes: Set<Int> = [1000, 1002, 1003]
+    private static let mouseEventModes: Set<Int> = [9, 1000, 1002, 1003]
     private static let mouseFormatModes: Set<Int> = [1005, 1006, 1015, 1016]
     private static let maxParameters = 64
     private static let maxOSC = 4096
@@ -406,12 +406,7 @@ public nonisolated struct OutputModeTracker: Sendable, Codable, Equatable {
         // Known up to `start`, but inside a sequence: the terminal gets only the
         // end of that, so the modes go behind it.
         if position < start || (position == start && state == .ground) {
-            var restored = Data()
-            if alternateScreenActive {
-                if usesKitty { restored.append(Data(mainKitty.sequence.utf8)) }
-                restored.append(Data("\u{1B}[?1049h".utf8))
-            }
-            restored.append(Data(assertion.utf8))
+            let restored = opening
             if position < start { skip(to: start) }
             feed(reply)
             return restored + reply
@@ -420,6 +415,88 @@ public nonisolated struct OutputModeTracker: Sendable, Codable, Equatable {
         guard alternateScreenActive else { return asserted(reply) }
         let entry = Int(clamping: max(alternateScreenEnteredAt ?? 0, start) - start)
         return withAlternateScreen(Data(reply.dropFirst(entry)), after: Data(reply.prefix(entry)), entering: (alternateScreenEnteredAt ?? 0) < start)
+    }
+
+    /// What puts a terminal that shows an empty main screen into these modes.
+    public var opening: Data {
+        var text = ""
+        if alternateScreenActive {
+            if usesKitty { text += mainKitty.sequence }
+            text += "\u{1B}[?1049h"
+        }
+        return Data((text + assertion).utf8)
+    }
+
+    /// The modes a server follows and names when its reply starts later than
+    /// the terminal's first byte (Belfry's `TerminalModes`). It names those
+    /// that are on, so any other one of these is off.
+    static let serverModes: Set<Int> = [1, 9, applicationKeypad, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 2004]
+    /// Of the other tracked modes, those a new terminal has on.
+    private static let modesOnAtFirst: Set<Int> = [7, 25, 1007]
+
+    /// The modes at `position`, from the escape sequences `named` by a server.
+    /// Only modes are taken from them, and nothing of the text itself is ever
+    /// given to a terminal. `known` tells the modes that a server doesn't
+    /// follow. A program that has left the alternate screen since took them
+    /// with it: else a shell has no cursor, or gets color scheme reports as text.
+    public init(named: String, at position: UInt64, known: OutputModeTracker?) {
+        var read = OutputModeTracker()
+        read.feed(Data(named.utf8))
+        modes = read.modes
+        for mode in Self.serverModes where modes[mode] == nil { modes[mode] = false }
+        let hasLeft = known?.alternateScreenActive == true && !read.alternateScreenActive
+        for (mode, on) in known?.modes ?? [:] where !Self.serverModes.contains(mode) && modes[mode] == nil {
+            modes[mode] = hasLeft ? Self.modesOnAtFirst.contains(mode) : on
+        }
+        lastMouseEventMode = read.lastMouseEventMode
+        lastMouseFormatMode = read.lastMouseFormatMode
+        alternateScreenActive = read.alternateScreenActive
+        mainKitty = read.mainKitty
+        alternateKitty = read.alternateKitty
+        usesKitty = true
+        modifyOtherKeys = read.modifyOtherKeys ?? 0
+        title = known?.title
+        workingDirectory = known?.workingDirectory
+        self.position = position
+        changedAt = position
+    }
+
+    /// `known`, and what a server names besides. The rest stays as it is known,
+    /// for a server that may not know of everything that is on.
+    public init(adding named: String, at position: UInt64, to known: OutputModeTracker) {
+        let read = OutputModeTracker(named: named, at: position, known: nil)
+        self = known
+        skip(to: position)
+        changedAt = position
+        for (mode, on) in read.modes where on { modes[mode] = true }
+        lastMouseEventMode = read.lastMouseEventMode ?? lastMouseEventMode
+        lastMouseFormatMode = read.lastMouseFormatMode ?? lastMouseFormatMode
+        if read.alternateScreenActive, !alternateScreenActive {
+            alternateScreenActive = true
+            alternateScreenEnteredAt = nil
+        }
+        if read.mainKitty != KittyFlags() { mainKitty = read.mainKitty }
+        if read.alternateKitty != KittyFlags() { alternateKitty = read.alternateKitty }
+        usesKitty = usesKitty || mainKitty != KittyFlags() || alternateKitty != KittyFlags()
+        if let level = read.modifyOtherKeys, level != 0 { modifyOtherKeys = level }
+    }
+
+    /// What takes a terminal in the modes `old` into these, output in between
+    /// being lost; `clearing` moves the visible lines away. Lines of the main
+    /// screen stay in its history, so the alternate screen is left before
+    /// that. A program that has it still, or again, keeps the main screen behind it.
+    public func opening(after old: OutputModeTracker?, clearing: Data) -> Data {
+        let (enter, leave) = ("\u{1B}[?47h", "\u{1B}[?47l")
+        // CAN: the output may have stopped inside a sequence.
+        var text = "\u{18}"
+        if alternateScreenActive, let old, old.alternateScreenActive {
+            if old.mainKitty != mainKitty { text += leave + mainKitty.sequence + enter }
+            return Data(text.utf8) + clearing + Data(assertion.utf8)
+        }
+        // Size reports (2048) aren't tracked; they would be typed into the shell.
+        if old?.alternateScreenActive ?? true { text += "\u{1B}[?1049l\u{1B}[?2048l" }
+        if !alternateScreenActive, old.map({ $0.alternateKitty != alternateKitty }) ?? true { text += enter + alternateKitty.sequence + leave }
+        return Data(text.utf8) + clearing + opening
     }
 
     /// The modes for a file, nil while none was ever set.

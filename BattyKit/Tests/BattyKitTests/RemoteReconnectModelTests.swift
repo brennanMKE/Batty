@@ -3,6 +3,7 @@
 import AppKit
 @testable import BattyKit
 import BelfryProtocol
+import BelfryShell
 import Foundation
 import GatewayProtocol
 import GhosttyTerminal
@@ -235,6 +236,213 @@ struct RemoteReconnectModelTests {
         let leftover = !tracker.alternateScreenActive && tracker.alternateKitty.entries != [0]
         #expect(result.modes.dropLast(leftover ? 1 : 0) == expected.modes.dropLast(leftover ? 1 : 0), "SEED \(seed) from \(start) cut \(Self.around(stream, attach))")
         #expect(result.click == expected.click)
+    }
+
+    // MARK: - The modes a server names
+
+    /// Text and every mode that Belfry follows, switched on and off anywhere,
+    /// as programs do it: one mouse mode at a time, and no keyboard flags left
+    /// on an alternate screen that is closed.
+    static func everyMode(_ tokens: Int, _ random: inout Generator) -> Data {
+        var alternate = false
+        var mouse = (event: "1000", format: "1006")
+        var text = ""
+        for index in 0 ..< tokens {
+            switch Int.random(in: 0 ..< 14, using: &random) {
+            case 0 ..< 5: text += "line\(index)\r\n"
+            case 5, 6: text += "\u{1B}[?\(["1", "2004"].randomElement(using: &random)!)\(["h", "l"].randomElement(using: &random)!)"
+            case 7: text += ["\u{1B}=", "\u{1B}>"].randomElement(using: &random)!
+            case 8, 9:
+                text += "\u{1B}[?\(mouse.event)l"
+                mouse.event = ["9", "1000", "1002", "1003"].randomElement(using: &random)!
+                if Int.random(in: 0 ..< 3, using: &random) > 0 { text += "\u{1B}[?\(mouse.event)h" }
+            case 10:
+                text += "\u{1B}[?\(mouse.format)l"
+                mouse.format = ["1005", "1006", "1015", "1016"].randomElement(using: &random)!
+                if Bool.random(using: &random) { text += "\u{1B}[?\(mouse.format)h" }
+            case 11: text += ["\u{1B}[>5u", "\u{1B}[<u", "\u{1B}[=3;2u"].randomElement(using: &random)!
+            case 12: text += "\u{1B}[>4;\(Int.random(in: 0 ... 2, using: &random))m"
+            default:
+                alternate.toggle()
+                text += alternate ? "\u{1B}[?1049h\u{1B}[H" : "\u{1B}[<8u\u{1B}[?1049l"
+            }
+        }
+        return Data(text.utf8)
+    }
+
+    /// The surface's own word on each mode, its keyboard flags on both
+    /// screens, and what a click sends.
+    static func modes(_ hosted: Hosted, on open: FakeRemoteChannel.Open) async throws -> [String] {
+        var answers: [String] = []
+        for mode in [1, 9, 66, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 2004, 1049] {
+            hosted.output(Data("\u{1B}[?\(mode)$p".utf8), on: open)
+            let frame = await open.handle.sent.next { RemoteReconnectScreenTests.text($0)?.contains("[?\(mode);") == true }
+            answers.append(frame.flatMap(RemoteReconnectScreenTests.text) ?? "nil")
+        }
+        answers.append(try await click(hosted, on: open))
+        for screen in ["", "\u{1B}[?1049l", "\u{1B}[?1049h"] {
+            hosted.output(Data("\(screen)\u{1B}[?u".utf8), on: open)
+            let frame = await open.handle.sent.next { RemoteReconnectScreenTests.text($0)?.hasSuffix("u") == true }
+            answers.append(frame.flatMap(RemoteReconnectScreenTests.text) ?? "nil")
+        }
+        return answers
+    }
+
+    /// Where Belfry may cut `stream`, and what it then says about the modes.
+    static func cut(_ stream: Data, from first: Int, to last: Int, _ random: inout Generator) throws -> (start: Int, restore: String?) {
+        let lines = stream.indices.filter { stream[$0] == 0x0A && $0 >= first && $0 < last }
+        let start = try #require(lines.randomElement(using: &random)) + 1
+        var modes = TerminalModes()
+        modes.feed(stream.prefix(start))
+        return (start, modes.restore.isEmpty ? nil : String(decoding: modes.restore, as: UTF8.self))
+    }
+
+    static func uncutModes(_ stream: Data) async throws -> [String] {
+        let hosted = try await Hosted()
+        defer { hosted.tearDown() }
+        let open = try await hosted.firstOpen()
+        hosted.output(stream, on: open)
+        return try await modes(hosted, on: open)
+    }
+
+    /// A Tab that never saw the start of the terminal's output. Nothing of the
+    /// restore is answered or typed.
+    @Test(arguments: 1 ... 16)
+    func aCutReplayWithRestoreHasTheUncutModes(_ seed: Int) async throws {
+        var random = Generator(state: UInt64(5000 + seed))
+        let stream = Self.everyMode(160, &random)
+        let attach = Int.random(in: stream.count / 2 ... stream.count, using: &random)
+        let (start, restore) = try Self.cut(stream, from: 0, to: attach, &random)
+        let hosted = try await Hosted()
+        defer { hosted.tearDown() }
+        hosted.channel.offer([ServerCapability.streamModes])
+        hosted.printed = stream.prefix(attach)
+        let open = try await hosted.nextOpen()
+        hosted.reply(open, start: start, truncated: true, restore: restore)
+        #expect(hosted.session.waitForPendingOutput())
+        #expect(open.handle.sent.buffered.allSatisfy { RemoteReconnectScreenTests.text($0) == nil }, "SEED \(seed) \(open.handle.sent.buffered)")
+        hosted.output(Data(stream.dropFirst(attach)), on: open)
+        let result = try await Self.modes(hosted, on: open)
+        #expect(try await Self.uncutModes(stream) == result, "SEED \(seed) from \(start) restore \(restore.debugDescription)")
+    }
+
+    /// A Tab that followed the terminal, and lost more than the server kept.
+    @Test(arguments: 1 ... 24)
+    func aGapWithRestoreHasTheUncutModes(_ seed: Int) async throws {
+        var random = Generator(state: UInt64(6000 + seed))
+        let stream = Self.everyMode(240, &random)
+        let live = Int.random(in: 1 ... stream.count / 3, using: &random)
+        let (start, restore) = try Self.cut(stream, from: live, to: stream.count, &random)
+        let hosted = try await Hosted()
+        defer { hosted.tearDown() }
+        hosted.channel.offer([ServerCapability.streamModes])
+        let first = try await hosted.firstOpen()
+        hosted.output(stream.prefix(live), on: first)
+        let second = try await hosted.reconnect(missed: Data(stream.dropFirst(live)))
+        hosted.reply(second, start: start, truncated: true, restore: restore)
+        #expect(hosted.session.waitForPendingOutput())
+        #expect(second.handle.sent.buffered.allSatisfy { RemoteReconnectScreenTests.text($0) == nil }, "SEED \(seed) \(second.handle.sent.buffered)")
+        let result = try await Self.modes(hosted, on: second)
+        #expect(try await Self.uncutModes(stream) == result, "SEED \(seed) live \(live) from \(start) restore \(restore.debugDescription)")
+    }
+
+    /// The screens after a gap, whichever of them the program had before it and
+    /// has where the reply starts.
+    @Test(arguments: [false, true], [false, true])
+    func theHistoryStaysAfterAGap(editorBefore: Bool, editorAfter: Bool) async throws {
+        let hosted = try await Hosted()
+        defer { hosted.tearDown() }
+        hosted.channel.offer([ServerCapability.streamModes])
+        let first = try await hosted.firstOpen()
+        hosted.output(RemoteReconnectScreenTests.lines("L", 3) + Data((editorBefore ? "\u{1B}[?1049h\u{1B}[H\u{1B}[?1000hold editor" : "\u{1B}[?1000h").utf8), on: first)
+        let second = try await hosted.reconnect(missed: RemoteReconnectScreenTests.lines("lost", 4))
+        let start = hosted.printed.count
+        hosted.printed.append(Data("kept".utf8))
+        hosted.reply(second, start: start, truncated: true, restore: editorAfter ? "\u{1B}[?1049h" : nil)
+        #expect(try hosted.screen().filter { !$0.isEmpty } == ["kept"])
+        if editorAfter {
+            hosted.output(Data("\u{1B}[?1049l".utf8), on: second)
+            // The program had it all the time, as far as anybody knows: its shell is still behind it.
+            #expect(try hosted.screen().filter { !$0.isEmpty } == (editorBefore ? ["L0", "L1", "L2"] : []))
+        }
+        #expect(try hosted.allLines().filter { !$0.isEmpty } == ["L0", "L1", "L2"] + (editorAfter ? [] : ["kept"]))
+        #expect(try await Self.click(hosted, on: second).isEmpty, "the mouse went off within the gap")
+    }
+
+    /// The modes that Belfry doesn't follow: wrapping, the cursor, scrolling
+    /// with the arrow keys, and the color scheme and size reports, which a
+    /// shell would take for typing. An editor that ended within the gap took
+    /// them with it; one that is still there keeps them.
+    @Test(arguments: [false, true])
+    func anEditorThatEndedInTheGapLeavesNoOtherMode(isStillThere: Bool) async throws {
+        func answers(_ hosted: Hosted, on open: FakeRemoteChannel.Open) async -> [String] {
+            var answers: [String] = []
+            for mode in [7, 25, 1007, 2031, 2048] {
+                hosted.output(Data("\u{1B}[?\(mode)$p".utf8), on: open)
+                let frame = await open.handle.sent.next { RemoteReconnectScreenTests.text($0)?.contains("[?\(mode);") == true }
+                answers.append(frame.flatMap(RemoteReconnectScreenTests.text) ?? "nil")
+            }
+            return answers
+        }
+        let hosted = try await Hosted()
+        defer { hosted.tearDown() }
+        hosted.channel.offer([ServerCapability.streamModes])
+        let first = try await hosted.firstOpen()
+        let fresh = await answers(hosted, on: first)
+        hosted.output(Data("$ vi\r\n\u{1B}[?1049h\u{1B}[?7l\u{1B}[?25l\u{1B}[?1007l\u{1B}[?2031h\u{1B}[?2048h".utf8), on: first)
+        let changed = await answers(hosted, on: first)
+        #expect(zip(fresh, changed).allSatisfy { $0 != $1 }, "\(fresh) \(changed)")
+        let second = try await hosted.reconnect(missed: RemoteReconnectScreenTests.lines("lost", 4))
+        let start = hosted.printed.count
+        hosted.printed.append(Data("$ ".utf8))
+        hosted.reply(second, start: start, truncated: true, restore: isStillThere ? "\u{1B}[?1049h" : nil)
+        #expect(await answers(hosted, on: second) == (isStillThere ? changed : fresh))
+    }
+
+    /// The user's agent was started under an older server, whose update
+    /// handed its terminal over. The real surface still marks pastes.
+    @Test(arguments: [nil, "\u{1B}[?1h"])
+    func anAgentFromBeforeAServersUpdateKeepsItsModesAfterAGap(restore: String?) async throws {
+        let hosted = try await Hosted()
+        defer { hosted.tearDown() }
+        hosted.channel.offer([ServerCapability.streamModes], handedOver: true)
+        let first = try await hosted.firstOpen()
+        hosted.output(RemoteReconnectScreenTests.modes, on: first)
+        let second = try await hosted.reconnect(missed: RemoteReconnectScreenTests.lines("lost", 4))
+        let start = hosted.printed.count
+        hosted.printed.append(Data("kept".utf8))
+        hosted.reply(second, start: start, truncated: true, restore: restore)
+        #expect(await hosted.answers(on: second) == RemoteReconnectScreenTests.modesOn)
+    }
+
+    /// The editor's keyboard flags changed the shell's within the gap: its
+    /// screen is visited for that, and neither screen loses or gains a line.
+    @Test func theScreenBehindAnEditorIsOnlyVisitedForItsKeyboardFlags() async throws {
+        let hosted = try await Hosted()
+        defer { hosted.tearDown() }
+        let first = try await hosted.firstOpen()
+        hosted.output(RemoteReconnectScreenTests.lines("L", 3) + Data("\u{1B}[?1049h\u{1B}[Hold editor".utf8), on: first)
+        let second = try await hosted.reconnect(missed: RemoteReconnectScreenTests.lines("lost", 4))
+        let start = hosted.printed.count
+        hosted.printed.append(Data("kept".utf8))
+        hosted.reply(second, start: start, truncated: true, restore: "\u{1B}[<8u\u{1B}[>5u\u{1B}[?1049h")
+        #expect(try hosted.screen().filter { !$0.isEmpty } == ["kept"])
+        hosted.output(Data("\u{1B}[?1049l".utf8), on: second)
+        #expect(try hosted.allLines().filter { !$0.isEmpty } == ["L0", "L1", "L2"])
+        #expect(await hosted.answers(on: second).last == "ESC[?5u")
+    }
+
+    /// A full-screen program that nobody here has seen start.
+    @Test func leavingAProgramSeenLateShowsTheMainScreen() async throws {
+        let hosted = try await Hosted(role: .observer)
+        defer { hosted.tearDown() }
+        let open = try await hosted.nextOpen()
+        hosted.printed = Data(repeating: 0x20, count: 100) + Data("\u{1B}[2;1Hstatus".utf8)
+        hosted.reply(open, start: 100, truncated: true, restore: "\u{1B}[?1049h")
+        open.events(.frame(.geometry(RemoteTerminalBridgeTests.grid)))
+        #expect(try hosted.screen().filter { !$0.isEmpty } == ["status"])
+        hosted.output(Data("\u{1B}[?1049l$ ".utf8), on: open)
+        #expect(try hosted.allLines().filter { !$0.isEmpty } == ["$"])
     }
 
     /// The last mouse mode set or reset decides which clicks are sent and how.

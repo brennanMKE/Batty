@@ -415,6 +415,19 @@ def child(s):
     s.check("only-the-child-ended", [new in left, left.get(ids.get("parent"), {}).get("controlledHere")], [False, True])
 
 
+def modes_late(s):
+    """A Tab that never saw the program switch to the alternate screen, which the
+    server no longer has, draws it there: it leaves nothing behind."""
+    for stem in ("editor", "leave"):
+        s.check(f"{stem}-done", s.load(f"{stem}.json"), {}, needed=True)
+    reply = s.reply("attach")
+    s.check("role", reply.get("role", MISSING), "observer")
+    s.check("told", len(logged(s, "RemoteTerminalBridge", " modes from the server before the replay")), 1)
+    s.check("during", shown(s.reply("during").get("lines")), ["editor-1", "editor-2"])
+    s.check("left", shown(s.reply("left").get("lines")), ["loop-4"])
+    s.reply("terminated-child")
+
+
 def ended(s):
     s.check("tabs", tabs(s.reply("after")), tabs(s.reply("before")))
     mine = [row for row in rows(s.reply("remote").get("terminals")) if row.get("openTabID")]
@@ -1459,7 +1472,7 @@ STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": att
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "requests": requests,
         "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request,
         "show-ask": show_ask, "show-unanswered": show_unanswered,
-        "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child,
+        "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child, "modes-late": modes_late,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
         "server-back": server_back, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,
         "project-relaunch-elsewhere": project_relaunch_elsewhere, "project-relaunch-closed": project_relaunch_closed,

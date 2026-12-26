@@ -468,6 +468,65 @@ nonisolated struct GatewayChannelStreamTests {
         connected.peer.close()
     }
 
+    /// The last word counts: from the server's own answer or from what the
+    /// helper keeps, also once an older server took its place.
+    @Test func whatAServerOffersFollowsTheLastAnswer() async throws {
+        let connected = try await connect()
+        let client = connected.client
+        let info = { (offered: [String]?) in ServerInfo(name: "mini", serverVersion: "t", keyHash: "aa11", capabilities: offered) }
+        func answered(_ call: GatewayCall, _ reply: GatewayReply) async throws -> Bool {
+            let waiting = Task { try? await client.call(call) }
+            guard case .request(let request)? = await connected.peer.messages.next() else {
+                Issue.record("no request")
+                return false
+            }
+            connected.peer.send(.response(GatewayResponse(id: request.id, result: .success(reply))))
+            #expect(await waiting.value == reply)
+            return client.offers("modes", pin: "aa11")
+        }
+        func stored(_ offered: [String]?) -> GatewayReply {
+            .servers([GatewayPairedServer(pin: "aa11", name: "mini", pairedAt: Date(timeIntervalSince1970: 0), lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil,
+                                          details: GatewayServerDetails(serverVersion: "t", platform: nil, capabilities: offered, learnedAt: Date(timeIntervalSince1970: 0)))])
+        }
+        let ask = GatewayCall.info(GatewayServerTarget(pin: "aa11"))
+        #expect(!client.offers("modes", pin: "aa11"))
+        #expect(try await answered(.servers, stored(["modes"])))
+        #expect(!client.offers("modes", pin: "bb22"))
+        #expect(try await !answered(.servers, stored(nil)), "one from before capabilities")
+        #expect(try await answered(ask, .info(info(["modes", "other"]))))
+        #expect(try await !answered(ask, .info(info(["other"]))))
+        #expect(try await answered(.servers, stored(["modes"])))
+        #expect(try await !answered(ask, .info(info(nil))))
+        client.stop()
+        connected.peer.close()
+    }
+
+    /// A full list replaces what was known, one with labels only what it names.
+    @Test func whichProgramsAServerNamesFollowsItsLists() async throws {
+        let connected = try await connect()
+        let client = connected.client
+        let target = GatewayServerTarget(pin: "aa11")
+        func terminal(_ id: String, _ program: String?) -> TerminalInfo {
+            TerminalInfo(id: id, title: "", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, executable: program)
+        }
+        func answered(_ call: GatewayCall, _ reply: GatewayReply) async throws -> [String] {
+            let waiting = Task { try? await client.call(call) }
+            guard case .request(let request)? = await connected.peer.messages.next() else { throw CancellationError() }
+            connected.peer.send(.response(GatewayResponse(id: request.id, result: .success(reply))))
+            #expect(await waiting.value == reply)
+            #expect(!client.namesProgram(terminalID: "t1", pin: "bb22"))
+            return ["t1", "t2", "t3"].filter { client.namesProgram(terminalID: $0, pin: "aa11") }
+        }
+        let (all, some) = (GatewayCall.terminals(target, labels: [:]), GatewayCall.terminals(target, labels: ["a": "b"]))
+        #expect(try await answered(all, .terminals([terminal("t1", "/bin/zsh"), terminal("t2", nil)])) == ["t1"])
+        #expect(try await answered(some, .terminals([terminal("t3", "/bin/zsh")])) == ["t1", "t3"])
+        #expect(try await answered(some, .terminals([terminal("t3", nil)])) == ["t1"])
+        #expect(try await answered(.create(target, CreateTerminalRequest()), .created(terminal("t2", "/bin/zsh"), usage: nil)) == ["t1", "t2"])
+        #expect(try await answered(all, .terminals([terminal("t2", "/bin/zsh")])) == ["t2"])
+        client.stop()
+        connected.peer.close()
+    }
+
     @Test func finishedCallLeavesNoCancellationState() async throws {
         let connected = try await connect()
         let client = connected.client

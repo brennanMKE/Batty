@@ -212,6 +212,10 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     private let callIDs = CallIDs()
     /// By the server's pin.
     private let instances = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
+    /// By the server's pin; empty for a server from before capabilities.
+    private let capabilities = OSAllocatedUnfairLock<[String: [String]]>(initialState: [:])
+    /// The terminals whose program the server names, by its pin.
+    private let namedPrograms = OSAllocatedUnfairLock<[String: Set<String>]>(initialState: [:])
     private let streamIDs = CallIDs()
     private let dataIDs = CallIDs()
 
@@ -409,7 +413,20 @@ nonisolated final class GatewayClient: @unchecked Sendable {
         }
         switch result {
         case .success(let reply):
-            if case .info(let target) = call, case .info(let info) = reply { instances.withLock { $0[target.pin] = info.instanceID } }
+            if case .info(let target) = call, case .info(let info) = reply {
+                instances.withLock { $0[target.pin] = info.instanceID }
+                capabilities.withLock { $0[target.pin] = info.capabilities ?? [] }
+            }
+            switch (call, reply) {
+            case (.terminals(let target, let labels), .terminals(let list)):
+                notePrograms(list, isAll: labels.isEmpty, pin: target.pin)
+            case (_, .created(let terminal, _)):
+                if let target = call.target { notePrograms([terminal], isAll: false, pin: target.pin) }
+            default: break
+            }
+            if case .servers(let servers) = reply {
+                capabilities.withLock { for server in servers { if let details = server.details { $0[server.pin] = details.capabilities ?? [] } } }
+            }
             return reply
         case .failure(let error): throw error
         }
@@ -418,6 +435,19 @@ nonisolated final class GatewayClient: @unchecked Sendable {
     /// `ServerInfo.instanceID` as the server last said it, nil when nothing here has asked yet.
     func lastInstanceID(pin: String) -> String? {
         instances.withLock { $0[pin] }
+    }
+
+    func offers(_ capability: String, pin: String) -> Bool {
+        capabilities.withLock { $0[pin]?.contains(capability) == true }
+    }
+
+    func namesProgram(terminalID: String, pin: String) -> Bool {
+        namedPrograms.withLock { $0[pin]?.contains(terminalID) == true }
+    }
+
+    private func notePrograms(_ list: [TerminalInfo], isAll: Bool, pin: String) {
+        let named = Set(list.filter { $0.executable != nil }.map(\.id))
+        namedPrograms.withLock { $0[pin] = isAll ? named : ($0[pin] ?? []).subtracting(list.map(\.id)).union(named) }
     }
 
     /// Calls waiting for an answer; for tests.

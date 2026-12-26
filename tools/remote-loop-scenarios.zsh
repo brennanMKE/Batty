@@ -1692,6 +1692,25 @@ except Exception: print("")' "$D/created.json")
     wait_for 20 "the new terminal's program has ended" terminal_ended "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$child_dir/info.json")"
     record left remote list --json
     record left-tabs list --json ;;
+  modes-late)
+    main_terminal
+    make_child editor || return 0
+    say "$child_dir" 3
+    # More than the 4 MiB that the server keeps, so what switched the screen is gone from there.
+    tell editor "$child_dir" editor 5000000
+    mark
+    record attach remote attach "$child" --observe --json
+    child_tab=$(field attach tabID)
+    if [[ -n "$child_tab" ]]; then
+      opened "$child_tab"
+      wait_json 60 "the Tab shows the program's last screen" during "'editor-2' in d.get('lines', [])" pane output --tab "$child_tab" --json
+      # Behind it is a main screen with nothing of the program on it.
+      tell leave "$child_dir" leave
+      say "$child_dir" 1
+      wait_screen left "$child_tab" "$child_dir"
+      events "$child" > "$D/events.txt"
+    fi
+    drop_child ;;
   needs-you)
     main_terminal
     make_child asking || return 0
