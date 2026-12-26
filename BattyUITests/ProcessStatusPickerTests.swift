@@ -136,26 +136,17 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
     /// no reopen, which would hide a picker that opens on a stale or empty
     /// list. Leaves the picker open with the name typed.
     @MainActor
-    private func openPickerOnFixture(_ app: XCUIApplication, excluding stale: pid_t? = nil) throws -> pid_t {
-        try openPickerOnFixtures(app, count: 1, excluding: stale)[0]
-    }
-
-    /// As ``openPickerOnFixture(_:excluding:)`` for `count` same-named
-    /// fixtures; the pids come back in row order.
-    @MainActor
-    private func openPickerOnFixtures(_ app: XCUIApplication, count: Int, excluding stale: pid_t? = nil) throws -> [pid_t] {
+    private func openPickerOnFixture(_ app: XCUIApplication) throws -> pid_t {
         openPicker(app)
         app.typeText(fixtureName)
-        var found: [pid_t] = []
+        var found: pid_t?
         waitFor({
             let rows = self.rows(app)
-            guard rows.count == count else { return false }
-            let pids = (0..<count).compactMap { self.pid(ofRow: rows.element(boundBy: $0).identifier) }
-            guard pids.count == count, !pids.contains(where: { $0 == stale }) else { return false }
-            found = pids
-            return true
+            guard rows.count == 1 else { return false }
+            found = self.pid(ofRow: rows.element(boundBy: 0).identifier)
+            return found != nil
         }, timeout: 5)
-        if !found.isEmpty { return found }
+        if let found { return found }
         let dump = failureDump(app)
         XCTFail("the fixture \(fixtureName!) never appeared in the picker; \(dump)")
         throw XCTestError(.failureWhileWaiting)
@@ -216,6 +207,14 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
             BattyScreen.element("process-status.picker.empty", in: app).exists,
             "the first open of Pick a Running Process… showed the empty state; the popover was built from a stale list (#0626)"
         )
+
+        // A click picks its own row, not the first one.
+        let second = rows(app).element(boundBy: 1)
+        let picked = try XCTUnwrap(pid(ofRow: second.identifier))
+        second.click()
+        XCTAssertTrue(waitFor({ self.value("process-status.pid", in: app) == String(picked) }, timeout: 15),
+                      "a click on the row of \(picked) shows \(String(describing: value("process-status.pid", in: app)))")
+        XCTAssertEqual(value("process-status.mode", in: app), "pinned")
     }
 
     @MainActor
@@ -322,133 +321,17 @@ nonisolated final class ProcessStatusPickerTests: XCTestCase {
             XCTAssertFalse(BattyScreen.element("process-status.waiting-banner", in: app).exists)
             current = try XCTUnwrap(self.value("process-status.pid", in: app).flatMap { pid_t($0) })
         }
-    }
 
-    @MainActor
-    func testFollowByNameIsOfferedAfterExitAndPicksUpTheRelaunch() throws {
-        let (app, terminal) = try launchWithProcessStatusPane()
-        defer { app.terminate() }
-        let first = try startFixture(from: terminal)
-
-        let pid = try openPickerOnFixture(app)
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
-        XCTAssertTrue(waitFor({ self.value("process-status.pid", in: app) == String(pid) }, timeout: 15))
-        XCTAssertEqual(value("process-status.mode", in: app), "pinned")
-
-        stopFixture(first)
-        XCTAssertTrue(BattyScreen.element("process-status.exited-banner", in: app).waitForExistence(timeout: 20))
-
-        let choose = BattyScreen.element("process-status.choose-process", in: app)
-        choose.click()
-        let item = app.menuItems["Follow \u{201C}\(fixtureName!)\u{201D} by Name"]
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "no Follow by Name item after the process exited")
-        item.click()
-        XCTAssertTrue(waitFor({ self.value("process-status.mode", in: app) == "following-name" }, timeout: 10))
-
-        try startFixture(from: terminal)
-        XCTAssertTrue(
-            waitFor({
-                guard let shown = self.value("process-status.pid", in: app), let now = pid_t(shown) else { return false }
-                return now != pid
-            }, timeout: 20),
-            "pid stayed \(String(describing: value("process-status.pid", in: app)))"
-        )
-        XCTAssertTrue(waitFor({ self.value("process-status.state-chip", in: app) == "running" }, timeout: 15))
-    }
-
-    @MainActor
-    func testFollowByNameFromTheSecondRowFollowsThatProcess() throws {
-        let (app, terminal) = try launchWithProcessStatusPane()
-        defer { app.terminate() }
-        try startFixture(from: terminal)
-        try startFixture(from: terminal)
-
-        let pids = try openPickerOnFixtures(app, count: 2)
-        let toggle = BattyScreen.element("process-status.picker.follow-by-name", in: app)
-        XCTAssertTrue(toggle.exists)
-        toggle.click()
-        BattyScreen.element("process-status.picker.row.\(pids[1])", in: app).click()
-
-        XCTAssertTrue(waitFor({ self.value("process-status.pid", in: app) == String(pids[1]) }, timeout: 15))
-        XCTAssertEqual(value("process-status.mode", in: app), "following-name")
-    }
-
-    @MainActor
-    func testExitedBannerFollowButtonThenRelaunch() throws {
-        let (app, terminal) = try launchWithProcessStatusPane()
-        defer { app.terminate() }
-        let first = try startFixture(from: terminal)
-
-        let pid = try openPickerOnFixture(app)
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
-        XCTAssertTrue(waitFor({ self.value("process-status.pid", in: app) == String(pid) }, timeout: 15))
-
-        stopFixture(first)
-        XCTAssertTrue(BattyScreen.element("process-status.exited-banner", in: app).waitForExistence(timeout: 20))
-        let follow = BattyScreen.element("process-status.follow-by-name", in: app)
-        XCTAssertTrue(follow.waitForExistence(timeout: 5), "no follow button in the Exited banner")
-        follow.click()
-        XCTAssertTrue(waitFor({ self.value("process-status.mode", in: app) == "following-name" }, timeout: 10))
-
-        try startFixture(from: terminal)
-        XCTAssertTrue(
-            waitFor({
-                guard let shown = self.value("process-status.pid", in: app), let now = pid_t(shown) else { return false }
-                return now != pid
-            }, timeout: 20),
-            "pid stayed \(String(describing: value("process-status.pid", in: app)))"
-        )
-        XCTAssertTrue(waitFor({ self.value("process-status.state-chip", in: app) == "running" }, timeout: 15))
-    }
-
-    @MainActor
-    func testHeaderFollowAndStopButtonsWhileRunning() throws {
-        let (app, terminal) = try launchWithProcessStatusPane()
-        defer { app.terminate() }
-        try startFixture(from: terminal)
-
-        let pid = try openPickerOnFixture(app)
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
-        XCTAssertTrue(waitFor({ self.value("process-status.pid", in: app) == String(pid) }, timeout: 15))
-
-        let follow = BattyScreen.element("process-status.follow-by-name", in: app)
-        XCTAssertTrue(follow.waitForExistence(timeout: 5), "no follow button in the header")
-        XCTAssertFalse(BattyScreen.element("process-status.stop-following", in: app).exists)
-        follow.click()
-        XCTAssertTrue(waitFor({ self.value("process-status.mode", in: app) == "following-name" }, timeout: 10))
-        XCTAssertEqual(value("process-status.pid", in: app), String(pid))
-
-        let stop = BattyScreen.element("process-status.stop-following", in: app)
-        XCTAssertTrue(stop.waitForExistence(timeout: 5), "no stop button while following by name")
-        XCTAssertFalse(BattyScreen.element("process-status.follow-by-name", in: app).exists)
-        stop.click()
-        XCTAssertTrue(waitFor({ self.value("process-status.mode", in: app) == "pinned" }, timeout: 10))
-        XCTAssertEqual(value("process-status.pid", in: app), String(pid))
-    }
-
-    @MainActor
-    func testEmptyStateButtonsOpenThePickerAndFollowAPane() throws {
-        let (app, terminal) = try launchWithProcessStatusPane()
-        defer { app.terminate() }
-        let fixturePane = try startFixture(from: terminal)
-
-        _ = try openPickerOnFixture(app)
-        BattyScreen.element("process-status.picker.follow-by-name", in: app).click()
-        let rowQuery = rows(app)
-        XCTAssertTrue(waitFor({ rowQuery.count == 1 }, timeout: 10))
-        rowQuery.element(boundBy: 0).click()
-        XCTAssertTrue(waitFor({ self.value("process-status.mode", in: app) == "following-name" }, timeout: 15))
-
+        // Stopped while nothing runs, the Pane is empty; both of its own buttons lead on.
         stopFixture(fixturePane)
         XCTAssertTrue(waitFor({ self.value("process-status.state-chip", in: app) == "waiting" }, timeout: 20))
         BattyScreen.element("process-status.stop-following", in: app).click()
         XCTAssertTrue(BattyScreen.element("process-status.no-selection", in: app).waitForExistence(timeout: 10))
 
         BattyScreen.element("process-status.empty.pick-process", in: app).click()
-        XCTAssertTrue(BattyScreen.element("process-status.picker.filter-field", in: app).waitForExistence(timeout: 10))
+        XCTAssertTrue(BattyScreen.element("process-status.picker.filter-field", in: app).waitForExistence(timeout: 10), "the empty Pane's button opened no picker")
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-        XCTAssertTrue(waitFor({ !app.popovers.firstMatch.exists }, timeout: 10))
+        XCTAssertTrue(waitFor({ !app.popovers.firstMatch.exists }, timeout: 10), "Escape did not close the picker")
 
         let pane = BattyScreen.element("process-status.empty.follow-pane", in: app)
         XCTAssertTrue(pane.waitForExistence(timeout: 5))

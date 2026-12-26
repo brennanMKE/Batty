@@ -181,6 +181,14 @@ nonisolated final class ViewPaneKeyboardTests: XCTestCase {
         shell.press("a")
         XCTAssertTrue(BattyUITestHarness.waitFor({ field.value as? String == "a" }, timeout: 5), "the filter shows \(String(describing: field.value))")
         shell.pressReturn()
+
+        // A predicate that the real `log` can't parse shows its own message. Selectable text
+        // has it as its value.
+        field.click()
+        field.typeText("(\r")
+        let status = shell.app.staticTexts["logs.status"]
+        XCTAssertTrue(BattyUITestHarness.waitFor({ (status.value as? String)?.contains("Bad predicate") == true }, timeout: 20),
+                      "the status shows \(String(describing: status.value)), not log's refusal")
         terminal(in: shell.app).click()
         shell.expectOnlyTheSecondCommandRan("typing in the Logs filter")
     }

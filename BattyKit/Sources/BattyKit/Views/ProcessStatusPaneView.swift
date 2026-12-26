@@ -280,23 +280,29 @@ struct ProcessStatusPaneView: View {
 
     private var chooseProcessMenu: some View {
         Menu("Choose Process…") {
-            Menu("Follow a Terminal Pane…") {
-                terminalPaneChoices
-            }
-            Button("Pick a Running Process…") {
-                pickRunningProcess()
-            }
-            if let action = followAction {
-                Button(Self.title(for: action)) {
-                    perform(action)
-                }
-            }
+            chooseProcessItems
         }
         .menuStyle(.button)
         .fixedSize()
         .accessibilityIdentifier("process-status.choose-process")
         .popover(item: $pickerRequest) { request in
             runningProcessPicker(request.processes)
+        }
+    }
+
+    /// Not `private`, so tests can choose an item without a menu on screen.
+    @ViewBuilder
+    var chooseProcessItems: some View {
+        Menu("Follow a Terminal Pane…") {
+            terminalPaneChoices
+        }
+        Button("Pick a Running Process…") {
+            pickRunningProcess()
+        }
+        if let action = followAction {
+            Button(Self.title(for: action)) {
+                perform(action)
+            }
         }
     }
 
@@ -338,15 +344,20 @@ struct ProcessStatusPaneView: View {
         RunningProcessPickerView(
             processes: processes,
             onPick: { process, followByName in
-                if followByName {
-                    content.retarget(to: .followingName(process.name), seedPid: process.id)
-                } else {
-                    content.pin(process: process)
-                }
+                pick(process, followByName: followByName)
                 pickerRequest = nil
             },
             onDismiss: { pickerRequest = nil }
         )
+    }
+
+    /// Not `private`, so tests can pick a row without a popover.
+    func pick(_ process: ProcessInspector.RunningProcess, followByName: Bool) {
+        if followByName {
+            content.retarget(to: .followingName(process.name), seedPid: process.id)
+        } else {
+            content.pin(process: process)
+        }
     }
 
     // MARK: - Follow by name (one decision, several places)

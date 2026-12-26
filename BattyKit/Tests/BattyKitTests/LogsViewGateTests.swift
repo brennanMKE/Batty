@@ -1,7 +1,9 @@
 // LogsViewGateTests.swift
 
+import AppKit
 import BattyXPCCore
 import Foundation
+import SwiftUI
 import Testing
 @testable import BattyKit
 
@@ -26,6 +28,25 @@ struct LogsViewGateTests {
         #expect(commands.allSatisfy { $0.keyHint == nil })
         commands.forEach { $0.action() }
         #expect(created == [.horizontal, .vertical])
+    }
+
+    /// What the Pane menu shows, made from a store with the flag on and with it off.
+    @Test func thePaneMenuHasLogsOnlyWithTheFlagOn() {
+        func titles(_ flags: FeatureFlags) -> [String] {
+            let testDefaults = TestDefaults(), menus = MenuTrackingFixture()
+            defer { testDefaults.tearDown() }
+            let store = AppStateStore(preferences: testDefaults.defaults, featureFlags: flags)
+            let shortcuts = ShortcutsStore(userDefaults: testDefaults.defaults)
+            let model = MenuBarModel(
+                make: { MenuBarContent.make(store: store, shortcuts: shortcuts, isDark: true) },
+                tracking: menus.tracking, center: menus.center, schedule: { _ in }, observeAppearance: { _ in nil })
+            model.start()
+            let menu = NSHostingMenu(rootView: BattyCommands(model: model, store: store).logsMenuItem(.horizontal))
+            menu.update()
+            return menu.titles
+        }
+        #expect(titles(Self.on) == ["Logs"])
+        #expect(titles(Self.off).isEmpty)
     }
 
     private struct Rig {

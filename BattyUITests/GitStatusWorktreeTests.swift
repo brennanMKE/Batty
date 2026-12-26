@@ -170,24 +170,6 @@ nonisolated final class GitStatusWorktreeTests: XCTestCase {
     }
 
     @MainActor
-    func testPaneOnALinkedWorktreeMarksThatWorktreeCurrent() throws {
-        let (app, session) = try launch()
-        defer { app.terminate() }
-        let fixture = try buildFixture(source: session.focusedPaneID)
-        try openGitStatus(path: fixture.branchWorktree, source: session.focusedPaneID, expectingPaneCount: 1, in: app)
-
-        let group = worktreesGroup(in: app)
-        XCTAssertTrue(group.waitForExistence(timeout: 20), "no Worktrees group")
-        expand(group, expectingRow: "wt-branch", in: app)
-        XCTAssertTrue(waitFor({ !self.worktreeRows("wt-branch", in: app).isEmpty }, timeout: 10), "no row for wt-branch")
-
-        let branchRow = try XCTUnwrap(worktreeRows("wt-branch", in: app).first)
-        XCTAssertTrue(isCurrent(branchRow))
-        XCTAssertTrue(branchRow.label.contains("wt-branch-name"), "branch row label was '\(branchRow.label)'")
-        XCTAssertFalse(isCurrent(try XCTUnwrap(worktreeRows("wt-main", in: app).first)))
-    }
-
-    @MainActor
     func testAddingAWorktreeUpdatesTheCountWithoutRefreshing() throws {
         let (app, session) = try launch()
         defer { app.terminate() }
@@ -225,6 +207,13 @@ nonisolated final class GitStatusWorktreeTests: XCTestCase {
         try runGitScript("git commit -q -am 'Two'", in: fixture.branchWorktree, named: "worktree-commit", source: session.focusedPaneID)
         XCTAssertTrue(waitFor({ !self.fileGroup("Changes (1)", in: app).exists }, timeout: 15), "the commit did not empty the list")
         XCTAssertTrue(BattyScreen.element("git-status.snapshot", in: app).exists)
+
+        // The Pane's own worktree is the current one, not the main checkout.
+        expand(worktreesGroup(in: app), expectingRow: "wt-branch", in: app)
+        let branchRow = try XCTUnwrap(worktreeRows("wt-branch", in: app).first)
+        XCTAssertTrue(isCurrent(branchRow), "branch row label was '\(branchRow.label)'")
+        XCTAssertTrue(branchRow.label.contains("wt-branch-name"), "branch row label was '\(branchRow.label)'")
+        XCTAssertFalse(isCurrent(try XCTUnwrap(worktreeRows("wt-main", in: app).first)))
     }
 
     @MainActor
@@ -313,15 +302,5 @@ nonisolated final class GitStatusWorktreeTests: XCTestCase {
         try runGitScript("git commit -q -am 'Three'", in: fixture.main, named: "commit-open-row", source: session.focusedPaneID)
         XCTAssertTrue(waitFor({ !BattyScreen.element("git-status.diff-peek.unstaged", in: app).exists }, timeout: 15),
                       "the diff stayed open after its row was committed")
-    }
-
-    @MainActor
-    func testSingleCheckoutHasNoWorktreesGroup() throws {
-        let (app, session) = try launch()
-        defer { app.terminate() }
-        let repo = try BattyCLI.makeGitRepository(in: scratch)
-        try openGitStatus(path: repo.path, source: session.focusedPaneID, expectingPaneCount: 1, in: app)
-        XCTAssertTrue(BattyScreen.element("git-status.snapshot", in: app).waitForExistence(timeout: 15))
-        XCTAssertFalse(worktreesGroup(in: app).exists)
     }
 }

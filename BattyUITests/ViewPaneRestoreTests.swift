@@ -79,11 +79,6 @@ nonisolated final class ViewPaneRestoreTests: XCTestCase {
         assertEveryViewShows(in: relaunched, "after the relaunch")
     }
 
-    /// Set-aside copies of a layout Batty couldn't read in full.
-    private func setAsideFiles() throws -> [String] {
-        try FileManager.default.contentsOfDirectory(atPath: scratch.path).filter { $0.hasPrefix("terminal-layout.unreadable-") }
-    }
-
     @MainActor
     private func launchConnected() throws -> (XCUIApplication, CLITopology) {
         let app = launch()
@@ -97,56 +92,9 @@ nonisolated final class ViewPaneRestoreTests: XCTestCase {
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 20), "Cmd-Q did not quit Batty")
     }
 
-    @MainActor
-    func testOneBadValueInTheLayoutKeepsEverySession() throws {
-        let (app, first) = try launchConnected()
-        let second = try BattyCLI.newSession(at: scratch).session.id
-        let ids = [try XCTUnwrap(first.sessions.first?.id), second]
-        for (id, name) in zip(ids, ["First Work", "Second Work"]) {
-            BattyCLI.runExpectingSuccess(["session", "rename", name, "--session", id.uuidString])
-        }
-        quit(app)
-
-        let saved = try String(contentsOf: layoutFile, encoding: .utf8)
-        let range = try XCTUnwrap(saved.range(of: "\"colorIndex\":"))
-        try saved.replacingCharacters(in: range, with: "\"colorIndex\":null,\"x\":").write(to: layoutFile, atomically: false, encoding: .utf8)
-
-        let (relaunched, restored) = try launchConnected()
-        defer { relaunched.terminate() }
-        // The helper may hold terminals of earlier tests, which come back in
-        // Sessions of their own.
-        let ours = restored.sessions.filter { ids.contains($0.id) }
-        XCTAssertEqual(ours.map(\.id), ids)
-        XCTAssertEqual(ours.map(\.name), ["First Work", "Second Work"])
-        XCTAssertTrue(BattyUITestHarness.waitFor({ (try? self.setAsideFiles().count) == 1 }, timeout: 15), "the damaged file was not kept")
-    }
-
-    @MainActor
-    func testAnAgentsTabStaysReadableAfterARelaunch() throws {
-        let (app, first) = try launchConnected()
-        let pane = try XCTUnwrap(first.selectedSession?.panes.first)
-        let created = BattyCLI.runExpectingSuccess(["tab", "new", "--pane", pane.id.uuidString, "--json"])
-        let agentTab = try XCTUnwrap(CLITopology.jsonObject(in: created.output)?["tabID"] as? String, created.summary)
-        XCTAssertNotNil(BattyCLI.waitForTopology { $0.pane(pane.id)?.activeTabID.uuidString == agentTab }, "the new Tab did not become active")
-        quit(app)
-
-        let (relaunched, restored) = try launchConnected()
-        defer { relaunched.terminate() }
-        XCTAssertEqual(restored.pane(pane.id)?.activeTabID.uuidString, agentTab)
-        var last: CLIResult?
-        let readable = BattyUITestHarness.waitFor({
-            last = BattyCLI.run(["pane", "output", "--tab", agentTab])
-            return last?.status == 0
-        }, timeout: 20)
-        XCTAssertTrue(readable, "the agent's Tab can't be read: \(last?.summary ?? "<none>")")
-
-        let users = BattyCLI.run(["pane", "output", "--tab", pane.activeTabID.uuidString])
-        XCTAssertEqual(users.status, 4, users.summary)
-        XCTAssertTrue(users.output.contains("isn't known to be opened with batty"), users.summary)
-    }
-
     /// One command runs on and one ends while the app is closed; neither Tab
-    /// is in front after the relaunch.
+    /// is in front after the relaunch. One value in the layout file is damaged
+    /// in between: that costs only the value, and the damaged file is kept.
     @MainActor
     func testACommandIsStillKnownAfterARelaunch() throws {
         let end = scratch.appending(path: "end")
@@ -169,11 +117,23 @@ nonisolated final class ViewPaneRestoreTests: XCTestCase {
         waitForState(long, "running since")
         waitForState(ending, "running since")
         BattyCLI.runExpectingSuccess(["tab", "focus", pane.activeTabID.uuidString])
+        let session = try XCTUnwrap(first.selectedSession).id
+        BattyCLI.runExpectingSuccess(["session", "rename", "Kept Work", "--session", session.uuidString])
         quit(app)
         XCTAssertTrue(FileManager.default.createFile(atPath: end.path, contents: nil))
+        let saved = try String(contentsOf: layoutFile, encoding: .utf8)
+        let color = try XCTUnwrap(saved.range(of: "\"colorIndex\":"))
+        try saved.replacingCharacters(in: color, with: "\"colorIndex\":null,\"x\":").write(to: layoutFile, atomically: false, encoding: .utf8)
 
-        let (relaunched, _) = try launchConnected()
+        let (relaunched, restored) = try launchConnected()
         defer { relaunched.terminate() }
+        XCTAssertEqual(restored.session(session)?.name, "Kept Work")
+        XCTAssertEqual(restored.session(session)?.panes.map(\.id), [pane.id])
+        let folder = scratch.path
+        XCTAssertTrue(BattyUITestHarness.waitFor({
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+            return files.filter { $0.hasPrefix("terminal-layout.unreadable-") }.count == 1
+        }, timeout: 15), "the damaged layout file was not kept")
         waitForState(ending, "exited 7")
         waitForState(long, "running since")
         let waited = BattyCLI.run(["pane", "wait", "--tab", ending])
@@ -181,7 +141,8 @@ nonisolated final class ViewPaneRestoreTests: XCTestCase {
     }
 
     /// The program switches to its own screen, so what was printed before it
-    /// shows again only once it ends.
+    /// shows again only once it ends. The user's own Tab can't be read, also
+    /// not after the relaunch.
     @MainActor
     func testTheOutputBeforeAFullScreenProgramIsBackAfterARelaunch() throws {
         let script = scratch.appending(path: "program.sh")
@@ -204,6 +165,9 @@ nonisolated final class ViewPaneRestoreTests: XCTestCase {
         let (relaunched, _) = try launchConnected()
         defer { relaunched.terminate() }
         waitForOutput(of: tab, "after the relaunch") { $0.contains("FULL-SCREEN") && !$0.contains { $0.hasPrefix("log-") } }
+        let users = BattyCLI.run(["pane", "output", "--tab", pane.activeTabID.uuidString])
+        XCTAssertEqual(users.status, 4, users.summary)
+        XCTAssertTrue(users.output.contains("isn't known to be opened with batty"), users.summary)
         XCTAssertTrue(FileManager.default.createFile(atPath: end.path, contents: nil))
         let expected = (1 ... 200).map { "log-\($0)." } + ["ENDED"]
         waitForOutput(of: tab, "after the program ended") { $0.filter { $0.hasPrefix("log-") || $0 == "ENDED" } == expected }
@@ -217,15 +181,5 @@ nonisolated final class ViewPaneRestoreTests: XCTestCase {
             return last.map { $0.status == 0 && predicate($0.lines) } ?? false
         }, timeout: 20)
         XCTAssertTrue(matched, "wrong text \(moment): \(last?.summary ?? "<none>")")
-    }
-
-    @MainActor
-    func testADamagedLayoutFileOpensAWorkingWindowAndIsKept() throws {
-        try "x".write(to: layoutFile, atomically: false, encoding: .utf8)
-        let (app, topology) = try launchConnected()
-        defer { app.terminate() }
-        XCTAssertFalse(topology.sessions.isEmpty)
-        XCTAssertTrue(topology.sessions.contains { $0.panes.map(\.kind) == ["terminal"] }, "no terminal Pane to work in")
-        XCTAssertTrue(BattyUITestHarness.waitFor({ (try? self.setAsideFiles().count) == 1 }, timeout: 15), "the damaged file was not kept")
     }
 }

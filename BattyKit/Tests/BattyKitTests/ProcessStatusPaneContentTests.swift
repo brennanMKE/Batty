@@ -1771,7 +1771,7 @@ private final class FailureSwitch {
 }
 
 @MainActor
-private final class FakeProcessStatusSource: ProcessStatusSource {
+final class FakeProcessStatusSource: ProcessStatusSource {
     var starts: [(target: ProcessStatusPaneContent.Target?, interval: Duration, paused: Bool)] = []
     var pausedCalls: [Bool] = []
     var retargets: [(target: ProcessStatusPaneContent.Target?, seedPid: pid_t?)] = []

@@ -859,7 +859,7 @@ struct GitStatusPaneContentTests {
 // MARK: - Fake source
 
 @MainActor
-private final class FakeGitStatusSource: GitStatusSource {
+final class FakeGitStatusSource: GitStatusSource {
     private(set) var startCalls: [(path: String, paused: Bool)] = []
     private(set) var pausedCalls: [Bool] = []
     private(set) var retargetPaths: [String] = []

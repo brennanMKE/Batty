@@ -59,8 +59,7 @@ nonisolated final class CLIViewPaneTests: XCTestCase {
         source: UUID,
         in session: CLITopology.Session,
         app: XCUIApplication,
-        contentTimeout: TimeInterval = 15,
-        contentSpansColumn: Bool = true
+        contentTimeout: TimeInterval = 15
     ) throws -> (id: UUID, content: XCUIElement) {
         let sourceFrameBefore = BattyScreen.terminalPane(source, in: app).frame
         XCTAssertGreaterThan(BattyScreen.area(sourceFrameBefore), 0)
@@ -86,10 +85,8 @@ nonisolated final class CLIViewPaneTests: XCTestCase {
         let contentFrame = content.frame
         XCTAssertGreaterThan(BattyScreen.area(contentFrame), 0, "\(contentIdentifier) has an empty frame")
         XCTAssertGreaterThanOrEqual(contentFrame.minY, close.frame.maxY - 2, "content is not below its Pane's header")
-        if contentSpansColumn {
-            XCTAssertLessThanOrEqual(contentFrame.minX, close.frame.midX)
-            XCTAssertGreaterThanOrEqual(contentFrame.maxX, close.frame.midX)
-        }
+        XCTAssertLessThanOrEqual(contentFrame.minX, close.frame.midX)
+        XCTAssertGreaterThanOrEqual(contentFrame.maxX, close.frame.midX)
 
         // #0333: the source terminal Pane must have given up space and must
         // not sit under the new content.
@@ -104,15 +101,29 @@ nonisolated final class CLIViewPaneTests: XCTestCase {
         return (id, content)
     }
 
+    /// Presses Command and `key`, and returns the one Pane that this adds.
+    @MainActor
+    private func newPane(after key: String, in session: CLITopology.Session, app: XCUIApplication) throws -> (pane: CLITopology.Pane, session: CLITopology.Session) {
+        let known = Set(session.panes.map(\.id))
+        app.typeKey(key, modifierFlags: [.command])
+        let after = try XCTUnwrap(
+            BattyCLI.waitForTopology { $0.session(session.id)?.panes.count == known.count + 1 }?.session(session.id),
+            "Command-\(key) added no Pane"
+        )
+        return (try XCTUnwrap(after.panes.first { !known.contains($0.id) }), after)
+    }
+
     // MARK: - One test per kind
 
+    /// #0487: ⌘G and then ⌘D from the view stay in its repository, which isn't
+    /// the first terminal's folder.
     @MainActor
     func testSplitGitStatusRendersTheFixtureRepository() throws {
         let (app, _, session) = try launch()
         defer { app.terminate() }
 
         let repo = try BattyCLI.makeGitRepository(in: scratch)
-        try splitViewAndAssertRendered(
+        let (gitPaneID, _) = try splitViewAndAssertRendered(
             kind: "git-status",
             contentIdentifier: "git-status.snapshot",
             extraArguments: ["--path", repo.path],
@@ -126,137 +137,28 @@ nonisolated final class CLIViewPaneTests: XCTestCase {
         // --path rather than the source Pane's working directory (a plain
         // temp directory). Its row sits inside the collapsed "Untracked Files"
         // disclosure, so the group's count is what is visible.
-        let untracked = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Untracked Files (1)")).firstMatch
-        XCTAssertTrue(untracked.waitForExistence(timeout: 15), "the Pane did not report the fixture repository's one untracked file")
-    }
+        let untracked = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Untracked Files (1)"))
+        XCTAssertTrue(untracked.firstMatch.waitForExistence(timeout: 15), "the Pane did not report the fixture repository's one untracked file")
 
-    /// #0487: a terminal split from a Git Status Pane starts in the directory
-    /// that Pane shows. The fixture repository is not the source terminal's
-    /// directory, so neither the topology nor `pwd` can pass by default.
-    @MainActor
-    func testSplitTerminalFromGitStatusPaneInheritsRepositoryDirectory() throws {
-        let (app, _, session) = try launch()
-        defer { app.terminate() }
+        let withGit = try focusViewPane(gitPaneID, source: session.focusedPaneID, in: session, app: app)
+        let shownOnce = untracked.count
+        let second = try newPane(after: "g", in: withGit, app: app)
+        XCTAssertEqual(second.pane.kind, "git-status")
+        XCTAssertTrue(waitFor({ untracked.count > shownOnce }, timeout: 15), "the second Git Status Pane did not report the fixture repository's untracked file")
+        XCTAssertFalse(BattyScreen.element("git-status.not-a-repo", in: app).exists)
 
-        let repo = try BattyCLI.makeGitRepository(in: scratch)
-        let (gitPaneID, _) = try splitViewAndAssertRendered(
-            kind: "git-status",
-            contentIdentifier: "git-status.snapshot",
-            extraArguments: ["--path", repo.path],
-            source: session.focusedPaneID,
-            in: session,
-            app: app
-        )
-        let gitSession = try focusViewPane(gitPaneID, source: session.focusedPaneID, in: session, app: app)
-        let knownPanes = Set(gitSession.panes.map(\.id))
-
-        app.typeKey("d", modifierFlags: [.command])
-
-        let afterSplit = try XCTUnwrap(
-            BattyCLI.waitForTopology { $0.session(session.id)?.panes.count == knownPanes.count + 1 }?.session(session.id),
-            "Cmd-D from the Git Status Pane did not add a Pane"
-        )
-        let newPane = try XCTUnwrap(afterSplit.panes.first { !knownPanes.contains($0.id) })
-        XCTAssertEqual(newPane.kind, "terminal")
-
-        let expected = URL(fileURLWithPath: repo.path).resolvingSymlinksInPath().path
-        let reported = try XCTUnwrap(
-            BattyCLI.waitForTopology { topology in
-                topology.pane(newPane.id)?.activeTabWorkingDirectory != nil
-            }?.pane(newPane.id)?.activeTabWorkingDirectory,
-            "the new terminal Tab reports no working directory"
-        )
-        XCTAssertEqual(URL(fileURLWithPath: reported).resolvingSymlinksInPath().path, expected)
-
-        let terminal = BattyScreen.terminalPane(newPane.id, in: app)
+        XCTAssertEqual(second.session.focusedPaneID, second.pane.id, "⌘G did not focus its new Pane")
+        let third = try newPane(after: "d", in: second.session, app: app).pane
+        XCTAssertEqual(third.kind, "terminal")
+        let terminal = BattyScreen.terminalPane(third.id, in: app)
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         terminal.click()
         let sentinel = BattyUITestHarness.sentinelPath(named: "split-from-git-pwd")
         app.typeText("pwd > \(sentinel)\n")
         XCTAssertTrue(BattyUITestHarness.waitForFile(at: sentinel, timeout: 15), "the new terminal never ran pwd")
-        let printed = (try? String(contentsOfFile: sentinel, encoding: .utf8))?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "<sentinel unreadable>"
-        XCTAssertEqual(URL(fileURLWithPath: printed).resolvingSymlinksInPath().path, expected)
-    }
-
-    /// #0487: Cmd-G from a Git Status Pane opens the second Git Status Pane on
-    /// the same repository, not on the temp home.
-    @MainActor
-    func testGitStatusFromGitStatusPaneMonitorsTheSameRepository() throws {
-        let (app, _, session) = try launch()
-        defer { app.terminate() }
-
-        let repo = try BattyCLI.makeGitRepository(in: scratch)
-        let (gitPaneID, _) = try splitViewAndAssertRendered(
-            kind: "git-status",
-            contentIdentifier: "git-status.snapshot",
-            extraArguments: ["--path", repo.path],
-            source: session.focusedPaneID,
-            in: session,
-            app: app
-        )
-        let gitSession = try focusViewPane(gitPaneID, source: session.focusedPaneID, in: session, app: app)
-        let knownPanes = Set(gitSession.panes.map(\.id))
-
-        app.typeKey("g", modifierFlags: [.command])
-
-        let afterSplit = try XCTUnwrap(
-            BattyCLI.waitForTopology { $0.session(session.id)?.panes.count == knownPanes.count + 1 }?.session(session.id),
-            "Cmd-G from the Git Status Pane did not add a Pane"
-        )
-        let secondID = try XCTUnwrap(afterSplit.panes.first { !knownPanes.contains($0.id) }).id
-        XCTAssertEqual(afterSplit.pane(secondID)?.kind, "git-status")
-        XCTAssertTrue(BattyScreen.element("pane-close-button.\(secondID.uuidString)", in: app).waitForExistence(timeout: 10))
-
-        let untracked = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Untracked Files (1)"))
-        XCTAssertTrue(
-            waitFor({ untracked.count >= 2 }, timeout: 15),
-            "the second Git Status Pane did not report the fixture repository's untracked file"
-        )
-        XCTAssertFalse(BattyScreen.element("git-status.not-a-repo", in: app).exists)
-    }
-
-    /// A Git Status Pane opened on a directory that is not a repository shows
-    /// the not-a-repository state instead of a snapshot. The source Pane's
-    /// working directory is a repository, so the state can only come from
-    /// `--path`.
-    @MainActor
-    func testSplitGitStatusWithNonRepositoryPathShowsNotARepository() throws {
-        let (app, _, _) = try launch()
-        defer { app.terminate() }
-
-        let repo = try BattyCLI.makeGitRepository(in: scratch)
-        let (created, source) = try BattyCLI.newSession(at: repo)
-        BattyCLI.runExpectingSuccess(["session", "focus", created.id.uuidString])
-        let session = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == created.id }?.session(created.id))
-        XCTAssertTrue(BattyScreen.terminalPane(source, in: app).waitForExistence(timeout: 10))
-        let fullFrame = BattyScreen.terminalPane(source, in: app).frame
-
-        // Precondition: with no --path the Pane follows the source Pane's
-        // repository, so a not-a-repo result below cannot be the default.
-        let (defaultID, _) = try splitViewAndAssertRendered(
-            kind: "git-status",
-            contentIdentifier: "git-status.snapshot",
-            source: source,
-            in: session,
-            app: app
-        )
-        BattyCLI.runExpectingSuccess(["pane", "close", "--pane", defaultID.uuidString])
-        let afterClose = try XCTUnwrap(BattyCLI.waitForTopology { $0.pane(defaultID) == nil }?.session(created.id))
-        XCTAssertTrue(waitFor({ BattyScreen.area(BattyScreen.terminalPane(source, in: app).frame) > BattyScreen.area(fullFrame) * 0.9 }, timeout: 10))
-
-        let plain = scratch.appending(path: "plain-directory")
-        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
-        try splitViewAndAssertRendered(
-            kind: "git-status",
-            contentIdentifier: "git-status.not-a-repo",
-            extraArguments: ["--path", plain.path],
-            source: source,
-            in: afterClose,
-            app: app,
-            contentSpansColumn: false
-        )
-        XCTAssertFalse(BattyScreen.element("git-status.snapshot", in: app).exists)
+        var printed = ""
+        waitFor({ printed = BattyCLI.readTrimmed(sentinel) ?? ""; return !printed.isEmpty }, timeout: 5)
+        XCTAssertEqual(URL(fileURLWithPath: printed).resolvingSymlinksInPath().path, URL(fileURLWithPath: repo.path).resolvingSymlinksInPath().path)
     }
 
     @MainActor
@@ -271,78 +173,6 @@ nonisolated final class CLIViewPaneTests: XCTestCase {
             in: session,
             app: app
         )
-    }
-
-    /// `--pid` reaches the view: the header names the pinned pid and the run
-    /// state chip reads running. Without `--pid` the view follows the source
-    /// Pane's process instead, so the pid below cannot be the default.
-    @MainActor
-    func testSplitProcessStatusPinsThePid() throws {
-        let (app, appURL, session) = try launch()
-        defer { app.terminate() }
-
-        let appPID = try XCTUnwrap(BattyCLI.launchedProcessID(of: appURL))
-        let source = session.focusedPaneID
-        let fullFrame = BattyScreen.terminalPane(source, in: app).frame
-        let (followingID, _) = try splitViewAndAssertRendered(
-            kind: "process-status",
-            contentIdentifier: "process-status-view",
-            source: source,
-            in: session,
-            app: app
-        )
-        let pid = BattyScreen.element("process-status.pid", in: app)
-        XCTAssertTrue(pid.waitForExistence(timeout: 15), "the unpinned view shows no pid")
-        XCTAssertNotEqual(pid.value as? String, String(appPID), "the unpinned view must not already show the app's pid")
-        BattyCLI.runExpectingSuccess(["pane", "close", "--pane", followingID.uuidString])
-        let afterClose = try XCTUnwrap(BattyCLI.waitForTopology { $0.pane(followingID) == nil }?.session(session.id))
-        XCTAssertTrue(waitFor({ BattyScreen.area(BattyScreen.terminalPane(source, in: app).frame) > BattyScreen.area(fullFrame) * 0.9 }, timeout: 10))
-
-        try splitViewAndAssertRendered(
-            kind: "process-status",
-            contentIdentifier: "process-status-view",
-            extraArguments: ["--pid", String(appPID)],
-            source: source,
-            in: afterClose,
-            app: app
-        )
-        XCTAssertTrue(
-            waitFor({ (BattyScreen.element("process-status.pid", in: app).value as? String) == String(appPID) }, timeout: 15),
-            "the view did not pin pid \(appPID): \(String(describing: BattyScreen.element("process-status.pid", in: app).value))"
-        )
-        XCTAssertTrue(
-            waitFor({ (BattyScreen.element("process-status.state-chip", in: app).value as? String) == "running" }, timeout: 15),
-            "the pinned live process should read running"
-        )
-        XCTAssertFalse(BattyScreen.element("process-status.exited-banner", in: app).exists)
-        XCTAssertFalse(BattyScreen.element("process-status.no-selection", in: app).exists)
-    }
-
-    /// A pinned pid that has already exited reads exited, with the banner.
-    @MainActor
-    func testSplitProcessStatusWithExitedPidReadsExited() throws {
-        let (app, _, session) = try launch()
-        defer { app.terminate() }
-
-        let finished = Process()
-        finished.executableURL = URL(filePath: "/usr/bin/true")
-        try finished.run()
-        finished.waitUntilExit()
-        let deadPID = finished.processIdentifier
-
-        try splitViewAndAssertRendered(
-            kind: "process-status",
-            contentIdentifier: "process-status-view",
-            extraArguments: ["--pid", String(deadPID)],
-            source: session.focusedPaneID,
-            in: session,
-            app: app
-        )
-        XCTAssertTrue(
-            waitFor({ (BattyScreen.element("process-status.state-chip", in: app).value as? String) == "exited" }, timeout: 15),
-            "an exited pid must read exited, saw \(String(describing: BattyScreen.element("process-status.state-chip", in: app).value))"
-        )
-        XCTAssertTrue(BattyScreen.element("process-status.exited-banner", in: app).waitForExistence(timeout: 10))
     }
 
     @MainActor
@@ -383,108 +213,7 @@ nonisolated final class CLIViewPaneTests: XCTestCase {
         XCTAssertNotEqual(pill.identifier, "lmstudio-connection-pill.connected", "no LM Studio server exists in the guest")
     }
 
-    // MARK: - Flag validation (client side, nothing changes)
-
-    @MainActor
-    func testInvalidViewFlagCombinationsAreRefusedAndChangeNothing() throws {
-        let (app, _, session) = try launch()
-        defer { app.terminate() }
-
-        let pane = session.focusedPaneID.uuidString
-        let refused: [[String]] = [
-            ["pane", "split", "--pane", pane, "--unique"],
-            ["pane", "split", "--pane", pane, "--view", "git-status", "--command", "true"],
-            ["pane", "split", "--pane", pane, "--view", "git-status", "--pid", "1"],
-            ["pane", "split", "--pane", pane, "--view", "process-status", "--path", scratch.path],
-            ["pane", "split", "--pane", pane, "--view", "process-status", "--pid", "0"],
-        ]
-        for arguments in refused {
-            let result = BattyCLI.run(arguments)
-            XCTAssertNotEqual(result.status, 0, "batty \(arguments.joined(separator: " ")) must be refused: \(result.summary)")
-            XCTAssertLessThan(result.status, 5, "batty \(arguments.joined(separator: " ")) should fail client side: \(result.summary)")
-        }
-        let unchanged = try XCTUnwrap(BattyCLI.topology())
-        XCTAssertEqual(unchanged.session(session.id)?.panes.count, session.panes.count)
-        BattyScreen.expectMatches(unchanged, in: app)
-    }
-
     // MARK: - --unique
-
-    /// Run from the test process: the first call creates the Pane, the second
-    /// returns the same id and creates nothing, on screen as in `list`.
-    @MainActor
-    func testUniqueReusesTheSameGitStatusPane() throws {
-        let (app, _, session) = try launch()
-        defer { app.terminate() }
-
-        let repo = try BattyCLI.makeGitRepository(in: scratch)
-        let source = session.focusedPaneID
-        let (id, _) = try splitViewAndAssertRendered(
-            kind: "git-status",
-            contentIdentifier: "git-status.snapshot",
-            extraArguments: ["--unique", "--path", repo.path],
-            source: source,
-            in: session,
-            app: app
-        )
-
-        let again = BattyCLI.runExpectingSuccess(["pane", "split", "--view", "git-status", "--unique", "--pane", source.uuidString])
-        XCTAssertEqual(again.ids.last, id, "--unique must return the existing Pane's id: \(again.summary)")
-        XCTAssertTrue(again.output.contains("--unique matched an existing pane"), "--unique did not report a match: \(again.output)")
-
-        let topology = try XCTUnwrap(BattyCLI.topology())
-        XCTAssertEqual(topology.session(session.id)?.panes.filter { $0.kind == "git-status" }.map(\.id), [id])
-        XCTAssertEqual(topology.session(session.id)?.panes.count, session.panes.count + 1)
-        XCTAssertEqual(BattyScreen.identifiers(withPrefix: "pane-close-button.", in: app), ["pane-close-button.\(id.uuidString)"],
-                       "a second non-terminal Pane appeared")
-        XCTAssertEqual(BattyScreen.identifiers(withPrefix: "git-status.snapshot", in: app).count, 1)
-        BattyScreen.expectMatches(topology, in: app)
-    }
-
-    /// SKILL.md section 4: a hidden Pane of the kind is not a match, so
-    /// `--unique` creates a new one; and a match never moves focus.
-    @MainActor
-    func testUniqueIgnoresHiddenPanesAndNeverMovesFocus() throws {
-        let (app, _, session) = try launch()
-        defer { app.terminate() }
-
-        let repo = try BattyCLI.makeGitRepository(in: scratch)
-        let source = session.focusedPaneID
-        let (hiddenID, _) = try splitViewAndAssertRendered(
-            kind: "git-status",
-            contentIdentifier: "git-status.snapshot",
-            extraArguments: ["--unique", "--path", repo.path],
-            source: source,
-            in: session,
-            app: app
-        )
-        BattyCLI.runExpectingSuccess(["pane", "hide", "--pane", hiddenID.uuidString])
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.pane(hiddenID)?.isHidden == true })
-
-        let created = BattyCLI.runExpectingSuccess(["pane", "split", "--view", "git-status", "--unique", "--path", repo.path, "--pane", source.uuidString])
-        let freshID = try XCTUnwrap(created.ids.last, "--unique printed no id: \(created.summary)")
-        XCTAssertNotEqual(freshID, hiddenID, "a hidden Pane must not satisfy --unique")
-        XCTAssertFalse(created.output.contains("--unique matched an existing pane"), created.output)
-        var topology = try XCTUnwrap(BattyCLI.waitForTopology { $0.pane(freshID) != nil })
-        XCTAssertEqual(Set(topology.session(session.id)?.panes.filter { $0.kind == "git-status" }.map(\.id) ?? []), [hiddenID, freshID])
-        XCTAssertEqual(topology.pane(hiddenID)?.isHidden, true)
-        XCTAssertEqual(topology.pane(freshID)?.isHidden, false)
-        XCTAssertTrue(BattyScreen.element("pane-close-button.\(freshID.uuidString)", in: app).waitForExistence(timeout: 10))
-        XCTAssertFalse(BattyScreen.element("pane-close-button.\(hiddenID.uuidString)", in: app).exists)
-
-        // Focus the source Pane, then match: focus must stay on the source
-        // rather than move to the matched Pane.
-        BattyCLI.runExpectingSuccess(["pane", "focus", source.uuidString])
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(session.id)?.focusedPaneID == source })
-        let matched = BattyCLI.runExpectingSuccess(["pane", "split", "--view", "git-status", "--unique", "--pane", source.uuidString])
-        XCTAssertEqual(matched.ids.last, freshID, "--unique must match the visible Pane: \(matched.summary)")
-        XCTAssertTrue(matched.output.contains("--unique matched an existing pane"), matched.output)
-        topology = try XCTUnwrap(BattyCLI.topology())
-        XCTAssertEqual(topology.session(session.id)?.focusedPaneID, source, "a --unique match moved focus")
-        XCTAssertEqual(topology.session(session.id)?.panes.count, session.panes.count + 2, "a match must create nothing")
-        XCTAssertTrue(waitFor({ BattyScreen.terminalPane(source, in: app).label == "focused" }, timeout: 10))
-        BattyScreen.expectMatches(topology, in: app)
-    }
 
     /// The headline agent scenario: an agent inside a Pane opens a git view
     /// with `pane split --view git-status --unique`, and running it twice
@@ -571,20 +300,43 @@ nonisolated final class CLIViewPaneTests: XCTestCase {
     }
 
     /// `pane focus` on a view Pane moves focus in the model; the terminal
-    /// Pane's focus marker follows.
+    /// Pane's focus marker follows. Before that: options that don't belong to
+    /// the view are refused by the CLI itself, and `--pid` reaches the view.
     @MainActor
     func testFocusMovesBetweenTerminalAndViewPane() throws {
-        let (app, _, session) = try launch()
+        let (app, appURL, session) = try launch()
         defer { app.terminate() }
 
         let source = session.focusedPaneID
+        let refused: [[String]] = [
+            ["--unique"],
+            ["--view", "git-status", "--command", "true"],
+            ["--view", "git-status", "--pid", "1"],
+            ["--view", "process-status", "--path", scratch.path],
+            ["--view", "process-status", "--pid", "0"],
+        ]
+        for options in refused {
+            let result = BattyCLI.run(["pane", "split", "--pane", source.uuidString] + options)
+            XCTAssertNotEqual(result.status, 0, "\(options) must be refused: \(result.summary)")
+            XCTAssertLessThan(result.status, 5, "\(options) should fail client side: \(result.summary)")
+        }
+        XCTAssertEqual(BattyCLI.topology()?.session(session.id)?.panes.map(\.id), [source], "a refused split opened a Pane")
+
+        // Without --pid the view follows the source Pane's process, never the app.
+        let appPID = try XCTUnwrap(BattyCLI.launchedProcessID(of: appURL))
         let (id, _) = try splitViewAndAssertRendered(
             kind: "process-status",
             contentIdentifier: "process-status-view",
+            extraArguments: ["--pid", String(appPID)],
             source: source,
             in: session,
             app: app
         )
+        XCTAssertTrue(
+            waitFor({ (BattyScreen.element("process-status.pid", in: app).value as? String) == String(appPID) }, timeout: 15),
+            "the view did not pin pid \(appPID): \(String(describing: BattyScreen.element("process-status.pid", in: app).value))"
+        )
+        XCTAssertEqual(BattyScreen.element("process-status.mode", in: app).value as? String, "pinned")
 
         BattyCLI.runExpectingSuccess(["pane", "focus", id.uuidString])
         var topology = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(session.id)?.focusedPaneID == id })

@@ -38,7 +38,6 @@ nonisolated struct CLITopology {
         let activeTabID: UUID
         let tabIDs: [UUID]
         let tabWorkingDirectories: [UUID: String]
-        var activeTabWorkingDirectory: String? { tabWorkingDirectories[activeTabID] }
         /// Present only when the listing was requested with `--include-dimensions`.
         let frame: CGRect?
     }
