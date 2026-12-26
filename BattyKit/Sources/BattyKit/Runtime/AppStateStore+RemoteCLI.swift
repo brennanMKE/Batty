@@ -193,7 +193,11 @@ extension AppStateStore {
             case .success(let list):
                 terminals += RemoteTerminalListModel.sorted(list).map { terminal in
                     let tab = open.first { $0.pin == server.pin && $0.terminalID == terminal.id }
-                    let controlledHere = tab?.isController == true || loaded.keyHash.map(terminal.isControlled(byDevice:)) == true
+                    let isOurs = switch RemoteAttachRole.control(of: terminal, myKeyHash: loaded.keyHash, myClient: client) {
+                    case .own, .mine: true
+                    case .free, .otherProgram, .held: false
+                    }
+                    let controlledHere = tab?.isController == true || isOurs
                     return Self.remoteTerminalPayload(terminal, server: server, controlledHere: controlledHere, openTabID: tab?.tabID,
                                                       myKeyHash: loaded.keyHash, myClient: client)
                 }
@@ -403,6 +407,7 @@ extension AppStateStore {
         if !request.observe, let agent = RemoteAgentLabels.of(info) {
             return .failure(.local(Self.remoteAgentTerminalKind, "\(agent.name) is an agent terminal: attach with --observe; the person takes over from its Tab"))
         }
+        var myKeyHash: String?
         if !request.observe {
             // Only this app's own terminals are attached as controller;
             // without the device's key that can't be checked.
@@ -410,6 +415,7 @@ extension AppStateStore {
             case .failure(let error):
                 return .failure(remoteError(error, .device, server))
             case .success(let device):
+                myKeyHash = device.keyHash
                 if !RemoteTerminalOwnership.isOwn(info, myKeyHash: device.keyHash, myClient: belfryClientName) {
                     return .failure(.local(RemoteErrorPayload.notOwnTerminalKind, "terminal \(info.id) wasn't started from this app: attach with --observe"))
                 }
@@ -419,8 +425,14 @@ extension AppStateStore {
             return .failure(.local(RemoteErrorPayload.noTerminalPaneKind, request.paneID.map { "no terminal pane \($0)" } ?? "no terminal pane to open the Tab in"))
         }
         let isRunMember = isLabelledRunMember(info.placementLabels)
-        // The Tab of a running Project's terminal watches while anybody has control.
-        let watches = isRunMember && RemoteAttachRole.control(of: info, myKeyHash: nil) != .free
+        // The Tab of a running Project's terminal watches while anybody has control, but for a lost
+        // stream of this app.
+        let isHeld = switch RemoteAttachRole.control(of: info, myKeyHash: myKeyHash, myClient: belfryClientName) {
+        case .free: false
+        case .own: remoteInputOwner(pin: server.pin, terminalID: info.id) == .person
+        case .mine, .otherProgram, .held: true
+        }
+        let watches = isRunMember && isHeld
         return remoteCLIOpenTab(server: server, terminalID: info.id, role: request.observe ? .observer : .controller, paneID: pane.id, split: request.split,
                                 isRunMember: isRunMember)
             .map { reply in

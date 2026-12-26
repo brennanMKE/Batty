@@ -340,6 +340,24 @@ nonisolated struct GatewayRunCallTests {
         #expect(RemoteTerminalError(.runRefused(unpaired), operation: .runStart, serverName: "gordon").kind == .notPairedOnServer)
     }
 
+    /// Belfry's reasons for a start that only adopts, and for one that a restart cut off.
+    @Test func theNewRefusalsKeepTheirReason() async throws {
+        #expect(RunRefusal.Reason.nothingToAdopt == "nothingToAdopt" && RunRefusal.Reason.interrupted == "interrupted")
+        for reason in [RunRefusal.Reason.nothingToAdopt, RunRefusal.Reason.interrupted] {
+            let refusal = RunRefusal(error: "nothing was started", code: BelfryErrorCode.conflict, reason: reason)
+            let folder = PairedServerFolder()
+            let servers = AddressedServers()
+            let relay = try relay(folder, servers, "one")
+            servers.server("one").fail(with: refusal)
+            let result = await relay.perform(.runStart(Self.target, projectID: Self.project, Self.start))
+            #expect(result == .failure(.runRefused(refusal)))
+            guard case .failure(let error) = result else { continue }
+            #expect(try roundTrip(error) == error)
+            #expect(!error.leavesOutcomeOpen)
+            #expect(RemoteTerminalError(error, operation: .runStart, serverName: "gordon").serverReason == reason)
+        }
+    }
+
     @Test func aRefusalInALogNamesOnlyItsCodeAndReason() {
         let refusal = RunRefusal(error: "no run of Project Web", code: BelfryErrorCode.conflict, reason: RunRefusal.Reason.running, terminals: ["t1"])
         #expect(GatewayRelay.summary(.runRefused(refusal)) == "run refused: conflict running")

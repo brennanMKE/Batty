@@ -3,6 +3,7 @@
 @testable import BattyKit
 import BelfryProtocol
 import Foundation
+import GatewayProtocol
 import Testing
 
 nonisolated struct RemoteTerminalOwnershipTests {
@@ -158,25 +159,25 @@ nonisolated struct RemoteTerminalOwnershipTests {
 
     @Test func disconnectedWhenNoControllerOrControlledByOwnKey() {
         let free = info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty")
-        #expect(RemoteTerminalOwnership.isDisconnected(free, myKeyHash: Self.myKey))
-        #expect(RemoteTerminalOwnership.isDisconnected(free, myKeyHash: nil))
+        #expect(RemoteTerminalOwnership.isDisconnected(free, myKeyHash: Self.myKey, myClient: "batty"))
+        #expect(RemoteTerminalOwnership.isDisconnected(free, myKeyHash: nil, myClient: "batty"))
         let stale = info(
             creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty",
             controller: "This Mac", controlledBy: .device(name: "This Mac", keyHash: Self.myKey))
-        #expect(RemoteTerminalOwnership.isDisconnected(stale, myKeyHash: Self.myKey))
+        #expect(RemoteTerminalOwnership.isDisconnected(stale, myKeyHash: Self.myKey, myClient: "batty"))
     }
 
     @Test func notDisconnectedWhenAnotherClientControls() {
         let byOtherDevice = info(
             creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty",
             controller: "MacBook Pro", controlledBy: .device(name: "MacBook Pro", keyHash: Self.otherKey))
-        #expect(!RemoteTerminalOwnership.isDisconnected(byOtherDevice, myKeyHash: Self.myKey))
+        #expect(!RemoteTerminalOwnership.isDisconnected(byOtherDevice, myKeyHash: Self.myKey, myClient: "batty"))
         let byServerUser = info(creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty", controller: "belfry attach")
-        #expect(!RemoteTerminalOwnership.isDisconnected(byServerUser, myKeyHash: Self.myKey))
+        #expect(!RemoteTerminalOwnership.isDisconnected(byServerUser, myKeyHash: Self.myKey, myClient: "batty"))
         let staleWithoutKey = info(
             creator: .device(name: "Mac", keyHash: Self.myKey), client: "batty",
             controller: "This Mac", controlledBy: .device(name: "This Mac", keyHash: Self.myKey))
-        #expect(!RemoteTerminalOwnership.isDisconnected(staleWithoutKey, myKeyHash: nil))
+        #expect(!RemoteTerminalOwnership.isDisconnected(staleWithoutKey, myKeyHash: nil, myClient: "batty"))
     }
 
     @Test func reconnectableNeedsOwnAndRunning() {
@@ -198,12 +199,12 @@ nonisolated struct RemoteTerminalOwnershipTests {
 
     private func candidate(
         _ id: String = "t", creator: TerminalCreator? = .device(name: "Mac", keyHash: myKey), client: String? = "batty", controller: String? = nil,
-        controlledBy: TerminalCreator? = nil, state: TerminalState = .running, purpose: TerminalPurpose = .interactive,
+        controlledBy: TerminalCreator? = nil, stream: String? = nil, state: TerminalState = .running, purpose: TerminalPurpose = .interactive,
         createdAt: Date = Date(timeIntervalSince1970: 0), lastOutputAt: Date? = nil, lastInputAt: Date? = nil
     ) -> TerminalInfo {
         TerminalInfo(
             id: id, title: "zsh", createdAt: createdAt, lastOutputAt: lastOutputAt, columns: 80, rows: 24, controller: controller,
-            controlledBy: controlledBy, state: state, creator: creator, client: client, purpose: purpose, lastInputAt: lastInputAt)
+            controlledBy: controlledBy, state: state, creator: creator, client: client, purpose: purpose, lastInputAt: lastInputAt, controllerStream: stream)
     }
 
     private func listsAsDisconnected(_ info: TerminalInfo, shownHere: Bool = false) -> Bool {
@@ -213,6 +214,10 @@ nonisolated struct RemoteTerminalOwnershipTests {
     @Test func listsAsDisconnectedNeedsInteractiveOwnRunningUncontrolledUnshown() {
         #expect(listsAsDisconnected(candidate()))
         #expect(listsAsDisconnected(candidate(controller: "Mac", controlledBy: .device(name: "Mac", keyHash: Self.myKey))))
+        let held = { candidate(controller: "Mac", controlledBy: .device(name: "Mac", keyHash: Self.myKey), stream: $0) }
+        #expect(listsAsDisconnected(held(ControllerStreamName.of(GatewayStreamName.of(terminalID: "t", client: "batty")))))
+        // `belfry control` has it.
+        #expect(!listsAsDisconnected(held(RunMemberControlTests.otherStream)))
         #expect(!listsAsDisconnected(candidate(), shownHere: true))
         #expect(!listsAsDisconnected(candidate(purpose: .agent)))
         #expect(!listsAsDisconnected(candidate(state: .exited(code: 0))))

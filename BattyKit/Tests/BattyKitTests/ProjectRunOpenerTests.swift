@@ -258,12 +258,37 @@ struct ProjectRunOpenerTests {
         }
     }
 
-    /// Also for a Project without commands, for which Belfry asks for no hash.
-    @Test func olderTerminalsThatEndBeforeTheAdoptionStartNothing() async throws {
+    @Test func anAdoptionSaysThatItOnlyAdopts() async throws {
+        try await withServer { harness in
+            harness.provider.add("old", creator: harness.creator, replay: Data(), outputOffset: 0, labels: Self.labels)
+            let calls = here(harness)
+            let open = opener(calls)
+            _ = await open.look()
+            _ = try running(await open.adopt(Self.project()))
+            let request = try #require(calls.calls.compactMap { if case .runStart(_, _, let request) = $0 { request } else { nil } }.first)
+            // An older server, and an older helper, know only the first two.
+            #expect(request.adopt == true && request.commandsHash == ProjectRunOpener.refusedHash && request.adoptOnly == true)
+        }
+    }
+
+    /// Also for a Project without commands, for which Belfry asks for no hash, and on a server
+    /// that doesn't know `adoptOnly`.
+    @Test(arguments: [true, false])
+    func olderTerminalsThatEndBeforeTheAdoptionStartNothing(knowsAdoptOnly: Bool) async throws {
         for runs in [true, false] {
             try await withServer { harness in
                 harness.provider.add("old", creator: harness.creator, replay: Data(), outputOffset: 0, labels: Self.labels)
-                let calls = here(harness)
+                let refusals = AsyncMailbox<String?>()
+                let calls = RunCallProxy { call in
+                    var call = Self.aimed(call, at: harness.target)
+                    if !knowsAdoptOnly, case .runStart(let target, let id, var request) = call {
+                        request.adoptOnly = nil
+                        call = .runStart(target, projectID: id, request)
+                    }
+                    let answer = await harness.call(call)
+                    if case .failure(.runRefused(let refusal)) = answer, refusal.code == BelfryErrorCode.conflict { refusals.put(refusal.reason) }
+                    return answer
+                }
                 let open = opener(calls)
                 guard case .older = await open.look() else {
                     Issue.record("expected the older terminal")
@@ -271,6 +296,7 @@ struct ProjectRunOpenerTests {
                 }
                 await Self.endAll(harness)
                 #expect(await open.adopt(Self.project(runs: runs)) == .startOver)
+                #expect(refusals.buffered == [knowsAdoptOnly ? RunRefusal.Reason.nothingToAdopt : RunRefusal.Reason.commands])
                 #expect(calls.kinds.last == "runStart")
                 #expect(await harness.provider.terminals().map(\.id) == ["old"])
                 #expect(harness.provider.typed.isEmpty)

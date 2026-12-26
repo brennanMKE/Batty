@@ -38,8 +38,9 @@ public nonisolated protocol BelfryServerCalling: Sendable {
     /// With `ifUncontrolled`, a controller attach is refused (4002) while
     /// another client controls the terminal. With `replay`, the stream opens
     /// with a `replayPosition` frame. With `advertisement` (controllers only),
-    /// the server may send `clientRequest` frames for its tokens.
-    func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool, replay: StreamReplayRequest?, advertisement: ClientAdvertisement?) -> any BelfryStreaming
+    /// the server may send `clientRequest` frames for its tokens. `name` is the stream's
+    /// (`GatewayStreamName`), for a controller; an older server ignores it.
+    func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool, replay: StreamReplayRequest?, advertisement: ClientAdvertisement?, name: UUID?) -> any BelfryStreaming
     /// Opens a new `/v1/connect` data connection and waits for the server's
     /// `hello`. Not Belfry's `openDataConnection()`: same job, another type.
     func openDataLink() async throws -> any BelfryDataLinking
@@ -118,8 +119,8 @@ nonisolated extension BelfryClient: BelfryServerCalling {
         return GatewayRawOutput(bytes: output.bytes, truncated: output.truncated)
     }
 
-    public func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool, replay: StreamReplayRequest?, advertisement: ClientAdvertisement?) -> any BelfryStreaming {
-        stream(id, role: role, ifUncontrolled: ifUncontrolled, replay: replay, advertisement: advertisement)
+    public func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool, replay: StreamReplayRequest?, advertisement: ClientAdvertisement?, name: UUID?) -> any BelfryStreaming {
+        stream(id, role: role, ifUncontrolled: ifUncontrolled, replay: replay, advertisement: advertisement, stream: name)
     }
 
     public func openDataLink() async throws -> any BelfryDataLinking {

@@ -56,9 +56,9 @@ extension AppStateStore {
     }
 
     /// Whether a terminal with these `TerminalInfo.placementLabels` is one of a
-    /// running Project, also when no Session here shows that. Batty and Batty
-    /// Beta on this Mac have one key, so its Tab asks first and never takes
-    /// control from the other app. A program can copy the run's label, but not
+    /// running Project, also when no Session here shows that. Its Tab asks
+    /// first, and takes control from nobody, also not from another program with
+    /// this Mac's key (`belfry control`). A program can copy the run's label, but not
     /// the Project's.
     func isLabelledRunMember(_ labels: [String: String]) -> Bool {
         featureFlags.projectRuns && labels[ProjectRuns.runLabel] != nil

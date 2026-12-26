@@ -50,7 +50,9 @@ let package = Package(
         // GatewayRelay and GatewayDataHub handle `BelfryDeviceRefused`, which needs 0.4.1 or later.
         // BelfryClient brings BelfryPAKE and swift-crypto, which among shipping targets only
         // BattyGatewayCore links. The app and BattyKit link BelfryProtocol only.
-        .package(url: "https://github.com/brennanMKE/Belfry", exact: "0.4.1"),
+        // A release must not ship with this `revision:`, the candidate for 0.4.2. It becomes
+        // `exact: "0.4.2"` once Belfry has the tag.
+        .package(url: "https://github.com/brennanMKE/Belfry", revision: "9b8423a5610639c8d407b5925a494dad32ab00c4"),
     ],
     targets: [
         // Foundation-only core (plus BattyXPCCore, also Foundation-only)

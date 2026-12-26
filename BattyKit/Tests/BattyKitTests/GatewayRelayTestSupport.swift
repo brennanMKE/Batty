@@ -219,9 +219,9 @@ nonisolated final class FakeBelfryServer: BelfryServerCalling, @unchecked Sendab
     /// Each stream the relay opens, in order.
     let openedStreams = AsyncMailbox<OpenedStream>()
 
-    func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool, replay: StreamReplayRequest?, advertisement: ClientAdvertisement?) -> any BelfryStreaming {
+    func openStream(_ id: String, role: TerminalRole, ifUncontrolled: Bool, replay: StreamReplayRequest?, advertisement: ClientAdvertisement?, name: UUID?) -> any BelfryStreaming {
         let stream = FakeBelfryStream()
-        openedStreams.put(OpenedStream(terminalID: id, role: role, ifUncontrolled: ifUncontrolled, replay: replay, advertisement: advertisement, stream: stream))
+        openedStreams.put(OpenedStream(terminalID: id, role: role, ifUncontrolled: ifUncontrolled, replay: replay, advertisement: advertisement, name: name, stream: stream))
         return stream
     }
 
@@ -336,6 +336,7 @@ nonisolated struct OpenedStream: Sendable {
     var ifUncontrolled: Bool
     var replay: StreamReplayRequest? = nil
     var advertisement: ClientAdvertisement? = nil
+    var name: UUID? = nil
     var stream: FakeBelfryStream
 }
 

@@ -7,7 +7,7 @@ import Foundation
 /// Everything in it came over the network: it is cleaned and limited here, and
 /// it never comes from a terminal's labels, which a program can write.
 struct RunningProjectRow: Equatable, Identifiable {
-    /// A client that controls some of its terminals. Batty and Batty Beta on
+    /// A client that controls some of its terminals. Batty and `belfry` on
     /// one Mac have the same key.
     struct Controller: Equatable {
         var name: String

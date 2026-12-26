@@ -96,13 +96,14 @@ final class ProjectRunOpener {
             arrangement: RunArrangement.initial(for: definition, layout: project.layout).encoded())
     }
 
-    /// A hash that no commands have. When nothing is left to adopt, Belfry goes on to an ordinary
-    /// start. It refuses that for this hash, also for a Project without commands, which it would
-    /// start when no hash was sent.
+    /// A hash that no commands have. When nothing is left to adopt, a Belfry that doesn't know
+    /// `adoptOnly` goes on to an ordinary start. It refuses that for this hash, also for a Project
+    /// without commands, which it would start when no hash was sent.
     static let refusedHash = String(repeating: "0", count: 64)
 
+    /// All three always: an older server ignores `adoptOnly`, and an older helper drops it.
     private static func adoptionRequest(_ definition: ProjectRunDefinition) -> RunStartRequest {
-        RunStartRequest(definition: definition.definition, commandsHash: refusedHash, adopt: true)
+        RunStartRequest(definition: definition.definition, commandsHash: refusedHash, adopt: true, adoptOnly: true)
     }
 
     /// A command that a start can't run doesn't keep running terminals from being adopted.

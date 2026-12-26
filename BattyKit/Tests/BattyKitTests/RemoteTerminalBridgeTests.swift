@@ -754,11 +754,11 @@ nonisolated struct RemoteTerminalBridgeTests {
     /// Created by this Mac's key and this app's client by default, so it's own.
     static func info(
         _ id: String = "t1", controller: String? = nil, controlledBy: TerminalCreator? = nil, state: TerminalState = .running,
-        creator: TerminalCreator? = .device(name: "This Mac", keyHash: ackKeyHash), client: String? = "batty"
+        creator: TerminalCreator? = .device(name: "This Mac", keyHash: ackKeyHash), client: String? = "batty", stream: String? = nil
     ) -> TerminalInfo {
         TerminalInfo(
             id: id, title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, controlledBy: controlledBy, state: state,
-            creator: creator, client: client)
+            creator: creator, client: client, controllerStream: stream)
     }
 
     /// The hello ack's key pin in `FakeRemoteChannel`: this Mac's device key hash.
@@ -907,6 +907,127 @@ nonisolated struct RemoteTerminalBridgeTests {
         let open = try await harness.start()
         #expect(open.role == .controller)
         #expect(open.ifUncontrolled)
+    }
+
+    // MARK: - Streams with names, for a remote Tab of no Project (#1306)
+
+    private static func heldByThisMac(_ stream: String?) -> TerminalInfo {
+        info(controller: "This Mac", controlledBy: .device(name: "This Mac", keyHash: ackKeyHash), stream: stream)
+    }
+
+    @Test(arguments: [RunMemberControlTests.ownStream, nil])
+    func aDroppedTabGetsItsOwnControlBackAtOnce(stream: String?) async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        harness.channel.reply(Self.serving([Self.heldByThisMac(stream)], capabilities: Self.offered))
+        open.events(.ended(Self.lost, terminal: nil))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        let second = try await harness.nextOpen()
+        #expect(second.role == .controller && second.ifUncontrolled)
+    }
+
+    /// `belfry control --take` took it while the Tab was away.
+    @Test func aDroppedTabTakesNothingFromAnotherProgram() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        harness.channel.reply(Self.serving([Self.heldByThisMac(RunMemberControlTests.otherStream)], capabilities: Self.offered))
+        open.events(.ended(Self.lost, terminal: nil))
+        #expect(await harness.clock.waitForSleepers(1))
+        #expect(await harness.clock.advance(by: .seconds(1)) == 1)
+        let second = try await harness.nextOpen()
+        #expect(second.role == .observer)
+        #expect(harness.bridge.snapshot.control?.heldByOtherProgram == true && harness.bridge.snapshot.control?.heldByThisMac == false)
+        #expect(harness.bridge.snapshot.observedSlot == nil)
+        // The user still can.
+        second.events(.frame(.replayEnd))
+        harness.bridge.takeControl()
+        let third = try await harness.nextOpen()
+        #expect(third.role == .controller && !third.ifUncontrolled)
+    }
+
+    @Test func aRestoredTabLeavesAnotherProgramInControl() async throws {
+        for (stream, role) in [(RunMemberControlTests.ownStream, TerminalRole.controller), (RunMemberControlTests.otherStream, .observer)] {
+            let harness = Harness(request: .restore(terminalID: "t1", savedRole: .controller))
+            harness.channel.reply(Self.serving([Self.heldByThisMac(stream)], capabilities: Self.offered))
+            #expect(try await harness.start().role == role)
+            // As for another Mac's control, a later launch asks again.
+            #expect(harness.bridge.persistedRecord?.role == .controller)
+        }
+    }
+
+    /// The Bell Feed's name for it: the server knows it only by this Mac's name.
+    @Test func aDemotionByAnotherProgramNamesIt() async throws {
+        let harness = Harness()
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        harness.channel.reply(Self.serving([Self.heldByThisMac(RunMemberControlTests.otherStream)], capabilities: Self.offered))
+        open.events(.frame(.role(.observer)))
+        await harness.bridge.pendingControlLookup?.value
+        #expect(harness.bridge.snapshot.demotion?.controllerName == "Another program on this Mac")
+    }
+
+    private static func control(_ stream: String?, key: String = ackKeyHash) -> StreamFrame {
+        .control(TerminalControl(controller: "Mac", controlledBy: .device(name: "Mac", keyHash: key), controllerStream: stream))
+    }
+
+    /// An attach that hung and was given up reached the server after the one that has control. When
+    /// it is gone, nobody has control, and the Tab must not go on watching.
+    @Test(arguments: [true, false])
+    func aLateAttachOfThisTabLeavesItInControl(replayWasDone: Bool) async throws {
+        let harness = Harness(controls: RemoteControlRegistry())
+        let open = try await harness.start()
+        if replayWasDone { open.events(.frame(.replayEnd)) }
+        harness.channel.reply(Self.serving([Self.heldByThisMac(RunMemberControlTests.ownStream)], capabilities: Self.offered))
+        open.events(.frame(.role(.observer)))
+        open.events(.frame(Self.control(RunMemberControlTests.ownStream)))
+        #expect(harness.channel.opens.buffered.isEmpty)
+        harness.channel.reply(Self.serving([Self.info()], capabilities: Self.offered))
+        open.events(.frame(.control(.uncontrolled)))
+        let second = try await harness.nextOpen()
+        #expect(second.role == .controller && second.ifUncontrolled)
+        second.events(.frame(.replayEnd))
+        #expect(harness.bridge.snapshot.connection == .live(.controller))
+    }
+
+    /// Everybody else keeps what they took, also when they let go.
+    @Test func onlyALateStreamOfThisAppGivesControlBack() async throws {
+        let own = RunMemberControlTests.ownStream
+        let takers: [[StreamFrame]] = [
+            [Self.control(RunMemberControlTests.otherStream)], [Self.control(nil)], [Self.control(own, key: "other")],
+            // Somebody took it from the late stream.
+            [Self.control(own), Self.control(nil, key: "other")],
+        ]
+        for frames in takers {
+            let harness = Harness(controls: RemoteControlRegistry())
+            let open = try await harness.start()
+            open.events(.frame(.replayEnd))
+            harness.channel.reply(Self.serving([Self.info()], capabilities: Self.offered))
+            open.events(.frame(.role(.observer)))
+            frames.forEach { open.events(.frame($0)) }
+            open.events(.frame(.control(.uncontrolled)))
+            await harness.bridge.pendingAttach?.value
+            #expect(harness.channel.opens.buffered.isEmpty)
+            #expect(harness.bridge.snapshot.connection == .live(.observer))
+        }
+    }
+
+    @Test func controlTakenByAnotherTabHereIsNotTakenBack() async throws {
+        let controls = RemoteControlRegistry()
+        let harness = Harness(controls: controls)
+        let open = try await harness.start()
+        open.events(.frame(.replayEnd))
+        let tabHere = FakeControlHolder(Self.claim("t1"))
+        controls.register(tabHere)
+        harness.channel.reply(Self.serving([Self.info()], capabilities: Self.offered))
+        open.events(.frame(.role(.observer)))
+        open.events(.frame(Self.control(RunMemberControlTests.ownStream)))
+        open.events(.frame(.control(.uncontrolled)))
+        await harness.bridge.pendingAttach?.value
+        #expect(harness.channel.opens.buffered.isEmpty)
+        withExtendedLifetime(tabHere) {}
     }
 
     @Test func restoreNeverTreatsANameMatchAsItsOwnControl() async throws {
@@ -1582,37 +1703,55 @@ nonisolated extension RemoteTerminalBridgeTests {
 }
 
 nonisolated struct RemoteAttachRoleTests {
-    private func info(controller: String?, controlledBy: TerminalCreator? = nil) -> TerminalInfo {
-        TerminalInfo(id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, controlledBy: controlledBy)
+    private func info(controller: String?, controlledBy: TerminalCreator? = nil, stream: String? = nil) -> TerminalInfo {
+        TerminalInfo(id: "t", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24, controller: controller, controlledBy: controlledBy,
+                     controllerStream: stream)
     }
 
     @Test func controllerWhenNoneHoldsControl() {
-        #expect(RemoteAttachRole.choose(preferred: .controller, info: info(controller: nil), myKeyHash: "k") == .controller)
+        #expect(RemoteAttachRole.choose(preferred: .controller, info: info(controller: nil), myKeyHash: "k", myClient: "batty") == .controller)
     }
 
     @Test func observerWhenAnotherHoldsControl() {
-        #expect(RemoteAttachRole.choose(preferred: .controller, info: info(controller: "MacBook Pro"), myKeyHash: "k") == .observer)
+        #expect(RemoteAttachRole.choose(preferred: .controller, info: info(controller: "MacBook Pro"), myKeyHash: "k", myClient: "batty") == .observer)
     }
 
     @Test func preferredObserverStaysObserver() {
-        #expect(RemoteAttachRole.choose(preferred: .observer, info: info(controller: nil), myKeyHash: "k") == .observer)
+        #expect(RemoteAttachRole.choose(preferred: .observer, info: info(controller: nil), myKeyHash: "k", myClient: "batty") == .observer)
     }
 
     @Test func controlByThisMacsKeyIsMine() {
         let mine = info(controller: "Mac", controlledBy: .device(name: "Mac", keyHash: "k"))
-        #expect(RemoteAttachRole.control(of: mine, myKeyHash: "k") == .mine)
-        #expect(RemoteAttachRole.choose(preferred: .controller, info: mine, myKeyHash: "k") == .controller)
+        #expect(RemoteAttachRole.control(of: mine, myKeyHash: "k", myClient: "batty") == .mine)
+        #expect(RemoteAttachRole.choose(preferred: .controller, info: mine, myKeyHash: "k", myClient: "batty") == .controller)
+    }
+
+    @Test func aStreamsNameTellsThisAppFromAnotherProgram() {
+        let key = TerminalCreator.device(name: "Mac", keyHash: "k")
+        let own = ControllerStreamName.of(GatewayStreamName.of(terminalID: "t", client: "batty"))
+        let beta = ControllerStreamName.of(GatewayStreamName.of(terminalID: "t", client: "batty-beta"))
+        let other = ControllerStreamName.of(GatewayStreamName.of(terminalID: "t2", client: "batty"))
+        #expect(RemoteAttachRole.control(of: info(controller: "Mac", controlledBy: key, stream: own), myKeyHash: "k", myClient: "batty") == .own)
+        for name in [beta, other, UUID().uuidString.lowercased(), ""] {
+            let held = info(controller: "Mac", controlledBy: key, stream: name)
+            #expect(RemoteAttachRole.control(of: held, myKeyHash: "k", myClient: "batty") == .otherProgram)
+            #expect(RemoteAttachRole.choose(preferred: .controller, info: held, myKeyHash: "k", myClient: "batty") == .observer)
+        }
+        // Only the key makes it this Mac's.
+        let copied = info(controller: "Mac", controlledBy: .device(name: "Mac", keyHash: "other"), stream: own)
+        #expect(RemoteAttachRole.control(of: copied, myKeyHash: "k", myClient: "batty") == .held)
+        #expect(RemoteAttachRole.control(of: info(controller: "Mac", controlledBy: key, stream: own), myKeyHash: nil, myClient: "batty") == .held)
     }
 
     @Test func aNameMatchIsNeverMine() {
         let other = info(controller: "Mac", controlledBy: .device(name: "Mac", keyHash: "other"))
-        #expect(RemoteAttachRole.control(of: other, myKeyHash: "k") == .held)
+        #expect(RemoteAttachRole.control(of: other, myKeyHash: "k", myClient: "batty") == .held)
     }
 
     @Test func unknownKeyMakesAnyControllerHeld() {
         let controlled = info(controller: "Mac", controlledBy: .device(name: "Mac", keyHash: "k"))
-        #expect(RemoteAttachRole.control(of: controlled, myKeyHash: nil) == .held)
-        #expect(RemoteAttachRole.control(of: info(controller: nil), myKeyHash: nil) == .free)
+        #expect(RemoteAttachRole.control(of: controlled, myKeyHash: nil, myClient: "batty") == .held)
+        #expect(RemoteAttachRole.control(of: info(controller: nil), myKeyHash: nil, myClient: "batty") == .free)
     }
 }
 

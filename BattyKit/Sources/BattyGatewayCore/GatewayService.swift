@@ -52,6 +52,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private var dataHubStorage: GatewayDataHub?
     private let onIdle: @Sendable () -> Void
     private let pid: Int32
+    private let clientName: String
     /// Bonjour discovery, shared by every channel that asked for it.
     public let discovery: GatewayDiscovery
     /// The opened store, readable off `queue` for discovery's pin matching.
@@ -118,9 +119,10 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     /// connection's server does;
     /// `dataBudget` and `maxEventBatches` size each client's data outbox;
     /// `onDataPulled` reports a payload put in an outbox, with its
-    /// subscription id, for tests.
+    /// subscription id, for tests. `clientName` is what the app calls itself on its servers.
     public init(
         pid: Int32 = getpid(),
+        clientName: String = ServiceNames.current.cliCommandName,
         loadKey: @escaping @Sendable () -> GatewayLoadedKey,
         openStore: @escaping @Sendable () -> Result<PairedServerStore, GatewayCallError>,
         makeClient: @escaping BelfryClientFactory = BelfryClients.live,
@@ -159,6 +161,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         self.writerHighWater = writerHighWater
         self.writerLowWater = writerLowWater
         self.pid = pid
+        self.clientName = clientName
         self.loadKey = loadKey
         self.openStore = openStore
         self.makeClient = makeClient
@@ -382,6 +385,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         let clientID = client.id
         let stream = GatewayStreamRelay(
             open: open,
+            clientName: clientName,
             relay: relay,
             deliver: { [weak self] data in await self?.deliver(data, streamID: streamID, clientID: clientID) ?? false },
             capabilityAsks: capabilityAsks,

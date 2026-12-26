@@ -27,6 +27,7 @@ nonisolated struct ProjectRunOpenStepTests {
     static let notFound = refused(BelfryErrorCode.notFound)
     static let running = refused(BelfryErrorCode.conflict, RunRefusal.Reason.running)
     static let commands = refused(BelfryErrorCode.conflict, RunRefusal.Reason.commands)
+    static let nothingToAdopt = refused("conflict", "nothingToAdopt")
     static let notPermitted = refused(BelfryErrorCode.notPermitted)
 
     static func run(_ id: String, _ state: RunState, slots: [String] = [], project: String = project) -> RunStatus {
@@ -106,7 +107,14 @@ nonisolated struct ProjectRunOpenStepTests {
         #expect(steps(sent, .started(.failure(Self.running)), .terminals(.success([older])), .started(.failure(Self.notPermitted)))
             == [.ask(.terminals), .ask(.adopt(own: false)), .done(.watchOnly([older], .notPermitted))])
         #expect(last(sent, .started(.failure(Self.running)), .terminals(.success([older, Self.copied]))) == .done(.watchOnly([older], .unprovenTerminals)))
-        #expect(last(adopting, .terminals(.success([older])), .started(.failure(Self.commands))) == .done(.startOver))
+        // What an older server, and one that knows `adoptOnly`, say when nothing is left to adopt.
+        for nothing in [Self.commands, Self.nothingToAdopt] {
+            #expect(last(adopting, .terminals(.success([older])), .started(.failure(nothing))) == .done(.startOver))
+            #expect(last(sent, .started(.failure(Self.running)), .terminals(.success([Self.terminal("t", labels: Self.mine)])), .started(.failure(nothing)))
+                == .done(.startedAndEnded(nil)))
+            #expect(last(sent, .started(.failure(Self.lost)), .run(.failure(Self.notFound)), .terminals(.success([older])), .started(.failure(nothing)))
+                == .done(.unclear(nothing)))
+        }
         #expect(last(adopting, .terminals(.success([older])), .started(.failure(Self.lost)), .run(.failure(Self.notFound))) == .done(.failed(Self.lost)))
     }
 
@@ -224,7 +232,7 @@ nonisolated struct ProjectRunOpenStepTests {
     }
 
     private static func answers(to question: Step.Question) -> [Answer] {
-        let errors = [lost, State.noAnswer, unreachable, old, notFound, notPermitted, running, commands, .helperTooOld, refused("a new code", "a new reason"),
+        let errors = [lost, State.noAnswer, unreachable, old, notFound, notPermitted, running, commands, nothingToAdopt, .helperTooOld, refused("a new code", "a new reason"),
                       refused(BelfryErrorCode.internal), refused(BelfryErrorCode.limitReached), .helperNotConnected]
         let states: [RunState] = [.running, .ending, .ended, .lost, .unknown("paused")]
         let runs = states.flatMap { state in [run("old", state), run("new", state, slots: ["s1"]), run("new", state, slots: ["x"])] }

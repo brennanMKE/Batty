@@ -274,6 +274,24 @@ struct RemoteCLIAppTests {
         #expect(reply.terminals.first { $0.id == "t1" }?.controlledHere == false)
     }
 
+    /// `belfry control` on this Mac isn't this app.
+    @Test func listSaysHereOnlyForThisAppsControl() async throws {
+        let f = RemoteCLIFixture()
+        defer { f.tearDown() }
+        f.store.belfryClientName = "batty"
+        let me = TerminalCreator.device(name: "Batty", keyHash: RemoteCLIFixture.me)
+        let terminals = ["batty", "belfry"].map { client in
+            var info = RemoteCLIFixture.terminal(client, controlledBy: me, controller: "Batty")
+            info.controllerStream = ControllerStreamName.of(GatewayStreamName.of(terminalID: client, client: client))
+            return info
+        }
+        f.list(terminals)
+        f.device()
+        let reply = try await f.store.remoteListForCLI(RemoteListRequest(server: "gordon")).get()
+        #expect(reply.terminals.first { $0.id == "batty" }?.controlledHere == true)
+        #expect(reply.terminals.first { $0.id == "belfry" }.map { [$0.controlledHere, $0.controlled] } == [false, true])
+    }
+
     @Test func outputPassesLinesAndReturnsTheNote() async throws {
         let f = RemoteCLIFixture()
         defer { f.tearDown() }
@@ -748,6 +766,24 @@ struct RemoteCLIAppTests {
             f.device()
             let reply = try await f.store.remoteAttachForCLI(RemoteAttachRequest(terminalID: "t1", observe: false, paneID: f.pane.id)).get()
             #expect(f.specs.last?.1 == (isMember ? .runMember(terminalID: "t1") : .attach(terminalID: "t1", role: .controller)))
+            #expect(reply.role == role)
+        }
+    }
+
+    /// The Tab takes this app's own lost stream at once, and the answer says so.
+    @Test func attachSaysWhoGetsControlOfAStreamWithAName() async throws {
+        let labels = ["batty.project": UUID().uuidString.lowercased(), "belfry.run": "run", "belfry.slot": "a"]
+        for (client, role) in [("batty", "controller"), ("belfry", "observer")] {
+            let f = RemoteCLIFixture(agentControl: true, projectRuns: true)
+            defer { f.tearDown() }
+            f.store.belfryClientName = "batty"
+            var info = RemoteCLIFixture.terminal("t1", controlledBy: .device(name: "Batty", keyHash: RemoteCLIFixture.me), controller: "Batty")
+            info.labels = labels
+            info.controllerStream = ControllerStreamName.of(GatewayStreamName.of(terminalID: "t1", client: client))
+            f.list([info])
+            f.device()
+            let reply = try await f.store.remoteAttachForCLI(RemoteAttachRequest(terminalID: "t1", observe: false, paneID: f.pane.id)).get()
+            #expect(f.specs.last?.1 == .runMember(terminalID: "t1"))
             #expect(reply.role == role)
         }
     }

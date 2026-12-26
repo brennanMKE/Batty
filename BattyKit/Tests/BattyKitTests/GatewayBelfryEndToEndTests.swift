@@ -2,6 +2,8 @@
 
 @testable import BattyKit
 import BattyGatewayCore
+import BattyXPCCore
+import BelfryClient
 import BelfryIdentity
 import BelfryProtocol
 import BelfryServer
@@ -52,7 +54,11 @@ nonisolated final class ScriptedTestAttachment: TerminalAttachment, @unchecked S
         if case .sequencedInput(let seq, _) = frame { continuation.yield(.inputAck(seq: seq)) }
     }
 
+    /// Called once Belfry detaches.
+    var onDetach: (@Sendable () -> Void)?
+
     func detach() async {
+        onDetach?()
         detached.put(())
         continuation.finish()
     }
@@ -71,6 +77,9 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     /// Listed as `stream.ifUncontrolled`: an attach then takes only a terminal that nobody controls.
     /// Without it, every such attach finds another client in control.
     let attachesIfUncontrolled: Bool
+    /// As the shell provider: keeps who controls each terminal and the stream's name, and decides
+    /// `ifUncontrolled` by Belfry's own rule.
+    let namesControllerStreams: Bool
     /// Whether a create may carry `input`, which this provider only records.
     let typesInput: Bool
     /// Each create, once its terminal is in the list.
@@ -95,8 +104,9 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
         lock.withLock { answerGate = gate }
     }
 
-    init(tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, typesInput: Bool = false) {
+    init(tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, typesInput: Bool = false, namesControllerStreams: Bool = false) {
         self.typesInput = typesInput
+        self.namesControllerStreams = namesControllerStreams
         self.tracksOutputOffsets = tracksOutputOffsets
         self.attachesIfUncontrolled = attachesIfUncontrolled
     }
@@ -224,6 +234,12 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
             guard role == .controller else { return (attachment, nil) }
             let demoted = controllers[id]
             controllers[id] = attachment
+            if namesControllerStreams, let index = list.firstIndex(where: { $0.id == id }) {
+                list[index].controller = client.deviceName
+                list[index].controlledBy = client.creator
+                list[index].controllerStream = client.controllerStream
+                attachment.onDetach = { [weak self, weak attachment] in self?.letGo(id, attachment) }
+            }
             return (attachment, demoted)
         }
         demoted?.demote()
@@ -231,7 +247,22 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
         return attachment
     }
 
+    private func letGo(_ id: String, _ attachment: ScriptedTestAttachment?) {
+        lock.withLock {
+            guard let attachment, controllers[id] === attachment, let index = list.firstIndex(where: { $0.id == id }) else { return }
+            controllers[id] = nil
+            list[index].controller = nil
+            list[index].controlledBy = nil
+            list[index].controllerStream = nil
+        }
+    }
+
     func attachIfUncontrolled(_ id: String, for client: ClientIdentity) async throws -> any TerminalAttachment {
+        if namesControllerStreams {
+            let mayTake = lock.withLock { list.first { $0.id == id }.map { $0.controlledBy == nil || client.mayTakeControl(of: $0) } ?? true }
+            guard mayTake else { throw PTYProviderError.controlled("controlled by another client") }
+            return try await attach(id, role: .controller, for: client)
+        }
         guard attachesIfUncontrolled, lock.withLock({ controllers[id] == nil }) else {
             throw PTYProviderError.controlled("controlled by another client")
         }
@@ -303,9 +334,11 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
          pairing: PairingCoordinator.Limits? = nil, offersPIN: Bool = true, claimedPairingPin: KeyPin? = nil,
          prepaired: Bool = true, dataHub: DataHub? = nil,
          dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, account: AccountBinding? = nil,
-         instanceID: String? = nil, limiterNow: (@Sendable () -> Date)? = nil, runs: Bool = false, runsFile: URL? = nil) async throws {
+         instanceID: String? = nil, limiterNow: (@Sendable () -> Date)? = nil, runs: Bool = false, runsFile: URL? = nil,
+         namesControllerStreams: Bool = false) async throws {
         self.dataClock = dataClock
-        let provider = InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled, typesInput: runs)
+        let provider = InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled || namesControllerStreams, typesInput: runs,
+                                               namesControllerStreams: namesControllerStreams)
         self.provider = provider
         let gateway = try DeviceIdentity.ephemeral(name: "gateway")
         let serverIdentity = try DeviceIdentity.ephemeral(name: "server")
@@ -513,7 +546,7 @@ nonisolated struct GatewayBelfryEndToEndTests {
         // Its end would end the session before the stream opens in it.
         let client = BelfryClients.live(url, harness.serverIdentity.pin, harness.gateway, nil)
         defer { withExtendedLifetime(client) {} }
-        let stream = client.openStream("t1", role: .observer, ifUncontrolled: false, replay: nil, advertisement: nil)
+        let stream = client.openStream("t1", role: .observer, ifUncontrolled: false, replay: nil, advertisement: nil, name: nil)
         let answered = await awaitBoundedValue { () -> Bool in (try? await stream.ping()) != nil }
         #expect(answered == true)
         stream.close()
@@ -726,6 +759,65 @@ nonisolated struct GatewayBelfryEndToEndTests {
         let ended = await events.next { if case .ended = $0 { true } else { false } }
         #expect(ended == .ended(.controlled, terminal: nil))
         handle.close()
+        await harness.shutdown()
+    }
+
+    /// The server has the stream, and Batty never heard so. The next attach is the same stream to it.
+    @Test func aLostAnswerToAnAttachDoesNotLockTheTabOut() async throws {
+        let harness = try await EndToEndHarness(namesControllerStreams: true)
+        harness.provider.add("t1", creator: harness.creator, replay: Data("$ ".utf8), outputOffset: 2)
+        let own = ControllerStreamName.of(GatewayStreamName.of(terminalID: "t1", client: ServiceNames.current.cliCommandName))
+        var handles: [GatewayStreamHandle] = []
+        for _ in 0..<3 {
+            let events = AsyncMailbox<GatewayStreamEvent>()
+            handles.append(harness.client.openStream(target: harness.target, terminalID: "t1", role: .controller, ifUncontrolled: true) { events.put($0) })
+            #expect(await frames(events, through: .replayEnd).last == .replayEnd)
+            guard case .success(.terminals(let list)) = await harness.call(.terminals(harness.target, labels: [:])), let info = list.first else {
+                Issue.record("expected the terminal")
+                break
+            }
+            #expect(info.controllerStream == own)
+            #expect(RemoteAttachRole.control(of: info, myKeyHash: harness.gateway.pin.hex, myClient: ServiceNames.current.cliCommandName) == .own)
+        }
+        handles.forEach { $0.close() }
+        await harness.shutdown()
+    }
+
+    /// Batty and `belfry control`, which names its stream too: whoever has control keeps it.
+    @Test func twoClientsWithOneKeyDoNotTakeControlFromEachOther() async throws {
+        let harness = try await EndToEndHarness(namesControllerStreams: true)
+        harness.provider.add("t1", creator: harness.creator, replay: Data("$ ".utf8), outputOffset: 2)
+        let url = try #require(GatewayServerAddress(kind: .manual, host: "127.0.0.1", port: harness.port).baseURL)
+        let belfry = BelfryClients.live(url, harness.serverIdentity.pin, harness.gateway, nil)
+        defer { withExtendedLifetime(belfry) {} }
+        let theirs = belfry.openStream("t1", role: .controller, ifUncontrolled: true, replay: nil, advertisement: nil, name: UUID())
+        let theirAttachment = try #require(await harness.provider.attachments.next())
+        let events = AsyncMailbox<GatewayStreamEvent>()
+        let refused = harness.client.openStream(target: harness.target, terminalID: "t1", role: .controller, ifUncontrolled: true) { events.put($0) }
+        #expect(await ended(events)?.0 == .controlled)
+        #expect(theirAttachment.role == .controller)
+        refused.close()
+        // Take Control asks nobody.
+        let (mine, myEvents) = openStream(harness, id: "t1")
+        #expect(await frames(myEvents, through: .replayEnd).last == .replayEnd)
+        #expect(theirAttachment.role == .observer)
+        theirs.close()
+        // And now it is refused itself.
+        let again = belfry.openStream("t1", role: .controller, ifUncontrolled: true, replay: nil, advertisement: nil, name: UUID())
+        let end = await awaitBoundedValue { () -> BelfryStreamEnd? in
+            do {
+                for try await _ in again.frames {}
+                return nil
+            } catch {
+                return error as? BelfryStreamEnd
+            }
+        } ?? nil
+        guard case .controlled? = end else {
+            Issue.record("expected a refusal, got \(String(describing: end))")
+            await harness.shutdown()
+            return
+        }
+        mine.close()
         await harness.shutdown()
     }
 

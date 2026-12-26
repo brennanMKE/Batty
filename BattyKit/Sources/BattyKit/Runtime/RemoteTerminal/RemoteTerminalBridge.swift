@@ -322,7 +322,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// only the restore's probe or a 4002 lowered it; a later launch asks again.
     private var keepsSavedController = false
     /// What this Tab knows of its own stream as controller. Only a Tab of a
-    /// running Project asks: control by this Mac's key can be another app's.
+    /// running Project asks. How long ago the stream was lost matters only when
+    /// the server gives it no name (before Belfry 0.4.2): control by this Mac's key
+    /// can then be another program's.
     private enum OwnControl {
         /// Never had it, or gave it up or lost it to somebody.
         case none
@@ -373,6 +375,13 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Take Control and Observe Only drop it, so a lookup that turned stale
     /// never reports it later.
     private var pendingDemotion = false
+    /// The server demoted this stream and hasn't said yet to whom.
+    private var wasDemoted = false
+    /// Control went to another stream of this app that no Tab here has: an
+    /// attach given up before, whose request the server got late.
+    private var lostToOwnStream = false
+    /// This Mac's device key hash, as of the last attach.
+    private var myKeyHash: String?
     /// Bumped on every attach; events from an older stream are ignored.
     private var generation = 0
     private var sequence: UInt64 = 0
@@ -1356,7 +1365,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         let outcome: (String, TerminalRole, SlotResolution)?
         var mayBeHeldHere = false
         if let mine {
-            let role = RemoteAttachRole.choose(preferred: .controller, info: mine, myKeyHash: myKeyHash)
+            let role = RemoteAttachRole.choose(preferred: .controller, info: mine, myKeyHash: myKeyHash, myClient: clientName)
             outcome = (mine.id, role, role == .controller ? .reconnected : .observing)
             mayBeHeldHere = role == .controller
         } else if let other = running.first {
@@ -1542,9 +1551,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// attach never takes control from another client: `wanted` controller
     /// becomes observer while someone else holds control. A server that
     /// won't list terminals (403) gets an observer attach. Control held by
-    /// this Mac's own device key counts as free unless another Tab here
-    /// holds it. A controller attach uses `ifUncontrolled` when the server
-    /// offers it. An agreed Tab that wasn't live yet has nothing to come back
+    /// this app's own stream, or by a stream without a name that has this Mac's
+    /// key, counts as free unless another Tab here holds it. A controller attach
+    /// uses `ifUncontrolled` when the server offers it. An agreed Tab that wasn't live yet has nothing to come back
     /// to, so without `ifUncontrolled` it only observes, and so it does at its
     /// first attach when another program with this Mac's key has control. For a Tab
     /// of a running Project `RunMemberControl` decides, and without
@@ -1593,10 +1602,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             logger.notice("\(self.logLabel, privacy: .public) restore probe: not own")
             return .stop(.notOwn(RemoteSlotOrigin.of(info.creator)))
         }
-        let control = RemoteAttachRole.control(of: info, myKeyHash: myKeyHash)
+        let control = RemoteAttachRole.control(of: info, myKeyHash: myKeyHash, myClient: clientName)
         let runMember = device.map { device in
             let (hadControl, mayRemain) = lock.withLock { (hadControlLocked, ownStreamMayRemainLocked) }
-            return RunMemberControl.of(info, device: device, hadControl: hadControl, ownStreamMayRemain: mayRemain)
+            return RunMemberControl.of(info, device: device, myClient: clientName, hadControl: hadControl, ownStreamMayRemain: mayRemain)
         }
         let controlInfo = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed, toControl: toControl, runMember: runMember)
         let mayControl = myKeyHash == nil || RemoteTerminalOwnership.mayControl(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed)
@@ -1628,7 +1637,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 lock.withLock { observedSlot = observed }
                 return .observeAgent
             }
-            guard mayControl, RemoteAttachRole.choose(preferred: wanted, info: info, myKeyHash: myKeyHash) == .controller else {
+            guard mayControl, RemoteAttachRole.choose(preferred: wanted, info: info, myKeyHash: myKeyHash, myClient: clientName) == .controller else {
                 logger.notice("\(self.logLabel, privacy: .public) \(label, privacy: .public): controller=\(String(describing: control), privacy: .public) own=\(own, privacy: .public) agreed=\(agreed, privacy: .public) state=running")
                 lock.withLock { observedSlot = observed }
                 return .attach(.observer)
@@ -1671,10 +1680,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         guard rule == .control else {
             lock.withLock {
                 switch control {
-                case .free: break
+                case .free, .own: break
                 case .mine:
                     if case .none = ownControl { watchesOwnKeySince = RemoteSentCreate.Moment(clock) } else { losesRestoredControlLocked() }
-                case .held: losesRestoredControlLocked()
+                case .held, .otherProgram: losesRestoredControlLocked()
                 }
             }
             return .attach(.observer)
@@ -1802,11 +1811,51 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
-    /// Nobody controls the terminal any more. A Tab of a running Project that
-    /// only watches because of a stream lost just before asks once for control;
-    /// whatever fails, it goes on watching.
+    /// Somebody has control now. If it was taken from this Tab by a stream with
+    /// this app's name and key, and no Tab here has the terminal, it is one that
+    /// this Tab gave up on.
+    private func noteLateOwnStream(_ control: TerminalControl, generation: Int) {
+        let late = lock.withLock { () -> String? in
+            guard isCurrentLocked(generation) else { return nil }
+            defer { wasDemoted = false }
+            lostToOwnStream = false
+            guard wasDemoted, let terminalID, let myKeyHash, case .device(_, myKeyHash)? = control.controlledBy,
+                  control.controllerStream == ControllerStreamName.of(GatewayStreamName.of(terminalID: terminalID, client: clientName)) else { return nil }
+            return terminalID
+        }
+        // Outside the bridge's lock: the registry locks itself, then holders.
+        guard let late, controls?.deciding(pin: server.pin, terminalID: late, for: self, { $0 }) != true else { return }
+        lock.withLock {
+            guard isCurrentLocked(generation), role == .observer else { return }
+            lostToOwnStream = true
+            pendingDemotion = false
+        }
+        logger.notice("\(self.logLabel, privacy: .public) control went to a late stream of this app")
+    }
+
+    /// Under the lock: this Tab has control again once its late stream is gone,
+    /// also in the middle of its replay.
+    private func retakesFromOwnStreamLocked(_ generation: Int) -> Bool {
+        isCurrentLocked(generation) && listening == .none && role == .observer && !takingControl
+    }
+
+    /// Nobody controls the terminal any more. A Tab that lost control to a late
+    /// stream of its own asks once for control, and so does one of a running
+    /// Project that only watches because of a stream lost just before; whatever
+    /// fails, it goes on watching.
     private func controlWasFreed(generation: Int) {
         lock.withLock {
+            if lostToOwnStream, retakesFromOwnStreamLocked(generation) {
+                lostToOwnStream = false
+                retryTask?.cancel()
+                retryTask = Task { [self] in
+                    let outcome = await probeRole(wanted: .controller, restoring: false)
+                    guard !Task.isCancelled, case .attachIfUncontrolled = outcome,
+                          lock.withLock({ retakesFromOwnStreamLocked(generation) }) else { return }
+                    await attach(role: .controller, ifUncontrolled: true)
+                }
+                return
+            }
             guard onlyWatchesLocked(generation), let since = watchesOwnKeySince else { return }
             keepsRestoredControl = keepsRestoredControlLocked
             watchesOwnKeySince = nil
@@ -2146,6 +2195,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private func attach(role: TerminalRole, ifUncontrolled: Bool = false) async {
         let status = await awaitHelper()
         let connected = if case .connected = status { true } else { false }
+        if case .connected(let ack) = status, case .ready(let key) = ack.key { lock.withLock { myKeyHash = key.pin } }
         open(role: role, ifUncontrolled: ifUncontrolled, connected: connected)
     }
 
@@ -2168,6 +2218,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             unansweredSince = clock.uptime
             if isRunMember, listening != .none, !wasLive, self.role == .controller, role == .observer { asksAgainWhenShown = true }
             self.role = role
+            wasDemoted = false
+            lostToOwnStream = false
             noteOpeningLocked(role, connected: connected)
             lastIfUncontrolled = ifUncontrolled
             settleTypedInputLocked()
@@ -2775,7 +2827,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             logger.notice("\(self.logLabel, privacy: .public) role is now \(newRole.rawValue, privacy: .public)")
             update(generation: generation) { bridge in
                 // A Tab that yielded to another Tab here is already an observer.
-                if bridge.role == .controller, newRole == .observer { bridge.pendingDemotion = true }
+                if bridge.role == .controller, newRole == .observer {
+                    bridge.pendingDemotion = true
+                    bridge.wasDemoted = true
+                }
                 if newRole == .observer {
                     bridge.settleTypedInputLocked()
                     bridge.ownControl = .none
@@ -2822,7 +2877,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             break
         case .control(let control):
             // Belfry 0194. An observer looks up who controls the terminal itself.
-            if control.isControlled { controlWasTaken(generation: generation) } else { controlWasFreed(generation: generation) }
+            if control.isControlled {
+                noteLateOwnStream(control, generation: generation)
+                controlWasTaken(generation: generation)
+            } else {
+                controlWasFreed(generation: generation)
+            }
         case .inputProgress:
             // Belfry 0192. Typing is never sent twice (`handleWrite`).
             break
@@ -3634,7 +3694,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                     if !isRunMember {
                         found = RemoteControlInfo.of(info, myKeyHash: myKeyHash, myClient: clientName, agreed: agreed, toControl: toControl)
                     } else if case .device(let device)? = await ask(.device) {
-                        let rule = RunMemberControl.of(info, device: device, hadControl: false, ownStreamMayRemain: false)
+                        let rule = RunMemberControl.of(info, device: device, myClient: clientName, hadControl: false, ownStreamMayRemain: false)
                         found = RemoteControlInfo.of(info, myKeyHash: device.keyHash, myClient: clientName, runMember: rule)
                     }
                 }
@@ -3651,7 +3711,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 if seedFromInfoLocked(foundInfo, folder: !heardFolder, description: !heardDescription) { changed = true }
                 if pendingDemotion {
                     pendingDemotion = false
-                    demotion = RemoteDemotion(sequence: (demotion?.sequence ?? 0) + 1, controllerName: found?.controllerName)
+                    demotion = RemoteDemotion(sequence: (demotion?.sequence ?? 0) + 1, controllerName: found?.heldByOtherProgram == true ? String(localized: "Another program on this Mac") : found?.controllerName)
                     changed = true
                 }
                 return changed ? snapshotLocked() : nil

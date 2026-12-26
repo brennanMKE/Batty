@@ -93,7 +93,7 @@ To type into a terminal you observe, right-click its Tab and choose **Take Contr
 
 An AI agent can start a remote terminal with a name and a reason (`batty remote open --name … --reason …`). Its Tab is titled with the name, opens as an observer, and the Tab's tooltip and context menu say which agent is in control and why. Choose **Take Over** to type into it yourself: the Tab's symbol becomes a person, and **Hand Back** returns it to the agent. Closing the Tab, its Pane, Session or Window, or quitting Batty also hands it back; a relaunch brings the Tab back observing. If the agent asked not to be interrupted, Take Over asks first. End Remote Terminal asks first while the agent is in control. Renaming the Tab still wins over the name.
 
-Typing into a terminal you observe does nothing to it: the Tab's eye symbol pulses instead. If someone takes control while you are typing in that Tab, the Bell Feed says who. Batty never takes control back from another client on its own.
+Typing into a terminal you observe does nothing to it: the Tab's eye symbol pulses instead. If someone takes control while you are typing in that Tab, the Bell Feed says who. Batty never takes control back from another client on its own. That includes `belfry control` on this Mac, if the server and this Mac's `belfry` have Belfry 0.4.2 or later. A Tab that reconnects then says "another program on this Mac in control" and only watches until you choose **Take Control**.
 
 ## After a relaunch
 

@@ -206,7 +206,7 @@ final class RemoteTerminalListModel {
             ? String(localized: "checking\u{2026}", comment: "Remote Terminals list: the server hasn't confirmed this terminal yet")
             : disconnected
             ? disconnectedStatus(terminal, projectName: projectName, now: now)
-            : statusPhrase(terminal, openTab: openTab, now: now)
+            : statusPhrase(terminal, openTab: openTab, heldByOtherProgram: RemoteAttachRole.control(of: terminal, myKeyHash: access.deviceKeyHash, myClient: access.clientName) == .otherProgram, now: now)
         let name = RemoteTerminalRegistry.name(of: terminal)
         let isStartedFromMine = RemoteTerminalOwnership.isStartedFromMine(terminal, myKeyHash: access.deviceKeyHash)
         let creator = isStartedFromMine
@@ -304,7 +304,7 @@ final class RemoteTerminalListModel {
                comment: "Remote Terminals list: a terminal that was running when its server restarted without keeping it")
     }
 
-    static func statusPhrase(_ terminal: TerminalInfo, openTab: OpenRemoteTab?, now: Date) -> String {
+    static func statusPhrase(_ terminal: TerminalInfo, openTab: OpenRemoteTab?, heldByOtherProgram: Bool = false, now: Date) -> String {
         if case .exited(let code) = terminal.state {
             return String(localized: "Ended (exit \(code))", comment: "Remote Terminals list: an ended terminal and its exit code")
         }
@@ -325,6 +325,8 @@ final class RemoteTerminalListModel {
         var parts: [String] = []
         if openTab?.isController == true {
             parts.append(String(localized: "You control", comment: "Remote Terminals list: this Mac controls the terminal"))
+        } else if heldByOtherProgram {
+            parts.append(String(localized: "Controlled by another program on this Mac", comment: "Remote Terminals list: a program such as belfry on this Mac controls the terminal"))
         } else if let controller = terminal.controller, !controller.isEmpty {
             parts.append(String(localized: "Controlled from \(controller)", comment: "Remote Terminals list: another client controls the terminal"))
         } else {
@@ -387,7 +389,7 @@ final class RemoteTerminalListModel {
         }
         // Another client holds control: an attach would only observe, and
         // taking control needs a Tab, so Control isn't offered here.
-        let heldElsewhere = RemoteAttachRole.control(of: terminal, myKeyHash: access.deviceKeyHash) == .held
+        let heldElsewhere = !RemoteAttachRole.control(of: terminal, myKeyHash: access.deviceKeyHash, myClient: access.clientName).countsAsFree
         let canControl = !heldElsewhere && access.offers(.control, on: terminal)
         if canControl { actions.append(.control) }
         if canObserve { actions.append(.observe) }

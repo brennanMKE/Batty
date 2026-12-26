@@ -9,6 +9,8 @@ public nonisolated struct RemoteControlInfo: Sendable, Equatable {
     public var controllerName: String?
     /// This Mac's device key holds control: another Tab here.
     public var heldByThisMac: Bool
+    /// Another program with this Mac's key holds control, such as `belfry control`.
+    public var heldByOtherProgram: Bool
     /// Whether this Mac created the terminal; nil when unknown.
     public var creatorIsMine: Bool?
     /// The user allowed this Tab for the terminal, and this Mac's key made it
@@ -24,9 +26,10 @@ public nonisolated struct RemoteControlInfo: Sendable, Equatable {
     /// take control. Nil for any other Tab.
     public var runMemberMayTake: Bool?
 
-    public init(controllerName: String?, heldByThisMac: Bool, creatorIsMine: Bool?, creatorOnlyByOther: Bool, agent: RemoteAgentLabels? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, runMemberMayTake: Bool? = nil) {
+    public init(controllerName: String?, heldByThisMac: Bool, creatorIsMine: Bool?, creatorOnlyByOther: Bool, agent: RemoteAgentLabels? = nil, isAgreed: Bool = false, isAgreedToControl: Bool = false, runMemberMayTake: Bool? = nil, heldByOtherProgram: Bool = false) {
         self.controllerName = controllerName
         self.heldByThisMac = heldByThisMac
+        self.heldByOtherProgram = heldByOtherProgram
         self.creatorIsMine = creatorIsMine
         self.creatorOnlyByOther = creatorOnlyByOther
         self.agent = agent
@@ -48,15 +51,17 @@ public nonisolated struct RemoteControlInfo: Sendable, Equatable {
         case .unknown: false
         case nil: nil
         }
+        let holder = RemoteAttachRole.control(of: info, myKeyHash: myKeyHash, myClient: myClient)
         return RemoteControlInfo(
             controllerName: info.controller,
-            heldByThisMac: RemoteAttachRole.control(of: info, myKeyHash: myKeyHash) == .mine,
+            heldByThisMac: holder == .own || holder == .mine,
             creatorIsMine: creatorIsMine,
             creatorOnlyByOther: info.controllerPolicy.restrictsControlToCreator && creatorIsMine != true,
             agent: RemoteAgentLabels.of(info),
             isAgreed: agreed && RemoteTerminalOwnership.mayControl(info, myKeyHash: myKeyHash, myClient: myClient, agreed: true),
             isAgreedToControl: toControl,
-            runMemberMayTake: runMember?.mayTake
+            runMemberMayTake: runMember?.mayTake,
+            heldByOtherProgram: holder == .otherProgram
         )
     }
 }

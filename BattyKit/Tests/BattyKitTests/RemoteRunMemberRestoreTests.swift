@@ -51,7 +51,8 @@ nonisolated struct RemoteRunMemberRestoreTests {
         }
     }
 
-    /// Batty and Batty Beta have one key, so the server lets either take control from the other.
+    /// `belfry` has this Mac's key, and an older one doesn't name its stream: a server lets either
+    /// take control from the other.
     @Test func theOtherAppOfThisMacKeepsControl() async throws {
         let harness = Harness(Info.info(client: "batty-beta", holder: Info.myKey), restored: .controller)
         let open = try await harness.live()
@@ -167,7 +168,38 @@ nonisolated struct RemoteRunMemberRestoreTests {
         #expect(try await handedBack.reopened(watching).role == .observer)
     }
 
-    // MARK: - Its own old stream
+    // MARK: - Streams with names (#1306)
+
+    /// Batty crashed, and the server still counts its stream. An unshown Tab needs control for the
+    /// requests of programs, so it doesn't wait until it is shown.
+    @Test(arguments: [true, false])
+    func itsOwnOldStreamIsTakenAtOnce(isShown: Bool) async throws {
+        let harness = Harness(Info.info(holder: Info.myKey, stream: Info.ownStream), restored: .controller)
+        let open = try await live(harness, isShown: isShown)
+        #expect(open.role == .controller && open.ifUncontrolled)
+        #expect(harness.connection == .live(.controller) && saved(harness) == .controller)
+    }
+
+    @Test(arguments: [true, false])
+    func anotherProgramOfThisMacKeepsControl(isShown: Bool) async throws {
+        let harness = Harness(Info.info(holder: Info.myKey, stream: Info.otherStream), restored: .controller)
+        let open = try await live(harness, isShown: isShown)
+        #expect(open.role == .observer)
+        // As for another Mac: a Tab that nobody has looked at asks once more.
+        #expect(saved(harness) == (isShown ? .observer : .controller))
+        harness.serve(Info.info())
+        open.events(.frame(.control(.uncontrolled)))
+        await harness.bridge.pendingAttach?.value
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    @Test func oneThatWatchedLeavesItsAppsOldStreamAlone() async throws {
+        let harness = Harness(Info.info(holder: Info.myKey, stream: Info.ownStream), restored: .observer)
+        #expect(try await harness.live().role == .observer)
+        #expect(saved(harness) == .observer)
+    }
+
+    // MARK: - Its own old stream, without a name
 
     /// Batty crashed or lost the network, so the server still counts the stream from before.
     @Test func ownOldStreamGetsItsControlBackWhenItIsGone() async throws {

@@ -150,6 +150,15 @@ struct RemoteTerminalListModelTests {
         #expect(RemoteTerminalListModel.statusPhrase(Self.terminal("t", state: .exited(code: 3)), openTab: nil, now: Self.now) == "Ended (exit 3)")
     }
 
+    /// The server knows it only by this Mac's name.
+    @Test func aRowNamesAnotherProgramOfThisMac() {
+        let me = TerminalCreator.device(name: "Batty", keyHash: Self.me)
+        var held = Self.terminal("t", controller: "Batty", controlledBy: me)
+        held.controllerStream = RunMemberControlTests.otherStream
+        let row = RemoteTerminalListModel.row(held, server: Self.gordon, access: access(["controlOwn"]), open: [], isStale: false, now: Self.now)
+        #expect(row.status.hasPrefix("Controlled by another program on this Mac · Not open here · "))
+    }
+
     @Test func staleRowSaysChecking() {
         let row = RemoteTerminalListModel.row(Self.terminal("t"), server: Self.gordon, access: access(["controlOwn"]), open: [], isStale: true, now: Self.now)
         #expect(row.status == "checking\u{2026}")
@@ -501,6 +510,10 @@ struct RemoteTerminalListModelTests {
         #expect(RemoteTerminalListModel.actions(held, access: access(["controlOwn"]), tabOffers: nil) == [.observe, .openInSplit, .endRemoteTerminal])
         let mine = Self.terminal("t", controller: "Batty", controlledBy: .device(name: "Batty", keyHash: Self.me))
         #expect(RemoteTerminalListModel.actions(mine, access: access(["controlOwn"]), tabOffers: nil).first == .control)
+        // `belfry control` on this Mac has it.
+        var other = mine
+        other.controllerStream = RunMemberControlTests.otherStream
+        #expect(RemoteTerminalListModel.actions(other, access: access(["controlOwn"]), tabOffers: nil) == [.observe, .openInSplit, .endRemoteTerminal])
     }
 
     // MARK: - Started by a program in one of this Mac's terminals (#1235)

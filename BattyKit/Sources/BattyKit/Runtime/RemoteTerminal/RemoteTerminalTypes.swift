@@ -204,7 +204,8 @@ public nonisolated enum SlotResolution: Sendable, Equatable {
 
 /// Which terminals are this app's own, and which of them nobody holds.
 /// The device key is the identity; `client` (self-declared, never a
-/// credential) only narrows it, separating apps that share one key.
+/// credential) only narrows it, separating programs that share one key:
+/// Batty and `belfry`, and Batty Beta and `belfry-beta`.
 nonisolated enum RemoteTerminalOwnership {
     /// Created with this Mac's device key and a `client` that is this app's
     /// name or nil (terminals from before Belfry 0109). A nil creator, or no
@@ -240,12 +241,10 @@ nonisolated enum RemoteTerminalOwnership {
         return keyHash == myKeyHash
     }
 
-    /// No client controls it, or only this Mac's own key does (a stale
-    /// stream from before a quit, as `RemoteAttachRole.Control.mine`).
-    static func isDisconnected(_ info: TerminalInfo, myKeyHash: String?) -> Bool {
-        if info.controller == nil && info.controlledBy == nil { return true }
-        guard let myKeyHash else { return false }
-        return info.isControlled(byDevice: myKeyHash)
+    /// No client controls it, or only a stream of this app, or one without a
+    /// name that has this Mac's key (stale, from before a quit).
+    static func isDisconnected(_ info: TerminalInfo, myKeyHash: String?, myClient: String) -> Bool {
+        RemoteAttachRole.control(of: info, myKeyHash: myKeyHash, myClient: myClient).countsAsFree
     }
 
     static func isReconnectable(_ info: TerminalInfo, myKeyHash: String?, myClient: String) -> Bool {
@@ -258,7 +257,7 @@ nonisolated enum RemoteTerminalOwnership {
     /// `batty remote list --disconnected`.
     static func listsAsDisconnected(_ info: TerminalInfo, myKeyHash: String?, myClient: String, shownHere: Bool) -> Bool {
         isReconnectable(info, myKeyHash: myKeyHash, myClient: myClient)
-            && isDisconnected(info, myKeyHash: myKeyHash)
+            && isDisconnected(info, myKeyHash: myKeyHash, myClient: myClient)
             && !shownHere
             && info.purpose == .interactive
     }
@@ -291,22 +290,40 @@ nonisolated enum RemoteAttachRole {
     /// Who holds control, as this Mac sees it.
     enum Control: Sendable, Equatable {
         case free
-        /// This Mac's own device key: a stale stream from before a quit, or
-        /// another window on this Mac.
+        /// This app's own stream, by its name (`GatewayStreamName`): one that
+        /// was lost, or that of another Tab here.
+        case own
+        /// This Mac's own device key, by a stream without a name: a stale one of
+        /// this app, or another program's with this key (`belfry`). An older
+        /// server or helper, or an older `belfry`.
         case mine
+        /// This Mac's own device key, by a stream with another name: another
+        /// program of this Mac.
+        case otherProgram
         case held
+
+        var countsAsFree: Bool {
+            switch self {
+            case .free, .own, .mine: true
+            case .otherProgram, .held: false
+            }
+        }
     }
 
     /// Only `controlledBy`'s key hash makes control this Mac's own, never a
     /// name. A controller with no `controlledBy` (the server's own user, or a
     /// server older than Belfry 0082) is someone else.
-    static func control(of info: TerminalInfo, myKeyHash: String?) -> Control {
-        if let myKeyHash, info.isControlled(byDevice: myKeyHash) { return .mine }
+    /// Without the key nobody's control is this Mac's, whatever a stream is called.
+    static func control(of info: TerminalInfo, myKeyHash: String?, myClient: String) -> Control {
+        if let myKeyHash, info.isControlled(byDevice: myKeyHash) {
+            guard let name = info.controllerStream else { return .mine }
+            return name == ControllerStreamName.of(GatewayStreamName.of(terminalID: info.id, client: myClient)) ? .own : .otherProgram
+        }
         return info.controller != nil || info.controlledBy != nil ? .held : .free
     }
 
-    static func choose(preferred: TerminalRole, info: TerminalInfo, myKeyHash: String?) -> TerminalRole {
-        preferred == .controller && control(of: info, myKeyHash: myKeyHash) != .held ? .controller : .observer
+    static func choose(preferred: TerminalRole, info: TerminalInfo, myKeyHash: String?, myClient: String) -> TerminalRole {
+        preferred == .controller && control(of: info, myKeyHash: myKeyHash, myClient: myClient).countsAsFree ? .controller : .observer
     }
 }
 
@@ -529,6 +546,7 @@ public nonisolated enum RemoteTabStatusText {
             }
             guard let control else { return String(localized: "Observing on \(server)") }
             if control.heldByThisMac { return String(localized: "Observing · another Tab here in control") }
+            if control.heldByOtherProgram { return String(localized: "Observing · another program on this Mac in control") }
             if let name = control.controllerName { return String(localized: "Observing · \(name) in control") }
             if let agent = control.agent {
                 if agent.creatorOnly { return String(localized: "Observing · \(agent.agent) asked not to be interrupted") }
@@ -554,6 +572,8 @@ public nonisolated enum RemoteTabStatusText {
         case .live(.observer), .live(.unknown):
             if let control, control.heldByThisMac {
                 String(localized: "observing, another Tab here in control")
+            } else if let control, control.heldByOtherProgram {
+                String(localized: "observing, another program on this Mac in control")
             } else if let name = control?.controllerName {
                 String(localized: "observing, \(name) in control")
             } else if let agent {

@@ -47,6 +47,9 @@
                 <li><strong>A New Remote Terminal survives a lost connection while it starts.</strong> The Tab gave up although
                 the server may have started the terminal. Now it finds that terminal, or asks for it again without
                 starting a second one, if the server has Belfry 0.4.1. (#1291)</li>
+                <li><strong>A remote Tab leaves a terminal to <code>belfry control</code>.</strong> When a Tab reconnected, it
+                took control from the <code>belfry</code> command on the same Mac. Now it watches until you choose Take
+                Control, if the server and the command have Belfry 0.4.2 or later. (#1306)</li>
                 <li><strong>Batty still knows which Sessions wait for you after a restart or an update.</strong> Unread
                 Bell Feed rows, their badges and due Reminders you haven't read are back, without a new banner. (#1159)</li>
                 <li><strong>Stopping a dev server really stops it.</strong> <code>batty server stop</code> and Stop in the

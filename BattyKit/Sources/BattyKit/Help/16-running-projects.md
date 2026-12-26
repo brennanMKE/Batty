@@ -37,7 +37,7 @@ The server types each startup command into its terminal as soon as the shell sta
 
 If **Keep terminals running when Batty quits** is on in **Settings › Advanced › Terminals**, the Session comes back with its Tabs, and they connect by themselves. Batty then asks the server what became of the Project. **It starts nothing, ends nothing and types nothing.** It asks again when the server was out of reach or your Mac was asleep.
 
-- **A Tab that you typed in** can be typed in again, unless another Mac, or Batty on this Mac, has control now. A Tab that only watched goes on watching.
+- **A Tab that you typed in** can be typed in again, unless another Mac, or another program on this Mac, has control now. A Tab that only watched goes on watching.
 - **A terminal that was added elsewhere**, for example with ⌘T on another Mac, gets a Tab: the last one in the first terminal Pane. It isn't selected, and **it only watches at first,** also when it says "Observing · no one in control". You may be typing on the other Mac, so Batty takes control only when you ask for it. Choose **Tab › Take Control** to type there.
 - **A Tab that you closed** stays closed. Its terminal still runs: close the Session and open the Project again to see it.
 - **A program that ended meanwhile** has its Tab, with the exit code and the last output, until you close it.

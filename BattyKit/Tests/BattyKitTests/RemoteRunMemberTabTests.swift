@@ -291,6 +291,103 @@ nonisolated struct RemoteRunMemberTabTests {
         #expect(try await harness.nextOpen().role == .observer)
     }
 
+    // MARK: - Streams with names (#1306)
+
+    @Test func itsOwnNamedStreamIsTakenBackAtOnce() async throws {
+        let harness = Harness(Info.info(creator: Self.otherMacs))
+        let open = try await harness.live()
+        harness.serve(Info.info(creator: Self.otherMacs, holder: Info.myKey, stream: Info.ownStream))
+        let second = try await harness.reopened(open)
+        #expect(second.role == .controller && second.ifUncontrolled)
+    }
+
+    /// The first try after an hour, where the old rules wait and ask again.
+    @Test func alsoAnHourLater() async throws {
+        let harness = Harness()
+        try await harness.awayForLong(findsStream: Info.ownStream, after: 3600)
+        let second = try await harness.nextOpen()
+        #expect(second.role == .controller && second.ifUncontrolled)
+        second.replay("$ ", start: 2)
+        #expect(harness.connection == .live(.controller))
+    }
+
+    /// Of a Tab closed here a moment ago, or from before a crash.
+    @Test func aNewTabTakesThisAppsOwnLostStream() async throws {
+        let open = try await Harness(Info.info(holder: Info.myKey, stream: Info.ownStream)).start()
+        #expect(open.role == .controller && open.ifUncontrolled)
+    }
+
+    /// `belfry control` took it a second ago, or an hour ago: watched at once in either case.
+    @Test func anotherProgramOfThisMacIsNotRobbed() async throws {
+        let short = Harness()
+        let open = try await short.live()
+        short.serve(Info.info(holder: Info.myKey, stream: Info.otherStream))
+        let second = try await short.reopened(open)
+        #expect(second.role == .observer)
+        second.replay("$ ", start: 2)
+        await short.bridge.pendingControlLookup?.value
+        #expect(short.offer == .takeControl)
+        #expect(RemoteTabStatusText.statusLine(short.connection, server: "gordon", control: short.bridge.snapshot.control)
+            == "Observing · another program on this Mac in control")
+        // It lets go, and still only the user takes it.
+        short.serve(Info.info())
+        second.events(.frame(.control(.uncontrolled)))
+        await short.bridge.pendingAttach?.value
+        #expect(short.channel.opens.buffered.isEmpty)
+        #expect(try await short.reopened(second).role == .observer)
+
+        let long = Harness()
+        try await long.awayForLong(findsStream: Info.otherStream, after: 3600)
+        #expect(try await long.nextOpen().role == .observer)
+    }
+
+    /// Also after the user chose the role: the late stream isn't theirs.
+    @Test func aLateAttachOfThisTabLeavesItInControl() async throws {
+        let harness = Harness(Info.info(holder: Info.otherKey))
+        try await harness.live().events(.frame(.control(.uncontrolled)))
+        harness.bridge.takeControl()
+        let open = try await harness.nextOpen()
+        open.replay("$ ", start: 2)
+        harness.serve(Info.info())
+        open.events(.frame(.role(.observer)))
+        open.events(.frame(.control(TerminalControl(controller: "This Mac", controlledBy: .device(name: "This Mac", keyHash: Info.myKey), controllerStream: Info.ownStream))))
+        open.events(.frame(.control(.uncontrolled)))
+        let second = try await harness.nextOpen()
+        #expect(second.role == .controller && second.ifUncontrolled)
+    }
+
+    /// Another Mac with this app and this terminal has the same name, and another key.
+    @Test func anotherMacsStreamIsNeverOwn() async throws {
+        let harness = Harness()
+        let open = try await harness.live()
+        harness.serve(Info.info(holder: Info.otherKey, stream: Info.ownStream))
+        #expect(try await harness.reopened(open).role == .observer)
+    }
+
+    @Test func aTabHereThatHasControlKeepsIt() async throws {
+        let controls = RemoteControlRegistry()
+        let tabHere = FakeControlHolder(Base.claim("t1"))
+        controls.register(tabHere)
+        let harness = Harness(Info.info(holder: Info.myKey, stream: Info.ownStream), controls: controls)
+        #expect(try await harness.live().role == .observer)
+        #expect(tabHere.yieldCount == 0)
+        withExtendedLifetime(tabHere) {}
+    }
+
+    /// `belfry control` attached between the list and the attach, so the server refuses with 4002.
+    @Test func aRefusedAttachWatches() async throws {
+        let harness = Harness()
+        let open = try await harness.live()
+        harness.serve(Info.info(holder: Info.myKey, stream: Info.ownStream))
+        try await harness.reopened(open).events(.ended(.controlled, terminal: nil))
+        let third = try await harness.nextOpen()
+        #expect(third.role == .observer)
+        third.replay("$ ", start: 2)
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+    }
+
+    // MARK: - Streams without names
+
     /// Longer than the server counts a lost stream. First it isn't clear whose
     /// the control is; then the server has had time to drop an old stream.
     @Test func afterALongAbsenceAnotherAppOfThisMacKeepsControl() async throws {
@@ -550,16 +647,16 @@ nonisolated struct RemoteRunMemberTabTests {
 }
 
 private extension RemoteRunMemberTabTests.Harness {
-    /// Live as controller, then a minute without an answer. The server's next
+    /// Live as controller, then `seconds` without an answer. The server's next
     /// answer starts a try that finds that this Mac's key has control.
-    func awayForLong() async throws {
+    func awayForLong(findsStream stream: String? = nil, after seconds: Int = 60) async throws {
         let open = try await live()
         channel.reply { _ in .failure(RemoteTerminalEndedOutputTests.lost) }
         open.events(.ended(RemoteTerminalBridgeTests.lost, terminal: nil))
         for wait in [1, 2, 4, 8, 16] { try await pass(wait) }
         #expect(await states.next { $0.connection == .unreachable } != nil)
-        serve(RunMemberControlTests.info(holder: RunMemberControlTests.myKey))
-        #expect(await clock.advance(by: .seconds(60)) == 0)
+        serve(RunMemberControlTests.info(holder: RunMemberControlTests.myKey, stream: stream))
+        #expect(await clock.advance(by: .seconds(seconds)) == 0)
         #expect(bridge.serverAnswered {})
     }
 }

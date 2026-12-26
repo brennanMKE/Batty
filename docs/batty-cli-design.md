@@ -401,8 +401,11 @@ every paired server (an id on two servers is an error naming them).
   `RemoteTerminalOwnership.listsAsDisconnected`, the rule behind the Remote
   Terminals list's Disconnected group: own (#0943), running, `purpose:
   interactive`, controlled by no one or only by this Mac's own key (a stale
-  control left by a quit), and no Tab here shows it. The text controller
-  column reads `disconnected` before `here`. `--disconnected`, `--own` and
+  control left by a quit; not a stream that another program of this Mac named,
+  as `belfry control` does, #1306), and no Tab here shows it. The text controller
+  column reads `disconnected` before `here`; `here` (`controlledHere`) is this
+  app's control, and that of another program of this Mac with a name is
+  `other`. `--disconnected`, `--own` and
   `--tag` (repeatable; every tag must match, as Belfry's `TerminalTags.matches`)
   filter in the app after the full list is read, not with Belfry's `?tag=`,
   since the full list is needed for ownership and the open-Tab marks anyway;

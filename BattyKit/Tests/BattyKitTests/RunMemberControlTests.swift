@@ -3,6 +3,7 @@
 @testable import BattyKit
 import BelfryProtocol
 import Foundation
+import GatewayProtocol
 import Testing
 
 nonisolated struct RunMemberControlTests {
@@ -13,17 +14,22 @@ nonisolated struct RunMemberControlTests {
         DeviceInfo(deviceName: "This Mac", keyHash: myKey, permissions: permissions)
     }
 
-    /// `holder` is the key that has control; an empty one is a local client's.
-    static func info(creator: TerminalCreator? = .device(name: "This Mac", keyHash: myKey), client: String? = "batty", holder: String? = nil,
+    static let ownStream = ControllerStreamName.of(GatewayStreamName.of(terminalID: "t1", client: "batty"))
+    /// As `belfry control` names its stream.
+    static let otherStream = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+    /// `holder` is the key that has control; an empty one is a local client's. `stream` is what it
+    /// calls its stream; an older one gives no name.
+    static func info(creator: TerminalCreator? = .device(name: "This Mac", keyHash: myKey), client: String? = "batty", holder: String? = nil, stream: String? = nil,
                      policy: ControllerPolicy = .any, parent: String? = nil, labels: [String: String] = [:]) -> TerminalInfo {
         TerminalInfo(
             id: "t1", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24,
             controller: holder.map { _ in "Somebody" }, controlledBy: holder.flatMap { $0.isEmpty ? nil : .device(name: "Somebody", keyHash: $0) },
-            creator: creator, client: client, labels: labels, controllerPolicy: policy, parent: parent)
+            creator: creator, client: client, labels: labels, controllerPolicy: policy, parent: parent, controllerStream: stream)
     }
 
     private static func rule(_ info: TerminalInfo, _ permissions: [String] = ["controlOwn", "controlOthers"], hadControl: Bool = false, mayRemain: Bool = false) -> RunMemberControl {
-        RunMemberControl.of(info, device: device(permissions), hadControl: hadControl, ownStreamMayRemain: mayRemain)
+        RunMemberControl.of(info, device: device(permissions), myClient: "batty", hadControl: hadControl, ownStreamMayRemain: mayRemain)
     }
 
     @Test func everyCreatorPermissionAndHolderHasOneAnswer() {
@@ -32,13 +38,19 @@ nonisolated struct RunMemberControlTests {
         for creator in creators {
             for permissions in [[], ["controlOwn"], ["controlOthers"], ["controlOwn", "controlOthers"], ["observeOthers", "observeLocal"]] {
                 for policy in [ControllerPolicy.any, .creatorOnly, .unknown("x")] {
-                    for holder in [nil, Self.myKey, Self.otherKey, ""] {
+                    let holders: [(key: String?, stream: String?)] = [
+                        (nil, nil), (Self.myKey, nil), (Self.otherKey, nil), ("", nil),
+                        (Self.myKey, Self.ownStream), (Self.myKey, Self.otherStream), (Self.otherKey, Self.ownStream), ("", Self.ownStream),
+                    ]
+                    for (holder, stream) in holders {
+                        // A name alone proves nothing.
+                        let isFree = holder == nil || (holder == Self.myKey && stream == Self.ownStream)
                         let allowed = permissions.contains("controlOwn") && (creator == mine || (permissions.contains("controlOthers") && policy == .any))
-                        let expected: RunMemberControl = !allowed ? .watch(mayTake: false) : holder == nil ? .control : .watch(mayTake: true)
+                        let expected: RunMemberControl = !allowed ? .watch(mayTake: false) : isFree ? .control : .watch(mayTake: true)
                         // What the app calls itself doesn't matter.
                         for client in ["batty", "batty-beta", nil] {
-                            #expect(Self.rule(Self.info(creator: creator, client: client, holder: holder, policy: policy), permissions) == expected,
-                                    "\(String(describing: creator)) \(permissions) \(policy) \(holder ?? "free")")
+                            #expect(Self.rule(Self.info(creator: creator, client: client, holder: holder, stream: stream, policy: policy), permissions) == expected,
+                                    "\(String(describing: creator)) \(permissions) \(policy) \(holder ?? "free") \(stream ?? "no name")")
                         }
                     }
                 }
@@ -46,8 +58,16 @@ nonisolated struct RunMemberControlTests {
         }
     }
 
-    @Test func anotherAppOfThisMacIsNotRobbed() {
-        let held = Self.info(client: "batty-beta", holder: Self.myKey)
+    /// The time since the Tab lost its stream says nothing about a stream with a name.
+    @Test func aNameSaysWhoseTheStreamIs() {
+        for (hadControl, mayRemain) in [(false, false), (true, false), (true, true), (false, true)] {
+            #expect(Self.rule(Self.info(holder: Self.myKey, stream: Self.ownStream), hadControl: hadControl, mayRemain: mayRemain) == .control)
+            #expect(Self.rule(Self.info(holder: Self.myKey, stream: Self.otherStream), hadControl: hadControl, mayRemain: mayRemain) == .watch(mayTake: true))
+        }
+    }
+
+    @Test func anotherProgramOfThisMacIsNotRobbed() {
+        let held = Self.info(client: "belfry", holder: Self.myKey)
         #expect(Self.rule(held) == .watch(mayTake: true))
         #expect(Self.rule(held, hadControl: true) == .watch(mayTake: true))
         #expect(Self.rule(held, hadControl: true, mayRemain: true) == .control)

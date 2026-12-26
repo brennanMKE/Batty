@@ -3,6 +3,7 @@
 import BattyChannelCore
 @testable import BattyKit
 @testable import BattyGatewayCore
+import BattyXPCCore
 import BelfryClient
 import BelfryIdentity
 import BelfryProtocol
@@ -170,6 +171,35 @@ nonisolated struct GatewayStreamRelayTests {
         harness.client.stop()
     }
 
+    @Test func aControllerIsNamedAndAnObserverIsNot() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let name = GatewayStreamName.of(terminalID: "t1", client: ServiceNames.current.cliCommandName)
+        // Also for Take Control, which doesn't ask who has it.
+        for ifUncontrolled in [true, false] {
+            #expect(try await attach(harness, role: .controller, ifUncontrolled: ifUncontrolled).opened.name == name)
+        }
+        #expect(try await attach(harness, role: .observer).opened.name == nil)
+        harness.client.stop()
+    }
+
+    @Test func theNameIsTheSameAfterEachReconnect() async throws {
+        var names: [UUID?] = []
+        // Two helpers, each with a stream that is lost.
+        for _ in 0..<2 {
+            let harness = try RelayHarness()
+            try await harness.connect()
+            for _ in 0..<2 {
+                let attached = try await attach(harness, ifUncontrolled: true)
+                names.append(attached.opened.name)
+                attached.opened.stream.finish(throwing: URLError(.networkConnectionLost))
+                _ = await ended(attached.events)
+            }
+            harness.client.stop()
+        }
+        #expect(names.count == 4 && Set(names).count == 1 && names[0] != nil)
+    }
+
     @Test func controlledEndIsReportedAsControlled() async throws {
         let harness = try RelayHarness()
         try await harness.connect()
@@ -253,7 +283,7 @@ nonisolated struct GatewayStreamRelayTests {
             let (ends, delivered, silences) = (ends, delivered, silences)
             let stream = GatewayStreamRelay(
                 open: GatewayStreamOpen(streamID: 1, target: GatewayServerTarget(pin: GatewayRelayTests.pin.hex, address: address), terminalID: "t1", role: .observer),
-                relay: relay, deliver: { delivered.put($0); return true }, capabilityAsks: GatewayCapabilityAsks(clock: TestClock()),
+                clientName: "batty", relay: relay, deliver: { delivered.put($0); return true }, capabilityAsks: GatewayCapabilityAsks(clock: TestClock()),
                 liveness: liveness, onSilence: { silences.put($0) }, onEnd: { ends.put($0) })
             stream.start()
             return stream

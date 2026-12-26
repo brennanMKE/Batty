@@ -166,10 +166,10 @@ extension AppStateStore {
         guard mode == .control, access.permissions.contains(.controlOwn), case .device(_, let creator) = terminal.creator,
               creator == access.deviceKeyHash else { return .watch(nil) }
         if remoteInputOwner(pin: server.pin, terminalID: terminal.id) == .person { return .watch(.otherTab) }
-        switch RemoteAttachRole.control(of: terminal, myKeyHash: access.deviceKeyHash) {
+        switch RemoteAttachRole.control(of: terminal, myKeyHash: access.deviceKeyHash, myClient: access.clientName) {
         case .held: return .watch(.otherDevice)
-        case .mine: return .watch(.otherProgram)
-        case .free: break
+        case .mine, .otherProgram: return .watch(.otherProgram)
+        case .free, .own: break
         }
         // An agent types through Batty without holding control, so the server can't say so. Take
         // Control in the new Tab takes over from it.

@@ -536,8 +536,10 @@ struct ProgramShowTests {
     }
 
     /// Such as `belfry`. The first attach leaves control to it.
-    @Test func controlOfAnotherProgramOfThisMacIsSaid() async throws {
+    @Test(arguments: [nil, RunMemberControlTests.otherStream])
+    func controlOfAnotherProgramOfThisMacIsSaid(stream: String?) async throws {
         var terminal = Fixture.terminal(controller: "This Mac")
+        terminal.controllerStream = stream
         terminal.controlledBy = .device(name: "This Mac", keyHash: Fixture.myKey)
         f.serve([terminal])
         try await f.ask()
@@ -545,6 +547,17 @@ struct ProgramShowTests {
         try await f.allow()
         #expect(try f.shown().role == "observer")
         #expect(f.opened.first?.remoteBridge?.persistedRecord?.agreedToControl == false)
+    }
+
+    /// The server still counts the stream of a Tab closed here, or of before a crash.
+    @Test func thisAppsOwnLostStreamKeepsNobodyOut() async throws {
+        f.store.belfryClientName = "batty-test"
+        var terminal = Fixture.terminal(controller: "This Mac")
+        terminal.controlledBy = .device(name: "This Mac", keyHash: Fixture.myKey)
+        terminal.controllerStream = ControllerStreamName.of(GatewayStreamName.of(terminalID: terminal.id, client: "batty-test"))
+        f.serve([terminal])
+        try await f.ask()
+        #expect(f.row("You can") == "Type in it")
     }
 
     /// An agent here types without holding control, so the server calls the terminal free.

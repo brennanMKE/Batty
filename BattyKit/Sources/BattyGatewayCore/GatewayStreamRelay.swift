@@ -20,6 +20,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
 
     public let streamID: UInt64
     private let open: GatewayStreamOpen
+    private let clientName: String
     private let relay: GatewayRelay
     private let deliver: Deliver
     private let onEnd: @Sendable (GatewayStreamEnded) -> Void
@@ -42,11 +43,12 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
     /// `deliver` returns false when the app is gone; `onEnd` runs once unless
     /// `close()` came first. `capabilityAsks` and `liveness` are shared by a gateway's streams.
     /// `onSilence` says when a live stream's server stops answering, and when it answers again;
-    /// it may only queue.
-    public init(open: GatewayStreamOpen, relay: GatewayRelay, maxFrameLength: Int = Int(GatewayFrame.maxFrameLength), deliver: @escaping Deliver, capabilityAsks: GatewayCapabilityAsks, liveness: GatewayLiveness,
+    /// it may only queue. `clientName` is the app's name on its servers.
+    public init(open: GatewayStreamOpen, clientName: String, relay: GatewayRelay, maxFrameLength: Int = Int(GatewayFrame.maxFrameLength), deliver: @escaping Deliver, capabilityAsks: GatewayCapabilityAsks, liveness: GatewayLiveness,
                 onSilence: @escaping @Sendable (Bool) -> Void = { _ in }, onEnd: @escaping @Sendable (GatewayStreamEnded) -> Void) {
         self.streamID = open.streamID
         self.open = open
+        self.clientName = clientName
         self.relay = relay
         self.maxFrameLength = maxFrameLength
         self.deliver = deliver
@@ -110,7 +112,9 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
             let ifUncontrolled = open.ifUncontrolled && open.role == .controller
             let replay = open.since.flatMap { since in offersReplayTruncation(resolved) ? StreamReplayRequest(since: since, resume: open.resume) : nil }
             let advertisement = advertisement(resolved)
-            let stream = resolved.client.openStream(open.terminalID, role: open.role, ifUncontrolled: ifUncontrolled, replay: replay, advertisement: advertisement)
+            // Also without asking whether the server takes it: an older one ignores it.
+            let name = open.role == .controller ? GatewayStreamName.of(terminalID: open.terminalID, client: clientName) : nil
+            let stream = resolved.client.openStream(open.terminalID, role: open.role, ifUncontrolled: ifUncontrolled, replay: replay, advertisement: advertisement, name: name)
             let started = lock.withLock { () -> Bool in
                 guard !closed else { return false }
                 self.stream = stream

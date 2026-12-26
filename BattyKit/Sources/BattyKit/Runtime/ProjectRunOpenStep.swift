@@ -404,7 +404,7 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
             return ask(.run, .checkingAdoption(error))
         case .failure(let error) where Self.meansNotPermitted(error):
             return done(.watchOnly(labelled(terminals).filter(isProven), .notPermitted))
-        case .failure(.runRefused(let refusal)) where refusal.reason == RunRefusal.Reason.commands && sawOwnTerminal:
+        case .failure(.runRefused(let refusal)) where Self.meansNothingToAdopt(refusal) && sawOwnTerminal:
             return done(.startedAndEnded(nil))
         case .failure(let error):
             return done(outcome(error))
@@ -428,11 +428,17 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
         case .runRefused(let refusal):
             switch (refusal.code, refusal.reason) {
             case (BelfryErrorCode.limitReached, _), (BelfryErrorCode.rateLimited, _), (BelfryErrorCode.atCapacity, _): return .limit(error)
-            case (_, RunRefusal.Reason.commands), (_, RunRefusal.Reason.changed), (_, RunRefusal.Reason.running): return .startOver
+            case (_, RunRefusal.Reason.changed), (_, RunRefusal.Reason.running): return .startOver
+            case _ where Self.meansNothingToAdopt(refusal): return .startOver
             default: return .refused(refusal)
             }
         default: return .failed(error)
         }
+    }
+
+    /// To an adoption. `commands` is what a server says that doesn't know `adoptOnly`.
+    private static func meansNothingToAdopt(_ refusal: RunRefusal) -> Bool {
+        refusal.reason == RunRefusal.Reason.nothingToAdopt || refusal.reason == RunRefusal.Reason.commands
     }
 
     private static func meansNotFound(_ error: GatewayCallError) -> Bool {
