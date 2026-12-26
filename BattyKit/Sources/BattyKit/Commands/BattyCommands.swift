@@ -419,6 +419,14 @@ public struct BattyCommands: Commands {
 
             Divider()
 
+            Button {
+                postToContentWindow(.battyToggleSessionPicker)
+            } label: {
+                Label("Switch Session\u{2026}", systemImage: "arrow.left.arrow.right")
+            }
+            .keyboardShortcut(snapshot.uncontestedShortcut(for: .switchSession))
+            .disabled(!snapshot.hasSession)
+
             ForEach(0..<9) { index in
                 SessionMenuItem(
                     model: model, index: index,

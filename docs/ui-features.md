@@ -734,6 +734,25 @@ Quickly was caught as `[0150]`.
   (not a floor violation). Assertions on row counts use floors, not exact
   counts, because the action set grows as features land.
 
+**Session picker (⌘K, #1307):**
+
+- `Views/SessionPickerView.swift`, presented by `SessionPickerPresenter` on its Window; order and
+  search in `Model/SessionPicker.swift`, rows and the switch in `AppStateStore+SessionPicker.swift`.
+- One row per Session of every Window: symbol, color, title, server and folder of the focused
+  terminal Tab, unread bell count, the other Window's title, "Current".
+- Order: `AppStateStore.sessionRecency`, then Sessions not used since the launch in Sidebar order (this
+  Window's first), then the current Session. The order is taken when the picker opens. Every way to
+  switch counts, the CLI's `focus` verbs too, but a selection in a Window behind counts only once that
+  Window becomes key. In memory only.
+- Search tiers: title prefix, title interior, server or folder name, folder path, Tab title, letters
+  scattered in the title. A row found only by a Tab shows "Tab: <title>" instead of its folder.
+- Keys pressed before the search field has the keyboard wait in `PickerTypeAhead` and then go to the
+  field, so a quick `Cmd-K` Return never reaches the terminal. It gives the keyboard back when no picker
+  came within 2 seconds. Return and the arrows read the state again, not the last drawn rows.
+- Return and click select the Session as `Cmd-1..9` does, at once in this Window; another Window is
+  brought forward from the sheet's `onDismiss`. The Session's focused Pane gets the keyboard.
+- Identifiers: `session-picker.root`, `session-picker.filter`, `session-picker.row.<Session title>`.
+
 **Open Quickly Project rows (#0491):**
 
 - One row per saved Project, in addition to one row per Tab (no de-duplication across kinds, so an
@@ -1576,6 +1595,7 @@ unchanged; these are the ones they do not cover):
 |---|---|
 | Open from the picker; glyph, Panes, Tab titles | `ProjectsOpenTests.testPickerOpensProjectWithGlyphLayoutAndTabTitles` |
 | Return finds, Option-Return opens another | `ProjectsOpenTests.testReturnFocusesTheOpenSessionAndOptionReturnOpensAnother` |
+| Session picker: search, back and forth, arrows, click, Esc and ⌘K close it, no match, menu and palette, another Window, typing afterwards (#1307) | `SessionPickerUITests` |
 | Open Quickly: type a Project name, Return opens it as a Session (#0491) | `ProjectsOpenTests.testOpenQuicklyOpensAProjectByTypingItsName` |
 | Open Quickly: Return finds the open Session, Option-Return opens another; OPEN marker (#0491) | `ProjectsOpenTests.testOpenQuicklyReturnFindsTheOpenSessionAndOptionReturnOpensAnother` |
 | Open Quickly: Option-Return on the Project's own Tab row opens another copy, Return jumps (#0499) | `ProjectsOpenTests.testOpenQuicklyOptionReturnOnTheProjectsOwnTabRowOpensAnotherAndReturnJumps` |

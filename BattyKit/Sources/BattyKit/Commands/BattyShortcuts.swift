@@ -27,6 +27,7 @@ public enum BattyShortcuts {
         if NSApp.keyWindow?.firstResponder is RecorderView {
             return false
         }
+        if PickerTypeAhead.shared.hold(event) { return true }
         // The key monitor is global, so without this gate Cmd-W in the
         // Settings panel would fire `closeTab` against the background main
         // window — closing its last tab, cascading to session removal, and
@@ -39,14 +40,11 @@ public enum BattyShortcuts {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let chars = event.charactersIgnoringModifiers ?? ""
 
-        if let candidate = makeCandidate(from: event, mods: mods) {
-            let shortcuts = ShortcutsStore.shared
-            for action in ShortcutAction.allCases
-            where shortcuts.binding(for: action) == candidate
-                && ShortcutAction.dispatches(action, isOpen: appStore.isShortcutGateOpen) {
-                run(action, appStore: appStore)
-                return true
-            }
+        if let candidate = makeCandidate(from: event, mods: mods),
+           let action = action(for: candidate, in: .shared, isOpen: appStore.isShortcutGateOpen) {
+            // A held chord would open and close the picker in turn.
+            if action != .switchSession || !isRepeat(event) { run(action, appStore: appStore) }
+            return true
         }
 
         // Per-window dispatch for positional bindings targets the key window's runtime.
@@ -83,6 +81,18 @@ public enum BattyShortcuts {
         default:
             return false
         }
+    }
+
+    /// What a chord does: the first action of the catalog that has it, so one
+    /// the user bound to a later action's default wins over that action.
+    static func action(for chord: ShortcutBinding, in shortcuts: ShortcutsStore, isOpen: (ShortcutGate) -> Bool) -> ShortcutAction? {
+        ShortcutAction.allCases.first { shortcuts.binding(for: $0) == chord && ShortcutAction.dispatches($0, isOpen: isOpen) }
+    }
+
+    /// `isARepeat` raises for an event that isn't a key's.
+    static func isRepeat(_ event: NSEvent?) -> Bool {
+        guard let event, event.type == .keyDown else { return false }
+        return event.isARepeat
     }
 
     private static func currentCmdNumberTarget() -> CmdNumberTarget {
@@ -223,6 +233,8 @@ public enum BattyShortcuts {
             NotificationCenter.default.post(name: .battyToggleCommandPalette, object: nil)
         case .openQuickly:
             NotificationCenter.default.post(name: .battyToggleOpenQuickly, object: nil)
+        case .switchSession:
+            NotificationCenter.default.post(name: .battyToggleSessionPicker, object: nil)
         case .layoutPicker:
             NotificationCenter.default.post(name: .battyToggleLayoutPicker, object: nil)
         case .themeSelector:

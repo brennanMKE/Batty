@@ -39,6 +39,7 @@ When the last session in the window closes, Batty quits. After a session closes,
 ## Selecting a session
 
 - Click a session row in the sidebar.
+- Or press `Cmd-K` and `Return` to go back to the session you used before, or `Cmd-K` and a few letters of a session's name, folder, server or tab title. The list has the sessions of all your windows, the last used first. A session with unread bells shows their number, one in another window shows that window's title, and a search that finds a tab says which one. Choosing a session leaves its tabs as they are; to go to a certain tab, use [Open Quickly](05-shortcuts.md). Batty forgets the order when it quits.
 - Or press `Cmd-1` through `Cmd-9` to jump to the Nth session by position (default; swaps with `Cmd-Option-1`…`Cmd-Option-9` via Settings → General → Keyboard).
 
 Sessions you aren't looking at stay alive: shells keep running, output keeps streaming, and bells keep firing into the [bell feed](06-notifications.md). Switching is instant.

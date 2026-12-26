@@ -58,9 +58,9 @@ struct ShortcutSectionTests {
             "remindMe", "toggleReminders", "toggleSidebarStyle", "jumpToLatestBell",
             "newRemoteTerminal", "createRemoteTerminal", "newLocalTab",
             "takeControl", "observeOnly", "retryRemoteTab", "forgetRemoteTerminal",
-            "endRemoteTerminal", "reconnectLastRemoteTerminal", "toggleRemoteTerminals",
+            "endRemoteTerminal", "reconnectLastRemoteTerminal", "toggleRemoteTerminals", "switchSession",
         ]
-        #expect(expected.count == 47)
+        #expect(expected.count == 48)
         #expect(Set(ShortcutAction.allCases.map(\.rawValue)) == expected)
     }
 
@@ -89,7 +89,7 @@ struct ShortcutSectionTests {
         #expect(ShortcutAction.newLocalTab.gate == .remoteTerminals)
         #expect(ShortcutAction.newLocalTab.section == .tabs)
         #expect(!ShortcutAction.dispatches(.newLocalTab, isOpen: { _ in false }))
-        #expect(Array(ShortcutAction.allCases.suffix(8)) == [.newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals], "raw values are append-only")
+        #expect(Array(ShortcutAction.allCases.suffix(9)) == [.newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals, .switchSession], "raw values are append-only")
     }
 
     @Test func toggleRemoteTerminalsIsGatedAndDefaultsToCmdU() {

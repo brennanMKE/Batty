@@ -103,6 +103,7 @@ patching a row, so they stay checkable against source at a glance.
 | `rawValue` | Display name | Default | Action |
 |---|---|---|---|
 | `newSession` | New Session | `Cmd-N` | `store.addSession()` |
+| `switchSession` | Switch Session… | `Cmd-K` | posts `.battyToggleSessionPicker`; a held key opens the picker once. While its sheet is key the monitor declines, so the sheet closes itself on this chord (#1307) |
 
 ### Tabs
 
@@ -210,8 +211,15 @@ AppKit's File › Close All keeps the chord then; while the gate is open
 `CloseAllAlternateGuard` hides that alternate, so the menu never has two
 items on ⌥⌘W, and the key monitor consumes the chord on every Tab. The guard
 runs at launch, before the menu bar's first menu opens, after its last one
-closes and before each ⌥⌘W, never when a submenu opens (#0976). The gated actions are the last cases, so a user binding of another
-action to the same chord wins.
+closes and before each ⌥⌘W, never when a submenu opens (#0976). Every ungated action but `switchSession` comes before the gated
+ones, so a user binding of one of them to the same chord wins.
+
+**`switchSession` is the last case (#1307).** `BattyShortcuts.action(for:in:isOpen:)`
+takes the first action with a chord, so an action the user had put on `Cmd-K`
+keeps it, and Settings shows "Used by …" on both rows. The menu item then shows no
+shortcut (`MenuBarSnapshot.uncontestedShortcut(for:)`). `Cmd-K` had no use in
+Batty before (`keybind = clear` drops Ghostty's clear-screen binding), but a
+program with the Kitty keyboard protocol got it as super+k and no longer does.
 
 Related issues per action: `closeTab` → `#0062`; `newSession` → `#0063`;
 `exitShell` → `#0309`; `resizeSplitLeft`/`resizeSplitRight`/`resizeSplitUp`/

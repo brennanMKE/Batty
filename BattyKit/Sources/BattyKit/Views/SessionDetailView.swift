@@ -31,6 +31,7 @@ public struct SessionDetailView: View {
 
     public var body: some View {
         decoratedStack
+            .modifier(SessionPickerPresenter(store: store, windowRuntime: windowRuntime))
     }
 
     @ViewBuilder private var decoratedStack: some View {

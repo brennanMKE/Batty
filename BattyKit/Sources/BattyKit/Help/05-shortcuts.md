@@ -9,6 +9,7 @@ Every shortcut Batty understands, how to change the ones you don't like, and the
 | Action | Default |
 |---|---|
 | New Session | `Cmd-N` |
+| Switch Session… | `Cmd-K` |
 | Select Session 1–9 | `Cmd-1` … `Cmd-9` |
 
 ### Tabs
@@ -96,6 +97,14 @@ views.
 | Quit | `Cmd-Q` |
 
 See [Sessions](02-sessions.md), [Panes and Splits](03-panes.md), [Tabs](04-tabs.md), and [Notifications](06-notifications.md) for more on the actions covered there. The Command Palette and Layout Picker chords above don't yet have their own Help pages.
+
+## Switch Session
+
+`Cmd-K` opens a list of the sessions in all your windows, with the one you used last at the top. So `Cmd-K` `Return` goes back to the session you came from, and again to return. Type to search by session name, folder, server or tab title. Press `Up` and `Down` to move the selection, and `Return` or a click to switch: the session's window comes forward and you can type at once. `Cmd-K` again or `Esc` closes the list and leaves you where you were. It is also in the **Session** menu and the Command Palette. See [Sessions](02-sessions.md).
+
+If you already put another action on `Cmd-K`, that action keeps it, and Settings → Shortcuts shows both. The **Session** menu then shows no shortcut for **Switch Session…**. Give **Switch Session…** another combo there.
+
+`Cmd-K` no longer reaches the program in the terminal. That matters only for the few programs that read `Cmd` combos, through the Kitty keyboard protocol, and use `Cmd-K` themselves. To give it back to them, change the shortcut of **Switch Session…**. In Batty, `Cmd-K` never cleared the screen as it does in Terminal; use `Control-L` or `clear` for that.
 
 ## Open Quickly
 

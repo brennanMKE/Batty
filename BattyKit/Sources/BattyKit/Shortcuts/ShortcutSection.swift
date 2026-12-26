@@ -32,7 +32,7 @@ public enum ShortcutSection: String, CaseIterable, Identifiable, Sendable {
     public var actions: [ShortcutAction] {
         switch self {
         case .sessions:
-            return [.newSession]
+            return [.newSession, .switchSession]
         case .tabs:
             return [.newTab, .newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .closeTab, .previousTab, .nextTab, .exitShell, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal]
         case .panes:
@@ -62,7 +62,7 @@ extension ShortcutAction {
     // Exhaustive with no default so a new case can't compile without a section.
     public var section: ShortcutSection {
         switch self {
-        case .newSession:
+        case .newSession, .switchSession:
             return .sessions
         case .newTab, .newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .closeTab, .previousTab, .nextTab, .exitShell, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal,
              .endRemoteTerminal, .reconnectLastRemoteTerminal:

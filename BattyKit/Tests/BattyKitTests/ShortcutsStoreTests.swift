@@ -54,7 +54,7 @@ struct ShortcutsStoreTests {
         #expect(ShortcutAction.createRemoteTerminal.defaultBinding
             == ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .control]).rawValue))
         #expect(ShortcutAction.createRemoteTerminal.displayName == "New Remote Terminal")
-        #expect(Array(ShortcutAction.allCases.suffix(9)) == [.createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals], "the catalog is append-only")
+        #expect(Array(ShortcutAction.allCases.suffix(10)) == [.createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals, .switchSession], "the catalog is append-only")
     }
 
     @Test func endRemoteTerminalDefaultsToOptionCommandW() {
@@ -64,6 +64,35 @@ struct ShortcutsStoreTests {
         let others = ShortcutAction.allCases.filter { $0 != .endRemoteTerminal }.map(\.defaultBinding)
         #expect(!others.contains(ShortcutAction.endRemoteTerminal.defaultBinding))
         #expect(!ShortcutsStore.isReserved(ShortcutAction.endRemoteTerminal.defaultBinding))
+    }
+
+    @Test func switchSessionDefaultsToCommandK() {
+        let commandK = ShortcutBinding(key: "k", modifiers: EventModifiers([.command]).rawValue)
+        #expect(ShortcutAction.switchSession.defaultBinding == commandK)
+        #expect(ShortcutAction.switchSession.displayName == "Switch Session\u{2026}")
+        #expect(ShortcutAction.switchSession.gate == nil)
+        let store = ShortcutsStore(userDefaults: makeDefaults())
+        #expect(BattyShortcuts.action(for: commandK, in: store, isOpen: { _ in false }) == .switchSession)
+    }
+
+    /// Bindings saved by an older Batty don't name the new action.
+    @Test func anActionTheUserPutOnCommandKKeepsIt() throws {
+        let commandK = ShortcutBinding(key: "k", modifiers: EventModifiers([.command]).rawValue)
+        for action in ShortcutAction.allCases where action != .switchSession {
+            let defaults = makeDefaults()
+            defaults.set(try JSONEncoder().encode([action.rawValue: commandK]), forKey: "co.sstools.Batty.keyboardShortcuts")
+            let store = ShortcutsStore(userDefaults: defaults)
+            #expect(BattyShortcuts.action(for: commandK, in: store, isOpen: { _ in true }) == action)
+            #expect(store.collisions(commandK, excluding: .switchSession) == [action], "Settings says that the chord is taken")
+        }
+    }
+
+    @Test func aChangedSwitchSessionShortcutLeavesCommandK() {
+        let store = ShortcutsStore(userDefaults: makeDefaults())
+        let other = ShortcutBinding(key: "k", modifiers: EventModifiers([.command, .shift]).rawValue)
+        store.setBinding(other, for: .switchSession)
+        #expect(BattyShortcuts.action(for: other, in: store, isOpen: { _ in true }) == .switchSession)
+        #expect(BattyShortcuts.action(for: ShortcutAction.switchSession.defaultBinding, in: store, isOpen: { _ in true }) == nil)
     }
 
     @Test func reconnectLastRemoteTerminalIsUnbound() {

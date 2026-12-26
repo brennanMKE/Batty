@@ -550,6 +550,8 @@ struct CommandPaletteView: View {
             break
         case .openQuickly:
             postAfterDismiss(.battyToggleOpenQuickly, to: window)
+        case .switchSession:
+            postAfterDismiss(.battyToggleSessionPicker, to: window)
         case .layoutPicker:
             postAfterDismiss(.battyToggleLayoutPicker, to: window)
         case .themeSelector:

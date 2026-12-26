@@ -63,7 +63,8 @@ public final class WindowRuntime {
     ///   focused Tab, mark it seen, and apply the Session's Theme, and
     /// - the Session-promotion reset (#0960, `resetWorkDwell`): cancel the
     ///   pending 10 s dwell. Only the user's own selection paths re-arm it
-    ///   (`noteUserSelection`), never this property.
+    ///   (`noteUserSelection`), never this property, and
+    /// - the change itself, to `selectionChangedHandler` (#1307).
     ///
     /// Focus moves *within* the selected Session are requested by the model
     /// setters (`SplitTree.focusedPaneID`, `PaneRuntime.activeTabID`)
@@ -104,6 +105,7 @@ public final class WindowRuntime {
             applySelectionVisibility(deselecting: oldValue, selecting: selectedSessionID)
             applySelectionEffects(deselecting: oldValue)
             resetWorkDwell()
+            selectionChangedHandler?(self, oldValue)
         }
     }
     public var pendingCloseRequest: PendingCloseRequest?
@@ -256,6 +258,10 @@ public final class WindowRuntime {
     /// Applies the selected Session's Theme after a selection change. Set by
     /// `AppStateStore`; nil for a bare `WindowRuntime` in a unit test.
     @ObservationIgnored var selectionThemeHandler: ((WindowRuntime) -> Void)?
+    /// Called last after a selection change, with the Session selected before.
+    /// Set by `AppStateStore` for `sessionRecency`; nil for a bare
+    /// `WindowRuntime`.
+    @ObservationIgnored var selectionChangedHandler: ((WindowRuntime, UUID?) -> Void)?
     /// Connects a terminal Tab's signals to the app
     /// (`AppStateStore.wireTerminalSignals(for:)`), for the Tabs this Window has
     /// and for each one it gets, on screen or not. Set by `AppStateStore`; nil

@@ -80,7 +80,7 @@ struct CommandPaletteViewActionTests {
             (.toggleBellFeed, .battyToggleBellFeed),
             (.openQuickly, .battyToggleOpenQuickly), (.layoutPicker, .battyToggleLayoutPicker),
             (.themeSelector, .battyToggleThemeSelector), (.toggleReminders, .battyToggleReminders),
-            (.toggleRemoteTerminals, .battyToggleRemoteTerminals),
+            (.toggleRemoteTerminals, .battyToggleRemoteTerminals), (.switchSession, .battyToggleSessionPicker),
         ]
         for (action, name) in rows {
             let (store, host) = storeWithAHost()

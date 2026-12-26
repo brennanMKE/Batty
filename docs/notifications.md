@@ -530,6 +530,7 @@ Two paths, split by *what flipped focus* (`docs/swiftui-observation-rules.md`):
 | Sidebar Session row (only when the selection changed) | `WindowRuntime.selectSessionFromSidebar(id:)` |
 | Sidebar Pane row | `WindowRuntime.activatePaneFromSidebar(sessionID:paneID:)` |
 | Cmd-1..9 | `WindowRuntime.selectSession(at:)` |
+| Session picker (⌘K) | `AppStateStore.switchToSession(id:from:)` → `WindowRuntime.selectSession(at:)` |
 | Click in a terminal (only when the clicked tab is now focused) | `WindowRuntime.focusPane(containingTabID:)` |
 | Tab chip click, non-terminal Pane tap | `AppStateStore.focusPane(id:)` |
 | Cmd-Option-arrows (only when focus moved) | `WindowRuntime.focusPane(adjacent:)` |

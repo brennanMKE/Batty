@@ -106,6 +106,16 @@ struct MenuBarSnapshot: Equatable {
         return binding.isUnbound ? nil : binding.keyboardShortcut
     }
 
+    /// Nil also while another action has the same chord and runs instead, for
+    /// an action that is last in the catalog (`BattyShortcuts.action`).
+    func uncontestedShortcut(for action: ShortcutAction) -> KeyboardShortcut? {
+        let chord = binding(for: action)
+        let isTaken = ShortcutAction.allCases.contains {
+            $0 != action && ($0.gate == nil || remote != nil) && binding(for: $0) == chord
+        }
+        return isTaken ? nil : optionalShortcut(for: action)
+    }
+
     private func binding(for action: ShortcutAction) -> ShortcutBinding {
         bindings[action] ?? action.defaultBinding
     }

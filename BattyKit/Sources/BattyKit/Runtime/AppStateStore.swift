@@ -542,6 +542,10 @@ public final class AppStateStore {
     /// reason as `nsWindowMap`: populated from AppKit callbacks, not
     /// SwiftUI-update code.
     @ObservationIgnored private var recentlyKeyWindowIDs: [WindowID] = []
+    /// The Sessions the user was last in, for the Session picker. Written
+    /// where the Session in front of the user changes, however it does:
+    /// `noteSessionsShown(in:after:)` and `noteContentWindowBecameKey(_:)`.
+    @ObservationIgnored private(set) var sessionRecency = SessionRecency()
     /// The content window menus target, observed so a `Commands` body that
     /// reads it re-runs when key moves between content windows or one closes.
     /// It stays on the last key content window while Settings, Help, the
@@ -1531,6 +1535,17 @@ public final class AppStateStore {
     func noteContentWindowBecameKey(_ id: WindowID) {
         recentlyKeyWindowIDs.removeAll { $0 == id }
         recentlyKeyWindowIDs.append(id)
+        if let shown = windows.first(where: { $0.id == id })?.selectedSessionID { sessionRecency.note(shown) }
+    }
+
+    /// The selection of `window` changed from `previous`. Counts only in the
+    /// Window the user is in; another one's Session counts once the user goes
+    /// there. The previous one is noted too, for a Window that no key event
+    /// has reported yet.
+    private func noteSessionsShown(in window: WindowRuntime, after previous: UUID?) {
+        guard defaultTargetWindow() === window else { return }
+        if let previous, window.sessions.contains(where: { $0.id == previous }) { sessionRecency.note(previous) }
+        if let shown = window.selectedSessionID { sessionRecency.note(shown) }
     }
 
     /// Test seam (#0439): lets `DefaultTargetWindowTests` assert pruning
@@ -4046,6 +4061,10 @@ public final class AppStateStore {
             self?.cancelSymbolSuggestion(forSessionID: id)
             self?.cancelAppearanceSettle(forSessionID: id)
             self?.appearanceLastLog[id] = nil
+            self?.sessionRecency.remove(id)
+        }
+        window.selectionChangedHandler = { [weak self] window, previous in
+            self?.noteSessionsShown(in: window, after: previous)
         }
         window.selectionThemeHandler = { [weak self] window in
             self?.applySelectionTheme(for: window)
