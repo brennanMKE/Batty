@@ -275,6 +275,49 @@ final class SessionPictureTests {
         #expect(backgroundLines(tab) == own)
     }
 
+    // MARK: - No Theme in effect
+
+    /// The picture's layer has the default Theme's color then, so a terminal
+    /// that kept its last Theme would show, say, light text on it.
+    @Test func overAPictureNoTerminalKeepsAThemeThatIsNotInEffect() async throws {
+        let session = session(panes: 2)
+        let store = fixture.appStore(sessions: [session])
+        let theme = try #require(BattyThemeCatalog.allThemes.first)
+        func keepsTheme() -> Bool { tabs(session).contains { $0.terminal.controller.theme != .default } }
+
+        store.setGlobalTheme(named: theme.name, isDark: true, appearanceIsDark: true)
+        store.setGlobalTheme(named: "", isDark: true, appearanceIsDark: true)
+        #expect(keepsTheme(), "without a picture nothing changes")
+
+        session.hasThemeInEffect = { _ in false }
+        session.setBackgroundOverride(value(try await fixture.copy()))
+        #expect(keepsTheme(), "the terminals are solid until the picture is there")
+        await session.pictureLoad?.value
+        #expect(!keepsTheme())
+
+        store.setGlobalTheme(named: theme.name, isDark: true, appearanceIsDark: true)
+        #expect(keepsTheme())
+        store.setGlobalTheme(named: "", isDark: true, appearanceIsDark: true)
+        #expect(!keepsTheme())
+
+        store.setGlobalTheme(named: theme.name, isDark: true, appearanceIsDark: true)
+        store.setGlobalTheme(named: "", isDark: false, appearanceIsDark: true)
+        #expect(keepsTheme())
+        store.applyGlobalThemeForCurrentAppearance(isDark: false)
+        #expect(!keepsTheme())
+        store.applyGlobalThemeForCurrentAppearance(isDark: true)
+        #expect(keepsTheme())
+
+        store.previewGlobalTheme(theme, isDark: false)
+        store.endGlobalThemePreview(isDark: false)
+        #expect(!keepsTheme())
+
+        store.previewSessionTheme(theme, for: session)
+        #expect(keepsTheme())
+        store.endSessionThemePreviews(in: try #require(store.windows.first), isDark: false)
+        #expect(!keepsTheme())
+    }
+
     // MARK: - Races
 
     @Test func theLastOfTwoDecodesWins() async throws {

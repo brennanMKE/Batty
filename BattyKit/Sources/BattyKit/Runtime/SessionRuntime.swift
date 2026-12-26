@@ -1,5 +1,6 @@
 // SessionRuntime.swift
 
+import AppKit
 import Foundation
 import GhosttyTerminal
 import Observation
@@ -40,6 +41,10 @@ public final class SessionRuntime: Identifiable {
     /// is decoded; `nil` for a missing or broken file.
     private(set) var spanningPicture: SpanningPicture?
     @ObservationIgnored var spanningPictures = SpanningPictureStore.shared
+    /// A seam: tests may not write the stored global Theme.
+    @ObservationIgnored var hasThemeInEffect: (ThemePair?) -> Bool = {
+        ThemePreference.effectiveTheme(override: $0, isDark: NSApp?.effectiveAppearance.isDark ?? true) != nil
+    }
     /// The decode in progress. Internal so tests can await it.
     @ObservationIgnored private(set) var pictureLoad: Task<Void, Never>?
     /// The Session opened without its Project's image (missing, rejected or
@@ -470,13 +475,32 @@ extension SessionRuntime: BackgroundOverrideHolder {
                     let picture = await spanningPictures.load(path: path)
                     guard !Task.isCancelled, let self else { return }
                     if picture !== spanningPicture { spanningPicture = picture }
-                    tree.setSessionPictureShown(spanningBackground != nil)
+                    tellTabsAboutPicture()
                 }
             } else {
                 spanningPicture = nil
             }
         }
-        tree.setSessionPictureShown(spanningBackground != nil)
+        tellTabsAboutPicture()
+    }
+
+    private func tellTabsAboutPicture() {
+        let shown = spanningBackground != nil
+        guard shown != tree.isSessionPictureShown else { return }
+        tree.setSessionPictureShown(shown)
+        if shown, !hasThemeInEffect(themeOverride) { replaceLeftoverTheme() }
+    }
+
+    /// A terminal keeps its last Theme when none is in effect any more. Over a
+    /// picture that would put its text on a background it wasn't made for,
+    /// because Batty then draws the default Theme's color there. So it gets the
+    /// default Theme, as a new Tab does.
+    func replaceLeftoverTheme() {
+        guard spanningBackground != nil else { return }
+        for tab in tree.allPanes.filter({ $0.kind == .terminal }).flatMap(\.tabs) {
+            tab.terminal.controller.setTheme(.default)
+        }
+        appliedTerminalThemeName = nil
     }
 
     func pendingSnapshot() -> BackgroundPendingSnapshot {

@@ -187,7 +187,7 @@ public final class SplitTree {
     /// Held so a Pane created later can be told. `SessionRuntime` owns the value.
     @ObservationIgnored
     private(set) var sessionBackgroundOverride: TerminalBackgroundSettings?
-    @ObservationIgnored private var isSessionPictureShown = false
+    @ObservationIgnored private(set) var isSessionPictureShown = false
 
     /// Whether this tree's Session is its window's selected Session, so a
     /// Pane created later knows whether its terminal is shown. Written only
