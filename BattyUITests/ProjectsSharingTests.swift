@@ -2,9 +2,9 @@
 
 import XCTest
 
-/// The Shared checkbox on picker cards, Open now chips and in the Project
-/// Editor (#0501). The checkbox is its own click target: it writes at once
-/// and neither selects, opens nor dismisses.
+/// The Shared checkbox on picker cards and Open now chips (#0501). The checkbox
+/// is its own click target: it writes at once and neither selects, opens nor
+/// dismisses. The one in the Project Editor is in `ProjectsEditorTests`.
 nonisolated final class ProjectsSharingTests: ProjectsUITestCase {
     private func seed() throws -> [[String: Any]] {
         let names = [("Alpha", "04", false), ("Bravo", "03", true), ("Charlie", "02", false), ("Delta", "01", false)]
@@ -50,19 +50,6 @@ nonisolated final class ProjectsSharingTests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testEveryCardCarriesTheSharedCheckboxAndOnlyAMissingFolderShowsTheCaption() throws {
-        let (app, _) = try launchApp(projects: try seed())
-        defer { app.terminate() }
-
-        presentPicker(in: app)
-        for name in ["Alpha", "Bravo", "Charlie", "Delta"] {
-            XCTAssertTrue(sharedBox(name, in: app).waitForExistence(timeout: 5), "no Shared checkbox on \(name)")
-            XCTAssertEqual(isChecked(sharedBox(name, in: app)), name == "Bravo", "\(name) shows the wrong Shared value")
-            XCTAssertEqual(element("project-picker.missing-root.\(name)", in: app).exists, name == "Charlie", "\(name) has the wrong folder caption")
-        }
-    }
-
-    @MainActor
     func testClickingACompactCheckboxFlipsItWithoutSelectingOpeningOrDismissing() throws {
         let seeded = try seed()
         let (app, _) = try launchApp(projects: seeded)
@@ -86,6 +73,7 @@ nonisolated final class ProjectsSharingTests: ProjectsUITestCase {
         XCTAssertEqual(sessionCount(), initialSessions, "the double-click opened a Session")
         XCTAssertTrue(hintText(in: app).contains("Alpha"), "the double-click moved the selection: \(hintText(in: app))")
         XCTAssertTrue(waitFor({ self.isChecked(self.sharedBox("Delta", in: app)) }, timeout: 5), "two toggles must net to no change")
+        XCTAssertFalse(element("project-picker.sync-error", in: app).exists, "a share that nothing refused shows a sync error")
 
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(waitFor({ !self.element("project-picker.root", in: app).exists }, timeout: 5))
@@ -118,6 +106,7 @@ nonisolated final class ProjectsSharingTests: ProjectsUITestCase {
         let chipBox = strip.descendants(matching: .any).matching(identifier: "project-picker.shared.Bravo").firstMatch
         XCTAssertTrue(chipBox.waitForExistence(timeout: 5), "the chip has no Shared toggle")
         XCTAssertTrue(isChecked(chipBox), "Bravo was seeded shared")
+        XCTAssertTrue(element("project-picker.open-badge.Bravo", in: app).exists, "the chip has no open mark")
         let hint = hintText(in: app)
 
         chipBox.click()
@@ -126,44 +115,9 @@ nonisolated final class ProjectsSharingTests: ProjectsUITestCase {
         XCTAssertTrue(element("project-picker.root", in: app).exists, "the chip toggle dismissed the sheet")
         XCTAssertEqual(sessionCount(), afterOpen, "the chip toggle switched or opened a Session")
         XCTAssertEqual(hintText(in: app), hint, "the chip toggle changed the selection")
-    }
 
-    @MainActor
-    func testEditorSharedCheckboxIsPartOfTheDraft() throws {
-        let (app, _) = try launchApp(projects: try seed())
-        defer { app.terminate() }
-
-        openEditorFromFileMenu(in: app)
-        click("project-editor.list.row.Alpha", in: app)
-        let box = element("project-editor.shared", in: app)
-        XCTAssertTrue(box.waitForExistence(timeout: 5), "the editor header has no Shared checkbox")
-        XCTAssertFalse(isChecked(box), "Alpha was seeded local")
-        let save = element("project-editor.save", in: app)
-        XCTAssertFalse(save.isEnabled, "Save is enabled before any edit")
-
-        dismissBanners(in: app)
-        box.click()
-        XCTAssertTrue(waitFor({ self.isChecked(box) }, timeout: 5), "the click did not check the box")
-        XCTAssertTrue(waitFor({ save.isEnabled }, timeout: 5), "checking Shared did not enable Save")
-        save.click()
-        XCTAssertTrue(waitFor({ self.stored("Alpha")?["isShared"] as? Bool == true }, timeout: 10), "Save did not write isShared")
-
-        closeEditor(in: app)
-        openEditorFromFileMenu(in: app)
-        click("project-editor.list.row.Alpha", in: app)
-        XCTAssertTrue(waitFor({ self.isChecked(self.element("project-editor.shared", in: app)) }, timeout: 5), "the saved value was not shown on reopening")
-
-        element("project-editor.shared", in: app).click()
-        XCTAssertTrue(waitFor({ !self.isChecked(self.element("project-editor.shared", in: app)) }, timeout: 5))
-        click("project-editor.revert", in: app)
-        XCTAssertTrue(waitFor({ self.isChecked(self.element("project-editor.shared", in: app)) }, timeout: 5), "Revert did not check the box again")
-        XCTAssertEqual(stored("Alpha")?["isShared"] as? Bool, true, "Revert wrote the unchecked value")
-        closeEditor(in: app)
-        openEditorFromFileMenu(in: app)
-        click("project-editor.list.row.Alpha", in: app)
-        XCTAssertTrue(waitFor({ self.isChecked(self.element("project-editor.shared", in: app)) }, timeout: 5), "Revert did not leave the box checked")
-
-        click("project-editor.new-project", in: app)
-        XCTAssertTrue(waitFor({ !self.isChecked(self.element("project-editor.shared", in: app)) }, timeout: 5), "a new Project starts shared")
+        click("project-picker.open-now.another.Bravo", in: app)
+        XCTAssertTrue(waitFor({ !self.element("project-picker.root", in: app).exists }, timeout: 10), "the picker did not close after the + button")
+        XCTAssertEqual(waitForSessions(named: "Bravo", count: 2).count, 2, "the + button did not open another copy")
     }
 }

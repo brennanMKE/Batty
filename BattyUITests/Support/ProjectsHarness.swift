@@ -557,56 +557,6 @@ nonisolated class ProjectsUITestCase: XCTestCase {
         )
     }
 
-    /// The fraction of the leftmost `points` of `element` whose pixels differ from the
-    /// element's background, sampled from its top-left or top-right corner.
-    @MainActor
-    func leadingInk(of element: XCUIElement, points: Double, backgroundAtRight: Bool) -> Double? {
-        let width = element.frame.width
-        guard width > 0, let image = element.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        let w = image.width, h = image.height
-        var pixels = [UInt8](repeating: 0, count: w * h * 4)
-        guard let context = CGContext(
-            data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        let scale = Double(w) / Double(width)
-        let regionWidth = min(w, Int(points * scale))
-        // Mid-row, not the corner: a highlighted item (the pointer or keyboard rests on the
-        // first one) has rounded corners that are not its fill.
-        let backgroundOffset = backgroundAtRight ? ((h / 2) * w + (w - 1)) * 4 : 0
-        let background = (0..<3).map { Int(pixels[backgroundOffset + $0]) }
-        var inked = 0
-        for y in 0..<h {
-            for x in 0..<regionWidth {
-                let offset = (y * w + x) * 4
-                let difference = (0..<3).map { abs(Int(pixels[offset + $0]) - background[$0]) }.max() ?? 0
-                if difference > 48 { inked += 1 }
-            }
-        }
-        return Double(inked) / Double(regionWidth * h)
-    }
-
-    /// A menu item's check mark sits in its leading column and XCUITest exposes it
-    /// neither as a value nor as selection, so it is read from the item's pixels. This
-    /// stays as a pixel check (#0484 finding 4): the item is an `NSMenuItem` built by
-    /// SwiftUI from a `Toggle`, and its state was not observed in the accessibility tree.
-    /// `ProjectFileMenuModel`'s unit tests are the primary coverage of check state.
-    @MainActor
-    func assertCheckMarks(checked: XCUIElement, unchecked: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        guard let on = leadingInk(of: checked, points: 20, backgroundAtRight: true),
-              let off = leadingInk(of: unchecked, points: 20, backgroundAtRight: true) else {
-            return XCTFail("could not read the menu items", file: file, line: line)
-        }
-        for (name, item) in [("checked-item", checked), ("unchecked-item", unchecked)] {
-            let attachment = XCTAttachment(image: item.screenshot().image)
-            attachment.name = name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-        XCTAssertGreaterThan(on, off + 0.02, "the open Project's menu item has no check mark (ink \(on) vs \(off))", file: file, line: line)
-    }
-
     /// The Project part of a Sidebar row's value, such as "Folder" for ", Project, Folder symbol",
     /// or nil when the row is not Project-backed.
     @MainActor

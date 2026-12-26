@@ -144,7 +144,7 @@ public struct BattyCommands: Commands {
     }
 
     @ViewBuilder
-    private func saveSessionMenuItems(_ model: SaveSessionAsProjectMenuModel) -> some View {
+    func saveSessionMenuItems(_ model: SaveSessionAsProjectMenuModel) -> some View {
         if let target = model.updateTarget {
             Button {
                 SaveSessionAsProject.begin(session: actionWindow?.selectedSession, destination: .update(target.id), store: store)
@@ -242,7 +242,7 @@ public struct BattyCommands: Commands {
     }
 
     @ViewBuilder
-    private func projectMenuItem(_ item: ProjectFileMenuModel.Item) -> some View {
+    func projectMenuItem(_ item: ProjectFileMenuModel.Item) -> some View {
         switch item {
         case .project(let id, let name, let symbol, let isOpen, let customSymbolName):
             Toggle(isOn: Binding(

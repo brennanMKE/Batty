@@ -18,7 +18,7 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
 
     @MainActor
     func testFileMenuProjectsOpensTheEditorOnTheStoredProjects() throws {
-        let (app, _) = try launchApp(projects: [try existingProject()])
+        let (app, initial) = try launchApp(projects: [try existingProject()])
         defer { app.terminate() }
 
         openEditorFromFileMenu(in: app)
@@ -31,6 +31,17 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
             "the Window menu does not list the open Project Editor: \(menuTitles(windowMenu))"
         )
         closeMenus(app)
+
+        // The Projects menu starts a Project from the Session behind the editor. An empty new one has one Pane.
+        closeEditor(in: app)
+        let session = try XCTUnwrap(initial?.selectedSession)
+        BattyCLI.runExpectingSuccess(["pane", "split", "--view", "system-metrics", "--pane", session.focusedPaneID.uuidString])
+        let save = menuItem("Save Session as Project", in: openMenu("Projects", in: app))
+        XCTAssertTrue(save.waitForExistence(timeout: 5), "the Projects menu has no Save Session as Project")
+        save.click()
+        XCTAssertTrue(editorWindow(in: app).waitForExistence(timeout: 10), "Save Session as Project did not open the editor")
+        XCTAssertTrue(element("project-editor.list.row.new", in: app).waitForExistence(timeout: 5), "Save Session as Project started no Project")
+        XCTAssertTrue(paneCard(2, in: app).waitForExistence(timeout: 10), "the new Project does not have the Session's two Panes")
     }
 
     @MainActor
@@ -167,10 +178,22 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         let revert = element("project-editor.revert", in: app)
         XCTAssertTrue(waitFor({ !revert.isEnabled }, timeout: 5), "Revert is enabled without an edit")
         click("project-editor.color.teal", in: app)
+        dismissBanners(in: app)
+        let shared = element("project-editor.shared", in: app)
+        XCTAssertFalse(isChecked(shared), "the Project was seeded local")
+        shared.click()
+        XCTAssertTrue(waitFor({ self.isChecked(shared) }, timeout: 5), "the click did not check Shared")
         XCTAssertTrue(waitFor({ revert.isEnabled }, timeout: 5), "an edit did not enable Revert")
         revert.click()
         XCTAssertTrue(waitFor({ !revert.isEnabled }, timeout: 5), "Revert did not take the edit back")
+        XCTAssertTrue(waitFor({ !self.isChecked(shared) }, timeout: 5), "Revert left Shared checked")
         XCTAssertEqual(ProjectFixture.read(storeFile)?.first?["color"] as? Int, 0, "Revert wrote the edit to the store")
+
+        shared.click()
+        let save = element("project-editor.save", in: app)
+        XCTAssertTrue(waitFor({ save.isEnabled }, timeout: 5), "checking Shared did not enable Save")
+        save.click()
+        XCTAssertTrue(waitFor({ ProjectFixture.read(self.storeFile)?.first?["isShared"] as? Bool == true }, timeout: 10), "Save did not write isShared")
     }
 
     // MARK: - 6. Save Session as Project
@@ -336,7 +359,7 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         row.click()
         XCTAssertTrue(editorWindow(in: app).waitForExistence(timeout: 10), "the palette row did not open the editor")
         XCTAssertTrue(element("project-editor.name", in: app).waitForExistence(timeout: 5))
-        XCTAssertTrue((ProjectFixture.read(storeFile) ?? []).isEmpty, "the draft was stored before Save")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: storeFile.path), "projects.json exists before the first Save")
     }
 
     // MARK: - Background

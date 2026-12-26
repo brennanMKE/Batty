@@ -29,6 +29,20 @@ struct ProjectStartupTrustSheetLayoutTests {
         #expect(shown.frame.maxX <= 440, "\(shown)")
     }
 
+    @Test(arguments: [true, false])
+    func onlyAnApprovalThatIsKeptCanBeRemembered(canRemember: Bool) async {
+        var request = ProjectStartupTrustRequest(
+            id: UUID(), openID: UUID(), projectID: UUID(), projectName: "App", commandsHash: "x",
+            rows: [ProjectStartupCommandRow(paneIndex: 0, tabIndex: 0, label: "Pane 1", folder: "~/app", command: "make")])
+        request.canRemember = canRemember
+        let snapshot = HeaderSnapshot(
+            ProjectStartupTrustSheet(request: request, onChoose: { _ in }, onCancel: {}), size: CGSize(width: 460, height: 480))
+        defer { snapshot.probe.tearDown() }
+        await snapshot.probe.settleConverged()
+        let shown = snapshot.texts.contains { $0.characters == "Don\u{2019}t ask again until the commands change".count }
+        #expect(shown == canRemember, "\(snapshot.texts)")
+    }
+
     @Test(arguments: [String(repeating: "customer support ", count: 9) + "Mac", String(repeating: "customersupport", count: 9)])
     func theReasonWrapsAndIsNeverCut(server: String) async throws {
         let reason = ProjectOpensHereInstead.notPaired(server: server)

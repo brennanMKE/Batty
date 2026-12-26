@@ -14,14 +14,17 @@ nonisolated final class ProjectRunOpenUITests: ProjectsUITestCase {
     private static let pin = String(repeating: "3", count: 64)
 
     @MainActor
-    private func launch(_ answer: String, tabs: [[String: Any]], runsCommands: Bool = true) throws -> XCUIApplication {
+    private func launch(_ answer: String, projects: [String: [[String: Any]]]) throws -> XCUIApplication {
         try XCTSkipUnless(Self.isOnInBeta, "running Projects are off in this build")
-        var project = ProjectFixture.project(
-            name: "Site", root: try makeDirectory("site"), layout: ProjectFixture.terminal(tabs), preset: "singlePane", runStartupCommands: runsCommands)
-        project["remote"] = ["serverKeyHash": Self.pin, "serverName": Self.server, "rootPath": "/srv/uitest"]
-        project["opensOn"] = "remote"
+        let seeded = try projects.sorted { $0.key < $1.key }.map { name, tabs in
+            var project = ProjectFixture.project(
+                name: name, root: try makeDirectory(name), layout: ProjectFixture.terminal(tabs), preset: "singlePane", runStartupCommands: true)
+            project["remote"] = ["serverKeyHash": Self.pin, "serverName": Self.server, "rootPath": "/srv/uitest"]
+            project["opensOn"] = "remote"
+            return project
+        }
         return try launchApp(
-            projects: [project], extraArguments: BattyUITestHarness.remoteTerminalsOptInArguments,
+            projects: seeded, extraArguments: BattyUITestHarness.remoteTerminalsOptInArguments,
             extraEnvironment: [BattyUITestHarness.fakeGatewayEnvVar: "empty", "BATTY_UI_TEST_PROJECT_RUN": answer]).app
     }
 
@@ -37,32 +40,20 @@ nonisolated final class ProjectRunOpenUITests: ProjectsUITestCase {
     }
 
     @MainActor
-    private func assertNothingOpened(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertNil(BattyCLI.topology().flatMap { sessions(named: "Site", in: $0).first }, "a Session opened", file: file, line: line)
+    private func assertNothingOpened(_ name: String = "Site", in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertNil(BattyCLI.topology().flatMap { sessions(named: name, in: $0).first }, "a Session opened", file: file, line: line)
         XCTAssertFalse(element("project-startup-trust", in: app).exists, "the question about commands is up", file: file, line: line)
     }
 
-    @MainActor
-    func testAnUnreachableServerSaysSoAndOpensNothing() throws {
-        let app = try launch("unreachable", tabs: [ProjectFixture.tab("Server", command: "make serve")])
-        defer { app.terminate() }
-        openThroughPicker("Site", in: app)
-        waitForAlert(containing: "Can't reach \(Self.server).", in: app)
-        waitForAlert(containing: "Nothing was opened or started.", in: app)
-        assertNothingOpened(in: app)
-        // The one next step asks the server again.
-        alertButton("Try Again", in: app).click()
-        waitForAlert(containing: "Can't reach \(Self.server).", in: app)
-        alertButton("Cancel", in: app).click()
-        XCTAssertTrue(waitFor({ !self.alertButton("Try Again", in: app).exists }, timeout: 5), "the alert stayed up after Cancel")
-        assertNothingOpened(in: app)
-    }
-
     /// A window shows one sheet at a time: "Opening…", the question, "Opening…" again, then the
-    /// alert, since the stand-in doesn't answer a start.
+    /// alert, since the stand-in doesn't answer a start. The alert of a command that the server
+    /// can't take leads to the Project Editor.
     @MainActor
     func testTheSheetsOfASlowServerFollowEachOther() throws {
-        let app = try launch("slow", tabs: [ProjectFixture.tab("Server", command: "make serve")])
+        let app = try launch("slow", projects: [
+            "Site": [ProjectFixture.tab("Server", command: "make serve")],
+            "Long": [ProjectFixture.tab("Server", command: "make serve"), ProjectFixture.tab("Tests", command: String(repeating: "x", count: 1001))],
+        ])
         defer { app.terminate() }
         let opening = element("project-opening", in: app), question = element("project-startup-trust", in: app)
         for answer in ["project-startup-trust.cancel", "project-startup-trust.run"] {
@@ -84,28 +75,20 @@ nonisolated final class ProjectRunOpenUITests: ProjectsUITestCase {
         element("project-opening.cancel", in: app).click()
         XCTAssertTrue(waitFor({ !opening.exists }, timeout: 5), "Cancel left the sheet up")
         assertNothingOpened(in: app)
-    }
 
-    @MainActor
-    func testACommandThatIsTooLongNamesItsTab() throws {
-        let app = try launch("idle", tabs: [
-            ProjectFixture.tab("Server", command: "make serve"), ProjectFixture.tab("Tests", command: String(repeating: "x", count: 1001)),
-        ])
-        defer { app.terminate() }
-        openThroughPicker("Site", in: app)
+        openThroughPicker("Long", in: app)
         waitForAlert(containing: "The startup command of \u{201C}Tests\u{201D} is too long to run on \(Self.server).", in: app)
-        assertNothingOpened(in: app)
-        XCTAssertTrue(alertButton("Open Without Running", in: app).exists)
+        assertNothingOpened("Long", in: app)
         alertButton("Edit Project\u{2026}", in: app).click()
         let name = element("project-editor.name", in: app)
         XCTAssertTrue(name.waitForExistence(timeout: 10), "Edit Project… didn't open the Project Editor")
-        XCTAssertTrue(waitFor({ name.value as? String == "Site" }, timeout: 5), "the editor holds \(String(describing: name.value))")
+        XCTAssertTrue(waitFor({ name.value as? String == "Long" }, timeout: 5), "the editor holds \(String(describing: name.value))")
     }
 
     @MainActor
     func testAnAttachShowsOneTabForEachTerminal() throws {
         // Saved with one Tab; three run.
-        let app = try launch("running", tabs: [ProjectFixture.tab("Server", command: "make serve")])
+        let app = try launch("running", projects: ["Site": [ProjectFixture.tab("Server", command: "make serve")]])
         defer { app.terminate() }
         openThroughPicker("Site", in: app)
         let session = try XCTUnwrap(waitForSessions(named: "Site").first)

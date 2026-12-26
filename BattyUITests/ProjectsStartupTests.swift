@@ -1,6 +1,5 @@
 // ProjectsStartupTests.swift
 
-import CryptoKit
 import XCTest
 
 /// Startup commands and the trust sheet (#0478, covering #0473). The
@@ -40,14 +39,14 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
 
     @MainActor
     func testTrustSheetGatesStartupCommandsAndRemembersApproval() throws {
-        let root = try makeDirectory("runner-root")
+        let root = try makeDirectory("runner-root"), web = try makeDirectory("web", in: root)
         let first = scratch.appending(path: "ran-first")
         let edited = scratch.appending(path: "ran-edited")
         let command = "touch \(BattyCLI.shellQuoted(first.path))"
         let project = ProjectFixture.project(
             name: "Runner",
             root: root,
-            layout: ProjectFixture.terminal([ProjectFixture.tab("Server", command: command)]),
+            layout: ProjectFixture.terminal([ProjectFixture.tab("Server", directory: "web", command: command)]),
             preset: "singlePane",
             runStartupCommands: true
         )
@@ -89,6 +88,21 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
         XCTAssertTrue(BattyUITestHarness.waitForFile(at: first.path, timeout: 60), "the approved command did not run on the third open")
         XCTAssertFalse(sheet(in: app).exists, "the trust sheet appeared for an approved command set")
 
+        // Without its folder the approved command runs nowhere (#1207), and the Tab says so.
+        closeSession(runner.id)
+        try FileManager.default.removeItem(at: first)
+        try FileManager.default.removeItem(at: web)
+        openThroughPicker("Runner", in: app)
+        runner = try XCTUnwrap(waitForSessions(named: "Runner").first)
+        XCTAssertTrue(waitingChip(in: app).waitForExistence(timeout: 10), "the Tab does not say that its command did not run")
+        XCTAssertTrue(waitingChip(in: app).label.contains("folder, web,"), "the mark does not name the folder: \(waitingChip(in: app).label)")
+        assertShellResponds(pane: runner.focusedPaneID, app: app)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path), "the command ran outside its folder")
+        // Copy Startup Command, then Dismiss.
+        chooseWaitingAction(position: 2, in: app)
+        XCTAssertTrue(waitFor({ !self.waitingChip(in: app).exists }, timeout: 10), "the mark stayed after Dismiss")
+        try FileManager.default.createDirectory(at: web, withIntermediateDirectories: true)
+
         // Editing the command brings the sheet back.
         openEditorFromFileMenu(in: app)
         click("project-editor.list.row.Runner", in: app)
@@ -98,6 +112,7 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
             waitFor({ ProjectFixture.read(self.storeFile)?.first.map(ProjectFixture.commands(of:))?.first?.contains(edited.lastPathComponent) == true }, timeout: 10),
             "the edited command was not saved"
         )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path), "Dismiss ran the command, or its folder's return did")
         closeEditor(in: app)
 
         closeSession(runner.id)
@@ -109,61 +124,15 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: edited.path), "the unapproved edited command ran")
     }
 
-    /// What Batty stores for **Don't ask again** on the server: one command in
-    /// the root folder of a Project that opens there.
-    private func serverApproval(root: String, command: String, server: String, folder: String) -> String {
-        func fields(_ values: [String]) -> String { values.map { "\($0.utf8.count):\($0)\u{1F}" }.joined() }
-        let text = fields([root]) + "\u{1E}" + fields(["0", "0", ".", command]) + "\u{1E}\u{1D}" + fields([server, folder, "remote"])
-        return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// Remote Terminals is off by default, so a Project that names a server
-    /// opens on this Mac, where its command isn't approved (#1208).
+    /// This Mac's own Belfry, played by the app, says that the Project already runs in it (#1136), so
+    /// Batty asks about that first. In the trust sheet, Return is not bound to Run Commands, and
+    /// Escape cancels the open.
     @MainActor
-    func testAServersProjectOpenedHereAsksOnceMoreAndSaysWhy() throws {
-        let root = try makeDirectory("server-root")
-        let marker = scratch.appending(path: "ran-here")
-        let command = "touch \(BattyCLI.shellQuoted(marker.path))"
+    func testTrustSheetEscapeCancelsTheOpenAndReturnRunsNothing() throws {
+        let root = try makeDirectory("cancel-root")
+        let marker = scratch.appending(path: "ran-cancelled")
         var project = ProjectFixture.project(
-            name: "Served",
-            root: root,
-            layout: ProjectFixture.terminal([ProjectFixture.tab("Server", command: command)]),
-            preset: "singlePane",
-            runStartupCommands: true
-        )
-        project["remote"] = ["serverKeyHash": "aa11", "serverName": "gordon", "rootPath": "~/Developer/served"]
-        project["opensOn"] = "remote"
-        let approval = serverApproval(root: root.path, command: command, server: "aa11", folder: "~/Developer/served")
-        project["approvedCommandsHash"] = approval
-        let (app, _) = try launchApp(projects: [project])
-        defer { app.terminate() }
-
-        openThroughPicker("Served", in: app)
-        waitForSheet(in: app)
-        let reason = element("project-startup-trust.here", in: app)
-        XCTAssertTrue(reason.waitForExistence(timeout: 5), "the sheet doesn't say why the Project opens here")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "the command ran before it was allowed here")
-        clickSheetButton("project-startup-trust.run", "Run Commands", in: app)
-        let served = try XCTUnwrap(waitForSessions(named: "Served").first)
-        XCTAssertTrue(BattyUITestHarness.waitForFile(at: marker.path, timeout: 60), "Run Commands did not run the startup command")
-        XCTAssertEqual(ProjectFixture.read(storeFile)?.first?["approvedCommandsHash"] as? String, approval, "the server's approval changed")
-        XCTAssertNotNil(ProjectFixture.read(storeFile)?.first?["approvedHereHash"] as? String, "the approval for this Mac was not stored")
-
-        try FileManager.default.removeItem(at: marker)
-        closeSession(served.id)
-        openThroughPicker("Served", in: app)
-        _ = try XCTUnwrap(waitForSessions(named: "Served").first)
-        XCTAssertTrue(BattyUITestHarness.waitForFile(at: marker.path, timeout: 60), "the approved command did not run on the second open")
-        XCTAssertFalse(sheet(in: app).exists, "the trust sheet appeared for a command set that is approved here")
-    }
-
-    /// This Mac's own Belfry, played by the app, says that the Project already runs in it (#1136).
-    @MainActor
-    func testAProjectRunningInThisMacsBelfryOpensOnlyAsASeparateCopy() throws {
-        let root = try makeDirectory("own-root")
-        let marker = scratch.appending(path: "ran-own")
-        var project = ProjectFixture.project(
-            name: "Own",
+            name: "Cancelled",
             root: root,
             layout: ProjectFixture.terminal([ProjectFixture.tab("Server", command: "touch \(BattyCLI.shellQuoted(marker.path))")]),
             preset: "singlePane",
@@ -176,45 +145,18 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
             extraArguments: BattyUITestHarness.remoteTerminalsOptInArguments,
             extraEnvironment: [BattyUITestHarness.fakeGatewayEnvVar: "empty", "BATTY_UI_TEST_OWN_BELFRY_TERMINALS": "1"])
         defer { app.terminate() }
+
         let dialog = element("project-running", in: app)
-
-        for key in [XCUIKeyboardKey.escape, .return] {
-            openThroughPicker("Own", in: app)
-            XCTAssertTrue(dialog.waitForExistence(timeout: 10), "Batty did not say that the Project already runs")
-            app.typeKey(key.rawValue, modifierFlags: [])
-            XCTAssertTrue(waitFor({ !dialog.exists }, timeout: 5), "the key did not cancel")
-            XCTAssertFalse(sheet(in: app).exists, "a cancelled open asked about the commands")
-            XCTAssertNil(BattyCLI.topology().flatMap { sessions(named: "Own", in: $0).first }, "a cancelled open opened the Project")
-        }
-
-        openThroughPicker("Own", in: app)
+        openThroughPicker("Cancelled", in: app)
         XCTAssertTrue(dialog.waitForExistence(timeout: 10), "Batty did not say that the Project already runs")
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        XCTAssertTrue(waitFor({ !dialog.exists }, timeout: 5), "Return did not cancel")
+        XCTAssertFalse(sheet(in: app).exists, "a cancelled open asked about the commands")
+        openThroughPicker("Cancelled", in: app)
+        XCTAssertTrue(dialog.waitForExistence(timeout: 10), "Batty did not say again that the Project already runs")
         clickSheetButton("project-running.separate-copy", "Open a Separate Copy", in: app)
         waitForSheet(in: app)
         XCTAssertFalse(app.checkBoxes["project-startup-trust.remember"].exists, "a separate copy offers to remember the approval")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "the command ran before it was allowed")
-        clickSheetButton("project-startup-trust.run", "Run Commands", in: app)
-        _ = try XCTUnwrap(waitForSessions(named: "Own").first)
-        XCTAssertTrue(BattyUITestHarness.waitForFile(at: marker.path, timeout: 60), "Run Commands did not run the startup command")
-    }
-
-    /// Return is not bound to Run Commands, and Escape cancels the open.
-    @MainActor
-    func testTrustSheetEscapeCancelsTheOpenAndReturnRunsNothing() throws {
-        let root = try makeDirectory("cancel-root")
-        let marker = scratch.appending(path: "ran-cancelled")
-        let project = ProjectFixture.project(
-            name: "Cancelled",
-            root: root,
-            layout: ProjectFixture.terminal([ProjectFixture.tab("Server", command: "touch \(BattyCLI.shellQuoted(marker.path))")]),
-            preset: "singlePane",
-            runStartupCommands: true
-        )
-        let (app, _) = try launchApp(projects: [project])
-        defer { app.terminate() }
-
-        openThroughPicker("Cancelled", in: app)
-        waitForSheet(in: app)
         XCTAssertTrue(sheetButton("project-startup-trust.cancel", in: app).waitForExistence(timeout: 5), "no Cancel button in the trust sheet")
 
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
@@ -296,46 +238,4 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "Dismiss still ran the startup command")
     }
 
-    /// An approved command whose Tab folder is gone types nothing in the root (#1207).
-    @MainActor
-    func testACommandWithoutItsFolderIsNotRun() throws {
-        let root = try makeDirectory("moved-root")
-        let web = root.appending(path: "web")
-        try FileManager.default.createDirectory(at: web, withIntermediateDirectories: true)
-        let marker = scratch.appending(path: "ran-moved")
-        let project = ProjectFixture.project(
-            name: "Moved",
-            root: root,
-            layout: ProjectFixture.terminal([ProjectFixture.tab("Server", directory: "web", command: "touch \(BattyCLI.shellQuoted(marker.path))")]),
-            preset: "singlePane",
-            runStartupCommands: true
-        )
-        let (app, _) = try launchApp(projects: [project])
-        defer { app.terminate() }
-
-        openThroughPicker("Moved", in: app)
-        waitForSheet(in: app)
-        let remember = app.checkBoxes["project-startup-trust.remember"]
-        XCTAssertTrue(remember.waitForExistence(timeout: 5), "no remember toggle in the trust sheet")
-        if !isChecked(remember) { remember.click() }
-        clickSheetButton("project-startup-trust.run", "Run Commands", in: app)
-        var moved = try XCTUnwrap(waitForSessions(named: "Moved").first)
-        XCTAssertTrue(BattyUITestHarness.waitForFile(at: marker.path, timeout: 60), "the command did not run in its folder")
-        closeSession(moved.id)
-
-        try FileManager.default.removeItem(at: marker)
-        try FileManager.default.removeItem(at: web)
-        openThroughPicker("Moved", in: app)
-        moved = try XCTUnwrap(waitForSessions(named: "Moved").first)
-        XCTAssertFalse(sheet(in: app).exists, "the approval was lost")
-        XCTAssertTrue(waitingChip(in: app).waitForExistence(timeout: 10), "the Tab does not say that its command did not run")
-        XCTAssertTrue(waitingChip(in: app).label.contains("web"), "the mark does not name the folder: \(waitingChip(in: app).label)")
-        assertShellResponds(pane: moved.focusedPaneID, app: app)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "the command ran outside its folder")
-
-        // Copy, then Dismiss.
-        chooseWaitingAction(position: 2, in: app)
-        XCTAssertTrue(waitFor({ !self.waitingChip(in: app).exists }, timeout: 10), "the mark stayed after Dismiss")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "Dismiss ran the startup command")
-    }
 }

@@ -28,22 +28,4 @@ nonisolated final class ProjectsSyncEntitlementTests: ProjectsUITestCase {
             FileManager.default.fileExists(atPath: appURL.appending(path: "Contents/embedded.provisionprofile").path),
             "the UI-test build embeds a provisioning profile")
     }
-
-    @MainActor
-    func testSharingAProjectShowsNoSyncErrorCaption() throws {
-        let root = try makeDirectory("Alpha")
-        let (app, _) = try launchApp(projects: [
-            ProjectFixture.project(
-                name: "Alpha", root: root, layout: ProjectFixture.terminal(), preset: "singlePane",
-                lastOpenedAt: "2026-04-01T12:00:00Z")
-        ])
-        defer { app.terminate() }
-
-        presentPicker(in: app)
-        let box = element("project-picker.shared.Alpha", in: app)
-        XCTAssertTrue(box.waitForExistence(timeout: 5))
-        box.click()
-        XCTAssertTrue(waitFor({ self.isChecked(box) }, timeout: 5), "the click did not check Alpha")
-        XCTAssertFalse(element("project-picker.sync-error", in: app).exists, "a share that nothing refused shows a sync error")
-    }
 }

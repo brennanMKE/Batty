@@ -1406,7 +1406,7 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
   the leniency and no-rewrite tests in `ProjectTests` and `ProjectStoreTests`,
   the approval test in `ProjectStartupTests`, the surface order tests in
   `ProjectPickerTests`, `ProjectPaletteEntryTests` and `ProjectXPCTests`, and
-  the VM UI test `ProjectsCLITests.testProjectListShowsSeededProjectsAndOpenMarker`.
+  the steps with `batty project` in the VM UI test `ProjectsOpenTests.testCommandPaletteOpensAProject`.
   File > Open Project and File > Open Project on Remote instead list Projects
   by name with `localizedStandardCompare` (case-insensitive, numbers by value),
   ties in recency order, open Projects in place with their check mark (#0977,
@@ -1551,8 +1551,7 @@ check below):**
 - `ProjectsOpenTests.testSidebarOpenProjectButtonPresentsThePickerAndOpensAProject`
   and `testSidebarOpenProjectButtonWithNoProjectsShowsTheEmptyStateAndOpensTheEditor`
   (the footer button, the distinct `+` button, and the empty state's New
-  Project... button); `ProjectsOpenTests.testEveryProjectsEntryPointIsPresent` checks the button
-  is present. Manual check: the symbol's look at
+  Project... button). Manual check: the symbol's look at
   footer size, light and dark, themed and unthemed Sidebars.
 
 ---
@@ -1690,24 +1689,24 @@ unchanged; these are the ones they do not cover):
 | Open Quickly: type a Project name, Return opens it as a Session (#0491) | `ProjectsOpenTests.testOpenQuicklyOpensAProjectByTypingItsName` |
 | Open Quickly: Return finds the open Session, Option-Return opens another; OPEN marker (#0491) | `ProjectsOpenTests.testOpenQuicklyReturnFindsTheOpenSessionAndOptionReturnOpensAnother` |
 | Open Quickly: Option-Return on the Project's own Tab row opens another copy, Return jumps (#0499) | `ProjectsOpenTests.testOpenQuicklyOptionReturnOnTheProjectsOwnTabRowOpensAnotherAndReturnJumps` |
-| A server's Project that opens on this Mac asks once more, says why, and remembers it apart (#1208) | `ProjectsStartupTests.testAServersProjectOpenedHereAsksOnceMoreAndSaysWhy` |
+| A server's Project that opens on this Mac asks once more, says why, and remembers it apart (#1208) | unit: `ProjectStartupOpenTests/theSheetSaysWhyItOpensHere`, `anApprovalHereIsKeptBesideTheServers` |
 | Open Quickly: the trust sheet presents only after Open Quickly has closed (#0491) | `ProjectsOpenTests.testOpenQuicklyShowsTheTrustSheetOnlyAfterItHasClosed` |
-| Tiers follow recency; an opened Project moves to All Projects with its OPEN badge; footer New Project hint (#0493) | `ProjectsPickerTierTests.testTiersFollowRecencyAndAnOpenedProjectMovesToTheCompactTier` |
+| Tiers follow recency; an opened Project moves to All Projects with its OPEN badge; footer New Project hint (#0493) | unit: `ProjectPickerModelTests/featuredAndRestSplitTheRankedListAtThree`, `ProjectPickerShownStateTests/theTiersAndTheStripShowTheRankedProjects` |
 | Down/Up cross the tiers, Home/End, Down-Right-Return opens a compact card (#0493) | `ProjectsPickerTierTests.testArrowKeysCrossTheTiersAndHomeAndEndJumpToTheEnds` |
 | Filtering collapses to one grid; Escape clears then dismisses (#0493) | `ProjectsPickerTierTests.testFilteringCollapsesToOneGridAndEscapeIsTwoStep` |
-| Two Projects: New Project card opens the Editor (#0493) | `ProjectsPickerTierTests.testFewerThanThreeProjectsShowANewProjectCardThatOpensTheEditor` |
-| Open Projects fill the Open now strip; End then Return switches; the `+` button opens another copy (#0500) | `ProjectsPickerTierTests.testOpenProjectsLiveInTheOpenNowStripAndSwitchOrOpenAnotherCopy` |
-| Filtering hides the strip, Escape restores it (#0500) | `ProjectsPickerTierTests.testFilteringHidesTheOpenNowStripAndEscapeRestoresIt` |
+| Two Projects: New Project card opens the Editor (#0493) | `ProjectsOpenTests.testCommandPaletteOpenProjectRowPresentsThePicker`; unit: `ProjectPickerShownStateTests/fewProjectsHaveTheNewProjectCardBesideThem` |
+| Open Projects fill the Open now strip; End then Return switches; the `+` button opens another copy (#0500) | unit: `ProjectPickerModelTests/openProjectsLeaveBothTiersForTheOpenNowStrip`, `theCursorWalksFromAllProjectsIntoTheStripAndBack`; the `+` button: `ProjectsSharingTests.testTheOpenNowChipHasItsOwnSharedToggle` |
+| Filtering hides the strip, Escape restores it (#0500) | unit: `ProjectPickerShownStateTests/aFilterShowsOneGridWithTheOpenProjectMarked` |
 | Strip partition, third cursor section, `+` action (#0500) | `ProjectPickerModelTests`, `ProjectPickerGridCursorTests` (BattyKit) |
-| Shared checkbox on every card, missing-folder caption (#0501) | `ProjectsSharingTests.testEveryCardCarriesTheSharedCheckboxAndOnlyAMissingFolderShowsTheCaption` |
+| Shared checkbox on every card, missing-folder caption (#0501) | unit: `ProjectPickerShownStateTests/everyCardHasTheSharedCheckboxAndOnlyAMissingFolderIsNamed` |
 | The checkbox flips without selecting, opening or dismissing; persists (#0501) | `ProjectsSharingTests.testClickingACompactCheckboxFlipsItWithoutSelectingOpeningOrDismissing` |
 | The Open now chip's own Shared toggle (#0501) | `ProjectsSharingTests.testTheOpenNowChipHasItsOwnSharedToggle` |
-| Editor Shared checkbox: dirty, Save, Cancel, new Project (#0501) | `ProjectsSharingTests.testEditorSharedCheckboxIsPartOfTheDraft` |
-| The UI-test build has no iCloud entitlement and no embedded profile; sharing shows no `project-picker.sync-error` caption (#0503) | `ProjectsSyncEntitlementTests.testTheUITestBuildHasNoICloudEntitlementAndNoEmbeddedProfile`, `...testSharingAProjectShowsNoSyncErrorCaption` |
+| Editor Shared checkbox: dirty, Save, Cancel, new Project (#0501) | unit: `ProjectEditorSharingTests`; the checkbox itself: `ProjectsEditorTests.testCommandSSavesAndEscapeLeavesTheEditorOpen` |
+| The UI-test build has no iCloud entitlement and no embedded profile; sharing shows no `project-picker.sync-error` caption (#0503) | `ProjectsSyncEntitlementTests.testTheUITestBuildHasNoICloudEntitlementAndNoEmbeddedProfile`, `ProjectsSharingTests.testClickingACompactCheckboxFlipsItWithoutSelectingOpeningOrDismissing` |
 | iCloud key-value backend: keys, limits, change notifications, pruning; refused share leaves the flag and file; picker and editor error (#0503) | `ICloudKeyValueProjectSyncBackendTests`, `ProjectSharingStoreTests`, `ProjectSharingPickerTests`, `ProjectEditorSharingTests` (BattyKit) |
 | Record split, portable path, merge rules, store and backend routing, picker card fields, editor draft (#0501) | `ProjectSharingModelTests`, `PortablePathTests`, `ProjectSyncMergeTests`, `ProjectSharingStoreTests`, `ProjectSharingPickerTests`, `ProjectEditorSharingTests` (BattyKit) |
 | Cursor transitions, tier split, New Project card, two-step Escape, match count, relative time (#0493) | `ProjectPickerGridCursorTests`, `ProjectPickerModelTests`, `ProjectRecencyRelativeTextTests` (BattyKit) |
-| OPEN badge, File check mark, Escape, Projects/New items | `ProjectsOpenTests.testOpenBadgeAndFileMenuCheckMarkFollowTheOpenProject` |
+| OPEN badge, File check mark, Escape, Projects/New items | unit: `ProjectMenuItemsTests/theOpenProjectHasACheckMark`, `ProjectPickerShownStateTests/aFilterShowsOneGridWithTheOpenProjectMarked` |
 | Palette "Open Project: <name>" and "Open Project..." | `ProjectsOpenTests.testCommandPaletteOpensAProject`, `...OpenProjectRowPresentsThePicker` and `...WithReturn` (both assert that the picker presents, #0483) |
 | Trust sheet, Open Without Running, Run Commands, remembered approval, edited command | `ProjectsStartupTests.testTrustSheetGatesStartupCommandsAndRemembersApproval` |
 | Waiting indicator for a shell that never reports OSC 7 (`/bin/sh`), Run Now, Dismiss (#0479) | `ProjectsStartupTests.testShellThatNeverReportsShowsWaitingIndicatorWithRunNowAndDismiss` |
@@ -1722,12 +1721,12 @@ unchanged; these are the ones they do not cover):
 | Commands-off hint follows the toggle | `ProjectEditorShownStateTests` (BattyKit); the toggle: `ProjectsEditorTests.testBackgroundRowOpensTheSheetShowingFollow` |
 | Save Session as Project draft has the run toggle on | `SaveSessionAsProjectEntryTests` (BattyKit), `ProjectsEditorTests.testSidebarSaveAsProjectRoundTripsTheSessionShape` |
 | Palette Save Session as Project... | `ProjectsEditorTests.testCommandPaletteSaveSessionAsProjectOpensTheEditor` |
-| `batty project list` / `open` | `ProjectsCLITests.testProjectListShowsSeededProjectsAndOpenMarker` |
-| Every Projects entry point is present: Sidebar button, File items, palette rows | `ProjectsOpenTests.testEveryProjectsEntryPointIsPresent` |
-| Using the app with no Projects action never creates `projects.json` or `projects.json.bak` | `ProjectsOpenTests.testUsingTheAppWithoutAProjectsActionNeverCreatesProjectsJson` |
-| Plain row is a circle, Project row shows its symbol, an editor Save updates the open row; keyboard picks from the Symbol popover (#0482) | `ProjectsSymbolTests.testPlainRowIsACircleAndAProjectRowShowsItsSymbolAndFollowsAnEditorSave` |
+| `batty project list` / `open` | unit: `ProjectXPCTests/listReturnsSeededProjectsInStoreOrderWithOpenMarkers`, `openCreatesThenFocusesAndOpenNewCreatesAnother`; the real CLI: `ProjectsOpenTests.testCommandPaletteOpensAProject` |
+| Every Projects entry point is present: Sidebar button, File items, palette rows | unit: `ProjectMenuItemsTests`, `ProjectPaletteEntryTests`; the Projects menu: `ProjectsEditorTests.testFileMenuProjectsOpensTheEditorOnTheStoredProjects` |
+| Using the app with no Projects action never creates `projects.json` or `projects.json.bak` | unit: `ProjectStoreTests/readingTheProjectsOfNoFileWritesNone` |
+| Plain row is a circle, Project row shows its symbol, an editor Save updates the open row; keyboard picks from the Symbol popover (#0482) | `ProjectsSymbolTests.testTypingAFullSymbolNameAndPressingReturnChoosesItAndSavesTheName`; the arrow keys: `...testReturnOnTheFocusedSymbolButtonOpensThePicker` |
 | Escape closes the Symbol popover without a change (#0482) | `ProjectsSymbolTests.testEscapeClosesThePopoverWithoutChangingTheSymbol` |
-| A Project with no stored symbol shows the folder (#0482) | `ProjectsSymbolTests.testAProjectWithNoSymbolShowsTheFolder` |
+| A Project with no stored symbol shows the folder (#0482) | `ProjectsOpenTests.testPickerOpensProjectWithGlyphLayoutAndTabTitles`; unit: `ProjectSymbolCodingTests/aMissingSymbolDecodesToTheFolder` |
 | Cmd-Q with unsaved editor edits asks; Cancel keeps the app and the edit; Discard quits (#0481) | `ProjectsEditorQuitTests.testQuitWithUnsavedEditsAsksAndCancelKeepsTheAppAndTheEdit` |
 | Last content window closed with unsaved editor edits keeps the app; Cmd-W with no content window asks, then quits (#0481) | `ProjectsEditorQuitTests.testClosingTheLastContentWindowKeepsTheAppWhileTheEditorHasUnsavedEditsAndCmdWClosesTheEditor` |
 | Cmd-W with a sheet over the editor does nothing (#0481) | `ProjectsEditorQuitTests.testCmdWWithASheetOverTheEditorLeavesTheSheetAndTheEditorAlone` |
@@ -1744,11 +1743,10 @@ checked with Accessibility Inspector.
 - A Sidebar row's value carries `, Project, <symbol name> symbol` for a Project-backed Session. `ProjectsHarness.assertProjectGlyph`
   reads it. `BATTY_UI_TEST_SIDEBAR_ICONS=1` stays for the SF Symbol name, which the Project part cannot
   carry (the plain circle versus a Project's symbol has no spoken form).
-- A File menu check mark is exposed neither as `value` nor as selection in the VM; `assertCheckMarks`
-  reads it from the item's pixels. The item is a SwiftUI `Toggle` in a native `NSMenu`, so this is
-  most likely how XCUITest maps `NSMenuItem` state; whether VoiceOver announces it as checked is not
-  verified (owed as a manual check with Accessibility Inspector, #0484). `ProjectFileMenuModel`'s unit
-  tests are the primary coverage of check state.
+- A File menu check mark is exposed neither as `value` nor as selection in the VM, so
+  `ProjectMenuItemsTests` reads the state of the `NSMenuItem` that SwiftUI makes of the `Toggle`.
+  Whether VoiceOver announces it as checked is not verified (owed as a manual check with
+  Accessibility Inspector, #0484).
 
 **Not automated, kept as manual checks:** Cmd-N and Cmd-E inside the picker (the key
 equivalents compete with File > New Session and Pane > Open View; see the picker section's

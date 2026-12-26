@@ -806,6 +806,29 @@ struct ProjectStartupOpenTests {
         #expect(ProjectOpensHereInstead.otherFolder.explanation == nil)
     }
 
+    /// The answer here is kept beside the one for the server, and asked for once.
+    @Test func anApprovalHereIsKeptBesideTheServers() async throws {
+        let f = try RemoteProjectFixture(optIn: false, localRootExists: true, startupCommand: "make")
+        defer { f.tearDown() }
+        var project = f.project
+        project.approvedCommandsHash = project.startupCommandsHash
+        try f.store.projectStore.upsert(project)
+        func open() async -> [ProjectStartupTrustRequest] {
+            f.store.requestOpenProject(id: project.id, mode: .openNew)
+            await awaitTaskBounded(f.store.projectOpenTask)
+            return f.store.windows.flatMap(\.pendingStartupTrusts)
+        }
+        func ran() -> Int { f.store.windows.flatMap(\.sessions).count { $0.projectID == project.id && $0.startupCommandsHashRun != nil } }
+
+        let request = try #require(await open().first)
+        f.store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: true))
+        await awaitTaskBounded(f.store.projectOpenTask)
+        let stored = try #require(f.store.projectStore.project(id: project.id))
+        #expect(ran() == 1 && stored.approvedHereHash != nil && stored.approvedCommandsHash == project.startupCommandsHash)
+        #expect(await open().isEmpty)
+        #expect(ran() == 2)
+    }
+
     /// Settings lists the server as paired, so "isn't paired" would be wrong.
     @Test(arguments: ["gordon.local", "GORDON"])
     func aServerPairedAgainWithANewKeyIsNotCalledUnpaired(savedName: String) async throws {

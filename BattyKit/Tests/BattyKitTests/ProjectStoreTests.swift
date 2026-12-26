@@ -319,6 +319,21 @@ struct ProjectStoreTests {
         #expect(!FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path))
     }
 
+    /// What the menu bar, the Command Palette and the picker read. Only a Projects action writes the file.
+    @Test func readingTheProjectsOfNoFileWritesNone() throws {
+        let url = makeTempURL()
+        defer { cleanup(url) }
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        let app = AppStateStore(preferences: testDefaults.defaults, projectsFileURL: url)
+        _ = MenuBarContent.make(store: app, shortcuts: ShortcutsStore(userDefaults: testDefaults.defaults), isDark: true)
+        _ = CommandPaletteView(isPresented: .constant(true), store: app).allCommands
+        app.presentProjectPicker(in: app.windows[0])
+        _ = app.addSession(title: "S")
+        #expect(app.projectStoreIsConstructed && app.projectStore.projects.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path))
+    }
+
     @Test func withoutTheEntitlementTheStoreHasNoSyncState() {
         let url = makeTempURL()
         defer { cleanup(url) }

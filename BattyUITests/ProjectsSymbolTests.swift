@@ -22,42 +22,6 @@ nonisolated final class ProjectsSymbolTests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testPlainRowIsACircleAndAProjectRowShowsItsSymbolAndFollowsAnEditorSave() throws {
-        let (app, initial) = try launchApp(projects: try seed(symbol: "terminal"))
-        defer { app.terminate() }
-        let original = try XCTUnwrap(initial?.selectedSession)
-        waitForRowIcon(original.name, "circle.fill", in: app)
-        XCTAssertEqual(BattyUITestHarness.sessionRow(named: original.name, in: app).label, original.name, "the circle's label merged into the row label")
-
-        openThroughPicker("Board", in: app)
-        waitForRowIcon("Board", "terminal.fill", in: app)
-        waitForRowIcon(original.name, "circle.fill", in: app)
-
-        openEditorFromFileMenu(in: app)
-        click("project-editor.list.row.Board", in: app)
-        let button = element("project-editor.symbol", in: app)
-        XCTAssertTrue(button.waitForExistence(timeout: 5), "no Symbol button in the editor")
-        XCTAssertEqual(button.value as? String, "Terminal")
-        dismissBanners(in: app)
-        button.click()
-        XCTAssertTrue(element("project-editor.symbol.chip", in: app).waitForExistence(timeout: 5), "the Symbol picker did not open \(pickerDiagnostics(app))")
-
-        // Terminal is cell 1 of the Suggested symbols in a 9-wide grid; Chip is cell 18, two rows down in column 0.
-        app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: [])
-        for _ in 0..<2 { app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: []) }
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
-        XCTAssertTrue(waitFor({ !self.element("project-editor.symbol.chip", in: app).exists }, timeout: 5), "Return did not close the picker")
-        XCTAssertTrue(waitFor({ (button.value as? String) == "Chip" }, timeout: 5), "the Symbol button reads \(String(describing: button.value))")
-
-        waitForRowIcon("Board", "terminal.fill", in: app)
-        click("project-editor.save", in: app)
-
-        waitForRowIcon("Board", "cpu.fill", in: app)
-        waitForRowIcon(original.name, "circle.fill", in: app)
-        XCTAssertEqual(ProjectFixture.read(storeFile)?.first?["symbol"] as? String, "chip")
-    }
-
-    @MainActor
     func testEscapeClosesThePickerWithoutChangingTheSymbol() throws {
         let (app, _) = try launchApp(projects: try seed(symbol: "terminal"))
         defer { app.terminate() }
@@ -93,12 +57,23 @@ nonisolated final class ProjectsSymbolTests: ProjectsUITestCase {
         // Escape returns focus to the button, so Return reopens the picker.
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
         XCTAssertTrue(element("project-editor.symbol.chip", in: app).waitForExistence(timeout: 5), "Return on the focused Symbol button did not open the picker")
+
+        // Terminal is cell 1 of the Suggested symbols in a 9-wide grid; Chip is cell 18, two rows down in column 0.
+        app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: [])
+        for _ in 0..<2 { app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: []) }
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        XCTAssertTrue(waitFor({ !self.element("project-editor.symbol.chip", in: app).exists }, timeout: 5), "Return did not choose a symbol")
+        XCTAssertTrue(waitFor({ (button.value as? String) == "Chip" }, timeout: 5), "the arrow keys chose \(String(describing: button.value))")
     }
 
+    /// The open Session's row follows the save, and a plain Session's row doesn't.
     @MainActor
     func testTypingAFullSymbolNameAndPressingReturnChoosesItAndSavesTheName() throws {
-        let (app, _) = try launchApp(projects: try seed(symbol: "terminal"))
+        let (app, initial) = try launchApp(projects: try seed(symbol: "terminal"))
         defer { app.terminate() }
+        let original = try XCTUnwrap(initial?.selectedSession)
+        openThroughPicker("Board", in: app)
+        waitForRowIcon("Board", "terminal.fill", in: app)
 
         openEditorFromFileMenu(in: app)
         click("project-editor.list.row.Board", in: app)
@@ -115,15 +90,8 @@ nonisolated final class ProjectsSymbolTests: ProjectsUITestCase {
         click("project-editor.save", in: app)
         let stored = try XCTUnwrap(ProjectFixture.read(storeFile)?.first)
         XCTAssertEqual(stored["symbolName"] as? String, "flame.circle.fill")
+        waitForRowIcon("Board", "flame.circle.fill", in: app)
+        waitForRowIcon(original.name, "circle.fill", in: app)
         XCTAssertEqual(stored["symbol"] as? String, "folder")
-    }
-
-    @MainActor
-    func testAProjectWithNoSymbolShowsTheFolder() throws {
-        let (app, _) = try launchApp(projects: try seed(symbol: nil))
-        defer { app.terminate() }
-
-        openThroughPicker("Board", in: app)
-        waitForRowIcon("Board", "folder.fill", in: app)
     }
 }

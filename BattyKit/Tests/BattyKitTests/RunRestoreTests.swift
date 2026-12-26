@@ -272,6 +272,25 @@ struct RunRestoreTests {
         #expect(height(260, showsAll: true) > 34)
     }
 
+    /// The Pane draws the sentence, in a window that is never shown.
+    @Test func theTabsPaneSaysWhatBecameOfTheProject() async throws {
+        let store = AppStateStore(), window = store.windows[0]
+        let pane = try #require(window.sessions[0].focusedTerminalPane)
+        let tab = try #require(pane.addRemoteTab(RemoteTabSpec(
+            server: RemoteTerminalBridgeTests.server, request: .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel(), clock: TestClock())))
+        let snapshot = HeaderSnapshot(
+            SessionDetailView(store: store, windowRuntime: window).environment(\.appStateStore, store), size: CGSize(width: 1100, height: 700))
+        defer {
+            for tab in pane.tabs { TerminalHostStore.shared.releaseTerminalView(forTabID: tab.id) }
+            TerminalHostStore.shared.releaseHost(forWindowID: window.id)
+            snapshot.probe.tearDown()
+        }
+        see(tab, .stopped(.gone))
+        let text = try #require(tab.remote?.stripText)
+        await snapshot.probe.settleConverged()
+        #expect(snapshot.texts.contains { $0.characters == text.count && !$0.isTruncated }, "\(text.count) \(snapshot.texts)")
+    }
+
     /// All that a launch with 20 Tabs on one server asks, until each Tab is live again, for
     /// terminals that run for an hour. None is on screen, so four listen at a time.
     @Test func twentyTabsAskAsLittleAsPlanned() async throws {
