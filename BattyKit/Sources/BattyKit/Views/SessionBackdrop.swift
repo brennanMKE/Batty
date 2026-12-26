@@ -7,6 +7,22 @@ extension EnvironmentValues {
     /// The picture this Session draws behind its Panes, `nil` without one. Set
     /// once per Session, so a Pane reads one value.
     @Entry var spanningBackground: SpanningBackground?
+    /// Whether this view Pane lets the Session's picture through, so its content
+    /// leaves out solid backgrounds of its own.
+    @Entry var viewShowsPicture = false
+}
+
+/// What a view Pane paints behind its content. Without a picture, or with the
+/// Mac's Reduce Transparency on, it is solid as it always was: a clear one looks
+/// as if it didn't fill its region (#0334).
+nonisolated struct ViewPaneFill: Equatable {
+    let opacity: Double
+    let showsPicture: Bool
+
+    init(spanning: SpanningBackground?, reduceTransparency: Bool) {
+        showsPicture = spanning != nil && !reduceTransparency
+        opacity = showsPicture ? spanning?.viewFillOpacity ?? 1 : 1
+    }
 }
 
 /// Hands a Session's picture to its Panes. The only view above them that reads

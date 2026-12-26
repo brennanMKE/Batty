@@ -174,6 +174,56 @@ nonisolated struct SpanningBackgroundTests {
         #expect(SpanningBackground.pictureRect(pixelSize: Self.square, in: .zero, fit: .cover, position: .center, scale: 2).size == .zero)
     }
 
+    // MARK: - Views
+
+    @Test(arguments: [0, 0.3, 0.7, 1], [0.05, 0.15, 0.3, 0.6, 1, 2])
+    func aViewKeepsItsMinimumOfColorOverAnythingBehindIt(t: Double, i: Double) throws {
+        for cells in [false, true] {
+            let spanning = try #require(SpanningBackground(Self.settings(t: t, i: i, cells: cells)))
+            let fill = spanning.viewFillOpacity
+            #expect((0...1).contains(fill))
+            let covered = spanning.layerOpacity * spanning.colorOpacity * (1 - spanning.pictureOpacity)
+            #expect(fill + (1 - fill) * covered >= SpanningBackground.minimumViewCover - 1e-9, "t \(t) i \(i) cells \(cells)")
+        }
+    }
+
+    @Test func aViewShowsAsMuchOfAFaintPictureAsATerminal() throws {
+        #expect(try #require(SpanningBackground(Self.settings(t: 1, i: 0.15))).viewFillOpacity == 0)
+        #expect(abs(try #require(SpanningBackground(Self.settings(t: 1, i: 1))).viewFillOpacity - 0.8) < 1e-9)
+        let faded = try #require(SpanningBackground(Self.settings(t: 0.95, i: 0.1, cells: true)))
+        #expect(abs(faded.viewFillOpacity - faded.terminalOpacity) < 1e-9)
+    }
+
+    /// The system's primary and secondary text (85%, and 55% on dark or 50% on
+    /// light) over the worst possible pictures.
+    @MainActor @Test func theMinimumKeepsTextReadable() throws {
+        func rgb(_ hex: String) throws -> BattyKit.RGBColor {
+            let color = BattyKit.RGBColor(hex: hex)
+            return try #require(color)
+        }
+        let black = try rgb("#000000")
+        let white = try rgb("#FFFFFF")
+        let themes = try [ThemePreference.defaultDarkThemeName, ThemePreference.defaultLightThemeName].map { try rgb(#require(BattyThemeCatalog.theme(named: $0)).background) }
+        let backgrounds = [(themes[0], white, 0.55), (themes[1], black, 0.5), (try rgb("#1E1E1E"), white, 0.55), (try rgb("#323232"), white, 0.55), (try rgb("#ECECEC"), black, 0.5)]
+        for (background, text, secondary) in backgrounds {
+            for picture in [black, white] {
+                let behind = background.blended(with: picture, ratio: 1 - SpanningBackground.minimumViewCover)
+                #expect(behind.blended(with: text, ratio: 0.85).contrast(against: behind) >= 4.5, "\(background) over \(picture)")
+                #expect(behind.blended(with: text, ratio: secondary).contrast(against: behind) >= 3, "\(background) over \(picture)")
+            }
+        }
+    }
+
+    @Test func aViewIsSolidWithoutAPictureAndWithReduceTransparency() throws {
+        let spanning = try #require(SpanningBackground(Self.settings(t: 1, i: 0.5)))
+        #expect(ViewPaneFill(spanning: nil, reduceTransparency: false).opacity == 1)
+        #expect(!ViewPaneFill(spanning: nil, reduceTransparency: false).showsPicture)
+        #expect(ViewPaneFill(spanning: spanning, reduceTransparency: true).opacity == 1)
+        #expect(!ViewPaneFill(spanning: spanning, reduceTransparency: true).showsPicture)
+        #expect(ViewPaneFill(spanning: spanning, reduceTransparency: false).opacity == spanning.viewFillOpacity)
+        #expect(ViewPaneFill(spanning: spanning, reduceTransparency: false).showsPicture)
+    }
+
     // MARK: - Colors
 
     @MainActor @Test func theColorWithoutAThemeIsTheTerminalsOwn() throws {

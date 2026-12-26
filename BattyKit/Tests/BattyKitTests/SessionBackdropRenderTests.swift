@@ -233,6 +233,78 @@ final class SessionBackdropRenderTests {
         #expect(shot.color(covered).distance(to: picture(at: covered, in: area)) > 0.2)
     }
 
+    // MARK: - Views
+
+    private static func content(_ kind: PaneContentKind) -> (any PaneContentLifecycle)? {
+        switch kind {
+        case .logs:
+            return LogsPaneContent(settings: LogsStreamSettings(predicate: "subsystem == \"com.example\""), source: FakeLogsSource())
+        case .lmStudioDashboard:
+            // Without LM Studio: a visible one would start the real `lms`.
+            let content = LMStudioDashboardPaneContent()
+            content.cliExecutableURLProvider = { nil }
+            content.fetchModels = { throw URLError(.cannotConnectToHost) }
+            return content
+        default:
+            return nil
+        }
+    }
+
+    /// Hosts one terminal with a view of `kind` to its right. Returns the view
+    /// Pane's body, below its header.
+    private func hostView(_ kind: PaneContentKind, _ background: TerminalBackgroundSettings?) async throws -> (SessionDetailFixture, CGRect) {
+        let (fixture, _) = try await host(background) { store, session in
+            guard let id = session.tree.allPanes.first?.id else { return }
+            store.splitPane(id: id, direction: .horizontal, kind: kind, contentFactory: { _ in Self.content(kind) })
+        }
+        let terminal = try frame(of: #require(terminals(fixture).first), in: fixture)
+        let root = fixture.probe.root.bounds
+        return (fixture, CGRect(x: terminal.maxX + 4, y: terminal.minY, width: root.width - terminal.maxX - 4, height: terminal.height))
+    }
+
+    /// The Pane's own color: `chromeBackground` of the Theme the fixture's store uses.
+    private func viewColor(_ fixture: SessionDetailFixture) throws -> RGB {
+        let chrome = fixture.store.themeChrome(for: fixture.windowRuntime)
+        let color = try #require(NSColor(chrome.chromeBackground ?? Color(nsColor: .windowBackgroundColor)).usingColorSpace(.sRGB))
+        return RGB(red: color.redComponent, green: color.greenComponent, blue: color.blueComponent)
+    }
+
+    /// The share of a grid of points in `body` whose color is `expected` there.
+    private func share(_ shot: Snapshot, in body: CGRect, _ expected: (CGPoint) -> RGB) -> Double {
+        var matches = 0
+        var count = 0
+        for x in stride(from: body.minX + 8, to: body.maxX - 20, by: 12) {
+            for y in stride(from: body.minY + body.height * 0.4, to: body.maxY - 8, by: 12) {
+                let point = CGPoint(x: x, y: y)
+                count += 1
+                if shot.color(point).distance(to: expected(point)) < Self.tolerance { matches += 1 }
+            }
+        }
+        return Double(matches) / Double(count)
+    }
+
+    /// `.systemMetrics` stands for every kind here: with no content it is the
+    /// shell that all of them share.
+    @Test(arguments: [PaneContentKind.systemMetrics, .logs, .lmStudioDashboard])
+    func aViewLetsThePictureThroughAndKeepsItsMinimumOfColor(kind: PaneContentKind) async throws {
+        let (fixture, body) = try await hostView(kind, value(try gradient()))
+        let area = try frame(of: #require(pictureView(fixture)), in: fixture)
+        let color = try viewColor(fixture)
+        let shot = try snapshot(fixture)
+        let matching = share(shot, in: body) { color.mixed(with: picture(at: $0, in: area), 1 - SpanningBackground.minimumViewCover) }
+        #expect(matching > 0.6, "\(kind): \(matching)")
+        let header = CGPoint(x: body.midX, y: body.minY - 8)
+        #expect(shot.color(header).distance(to: color) < Self.tolerance, "the header stays solid: \(shot.color(header))")
+    }
+
+    @Test(arguments: [nil, TerminalBackgroundSettings(imagePath: nil, terminalOpacity: 0.4)])
+    func aViewWithoutAPictureIsSolid(background: TerminalBackgroundSettings?) async throws {
+        let (fixture, body) = try await hostView(.systemMetrics, background)
+        let color = try viewColor(fixture)
+        let matching = share(try snapshot(fixture), in: body) { _ in color }
+        #expect(matching > 0.6, "\(matching)")
+    }
+
     // MARK: - Sessions
 
     @Test func aSessionSwitchShowsTheOtherPictureInTheSameUpdate() async throws {

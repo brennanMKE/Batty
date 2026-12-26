@@ -11,6 +11,7 @@ import SwiftUI
 /// nothing reads geometry or binds a scroll position (`docs/swiftui-observation-rules.md`).
 public struct LogsPaneView: View {
     let content: LogsPaneContent
+    @Environment(\.viewShowsPicture) private var showsPicture
     @State private var predicateDraft: String
 
     public init(content: LogsPaneContent) {
@@ -203,6 +204,7 @@ public struct LogsPaneView: View {
                 LogsRowView(row: row, history: history).equatable()
             }
             .listStyle(.plain)
+            .scrollContentBackground(showsPicture ? .hidden : .automatic)
             .environment(\.defaultMinListRowHeight, 18)
             .contextMenu {
                 LogsHistoryMenuItems(menu: history, markerID: nil)

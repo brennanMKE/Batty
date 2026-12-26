@@ -32,6 +32,19 @@ nonisolated struct SpanningBackground: Equatable, Sendable {
     /// for a program's cells, so they stay solid.
     static let maximumImageOpacityForFadedCells = 0.5
 
+    /// The least of a view's own color over the picture and the desktop. At this
+    /// value primary text keeps 4.5:1 and secondary text 3:1 over an all-black
+    /// and an all-white picture (`SpanningBackgroundTests`).
+    static let minimumViewCover = 0.8
+
+    /// Of a view Pane's fill over the layer. A view shows as much of the
+    /// picture as a terminal does, up to what ``minimumViewCover`` leaves.
+    var viewFillOpacity: Double {
+        let covered = layerOpacity * colorOpacity * (1 - pictureOpacity)
+        guard covered < 1 else { return terminalOpacity }
+        return max(terminalOpacity, (Self.minimumViewCover - covered) / (1 - covered), 0)
+    }
+
     /// `nil` when there is no picture to draw.
     init?(_ settings: TerminalBackgroundSettings) {
         guard settings.imagePath != nil, settings.imageOpacity > 0 else { return nil }
