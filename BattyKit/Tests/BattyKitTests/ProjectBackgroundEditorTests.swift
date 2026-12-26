@@ -33,6 +33,24 @@ struct ProjectBackgroundEditorTests {
         #expect(model.draft?.background == appWideBackgroundValue(path: path))
     }
 
+    /// What a pick in the sheet's image picker does, through to the file.
+    @Test func aPickFromTheLibraryIsSavedAsACopyInProjectBackgrounds() async throws {
+        let fixture = try ProjectBackgroundFixture()
+        let picked = try await fixture.copy(in: fixture.libraryFolder)
+        let model = model(fixture, try store(fixture, fixture.project(background: nil)))
+        let editor = editor(model)
+        editor.selectCustom()
+        let sources = fixture.appStore().backgroundImages.pickSources
+        let copy = try #require(await fixture.library.importer.adoptImage(path: picked, from: sources))
+        editor.update { $0.pickingImage(path: copy) }
+        try #require(model.save() != nil)
+
+        let saved = try #require(ProjectStore(fileURL: fixture.projectsFile).projects.first?.background?.imagePath)
+        #expect(saved.hasPrefix(fixture.projectFolder.path))
+        #expect(FileManager.default.fileExists(atPath: saved) && FileManager.default.fileExists(atPath: picked))
+        #expect(TerminalBackgroundImageImporter.digest(ofPath: saved) == TerminalBackgroundImageImporter.digest(ofPath: picked))
+    }
+
     @Test func customWithNoImageIsStoredAsNoImageNotFollow() throws {
         let fixture = try ProjectBackgroundFixture()
         let projectStore = try store(fixture, fixture.project(background: nil))

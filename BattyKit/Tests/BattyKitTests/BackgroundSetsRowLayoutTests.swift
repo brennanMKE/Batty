@@ -90,12 +90,12 @@ struct BackgroundSetsRowLayoutTests {
         try await withView(current: Self.key(Self.second)) { snapshot in
             let selected = try leftEdge(above: Self.second, in: snapshot)
             let other = try leftEdge(above: Self.first, in: snapshot)
-            #expect(Self.distance(selected, other) > 0.1, "selected \(selected), other \(other)")
+            #expect(selected.distance(to: other) > 0.1, "selected \(selected), other \(other)")
         }
         try await withView { snapshot in
             let second = try leftEdge(above: Self.second, in: snapshot)
             let first = try leftEdge(above: Self.first, in: snapshot)
-            #expect(Self.distance(second, first) < 0.01, "\(second) and \(first)")
+            #expect(second.distance(to: first) < 0.01, "\(second) and \(first)")
         }
     }
 
@@ -108,21 +108,13 @@ struct BackgroundSetsRowLayoutTests {
         try await withSnapshot(BackgroundImagesView(model: store.backgroundImages, current: path, onPick: { _ in }, onClose: {})) { snapshot in
             let selected = try leftEdge(above: Self.second, in: snapshot)
             let other = try leftEdge(above: Self.first, in: snapshot)
-            #expect(Self.distance(selected, other) > 0.1, "selected \(selected), other \(other)")
+            #expect(selected.distance(to: other) > 0.1, "selected \(selected), other \(other)")
         }
-    }
-
-    private static func distance(_ a: NSColor, _ b: NSColor) -> CGFloat {
-        max(abs(a.redComponent - b.redComponent), abs(a.greenComponent - b.greenComponent), abs(a.blueComponent - b.blueComponent))
     }
 
     /// The color 1 pt inside the picture's left edge, 40 pt above the cell's title.
     private func leftEdge(above title: String, in snapshot: HeaderSnapshot) throws -> NSColor {
         let frame = try #require(text(title, in: snapshot)?.frame)
-        let root = snapshot.probe.root
-        let bitmap = try #require(root.bitmapImageRepForCachingDisplay(in: root.bounds))
-        root.cacheDisplay(in: root.bounds, to: bitmap)
-        let scale = CGFloat(bitmap.pixelsWide) / root.bounds.width
-        return try #require(bitmap.colorAt(x: Int((frame.minX + 1) * scale), y: Int((frame.minY - 40) * scale))?.usingColorSpace(.sRGB))
+        return try ProbePicture(snapshot.probe.root).color(at: CGPoint(x: frame.minX + 1, y: frame.minY - 40))
     }
 }

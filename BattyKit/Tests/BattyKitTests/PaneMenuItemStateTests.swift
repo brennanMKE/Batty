@@ -5,7 +5,7 @@ import SwiftUI
 import Testing
 @testable import BattyKit
 
-/// The menu bar's Layouts… and Exit Shell, as the `NSMenu` that SwiftUI makes
+/// The menu bar's Layouts…, Background Images… and Exit Shell, as the `NSMenu` that SwiftUI makes
 /// of them from the live `MenuBarModel`. No menu is opened.
 @MainActor
 struct PaneMenuItemStateTests {
@@ -39,6 +39,23 @@ struct PaneMenuItemStateTests {
         #expect(try isEnabled())
         f.store.contentWindowBecameKey(split.id)
         #expect(try !isEnabled())
+    }
+
+    @Test func backgroundImagesIsForAFocusedTerminal() throws {
+        let f = MenuBarFixture()
+        defer { f.tearDown() }
+        let commands = BattyCommands(model: f.model, store: f.store)
+        let tree = f.window.sessions[0].tree, terminal = tree.allPanes[0]
+        #expect(try item(commands.backgroundImagesMenuItem).item.title == "Background Images\u{2026}")
+        #expect(try item(commands.backgroundImagesMenuItem).item.isEnabled)
+        let made = tree.splitPane(id: terminal.id, direction: .horizontal, kind: .systemMetrics, contentFactory: { _ in nil }, isSessionSelected: true)
+        let view = try #require(made)
+        tree.focusedPaneID = view.id
+        f.turns.runOne()
+        #expect(try !item(commands.backgroundImagesMenuItem).item.isEnabled)
+        tree.focusedPaneID = terminal.id
+        f.turns.runOne()
+        #expect(try item(commands.backgroundImagesMenuItem).item.isEnabled)
     }
 
     @Test func exitShellEndsTheShellOfTheFocusedTab() throws {

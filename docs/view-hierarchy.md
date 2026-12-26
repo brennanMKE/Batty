@@ -355,8 +355,9 @@ multi-window topology; they do not change single-window behavior.
   terminal, while its text still reads correctly from the surface: a
   Theme fill behind the placeholder made every observing Tab blank
   (#1313). What must be behind the terminals goes in the `.background`
-  of `SessionDetailView`'s `ZStack`. `ObserverPictureTests` checks the
-  pixels.
+  of `SessionDetailView`'s `ZStack`. `TerminalCoverPictureTests` checks
+  the pixels of ordinary Tabs, `ObserverPictureTests` those of a remote
+  one.
 
 - **AppKit-on-top means AppKit owns AppKit-level event registration.**
   AppKit's drag-and-drop dispatch (and any other registration-keyed

@@ -366,6 +366,8 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
 
     @MainActor
     func testBackgroundRowOpensTheSheetShowingFollow() throws {
+        let support = storeFile.deletingLastPathComponent()
+        _ = try BackgroundImageFixture.write(named: "Harbor-copy", in: support.appending(path: "BackgroundImages"))
         let (app, _) = try launchApp(projects: [try existingProject()])
         defer { app.terminate() }
 
@@ -377,12 +379,28 @@ nonisolated final class ProjectsEditorTests: ProjectsUITestCase {
         XCTAssertEqual(follow.value as? String, "selected")
 
         app.buttons["project-background-sheet.custom"].click()
-        app.buttons["project-background-sheet.done"].click()
+        app.buttons["project-background-sheet.choose-image"].click()
+        let picker = element("background-images.picker.root", in: app)
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "Choose… did not open the picker")
+        let myImages = app.radioButtons["My Images"].firstMatch
+        XCTAssertTrue(myImages.waitForExistence(timeout: 5), "no My Images tab")
+        myImages.click()
+        let image = element("background-images.cell.Harbor-copy", in: app)
+        XCTAssertTrue(image.waitForExistence(timeout: 10), "no cell for the image")
+        image.doubleClick()
+        XCTAssertTrue(waitFor({ !picker.exists }, timeout: 10), "the picker stayed open")
+        XCTAssertTrue(waitFor({ app.buttons["project-background-sheet.no-image"].isEnabled }, timeout: 10), "the pick did not set an image")
+        let done = app.buttons["project-background-sheet.done"]
+        XCTAssertTrue(waitFor({ done.isEnabled }, timeout: 10), "the image was never copied")
+        done.click()
         click("project-editor.run-commands", in: app)
         click("project-editor.save", in: app)
         XCTAssertTrue(
-            waitFor({ ProjectFixture.read(self.storeFile)?.first?["background"] != nil }, timeout: 10),
-            "Save did not write the Project's background"
+            waitFor({
+                let background = ProjectFixture.read(self.storeFile)?.first?["background"] as? [String: Any]
+                return (background?["imagePath"] as? String)?.hasPrefix(support.appending(path: "ProjectBackgrounds").path) == true
+            }, timeout: 10),
+            "Save did not write the picked image, copied into ProjectBackgrounds"
         )
         XCTAssertEqual(ProjectFixture.read(storeFile)?.first?["runStartupCommandsOnOpen"] as? Bool, true, "the toggle did not reach the Project")
     }

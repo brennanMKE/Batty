@@ -59,34 +59,15 @@ nonisolated final class SessionBackgroundSettingsTests: XCTestCase {
         let follow = app.buttons["session-background-sheet.follow"]
         XCTAssertTrue(follow.waitForExistence(timeout: 5))
         XCTAssertTrue(waitForValue(follow, "selected"))
-    }
 
-    @MainActor
-    func testClearItemAppearsOnlyWithAnOverride() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        let row = BattyUITestHarness.sessionRow(named: "Session 1", in: app)
-
-        row.rightClick()
-        let set = menuItem("Set Session Background", in: app)
-        XCTAssertTrue(set.waitForExistence(timeout: 5))
-        XCTAssertFalse(menuItem("Clear Session Background", in: app).exists)
-        set.click()
-
-        let custom = app.buttons["session-background-sheet.custom"]
-        XCTAssertTrue(custom.waitForExistence(timeout: 5))
+        // Done keeps what Cancel put back, and the row's menu then offers to clear it.
         custom.click()
         XCTAssertTrue(waitForValue(custom, "selected"))
         app.buttons["session-background-sheet.done"].click()
-
-        row.rightClick()
+        XCTAssertTrue(BattyUITestHarness.waitFor({ !custom.exists }, timeout: 5, description: "the sheet closes"))
+        BattyUITestHarness.sessionRow(named: "Session 1", in: app).rightClick()
         let clear = menuItem("Clear Session Background", in: app)
-        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        XCTAssertTrue(clear.waitForExistence(timeout: 5), "Done did not keep the Session's background")
         clear.click()
-
-        row.rightClick()
-        XCTAssertTrue(menuItem("Set Session Background", in: app).waitForExistence(timeout: 5))
-        XCTAssertFalse(menuItem("Clear Session Background", in: app).exists)
     }
 }

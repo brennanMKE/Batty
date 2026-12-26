@@ -9,10 +9,7 @@ import GhosttyTerminal
 import SwiftUI
 import Testing
 
-/// What the user sees of a remote Tab, by pixel: the production
-/// `SessionDetailView`, drawn into a bitmap, with a flat color where the
-/// terminal draws. A test that reads the terminal's text passes even while
-/// something covers the terminal.
+/// What the user sees of a remote Tab, by pixel (`TerminalPictureFixture`).
 @MainActor
 @Suite(.serialized)
 struct ObserverPictureTests {
@@ -27,69 +24,28 @@ struct ObserverPictureTests {
         return Data(text.utf8)
     }()
 
-    enum Look: CaseIterable, CustomTestStringConvertible {
-        case theme, noTheme, seeThrough
-
-        var testDescription: String {
-            switch self {
-            case .theme: "a Theme"
-            case .noTheme: "no Theme"
-            case .seeThrough: "a see-through window"
-            }
-        }
-
-        var palette: ChromePalette {
-            self == .noTheme ? .default : ChromePalette(
-                windowBackground: Color(red: 0, green: 0, blue: 1), chromeBackground: .gray, chromeForeground: .white, chromeMutedForeground: .white,
-                accent: .white, divider: .gray, tabActiveFill: .gray, tabInactiveFill: .gray, tabActiveStroke: .gray, tabInactiveStroke: .gray,
-                sidebarSelectionTint: .gray)
-        }
-    }
-
-    /// Drawn where the terminal is; a Metal layer isn't in the bitmap.
-    private final class StandIn: NSView {
-        override func draw(_ dirtyRect: NSRect) {
-            NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1).setFill()
-            bounds.fill()
-        }
-    }
+    typealias Look = TerminalPictureFixture.Look
 
     private final class Fixture {
         let channel = FakeRemoteChannel()
-        let windowRuntime: WindowRuntime
+        let clock = TestClock()
+        private(set) var events: (@Sendable (GatewayStreamEvent) -> Void)?
         let tab: TabRuntime
-        let probe: LayoutConvergenceProbe
-        private let store = AppStateStore()
-        private let standIn = StandIn()
+        private let pictures: TerminalPictureFixture
+        var probe: LayoutConvergenceProbe { pictures.probe }
 
         init(role: TerminalRole, look: Look) throws {
-            let (store, windowRuntime) = (store, store.windows[0])
-            self.windowRuntime = windowRuntime
-            let pane = try #require(windowRuntime.sessions[0].focusedTerminalPane)
             var spec = RemoteTabSpec(server: RemoteTerminalBridgeTests.server, request: .attach(terminalID: "t1", role: role))
             spec.channel = channel
-            spec.clock = TestClock()
-            tab = try #require(pane.addRemoteTab(spec))
-            probe = LayoutConvergenceProbe(
-                NavigationSplitView {
-                    Color.clear
-                } detail: {
-                    SessionDetailView(store: store, windowRuntime: windowRuntime)
-                }
-                .environment(\.themeChrome, ThemeChrome(palette: look.palette))
-                .environment(\.windowIsSeeThrough, look == .seeThrough)
-                .environment(\.appStateStore, store),
-                size: CGSize(width: 1600, height: 900), styleMask: SessionDetailFixture.titledStyle)
+            spec.clock = clock
+            var added: TabRuntime?
+            pictures = try TerminalPictureFixture(look: look, size: CGSize(width: 1600, height: 900)) { _, session in
+                added = try #require(session.focusedTerminalPane).addRemoteTab(spec)
+            }
+            tab = try #require(added)
         }
 
-        func tearDown() {
-            standIn.removeFromSuperview()
-            for tab in windowRuntime.sessions.flatMap(\.tree.allPanes).flatMap(\.tabs) {
-                TerminalHostStore.shared.releaseTerminalView(forTabID: tab.id)
-            }
-            TerminalHostStore.shared.releaseHost(forWindowID: windowRuntime.id)
-            probe.tearDown()
-        }
+        func tearDown() { pictures.tearDown() }
 
         /// Answers the Tab's next attach as Belfry does, for a terminal that
         /// was created without a client: its grid has no pixel size.
@@ -98,6 +54,7 @@ struct ObserverPictureTests {
             await probe.pump { !channel.opens.buffered.isEmpty }
             let open = try #require(await channel.opens.next())
             #expect(open.role == role)
+            events = open.events
             let program = ObserverPictureTests.program
             open.events(.frame(.replayPosition(ReplayPosition(start: 0, end: UInt64(program.count), truncated: false, droppedBytes: 0))))
             open.events(.frame(.geometry(ObserverPictureTests.grid)))
@@ -112,6 +69,11 @@ struct ObserverPictureTests {
             }
         }
 
+        func color(at point: (CGRect) -> CGPoint) throws -> NSColor {
+            try pictures.fill(tab)
+            return try pictures.picture().color(at: point(try pictures.frame(of: tab)))
+        }
+
         func text() -> [String] {
             guard case .success(let read) = tab.readOutput(tail: 24) else { return [] }
             return read.lines
@@ -119,40 +81,24 @@ struct ObserverPictureTests {
 
         /// The colors in the middle of the terminal, and in its Pane left of a letterboxed one.
         func picture() throws -> (terminal: NSColor, margin: NSColor) {
-            let view = try #require(tab.terminalNSView)
-            let host = try #require(view.superview)
-            let pane = try #require(TerminalHostStore.shared.reportedFrame(forTabID: tab.id))
+            let view = try #require(tab.terminalNSView), host = try #require(view.superview)
+            let pane = probe.root.convert(try #require(TerminalHostStore.shared.reportedFrame(forTabID: tab.id)), from: host)
             #expect(!view.isHidden)
             #expect(view.frame.width > 100 && view.frame.height > 100)
-            standIn.frame = view.frame
-            host.addSubview(standIn, positioned: .above, relativeTo: view)
-            let root = probe.root
-            let bitmap = try #require(root.bitmapImageRepForCachingDisplay(in: root.bounds))
-            root.cacheDisplay(in: root.bounds, to: bitmap)
-            func color(at point: CGPoint) throws -> NSColor {
-                let inRoot = root.convert(point, from: host)
-                let scale = CGFloat(bitmap.pixelsWide) / root.bounds.width
-                let y = root.isFlipped ? inRoot.y : root.bounds.height - inRoot.y
-                return try #require(bitmap.colorAt(x: Int(inRoot.x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB))
-            }
-            return (try color(at: CGPoint(x: view.frame.midX, y: view.frame.midY)), try color(at: CGPoint(x: pane.minX + 4, y: pane.midY)))
+            try pictures.fill(tab)
+            let terminal = try pictures.frame(of: tab), picture = try pictures.picture()
+            return (try picture.color(at: CGPoint(x: terminal.midX, y: terminal.midY)), try picture.color(at: CGPoint(x: pane.minX + 4, y: pane.midY)))
         }
     }
 
-    private static func isRed(_ color: NSColor) -> Bool {
-        color.alphaComponent > 0.9 && color.redComponent > 0.8 && color.greenComponent < 0.3 && color.blueComponent < 0.3
-    }
-
-    private static func isBlue(_ color: NSColor) -> Bool {
-        color.alphaComponent > 0.9 && color.blueComponent > 0.8 && color.redComponent < 0.3 && color.greenComponent < 0.3
-    }
+    private static func isRed(_ color: NSColor) -> Bool { color.isLike(TerminalPictureFixture.red) }
 
     private func expectObserverShows(_ fixture: Fixture, _ look: Look) throws {
         let picture = try fixture.picture()
         #expect(Self.isRed(picture.terminal), "something covers the terminal: \(picture.terminal)")
         switch look {
-        case .theme: #expect(Self.isBlue(picture.margin), "\(picture.margin)")
-        case .noTheme, .seeThrough: #expect(picture.margin.alphaComponent < 0.1, "\(picture.margin)")
+        case .theme: #expect(picture.margin.isLike(NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)), "\(picture.margin)")
+        case .noTheme, .seeThrough: #expect(picture.margin.isClear, "\(picture.margin)")
         }
     }
 
@@ -180,5 +126,32 @@ struct ObserverPictureTests {
         bridge.takeControl()
         try await fixture.answer(as: .controller)
         #expect(Self.isRed(try fixture.picture().terminal))
+    }
+
+    /// The last screen stays in sight, at half strength, below the line that
+    /// says why, and is whole again when the terminal is back.
+    @Test func aLostConnectionDimsTheScreenAndCoversNothing() async throws {
+        let fixture = try Fixture(role: .controller, look: .theme)
+        defer { fixture.tearDown() }
+        try await fixture.answer(as: .controller)
+        #expect(Self.isRed(try fixture.color { CGPoint(x: $0.midX, y: $0.midY) }))
+        fixture.channel.reply(RemoteTerminalBridgeTests.listing([RemoteTerminalBridgeTests.info()]))
+        let send = try #require(fixture.events)
+        send(.ended(.failed(.transport(domain: NSURLErrorDomain, code: -1005, message: "lost")), terminal: nil))
+        // The next attempt, and the strip.
+        #expect(await fixture.clock.waitForSleepers(2))
+        await fixture.clock.advance(by: RemoteTabModel.stripDelay)
+        // Not until the window is settled: the chip's symbol turns all the time.
+        await fixture.probe.pump { fixture.tab.remote?.stripText != nil && fixture.tab.terminalNSView?.alphaValue != 1 }
+        /// The terminal's red over the Theme's blue.
+        let half = NSColor(srgbRed: 0.5, green: 0, blue: 0.5, alpha: 1)
+        for y in [2.0, 20] {
+            let color = try fixture.color { CGPoint(x: $0.midX, y: $0.minY + y) }
+            #expect(color.isLike(half), "\(y) pt below the strip: \(color)")
+        }
+        let strip = try fixture.color { CGPoint(x: $0.midX, y: $0.minY - 4) }
+        #expect(strip.isLike(NSColor(srgbRed: 1, green: 1, blue: 0, alpha: 1)), "no strip above the terminal: \(strip)")
+        try await fixture.answer(as: .controller)
+        #expect(Self.isRed(try fixture.color { CGPoint(x: $0.midX, y: $0.midY) }))
     }
 }

@@ -71,6 +71,8 @@ Batty adds its own overlays on top of the terminal:
 
 **Rule:** Every overlay added to the pane body must carry `.allowsHitTesting(false)` unless it has an explicit, tested reason to receive input. A view that receives input must be proven not to intercept any of the events in sections 1–3 above.
 
+**Every new overlay gets a case in `TerminalCoverPictureTests`** (#1314). It compares pixels of the real `SessionDetailView`, with a flat color in the place of each terminal, and fails when something that `PaneView` draws covers more of the terminal than it should. A test that reads the terminal's text can't see that (#1313). What is drawn only in some state, such as while a Tab observes a remote terminal, needs a case in that state: for remote Tabs that is `ObserverPictureTests`. Sheets and popovers are windows of their own and need none.
+
 ---
 
 ## 5. The AppKit z-order constraint

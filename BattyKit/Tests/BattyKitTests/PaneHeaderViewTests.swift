@@ -74,6 +74,29 @@ struct PaneHeaderViewTests {
         }
     }
 
+    /// Clear Background of each chip, while only the second Tab has a background.
+    @Test func clearBackgroundIsForTheChipWhoseTabHasOne() async throws {
+        let f = RemoteCreateFixture()
+        let first = f.firstPane.tabs[0], second = f.firstPane.addTab()
+        first.commitRename("Seven77")
+        second.commitRename("Elevenchars")
+        try await show(f) { snapshot in
+            await snapshot.wait { snapshot.text("Seven77") != nil && snapshot.text("Elevenchars") != nil }
+            @MainActor func clear(_ title: String) throws -> (menu: NSMenu, item: NSMenuItem) {
+                let chip = try #require(snapshot.text(title))
+                let menu = try #require(try menu(at: chip.frame.midX, in: snapshot))
+                menu.update()
+                return (menu, try #require(menu.item(withTitle: "Clear Background"), "\(menu.titles)"))
+            }
+            #expect(try !clear("Seven77").item.isEnabled && !clear("Elevenchars").item.isEnabled)
+            second.setBackgroundOverride(TerminalBackgroundSettings(imagePath: nil, terminalOpacity: 0.7))
+            await snapshot.wait { (try? clear("Elevenchars").item.isEnabled) == true }
+            #expect(try !clear("Seven77").item.isEnabled)
+            try clear("Elevenchars").menu.choose("Clear Background")
+            #expect(second.backgroundOverride == nil)
+        }
+    }
+
     @Test func thePlusHasAMenuOnlyWhileTheRemoteGateIsOpen() async throws {
         for optIn in [true, false] {
             let f = RemoteCreateFixture(optIn: optIn)

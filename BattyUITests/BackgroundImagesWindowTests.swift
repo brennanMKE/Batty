@@ -8,21 +8,6 @@ import XCTest
 /// because the app-wide folder scanned here is the guest's real one.
 nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
     private var libraryFolder: URL { storeFile.deletingLastPathComponent().appending(path: "BackgroundImages") }
-    private var projectFolder: URL { storeFile.deletingLastPathComponent().appending(path: "ProjectBackgrounds") }
-
-    private func project(name: String, imagePath: String) throws -> [String: Any] {
-        var project = ProjectFixture.project(
-            name: name,
-            root: try makeDirectory("root-\(name)"),
-            layout: ProjectFixture.terminal(),
-            preset: "singlePane"
-        )
-        project["background"] = [
-            "imagePath": imagePath, "fit": "contain", "position": "top-right",
-            "imageOpacity": 0.35, "terminalOpacity": 0.6,
-        ] as [String: Any]
-        return project
-    }
 
     @MainActor
     private func pickerRoot(in app: XCUIApplication) -> XCUIElement {
@@ -116,6 +101,10 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         _ = try BackgroundImageFixture.write(named: "Harbor-menu", in: libraryFolder)
         let (app, _) = try launchApp(projects: [], connectCLI: false)
         defer { app.terminate() }
+        let file = openMenu("File", in: app)
+        XCTAssertTrue(file.menuItems["Open Project"].waitForExistence(timeout: 5))
+        XCTAssertFalse(menuItem("Background Images", in: file).exists, "File has Background Images: \(menuTitles(file))")
+        closeMenus(app)
         openPaneBackgroundPicker(in: app)
         showMyImages(in: app)
         waitForPicture("Harbor-menu", in: app)
@@ -134,50 +123,7 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         app.buttons["pane-background-sheet.done"].click()
     }
 
-    @MainActor
-    func testPaneMenuBackgroundImagesIsDisabledOnAViewPane() throws {
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
-        let paneMenu = openMenu("Pane", in: app)
-        let open = paneMenu.children(matching: .menuItem)["Process Status"]
-        XCTAssertTrue(open.waitForExistence(timeout: 5), "Pane menu has no Process Status item: \(menuTitles(paneMenu))")
-        open.click()
-        let view = element("process-status-view", in: app)
-        XCTAssertTrue(view.waitForExistence(timeout: 20), "Process Status did not open")
-        view.click()
-        let menu = openMenu("Pane", in: app)
-        let item = menuItem("Background Images", in: menu)
-        XCTAssertTrue(item.waitForExistence(timeout: 5))
-        XCTAssertFalse(item.isEnabled, "Background Images… is enabled on a view Pane")
-        closeMenus(app)
-    }
-
-    @MainActor
-    func testNoStandaloneBackgroundImagesEntryPoints() throws {
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
-        let file = openMenu("File", in: app)
-        XCTAssertTrue(file.menuItems["Open Project"].waitForExistence(timeout: 5))
-        XCTAssertFalse(menuItem("Background Images", in: file).exists, "File still has Background Images: \(menuTitles(file))")
-        closeMenus(app)
-        openSettingsAppearance(in: app)
-        XCTAssertTrue(app.buttons["appearance-background.choose-image"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["appearance-background.manage-images"].exists, "Settings still has Manage Images…")
-    }
-
-    // MARK: - Showing and removing images
-
-    @MainActor
-    func testAnImageShowsItsThumbnailNameAndSize() throws {
-        _ = try BackgroundImageFixture.write(named: "Harbor-show", in: libraryFolder)
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
-        openPaneBackgroundPicker(in: app)
-        showMyImages(in: app)
-        waitForPicture("Harbor-show", in: app)
-        XCTAssertTrue(element("background-images.cell.Harbor-show.size", in: app).exists)
-        XCTAssertEqual(element("background-images.cell.Harbor-show.uses", in: app).value as? String, "Not in use")
-    }
+    // MARK: - Removing images
 
     /// A click picks, so the context menu is how a pointer removes an image.
     @MainActor
@@ -201,27 +147,6 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testRemovingAProjectsImageListsTheProjectAndClearsItsPath() throws {
-        let path = try BackgroundImageFixture.write(named: "Harbor-project", in: projectFolder)
-        let (app, _) = try launchApp(projects: [try project(name: "Uses Image", imagePath: path)], connectCLI: false)
-        defer { app.terminate() }
-        openPaneBackgroundPicker(in: app)
-        showMyImages(in: app)
-        waitForPicture("Harbor-project", in: app)
-        XCTAssertEqual(element("background-images.cell.Harbor-project.uses", in: app).value as? String, "Project Uses Image")
-        requestRemoval(of: "Harbor-project", in: app) { app.buttons["background-images.remove"].click() }
-        let confirm = app.buttons["background-images.confirm-remove"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        confirm.click()
-        XCTAssertTrue(waitFor({
-            let background = ProjectFixture.read(self.storeFile)?.first?["background"] as? [String: Any]
-            return background != nil && background?["imagePath"] == nil
-        }, timeout: 10), "the Project kept its path")
-        let background = ProjectFixture.read(storeFile)?.first?["background"] as? [String: Any]
-        XCTAssertEqual(background?["terminalOpacity"] as? Double, 0.6)
-    }
-
-    @MainActor
     func testDeleteKeyRemovesTheSelectedImageInThePicker() throws {
         let path = try BackgroundImageFixture.write(named: "Harbor-delete", in: libraryFolder)
         let (app, _) = try launchApp(projects: [], connectCLI: false)
@@ -230,7 +155,14 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         showMyImages(in: app)
         waitForPicture("Harbor-delete", in: app)
         requestRemoval(of: "Harbor-delete", in: app) { app.typeKey(.delete, modifierFlags: []) }
-        app.buttons["background-images.confirm-remove"].click()
+        let confirm = app.buttons["background-images.confirm-remove"]
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(waitFor({ !confirm.exists }, timeout: 5), "the dialog stayed")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path), "Escape removed the image")
+        // Escape kept it selected, so Remove… asks about the same image.
+        app.buttons["background-images.remove"].click()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Remove… asked nothing")
+        confirm.click()
         XCTAssertTrue(waitFor({ !self.cell("Harbor-delete", in: app).exists }, timeout: 10), "the cell stayed")
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
     }
@@ -379,6 +311,16 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         cell("Harbor-pane", in: app).doubleClick()
         XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 5), "the picker stayed open")
         XCTAssertTrue(waitFor({ none.isEnabled }, timeout: 10), "the pick did not set an image")
+        // The sheet hands its image to the picker, which opens on it. None is
+        // enabled while the image is still being copied, Done isn't.
+        XCTAssertTrue(waitFor({ app.buttons["pane-background-sheet.done"].isEnabled }, timeout: 10), "the image was never copied")
+        app.buttons["pane-background-sheet.choose-image"].click()
+        expectPicker(in: app)
+        assertBackgroundPickerTab(.myImages, in: app)
+        let picked = cell("Harbor-pane", in: app)
+        XCTAssertTrue(waitFor({ picked.exists && picked.isSelected }, timeout: 10), "the Pane's image is not selected")
+        app.buttons["background-images.picker.done"].click()
+        XCTAssertTrue(waitFor({ !self.pickerRoot(in: app).exists }, timeout: 5))
         app.buttons["pane-background-sheet.done"].click()
     }
 
@@ -411,37 +353,6 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testProjectChooseCopiesThePickIntoProjectBackgrounds() throws {
-        _ = try BackgroundImageFixture.write(named: "Harbor-copy", in: libraryFolder)
-        let existing = ProjectFixture.project(
-            name: "Existing", root: try makeDirectory("existing-root"), layout: ProjectFixture.terminal(), preset: "singlePane"
-        )
-        let (app, _) = try launchApp(projects: [existing], connectCLI: false)
-        defer { app.terminate() }
-        openEditorFromFileMenu(in: app)
-        selectProjectInEditor(named: "Existing", in: app)
-        let edit = element("project-editor.background.edit", in: app)
-        XCTAssertTrue(edit.waitForExistence(timeout: 5))
-        edit.click()
-        let custom = app.buttons["project-background-sheet.custom"]
-        XCTAssertTrue(custom.waitForExistence(timeout: 5))
-        custom.click()
-        app.buttons["project-background-sheet.choose-image"].click()
-        expectPicker(in: app)
-        showMyImages(in: app)
-        waitForPicture("Harbor-copy", in: app)
-        cell("Harbor-copy", in: app).doubleClick()
-        let none = app.buttons["project-background-sheet.no-image"]
-        XCTAssertTrue(waitFor({ none.isEnabled }, timeout: 10), "the pick did not set an image")
-        app.buttons["project-background-sheet.done"].click()
-        element("project-editor.save", in: app).click()
-        XCTAssertTrue(waitFor({
-            let background = ProjectFixture.read(self.storeFile)?.first?["background"] as? [String: Any]
-            return (background?["imagePath"] as? String)?.hasPrefix(self.projectFolder.path) == true
-        }, timeout: 10), "the saved path isn't in ProjectBackgrounds")
-    }
-
-    @MainActor
     func testPickerOffersAddFromFileAndDoneLeavesTheImageAlone() throws {
         let (app, _) = try launchApp(projects: [], connectCLI: false)
         defer { app.terminate() }
@@ -453,36 +364,6 @@ nonisolated final class BackgroundImagesWindowTests: ProjectsUITestCase {
         app.buttons["background-images.picker.done"].click()
         XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 5))
         XCTAssertFalse(app.buttons["pane-background-sheet.no-image"].isEnabled)
-    }
-
-    @MainActor
-    func testReopeningShowsTheCurrentMyImagesImageSelectedAndInView() throws {
-        try seedScrollingLibrary()
-        let (app, _) = try launchApp(projects: [], connectCLI: false)
-        defer { app.terminate() }
-        openPaneSheet(in: app)
-        let choose = app.buttons["pane-background-sheet.choose-image"]
-        choose.click()
-        expectPicker(in: app)
-        showMyImages(in: app)
-        XCTAssertTrue(anyJumpCell(in: app).waitForExistence(timeout: 10), "the grid never showed")
-        // The newest image is listed first, so the oldest is the last cell.
-        let name = Self.jumpNames[0]
-        let target = cell(name, in: app)
-        let root = pickerRoot(in: app)
-        root.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).hover()
-        for _ in 0..<30 where !(target.exists && target.isHittable) {
-            root.scroll(byDeltaX: 0, deltaY: -120)
-        }
-        XCTAssertTrue(target.exists && target.isHittable, "no cell for \(name)")
-        target.doubleClick()
-        XCTAssertTrue(waitFor({ !root.exists }, timeout: 10), "the picker stayed open")
-        XCTAssertTrue(waitFor({ app.buttons["pane-background-sheet.no-image"].isEnabled }, timeout: 10), "the pick did not set an image")
-
-        choose.click()
-        expectPicker(in: app)
-        assertBackgroundPickerTab(.myImages, in: app)
-        XCTAssertTrue(waitFor({ target.exists && target.isHittable && target.isSelected }, timeout: 10), "\(name) is not selected and in view")
     }
 
     @MainActor

@@ -50,6 +50,11 @@ nonisolated final class PaneBackgroundSettingsTests: XCTestCase {
         let follow = app.buttons["pane-background-sheet.follow"]
         XCTAssertTrue(follow.waitForExistence(timeout: 5))
         XCTAssertTrue(waitForValue(follow, "selected"))
+        for (id, label) in [("image-opacity", "Image Opacity"), ("terminal-opacity", "Terminal Opacity")] {
+            let slider = app.sliders["pane-background-sheet.\(id)"]
+            XCTAssertTrue(slider.waitForExistence(timeout: 5), "no \(label)")
+            XCTAssertEqual(slider.label, label)
+        }
     }
 
     @MainActor
@@ -69,123 +74,42 @@ nonisolated final class PaneBackgroundSettingsTests: XCTestCase {
         XCTAssertTrue(waitForValue(gear, "following"))
     }
 
-    @MainActor
-    func testGearIsAbsentOnNonTerminalPane() throws {
-        let app = BattyUITestHarness.launchBatty(script: [["intent": "createPane", "kind": "system-metrics"]])
-        defer { app.terminate() }
-        expandPaneList(in: app)
-
-        XCTAssertTrue(BattyUITestHarness.waitFor({ self.eyes(in: app).count == 2 }, timeout: 5, description: "two rows"))
-        XCTAssertEqual(gears(in: app).count, 1)
-    }
-
-    @MainActor
-    func testOpacitySlidersHaveLabels() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-        expandPaneList(in: app)
-
-        gears(in: app).firstMatch.click()
-        let custom = app.buttons["pane-background-sheet.custom"]
-        XCTAssertTrue(custom.waitForExistence(timeout: 5))
-        custom.click()
-        let image = app.sliders["pane-background-sheet.image-opacity"]
-        let terminal = app.sliders["pane-background-sheet.terminal-opacity"]
-        XCTAssertTrue(image.waitForExistence(timeout: 5))
-        XCTAssertEqual(image.label, "Image Opacity")
-        XCTAssertEqual(terminal.label, "Terminal Opacity")
-    }
     // MARK: - Tab chip
 
+    /// Opens the first chip's menu and chooses `title`.
     @MainActor
-    private func openTabBackgroundSheet(in app: XCUIApplication) {
+    private func chooseInTabMenu(_ title: String, in app: XCUIApplication) {
         let chip = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'tab-chip.'")).firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 10), "no Tab chip")
         chip.rightClick()
-        let item = app.menuItems["Background\u{2026}"]
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "the Tab chip menu has no Background…")
+        let item = app.menuItems[title]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "the Tab chip menu has no \(title)")
+        XCTAssertTrue(item.isEnabled, "\(title) is disabled")
         item.click()
     }
 
+    /// The Tab's own background, set in its sheet and cleared in its menu, shows in the Pane's gear.
     @MainActor
     func testTabChipMenuOpensTabBackgroundSheet() throws {
         let app = BattyUITestHarness.launchBatty()
         defer { app.terminate() }
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        expandPaneList(in: app)
+        let gear = gears(in: app).firstMatch
+        XCTAssertTrue(waitForValue(gear, "following"))
 
-        openTabBackgroundSheet(in: app)
+        chooseInTabMenu("Background\u{2026}", in: app)
         let follow = app.buttons["tab-background-sheet.follow"]
         XCTAssertTrue(follow.waitForExistence(timeout: 5))
         XCTAssertTrue(waitForValue(follow, "selected"))
-        app.buttons["tab-background-sheet.cancel"].click()
-    }
-
-    @MainActor
-    func testClearBackgroundIsDisabledWithoutATabValue() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-
-        let chip = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'tab-chip.'")).firstMatch
-        XCTAssertTrue(chip.waitForExistence(timeout: 10), "no Tab chip")
-        chip.rightClick()
-        let clear = app.menuItems["Clear Background"]
-        XCTAssertTrue(clear.waitForExistence(timeout: 5), "the Tab chip menu has no Clear Background")
-        XCTAssertFalse(clear.isEnabled)
-        app.typeKey(.escape, modifierFlags: [])
-    }
-
-    @MainActor
-    func testPaneGearReplacesATabsOwnBackground() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-
-        openTabBackgroundSheet(in: app)
-        let tabCustom = app.buttons["tab-background-sheet.custom"]
-        XCTAssertTrue(tabCustom.waitForExistence(timeout: 5))
-        tabCustom.click()
+        app.buttons["tab-background-sheet.custom"].click()
+        XCTAssertTrue(waitForValue(follow, "unselected"))
         app.buttons["tab-background-sheet.done"].click()
-
-        expandPaneList(in: app)
-        let gear = gears(in: app).firstMatch
+        XCTAssertTrue(BattyUITestHarness.waitFor({ !follow.exists }, timeout: 5, description: "the sheet closes"))
         XCTAssertTrue(waitForValue(gear, "custom"), "the gear says following while the Tab has its own background")
-        gear.click()
-        let paneCustom = app.buttons["pane-background-sheet.custom"]
-        XCTAssertTrue(paneCustom.waitForExistence(timeout: 5))
-        XCTAssertTrue(waitForValue(paneCustom, "selected"))
-        let terminal = app.sliders["pane-background-sheet.terminal-opacity"]
-        XCTAssertTrue(terminal.waitForExistence(timeout: 5))
-        terminal.adjust(toNormalizedSliderPosition: 0.5)
-        app.buttons["pane-background-sheet.done"].click()
 
-        openTabBackgroundSheet(in: app)
-        let follow = app.buttons["tab-background-sheet.follow"]
-        XCTAssertTrue(follow.waitForExistence(timeout: 5))
-        XCTAssertTrue(waitForValue(follow, "selected"), "the Pane gear did not replace the Tab's own background")
-        app.buttons["tab-background-sheet.cancel"].click()
-    }
-
-    @MainActor
-    func testPaneGearShowsATabsOwnBackgroundAsCustom() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-
-        openTabBackgroundSheet(in: app)
-        let tabCustom = app.buttons["tab-background-sheet.custom"]
-        XCTAssertTrue(tabCustom.waitForExistence(timeout: 5))
-        tabCustom.click()
-        app.buttons["tab-background-sheet.done"].click()
-
-        expandPaneList(in: app)
-        let gear = gears(in: app).firstMatch
-        XCTAssertTrue(waitForValue(gear, "custom"))
-        gear.click()
-        let source = app.staticTexts["pane-background-sheet.source"]
-        XCTAssertTrue(source.waitForExistence(timeout: 5))
-        app.buttons["pane-background-sheet.cancel"].click()
+        chooseInTabMenu("Clear Background", in: app)
+        XCTAssertTrue(waitForValue(gear, "following"), "Clear Background left the Tab's own background")
     }
 }

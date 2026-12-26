@@ -262,6 +262,20 @@ public struct BattyCommands: Commands {
         .disabled(!snapshot.hasTab)
     }
 
+    /// The ids are taken now, so the picker opens for the Pane that was focused
+    /// when the item ran.
+    var backgroundImagesMenuItem: some View {
+        Button {
+            guard let window = actionWindow, let pane = window.selectedSession?.focusedTerminalPane else { return }
+            NotificationCenter.default.post(
+                name: .battyChoosePaneBackgroundImage, object: nil,
+                userInfo: [PaneBackgroundImagePicker.windowIDKey: window.id, PaneBackgroundImagePicker.paneIDKey: pane.id])
+        } label: {
+            Label("Background Images\u{2026}", systemImage: "photo.on.rectangle")
+        }
+        .disabled(!snapshot.backgroundImagesEnabled)
+    }
+
     @ViewBuilder
     func logsMenuItem(_ direction: SplitDirection) -> some View {
         if snapshot.showsLogs {
@@ -879,17 +893,7 @@ public struct BattyCommands: Commands {
 
             Divider()
 
-            // The ids are taken now, so the picker opens for the Pane that
-            // was focused when the item ran.
-            Button {
-                guard let window = actionWindow, let pane = window.selectedSession?.focusedTerminalPane else { return }
-                NotificationCenter.default.post(
-                    name: .battyChoosePaneBackgroundImage, object: nil,
-                    userInfo: [PaneBackgroundImagePicker.windowIDKey: window.id, PaneBackgroundImagePicker.paneIDKey: pane.id])
-            } label: {
-                Label("Background Images\u{2026}", systemImage: "photo.on.rectangle")
-            }
-            .disabled(!snapshot.backgroundImagesEnabled)
+            backgroundImagesMenuItem
         }
 
         CommandMenu("Tab") {

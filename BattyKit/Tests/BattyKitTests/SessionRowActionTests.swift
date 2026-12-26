@@ -126,6 +126,18 @@ struct SessionRowActionTests {
         }
     }
 
+    @Test func theMenuClearsTheBackgroundOnlyOfARowThatHasOne() async throws {
+        try await withRow { fixture, outline, session in
+            let own = TerminalBackgroundSettings(imagePath: nil, terminalOpacity: 0.7), other = fixture.windowRuntime.sessions[0]
+            let before = try await menu(of: session, offering: "Set Session Background\u{2026}", in: outline, fixture)
+            #expect(!before.titles.contains("Clear Session Background"), "\(before.titles)")
+            for target in [session, other] { target.setBackgroundOverride(own) }
+            try await menu(of: session, offering: "Clear Session Background", in: outline, fixture).choose("Clear Session Background")
+            #expect(session.backgroundOverride == nil)
+            #expect(other.backgroundOverride == own, "the selected Session's background stays")
+        }
+    }
+
     // MARK: - The cells' own content
 
     private func show(_ cell: AnyView, _ read: (HeaderSnapshot) async throws -> Void) async throws {
@@ -167,6 +179,40 @@ struct SessionRowActionTests {
             window.hidePane(id: other.id)
             await snapshot.wait { isEyeEnabled() == false }
             #expect(!pane.isHidden)
+        }
+    }
+
+    @Test func onlyATerminalsRowHasAGear() async throws {
+        let store = AppStateStore(preferences: testDefaults.defaults), window = store.windows[0]
+        let session = window.sessions[0], terminal = session.tree.allPanes[0]
+        let made = session.tree.splitPane(id: terminal.id, direction: .horizontal, kind: .systemMetrics, contentFactory: { _ in nil }, isSessionSelected: true)
+        let view = try #require(made)
+        var opened = 0
+        for (pane, buttons) in [(terminal, 2), (view, 1)] {
+            let cell = SessionSidebarView.paneCell(pane: pane, session: session, windowRuntime: window, accent: nil) { opened += 1 }
+            try await show(cell) { snapshot in
+                #expect(snapshot.buttons.count == buttons, "\(pane.kind): \(snapshot.buttons)")
+                if pane === terminal { await snapshot.press(try #require(snapshot.buttons.first).control) }
+            }
+        }
+        #expect(opened == 1)
+    }
+
+    /// The gear is filled while the Pane, or a Tab in it, has a background of its own.
+    @Test func theGearShowsATabsOwnBackground() async throws {
+        let store = AppStateStore(preferences: testDefaults.defaults), window = store.windows[0]
+        let session = window.sessions[0], pane = session.tree.allPanes[0]
+        let cell = SessionSidebarView.paneCell(pane: pane, session: session, windowRuntime: window, accent: nil, onBackgroundSettings: {})
+        try await show(cell) { snapshot in
+            @MainActor func ink() throws -> Double {
+                try ProbePicture(snapshot.probe.root).ink(in: try #require(snapshot.buttons.first).frame)
+            }
+            let following = try ink()
+            #expect(following > 0.02, "no gear")
+            pane.tabs[0].setBackgroundOverride(TerminalBackgroundSettings(imagePath: nil, terminalOpacity: 0.7))
+            await snapshot.wait { ((try? ink()) ?? 0) > following + 0.005 }
+            pane.tabs[0].setBackgroundOverride(nil)
+            await snapshot.wait { (try? ink()) == following }
         }
     }
 }

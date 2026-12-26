@@ -81,6 +81,7 @@ struct SettingsPaneContentTests {
         let section = TerminalBackgroundSettingsSection(store: f.appStore(), snapshot: .constant(.off))
         await show(form { section }) { snapshot in
             #expect(snapshot.frames(of: "Choose\u{2026}").count == 1, "\(snapshot.texts)")
+            #expect(snapshot.frames(of: "Manage Images\u{2026}").isEmpty, "the images have no window of their own")
             let last = snapshot.texts.max { $0.frame.minY < $1.frame.minY }
             #expect(last?.characters == "Restore Defaults".count, "\(snapshot.texts)")
         }

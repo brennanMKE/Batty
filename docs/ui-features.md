@@ -258,7 +258,7 @@ A terminal can show an image behind its text, let the desktop show through, or b
 **Tests:**
 
 - UI: `PaneBackgroundSettingsTests`, `SessionBackgroundSettingsTests`, `AppearanceBackgroundSettingsTests`, `ProjectBackgroundSpanTests`, `TerminalSeeThroughTests`, `ProjectsEditorTests`, `BackgroundImagesWindowTests`.
-- BattyKit: `SpanningBackgroundTests`, `SessionPictureTests`, `SessionBackdropRenderTests`, `WindowSeeThroughTests`, `AppWideBackgroundGateTests`, `ProjectBackground*Tests`, `BackgroundImage*Tests`.
+- BattyKit: `MyImagesPickerTests`, `BackgroundOverrideSheetTests`, `SpanningBackgroundTests`, `SessionPictureTests`, `SessionBackdropRenderTests`, `WindowSeeThroughTests`, `AppWideBackgroundGateTests`, `ProjectBackground*Tests`, `BackgroundImage*Tests`.
 
 ---
 
