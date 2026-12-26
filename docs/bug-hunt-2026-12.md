@@ -223,7 +223,7 @@ UI tests in the VM. The larger runs:
 | 1.6.7 branch, 8d445171c7, chosen classes | 71 | 0 | 4 | 20261224-164532-8327 |
 | 1.6.7 candidate, 1517b22897, 4 parts so far | 288 | 0 | 18 | 20261224-192959-40111, 20261224-194512-50615, 20261224-200904-6940, 20261224-204407-24342 |
 
-The 1.6.7 candidate is being tested: a fifth part (20261224-210232-45081, 70 tests) was running when this was written. Of the 18 skipped tests, at least 12 are about requests from programs, which 1.6.7 doesn't take. The last whole run of the suite was on d7330b5fd8. No whole run covers what came to `main` after that.
+Batty 1.6.7 (1517b22897, build 202612250332) passed every check and was released on December 25: 13,476 unit tests, 509 UI tests (19 skipped), the update scenarios, the loop with Belfry 0.4.0 to 0.4.3, and the Release archive. Of the skipped tests, at least 12 are about requests from programs, which 1.6.7 doesn't take.
 
 The remote loop, Batty Beta with a throwaway Belfry server. Up to a37b3b92cb, each run on the Mac has one known failure, #0921. **`main` now passes 23 of 23 scenarios with Belfry's 0.4.1 candidate, with no known failure left.** The 12 that don't run on the Mac need the VM: 7 need its stand-in server and 5 need a click.
 
