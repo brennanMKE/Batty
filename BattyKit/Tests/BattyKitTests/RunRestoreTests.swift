@@ -103,6 +103,14 @@ final class RunRestoreWorld {
     /// The Remote Terminals list asks its servers, as at a launch and with each poll.
     func answer() async {
         await store.remoteTerminalRegistry.refresh(pins: servers)
+        await runsAnswered()
+    }
+
+    /// The questions about runs that the list caused, and the checks that share them.
+    private func runsAnswered() async {
+        for pin in servers {
+            await awaitTaskBounded(store.runningProjects.question(pin).map { question in Task { _ = await question.value } })
+        }
         for task in store.runCheckTasks.values { await awaitTaskBounded(task) }
     }
 
@@ -110,7 +118,7 @@ final class RunRestoreWorld {
     func close(_ tab: TabRuntime) async {
         store.closeTab(id: tab.id)
         await awaitTaskBounded(store.remoteTerminalRegistry.eventTask)
-        for task in store.runCheckTasks.values { await awaitTaskBounded(task) }
+        await runsAnswered()
     }
 
     /// The calls of `body`, by kind.
@@ -574,6 +582,33 @@ struct RunRestoreTests {
         }
     }
 
+    /// A question was on its way when this Mac fell asleep. Its answer is of that time.
+    @Test func aCheckAfterAWakeUsesNoAnswerFromBefore() async throws {
+        try await withWorld { w, harness in
+            _ = try await w.open()
+            let session = try #require(try w.relaunch())
+            await w.answer()
+            let old = await harness.call(.runs(harness.target))
+            let gate = AsyncGate()
+            w.hook.body = { call in
+                guard case .runs = call else { return nil }
+                w.hook.body = nil
+                await gate.enterAndWait()
+                return old
+            }
+            let question = w.store.runningProjects.ask(w.pin)
+            await gate.waitUntilEntered()
+            await end(harness)
+            w.store.remoteTerminalRegistry.noteWake()
+            await awaitTaskBounded(w.store.remoteTerminalRegistry.eventTask)
+            for task in w.store.runCheckTasks.values { await awaitTaskBounded(task) }
+            #expect(tabs(session).allSatisfy { $0.remote?.projectEnd == .ended })
+            gate.open()
+            _ = await question.value
+            #expect(w.store.runningProjects.server(w.pin)?.rows.isEmpty == true, "the old answer isn't kept")
+        }
+    }
+
     @Test func anUnpairedServerIsNotAsked() async throws {
         try await withWorld { w, harness in
             let ids = terminals(try await w.open())
@@ -977,8 +1012,10 @@ struct RunRestoreTests {
             opened.tree.allPanes[0].addTab(workingDirectory: "/tmp")
             let session = try #require(try w.relaunch(remoteTerminals: false))
             w.first.f.defaults.set(true, forKey: SettingsPreference.remoteTerminalsEnabledKey)
+            // The list names its run, so Batty learns that the Project runs; the Session isn't checked.
+            #expect(await w.asked { await w.answer() } == ["terminals": 1, "device": 1, "runs": 1])
             #expect(await w.asked { await w.answer() } == Self.quiet)
-            #expect(tabs(session).count == 1)
+            #expect(tabs(session).count == 1 && w.store.runCheckTasks.isEmpty)
             let next = try #require(try w.relaunch())
             await w.answer()
             #expect(terminals(next).count == 3)

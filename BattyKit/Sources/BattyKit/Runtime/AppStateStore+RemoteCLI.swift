@@ -418,7 +418,7 @@ extension AppStateStore {
         guard let (_, pane) = remoteTargetPane(paneID: request.paneID), pane.kind == .terminal else {
             return .failure(.local(RemoteErrorPayload.noTerminalPaneKind, request.paneID.map { "no terminal pane \($0)" } ?? "no terminal pane to open the Tab in"))
         }
-        let isRunMember = featureFlags.projectRuns && Self.isLabelledRunMember(info)
+        let isRunMember = isLabelledRunMember(info.placementLabels)
         // The Tab of a running Project's terminal watches while anybody has control.
         let watches = isRunMember && RemoteAttachRole.control(of: info, myKeyHash: nil) != .free
         return remoteCLIOpenTab(server: server, terminalID: info.id, role: request.observe ? .observer : .controller, paneID: pane.id, split: request.split,
@@ -428,15 +428,6 @@ extension AppStateStore {
                 if watches { reply.role = TerminalRole.observer.rawValue }
                 return reply
             }
-    }
-
-    /// A terminal of a running Project can be shown by Batty and Batty Beta on
-    /// this Mac, which have one key: its Tab asks first and never takes
-    /// control from the other app. A program can copy the run's label, but not
-    /// the Project's (`placementLabels`).
-    private static func isLabelledRunMember(_ info: TerminalInfo) -> Bool {
-        let labels = info.placementLabels
-        return labels[ProjectRuns.runLabel] != nil && (labels[ProjectRuns.projectLabel] ?? labels[ProjectRuns.legacyProjectLabel]) != nil
     }
 
     func remoteTerminateForCLI(_ request: RemoteTerminateRequest) async -> Result<RemoteTerminateReply, RemoteErrorPayload> {

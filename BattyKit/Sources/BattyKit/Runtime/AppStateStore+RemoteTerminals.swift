@@ -79,10 +79,16 @@ extension AppStateStore {
     func openRemoteTerminalInSplit(on server: RemoteServerRef, _ request: RemoteTerminalRequest, isAgreed: Bool = false, in window: WindowRuntime?) -> TabRuntime? {
         guard remoteTerminalsEnabled, let (_, pane) = remoteTargetPane(paneID: nil, in: window), pane.kind == .terminal else { return nil }
         let own = locate(paneID: pane.id).map { [$0.1] } ?? []
-        let member = request.reopenedTerminalID.flatMap { runMember($0, pin: server.pin, labels: nil, among: own) }
-        let spec = reopenSpec(server, request, isAgreed: isAgreed, isRunMember: member != nil)
+        let terminalID = request.reopenedTerminalID
+        let labels = terminalID.flatMap { remoteTerminalRegistry.placementLabels(pin: server.pin, terminalID: $0) } ?? [:]
+        func member(among sessions: [SessionRuntime]) -> RunMember? {
+            terminalID.flatMap { runMember($0, pin: server.pin, labels: labels, among: sessions) }
+        }
+        let isRunMember = member(among: windows.flatMap(\.sessions)) != nil || isLabelledRunMember(labels)
+        let spec = reopenSpec(server, request, isAgreed: isAgreed, isRunMember: isRunMember)
+        let ownMember = member(among: own)
         let tab = splitRemoteTerminal(spec, from: pane.id, direction: .horizontal)
-        if let tab, let member { mark(tab, as: member) }
+        if let tab, let ownMember { mark(tab, as: ownMember) }
         return tab
     }
 
@@ -1165,7 +1171,8 @@ extension AppStateStore {
 }
 
 extension AppStateStore {
-    func makeRemoteTerminalRegistry(clock: any SchedulingClock = SystemClock(), wakeCenter: NotificationCenter? = NSWorkspace.shared.notificationCenter) -> RemoteTerminalRegistry {
+    func makeRemoteTerminalRegistry(clock: any SchedulingClock = SystemClock(), wakeCenter: NotificationCenter? = NSWorkspace.shared.notificationCenter,
+                                    uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) -> RemoteTerminalRegistry {
         let registry = RemoteTerminalRegistry(
             calls: { [weak self] in self?.remoteCalls ?? GatewayClient.shared },
             clock: clock,
@@ -1176,11 +1183,15 @@ extension AppStateStore {
             waitingPins: { [weak self] in self?.remoteWaitingPins() ?? [] },
             noteAccess: { [weak self] pin, access in self?.remoteServerDirectory.noteAccess(pin: pin, access: access) },
             capabilities: { [weak self] pin in self?.remoteServerDirectory.capabilities[pin] },
+            isAccountedFor: { [weak self] pin, terminal in self?.isOfListedProject(terminal, pin: pin) ?? false },
+            uptime: uptime,
             wakeCenter: wakeCenter,
             clientName: belfryClientName
         )
         registry.onRefreshed = { [weak self] pins in
             self?.dropStaleListedEnds()
+            // First, so that a check joins its question.
+            self?.noteListedRuns(afterRefreshOf: pins)
             self?.checkRuns(afterRefreshOf: pins)
         }
         registry.onWake = { [weak self] in self?.expectRunChecks() }
@@ -1202,6 +1213,7 @@ extension AppStateStore {
                 let pins = Set(remoteServerDirectory.servers.map(\.pin))
                 remoteServerHomes.keep(pins: pins)
                 expectRunChecks { !pins.contains($0) }
+                if featureFlags.projectRuns { runningProjects.dropUnpaired() }
             }
             self?.remoteTerminalRegistry.start()
             self?.dropStaleListedEnds()
@@ -1210,6 +1222,7 @@ extension AppStateStore {
         directory.onCleared = { [weak self] in
             self?.remoteTerminalRegistry.stop()
             self?.expectRunChecks()
+            if let self, featureFlags.projectRuns { runningProjects.clear() }
             self?.remoteControl.listens.close()
             self?.remoteReturns.close()
             self?.remoteServerHomes.keep(pins: [])

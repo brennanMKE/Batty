@@ -30,8 +30,10 @@ extension AppStateStore {
                 return isAsked
             }.map(\.id)
             guard !asking.isEmpty else { continue }
+            let question = runningProjects.ask(pin, sinceLastList: true)
             runCheckTasks[pin] = Task { [weak self] in
-                await self?.checkRuns(of: asking, pin: pin)
+                let answer = await question.value
+                await self?.checkRuns(of: asking, pin: pin, answer: answer)
                 self?.runCheckTasks[pin] = nil
             }
         }
@@ -74,10 +76,9 @@ extension AppStateStore {
 
     // MARK: - Asking
 
-    private func checkRuns(of sessionIDs: [UUID], pin: String) async {
-        let target = GatewayServerTarget(pin: pin)
+    private func checkRuns(of sessionIDs: [UUID], pin: String, answer: RunningProjects.Answer) async {
         var runs: [RunSummary]?
-        switch await askAboutRuns(.runs(target)) {
+        switch answer {
         case .success(.runs(let list)): runs = list.runs
         case .failure(let error) where error.meansNoRuns: break
         case .success, .failure:

@@ -71,14 +71,15 @@ extension AppStateStore {
     /// picks, selects its Session and Tab, and brings their Window forward if
     /// it isn't `window`. A stopped slot Tab is
     /// replaced in place. `isAgreed`: the user chose this terminal, which a
-    /// program in one of ours started, for this Tab. `isRunMember`: it belongs to
-    /// a running Project, also when no open Session shows that. Call from user-event handlers.
+    /// program in one of ours started, for this Tab. `isRunMember`: it is known
+    /// to belong to a running Project, whatever Sessions and labels say. Call from user-event handlers.
     @discardableResult
     func reattachRemoteTerminal(on server: RemoteServerRef, terminalID: String, labels: [String: String]?, request: RemoteTerminalRequest, isAgreed: Bool = false, isRunMember: Bool = false, in window: WindowRuntime?) -> TabRuntime? {
         guard remoteTerminalsEnabled,
               let placement = remoteReconnectPlacement(pin: server.pin, terminalID: terminalID, labels: labels, in: window) else { return nil }
+        let labels = labels ?? remoteTerminalRegistry.placementLabels(pin: server.pin, terminalID: terminalID) ?? [:]
         let member = runMember(terminalID, pin: server.pin, labels: labels, among: sessionsPreferring(window))
-        let spec = reopenSpec(server, request, isAgreed: isAgreed, isRunMember: isRunMember || member != nil)
+        let spec = reopenSpec(server, request, isAgreed: isAgreed, isRunMember: isRunMember || member != nil || isLabelledRunMember(labels))
         let tab: TabRuntime?
         if case .fillSlot(let paneID, let replacing?) = placement,
            let (_, pane) = locatePane(id: paneID), let index = pane.tabs.firstIndex(where: { $0.id == replacing }) {

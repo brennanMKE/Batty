@@ -306,6 +306,9 @@ public final class AppStateStore {
     @ObservationIgnored var accountSignIn: AccountSignInStore = .shared
     /// The Remote Terminals toolbar item's registry; built on first use.
     @ObservationIgnored lazy var remoteTerminalRegistry: RemoteTerminalRegistry = makeRemoteTerminalRegistry()
+    /// Which Projects run on the paired servers; built on first use, never with
+    /// `FeatureFlags.projectRuns` off.
+    @ObservationIgnored lazy var runningProjects: RunningProjects = makeRunningProjects()
     /// Paces `remote terminate`'s forget retries while the ended terminal
     /// is still exiting. Tests pass a `TestClock`.
     @ObservationIgnored var remoteForgetClock: any SchedulingClock = SystemClock()

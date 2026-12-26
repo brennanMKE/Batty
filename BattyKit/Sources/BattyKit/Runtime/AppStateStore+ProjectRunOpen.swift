@@ -27,7 +27,7 @@ struct ProjectServerRun {
 }
 
 /// One Project on one server.
-struct ProjectRunKey: Hashable {
+nonisolated struct ProjectRunKey: Hashable, Sendable {
     var projectID: UUID
     var pin: String
 }

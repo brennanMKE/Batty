@@ -485,6 +485,20 @@ struct RunSessionActionTests {
         _ = try await w.live(tab, role: .observer, Self.info("t-a"))
     }
 
+    /// The list names no labels for it, but the Project's Session knows it.
+    @Test func aSplitInAnotherSessionOpensItAsAMember() throws {
+        let w = try World()
+        defer { w.tearDown() }
+        let session = try w.attach([Fixtures.running("a"), Fixtures.running("b")], [Self.info("t-a"), Self.info("t-b")])
+        let window = try w.f.window(of: session)
+        w.store.closeTab(id: tabs(session)[0].id)
+        window.addSession()
+        #expect(window.selectedSession !== session)
+        let tab = try #require(w.store.openRemoteTerminalInSplit(on: RemoteReconnectPlacementTests.server, .attach(terminalID: "t-a", role: .controller), in: window))
+        #expect(w.f.requests.last?.1 == .runMember(terminalID: "t-a"))
+        #expect(tab.runSlot == nil && window.selectedSession?.tree.allPanes.contains { $0.tabs.contains { $0 === tab } } == true)
+    }
+
     // MARK: - Save as Project
 
     private func saveAs(_ name: String, _ session: SessionRuntime, _ w: World) throws -> Project {

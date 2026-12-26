@@ -72,7 +72,8 @@ final class RemoteTerminalRegistry {
     /// refresh of that server begun after the failure clears it.
     private(set) var endErrors: [String: String] = [:]
     /// Pin → the terminals sure to run there without a Tab here, for the
-    /// toolbar item's color (`RemoteTerminalDrops`).
+    /// toolbar item's color (`RemoteTerminalDrops`), without those that
+    /// `isAccountedFor`.
     private(set) var dropped: [String: Set<String>] = [:]
     @ObservationIgnored private var drops = RemoteTerminalDrops()
     /// Pin → the wait before asking that server again whether its terminals
@@ -95,6 +96,9 @@ final class RemoteTerminalRegistry {
     @ObservationIgnored private let noteAccess: @MainActor (String, RemoteServerAccess) -> Void
     /// Pin → the server's capabilities, as last learned.
     @ObservationIgnored private let capabilities: @MainActor (String) -> [String]?
+    /// Whether a terminal without a Tab is where the user can find it, so it
+    /// never colors the toolbar item (`RunningProjects`).
+    @ObservationIgnored private let isAccountedFor: @MainActor (String, TerminalInfo) -> Bool
     @ObservationIgnored private let now: () -> Date
     /// Seconds that don't pass while the Mac sleeps or when its date changes.
     @ObservationIgnored private let uptime: () -> TimeInterval
@@ -138,6 +142,7 @@ final class RemoteTerminalRegistry {
         waitingPins: @escaping @MainActor () -> Set<String> = { [] },
         noteAccess: @escaping @MainActor (String, RemoteServerAccess) -> Void = { _, _ in },
         capabilities: @escaping @MainActor (String) -> [String]? = { _ in nil },
+        isAccountedFor: @escaping @MainActor (String, TerminalInfo) -> Bool = { _, _ in false },
         now: @escaping () -> Date = Date.init,
         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         wakeCenter: NotificationCenter? = NSWorkspace.shared.notificationCenter,
@@ -153,6 +158,7 @@ final class RemoteTerminalRegistry {
         self.waitingPins = waitingPins
         self.noteAccess = noteAccess
         self.capabilities = capabilities
+        self.isAccountedFor = isAccountedFor
         self.now = now
         self.uptime = uptime
         self.wakeCenter = wakeCenter
@@ -535,8 +541,20 @@ final class RemoteTerminalRegistry {
     }
 
     private func publishDrops() {
-        let sure = drops.sure
-        if dropped != sure { dropped = sure }
+        var counted: [String: Set<String>] = [:]
+        for (pin, ids) in drops.sure {
+            let accounted = snapshots[pin]?.terminals.filter { ids.contains($0.id) && isAccountedFor(pin, $0) }.map(\.id) ?? []
+            let rest = ids.subtracting(accounted)
+            if !rest.isEmpty { counted[pin] = rest }
+        }
+        if dropped != counted { dropped = counted }
+    }
+
+    /// What `isAccountedFor` says may have changed. Asks nothing.
+    func noteRunsAnswered() {
+        guard gateOpen() else { return }
+        publishDrops()
+        logSummary()
     }
 
     private func apply(_ result: Loaded, serverName: String, open: [OpenRemoteTab]) {

@@ -55,6 +55,16 @@ extension AppStateStore {
         return nil
     }
 
+    /// Whether a terminal with these `TerminalInfo.placementLabels` is one of a
+    /// running Project, also when no Session here shows that. Batty and Batty
+    /// Beta on this Mac have one key, so its Tab asks first and never takes
+    /// control from the other app. A program can copy the run's label, but not
+    /// the Project's.
+    func isLabelledRunMember(_ labels: [String: String]) -> Bool {
+        featureFlags.projectRuns && labels[ProjectRuns.runLabel] != nil
+            && (labels[ProjectRuns.projectLabel] ?? labels[ProjectRuns.legacyProjectLabel]) != nil
+    }
+
     /// The spec for a terminal that the user opens again. That of a running
     /// Project gets the role that `RunMemberControl` allows, and an observer's
     /// request only watches.
