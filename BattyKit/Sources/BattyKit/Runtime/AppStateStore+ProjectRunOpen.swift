@@ -32,7 +32,8 @@ nonisolated struct ProjectRunKey: Hashable, Sendable {
     var pin: String
 }
 
-/// Opens that wait for another open of the same Project on the same server.
+/// Opens and attaches that wait for another one of the same Project on the
+/// same server.
 struct ProjectRunTurns {
     private struct Waiter {
         var key: ProjectRunKey
@@ -122,25 +123,37 @@ extension AppStateStore {
         pendingStartupOpens[openID]?.isWaitingForItsSheet = true
         showOpeningSheetSoon(openID, server: server)
         let key = ProjectRunKey(projectID: projectID, pin: server.pin)
-        guard projectRunTurns.take(key, for: openID) else {
-            logger.notice("open of project \(projectID, privacy: .public) waits for another one")
-            await withCheckedContinuation { projectRunTurns.wait(for: key, openID, $0) }
-            return
-        }
-        // An ended Tab that was just closed gives up its place first.
-        if let task = runPlaceTask {
-            _ = await RemoteServerDirectory.answer(within: Self.ownBelfryWaitLimit, clock: remoteListWaitClock) { () -> Bool? in
-                await task.value
-                return true
-            }
-            guard pendingStartupOpens[openID] != nil else { return }
-        }
-        let registry = remoteTerminalRegistry
-        let opener = ProjectRunOpener(projectID: projectID, server: server, calls: remoteCalls, clientName: belfryClientName, clock: projectRunClock) {
-            registry.noteCreateUnanswered(pin: $0)
-        }
+        guard await !waitedForRunTurn(key, openID) else { return }
+        await waitForRunPlaces()
+        guard pendingStartupOpens[openID] != nil else { return }
+        let opener = runOpener(projectID, on: server)
         let outcome = await serverWork(openID) { await opener.look() }
         await keep(outcome, from: opener, server, in: openID)
+    }
+
+    /// False when `id` has the turn for `key` now. Otherwise it returns once
+    /// another one gave up the turn: everything can be different then.
+    func waitedForRunTurn(_ key: ProjectRunKey, _ id: UUID) async -> Bool {
+        guard !projectRunTurns.take(key, for: id) else { return false }
+        logger.notice("project \(key.projectID, privacy: .public) is being opened already; waiting")
+        await withCheckedContinuation { projectRunTurns.wait(for: key, id, $0) }
+        return true
+    }
+
+    /// An ended Tab that was just closed gives up its place first.
+    func waitForRunPlaces() async {
+        guard let task = runPlaceTask else { return }
+        _ = await RemoteServerDirectory.answer(within: Self.ownBelfryWaitLimit, clock: remoteListWaitClock) { () -> Bool? in
+            await task.value
+            return true
+        }
+    }
+
+    func runOpener(_ projectID: UUID, on server: RemoteServerRef) -> ProjectRunOpener {
+        let registry = remoteTerminalRegistry
+        return ProjectRunOpener(projectID: projectID, server: server, calls: remoteCalls, clientName: belfryClientName, clock: projectRunClock) {
+            registry.noteCreateUnanswered(pin: $0)
+        }
     }
 
     /// Has the server take the Project's older terminals into a run.
@@ -163,7 +176,7 @@ extension AppStateStore {
         pendingStartupOpens[openID]?.serverRun = run
     }
 
-    private func device(on server: RemoteServerRef) async -> DeviceInfo? {
+    func device(on server: RemoteServerRef) async -> DeviceInfo? {
         let calls = remoteCalls
         return await RemoteServerDirectory.answer(within: Self.ownBelfryWaitLimit, clock: remoteListWaitClock) { () -> DeviceInfo? in
             guard case .device(let device)? = try? await calls.call(.device(server.target)) else { return nil }
@@ -311,7 +324,7 @@ extension AppStateStore {
 
     /// Whether some running terminal is another device's, and this Mac may
     /// only watch those.
-    private static func watches(_ run: RunStatus?, _ terminals: [TerminalInfo], device: DeviceInfo?) -> Bool {
+    static func watches(_ run: RunStatus?, _ terminals: [TerminalInfo], device: DeviceInfo?) -> Bool {
         guard let device, !device.permissions.contains("controlOthers") else { return false }
         let creators = run.map { $0.slots.filter { $0.visible && $0.state == .running }.map(\.creator) } ?? terminals.filter(\.isLive).map(\.creator)
         return creators.contains { creator in
@@ -320,13 +333,16 @@ extension AppStateStore {
     }
 
     private func endOpen(_ openID: UUID, on server: RemoteServerRef, outcome: ProjectRunOutcome) {
-        // The next open has the user sign in first.
-        if case .failed(.signInRequired(let needed)) = outcome, !needed.isTemporary {
-            remoteServerDirectory.noteAccount(pin: server.pin, needed.account)
-        }
+        noteSignIn(neededBy: outcome, on: server)
         let name = pendingStartupOpens[openID].flatMap { projectStore.project(id: $0.projectID)?.name } ?? ""
         let problem = ProjectRunProblem.of(outcome, project: name, server: server.name)
         endOpen(openID, with: .failure(problem.map(ProjectOpenError.onServer) ?? .cancelled))
+    }
+
+    /// The next open has the user sign in first.
+    func noteSignIn(neededBy outcome: ProjectRunOutcome, on server: RemoteServerRef) {
+        guard case .failed(.signInRequired(let needed)) = outcome, !needed.isTemporary else { return }
+        remoteServerDirectory.noteAccount(pin: server.pin, needed.account)
     }
 
     /// Whether to show the user `note` about the Session that just opened. What
@@ -342,14 +358,21 @@ extension AppStateStore {
     /// caller has a time limit of its own.
     private func showOpeningSheetSoon(_ openID: UUID, server: RemoteServerRef) {
         guard let open = pendingStartupOpens[openID], !open.fromCli, open.openingSheet == nil else { return }
+        pendingStartupOpens[openID]?.openingSheet = openingSheet(openID, server: server) { [weak self] in
+            self?.pendingStartupOpens[openID].flatMap { self?.projectStore.project(id: $0.projectID)?.name }
+        }
+    }
+
+    /// Shows the sheet of `id` once its server took its time. `name` is the
+    /// Project's, or nil when it is over by then.
+    func openingSheet(_ id: UUID, server: RemoteServerRef, name: @escaping () -> String?) -> Task<Void, Never> {
         let clock = remoteListWaitClock
-        pendingStartupOpens[openID]?.openingSheet = Task {
+        return Task {
             await clock.sleep(for: Self.openingSheetDelay)
-            guard !Task.isCancelled, let open = pendingStartupOpens[openID], let project = projectStore.project(id: open.projectID),
-                  let window = defaultTargetWindow() else { return }
+            guard !Task.isCancelled, let name = name(), let window = defaultTargetWindow() else { return }
             window.pendingProjectOpenings.append(ProjectOpeningRequest(
-                id: openID,
-                title: String(localized: "Opening \u{201C}\(project.name)\u{201D} on \(server.name)\u{2026}",
+                id: id,
+                title: String(localized: "Opening \u{201C}\(name)\u{201D} on \(server.name)\u{2026}",
                               comment: "A Project is opening on a server; the arguments are the Project's and the server's name")))
         }
     }
@@ -357,9 +380,14 @@ extension AppStateStore {
     /// Whether the sheet was up.
     @discardableResult
     func withdrawOpeningSheet(of openID: UUID) -> Bool {
-        var wasUp = false
         pendingStartupOpens[openID]?.openingSheet?.cancel()
         pendingStartupOpens[openID]?.openingSheet = nil
+        return removeOpeningSheet(of: openID)
+    }
+
+    @discardableResult
+    func removeOpeningSheet(of openID: UUID) -> Bool {
+        var wasUp = false
         for window in windows where window.pendingProjectOpenings.contains(where: { $0.id == openID }) {
             window.pendingProjectOpenings.removeAll { $0.id == openID }
             wasUp = true
@@ -370,6 +398,7 @@ extension AppStateStore {
     /// The sheet's Cancel. A sheet that is no longer up is ignored.
     func cancelProjectOpening(requestID: UUID) {
         guard windows.contains(where: { $0.pendingProjectOpenings.contains { $0.id == requestID } }) else { return }
+        cancelProjectAttach(id: requestID)
         cancelProjectOpen(id: requestID)
     }
 }

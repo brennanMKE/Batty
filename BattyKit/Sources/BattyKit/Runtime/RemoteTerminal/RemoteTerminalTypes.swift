@@ -186,7 +186,7 @@ extension TerminalInfo {
 public nonisolated struct RemoteProjectEnd: Sendable, Equatable {
     /// It runs again, with other terminals.
     var isRunningAgain: Bool
-    /// False for a Project that isn't saved any more.
+    /// False for a Project that isn't saved on this Mac.
     var canOpen: Bool
 
     static let ended = RemoteProjectEnd(isRunningAgain: false, canOpen: true)

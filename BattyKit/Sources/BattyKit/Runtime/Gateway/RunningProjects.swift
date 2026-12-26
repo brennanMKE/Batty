@@ -231,6 +231,12 @@ final class RunningProjects {
 
     // MARK: - Forgetting
 
+    /// The server just said that `key` doesn't run.
+    func remove(_ key: ProjectRunKey) {
+        guard answers[key.pin]?.rows.contains(where: { $0.id == key }) == true else { return }
+        answers[key.pin]?.rows.removeAll { $0.id == key }
+    }
+
     /// Forgets the servers that aren't paired any more.
     func dropUnpaired() {
         let pins = Set(servers().map(\.pin))

@@ -197,8 +197,9 @@ extension AppStateStore {
     /// that it isn't running lead to that one now.
     func noteStartedAgain(_ run: SessionRun) {
         for session in windows.flatMap(\.sessions) where session.projectID == run.projectID && session.run?.runID != run.runID {
-            for tab in session.tree.allPanes.flatMap(\.tabs) where tab.remote?.server.pin == run.pin && tab.remote?.projectEnd == .ended {
-                tab.remote?.noteProjectEnd(.startedAgain)
+            for tab in session.tree.allPanes.flatMap(\.tabs) where tab.remote?.server.pin == run.pin {
+                guard let end = tab.remote?.projectEnd, !end.isRunningAgain else { continue }
+                tab.remote?.noteProjectEnd(RemoteProjectEnd(isRunningAgain: true, canOpen: end.canOpen))
             }
         }
     }

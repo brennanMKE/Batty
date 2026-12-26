@@ -547,14 +547,17 @@ struct RunSessionActionTests {
         #expect(!w.store.windows.flatMap(\.sessions).contains { $0.projectID == copy.id })
     }
 
-    /// Nothing is left that the terminals could be kept for.
-    @Test func withoutItsProjectTheSessionJoinsTheNewOne() throws {
+    /// Deleted here, it still runs, and can be attached again (#1133). Once it is over there is nothing left to keep.
+    @Test func withoutItsProjectTheSessionJoinsTheNewOneOnceItsRunIsOver() throws {
         let w = try World()
         defer { w.tearDown() }
         let session = try w.attach([Fixtures.running("a")], [Self.info("t-a", "build")])
         try w.store.projectStore.delete(id: w.id)
-        let copy = try saveAs("Copy", session, w)
-        #expect(session.projectID == copy.id && session.run == nil)
+        _ = try saveAs("Copy", session, w)
+        #expect(session.projectID == w.id && session.run?.runID == "run")
+        for tab in tabs(session) { tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t-a", connection: .ended(exitCode: 0))) }
+        let second = try saveAs("Second", session, w)
+        #expect(session.projectID == second.id && session.run == nil)
     }
 
     // MARK: - An added Tab and a saved one that isn't running

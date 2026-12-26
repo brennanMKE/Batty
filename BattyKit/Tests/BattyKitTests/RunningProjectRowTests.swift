@@ -23,8 +23,8 @@ struct RunningProjectRowTests {
             Self.id.uppercased(), color: "#7f52ff", icon: RunIcon(symbol: "hammer.fill"),
             connected: [RunConnection(controlledBy: .device(name: "MacBook", keyHash: "k"), name: "MacBook", slots: ["a"])])).first)
         #expect(row.id == ProjectRunKey(projectID: try #require(UUID(uuidString: Self.id)), pin: "aa11") && row.runID == "run")
-        #expect(row.name == "Batty" && row.customColorHex == "#7F52FF" && row.runningTerminals == 2 && !row.isEnding)
-        #expect(ProjectAppearance.systemName(symbol: row.symbol, customName: row.customSymbolName) == "hammer.fill")
+        #expect(row.name == "Batty" && row.look.customColorHex == "#7F52FF" && row.runningTerminals == 2 && !row.isEnding)
+        #expect(ProjectAppearance.systemName(symbol: row.look.symbol, customName: row.look.customSymbolName) == "hammer.fill")
         #expect(row.controllers == [.init(name: "MacBook", keyHash: "k")])
         #expect(rows(Self.run(state: .ending)).map(\.isEnding) == [true])
     }
@@ -51,9 +51,9 @@ struct RunningProjectRowTests {
     @Test func anUnknownSymbolOrColorGetsTheDefault() {
         for color in ["7F52FF", "red", "#12345", "#1234567", "#\u{FF11}23456", " #12345", ""] {
             let row = rows(Self.run(color: color)).first
-            #expect(row?.color == .blue && row?.customColorHex == nil, "\(color)")
+            #expect(row?.look.color == .blue && row?.look.customColorHex == nil, "\(color)")
         }
-        func symbol(_ icon: RunIcon?) -> String? { rows(Self.run(icon: icon)).first.map { ProjectAppearance.systemName(symbol: $0.symbol, customName: $0.customSymbolName) } }
+        func symbol(_ icon: RunIcon?) -> String? { rows(Self.run(icon: icon)).first.map { ProjectAppearance.systemName(symbol: $0.look.symbol, customName: $0.look.customSymbolName) } }
         #expect(symbol(RunIcon(symbol: "no.such.symbol", fallback: "bolt.horizontal")) == "bolt.horizontal")
         let standard = ProjectSymbol.default.resolvedSystemName
         #expect(symbol(RunIcon(symbol: "no.such.symbol", fallback: "nor.this")) == standard)

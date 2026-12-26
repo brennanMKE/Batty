@@ -7,7 +7,8 @@ extension AppStateStore {
     /// touching its terminals: link, symbol, name, color, Theme, mute and
     /// every background level. Nil when that Session has closed. One that shows
     /// a running Project stays that Project's, whose terminals it has: `project`
-    /// is then a separate one that doesn't run.
+    /// is then a separate one that doesn't run. One whose Project isn't saved
+    /// here goes over to `project` once it shows nothing of it that can still run.
     @discardableResult
     func linkSession(_ source: ProjectSessionSource, to project: Project) -> SessionRuntime? {
         linkSession(source, to: project, isDark: NSApp?.effectiveAppearance.isDark ?? true)
@@ -20,7 +21,8 @@ extension AppStateStore {
         else { return nil }
         // Already linked: `applyProjectSave` brought it up to date.
         guard session.projectID != project.id else { return session }
-        if session.run != nil, let own = session.projectID, projectStore.project(id: own) != nil {
+        if let own = session.projectID,
+           projectStore.project(id: own) != nil ? session.run != nil : showsRunningProject(session) {
             reconcileSharedImage(of: project)
             return session
         }

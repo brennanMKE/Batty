@@ -143,6 +143,34 @@ extension ProjectRunProblem {
             text: String(localized: "Open it again to start it."))
     }
 
+    // MARK: - Attach, which never starts anything
+
+    /// Why an attach to `project` ended with `outcome`. Nil for one that shows
+    /// terminals, and for a cancelled one. `isSaved`: this Mac has the Project.
+    static func ofAttach(_ outcome: ProjectRunOutcome, project: String, server: String, isSaved: Bool) -> ProjectRunProblem? {
+        switch outcome {
+        case .notRunning, .noRuns, .watchOnly([], .unprovenTerminals): notRunning(project: project, server: server, isSaved: isSaved)
+        // Settings don't list it any more.
+        case .failed(.notPaired):
+            ProjectRunProblem(
+                title: String(localized: "This Mac isn't paired with \(server)."),
+                text: "\(nothingDone) \(String(localized: "You can pair them again in Settings, under Remote Terminals.", comment: "Attaching to a running Project failed, since its server was unpaired"))")
+        default: of(outcome, project: project, server: server)
+        }
+    }
+
+    static func notRunning(project: String, server: String, isSaved: Bool) -> ProjectRunProblem {
+        ProjectRunProblem(
+            title: String(localized: "\u{201C}\(project)\u{201D} isn't running on \(server) any more.", comment: "Attaching to a running Project failed; the arguments are the Project's and the server's name"),
+            text: isSaved
+                ? String(localized: "Nothing was started. Open the Project to start it.")
+                : String(localized: "Nothing was started. Start it on a Mac that has this Project.", comment: "Attaching to a Project that isn't saved on this Mac failed, since it ended"))
+    }
+
+    static func attachNotShown(server: String) -> ProjectRunProblem {
+        ProjectRunProblem(title: notShown(server: server).title, text: String(localized: "Nothing was started."), step: .tryAgain)
+    }
+
     /// It started, or runs, and there is no Session to show it.
     static func notShown(server: String) -> ProjectRunProblem {
         ProjectRunProblem(

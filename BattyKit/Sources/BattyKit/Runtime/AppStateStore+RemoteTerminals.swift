@@ -145,7 +145,9 @@ extension AppStateStore {
         if let projectID = session?.projectID, home?.pin == pick.pin || run != nil {
             labels[ProjectSlotRequest.projectLabel] = projectID.uuidString.lowercased()
             if let run, let runSlot { labels = RunJoin.labels(run, slot: runSlot) }
-            tags = projectStore.project(id: projectID).map { BelfryTerminalTags.project(named: $0.name) } ?? []
+            // One that only runs there has the name that the server gave.
+            let name = projectStore.project(id: projectID)?.name ?? (run == nil ? nil : session?.projectBase(for: projectID)?.name)
+            tags = name.map { BelfryTerminalTags.project(named: $0) } ?? []
         }
         let spec = remoteTabSpecFactory(pick, .create(workingDirectory: folder, command: nil, labels: labels, tags: tags))
         let tab: TabRuntime?

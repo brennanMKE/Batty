@@ -82,6 +82,34 @@ extension AppStateStore {
         return spec
     }
 
+    /// The Tabs of `session` on terminals of the running Project that it shows.
+    private func runTabs(of session: SessionRuntime) -> [TabRuntime] {
+        guard let pin = session.run?.pin ?? session.runPlace?.pin else { return [] }
+        return session.tree.allPanes.flatMap(\.tabs).filter { tab in
+            tab.remote?.server.pin == pin && (session.run == nil || tab.runSlot != nil || tab.remoteBridge?.isRunMember == true)
+        }
+    }
+
+    /// Whether `session` has a Tab on what runs of its Project, or one that may
+    /// be: also while its Tabs of the last launch wait for their servers.
+    func showsRunningProject(_ session: SessionRuntime) -> Bool {
+        session.showsWhatRuns && !isRunOver(session)
+            && (!runTabs(of: session).isEmpty || heldRemoteLayout?.holds(sessionID: session.id) == true)
+    }
+
+    /// Whether what `session` shows of a running Project is certainly over:
+    /// each of its terminals ended, or the server said so of the Project.
+    func isRunOver(_ session: SessionRuntime) -> Bool {
+        let members = runTabs(of: session)
+        return !members.isEmpty && members.allSatisfy { tab in
+            switch tab.remote?.connection {
+            case .live: false
+            case .ended, .stopped(.gone): true
+            default: tab.remote?.projectEnd != nil
+            }
+        }
+    }
+
     func mark(_ tab: TabRuntime, as member: RunMember) {
         member.session.runClosed?.remove(member.terminalID)
         tab.runSlot = member.slot

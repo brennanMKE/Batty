@@ -52,11 +52,15 @@ extension AppStateStore {
     /// terminals of a start sent here, and gives the Tabs their saved look.
     /// `folders` are the answers for `projectFolders(for:)`, as in `openProject`.
     ///
+    /// `unsaved` stands in for a Project that this Mac doesn't have saved
+    /// (`RunningProjectLook.project`). Nothing of it is stored.
+    ///
     /// Afterwards the Session is compared, on an Update, with what is shown
     /// here and not with the saved Panes and Tabs: one that isn't running
     /// wasn't closed by the user.
     func attachSession(
         id projectID: UUID,
+        unsaved: Project? = nil,
         pin: String,
         run: RunStatus?,
         terminals: [TerminalInfo],
@@ -67,7 +71,7 @@ extension AppStateStore {
         canSplit: () -> Bool = { true },
         fromCli: Bool = false
     ) throws -> RunAttachResult {
-        guard let project = projectStore.project(id: projectID) else { throw ProjectOpenError.unknownProject(projectID) }
+        guard let project = projectStore.project(id: projectID) ?? unsaved else { throw ProjectOpenError.unknownProject(projectID) }
         // A name that only the program set must never reach a Tab's own title.
         let infos = Dictionary(terminals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let slots = run.map { run in
@@ -187,6 +191,8 @@ extension AppStateStore {
         let session = makeProjectSession(
             of: project, opened: built.opened, cachedDigests: cachedDigests, tree: built.tree, tabProblem: tabProblem,
             openTarget: openTarget, onServer: onServer, in: target, fromCli: fromCli)
+        // Once it is saved here, it can open somewhere else.
+        if projectStore.project(id: projectID) == nil { session.remoteOverride = remote }
         session.showsWhatRuns = true
         session.runPlace = SessionRunPlace(pin: pin, folder: run.flatMap { RemoteCreateRule.nonEmpty($0.snapshot.folder) } ?? remote.rootPath)
         if let run { session.run = SessionRun(pin: pin, projectID: projectID, runID: run.id) }

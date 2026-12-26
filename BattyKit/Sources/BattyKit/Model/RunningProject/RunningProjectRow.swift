@@ -16,23 +16,16 @@ struct RunningProjectRow: Equatable, Identifiable {
 
     /// As many as a server keeps.
     static let most = ProjectRuns.maxRuns
-    /// No SF Symbol's name is as long.
-    private static let longestSymbolName = 128
 
     /// The same Project can run on two servers.
     var id: ProjectRunKey
     var runID: String
-    /// Nil when the server gave none that can be shown.
-    var givenName: String?
-    var color: SessionColor
-    var customColorHex: String?
-    var symbol: ProjectSymbol
-    var customSymbolName: String?
+    var look: RunningProjectLook
     var isEnding: Bool
     var runningTerminals: Int
     var controllers: [Controller]
 
-    var name: String { givenName ?? String(localized: "Unnamed Project", comment: "A Project that runs on a server, whose name can't be shown") }
+    var name: String { look.name }
 
     /// The Projects that run on the server `pin`, one row each, by name. One
     /// that is over, or has no running terminal, has none.
@@ -56,10 +49,7 @@ struct RunningProjectRow: Equatable, Identifiable {
     private init(_ run: RunSummary, id: ProjectRunKey) {
         self.id = id
         runID = run.id
-        givenName = RunText.name(run.name)
-        (color, customColorHex) = ProjectAppearance.resolve(color: .blue, customHex: run.color.flatMap(Self.hex))
-        let symbolName = [run.icon?.symbol, run.icon?.fallback].compactMap(\.self).first { $0.utf8.count <= Self.longestSymbolName && ProjectSymbol.exists($0) }
-        (symbol, customSymbolName) = ProjectAppearance.resolve(symbol: .default, customName: symbolName)
+        look = RunningProjectLook(name: run.name, color: run.color, icon: run.icon)
         isEnding = run.state == .ending
         runningTerminals = run.members.running
         controllers = (run.connected ?? []).compactMap { connection in
@@ -68,10 +58,5 @@ struct RunningProjectRow: Equatable, Identifiable {
                 return Controller(name: name, keyHash: key)
             }
         }
-    }
-
-    /// Only `#RRGGBB`, as Belfry's format has it.
-    private static func hex(_ text: String) -> String? {
-        text.utf8.count == 7 && text.hasPrefix("#") ? ProjectAppearance.normalizedHex(text) : nil
     }
 }

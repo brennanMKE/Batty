@@ -477,24 +477,29 @@ extension AppStateStore {
         withdrawOpeningSheet(of: openID)
         projectRunTurns.leave(openID)
         logger.notice("requestOpenProject: \(server.logLabel, privacy: .public) needs a recent sign-in; asking it first")
-        let calls = remoteCalls
-        let info = await RemoteServerDirectory.answer(within: Self.serverListWaitLimit, clock: remoteListWaitClock) { () -> ServerInfo? in
-            guard case .info(let info)? = try? await calls.call(.info(server.target)) else { return nil }
-            return info
-        }
-        guard pendingStartupOpens[openID] != nil else { return false }
-        if let info {
-            remoteServerDirectory.noteAccount(pin: server.pin, info.account)
-            guard await ensureRecentSignIn(server: server) else {
-                endOpen(openID, with: .failure(ProjectOpenError.cancelled))
-                return false
-            }
+        guard await signInIfAsked(on: server, stillWanted: { pendingStartupOpens[openID] != nil }) else {
+            endOpen(openID, with: .failure(ProjectOpenError.cancelled))
+            return false
         }
         pendingStartupOpens[openID]?.isPastSignIn = true
         pendingStartupOpens[openID]?.serverRun = nil
         // The page may have been up for long; another Mac may have started it.
         if pendingStartupOpens[openID]?.ownBelfry?.state == .notRunning { pendingStartupOpens[openID]?.ownBelfry = nil }
         return pendingStartupOpens[openID] != nil
+    }
+
+    /// False when the user didn't sign in, or it isn't wanted any more. A server
+    /// that says nothing gets no page.
+    func signInIfAsked(on server: RemoteServerRef, stillWanted: () -> Bool) async -> Bool {
+        let calls = remoteCalls
+        let info = await RemoteServerDirectory.answer(within: Self.serverListWaitLimit, clock: remoteListWaitClock) { () -> ServerInfo? in
+            guard case .info(let info)? = try? await calls.call(.info(server.target)) else { return nil }
+            return info
+        }
+        guard stillWanted() else { return false }
+        guard let info else { return true }
+        remoteServerDirectory.noteAccount(pin: server.pin, info.account)
+        return await ensureRecentSignIn(server: server)
     }
 
     private func askAboutRunning(_ openID: UUID, project: Project) {

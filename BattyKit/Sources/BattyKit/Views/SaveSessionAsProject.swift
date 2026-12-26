@@ -93,6 +93,10 @@ enum SaveSessionAsProject {
             let resolved = ProjectAppearance.resolve(symbol: draft.symbol, customName: symbolName)
             draft.symbol = resolved.symbol
             draft.customSymbolName = resolved.customName
+        } else if session.showsWhatRuns, let id = session.projectID, projectStore.project(id: id) == nil {
+            // No saved Project has it.
+            draft.symbol = session.projectSymbol ?? draft.symbol
+            draft.customSymbolName = session.projectSymbolName
         }
         captureState(of: session, capture: captured, into: &draft, stored: nil, store: store)
         draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)

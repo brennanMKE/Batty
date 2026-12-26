@@ -456,6 +456,10 @@ public final class AppStateStore {
     @ObservationIgnored var pendingStartupOpens: [UUID: PendingStartupOpen] = [:]
     /// Opens of one Project on one server go one at a time.
     @ObservationIgnored var projectRunTurns = ProjectRunTurns()
+    /// Every attach that `requestAttach` has started and that hasn't ended.
+    @ObservationIgnored var pendingProjectAttaches: [UUID: PendingProjectAttach] = [:]
+    /// The last attach; tests await it.
+    @ObservationIgnored var projectAttachTask: Task<Void, Never>?
     /// The lasting notes about each Project's Sessions that the user has seen.
     @ObservationIgnored var shownProjectNotes: [UUID: Set<String>] = [:]
     /// Limits each question and start that an open sends to its server. Tests
@@ -2405,6 +2409,7 @@ public final class AppStateStore {
         activateWindow(window)
         let event = WatchEventPayload(type: "session_focused", sessionID: existing.id, fromCli: fromCli)
         AppEventWatcher.shared.send(eventType: event.type, payload: event)
+        guard projectStore.project(id: project.id) != nil else { return existing }
         recordProjectOpen(projectStore, id: project.id)
         reconcileSharedImage(of: project)
         if !project.tabImages.isEmpty { requestTabImages(for: resolveTabImages(of: project).project) }
@@ -2457,6 +2462,8 @@ public final class AppStateStore {
         if fromCli || auxiliaryWindowIsKey { activateWindow(target) }
         let event = WatchEventPayload(type: "session_created", sessionID: session.id, fromCli: fromCli)
         AppEventWatcher.shared.send(eventType: event.type, payload: event)
+        // One that only runs on a server isn't saved here.
+        guard projectStore.project(id: project.id) != nil else { return session }
         recordProjectOpen(projectStore, id: project.id)
         reconcileSharedImage(of: project)
         if !opened.tabImages.isEmpty { requestTabImages(for: opened, touching: cachedDigests) }

@@ -127,6 +127,34 @@ enum ProjectOpenPresenter {
         })
     }
 
+    /// Shows what runs of a Project on a server, or says why there is nothing to
+    /// show. Starts nothing, also when the user chooses Try Again.
+    static func attach(
+        _ key: ProjectRunKey,
+        in store: AppStateStore,
+        showProblem: @escaping ProblemAlert = problemAlert,
+        showError: @escaping @MainActor (Error) -> Void = { showErrorAlert($0) }
+    ) {
+        // A second click while the first one waits: it shows its problem once.
+        guard !store.pendingProjectAttaches.contains(where: { $0.value.key == key }) else { return }
+        store.requestAttach(key) { result in
+            switch result {
+            case .success(let opened):
+                if let note = opened.note, store.shouldShow(note, of: key.projectID) { showProblem(note) { _ in } }
+            case .failure(ProjectOpenError.onServer(let problem)):
+                logger.error("attach failed: \(problem.title, privacy: .public)")
+                showProblem(problem) { answer in
+                    guard answer == .tryAgain else { return }
+                    attach(key, in: store, showProblem: showProblem, showError: showError)
+                }
+            case .failure(let error):
+                guard shouldAlert(for: error) else { return }
+                logger.error("attach failed: \(error.localizedDescription, privacy: .public)")
+                showError(error)
+            }
+        }
+    }
+
     /// Reads the file again: the Project may have changed while the panel was open.
     private static func setRootFolder(_ url: URL, ofProject id: UUID, in store: AppStateStore) throws {
         store.projectStore.retryLoadIfNeeded()
