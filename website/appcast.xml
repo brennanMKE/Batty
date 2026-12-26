@@ -27,6 +27,25 @@
         Newest item must come first — Sparkle ranks by sparkle:version.
     -->
     <item>
+      <title>1.6.8</title>
+      <pubDate>Sat, 26 Dec 2026 00:00:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://batty.sstools.co/changelog.html#v1-6-8</sparkle:releaseNotesLink>
+      <description><![CDATA[
+        <h2>Watch your remote terminals again</h2>
+        <p>A remote terminal you only watch shows its screen again. Since 1.6.0 the Tab stayed empty until you chose <strong>Take Control</strong>.</p>
+        <p>A Project's background image is now one picture behind all its Panes. It no longer repeats in each terminal, and Git Status, Process Status, System Metrics, LM Studio Dashboard and Logs let it through. Projects with an image look different after this update.</p>
+        <p><strong>Updating from 1.6.6 or earlier:</strong> quit programs that matter first. The old terminal helper still leads this one update, and in a very rare case running terminals could end.</p>
+      ]]></description>
+      <enclosure
+        url="https://batty.sstools.co/downloads/Batty-1.6.8.dmg"
+        sparkle:version="202612260928"
+        sparkle:shortVersionString="1.6.8"
+        sparkle:edSignature="I1BgOYgPXow57o1EHkWQPeWo6ZhDvCcDCl9JB3RUW1jdVQEVPHcVLNdBwFTB6w1japlSkv/zmoLrcQE/fBjiAA=="
+        length="58701451"
+        type="application/octet-stream" />
+    </item>
+    <item>
       <title>1.6.7</title>
       <pubDate>Sat, 26 Dec 2026 07:11:00 +0000</pubDate>
       <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
