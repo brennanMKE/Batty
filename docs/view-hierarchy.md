@@ -271,7 +271,9 @@ and kill the shell. The persistent-host design moves ownership of the
   reach `surfaceMetricsChanged(_:forTabID:)`, both from events; only
   those two change the observer's font (Scale to Fit), never
   `reportFrame`. A layer border draws the hairline, so no subview or
-  overlay is added; `PaneView` fills the margin behind the host.
+  overlay is added. The margin around the grid needs no fill:
+  `SessionDetailView`'s backdrop, behind the host, shows through it. A
+  fill in `PaneView` covers the terminal instead (#1313).
 - The store records every released tab id and refuses to create a view
   or record a frame or shown state for it again. SwiftUI can evaluate a closing
   Pane's placeholder `body` after the close, and without that refusal it
@@ -333,20 +335,29 @@ multi-window topology; they do not change single-window behavior.
   through `setTabShown(_:forTabID:)`, not through representable updates.
 
 - **The placeholder is empty by design.** Don't put SwiftUI content
-  inside `TerminalPlaceholderView` expecting it to overlay the
-  terminal — SwiftUI inside the placeholder draws *behind* the
-  terminal because the host is `ZStack`'ed at the SwiftUI level above
-  the per-session chrome. Pane overlays (bell flash, focus border)
-  live in `PaneView`, not the placeholder.
+  inside `TerminalPlaceholderView`. Pane overlays (bell flash, focus
+  border) live in `PaneView`, not the placeholder.
+
+- **Everything a `PaneView` draws is over the terminal, its
+  `.background` too.** `TerminalHostInstaller` is the first child of
+  `SessionDetailView`'s `ZStack`, so the host is behind every
+  `SplitContainerView`. An opaque fill anywhere in the terminal
+  rectangle of a `PaneView`, the placeholder or a split hides the
+  terminal, while its text still reads correctly from the surface: a
+  Theme fill behind the placeholder made every observing Tab blank
+  (#1313). What must be behind the terminals goes in the `.background`
+  of `SessionDetailView`'s `ZStack`. `ObserverPictureTests` checks the
+  pixels.
 
 - **AppKit-on-top means AppKit owns AppKit-level event registration.**
   AppKit's drag-and-drop dispatch (and any other registration-keyed
   event path) walks the deepest NSView at the cursor whose
   `registerForDraggedTypes` includes a matching type. It does **not**
   fall through to a SwiftUI sibling underneath an opaque AppKit
-  subview — `hitTest` and drag dispatch use different paths. The host
-  and its `AppTerminalView` subviews sit on top of the SwiftUI
-  placeholder, so anything that goes through AppKit registration
+  subview — `hitTest` and drag dispatch use different paths. The
+  SwiftUI placeholder is clear and registers for nothing, so the host
+  and its `AppTerminalView` subviews get these events although SwiftUI
+  draws them first, and anything that goes through AppKit registration
   (drops, services menu, drag sources, etc.) must be registered on
   `TerminalHostView` itself, not on a SwiftUI `.onDrop` modifier on
   the placeholder. The fix for `#0102` adds `registerForDraggedTypes`

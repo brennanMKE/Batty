@@ -19,8 +19,8 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
     /// Waits for the toolbar item (the gate is open and the server answered),
     /// then opens the popover.
     @MainActor
-    private func launchAndOpen(scenario: String) -> XCUIApplication {
-        let app = BattyUITestHarness.launchBattyWithRemoteServer(scenario: scenario)
+    private func launchAndOpen(scenario: String, extraArguments: [String] = []) -> XCUIApplication {
+        let app = BattyUITestHarness.launchBattyWithRemoteServer(scenario: scenario, extraArguments: extraArguments)
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10))
         XCTAssertTrue(window.buttons["toolbar.remote-terminals"].waitForExistence(timeout: 15), "the Remote Terminals toolbar item shows")
@@ -108,7 +108,10 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
 
     @MainActor
     func testATerminalStartedFromAnotherOpensToWatchAndOffersTakeControl() throws {
-        let app = launchAndOpen(scenario: "started-from-terminal")
+        // Only a Theme colors what is around the terminal.
+        let app = launchAndOpen(scenario: "started-from-terminal", extraArguments: [
+            "-co.sstools.Batty.themeName.dark", "Dracula", "-co.sstools.Batty.themeName.light", "Dracula"
+        ])
         defer { app.terminate() }
 
         XCTAssertTrue(element("remote-terminals.group.needsYou", in: app).waitForExistence(timeout: 10), "it is listed under Needs You without Show All")
@@ -127,12 +130,37 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
                 .firstMatch.waitForExistence(timeout: 10)
         }
         XCTAssertTrue(shows("observing"), "the Tab only watches")
+        let terminal = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'pane-terminal.'")).firstMatch
+        XCTAssertTrue(terminal.waitForExistence(timeout: 5))
+        let drawn = waitFor({ self.isDrawn(terminal) }, timeout: 10)
+        keepScreenshot("observing")
+        XCTAssertTrue(drawn, "the observed terminal is one flat color")
 
         chip.rightClick()
         let takeControl = app.menuItems["Take Control"].firstMatch
         XCTAssertTrue(takeControl.waitForExistence(timeout: 5), "the Tab offers Take Control")
         takeControl.click()
         XCTAssertTrue(shows("controller"), "after Take Control this Mac controls it")
+    }
+
+    /// Whether the left half of `terminal`, which has no notice over it, shows more than one
+    /// color: the text and the hairline around the server's grid.
+    @MainActor
+    private func isDrawn(_ terminal: XCUIElement) -> Bool {
+        guard let image = terminal.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let half = image.cropping(to: CGRect(x: 0, y: 0, width: image.width / 2, height: image.height)) else { return false }
+        let width = half.width, height = half.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(
+            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        context.draw(half, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let margin = (height / 2 * width + 8) * 4
+        let inked = stride(from: 0, to: pixels.count, by: 4).count { offset in
+            (0 ..< 3).contains { abs(Int(pixels[offset + $0]) - Int(pixels[margin + $0])) > 48 }
+        }
+        return Double(inked) > 0.0005 * Double(width * height)
     }
 
     @MainActor
