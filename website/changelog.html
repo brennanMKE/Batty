@@ -15,6 +15,32 @@
         <h1>Changelog</h1>
     </header>
     <main class="changelog">
+        <article id="v1-6-8">
+            <h2>1.6.8 — 2026-12-26</h2>
+            <p class="meta">Watching a remote terminal shows its screen again, and a Project's background image is one picture behind all its Panes.</p>
+            <p><strong>Updating from 1.6.6 or earlier:</strong> quit programs that matter before you update, because the old terminal
+            helper still leads this one update, and in a very rare case running terminals could end.</p>
+            <h3>New</h3>
+            <ul>
+                <li><strong>A Project's background image is one picture behind all its Panes.</strong> It no longer
+                repeats in each terminal, and it doesn't move when you split or resize Panes. The same goes for
+                <strong>Set Session Background…</strong>. Projects with an image look different after this update.
+                To give one Pane its own picture, set a background on that Pane. The image from Settings →
+                Appearance is drawn in each terminal, as before. (#1240)</li>
+                <li><strong>Git Status, Process Status, System Metrics, LM Studio Dashboard and Logs let that
+                picture through.</strong> They keep enough of their own color for most text to stay readable, and
+                stay solid with Reduce Transparency on. (#1241)</li>
+            </ul>
+            <h3>Fixes</h3>
+            <ul>
+                <li><strong>A remote terminal you only watch is no longer blank.</strong> After
+                <strong>Observe</strong> or <strong>Observe Only</strong>, the Tab showed only the Theme's color
+                until you chose <strong>Take Control</strong>. This has been so since Batty 1.6.0. The terminal
+                itself kept running. (#1313)</li>
+                <li><strong>Less memory for background images.</strong> Batty keeps one copy of a Project's image
+                instead of one for each Tab. (#1240)</li>
+            </ul>
+        </article>
         <article id="v1-6-7">
             <h2>1.6.7 — 2026-12-25</h2>
             <p class="meta">Terminals survive sleep, a damaged layout and more, full Tab bars scroll, and slow disks no longer freeze Batty.</p>
