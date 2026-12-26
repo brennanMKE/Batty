@@ -29,6 +29,8 @@ final class RemoteRegistryFixture {
     var accounted: Set<String> = []
     /// Asked in place of `calls`.
     var heldCalls: (any GatewayCalling)?
+    /// Pushes lists where a server's `capabilities` say so.
+    var data: FakeRemoteData?
 
     init(servers: [RemoteServerRef] = [gordon], defaults: TestDefaults = TestDefaults()) {
         self.servers = servers
@@ -52,7 +54,9 @@ final class RemoteRegistryFixture {
             now: { [unowned self] in now },
             uptime: { [clock] in clock.now.timeIntervalSince1970 },
             wakeCenter: wake,
-            clientName: "batty"
+            clientName: "batty",
+            data: data,
+            noteInfo: { [unowned self] pin, info in capabilities[pin] = info.capabilities }
         )
     }
 
@@ -1156,7 +1160,7 @@ struct RemoteTerminalDropWarningTests {
 }
 
 /// Holds the first list, or the first call of `kind`, until the test releases it.
-private nonisolated final class HeldListCalls: GatewayCalling, @unchecked Sendable {
+nonisolated final class HeldListCalls: GatewayCalling, @unchecked Sendable {
     let inner: FakeTargetedGatewayCalls
     let asked = AsyncMailbox<Bool>()
     let release = AsyncMailbox<Bool>()

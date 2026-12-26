@@ -278,6 +278,19 @@ struct RemoteServerDirectoryTests {
         #expect(directory.createDenied.isEmpty)
     }
 
+    @Test func anUpdatedServersInfoCounts() {
+        let directory = directory()
+        directory.replace(with: [Self.withCapabilities(RemoteCreateFixture.gordon, ["terminals.status"])])
+        func note(_ capabilities: [String]?, pin: String = "aa11") {
+            directory.noteInfo(pin: pin, ServerInfo(name: "gordon", serverVersion: "0.4.5", keyHash: pin, capabilities: capabilities))
+        }
+        note(["terminals.status", "terminals/1"])
+        #expect(directory.capabilities == ["aa11": ["terminals.status", "terminals/1"]])
+        note(nil)
+        note(["host/1"], pin: "cc33")
+        #expect(directory.capabilities == ["aa11": ["terminals.status", "terminals/1"]])
+    }
+
     private static func withCapabilities(_ server: GatewayPairedServer, _ capabilities: [String]?) -> GatewayPairedServer {
         var server = server
         server.details = GatewayServerDetails(serverVersion: "1", platform: nil, capabilities: capabilities, learnedAt: .distantPast)

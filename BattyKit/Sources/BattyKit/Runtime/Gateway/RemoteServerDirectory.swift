@@ -348,6 +348,12 @@ public final class RemoteServerDirectory {
         accounts[pin] = account
     }
 
+    /// What the server just said of itself; it can be newer than the list of paired servers.
+    func noteInfo(pin: String, _ info: ServerInfo) {
+        guard servers.contains(where: { $0.pin == pin }), let offered = info.capabilities else { return }
+        capabilities[pin] = offered
+    }
+
     func noteAccess(pin: String, access: RemoteServerAccess) {
         if let account = access.account { accounts[pin] = account }
         var denied = createDenied

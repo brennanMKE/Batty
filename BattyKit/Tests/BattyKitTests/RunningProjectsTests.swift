@@ -262,7 +262,7 @@ struct RunningProjectsTests {
         for _ in 0..<5 { await w.poll(["aa11", "bb22"]) }
         w.registry.noteWake()
         await awaitTaskBounded(w.registry.eventTask)
-        #expect(w.asked.isEmpty && Set(w.calls.kinds) == ["terminals", "device"])
+        #expect(w.asked.isEmpty && Set(w.calls.kinds).subtracting(["info"]) == ["terminals", "device"])
         #expect(w.projects.server("aa11") == nil, "not asked is not the same as nothing runs")
         #expect(w.waits.pendingCount == 0)
     }

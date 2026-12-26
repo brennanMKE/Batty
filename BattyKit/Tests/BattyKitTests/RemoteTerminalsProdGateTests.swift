@@ -120,6 +120,30 @@ struct RemoteTerminalsProdGateTests {
         #expect(registry.pollTask == nil)
     }
 
+    /// `GatewayRemoteData.subscribe` is the gate for pushed lists; the registry's own comes before it.
+    @Test func withTheGateClosedNoFeedIsOpened() async {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let data = FakeRemoteData()
+        f.data = data
+        f.capabilities = ["aa11": [RemoteTerminalListFeed.capability]]
+        f.openTabs = [OpenRemoteTab(pin: "aa11", terminalID: "t1", tabID: UUID(), isController: true)]
+        f.gate = false
+        let registry = f.registry()
+        registry.start()
+        registry.noteWake()
+        await registry.refreshWhileOpen()
+        #expect(registry.feeds.isEmpty && data.subscribes.isEmpty && f.calls.calls.isEmpty)
+        // Remote views off alone: asked as before.
+        f.gate = true
+        data.gateOpen = false
+        f.device()
+        f.terminals([RemoteRegistryFixture.terminal("t1")])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.feeds.isEmpty && f.terminalCalls() == 1 && registry.pollTask != nil)
+        registry.stop()
+    }
+
     @Test func prodSettingsModelRegistersNothingUntilTurnedOn() {
         let testDefaults = TestDefaults()
         defer { testDefaults.tearDown() }

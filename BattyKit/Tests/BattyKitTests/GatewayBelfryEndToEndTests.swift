@@ -84,6 +84,18 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     let typesInput: Bool
     /// Listed as `terminals.input.paste`. A test says with `leaveUntyped` what wasn't pasted.
     var pastesInput: Bool { typesInput }
+    /// Belfry then offers `terminals/1` (`TerminalsDataService`).
+    let reportsTerminalChanges: Bool
+    private var changeWatchers: [AsyncStream<Void>.Continuation] = []
+
+    func terminalChanges() async -> AsyncStream<Void> {
+        let (changes, change) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        lock.withLock { changeWatchers.append(change) }
+        return changes
+    }
+
+    private func reportChange() { lock.withLock { changeWatchers }.forEach { $0.yield() } }
+
     /// Each create, once its terminal is in the list.
     let created = AsyncMailbox<String>()
     /// Each attachment made, for a test to await.
@@ -119,7 +131,9 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
         lock.withLock { answerGate = gate }
     }
 
-    init(tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, typesInput: Bool = false, namesControllerStreams: Bool = false) {
+    init(tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, typesInput: Bool = false, namesControllerStreams: Bool = false,
+         reportsTerminalChanges: Bool = false) {
+        self.reportsTerminalChanges = reportsTerminalChanges
         self.typesInput = typesInput
         self.namesControllerStreams = namesControllerStreams
         self.tracksOutputOffsets = tracksOutputOffsets
@@ -238,6 +252,7 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
 
     func change(_ id: String, _ body: (inout TerminalInfo) -> Void) {
         lock.withLock { if let index = list.firstIndex(where: { $0.id == id }) { body(&list[index]) } }
+        reportChange()
     }
 
     func terminate(_ id: String, by client: ClientIdentity) async throws {
@@ -257,6 +272,7 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
             guard list[index].state != .running else { throw PTYProviderError.conflict("terminal \(id) is still running") }
             list.remove(at: index)
         }
+        reportChange()
     }
 
     /// A controller attach demotes the terminal's earlier controller.
@@ -373,10 +389,10 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
          dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, account: AccountBinding? = nil,
          instanceID: String? = nil, limiterNow: (@Sendable () -> Date)? = nil, runs: Bool = false, runsFile: URL? = nil,
          namesControllerStreams: Bool = false, after: EndToEndHarness? = nil, keepsTerminals: Bool = false,
-         runsNow: @escaping @Sendable () -> Date = { Date() }) async throws {
+         runsNow: @escaping @Sendable () -> Date = { Date() }, provider ownProvider: InMemoryTestPTYProvider? = nil) async throws {
         self.dataClock = dataClock
-        let provider = keepsTerminals ? after!.provider : InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled || namesControllerStreams, typesInput: runs,
-                                               namesControllerStreams: namesControllerStreams)
+        let provider = ownProvider ?? (keepsTerminals ? after!.provider : InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled || namesControllerStreams, typesInput: runs,
+                                               namesControllerStreams: namesControllerStreams))
         self.provider = provider
         let gateway = try after?.gateway ?? DeviceIdentity.ephemeral(name: "gateway")
         let serverIdentity = try after?.serverIdentity ?? DeviceIdentity.ephemeral(name: "server")

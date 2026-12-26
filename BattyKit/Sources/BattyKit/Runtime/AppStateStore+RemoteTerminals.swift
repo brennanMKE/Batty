@@ -1221,7 +1221,9 @@ extension AppStateStore {
             isAccountedFor: { [weak self] pin, terminal in self?.isOfListedProject(terminal, pin: pin) ?? false },
             uptime: uptime,
             wakeCenter: wakeCenter,
-            clientName: belfryClientName
+            clientName: belfryClientName,
+            data: remoteViewData,
+            noteInfo: { [weak self] pin, info in self?.remoteServerDirectory.noteInfo(pin: pin, info) }
         )
         registry.onRefreshed = { [weak self] pins in
             self?.dropStaleListedEnds()

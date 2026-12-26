@@ -27,6 +27,11 @@ nonisolated enum RemoteTerminalQuery {
         }
     }
 
+    static func info(_ calls: any GatewayCalling, _ target: GatewayServerTarget) async -> ServerInfo? {
+        guard case .info(let info)? = try? await calls.call(.info(target)) else { return nil }
+        return info
+    }
+
     /// `info` is the one request that needs no sign-in.
     static func answersInfo(_ calls: any GatewayCalling, _ target: GatewayServerTarget) async -> Bool {
         do {

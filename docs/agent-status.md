@@ -54,8 +54,10 @@ under **Needs You**.
   use the Mac's clock: if it is wrong by more than that, a working agent reads Running.
 - **No text of the program's is shown,** only the words Busy and Idle. The row's tooltip says that
   the agent reports them.
-- The list asks the server every 15 seconds while it is open and once a minute otherwise. A
-  status causes no further request.
+- **How soon it shows:** a server with Belfry 0.4.5 sends its list when something changed, at most every
+  2 seconds while the list is open and every 10 while it is closed. An older one is asked every 15
+  seconds, and once a minute while the list is closed. A status causes no request of its own, but each
+  new one makes the server send its list again.
 
 ## Typing into an agent
 

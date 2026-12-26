@@ -145,6 +145,33 @@ final class RemoteTerminalRegistry {
     @ObservationIgnored private var savedAt: TimeInterval?
     /// `own` has newer times and titles than the saved one.
     @ObservationIgnored private var hasUnsaved = false
+
+    /// Nil where no server pushes its list, as in most tests.
+    @ObservationIgnored private let data: (any RemoteDataSubscribing)?
+    @ObservationIgnored private let noteInfo: @MainActor (String, ServerInfo) -> Void
+    /// Pin → its pushed list, where one is worth a connection (`updateFeeds`).
+    /// While it is live the server isn't asked for its list.
+    @ObservationIgnored private(set) var feeds: [String: RemoteTerminalListFeed] = [:]
+    /// How many popovers show the list.
+    @ObservationIgnored private var openLists = 0
+    /// Pin → the newest list that came by its feed.
+    @ObservationIgnored private var newestPushed: [String: RemoteTerminalListFeed.Order] = [:]
+    /// Pin → a list with nothing new but what `onlyActivity` names. With no list open
+    /// nobody sees them, so they wait for the minute's timer.
+    @ObservationIgnored private var heldBack: [String: RemoteTerminalListFeed.List] = [:]
+    /// The servers whose feed wasn't live when something was changed there: its
+    /// first list can be older than the change.
+    @ObservationIgnored private var changedMeanwhile: Set<String> = []
+    @ObservationIgnored private var skipsNextList: Set<String> = []
+    /// Pin → the wait for a feed that was lost, for tests to await. The server
+    /// is only asked after it, so a restart in place changes no row.
+    @ObservationIgnored private(set) var returnTasks: [String: Task<Void, Never>] = [:]
+    /// Pin → the question about this Mac's rights, for tests to await.
+    @ObservationIgnored private(set) var rightsTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var rightsAskedAt: [String: TimeInterval] = [:]
+    /// Pin → the question whether the server pushes its list by now, for tests to await.
+    @ObservationIgnored private(set) var infoTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var infoAskedAt: [String: TimeInterval] = [:]
     /// Called after each refresh lands, with the pins it asked about, and at
     /// most once a minute (`pace`) for lists nobody asked for. Whatever got no
     /// answer may ask again.
@@ -174,6 +201,11 @@ final class RemoteTerminalRegistry {
     /// How long a server may take to make a terminal after the create's caller
     /// gave up, in seconds. A list asked for sooner can come too early to name it.
     static let createSettles: TimeInterval = 30
+    /// How long a lost feed may take to come back before the server is asked.
+    static let feedReturns: Duration = .seconds(10)
+    /// How often a server is asked for what a feed doesn't tell: this Mac's
+    /// rights, and whether an older one pushes its list by now. In seconds.
+    static let rarely: TimeInterval = 600
 
     init(
         calls: @escaping @MainActor () -> any GatewayCalling,
@@ -189,8 +221,12 @@ final class RemoteTerminalRegistry {
         now: @escaping () -> Date = Date.init,
         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         wakeCenter: NotificationCenter? = NSWorkspace.shared.notificationCenter,
-        clientName: String = BelfryTerminalTags.currentClientName
+        clientName: String = BelfryTerminalTags.currentClientName,
+        data: (any RemoteDataSubscribing)? = nil,
+        noteInfo: @escaping @MainActor (String, ServerInfo) -> Void = { _, _ in }
     ) {
+        self.data = data
+        self.noteInfo = noteInfo
         self.clientName = clientName
         self.calls = calls
         self.clock = clock
@@ -227,8 +263,10 @@ final class RemoteTerminalRegistry {
     }
 
     /// Starts the 60-second poll when the gate is open and some server has
-    /// something of ours; the poll ends itself once nothing is left.
+    /// something of ours; the poll ends itself once nothing is left. Call it
+    /// whenever that may have changed: the feeds go by it too.
     func startPollIfNeeded() {
+        updateFeeds()
         guard pollTask == nil, gateOpen(), !pollablePins().isEmpty else { return }
         pollTask = Task { [weak self, clock] in
             while !Task.isCancelled {
@@ -240,7 +278,7 @@ final class RemoteTerminalRegistry {
                 }
                 self.forgetUnpairedCreates()
                 let pins = self.pollablePins()
-                if !pins.isEmpty { await self.refresh(pins: pins) }
+                if !pins.isEmpty { await self.look(at: pins, isMinute: true) }
                 guard !Task.isCancelled else { return }
                 if self.pollablePins().isEmpty {
                     self.pollTask = nil
@@ -262,6 +300,7 @@ final class RemoteTerminalRegistry {
         if let wakeToken { wakeCenter?.removeObserver(wakeToken) }
         wakeToken = nil
         unanswered = [:]
+        stopFeeds()
         for task in missingTasks.values { task.cancel() }
         missingTasks = [:]
         (turns, orderedAt, missingAskedAt) = ([:], [:], [:])
@@ -276,7 +315,10 @@ final class RemoteTerminalRegistry {
         guard gateOpen() else { return }
         onWake?()
         clearDrops()
+        for task in returnTasks.values { task.cancel() }
+        returnTasks = [:]
         let pins = servers().map(\.pin)
+        askWhetherPushing(pins)
         eventTask = Task { [weak self] in await self?.refresh(pins: pins) }
     }
 
@@ -309,13 +351,185 @@ final class RemoteTerminalRegistry {
     }
 
     /// For the popover's `.task`: every paired server now, then every 15
-    /// seconds until cancelled.
+    /// seconds until cancelled. One that pushes its list is asked once.
     func refreshWhileOpen() async {
+        guard gateOpen() else { return }
+        openLists += 1
+        updateFeeds()
+        defer {
+            openLists -= 1
+            updateFeeds()
+        }
+        askWhetherPushing(servers().map(\.pin))
+        await refresh(pins: servers().map(\.pin))
         while !Task.isCancelled {
-            guard gateOpen() else { return }
-            await refresh(pins: servers().map(\.pin))
-            guard !Task.isCancelled else { return }
             await clock.sleep(for: Self.openInterval)
+            guard !Task.isCancelled, gateOpen() else { return }
+            await look(at: servers().map(\.pin), isMinute: false)
+        }
+    }
+
+    /// What a timer does: asks each server, but not one that pushes its list, or
+    /// whose feed was lost a moment ago. One that pushes it is asked now and then:
+    /// a grant that shows this Mac no other terminals closes no connection, and a
+    /// change that the server forgot to push would never show.
+    private func look(at pins: [String], isMinute: Bool) async {
+        var asked: [String] = []
+        for pin in pins where returnTasks[pin] == nil {
+            let isDue = rightsTasks[pin] == nil && Self.isDue(rightsAskedAt[pin], every: Self.rarely, at: uptime())
+            // Only a list read from now on can name the terminal of a create without an answer.
+            if feeds[pin]?.isLive == true, unanswered[pin] == nil, !isDue {
+                tick(pin, isMinute: isMinute)
+            } else {
+                asked.append(pin)
+            }
+        }
+        if !asked.isEmpty { await refresh(pins: asked) }
+    }
+
+    // MARK: - Pushed lists
+
+    /// Subscribes where the list is worth a connection: with the list open at
+    /// every server that pushes it, otherwise only where a Tab is open anyway
+    /// or a terminal may ask for the user. Writes nothing observed.
+    private func updateFeeds() {
+        guard let data, gateOpen() else { return }
+        let servers = servers()
+        for pin in feeds.keys where !servers.contains(where: { $0.pin == pin }) { dropFeed(pin) }
+        let tabbed = Set(openTabs().map(\.pin))
+        let mode: RemoteTerminalListFeed.Mode = openLists > 0 ? .open : .closed
+        for server in servers {
+            let pin = server.pin
+            guard pushesList(pin), openLists > 0 || tabbed.contains(pin) || mayAsk(pin: pin) else {
+                // One that the server ended stays, to remember when.
+                if feeds[pin]?.isEnded == false { dropFeed(pin) }
+                continue
+            }
+            if let feed = feeds[pin] {
+                feed.setMode(mode)
+                feed.retryIfDue()
+            } else {
+                feeds[pin] = RemoteTerminalListFeed(server: server, mode: mode, data: data, clock: clock) { [weak self] event in
+                    self?.receive(event, pin: pin)
+                }
+            }
+        }
+    }
+
+    private func pushesList(_ pin: String) -> Bool {
+        capabilities(pin)?.contains(RemoteTerminalListFeed.capability) == true
+    }
+
+    private func dropFeed(_ pin: String) {
+        feeds.removeValue(forKey: pin)?.cancel()
+        returnTasks.removeValue(forKey: pin)?.cancel()
+        heldBack[pin] = nil
+        changedMeanwhile.remove(pin)
+        skipsNextList.remove(pin)
+    }
+
+    private func stopFeeds() {
+        for pin in feeds.keys { dropFeed(pin) }
+        for task in returnTasks.values { task.cancel() }
+        for task in rightsTasks.values { task.cancel() }
+        for task in infoTasks.values { task.cancel() }
+        (returnTasks, rightsTasks, infoTasks) = ([:], [:], [:])
+        (rightsAskedAt, infoAskedAt, newestPushed) = ([:], [:], [:])
+    }
+
+    private func receive(_ event: RemoteTerminalListFeed.Event, pin: String) {
+        switch event {
+        case .live:
+            returnTasks.removeValue(forKey: pin)?.cancel()
+            guard changedMeanwhile.remove(pin) != nil else { return askForRights(pin) }
+            skipsNextList.insert(pin)
+            eventTask = Task { [weak self] in await self?.refresh(pins: [pin]) }
+        case .list(let list, let onlyActivity):
+            if skipsNextList.remove(pin) != nil { return }
+            if onlyActivity, openLists == 0, snapshots[pin]?.status == .connected {
+                heldBack[pin] = list
+            } else {
+                take(list, pin: pin)
+            }
+        case .lost:
+            skipsNextList.remove(pin)
+            returnTasks[pin]?.cancel()
+            returnTasks[pin] = Task { [weak self, clock] in
+                await clock.sleep(uptime: Self.feedReturns)
+                guard !Task.isCancelled, let self else { return }
+                returnTasks[pin] = nil
+                guard serverRef(pin: pin) != nil, feeds[pin]?.isLive != true else { return }
+                await refresh(pins: [pin])
+            }
+        }
+    }
+
+    private func take(_ list: RemoteTerminalListFeed.List, pin: String, isMinute: Bool = false) {
+        guard newestPushed[pin].map({ $0 < list.order }) ?? true else { return }
+        newestPushed[pin] = list.order
+        take(list.terminals, pin: pin, asOf: list.asOf, isMinute: isMinute)
+    }
+
+    /// The server said nothing new, or only what `onlyActivity` names. All that goes
+    /// by the clock and not by a list goes on, and asks for no list.
+    private func tick(_ pin: String, isMinute: Bool) {
+        // Before the answer, for example after a wake, nobody knows whether it is there.
+        guard feeds[pin]?.isReading == false, let snapshot = snapshots[pin], snapshot.status == .connected else { return }
+        clearEndError(pin: pin)
+        if let list = heldBack[pin] {
+            take(list, pin: pin, isMinute: isMinute)
+        } else {
+            take(snapshot.terminals, pin: pin, isMinute: isMinute)
+        }
+    }
+
+    /// A list doesn't say what this Mac may do, and a new connection can mean a change.
+    private func askForRights(_ pin: String) {
+        rightsTasks[pin]?.cancel()
+        rightsAskedAt[pin] = uptime()
+        let calls = calls()
+        rightsTasks[pin] = Task { [weak self] in
+            let device = try? await RemoteTerminalQuery.device(calls, GatewayServerTarget(pin: pin)).get()
+            guard !Task.isCancelled, let self else { return }
+            rightsTasks[pin] = nil
+            guard gateOpen(), serverRef(pin: pin) != nil else { return }
+            guard let device else {
+                rightsAskedAt[pin] = nil
+                return
+            }
+            var snapshot = snapshots[pin] ?? ServerSnapshot()
+            let access = RemoteServerAccess(server: nil, device: device, clientName: clientName)
+            noteAccess(pin, access)
+            guard snapshot.access != access else { return }
+            snapshot.access = access
+            // Without the key nothing told which terminals are ours.
+            updateOwn(pin: pin, in: snapshot)
+            snapshots[pin] = snapshot
+            noteDrops(answered: [pin])
+            logSummary()
+            startPollIfNeeded()
+        }
+    }
+
+    /// A server can be updated while Batty runs.
+    private func askWhetherPushing(_ pins: [String]) {
+        guard data != nil else { return }
+        let time = uptime()
+        for pin in pins where !pushesList(pin) && infoTasks[pin] == nil && Self.isDue(infoAskedAt[pin], every: Self.rarely, at: time) {
+            infoAskedAt[pin] = time
+            let calls = calls()
+            infoTasks[pin] = Task { [weak self] in
+                let info = await RemoteTerminalQuery.info(calls, GatewayServerTarget(pin: pin))
+                guard !Task.isCancelled, let self else { return }
+                infoTasks[pin] = nil
+                guard gateOpen(), serverRef(pin: pin) != nil else { return }
+                guard let info else {
+                    infoAskedAt[pin] = nil
+                    return
+                }
+                noteInfo(pin, info)
+                updateFeeds()
+            }
         }
     }
 
@@ -386,6 +600,7 @@ final class RemoteTerminalRegistry {
     func noteChanged(pin: String) {
         guard gateOpen() else { return }
         let requestedAt = endErrorSequence
+        if feeds[pin]?.isLive == false { changedMeanwhile.insert(pin) }
         eventTask = Task { [weak self] in await self?.refresh(pins: [pin], endErrorsThrough: requestedAt) }
     }
 
@@ -448,6 +663,8 @@ final class RemoteTerminalRegistry {
         var device: DeviceInfo?
         /// The server was reached.
         var answered: Bool
+        /// The list, if the feed's `read` brought it.
+        var read: RemoteTerminalListFeed.List?
     }
 
     private struct Missing: Sendable {
@@ -464,28 +681,42 @@ final class RemoteTerminalRegistry {
     }
 
     /// `endErrorsThrough`: the End errors noted by the time this refresh
-    /// was asked for, which its answers clear; a later one stays.
+    /// was asked for, which its answers clear; a later one stays. One that
+    /// pushes its list doesn't wait for the others, which can be away.
     private func refresh(pins: [String], endErrorsThrough startedAt: Int) async {
+        let live = pins.filter { feeds[$0]?.isLive == true }
+        guard !live.isEmpty else { return await ask(pins, endErrorsThrough: startedAt) }
+        let others = pins.filter { !live.contains($0) }
+        await withTaskGroup(of: Void.self) { group in
+            for pins in live.map({ [$0] }) + [others] {
+                group.addTask { await self.ask(pins, endErrorsThrough: startedAt) }
+            }
+        }
+    }
+
+    private func ask(_ pins: [String], endErrorsThrough startedAt: Int) async {
         guard !pins.isEmpty, gateOpen() else { return }
         loadOwnIfNeeded()
         forgetUnpairedCreates()
         let askedAt = uptime()
         let calls = calls()
         let waiting = waitingPins()
+        let (feeds, newestBefore) = (feeds, newestPushed)
         let results = await withTaskGroup(of: Loaded.self) { group in
             for pin in pins {
                 let target = GatewayServerTarget(pin: pin)
+                let feed = feeds[pin]
                 group.addTask {
-                    async let terminals = RemoteTerminalQuery.terminals(calls, target)
+                    async let answer = Self.list(feed, calls, target)
                     async let device = try? RemoteTerminalQuery.device(calls, target).get()
-                    let list = await terminals
+                    let (list, read) = await answer
                     var answered = RemoteTerminalQuery.isAnswer(list)
                     // Without a sign-in the list was never asked for. A Tab that
                     // waits can say so once its server is back.
                     if case .failure(.signInRequired(let needed)) = list, !needed.isTemporary, waiting.contains(pin) {
                         answered = await RemoteTerminalQuery.answersInfo(calls, target)
                     }
-                    return Loaded(pin: pin, terminals: list, device: await device, answered: answered)
+                    return Loaded(pin: pin, terminals: list, device: await device, answered: answered, read: read)
                 }
             }
             var all: [Loaded] = []
@@ -498,11 +729,16 @@ final class RemoteTerminalRegistry {
             }
             return all
         }
-        guard !Task.isCancelled, gateOpen() else { return }
+        guard !Task.isCancelled, gateOpen() else {
+            // Whoever asked is gone, for example with the list closed. Their feeds
+            // took these answers, though, and only tell what is new after them.
+            for result in results { if let read = result.read { take(read, pin: result.pin) } }
+            return
+        }
         let names = Dictionary(servers().map { ($0.pin, $0.name) }, uniquingKeysWith: { first, _ in first })
         let open = openTabs()
         for result in results {
-            apply(result, serverName: names[result.pin] ?? "", open: open)
+            apply(result, newestBefore: newestBefore[result.pin], serverName: names[result.pin] ?? "", open: open)
             settleCreate(pin: result.pin, askedAt: askedAt)
             if let setAt = endErrorSetAt[result.pin], setAt <= startedAt { clearEndError(pin: result.pin) }
         }
@@ -534,18 +770,27 @@ final class RemoteTerminalRegistry {
         onRefreshed?(pins)
     }
 
+    /// By the feed if it is live, else as from any server.
+    private nonisolated static func list(_ feed: RemoteTerminalListFeed?, _ calls: any GatewayCalling, _ target: GatewayServerTarget) async
+        -> (Result<[TerminalInfo], GatewayCallError>, RemoteTerminalListFeed.List?) {
+        if let read = await feed?.read() { return (.success(read.terminals), read) }
+        return (await RemoteTerminalQuery.terminals(calls, target), nil)
+    }
+
     /// A list that `pin` sent by itself, whole, at any time and however often.
     /// It counts at once. What it leads to keeps the pace it has with the poll.
-    func take(_ terminals: [TerminalInfo], pin: String) {
+    /// `asOf`: the server's clock when it read the list. `isMinute`: from the poll.
+    func take(_ terminals: [TerminalInfo], pin: String, asOf: Date? = nil, isMinute: Bool = false) {
         guard gateOpen(), serverRef(pin: pin) != nil else { return }
         loadOwnIfNeeded()
         let time = uptime()
-        let isTurn = snapshots[pin]?.status != .connected || Self.isDue(turns[pin], every: Self.pace, at: time)
+        let isTurn = isMinute || snapshots[pin]?.status != .connected || Self.isDue(turns[pin], every: Self.pace, at: time)
         if isTurn {
             turns[pin] = time
             onAnswered?(pin)
         }
         var snapshot = snapshots[pin] ?? ServerSnapshot()
+        if let asOf { setClock(of: &snapshot, asOf) }
         land(terminals, in: &snapshot, pin: pin, open: openTabs(), isAsked: false)
         if snapshots[pin] != snapshot { snapshots[pin] = snapshot }
         noteDrops(answered: [pin])
@@ -701,27 +946,61 @@ final class RemoteTerminalRegistry {
         logSummary()
     }
 
-    private func apply(_ result: Loaded, serverName: String, open: [OpenRemoteTab]) {
-        var snapshot = snapshots[result.pin] ?? ServerSnapshot()
+    /// `newestBefore`: the newest pushed list when it was asked for.
+    private func apply(_ result: Loaded, newestBefore: RemoteTerminalListFeed.Order?, serverName: String, open: [OpenRemoteTab]) {
+        let pin = result.pin
+        var snapshot = snapshots[pin] ?? ServerSnapshot()
+        let before = snapshot.status
         let access = result.device.map { RemoteServerAccess(server: nil, device: $0, clientName: clientName) }
         if let access {
             snapshot.access = access
-            noteAccess(result.pin, access)
+            rightsAskedAt[pin] = uptime()
+            noteAccess(pin, access)
         }
         switch result.terminals {
         case .success(let terminals):
-            land(terminals, in: &snapshot, pin: result.pin, open: open, isAsked: true)
+            let isNewest = if let read = result.read { newestPushed[pin].map { $0 < read.order } ?? true } else { newestPushed[pin] == newestBefore }
+            if isNewest {
+                if let read = result.read {
+                    newestPushed[pin] = read.order
+                    setClock(of: &snapshot, read.asOf)
+                }
+                land(terminals, in: &snapshot, pin: pin, open: open, isAsked: true)
+            } else {
+                // The server sent another one meanwhile.
+                updateOwn(pin: pin, in: snapshot)
+            }
+            feeds[pin]?.setPaused(false)
+        case .failure where feeds[pin]?.isLive == true:
+            // Its feed is back meanwhile.
+            break
         case .failure(let error):
             let mapped = RemoteTerminalError(error, operation: .list, serverName: serverName)
-            logger.notice("terminals failed on \(result.pin.prefix(8), privacy: .public): \(mapped.kind.rawValue, privacy: .public)")
+            logger.notice("terminals failed on \(pin.prefix(8), privacy: .public): \(mapped.kind.rawValue, privacy: .public)")
             snapshot.status = mapped.category == .needsSignIn ? .signInRequired : .unreachable(lastSeen: snapshot.lastSeen)
+            // The second time, so that after a wake the gateway still notices the
+            // network by itself. From then on the poll finds the server again, but
+            // never a helper that is gone: only a feed that isn't paused starts it.
+            if case .unreachable = snapshot.status, case .unreachable = before {
+                if case .gatewayUnavailable = error { break }
+                feeds[pin]?.setPaused(true)
+            }
         }
-        if snapshots[result.pin] != snapshot { snapshots[result.pin] = snapshot }
+        if snapshots[pin] != snapshot { snapshots[pin] = snapshot }
+        if case .unreachable = before, snapshot.status == .connected { askWhetherPushing([pin]) }
+    }
+
+    /// Lists come a moment after they were read, in whole seconds: ages shouldn't
+    /// move back and forth for that.
+    private func setClock(of snapshot: inout ServerSnapshot, _ asOf: Date) {
+        let offset = asOf.timeIntervalSince(now())
+        if abs(offset - snapshot.clockOffset) > 2 { snapshot.clockOffset = offset }
     }
 
     /// `isAsked`: a refresh asked for it, so its rows are put in order anew.
     private func land(_ terminals: [TerminalInfo], in snapshot: inout ServerSnapshot, pin: String, open: [OpenRemoteTab], isAsked: Bool) {
         let last = snapshot
+        heldBack[pin] = nil
         let listed = Set(terminals.map(\.id))
         let missing = saysWhatBecame(pin) ? own[pin, default: []].filter { $0.lostAt == nil && !listed.contains($0.id) } : []
         let missingIDs = Set(missing.map(\.id))
@@ -739,6 +1018,12 @@ final class RemoteTerminalRegistry {
         if looksAgain { orderedAt[pin] = time }
         snapshot.order.note(snapshot.shown, looksAgain: looksAgain)
         updateOwn(pin: pin, terminals: terminals, myKeyHash: snapshot.access?.deviceKeyHash, open: open)
+    }
+
+    /// After new rights: the list is the same.
+    private func updateOwn(pin: String, in snapshot: ServerSnapshot) {
+        guard snapshot.lastSeen != nil else { return }
+        updateOwn(pin: pin, terminals: snapshot.terminals, myKeyHash: snapshot.access?.deviceKeyHash, open: openTabs())
     }
 
     private func updateOwn(pin: String, terminals: [TerminalInfo], myKeyHash: String?, open: [OpenRemoteTab]) {

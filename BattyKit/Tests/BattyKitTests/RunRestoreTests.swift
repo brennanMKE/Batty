@@ -122,10 +122,11 @@ final class RunRestoreWorld {
     }
 
     /// The calls of `body`, by kind.
+    /// Without `info`, which an older server is asked now and then (`RemoteTerminalPushTests`).
     func asked(_ body: () async throws -> Void) async rethrows -> [String: Int] {
         let before = calls.calls.count
         try await body()
-        return Dictionary(calls.kinds.dropFirst(before).map { ($0, 1) }, uniquingKeysWith: +)
+        return Dictionary(calls.kinds.dropFirst(before).filter { $0 != "info" }.map { ($0, 1) }, uniquingKeysWith: +)
     }
 
     func stored() throws -> Project { try #require(store.projectStore.project(id: id)) }
@@ -1269,7 +1270,7 @@ struct RunRestoreTests {
             await awaitTaskBounded(w.store.remoteTerminalRegistry.eventTask)
             #expect(w.store.runCheckTasks.isEmpty && !session.isRunCheckDue && terminals(session) == ids)
             #expect(session.run == nil && session.runClosed == [] && !session.showsWhatRuns)
-            #expect(Set(w.calls.kinds.dropFirst(count)) == ["terminals", "device"])
+            #expect(Set(w.calls.kinds.dropFirst(count)).subtracting(["info"]) == ["terminals", "device"])
             w.store.closeTab(id: tabs(session)[0].id)
             #expect(session.runClosed == [])
         }

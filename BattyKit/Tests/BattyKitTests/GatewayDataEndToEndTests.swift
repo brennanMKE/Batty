@@ -487,6 +487,85 @@ nonisolated struct GatewayDataEndToEndTests {
         await harness.shutdown()
     }
 
+    // MARK: - The terminal list, pushed (#1317)
+
+    @MainActor
+    private struct PushedList {
+        var harness: EndToEndHarness
+        var provider: InMemoryTestPTYProvider
+        var clock: TestDataClock
+        var feed: RemoteTerminalListFeed
+        var events: AsyncMailbox<RemoteTerminalListFeed.Event>
+
+        func nextList() async -> RemoteTerminalListFeed.List? {
+            let event = await events.next { if case .list = $0 { true } else { false } }
+            return if case .list(let list, _)? = event { list } else { nil }
+        }
+    }
+
+    /// `mine` is this Mac's, `other` another one's.
+    @MainActor
+    private func pushedList(permissions: DevicePermissions = .standard) async throws -> PushedList {
+        let provider = InMemoryTestPTYProvider(reportsTerminalChanges: true)
+        let clock = TestDataClock()
+        let service = try #require(TerminalsDataService(provider: provider))
+        let hub = DataHub(services: [service], limits: Self.limits, clock: clock, epoch: "e1")
+        let harness = try await EndToEndHarness(permissions: permissions, dataHub: hub, provider: provider)
+        provider.add("mine", creator: harness.creator, replay: Data(), outputOffset: 0)
+        provider.add("other", creator: .device(name: "Joe", keyHash: "dd44"), replay: Data(), outputOffset: 0)
+        let events = AsyncMailbox<RemoteTerminalListFeed.Event>()
+        let data = GatewayRemoteData(client: harness.client, isEnabled: { true })
+        let server = RemoteServerRef(pin: harness.target.pin, name: "loopback")
+        let opened = RemoteTerminalListFeed(server: server, mode: .closed, data: data, clock: TestClock()) { events.put($0) }
+        let feed = try #require(opened)
+        return PushedList(harness: harness, provider: provider, clock: clock, feed: feed, events: events)
+    }
+
+    @MainActor
+    @Test func anAttentionIsPushed() async throws {
+        let list = try await pushedList()
+        #expect(await list.events.next() == .live)
+        #expect(await list.nextList()?.terminals.map(\.id) == ["mine", "other"])
+        list.provider.change("mine") { $0.attention = TerminalAttention(level: .question) }
+        list.clock.advance(by: .seconds(10))
+        let next = await list.events.next()
+        guard case .list(let pushed, let onlyActivity)? = next else {
+            Issue.record("no list, but \(String(describing: next))")
+            return
+        }
+        #expect(pushed.terminals.first?.attention.level == .question && !onlyActivity)
+        list.feed.cancel()
+        await list.harness.shutdown()
+    }
+
+    @MainActor
+    @Test(arguments: [true, false])
+    func aChangeOfRightsBringsTheNewList(isGrant: Bool) async throws {
+        let some: DevicePermissions = [.controlOwn], more: DevicePermissions = [.controlOwn, .observeOthers]
+        let list = try await pushedList(permissions: isGrant ? some : more)
+        #expect(await list.nextList()?.terminals.map(\.id) == (isGrant ? ["mine"] : ["mine", "other"]))
+        _ = try list.harness.server.setPermissions(isGrant ? more : some, for: list.harness.gateway.pin)
+        #expect(await list.events.next() == .lost)
+        #expect(await list.events.next() == .live)
+        #expect(await list.nextList()?.terminals.map(\.id) == (isGrant ? ["mine", "other"] : ["mine"]))
+        list.feed.cancel()
+        await list.harness.shutdown()
+    }
+
+    @MainActor
+    @Test func readIsNewerThanWhatWasPushed() async throws {
+        let list = try await pushedList()
+        let first = try #require(await list.nextList())
+        list.provider.change("other") { $0.state = .exited(code: 0) }
+        try await list.provider.forget("other", by: ClientIdentity(deviceName: "Joe", keyHash: "dd44"))
+        // No time passes: nothing more is pushed.
+        let read = try #require(await list.feed.read())
+        #expect(read.terminals.map(\.id) == ["mine"])
+        #expect(read.order > first.order)
+        list.feed.cancel()
+        await list.harness.shutdown()
+    }
+
     @Test func unpairingEndsDataSubscriptionsByPolicy() async throws {
         let harness = try await EndToEndHarness(dataHub: makeHub())
         let counter = subscribe(harness, CounterDataService.open(source: "a"))
