@@ -16,6 +16,7 @@ public struct PaneView: View {
     @Environment(\.appStateStore) private var appStore
     @Environment(\.themeChrome) private var themeChrome
     @Environment(\.windowIsSeeThrough) private var windowIsSeeThrough
+    @Environment(\.spanningBackground) private var spanningBackground
     @Environment(\.paneAllottedSize) private var allottedSize
     @State private var bellFlashOpacity: Double = 0
     @State private var renamingTab: TabRuntime?
@@ -244,7 +245,7 @@ public struct PaneView: View {
             }
             .background(themeChrome?.chromeBackground ?? Color.clear)
             .background(WindowSeeThrough.chromeBacking(
-                isSeeThrough: windowIsSeeThrough,
+                isSeeThrough: windowIsSeeThrough || spanningBackground != nil,
                 windowBackground: themeChrome?.windowBackground
             ))
 

@@ -235,6 +235,7 @@ A terminal can show an image behind its text, let the desktop show through, or b
 **Invariants:**
 
 - `AppWideBackgroundGate` is the only route from the persisted keys to a config builder. A persisted image reaches libghostty only after proving it is the importer's unchanged output, because a corrupt file leaves a Pane with no shell and an oversized one aborts the process.
+- A Session's image, and so a Project's, is drawn once behind all Panes by `SessionBackdrop` and never reaches libghostty (#1240). `SpanningBackground` holds the opacity math, and `SpanningPicture` decodes. An image on a Tab or Pane, or in Settings, is still drawn by libghostty inside each terminal. See [view-hierarchy.md](view-hierarchy.md), "A Session's picture behind its Panes".
 - `withBackground` emits no line for an unset image or for opacity 1, so a user who configured nothing gets the same terminal config as before the feature.
 - `WindowSeeThrough.apply` is the only writer of `isOpaque` and `backgroundColor`. See [view-hierarchy.md](view-hierarchy.md), "See-through windows".
 - A see-through window must pass the checklist in [terminal-pane-requirements.md](terminal-pane-requirements.md) §6.
@@ -255,8 +256,8 @@ A terminal can show an image behind its text, let the desktop show through, or b
 
 **Tests:**
 
-- UI: `PaneBackgroundSettingsTests`, `SessionBackgroundSettingsTests`, `AppearanceBackgroundSettingsTests`, `TerminalSeeThroughTests`, `ProjectsEditorTests`, `BackgroundImagesWindowTests`.
-- BattyKit: `WindowSeeThroughTests`, `AppWideBackgroundGateTests`, `ProjectBackground*Tests`, `BackgroundImage*Tests`.
+- UI: `PaneBackgroundSettingsTests`, `SessionBackgroundSettingsTests`, `AppearanceBackgroundSettingsTests`, `ProjectBackgroundSpanTests`, `TerminalSeeThroughTests`, `ProjectsEditorTests`, `BackgroundImagesWindowTests`.
+- BattyKit: `SpanningBackgroundTests`, `SessionPictureTests`, `SessionBackdropRenderTests`, `WindowSeeThroughTests`, `AppWideBackgroundGateTests`, `ProjectBackground*Tests`, `BackgroundImage*Tests`.
 
 ---
 

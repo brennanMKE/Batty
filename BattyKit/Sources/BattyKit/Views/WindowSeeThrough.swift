@@ -32,6 +32,14 @@ enum WindowSeeThrough {
         isSeeThrough ? solid(windowBackground) : .clear
     }
 
+    /// Over a Session's picture a divider is only a line: it gets the share of
+    /// the Theme's color that the terminals beside it paint, which is usually
+    /// none, so the picture runs on behind it.
+    static func dividerBacking(isSeeThrough: Bool, spanning: SpanningBackground?, windowBackground: Color?, isDark: Bool) -> Color {
+        guard let spanning else { return chromeBacking(isSeeThrough: isSeeThrough, windowBackground: windowBackground) }
+        return (windowBackground ?? SessionBackdrop.unthemedColor(isDark: isDark)).opacity(spanning.terminalOpacity)
+    }
+
     /// `nil` keeps the Sidebar's unthemed glass, whose look over the desktop
     /// isn't predictable, so a see-through window takes the themed code path.
     static func sidebarFill(isSeeThrough: Bool, chromeBackground: Color?) -> Color? {

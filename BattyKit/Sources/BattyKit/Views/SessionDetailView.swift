@@ -277,6 +277,7 @@ public struct SessionDetailView: View {
                 SplitContainerView(tree: session.tree)
                     .coordinateSpace(name: "session")
                     .environment(\.paneFrameTracker, session.paneFrames)
+                    .modifier(SpanningBackgroundScope(session: session))
                     .opacity(session.id == windowRuntime.selectedSessionID ? 1 : 0)
                     .allowsHitTesting(session.id == windowRuntime.selectedSessionID)
             }
@@ -288,6 +289,9 @@ public struct SessionDetailView: View {
                 )
             }
         }
+        // Behind the terminal host, which is the ZStack's first child: anything
+        // a Pane paints is in front of the terminals and would hide them.
+        .background { SessionBackdrop(windowRuntime: windowRuntime) }
         // Themed window background fills behind the terminal host and into
         // the transparent title bar (`WindowChromeApplier`).
         .background(

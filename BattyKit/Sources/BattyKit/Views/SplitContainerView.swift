@@ -126,6 +126,8 @@ private struct DraggableSplitView<Left: View, Right: View>: View {
 
     @Environment(\.themeChrome) private var themeChrome
     @Environment(\.windowIsSeeThrough) private var windowIsSeeThrough
+    @Environment(\.spanningBackground) private var spanningBackground
+    @Environment(\.colorScheme) private var colorScheme
     @State private var dragStartRatio: Double?
     @State private var containerLength: CGFloat = 0
     // Identifies this instance's stable coordinate space (rooted at the
@@ -205,9 +207,11 @@ private struct DraggableSplitView<Left: View, Right: View>: View {
         Rectangle()
             .fill(dividerColor)
             // Divider colors are translucent, and would show the desktop.
-            .background(WindowSeeThrough.chromeBacking(
+            .background(WindowSeeThrough.dividerBacking(
                 isSeeThrough: windowIsSeeThrough,
-                windowBackground: themeChrome?.windowBackground
+                spanning: spanningBackground,
+                windowBackground: themeChrome?.windowBackground,
+                isDark: colorScheme == .dark
             ))
             .contentShape(Rectangle())
             .onHover { hovering in

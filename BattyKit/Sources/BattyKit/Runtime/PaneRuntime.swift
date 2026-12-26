@@ -112,6 +112,8 @@ public final class PaneRuntime: Identifiable {
     /// it through ``effectiveTerminalOpacity(appWide:)``. Stays `nil` on a
     /// non-terminal Pane.
     private(set) var sessionBackgroundOverride: TerminalBackgroundSettings?
+    /// Whether the Session draws its image behind its Panes, for later Tabs.
+    @ObservationIgnored private var isSessionPictureShown = false
 
     /// A mirror of the owning `SessionRuntime.themeOverride`, written only by
     /// `SplitTree`, so a Tab this Pane creates starts in the Session's Theme.
@@ -330,6 +332,12 @@ public final class PaneRuntime: Identifiable {
         pushOverridesToTabs()
     }
 
+    func setSessionPictureShown(_ shown: Bool) {
+        guard kind == .terminal, shown != isSessionPictureShown else { return }
+        isSessionPictureShown = shown
+        for tab in tabs { tab.setSessionPictureShown(shown) }
+    }
+
     func setSessionThemeOverride(_ newOverride: ThemePair?) {
         sessionThemeOverride = newOverride
     }
@@ -379,7 +387,7 @@ public final class PaneRuntime: Identifiable {
             return activeTab ?? tabs[0]
         }
         let cwd = workingDirectory ?? source?.localFolder?.path
-        let tab = TabRuntime(workingDirectory: cwd, command: command, notifyOnExit: notifyOnExit, backgroundGate: tabBackgroundGate, paneBackgroundOverride: backgroundOverride, sessionBackgroundOverride: sessionBackgroundOverride, sessionThemeOverride: sessionThemeOverride)
+        let tab = TabRuntime(workingDirectory: cwd, command: command, notifyOnExit: notifyOnExit, backgroundGate: tabBackgroundGate, paneBackgroundOverride: backgroundOverride, sessionBackgroundOverride: sessionBackgroundOverride, isSessionPictureShown: isSessionPictureShown, sessionThemeOverride: sessionThemeOverride)
         if let title = source?.folderTitle, title.folder == cwd, !title.isFromPreviousFolder {
             tab.setFolderTitle(title)
         }
@@ -403,7 +411,7 @@ public final class PaneRuntime: Identifiable {
             logger.error("addRemoteTab called on a non-terminal pane; ignoring")
             return nil
         }
-        let tab = TabRuntime(backgroundGate: tabBackgroundGate, paneBackgroundOverride: backgroundOverride, sessionBackgroundOverride: sessionBackgroundOverride, sessionThemeOverride: sessionThemeOverride, remote: spec)
+        let tab = TabRuntime(backgroundGate: tabBackgroundGate, paneBackgroundOverride: backgroundOverride, sessionBackgroundOverride: sessionBackgroundOverride, isSessionPictureShown: isSessionPictureShown, sessionThemeOverride: sessionThemeOverride, remote: spec)
         let sibling = activeTabID
         if let index {
             tabs.insert(tab, at: min(max(index, 0), tabs.count))

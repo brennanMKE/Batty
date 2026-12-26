@@ -34,6 +34,14 @@ public final class SessionRuntime: Identifiable {
     /// A Project restores it at open and Update Project captures it; the
     /// terminal layout snapshot keeps it across a restart.
     public private(set) var backgroundOverride: TerminalBackgroundSettings?
+    /// The decoded image of ``backgroundOverride``, drawn once behind this
+    /// Session's Panes. Kept while the Session has it, selected or not, so a
+    /// switch has nothing to decode. The previous image stays until a new one
+    /// is decoded; `nil` for a missing or broken file.
+    private(set) var spanningPicture: SpanningPicture?
+    @ObservationIgnored var spanningPictures = SpanningPictureStore.shared
+    /// The decode in progress. Internal so tests can await it.
+    @ObservationIgnored private(set) var pictureLoad: Task<Void, Never>?
     /// The Session opened without its Project's image (missing, rejected or
     /// not yet downloaded). While set, Update Project keeps the stored image
     /// and an arriving one is applied. Device state: any background write
@@ -427,6 +435,7 @@ extension SessionRuntime: BackgroundOverrideHolder {
         backgroundOverride = newOverride
         pendingProjectImage = false
         if projectBackgroundImageProblem != nil { projectBackgroundImageProblem = nil }
+        updateSpanningPicture()
         tree.setSessionBackgroundOverride(newOverride)
     }
 
@@ -435,10 +444,39 @@ extension SessionRuntime: BackgroundOverrideHolder {
     func restoreBackgroundOverride(_ value: TerminalBackgroundSettings?, pending: Bool, problem: BackgroundImageState?) {
         if value != backgroundOverride {
             backgroundOverride = value
+            updateSpanningPicture()
             tree.setSessionBackgroundOverride(value)
         }
         pendingProjectImage = pending
         if projectBackgroundImageProblem != problem { projectBackgroundImageProblem = problem }
+    }
+
+    /// How the image is drawn behind the Panes, `nil` while there is none.
+    var spanningBackground: SpanningBackground? {
+        guard spanningPicture != nil else { return nil }
+        return backgroundOverride.flatMap(SpanningBackground.init)
+    }
+
+    /// The terminals turn transparent only once the picture is there.
+    private func updateSpanningPicture() {
+        pictureLoad?.cancel()
+        pictureLoad = nil
+        let path = backgroundOverride?.imagePath
+        if spanningPicture?.path != path {
+            if let picture = path.flatMap(spanningPictures.picture(forPath:)) {
+                spanningPicture = picture
+            } else if let path {
+                pictureLoad = Task { [weak self, spanningPictures] in
+                    let picture = await spanningPictures.load(path: path)
+                    guard !Task.isCancelled, let self else { return }
+                    if picture !== spanningPicture { spanningPicture = picture }
+                    tree.setSessionPictureShown(spanningBackground != nil)
+                }
+            } else {
+                spanningPicture = nil
+            }
+        }
+        tree.setSessionPictureShown(spanningBackground != nil)
     }
 
     func pendingSnapshot() -> BackgroundPendingSnapshot {

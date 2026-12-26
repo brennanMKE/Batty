@@ -9,6 +9,7 @@ struct RemoteStatusStrip: View {
     let paneID: UUID
 
     @Environment(\.themeChrome) private var themeChrome
+    @Environment(\.spanningBackground) private var spanningBackground
 
     var body: some View {
         HStack(spacing: 6) {
@@ -23,7 +24,7 @@ struct RemoteStatusStrip: View {
         .foregroundStyle(themeChrome?.chromeMutedForeground ?? Color.secondary)
         .padding(.horizontal, 10)
         .frame(height: 22)
-        .background(themeChrome?.chromeBackground ?? Color.clear)
+        .background(themeChrome?.chromeBackground ?? WindowSeeThrough.chromeBacking(isSeeThrough: spanningBackground != nil, windowBackground: nil))
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text)

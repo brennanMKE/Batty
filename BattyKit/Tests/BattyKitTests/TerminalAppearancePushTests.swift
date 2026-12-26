@@ -167,7 +167,7 @@ final class TerminalAppearancePushTests {
             lines(pane.tabs[0]).filter { $0.hasPrefix("background-") }
         }
         #expect(backgroundBefore[0].contains("background-image-fit = stretch"))
-        #expect(backgroundBefore[1].contains("background-image-fit = contain"))
+        #expect(backgroundBefore[1] == ["background-opacity = 0.7"], "Batty draws a Session's image itself")
 
         store.applyAppearanceToAllSurfaces()
 
