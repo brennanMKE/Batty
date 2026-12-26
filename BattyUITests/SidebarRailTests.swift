@@ -76,23 +76,6 @@ nonisolated final class SidebarRailTests: XCTestCase {
     }
 
     @MainActor
-    func testStyleCommandWhileHiddenKeepsItHiddenAndCmdBShowsNewStyle() throws {
-        let app = launch()
-        defer { app.terminate() }
-        app.typeKey("b", modifierFlags: [.command])
-        XCTAssertTrue(waitFor({ (self.width(app) ?? 0) < 20 }, timeout: 5))
-
-        toggleStyle(app)
-        XCTAssertFalse(
-            waitFor({ (self.width(app) ?? 0) >= 20 }, timeout: 2),
-            "Opt-Cmd-B must not show the hidden Sidebar: \(width(app) ?? -1)"
-        )
-
-        app.typeKey("b", modifierFlags: [.command])
-        XCTAssertTrue(waitForWidth(in: Self.railRange, app), "Cmd-B must show the Sidebar as a rail: \(width(app) ?? -1)")
-    }
-
-    @MainActor
     func testCmdNumberSelectsSessionInRail() throws {
         let app = launch(sessions: ["Second"])
         defer { app.terminate() }

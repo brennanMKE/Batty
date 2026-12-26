@@ -88,7 +88,7 @@ on the host instead of after a ~14-minute clone-to-finish cycle.
 2. **`./build.sh ui` routes to the VM runner**, not `xcodebuild` directly. It delegates to
    `tools/run-ui-tests-vm.sh`, which runs the `Batty UI Tests` scheme, and forwards any
    positional test-spec arguments as `-only-testing:<spec>`, matching
-   `./build.sh ui BattyUITests/TabRenameTests[/testMethod]`.
+   `./build.sh ui BattyUITests/SidebarTests[/testMethod]`.
 
 3. **`scripts/run-ui-tests.sh` is untouched.** It is restricted (`AGENTS.md`, `scripts/` needs
    explicit user sign-off to change) and `./build.sh ui` no longer calls it. It does **not**
@@ -152,7 +152,7 @@ from reading the source, not from compiling it, so a test that ran but isn't on 
 
 ```sh
 ./build.sh ui                                          # full BattyUITests suite
-./build.sh ui BattyUITests/TabRenameTests               # one class
+./build.sh ui BattyUITests/SidebarTests                 # one class
 tools/run-ui-tests-vm.sh                                # same thing, called directly
 ```
 

@@ -13,8 +13,8 @@ import XCTest
 /// NOTE: True relaunch persistence (re-present N windows at their frames)
 /// requires system window restoration, which macOS only commits on a clean
 /// quit (not `app.terminate()` / `SIGKILL`). These tests therefore focus on
-/// the per-window sidebar-toggle behavior and that a fresh window gets a new
-/// session — not on frame-level restoration, which is verified manually.
+/// the per-window sidebar-toggle behavior, not on frame-level restoration,
+/// which is verified manually.
 nonisolated final class WindowRestorationTests: XCTestCase {
 
     override func setUpWithError() throws {
@@ -65,10 +65,6 @@ nonisolated final class WindowRestorationTests: XCTestCase {
     /// (`BattyUITestHarness.sidebarWidth(in:)`), because separate `exists` and
     /// `frame` reads re-resolve the query twice and the sidebar can leave the
     /// tree in between (#0449).
-    ///
-    /// `MultiWindowTests.testNewWindowHasIndependentSidebar`'s `boundBy:1`
-    /// click has the identical misdirection — filed as **#0438**, not fixed
-    /// here. Its passing is not evidence that a `boundBy:` click is safe.
     ///
     /// Separately, **#0437** found that `WindowIDRegistrar`'s registration of
     /// a new window into `AppStateStore.nsWindowMap` is deferred one
@@ -172,24 +168,4 @@ nonisolated final class WindowRestorationTests: XCTestCase {
             "Original window's sidebar must remain expanded after Cmd-B in the other window"
         )
     }
-
-    /// Each new window opens with one fresh session.
-    @MainActor
-    func testNewWindowHasOneFreshSession() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-
-        // Open a second window.
-        app.typeKey("n", modifierFlags: [.command, .shift])
-        XCTAssertTrue(waitFor({ app.windows.count >= 2 }, timeout: 10))
-
-        // Each window has its own "Session 1" row.
-        let sessionRows = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'session-row.'"))
-        XCTAssertTrue(waitFor({ sessionRows.count >= 2 }, timeout: 5),
-                      "Each window should show its own initial session row")
-    }
-
 }

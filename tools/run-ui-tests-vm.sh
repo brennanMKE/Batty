@@ -80,8 +80,8 @@
 #
 # Usage:
 #   tools/run-ui-tests-vm.sh                              # all UI tests
-#   tools/run-ui-tests-vm.sh BattyUITests/TabRenameTests   # one class
-#   tools/run-ui-tests-vm.sh BattyUITests/TabRenameTests/testRenameActiveTabUpdatesChipTitle
+#   tools/run-ui-tests-vm.sh BattyUITests/SidebarTests     # one class
+#   tools/run-ui-tests-vm.sh BattyUITests/SidebarTests/testCmdBCollapsesAndExpandsSidebar
 #
 #   BATTY_UI_KEEP_RECORDINGS=1 tools/run-ui-tests-vm.sh ...   # keep recordings of passing tests (#0448)
 #

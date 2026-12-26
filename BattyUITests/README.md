@@ -15,7 +15,7 @@ the user's running Prod Batty and killed 38 live Terminal Sessions (#0409).
 
 ```bash
 ./build.sh ui                                          # all UI tests, in a Tart VM
-./build.sh ui BattyUITests/TabRenameTests               # one class
+./build.sh ui BattyUITests/SidebarTests                 # one class
 ```
 
 `./build.sh ui` delegates to `tools/run-ui-tests-vm.sh` (#0412), which

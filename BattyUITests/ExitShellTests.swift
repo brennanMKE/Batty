@@ -2,8 +2,8 @@
 
 import XCTest
 
-/// Exit Shell must end zsh with bracketed paste left at its default, proven by the Tab
-/// leaving the CLI topology (#0644). Each test pins `/bin/zsh` and checks the Tab's shell
+/// Exit Shell, by its shortcut and from the Tab menu, must end zsh with bracketed paste left
+/// at its default, proven by the Tab leaving the CLI topology (#0644). The launch pins `/bin/zsh` and checks the Tab's shell
 /// really is zsh with `zle_bracketed_paste` set before exiting, so a failure cannot come
 /// from the VM user's login shell. Waits are bounded failure guards, not sleeps. Runs only
 /// through `tools/run-ui-tests-vm.sh`.
@@ -15,25 +15,31 @@ nonisolated final class ExitShellTests: ProjectsUITestCase {
         let exiting: UUID
     }
 
-    /// Launches under zsh, opens a second Tab in the focused Pane so closing one leaves the
-    /// Pane standing, and proves the new Tab's shell is zsh with bracketed paste on.
+    /// Launches under zsh and opens a second Tab in the focused Pane, so closing one leaves
+    /// the Pane standing.
     @MainActor
     private func launchZshWithTwoTabs() throws -> Fixture {
         let (app, launched) = try launchApp(extraArguments: ["-co.sstools.Batty.defaultShell", "/bin/zsh"])
         let initial = try XCTUnwrap(launched?.selectedSession ?? launched?.sessions.first, "no Session after launch")
         let pane = initial.focusedPaneID
-        let initialTabIDs = try XCTUnwrap(initial.pane(pane)?.tabIDs, "the focused Pane is not in the topology")
-        XCTAssertEqual(initialTabIDs.count, 1, "the focused Pane did not start with one Tab")
+        return try openZshTab(in: app, session: initial.id, pane: pane)
+    }
+
+    /// Opens a second Tab in the Pane and proves its shell is zsh with bracketed paste on.
+    @MainActor
+    private func openZshTab(in app: XCUIApplication, session: UUID, pane: UUID) throws -> Fixture {
+        let initialTabIDs = try XCTUnwrap(BattyCLI.topology()?.session(session)?.pane(pane)?.tabIDs, "the Pane is not in the topology")
+        XCTAssertEqual(initialTabIDs.count, 1, "the Pane does not have one Tab")
 
         app.typeKey("t", modifierFlags: [.command])
         let settled = try XCTUnwrap(
-            BattyCLI.waitForTopology { $0.session(initial.id)?.pane(pane)?.tabIDs.count == 2 },
+            BattyCLI.waitForTopology { $0.session(session)?.pane(pane)?.tabIDs.count == 2 },
             "Cmd-T did not open a second Tab in the focused Pane"
         )
-        let exiting = try XCTUnwrap(settled.session(initial.id)?.pane(pane)?.activeTabID)
+        let exiting = try XCTUnwrap(settled.session(session)?.pane(pane)?.activeTabID)
         XCTAssertFalse(initialTabIDs.contains(exiting), "the new Tab did not become the active Tab")
 
-        let marker = scratch.appending(path: "zsh-bracketed-paste")
+        let marker = scratch.appending(path: "zsh-bracketed-paste-\(exiting.uuidString)")
         runInTerminal(
             "[ -n \"$ZSH_VERSION\" ] && (( ${+zle_bracketed_paste} )) && touch \(BattyCLI.shellQuoted(marker.path))",
             pane: pane,
@@ -43,7 +49,7 @@ nonisolated final class ExitShellTests: ProjectsUITestCase {
             BattyUITestHarness.waitForFile(at: marker.path, timeout: 30),
             "the Tab's shell is not zsh with bracketed paste on (or it did not run a typed command)"
         )
-        return Fixture(app: app, session: initial.id, pane: pane, exiting: exiting)
+        return Fixture(app: app, session: session, pane: pane, exiting: exiting)
     }
 
     /// Waits for the exited Tab to leave the Pane. If it does not, presses one extra Return
@@ -79,39 +85,12 @@ nonisolated final class ExitShellTests: ProjectsUITestCase {
 
         fixture.app.typeKey("x", modifierFlags: [.command, .shift])
         assertExitShellClosed(fixture, via: "Shift-Cmd-X")
-    }
 
-    @MainActor
-    func testExitShellMenuItemEndsZshAndClosesTheTab() throws {
-        let fixture = try launchZshWithTwoTabs()
-        defer { fixture.app.terminate() }
-
+        let again = try openZshTab(in: fixture.app, session: fixture.session, pane: fixture.pane)
         let menu = openMenu("Tab", in: fixture.app)
         let item = menuItem("Exit Shell", in: menu)
         XCTAssertTrue(item.waitForExistence(timeout: 5), "no Exit Shell item in the Tab menu: \(menuTitles(menu))")
-        XCTAssertTrue(item.isEnabled, "Tab > Exit Shell is disabled with a terminal Tab focused")
         item.click()
-        assertExitShellClosed(fixture, via: "Tab > Exit Shell")
-    }
-
-    /// The palette's `sendExit(in:)` path runs while the palette's own sheet is attached.
-    @MainActor
-    func testExitShellPaletteCommandEndsZshAndClosesTheTab() throws {
-        let fixture = try launchZshWithTwoTabs()
-        let app = fixture.app
-        defer { app.terminate() }
-
-        _ = openCommandPalette(in: app)
-        app.typeText("Exit Shell")
-        XCTAssertTrue(
-            paletteRows(containing: "Exit Shell", in: app).firstMatch.waitForExistence(timeout: 5),
-            "no Exit Shell row in the Command Palette"
-        )
-        pressReturn(in: app)
-        XCTAssertTrue(
-            waitFor({ !self.element("command-palette.root", in: app).exists }, timeout: 5),
-            "the Command Palette did not close after Return on Exit Shell"
-        )
-        assertExitShellClosed(fixture, via: "Command Palette > Exit Shell")
+        assertExitShellClosed(again, via: "Tab > Exit Shell")
     }
 }

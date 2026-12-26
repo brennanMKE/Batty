@@ -241,6 +241,27 @@ public struct BattyCommands: Commands {
         .disabled(!snapshot.hasWindow)
     }
 
+    func layoutMenuItem(_ title: LocalizedStringKey) -> some View {
+        Button {
+            postToContentWindow(.battyToggleLayoutPicker)
+        } label: {
+            Label(title, systemImage: "rectangle.3.group")
+        }
+        .keyboardShortcut(snapshot.shortcut(for: .layoutPicker))
+        .disabled(snapshot.paneCount != 1)
+    }
+
+    func exitShellMenuItem(shownTab: UUID?) -> some View {
+        Button {
+            guard tabIsCurrent(shownTab, in: actionWindow) else { return }
+            ExitDispatcher.sendExit(store: store)
+        } label: {
+            Label("Exit Shell", systemImage: "power")
+        }
+        .keyboardShortcut(snapshot.shortcut(for: .exitShell))
+        .disabled(!snapshot.hasTab)
+    }
+
     @ViewBuilder
     func logsMenuItem(_ direction: SplitDirection) -> some View {
         if snapshot.showsLogs {
@@ -461,13 +482,7 @@ public struct BattyCommands: Commands {
 
             Divider()
 
-            Button {
-                postToContentWindow(.battyToggleLayoutPicker)
-            } label: {
-                Label("Choose Layout\u{2026}", systemImage: "rectangle.3.group")
-            }
-            .keyboardShortcut(snapshot.shortcut(for: .layoutPicker))
-            .disabled(snapshot.paneCount != 1)
+            layoutMenuItem("Choose Layout\u{2026}")
 
             ReminderMenuItems(store: store, hasSession: snapshot.hasSession, hasReminder: snapshot.hasReminder, shortcut: snapshot.shortcut(for: .remindMe), mayCancel: { sessionIsCurrent(shownSession, in: actionWindow) }, target: {
                 guard let window = actionWindow, let session = window.selectedSession else { return nil }
@@ -792,13 +807,7 @@ public struct BattyCommands: Commands {
 
             Divider()
 
-            Button {
-                postToContentWindow(.battyToggleLayoutPicker)
-            } label: {
-                Label("Layouts\u{2026}", systemImage: "rectangle.3.group")
-            }
-            .keyboardShortcut(snapshot.shortcut(for: .layoutPicker))
-            .disabled(snapshot.paneCount != 1)
+            layoutMenuItem("Layouts\u{2026}")
 
             Divider()
 
@@ -945,14 +954,7 @@ public struct BattyCommands: Commands {
             .keyboardShortcut(snapshot.shortcut(for: .closeTab))
             .disabled(!snapshot.closeEnabled)
 
-            Button {
-                guard tabIsCurrent(shownTab, in: actionWindow) else { return }
-                ExitDispatcher.sendExit(store: store)
-            } label: {
-                Label("Exit Shell", systemImage: "power")
-            }
-            .keyboardShortcut(snapshot.shortcut(for: .exitShell))
-            .disabled(!snapshot.hasTab)
+            exitShellMenuItem(shownTab: shownTab)
 
             if let remote = snapshot.remote {
                 let offers = remote.offers

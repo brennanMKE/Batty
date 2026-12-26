@@ -85,8 +85,8 @@ cd BattyKit && BATTY_FULL_TESTS=1 swift test     # package equivalent of --full
 
 # Run UI tests -- ONLY inside the Tart VM, never on a host Mac (see below)
 ./build.sh ui                                     # all UI tests
-./build.sh ui BattyUITests/TabRenameTests         # one class
-./build.sh ui BattyUITests/TabRenameTests/testRenameActiveTabUpdatesChipTitle
+./build.sh ui BattyUITests/SidebarTests           # one class
+./build.sh ui BattyUITests/SidebarTests/testCmdBCollapsesAndExpandsSidebar
 
 # Package a Batty Beta.app to install alongside Prod
 ./build.sh package [--sign]

@@ -1,0 +1,58 @@
+// PaneMenuItemStateTests.swift
+
+import AppKit
+import SwiftUI
+import Testing
+@testable import BattyKit
+
+/// The menu bar's Layouts… and Exit Shell, as the `NSMenu` that SwiftUI makes
+/// of them from the live `MenuBarModel`. No menu is opened.
+@MainActor
+struct PaneMenuItemStateTests {
+    private func item(_ content: some View) throws -> (menu: NSMenu, item: NSMenuItem) {
+        let menu = NSHostingMenu(rootView: content)
+        menu.update()
+        return (menu, try #require(menu.items.first))
+    }
+
+    @Test func layoutsFollowsTheKeyWindow() throws {
+        let f = MenuBarFixture()
+        defer { f.tearDown() }
+        let split = f.window, single = f.store.openWindowRuntime(for: WindowID())
+        let windows = [split, single].map { runtime in
+            let window = OffscreenTestWindow(contentRect: .init(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            f.store.registerNSWindow(window, for: runtime.id)
+            return window
+        }
+        defer { windows.forEach { f.store.unregisterNSWindow($0) } }
+        let commands = BattyCommands(model: f.model, store: f.store)
+        func isEnabled() throws -> Bool {
+            f.turns.runOne()
+            return try item(commands.layoutMenuItem("Layouts\u{2026}")).item.isEnabled
+        }
+        f.store.contentWindowBecameKey(split.id)
+        #expect(try isEnabled())
+        split.sessions[0].tree.splitFocusedPane(direction: .horizontal)
+        #expect(try !isEnabled())
+        f.store.contentWindowBecameKey(single.id)
+        #expect(try isEnabled())
+        f.store.contentWindowBecameKey(split.id)
+        #expect(try !isEnabled())
+    }
+
+    @Test func exitShellEndsTheShellOfTheFocusedTab() throws {
+        let f = MenuBarFixture()
+        defer { f.tearDown() }
+        f.remote.firstPane.addTab()
+        f.turns.runOne()
+        let shown = try #require(f.model.snapshot.focusedTabID)
+        #expect(shown == f.remote.firstPane.tabs.last?.id)
+        let commands = BattyCommands(model: f.model, store: f.store)
+        let (menu, exit) = try item(commands.exitShellMenuItem(shownTab: shown))
+        #expect(exit.title == "Exit Shell" && exit.isEnabled)
+        let recorder = recordingExitShell { menu.performActionForItem(at: 0) }
+        #expect(recorder.events == [.paste("exit"), .pressReturn])
+        #expect(recorder.tabIDs == [shown])
+    }
+}

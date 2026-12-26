@@ -25,6 +25,18 @@ struct CrossWindowBehaviorTests {
 
     // MARK: - Bell windowID routing
 
+    @Test func everyWindowStartsWithOneSelectedSessionOfItsOwn() {
+        let store = AppStateStore()
+        let first = store.windows[0], second = store.openWindowRuntime(for: WindowID())
+        for window in [first, second] {
+            #expect(window.sessions.map(\.title) == ["Session 1"])
+            #expect(window.selectedSessionID == window.sessions[0].id)
+        }
+        #expect(first.sessions[0].id != second.sessions[0].id)
+        second.addSession()
+        #expect(first.sessions.count == 1 && second.sessions.count == 2)
+    }
+
     @Test func bellEntryCarriesOwningWindowID() async {
         let store = AppStateStore()
         store.isBattyActiveProvider = { false }

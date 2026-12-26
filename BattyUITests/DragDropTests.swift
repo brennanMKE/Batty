@@ -4,13 +4,11 @@ import XCTest
 
 /// Drag-and-drop regression suite for [[0159]].
 ///
-/// Mode A (fast — runs every CI build): uses the `swapPanes` /
-/// `beginPaneSwapDrag` / `endPaneSwapDrag` driver intents to exercise the
-/// model and SwiftUI state paths without going through NSDraggingSession.
+/// Mode A: the `beginPaneSwapDrag` driver intent starts a drag without the
+/// mouse, to see which Panes take it. What a swap in a grid does to the Panes
+/// and the focus is in `BattyKitTests.SplitTreePanePositionTests`.
 ///
-/// Mode B (real drag — slower, run nightly or on DnD-touching PRs): uses
-/// `XCUIElement.press(forDuration:thenDragTo:)` for full-fidelity drag
-/// routing coverage.
+/// Mode B (real drag): `XCUIElement.press(forDuration:thenDragTo:)`.
 nonisolated final class DragDropTests: XCTestCase {
 
     override func setUpWithError() throws {
@@ -20,106 +18,6 @@ nonisolated final class DragDropTests: XCTestCase {
 
     override func tearDownWithError() throws {
         BattyUITestHarness.sweepSentinels()
-    }
-
-    // MARK: - Mode A: Pane swap (model / SwiftUI state)
-
-    /// Single-session swap via intent. Would have caught [[0127]]-reopening
-    /// and the model-write side of [[0143]].
-    ///
-    /// Intent dispatch only runs once at launch (from `BATTY_UI_TEST_SCRIPT`),
-    /// and pane UUIDs are minted per-launch — so a "capture IDs, then swap,
-    /// then compare" test would need two launches whose IDs cannot be
-    /// correlated. Instead we run a single launch that applies the layout
-    /// and the swap in one script, then assert the swap's structural
-    /// invariant: four panes, all with distinct IDs (no duplication, no
-    /// loss). A broken swap that left position 0 referencing the old pane
-    /// while position 2 was overwritten would fail the uniqueness check.
-    @MainActor
-    func testIntentSwapChangesTabBarOrder() throws {
-        let app = BattyUITestHarness.launchBatty(script: [
-            ["intent": "applyLayout", "layout": "twoByTwoGrid"],
-            ["intent": "swapPanes", "at": 0, "with": 2]
-        ])
-        defer { app.terminate() }
-
-        XCTAssertNil(BattyUITestHarness.waitForDriverErrors(), "Driver script failed")
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-
-        let tabBars = tabBarsQuery(in: app)
-        XCTAssertTrue(waitFor({ tabBars.count == 4 }, timeout: 10),
-                      "Expected 4 tab-bar elements after twoByTwoGrid + swap")
-
-        let ids = (0..<4).map { tabBars.element(boundBy: $0).identifier }
-        for (i, id) in ids.enumerated() {
-            XCTAssertTrue(id.hasPrefix("tab-bar."),
-                          "Position \(i) should be a tab-bar element; got '\(id)'")
-        }
-        XCTAssertEqual(Set(ids).count, 4,
-                       "All 4 pane IDs must be unique after swap; got \(ids)")
-    }
-
-    /// Self-drop is a no-op — swapping a pane with itself must not change the tree.
-    /// Regression: if swapPanes mutated the tree on self-swap, layout could corrupt.
-    @MainActor
-    func testSelfSwapIsNoOp() throws {
-        // [[0159]]: self-drop no-op
-        let app = BattyUITestHarness.launchBatty(script: [
-            ["intent": "applyLayout", "layout": "twoByTwoGrid"],
-        ])
-        defer { app.terminate() }
-
-        XCTAssertNil(BattyUITestHarness.waitForDriverErrors(), "Driver script failed")
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-
-        let tabBars = tabBarsQuery(in: app)
-        XCTAssertTrue(waitFor({ tabBars.count == 4 }, timeout: 10))
-
-        // Record IDs before.
-        let idsBefore = (0..<4).map { tabBars.element(boundBy: $0).identifier }
-
-        // The intent driver calls tree.swapPanes(id: pane.id, with: pane.id)
-        // which has a same-id guard — this should log a notice and return early.
-        // Because we can't capture IDs across launches, we test that the layout
-        // is still valid (4 panes, all tab-bar prefixed).
-        let app2 = BattyUITestHarness.launchBatty(script: [
-            ["intent": "applyLayout", "layout": "twoByTwoGrid"],
-            ["intent": "swapPanes", "at": 1, "with": 1]
-        ])
-        defer { app2.terminate() }
-
-        XCTAssertNil(BattyUITestHarness.waitForDriverErrors(), "Driver script failed")
-        XCTAssertTrue(app2.windows.firstMatch.waitForExistence(timeout: 10))
-
-        let tabBars2 = tabBarsQuery(in: app2)
-        XCTAssertTrue(waitFor({ tabBars2.count == 4 }, timeout: 10),
-                      "Layout should still have 4 panes after self-swap no-op")
-        XCTAssertTrue(idsBefore.count == 4)
-    }
-
-    /// Swap keeps focus on the originally-focused pane (now at its new position).
-    @MainActor
-    func testSwapFocusedPanePreservesFocus() throws {
-        // [[0159]]: swap focused pane keeps focus
-        let app = BattyUITestHarness.launchBatty(script: [
-            ["intent": "applyLayout", "layout": "twoByTwoGrid"],
-            ["intent": "focusPane", "at": 1],
-            ["intent": "swapPanes", "at": 1, "with": 3]
-        ])
-        defer { app.terminate() }
-
-        XCTAssertNil(BattyUITestHarness.waitForDriverErrors(), "Driver script failed")
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-
-        let panes = panesQuery(in: app)
-        XCTAssertTrue(waitFor({ panes.count >= 4 }, timeout: 10))
-
-        // After swapping pane 1 ↔ pane 3, the originally-focused pane moved to
-        // position 3. Exactly one pane should be "focused".
-        XCTAssertTrue(waitFor({ self.focusedCount(in: app) == 1 }, timeout: 5),
-                      "Exactly one pane should be focused after swap")
-        XCTAssertTrue(waitFor({ self.focusedIndex(in: app) == 3 }, timeout: 5),
-                      "Focus should follow the swapped pane to its new position (index 3)")
     }
 
     // MARK: - Mode A: Cross-session drop-zone scope ([[0156]] regression)
@@ -207,6 +105,8 @@ nonisolated final class DragDropTests: XCTestCase {
 
         let sourceID = tabBars.element(boundBy: 0).identifier
         let targetID = tabBars.element(boundBy: 1).identifier
+        let focused = focusedPanes(in: app)
+        XCTAssertEqual(focused.count, 1, "one Pane is focused before the drag")
 
         // Perform the real AppKit drag — the full NSDraggingSession path.
         sourceHandle.press(forDuration: 0.1, thenDragTo: targetPane)
@@ -219,6 +119,10 @@ nonisolated final class DragDropTests: XCTestCase {
         XCTAssertTrue(
             waitFor({ self.tabBarsQuery(in: app).element(boundBy: 1).identifier == sourceID }, timeout: 5),
             "After Mode-B drag, target pane should be at the source position"
+        )
+        XCTAssertTrue(
+            waitFor({ self.focusedPanes(in: app) == focused }, timeout: 5),
+            "the focus highlight must move with its Pane, got \(focusedPanes(in: app)) instead of \(focused)"
         )
     }
 
@@ -289,31 +193,13 @@ nonisolated final class DragDropTests: XCTestCase {
     }
 
     @MainActor
+    private func focusedPanes(in app: XCUIApplication) -> Set<String> {
+        Set(BattyScreen.elements(withPrefix: "pane-terminal.", in: app).filter { $0.label == "focused" }.map(\.identifier))
+    }
+
+    @MainActor
     private func dropZonesQuery(in app: XCUIApplication) -> XCUIElementQuery {
         app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'pane-drop-zone.'"))
-    }
-
-    @MainActor
-    private func focusedIndex(in app: XCUIApplication) -> Int? {
-        let panes = panesQuery(in: app)
-        for i in 0..<panes.count {
-            if panes.element(boundBy: i).label == "focused" {
-                return i
-            }
-        }
-        return nil
-    }
-
-    @MainActor
-    private func focusedCount(in app: XCUIApplication) -> Int {
-        let panes = panesQuery(in: app)
-        var count = 0
-        for i in 0..<panes.count {
-            if panes.element(boundBy: i).label == "focused" {
-                count += 1
-            }
-        }
-        return count
     }
 }

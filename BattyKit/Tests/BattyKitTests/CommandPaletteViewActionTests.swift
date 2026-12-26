@@ -137,6 +137,17 @@ struct CommandPaletteViewActionTests {
                 "dispatch(.exitShell) must not create a phantom window when none remain")
     }
 
+    @Test func theExitShellRowEndsTheShellOfItsOwnWindow() throws {
+        let (store, host) = storeWithAHost()
+        let expected = try #require(host.selectedSession?.focusedTerminalPane?.activeTab?.id)
+        let view = CommandPaletteView(isPresented: .constant(true), store: store, hostWindow: host)
+        let row = try #require(CommandPaletteFilter.apply(query: "Exit Shell", to: view.allCommands).first)
+        #expect(row.title == "Exit Shell")
+        let recorder = recordingExitShell { row.action() }
+        #expect(recorder.events == [.paste("exit"), .pressReturn])
+        #expect(recorder.tabIDs == [expected])
+    }
+
     @Test func dispatchExitShellDoesNotTrapWhenTerminalIsFocused() {
         let store = AppStateStore()
         let view = CommandPaletteView(isPresented: .constant(true), store: store)

@@ -158,17 +158,6 @@ nonisolated final class SessionPickerUITests: XCTestCase {
     }
 
     @MainActor
-    func testNoMatchSaysSoAndReturnKeepsThePicker() throws {
-        let app = launch()
-        defer { app.terminate() }
-        open(in: app)
-        app.typeText("zzzz")
-        XCTAssertTrue(app.staticTexts["No Results"].waitForExistence(timeout: 5))
-        app.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(picker(in: app).exists)
-    }
-
-    @MainActor
     func testTheMenuItemAndThePaletteRowOpenIt() throws {
         let app = launch()
         defer { app.terminate() }

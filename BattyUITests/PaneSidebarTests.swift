@@ -6,8 +6,8 @@ import XCTest
 ///
 /// Covers: the session-row chevron expanding/collapsing the pane list,
 /// clicking a pane row never blanking the detail area (the pane-id →
-/// selectedSessionID leak), hide auto-expanding the pane list, and the
-/// last-visible-pane eye staying disabled.
+/// selectedSessionID leak), hide auto-expanding the pane list, and a click on
+/// a hidden Pane's row bringing it back.
 nonisolated final class PaneSidebarTests: XCTestCase {
 
     override func setUpWithError() throws {
@@ -47,13 +47,6 @@ nonisolated final class PaneSidebarTests: XCTestCase {
     private func firstPaneRow(in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'pane-row.'")
-        ).firstMatch
-    }
-
-    @MainActor
-    private func firstEyeToggle(in app: XCUIApplication) -> XCUIElement {
-        app.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH 'pane-eye-toggle.'")
         ).firstMatch
     }
 
@@ -143,7 +136,8 @@ nonisolated final class PaneSidebarTests: XCTestCase {
     // MARK: - Hide / show via the sidebar
 
     /// Hiding a pane from its title-row eye auto-expands the sidebar pane
-    /// list, and the hidden pane's row (the restore control) is present.
+    /// list, and the hidden pane's row brings it back, with a width also when
+    /// its neighbour was split meanwhile (#1147).
     @MainActor
     func testHidingPaneAutoExpandsPaneList() throws {
         let app = BattyUITestHarness.launchBatty()
@@ -155,9 +149,14 @@ nonisolated final class PaneSidebarTests: XCTestCase {
         pause(0.5)
         XCTAssertEqual(paneRowCount(in: app), 0, "Pane list starts collapsed")
 
-        let titleEye = app.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH 'pane-eye-button.'")
-        ).firstMatch
+        let prefix = "pane-terminal."
+        XCTAssertTrue(
+            waitFor({ BattyScreen.identifiers(withPrefix: prefix, in: app).count == 2 }, timeout: 10),
+            "Cmd-D must give two panes"
+        )
+        let left = try XCTUnwrap(BattyScreen.elements(withPrefix: prefix, in: app).min { $0.frame.minX < $1.frame.minX })
+        let paneID = String(left.identifier.dropFirst(prefix.count))
+        let titleEye = BattyScreen.element("pane-eye-button.\(paneID)", in: app)
         XCTAssertTrue(titleEye.waitForExistence(timeout: 5),
                       "Pane title rows must show the hide eye after a split")
         titleEye.click()
@@ -168,52 +167,9 @@ nonisolated final class PaneSidebarTests: XCTestCase {
         )
         XCTAssertFalse(noSessionPlaceholder(in: app).exists,
                        "Hiding a pane must not deselect the session")
-    }
-
-    /// With a single visible pane, its sidebar eye toggle is disabled —
-    /// a session always keeps ≥1 visible terminal.
-    @MainActor
-    func testEyeDisabledForLastVisiblePane() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-
-        let disclosure = chevron(in: app)
-        XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
-        disclosure.click()
-        XCTAssertTrue(waitFor({ self.paneRowCount(in: app) == 1 }, timeout: 5))
-
-        let eye = firstEyeToggle(in: app)
-        XCTAssertTrue(eye.waitForExistence(timeout: 5))
-        XCTAssertFalse(eye.isEnabled,
-                       "The last visible pane's eye must be disabled (≥1 visible invariant)")
-    }
-
-    /// A Pane that was hidden while its neighbour was split comes back with a
-    /// width (#1147).
-    @MainActor
-    func testShowingAPaneAfterASplitGivesItAWidth() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        app.typeKey("d", modifierFlags: [.command])
-
-        let prefix = "pane-terminal."
-        XCTAssertTrue(
-            waitFor({ BattyScreen.identifiers(withPrefix: prefix, in: app).count == 2 }, timeout: 10),
-            "Cmd-D must give two panes"
-        )
-        let left = try XCTUnwrap(BattyScreen.elements(withPrefix: prefix, in: app).min { $0.frame.minX < $1.frame.minX })
-        let paneID = String(left.identifier.dropFirst(prefix.count))
-
-        let eye = BattyScreen.element("pane-eye-button.\(paneID)", in: app)
-        XCTAssertTrue(eye.waitForExistence(timeout: 5))
-        eye.click()
         XCTAssertTrue(
             waitFor({ !BattyScreen.identifiers(withPrefix: prefix, in: app).contains(prefix + paneID) }, timeout: 5),
-            "The left pane must be hidden"
+            "the left pane must be hidden"
         )
 
         app.typeKey("d", modifierFlags: [.command])
@@ -221,14 +177,10 @@ nonisolated final class PaneSidebarTests: XCTestCase {
             waitFor({ BattyScreen.identifiers(withPrefix: prefix, in: app).count == 2 }, timeout: 10),
             "Cmd-D must split the visible pane"
         )
-
-        let row = BattyScreen.element("pane-row.\(paneID)", in: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        row.click()
-
+        BattyScreen.element("pane-row.\(paneID)", in: app).click()
         let shown = BattyScreen.element(prefix + paneID, in: app)
-        XCTAssertTrue(shown.waitForExistence(timeout: 5), "The hidden pane must be shown again")
+        XCTAssertTrue(shown.waitForExistence(timeout: 5), "a click on its row must show the hidden pane again")
         XCTAssertTrue(waitFor({ shown.frame.width > 100 }, timeout: 5),
-                      "The pane must come back with a usable width, got \(shown.frame.width)")
+                      "the pane must come back with a usable width, got \(shown.frame.width)")
     }
 }

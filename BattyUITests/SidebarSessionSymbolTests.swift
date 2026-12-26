@@ -31,6 +31,11 @@ nonisolated final class SidebarSessionSymbolTests: ProjectsUITestCase {
         waitForRowIcon(name, "circle.fill", in: app)
         let before = BattyUITestHarness.sessionRow(named: name, in: app).frame.height
 
+        openSymbolSheet(for: name, in: app)
+        click("session-symbol.cancel", in: app)
+        XCTAssertTrue(waitFor({ !self.element("session-symbol.filter", in: app).exists }, timeout: 5), "Cancel left the symbol sheet open")
+        waitForRowIcon(name, "circle.fill", in: app)
+
         chooseLeaf(for: name, in: app)
 
         waitForRowIcon(name, "leaf.fill", in: app)
@@ -50,34 +55,5 @@ nonisolated final class SidebarSessionSymbolTests: ProjectsUITestCase {
         XCTAssertTrue(reset.waitForExistence(timeout: 5), "no Reset Symbol")
         reset.click()
         waitForRowIcon(name, "circle.fill", in: app)
-    }
-
-    @MainActor
-    func testCancelLeavesTheDot() throws {
-        let (app, initial) = try launchApp()
-        defer { app.terminate() }
-        let name = try XCTUnwrap(initial?.selectedSession?.name)
-        openSymbolSheet(for: name, in: app)
-        click("session-symbol.cancel", in: app)
-        waitForRowIcon(name, "circle.fill", in: app)
-
-        BattyUITestHarness.sessionRow(named: name, in: app).rightClick()
-        XCTAssertTrue(app.menuItems["menu.sidebar.setSymbol"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.menuItems["menu.sidebar.resetSymbol"].exists, "Reset Symbol shown with no symbol")
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-    }
-
-    @MainActor
-    func testProjectRowMenuHasNoSetSymbol() throws {
-        let board = ProjectFixture.project(name: "Board", root: try makeDirectory("board-root"), layout: ProjectFixture.terminal(), preset: "singlePane", color: 0)
-        let (app, _) = try launchApp(projects: [board])
-        defer { app.terminate() }
-        openThroughPicker("Board", in: app)
-        let row = BattyUITestHarness.sessionRow(named: "Board", in: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
-        row.rightClick()
-        XCTAssertTrue(app.menuItems["menu.sidebar.editProject"].waitForExistence(timeout: 5), "no Edit Project...")
-        XCTAssertFalse(app.menuItems["menu.sidebar.setSymbol"].exists, "a Project row offers Set Symbol...")
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
     }
 }

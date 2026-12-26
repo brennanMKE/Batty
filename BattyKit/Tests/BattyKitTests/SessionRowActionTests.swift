@@ -13,8 +13,9 @@ struct SessionRowActionTests {
 
     private func withRow(_ body: @MainActor (SessionDetailFixture, SessionSidebarOutlineView, SessionRuntime) async throws -> Void) async throws {
         let store = AppStateStore(
-            notifier: SpyBellNotifier(), preferences: testDefaults.defaults, reminderClock: TestClock(now: ReminderFixture.anchor),
-            reminderCalendar: { ReminderFixture.calendar() })
+            notifier: SpyBellNotifier(), preferences: testDefaults.defaults,
+            projectsFileURL: TestTemporaryDirectory.directory("session-row").appendingPathComponent("projects.json"),
+            reminderClock: TestClock(now: ReminderFixture.anchor), reminderCalendar: { ReminderFixture.calendar() })
         store.isBattyActiveProvider = { false }
         let fixture = SessionDetailFixture(store: store) { _, window in
             window.addSession()
@@ -103,6 +104,69 @@ struct SessionRowActionTests {
             #expect(store.selectedSessionID == session.id)
             #expect(store.bellFeed.entries.map(\.sessionID) == [other.id])
             #expect(store.firedReminders.items.map(\.sessionID) == [other.id])
+        }
+    }
+
+    @Test func theMenuOffersResetSymbolOnlyWithASymbolAndNeitherOnAProjectRow() async throws {
+        try await withRow { fixture, outline, session in
+            let window = fixture.windowRuntime
+            let plain = try await menu(of: session, offering: "Set Symbol\u{2026}", in: outline, fixture)
+            #expect(!plain.titles.contains("Reset Symbol"))
+            window.setSessionSymbol(id: session.id, to: "leaf.fill")
+            try await menu(of: session, offering: "Reset Symbol", in: outline, fixture).choose("Reset Symbol")
+            #expect(session.sessionSymbolName == nil)
+
+            let project = Project(name: "Board", rootPath: "/tmp", layout: .preset(.singlePane))
+            let backed = window.sessions[2]
+            try fixture.store.projectStore.upsert(project)
+            backed.projectID = project.id
+            let menu = try await menu(of: backed, offering: "Edit Project\u{2026}", in: outline, fixture)
+            #expect(!menu.titles.contains("Set Symbol\u{2026}") && !menu.titles.contains("Reset Symbol"), "\(menu.titles)")
+            #expect(menu.titles.contains("Set Color\u{2026}"))
+        }
+    }
+
+    // MARK: - The cells' own content
+
+    private func show(_ cell: AnyView, _ read: (HeaderSnapshot) async throws -> Void) async throws {
+        let snapshot = HeaderSnapshot(cell, size: CGSize(width: 260, height: 28))
+        defer { snapshot.probe.tearDown() }
+        await snapshot.probe.settleConverged()
+        try await read(snapshot)
+    }
+
+    @Test func aRowShowsItsOwnSessionsNameAndFollowsARename() async throws {
+        let store = AppStateStore(preferences: testDefaults.defaults), window = store.windows[0]
+        let first = window.sessions[0], second = try #require(store.addSession(title: "Twelve chars"))
+        for (session, name) in [(first, first.title), (second, "Twelve chars")] {
+            let cell = SessionSidebarView.sessionCell(session: session, store: store, windowRuntime: window, accent: nil) {
+                fatalError("no action is chosen")
+            }
+            try await show(cell) { snapshot in
+                #expect(snapshot.texts.map(\.characters) == [name.count], "\(snapshot.texts)")
+                guard session === first else { return }
+                store.renameSession(id: first.id, to: "Fifteen letters")
+                await snapshot.wait { snapshot.text("Fifteen letters") != nil }
+                #expect(snapshot.texts.count == 1, "\(snapshot.texts)")
+            }
+        }
+        #expect(second.title == "Twelve chars")
+    }
+
+    /// The buttons of a Pane row: Pane Background and the eye.
+    @Test func theLastVisiblePanesEyeIsDisabled() async throws {
+        let store = AppStateStore(preferences: testDefaults.defaults), window = store.windows[0]
+        let session = window.sessions[0], pane = session.tree.allPanes[0]
+        let cell = SessionSidebarView.paneCell(pane: pane, session: session, windowRuntime: window, accent: nil, onBackgroundSettings: {})
+        try await show(cell) { snapshot in
+            /// nil unless both buttons are there.
+            @MainActor func isEyeEnabled() -> Bool? { snapshot.buttons.count == 2 ? snapshot.buttons.last?.control.isEnabled : nil }
+            #expect(isEyeEnabled() == false, "\(snapshot.buttons)")
+            let other = session.tree.splitFocusedPane(direction: .horizontal, inheritingFrom: pane)
+            await snapshot.wait { isEyeEnabled() == true }
+            window.hidePane(id: other.id)
+            await snapshot.wait { isEyeEnabled() == false }
+            #expect(!pane.isHidden)
         }
     }
 }

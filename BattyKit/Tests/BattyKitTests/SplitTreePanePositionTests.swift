@@ -122,6 +122,28 @@ struct SplitTreePanePositionTests {
         #expect(tree.panePositions[paneB.id]?.label == "1/1")
     }
 
+    @Test func aSwapInAGridExchangesOnlyTheTwoPanes() {
+        let tree = SplitTree()
+        PaneLayout.twoByTwoGrid.apply(to: tree)
+        let ids = tree.allPanes.map(\.id)
+        tree.swapPanes(id: ids[0], with: ids[2])
+        #expect(tree.allPanes.map(\.id) == [ids[2], ids[1], ids[0], ids[3]])
+        let swapped = tree.allPanes.map(\.id), positions = tree.panePositions
+        tree.swapPanes(id: ids[1], with: ids[1])
+        #expect(tree.allPanes.map(\.id) == swapped)
+        #expect(tree.panePositions == positions)
+    }
+
+    @Test func theFocusFollowsASwappedPane() {
+        let tree = SplitTree()
+        PaneLayout.twoByTwoGrid.apply(to: tree)
+        let ids = tree.allPanes.map(\.id)
+        tree.focusedPaneID = ids[1]
+        tree.swapPanes(id: ids[1], with: ids[3])
+        #expect(tree.focusedPaneID == ids[1])
+        #expect(tree.allPanes.firstIndex { $0.id == tree.focusedPaneID } == 3)
+    }
+
     // MARK: - Mixed nesting (Open Questions + review finding 1)
 
     /// A horizontal split nested inside a vertical row: row 2 is itself

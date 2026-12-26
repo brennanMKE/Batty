@@ -60,6 +60,39 @@ struct SessionPickerViewTests {
         #expect(chosen == [rows[1].id])
     }
 
+    @Test func returnWithNoMatchSaysSoAndKeepsThePicker() async throws {
+        var isPresented = true
+        var chosen: [UUID] = []
+        let row = SessionPickerRow(id: UUID(), title: "Twelve chars", systemName: "circle.fill", color: .blue)
+        let snapshot = HeaderSnapshot(
+            SessionPickerView(
+                isPresented: Binding(get: { isPresented }, set: { isPresented = $0 }), rows: { _ in [row] }, onChoose: { chosen.append($0) }),
+            size: CGSize(width: 540, height: 380))
+        defer { snapshot.probe.tearDown() }
+        await snapshot.probe.settleConverged()
+        #expect(snapshot.text("Twelve chars") != nil && snapshot.text("No Results") == nil, "\(snapshot.texts)")
+        let field = try #require(Self.textField(in: snapshot.probe.root))
+        #expect(snapshot.probe.window.makeFirstResponder(field))
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.insertText("zzzz", replacementRange: editor.selectedRange())
+        await snapshot.wait { snapshot.text("No Results") != nil }
+        #expect(snapshot.text("Twelve chars") == nil, "\(snapshot.texts)")
+
+        func pressReturn() throws {
+            #expect(snapshot.probe.window.makeFirstResponder(field))
+            snapshot.probe.window.sendEvent(try keyDown("\r", [], windowNumber: snapshot.probe.window.windowNumber, keyCode: 36))
+        }
+        try pressReturn()
+        #expect(isPresented && chosen.isEmpty)
+
+        // The same key does choose once there is a match.
+        #expect(snapshot.probe.window.makeFirstResponder(field))
+        try #require(field.currentEditor() as? NSTextView).insertText("Twelve", replacementRange: NSRange(location: 0, length: 4))
+        await snapshot.wait { snapshot.text("Twelve chars") != nil }
+        try pressReturn()
+        #expect(!isPresented && chosen == [row.id])
+    }
+
     static func textField(in view: NSView) -> NSTextField? {
         if let field = view as? NSTextField, field.isEditable { return field }
         return view.subviews.lazy.compactMap { textField(in: $0) }.first

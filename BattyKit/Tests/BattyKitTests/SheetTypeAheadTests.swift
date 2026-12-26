@@ -30,7 +30,7 @@ struct SheetTypeAheadTests {
         let typeAhead = PickerTypeAhead()
         typeAhead.now = { 10 }
         typeAhead.begin(on: host, opener: nil, at: 10)
-        for key in keys { #expect(typeAhead.hold(try press(key, in: host, keyCode: key == "\r" ? 36 : 11))) }
+        for key in keys { #expect(typeAhead.hold(try press(key, in: host, keyCode: key == "\r" ? 36 : key == "\u{F703}" ? 124 : 11))) }
         // SwiftUI has one focused text field in the app, and a test in another
         // window can have taken the focus since.
         typeAhead.schedule = { work in
@@ -119,12 +119,16 @@ struct SheetTypeAheadTests {
         #expect(session.themeOverride != nil)
     }
 
+    /// The arrow goes to the second preset, two Panes side by side.
     @Test func theLayoutPickerTakesReturnAndArrows() async throws {
-        let store = AppStateStore()
+        let store = AppStateStore(), tree = store.windows[0].sessions[0].tree
+        let first = tree.allPanes[0].id
         var isPresented = true
-        try await type("\r", before: LayoutPickerView(
+        try await type("\u{F703}", "\r", before: LayoutPickerView(
             isPresented: Binding(get: { isPresented }, set: { isPresented = $0 }), windowRuntime: store.windows[0]))
         #expect(!isPresented)
+        #expect(tree.allPanes.count == 2 && tree.allPanes.first?.id == first)
+        guard case .split(_, .horizontal, _, _, _) = tree.root else { Issue.record("not side by side"); return }
     }
 
     @Test func theSessionColorPicker() async throws {

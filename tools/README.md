@@ -82,7 +82,7 @@ the first verified run.
 
 ```bash
 tools/run-ui-tests-vm.sh                              # full BattyUITests suite
-tools/run-ui-tests-vm.sh BattyUITests/TabRenameTests  # one class
+tools/run-ui-tests-vm.sh BattyUITests/SidebarTests    # one class
 ```
 
 It exports a clean `git archive HEAD` of both this repo and the sibling

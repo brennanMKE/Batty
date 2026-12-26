@@ -84,6 +84,16 @@ struct TabTitleFormatterTests {
         #expect(TabTitleFormatter.chipTitle(for: tab) == "Frontend")
     }
 
+    @Test func aRenameBeatsTheHomeFolderAndAnEmptyOneDoesNot() {
+        let tab = TabRuntime(titleOverride: "Frontend", workingDirectory: NSHomeDirectory())
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "Frontend")
+        tab.commitRename("")
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "~")
+        tab.commitRename("Frontend")
+        tab.commitRename(nil)
+        #expect(TabTitleFormatter.chipTitle(for: tab) == "~")
+    }
+
     @Test func chipFallsBackToFallbackWhenNoSignals() {
         let tab = TabRuntime()
         // Without titleOverride, without a live title, without a cwd, the

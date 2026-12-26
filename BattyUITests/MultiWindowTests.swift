@@ -29,31 +29,46 @@ nonisolated final class MultiWindowTests: XCTestCase {
         }, timeout: 10), "Expected a second window after Shift-Cmd-N; got \(app.windows.count)")
     }
 
-    /// After opening a second window, Cmd-N in that window adds a session to
-    /// the second window's sidebar, not the first window's.
+    /// Shift-Cmd-N, then Cmd-N as soon as the new window is there, with no
+    /// click and no wait until it is key: the Session goes to the new window
+    /// and not to the first one (#0437; the guard of the registration itself is
+    /// `BattyKitTests.WindowIDRegistrarTests`). Windows are told apart by their
+    /// identifier, since the order of `app.windows` is not stable (#0438).
+    ///
+    /// Pane > Layouts… is enabled only for a Session with one Pane, so it shows
+    /// that the menu bar follows the key window.
     @MainActor
     func testNewWindowHasIndependentSidebar() throws {
         let app = BattyUITestHarness.launchBatty()
         defer { app.terminate() }
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        let originalID = app.windows.firstMatch.identifier
+        XCTAssertFalse(originalID.isEmpty, "the first window needs a stable identifier")
+
+        app.typeKey("d", modifierFlags: [.command])
+        XCTAssertTrue(waitFor({ !self.layoutsItemIsEnabled(in: app) }, timeout: 5),
+                      "Layouts… should be disabled for the split Session in the first window")
 
         app.typeKey("n", modifierFlags: [.command, .shift])
-        XCTAssertTrue(waitFor({ app.windows.count >= 2 }, timeout: 10),
-                      "Second window must appear before sidebar check")
-
-        // The total session-row count across all windows. After launch: 1.
-        // After New Window: 2 (one per window). After Cmd-N in the new window: 3.
-        let rowsAfterNewWindow = waitFor({ self.sessionRowCount(in: app) >= 2 }, timeout: 5)
-        XCTAssertTrue(rowsAfterNewWindow, "Each window should show its own Session 1")
-
-        let rowsBefore = sessionRowCount(in: app)
-        // Make the new (second) window key by clicking it, then press Cmd-N.
-        app.windows.element(boundBy: 1).click()
-        app.typeKey("n", modifierFlags: [.command])
-
+        var newID: String?
         XCTAssertTrue(waitFor({
-            self.sessionRowCount(in: app) > rowsBefore
-        }, timeout: 5), "Cmd-N should add a session in the key window")
+            newID = app.windows.allElementsBoundByIndex.map(\.identifier).first { !$0.isEmpty && $0 != originalID }
+            return newID != nil
+        }, timeout: 10), "a second window must appear")
+        let original = BattyUITestHarness.window(withIdentifier: originalID, in: app)
+        let added = BattyUITestHarness.window(withIdentifier: try XCTUnwrap(newID), in: app)
+        XCTAssertTrue(BattyUITestHarness.sidebar(in: added).waitForExistence(timeout: 10), "the new window has no Sidebar")
+
+        app.typeKey("n", modifierFlags: [.command])
+        XCTAssertTrue(waitFor({ self.sessionRowCount(in: added) == 2 }, timeout: 5),
+                      "the new window starts with one Session and Cmd-N adds one there; got \(sessionRowCount(in: added)) rows")
+        XCTAssertEqual(sessionRowCount(in: original), 1, "Cmd-N must not add a Session to the first window")
+
+        XCTAssertTrue(waitFor({ self.layoutsItemIsEnabled(in: app) }, timeout: 5),
+                      "Layouts… should be enabled for the new window's Session")
+        app.typeKey("`", modifierFlags: [.command])
+        XCTAssertTrue(waitFor({ !self.layoutsItemIsEnabled(in: app) }, timeout: 5),
+                      "Layouts… should be disabled again once the first window is key")
     }
 
     /// File → New Window menu item opens a second window.
@@ -75,30 +90,6 @@ nonisolated final class MultiWindowTests: XCTestCase {
         }, timeout: 10), "File → New Window should open a second window")
     }
 
-    /// Pane > Layouts… is enabled only for a single-Pane Session, and its
-    /// enablement must follow the key Window: Window 1 is split, Window 2 is
-    /// not, and switching key between them flips the item.
-    @MainActor
-    func testLayoutsMenuItemFollowsTheKeyWindow() throws {
-        let app = BattyUITestHarness.launchBatty()
-        defer { app.terminate() }
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-
-        app.typeKey("d", modifierFlags: [.command])
-        XCTAssertTrue(waitFor({ !self.layoutsItemIsEnabled(in: app) }, timeout: 5),
-                      "Layouts… should be disabled for the split Session in Window 1")
-
-        app.typeKey("n", modifierFlags: [.command, .shift])
-        XCTAssertTrue(waitFor({ app.windows.count >= 2 }, timeout: 10),
-                      "Second window must appear")
-        XCTAssertTrue(waitFor({ self.layoutsItemIsEnabled(in: app) }, timeout: 5),
-                      "Layouts… should be enabled for Window 2's single-Pane Session")
-
-        app.typeKey("`", modifierFlags: [.command])
-        XCTAssertTrue(waitFor({ !self.layoutsItemIsEnabled(in: app) }, timeout: 5),
-                      "Layouts… should be disabled again once Window 1 is key")
-    }
-
     // MARK: - Helpers
 
     /// Opens the Pane menu, reads the Layouts… item's enablement, and closes
@@ -113,8 +104,8 @@ nonisolated final class MultiWindowTests: XCTestCase {
     }
 
     @MainActor
-    private func sessionRowCount(in app: XCUIApplication) -> Int {
-        app.descendants(matching: .any)
+    private func sessionRowCount(in window: XCUIElement) -> Int {
+        window.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'session-row.'"))
             .count
     }
