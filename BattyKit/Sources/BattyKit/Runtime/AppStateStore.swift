@@ -45,6 +45,8 @@ public final class AppStateStore {
     @ObservationIgnored var sessionSaveTasks: [UUID: Task<Void, Never>] = [:]
     /// After launch, while restored Tabs' startup commands wait for a folder.
     @ObservationIgnored var startupCommandSettling: Task<Void, Never>?
+    /// Test seam: keys pressed before a sheet can take them.
+    @ObservationIgnored var typeAhead = PickerTypeAhead.shared
     /// Owns the footprint sampling timer (#0290). Constructed in `init` from
     /// this store's `preferences` — never started here, though: `start()` is
     /// production-only wiring (`BattyAppDelegate`), so constructing an

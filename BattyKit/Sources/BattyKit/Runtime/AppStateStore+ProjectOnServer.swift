@@ -44,6 +44,7 @@ extension AppStateStore {
             return openProjectOnServer(id: id, server: server)
         case .choose(let servers, let pin):
             guard let target = window ?? defaultTargetWindow() else { return .unavailable }
+            if target.remoteSheet == nil { sheetOpens(on: target.id) }
             target.remoteSheet = .openProjectOnServer(projectID: id, servers: servers, preselectedPin: pin)
             return .choosing
         }

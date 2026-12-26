@@ -26,6 +26,7 @@ struct RenameTabSheet: View {
         }
         .padding(20)
         .frame(width: 320)
+        .takesTypeAhead()
         .onAppear { isFocused = true }
     }
 }

@@ -453,6 +453,7 @@ extension AppStateStore {
         guard let (window, pane) = remoteTargetPane(paneID: paneID, in: window), pane.kind == .terminal,
               !RemoteTerminalsMenu.createServers(state.servers, denied: state.denied).isEmpty
         else { return .unavailable }
+        if window.remoteSheet == nil { sheetOpens(on: window.id) }
         window.remoteSheet = .newTerminal(preselectedPin: nil, paneID: pane.id, folder: RemoteFolderPrefill.folder(for: pane.activeTab))
         logger.notice("presented new remote terminal sheet for pane \(pane.id, privacy: .public)")
         return .presented

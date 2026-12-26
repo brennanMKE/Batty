@@ -374,6 +374,7 @@ struct BackgroundOverrideSettingsView: View {
         }
         .padding(16)
         .frame(width: 380)
+        .takesTypeAhead(inField: false)
         .onDisappear { importTask?.cancel() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("\(scope.identifierPrefix).root")

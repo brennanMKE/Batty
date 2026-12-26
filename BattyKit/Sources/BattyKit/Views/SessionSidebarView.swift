@@ -129,13 +129,13 @@ public struct SessionSidebarView: View {
             actions: SidebarRowActions(
                 onRename: { session in
                     renameDraft = session.title
-                    renamingSessionID = session.id
+                    open { renamingSessionID = session.id }
                 },
-                onTheme: { themingSessionID = $0 },
-                onSetColor: { coloringSessionID = $0 },
-                onSetSymbol: { symbolSessionID = $0 },
-                onBackground: { backgroundSettingsSessionID = $0 },
-                onPaneBackground: { backgroundSettingsPaneID = $0 }
+                onTheme: { id in open { themingSessionID = id } },
+                onSetColor: { id in open { coloringSessionID = id } },
+                onSetSymbol: { id in open { symbolSessionID = id } },
+                onBackground: { id in open { backgroundSettingsSessionID = id } },
+                onPaneBackground: { id in open { backgroundSettingsPaneID = id } }
             )
         )
         .background(sidebarFill ?? Color.clear)
@@ -173,6 +173,7 @@ public struct SessionSidebarView: View {
             RenameSessionSheet(
                 title: $renameDraft,
                 onCommit: {
+                    guard renamingSessionID != nil else { return }
                     windowRuntime.renameSession(id: session.id, to: renameDraft)
                     renamingSessionID = nil
                 },
@@ -186,6 +187,7 @@ public struct SessionSidebarView: View {
                 identifierPrefix: "session-symbol",
                 usesReturnKeyMonitor: false,
                 choose: {
+                    guard symbolSessionID != nil else { return }
                     windowRuntime.setSessionSymbol(id: session.id, to: $0)
                     symbolSessionID = nil
                 },
@@ -228,6 +230,11 @@ public struct SessionSidebarView: View {
                 images: store.backgroundImages
             )
         }
+    }
+
+    private func open(_ present: () -> Void) {
+        store.sheetOpens(on: windowRuntime.id)
+        present()
     }
 
     private var renamingBinding: Binding<SessionRuntime?> {
@@ -909,7 +916,7 @@ struct PaneRow: View {
     }
 }
 
-private struct RenameSessionSheet: View {
+struct RenameSessionSheet: View {
     @Binding var title: String
     let onCommit: () -> Void
     let onCancel: () -> Void
@@ -934,6 +941,7 @@ private struct RenameSessionSheet: View {
         }
         .padding(20)
         .frame(width: 320)
+        .takesTypeAhead()
         .onAppear { isFocused = true }
     }
 }

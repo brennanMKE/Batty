@@ -230,7 +230,10 @@ struct OpenQuicklyView: View {
     let onAction: (OpenQuicklyAction) -> Void
 
     @State private var query = ""
-    @State private var selectedIndex = 0
+    @State private var cursor = PickerCursor()
+    /// Return can come again while the sheet closes. Not `isPresented`: inside a
+    /// key handler a binding still has the value of the last update.
+    @State private var isClosed = false
     @FocusState private var queryFocused: Bool
 
     private var allResults: [QuickOpenResult] {
@@ -243,6 +246,7 @@ struct OpenQuicklyView: View {
 
     var body: some View {
         let results = filteredEntries
+        let selectedIndex = cursor.index(for: query, in: results.map(\.id))
         let selectedProject = selectedProjectRow(in: results)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -251,13 +255,13 @@ struct OpenQuicklyView: View {
                 TextField("Jump to session, tab or project…", text: $query)
                     .textFieldStyle(.plain)
                     .focused($queryFocused)
-                    .onKeyPress(.upArrow) { moveSelection(-1, in: results); return .handled }
-                    .onKeyPress(.downArrow) { moveSelection(1, in: results); return .handled }
+                    .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
+                    .onKeyPress(.downArrow) { moveSelection(1); return .handled }
                     .onKeyPress(keys: [.return], phases: .down) { press in
-                        activate(results: results, optionHeld: press.modifiers.contains(.option))
+                        activateSelected(optionHeld: press.modifiers.contains(.option))
                         return .handled
                     }
-                    .onKeyPress(.escape) { isPresented = false; return .handled }
+                    .onKeyPress(.escape) { close(); return .handled }
                     .accessibilityIdentifier("open-quickly.filter")
             }
             .padding(.horizontal, 16)
@@ -279,10 +283,7 @@ struct OpenQuicklyView: View {
                             ForEach(Array(results.enumerated()), id: \.element.id) { idx, entry in
                                 row(for: entry, isSelected: idx == selectedIndex)
                                     .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        selectedIndex = idx
-                                        activate(results: results, optionHeld: false)
-                                    }
+                                    .onTapGesture { activate(entry, optionHeld: false) }
                             }
                         }
                     }
@@ -291,7 +292,6 @@ struct OpenQuicklyView: View {
                             withAnimation { proxy.scrollTo(results[newIdx].id, anchor: .center) }
                         }
                     }
-                    .onChange(of: query) { _, _ in selectedIndex = 0 }
                 }
             }
 
@@ -301,7 +301,10 @@ struct OpenQuicklyView: View {
         .background(.regularMaterial)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("open-quickly.root")
+        .takesTypeAhead()
         .onAppear { queryFocused = true }
+        // The best match stays selected when a Tab's new title changes the ranking.
+        .onChange(of: query) { _, query in cursor.searchChanged(to: query, first: filteredEntries.first?.id) }
     }
 
     @ViewBuilder
@@ -337,26 +340,38 @@ struct OpenQuicklyView: View {
     }
 
     private func selectedTabHintName(in results: [OpenQuicklyEntry]) -> String? {
-        guard results.indices.contains(selectedIndex),
-              case .tab(let result) = results[selectedIndex] else { return nil }
+        guard case .tab(let result)? = selectedEntry(in: results) else { return nil }
         return OpenQuicklyFilter.tabHintName(for: result, projects: projectRows())
     }
 
     private func selectedProjectRow(in results: [OpenQuicklyEntry]) -> OpenQuicklyProjectRow? {
-        guard results.indices.contains(selectedIndex), case .project(let row) = results[selectedIndex] else { return nil }
+        guard case .project(let row)? = selectedEntry(in: results) else { return nil }
         return row
     }
 
-    private func moveSelection(_ delta: Int, in results: [OpenQuicklyEntry]) {
-        let count = results.count
-        guard count > 0 else { return }
-        selectedIndex = (selectedIndex + delta + count) % count
+    private func selectedEntry(in results: [OpenQuicklyEntry]) -> OpenQuicklyEntry? {
+        let index = cursor.index(for: query, in: results.map(\.id))
+        return results.indices.contains(index) ? results[index] : nil
     }
 
-    private func activate(results: [OpenQuicklyEntry], optionHeld: Bool) {
-        guard results.indices.contains(selectedIndex) else { return }
-        let entry = results[selectedIndex]
+    private func close() {
+        isClosed = true
         isPresented = false
+    }
+
+    private func moveSelection(_ delta: Int) {
+        if let moved = cursor.moved(delta, in: filteredEntries.map(\.id), query: query) { cursor = moved }
+    }
+
+    /// The keys read the state again: Return can come before the update that
+    /// follows the last letter, and must open what the whole search finds.
+    private func activateSelected(optionHeld: Bool) {
+        if let entry = selectedEntry(in: filteredEntries) { activate(entry, optionHeld: optionHeld) }
+    }
+
+    private func activate(_ entry: OpenQuicklyEntry, optionHeld: Bool) {
+        guard !isClosed else { return }
+        close()
         OpenQuicklyFilter.activate(entry, optionHeld: optionHeld, in: windowRuntime, onAction: onAction)
     }
 }

@@ -28,23 +28,24 @@ enum ReminderActions {
     /// Opens the Quick Reminder bar for `session`, in edit mode when it
     /// has a pending Reminder. Event-origin only: a menu item, a shortcut,
     /// the palette or a Sidebar click.
-    static func openBar(for session: SessionRuntime, in window: WindowRuntime) {
+    static func openBar(for session: SessionRuntime, in window: WindowRuntime, store: AppStateStore) {
         guard window.reminderBarSessionID != session.id else { return }
+        if window.reminderBarSessionID == nil { store.sheetOpens(on: window.id) }
         window.reminderBarSessionID = session.id
     }
 
     /// Opens the bar from a menu item or chord, unless a sheet is attached
     /// to the Window. The item's key equivalent reaches the main menu while
     /// another sheet is key, and the bar would stack on that sheet.
-    static func openBar(for session: SessionRuntime, in window: WindowRuntime, windowHasAttachedSheet: Bool) {
+    static func openBar(for session: SessionRuntime, in window: WindowRuntime, store: AppStateStore, windowHasAttachedSheet: Bool) {
         guard !windowHasAttachedSheet else { return }
-        openBar(for: session, in: window)
+        openBar(for: session, in: window, store: store)
     }
 
     /// Opens the bar for the Window's selected Session, if it has one.
-    static func openBar(in window: WindowRuntime) {
+    static func openBar(in window: WindowRuntime, store: AppStateStore) {
         guard let session = window.selectedSession else { return }
-        openBar(for: session, in: window)
+        openBar(for: session, in: window, store: store)
     }
 
     /// Edit from the Reminders popover: brings the Session's Window to the
@@ -56,7 +57,7 @@ enum ReminderActions {
               let session = window.sessions.first(where: { $0.id == sessionID })
         else { return }
         store.activateWindow(window)
-        openBar(for: session, in: window, windowHasAttachedSheet: store.windowHasAttachedSheet(window.id))
+        openBar(for: session, in: window, store: store, windowHasAttachedSheet: store.windowHasAttachedSheet(window.id))
     }
 
     /// Runs a commit of the bar against the store.
@@ -129,7 +130,7 @@ struct ReminderMenuItems: View {
     private func open() {
         guard let target = target() else { return }
         ReminderActions.openBar(
-            for: target.session, in: target.window,
+            for: target.session, in: target.window, store: store,
             windowHasAttachedSheet: store.windowHasAttachedSheet(target.window.id))
     }
 }

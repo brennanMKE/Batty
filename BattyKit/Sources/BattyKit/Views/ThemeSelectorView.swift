@@ -63,7 +63,10 @@ struct ThemeSelectorView: View {
     /// Keyboard-cursor position — seeded onto the active Theme in `init` so
     /// `Down` steps past it rather than an arbitrary catalog entry, and
     /// `Return` on open re-selects the Theme already in effect (`#0363`).
-    @State private var cursorIndex: Int
+    @State private var cursor: PickerCursor
+    /// Return can come again while the sheet closes. Not `isPresented`: inside a
+    /// key handler a binding still has the value of the last update.
+    @State private var isClosed = false
     @FocusState private var searchFocused: Bool
     /// Loaded in `init`, not `.onAppear`, because `themeDisplayOrder` (used
     /// to seed `cursorIndex` above) depends on pinning order, and `onAppear`
@@ -93,7 +96,7 @@ struct ThemeSelectorView: View {
 
         let active = ThemePreference.storedTheme(isDark: NSApp?.effectiveAppearance.isDark ?? true, defaults: store.preferences)
         self.activeThemeName = active?.name
-        self._cursorIndex = State(initialValue: themeCursorIndex(activeThemeName: active?.name, pinnedIDs: pinned))
+        self._cursor = State(initialValue: PickerCursor(index: themeCursorIndex(activeThemeName: active?.name, pinnedIDs: pinned)))
     }
 
     private var filteredPinned: [GhosttyThemeDefinition] {
@@ -113,6 +116,7 @@ struct ThemeSelectorView: View {
     }
 
     private var allDisplayed: [GhosttyThemeDefinition] { filteredPinned + filteredOthers }
+    private var cursorIndex: Int { cursor.index(for: query) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -126,7 +130,7 @@ struct ThemeSelectorView: View {
                     .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
                     .onKeyPress(.downArrow) { moveSelection(1); return .handled }
                     .onKeyPress(.return) { confirmSelection(); return .handled }
-                    .onKeyPress(.escape) { cancelSelection(); return .handled }
+                    .onKeyPress(.escape) { close(); return .handled }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -150,6 +154,7 @@ struct ThemeSelectorView: View {
         .background(.regularMaterial)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("theme-selector.root")
+        .takesTypeAhead()
         .onAppear {
             searchFocused = true
         }
@@ -188,14 +193,14 @@ struct ThemeSelectorView: View {
                         withAnimation { proxy.scrollTo(allDisplayed[newIdx].name, anchor: .center) }
                     }
                 }
-                .onChange(of: query) { _, _ in
+                .onChange(of: query) { _, query in
                     // Event-origin (a keystroke flips `query`), so the
                     // `cursorIndex` write is routine. Unanimated: an
                     // animated swoop from deep in the catalog on every
                     // keystroke would be worse than the bug. The cursor
                     // reset alone can't scroll — it is usually already 0,
                     // so `onChange(of: cursorIndex)` doesn't fire (`#0394`).
-                    cursorIndex = 0
+                    cursor.searchChanged(to: query)
                     if let target = themeFilterScrollTarget(displayed: allDisplayed) {
                         proxy.scrollTo(target, anchor: .top)
                     }
@@ -237,12 +242,12 @@ struct ThemeSelectorView: View {
                 )
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
-                    cursorIndex = globalIndex
+                    cursor = PickerCursor(query: query, index: globalIndex)
                     selectTheme(theme)
-                    isPresented = false
+                    close()
                 }
                 .onTapGesture {
-                    cursorIndex = globalIndex
+                    cursor = PickerCursor(query: query, index: globalIndex)
                     selectTheme(theme)
                 }
                 .id(theme.name)
@@ -257,22 +262,23 @@ struct ThemeSelectorView: View {
     }
 
     private func confirmSelection() {
+        guard !isClosed else { return }
         guard allDisplayed.indices.contains(cursorIndex) else {
-            isPresented = false
+            close()
             return
         }
         selectTheme(allDisplayed[cursorIndex])
-        isPresented = false
+        close()
     }
 
-    private func cancelSelection() {
+    private func close() {
+        isClosed = true
         isPresented = false
     }
 
     private func moveSelection(_ delta: Int) {
-        let count = allDisplayed.count
-        guard count > 0 else { return }
-        cursorIndex = (cursorIndex + delta + count) % count
+        guard let moved = cursor.moved(delta, count: allDisplayed.count, query: query) else { return }
+        cursor = moved
         store.previewGlobalTheme(allDisplayed[cursorIndex])
     }
 
@@ -295,7 +301,10 @@ struct SessionThemeSelectorView: View {
 
     @State private var query = ""
     /// See `ThemeSelectorView.cursorIndex` — same seeding rationale.
-    @State private var cursorIndex: Int
+    @State private var cursor: PickerCursor
+    /// Return can come again while the sheet closes. Not `isPresented`: inside a
+    /// key handler a binding still has the value of the last update.
+    @State private var isClosed = false
     @FocusState private var searchFocused: Bool
     /// See `ThemeSelectorView.pinnedIDs` — loaded in `init`, not `.onAppear`.
     @State private var pinnedIDs: [String]
@@ -324,7 +333,7 @@ struct SessionThemeSelectorView: View {
         let isDark = NSApp?.effectiveAppearance.isDark ?? true
         let active = ThemePreference.storedEffectiveTheme(override: session.themeOverride, isDark: isDark, defaults: store.preferences)
         self.activeThemeName = active?.name
-        self._cursorIndex = State(initialValue: themeCursorIndex(activeThemeName: active?.name, pinnedIDs: pinned))
+        self._cursor = State(initialValue: PickerCursor(index: themeCursorIndex(activeThemeName: active?.name, pinnedIDs: pinned)))
     }
 
     private var filteredPinned: [GhosttyThemeDefinition] {
@@ -344,6 +353,7 @@ struct SessionThemeSelectorView: View {
     }
 
     private var allDisplayed: [GhosttyThemeDefinition] { filteredPinned + filteredOthers }
+    private var cursorIndex: Int { cursor.index(for: query) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -357,7 +367,7 @@ struct SessionThemeSelectorView: View {
                     .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
                     .onKeyPress(.downArrow) { moveSelection(1); return .handled }
                     .onKeyPress(.return) { confirmSelection(); return .handled }
-                    .onKeyPress(.escape) { cancelSelection(); return .handled }
+                    .onKeyPress(.escape) { close(); return .handled }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -381,6 +391,7 @@ struct SessionThemeSelectorView: View {
         .background(.regularMaterial)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("theme-selector.root")
+        .takesTypeAhead()
         .onAppear {
             searchFocused = true
         }
@@ -410,14 +421,14 @@ struct SessionThemeSelectorView: View {
                         withAnimation { proxy.scrollTo(allDisplayed[newIdx].name, anchor: .center) }
                     }
                 }
-                .onChange(of: query) { _, _ in
+                .onChange(of: query) { _, query in
                     // Event-origin (a keystroke flips `query`), so the
                     // `cursorIndex` write is routine. Unanimated: an
                     // animated swoop from deep in the catalog on every
                     // keystroke would be worse than the bug. The cursor
                     // reset alone can't scroll — it is usually already 0,
                     // so `onChange(of: cursorIndex)` doesn't fire (`#0394`).
-                    cursorIndex = 0
+                    cursor.searchChanged(to: query)
                     if let target = themeFilterScrollTarget(displayed: allDisplayed) {
                         proxy.scrollTo(target, anchor: .top)
                     }
@@ -459,12 +470,12 @@ struct SessionThemeSelectorView: View {
                 )
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
-                    cursorIndex = globalIndex
+                    cursor = PickerCursor(query: query, index: globalIndex)
                     selectTheme(theme)
-                    isPresented = false
+                    close()
                 }
                 .onTapGesture {
-                    cursorIndex = globalIndex
+                    cursor = PickerCursor(query: query, index: globalIndex)
                     selectTheme(theme)
                 }
                 .id(theme.name)
@@ -477,22 +488,23 @@ struct SessionThemeSelectorView: View {
     }
 
     private func confirmSelection() {
+        guard !isClosed else { return }
         guard allDisplayed.indices.contains(cursorIndex) else {
-            isPresented = false
+            close()
             return
         }
         selectTheme(allDisplayed[cursorIndex])
-        isPresented = false
+        close()
     }
 
-    private func cancelSelection() {
+    private func close() {
+        isClosed = true
         isPresented = false
     }
 
     private func moveSelection(_ delta: Int) {
-        let count = allDisplayed.count
-        guard count > 0 else { return }
-        cursorIndex = (cursorIndex + delta + count) % count
+        guard let moved = cursor.moved(delta, count: allDisplayed.count, query: query) else { return }
+        cursor = moved
         store.previewSessionTheme(allDisplayed[cursorIndex], for: session)
     }
 

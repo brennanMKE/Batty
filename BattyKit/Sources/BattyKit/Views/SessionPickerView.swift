@@ -17,6 +17,9 @@ struct SessionPickerView: View {
 
     @State private var query = ""
     @State private var selection = SessionPicker.Selection()
+    /// Return can come again while the sheet closes. Not `isPresented`: inside a
+    /// key handler a binding still has the value of the last update.
+    @State private var isClosed = false
     @FocusState private var queryFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -34,7 +37,7 @@ struct SessionPickerView: View {
                     .onKeyPress(.upArrow) { move(-1); return .handled }
                     .onKeyPress(.downArrow) { move(1); return .handled }
                     .onKeyPress(.return) { chooseSelected(); return .handled }
-                    .onKeyPress(.escape) { isPresented = false; return .handled }
+                    .onKeyPress(.escape) { close(); return .handled }
                     .accessibilityIdentifier("session-picker.filter")
             }
             .padding(.horizontal, 16)
@@ -60,7 +63,7 @@ struct SessionPickerView: View {
         .frame(width: 540, height: 380)
         .background(.regularMaterial)
         .background { closeButton }
-        .background { PickerFieldWatcher().frame(width: 0, height: 0).accessibilityHidden(true) }
+        .takesTypeAhead()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session-picker.root")
         .onAppear {
@@ -69,7 +72,10 @@ struct SessionPickerView: View {
         }
         // The best match when the user typed it stays selected, also when an
         // agent's new title makes another row match better.
-        .onChange(of: query) { _, query in selection = SessionPicker.Selection(query: query, id: currentRows().first?.id) }
+        // An arrow key can have moved it in the new search before this update.
+        .onChange(of: query) { _, query in
+            if selection.query != query { selection = SessionPicker.Selection(query: query, id: currentRows().first?.id) }
+        }
     }
 
     /// The keys read the state again: Return can come before the update that
@@ -102,7 +108,7 @@ struct SessionPickerView: View {
     private var closeButton: some View {
         let binding = ShortcutsStore.shared.binding(for: .switchSession)
         return Button("Close") {
-            if !BattyShortcuts.isRepeat(NSApp.currentEvent) { isPresented = false }
+            if !BattyShortcuts.isRepeat(NSApp.currentEvent) { close() }
         }
         .keyboardShortcut(binding.isUnbound ? nil : binding.keyboardShortcut)
         .frame(width: 0, height: 0)
@@ -117,13 +123,18 @@ struct SessionPickerView: View {
         AccessibilityNotification.Announcement([row.title, row.accessibilityValue].filter { !$0.isEmpty }.joined(separator: ", ")).post()
     }
 
+    private func close() {
+        isClosed = true
+        isPresented = false
+    }
+
     private func chooseSelected() {
         choose(SessionPicker.selected(selection.id(for: query), in: currentRows()))
     }
 
     private func choose(_ row: SessionPickerRow?) {
-        guard let row else { return }
-        isPresented = false
+        guard !isClosed, let row else { return }
+        close()
         onChoose(row.id)
     }
 }
@@ -200,7 +211,7 @@ struct SessionPickerPresenter: ViewModifier {
                 guard WindowCommandPost.accepts(note, windowID: windowRuntime.id, isKey: store.keyWindowRuntime()?.id == windowRuntime.id) else { return }
                 recency = store.sessionRecency.ids
                 let show = !isShown
-                PickerTypeAhead.shared.begin(on: show ? store.nsWindow(for: windowRuntime.id) : nil)
+                if show { store.sheetOpens(on: windowRuntime.id) }
                 isShown = show
             }
             .sheet(isPresented: $isShown, onDismiss: showChosen) {
@@ -222,7 +233,6 @@ struct SessionPickerPresenter: ViewModifier {
     }
 
     private func showChosen() {
-        PickerTypeAhead.shared.end()
         guard let id = chosenElsewhere else { return }
         chosenElsewhere = nil
         store.switchToSession(id: id, from: windowRuntime)

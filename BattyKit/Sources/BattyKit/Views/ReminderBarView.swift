@@ -15,6 +15,8 @@ struct ReminderBarView: View {
     let onClose: () -> Void
 
     @State private var model: ReminderBarModel
+    /// Return can come again while the sheet closes.
+    @State private var isClosed = false
 
     init(
         store: AppStateStore,
@@ -98,6 +100,7 @@ struct ReminderBarView: View {
         .background(.regularMaterial)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reminder-bar")
+        .takesTypeAhead()
         .onAppear { focus.wrappedValue = .text }
     }
 
@@ -177,7 +180,13 @@ struct ReminderBarView: View {
         }
     }
 
+    private func close() {
+        isClosed = true
+        onClose()
+    }
+
     private func activate(_ row: ReminderBarRow) {
+        guard !isClosed else { return }
         model.highlight(row)
         let wasListing = model.mode == .list
         guard let commit = model.commit(row: row, now: store.reminderScheduler.now, calendar: calendar) else {
@@ -191,7 +200,7 @@ struct ReminderBarView: View {
             model.markReminderGone(fired: fired)
             return
         }
-        onClose()
+        close()
     }
 
     private func noticeText(_ notice: ReminderBarNotice) -> String {
@@ -208,7 +217,7 @@ struct ReminderBarView: View {
             model.mode = .list
             focus.wrappedValue = .text
         } else {
-            onClose()
+            close()
         }
     }
 

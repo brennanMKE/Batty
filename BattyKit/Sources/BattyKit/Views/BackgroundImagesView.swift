@@ -101,6 +101,7 @@ struct BackgroundImagesView: View {
         }
         .frame(minWidth: 620, idealWidth: 620, minHeight: 460, idealHeight: 460)
         .background(BackgroundImagesScrollMonitorAttachment())
+        .takesTypeAhead(when: gridFocused || tab == .backgroundSets, inField: false)
         .task { await model.refresh() }
         // Touches no observed state: the generation is observation-ignored and
         // a cancelled fetch clears its cell from its own task.

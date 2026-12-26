@@ -252,7 +252,7 @@ public enum BattyShortcuts {
         case .remindMe:
             if let session = window.selectedSession {
                 ReminderActions.openBar(
-                    for: session, in: window,
+                    for: session, in: window, store: appStore,
                     windowHasAttachedSheet: appStore.windowHasAttachedSheet(window.id))
             }
         case .toggleReminders:

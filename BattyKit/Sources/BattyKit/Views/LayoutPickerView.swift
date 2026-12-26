@@ -15,6 +15,9 @@ struct LayoutPickerView: View {
 
     @Environment(\.themeChrome) private var themeChrome
     @State private var selectedIndex = 0
+    /// Return can come again while the sheet closes. Not `isPresented`: inside a
+    /// key handler a binding still has the value of the last update.
+    @State private var isClosed = false
     @FocusState private var gridFocused: Bool
 
     private let layouts = PaneLayout.allCases
@@ -63,26 +66,22 @@ struct LayoutPickerView: View {
                 .padding(16)
             }
 
-            // Invisible focusable view that captures arrow-key / Return / Escape
-            // events for the grid. The grid itself isn't directly focusable in
-            // SwiftUI, so we overlay a zero-size rectangle that holds focus.
-            Rectangle()
-                .opacity(0)
-                .frame(width: 0, height: 0)
-                .focused($gridFocused)
-                .onKeyPress(.leftArrow)  { moveSelection(-1);           return .handled }
-                .onKeyPress(.rightArrow) { moveSelection(1);            return .handled }
-                .onKeyPress(.upArrow)    { moveSelection(-columnCount); return .handled }
-                .onKeyPress(.downArrow)  { moveSelection(columnCount);  return .handled }
-                .onKeyPress(.return)     { activate();                   return .handled }
-                .onKeyPress(.escape)     { isPresented = false;          return .handled }
-
             PickerHintBar()
         }
         .frame(width: 600, height: 420)
         .background(.regularMaterial)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("layout-picker.root")
+        .focusable()
+        .focusEffectDisabled()
+        .focused($gridFocused)
+        .onKeyPress(.leftArrow) { moveSelection(-1); return .handled }
+        .onKeyPress(.rightArrow) { moveSelection(1); return .handled }
+        .onKeyPress(.upArrow) { moveSelection(-columnCount); return .handled }
+        .onKeyPress(.downArrow) { moveSelection(columnCount); return .handled }
+        .onKeyPress(.return) { activate(); return .handled }
+        .onKeyPress(.escape) { close(); return .handled }
+        .takesTypeAhead(when: gridFocused, inField: false)
         .onAppear { gridFocused = true }
     }
 
@@ -92,12 +91,18 @@ struct LayoutPickerView: View {
         selectedIndex = (selectedIndex + delta + count) % count
     }
 
+    private func close() {
+        isClosed = true
+        isPresented = false
+    }
+
     private func activate() {
+        guard !isClosed else { return }
         let layout = layouts[selectedIndex]
         logger.info("layout picker applying \(layout.rawValue, privacy: .public)")
         if let tree = windowRuntime.selectedSession?.tree {
             layout.apply(to: tree)
         }
-        isPresented = false
+        close()
     }
 }

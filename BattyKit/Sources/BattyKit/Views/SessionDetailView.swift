@@ -65,25 +65,26 @@ public struct SessionDetailView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .battyToggleCommandPalette)) { _ in
             guard isKeyWindow else { return }
-            commandPaletteShown.toggle()
+            toggleSheet($commandPaletteShown)
         }
         .onReceive(NotificationCenter.default.publisher(for: .battyToggleOpenQuickly)) { note in
             guard accepts(note, isKey: isKeyWindow) else { return }
-            openQuicklyShown.toggle()
+            toggleSheet($openQuicklyShown)
         }
         .onReceive(NotificationCenter.default.publisher(for: .battyToggleLayoutPicker)) { note in
             guard accepts(note, isKey: isKeyWindow) else { return }
-            layoutPickerShown.toggle()
+            toggleSheet($layoutPickerShown)
         }
         .onReceive(NotificationCenter.default.publisher(for: .battyToggleThemeSelector)) { note in
             guard accepts(note, isKey: isKeyWindow) else { return }
-            themeSelectorShown.toggle()
+            toggleSheet($themeSelectorShown)
         }
         // Names its window, so only that window acts, key or not.
         .onReceive(NotificationCenter.default.publisher(for: .battyChoosePaneBackgroundImage)) { note in
             guard note.userInfo?[PaneBackgroundImagePicker.windowIDKey] as? WindowID == windowRuntime.id,
                   let paneID = note.userInfo?[PaneBackgroundImagePicker.paneIDKey] as? UUID
             else { return }
+            if backgroundPickPaneID == nil { store.sheetOpens(on: windowRuntime.id) }
             backgroundPickPaneID = paneID
         }
         // Names its Tab, so the Window that holds it asks, key or not.
@@ -109,6 +110,7 @@ public struct SessionDetailView: View {
                 store: store,
                 hostWindow: windowRuntime,
                 afterDismiss: { afterCommandPalette = $0 },
+                willOpenSheet: { store.sheetOpens(on: windowRuntime.id, afterSheet: true) },
                 presentProjectPicker: { presentProjectPicker() },
                 presentProjectPickerOnServer: { presentProjectPicker(onServer: true) },
                 presentRemoteSheet: { windowRuntime.remoteSheet = $0 }
@@ -139,6 +141,8 @@ public struct SessionDetailView: View {
                 offersOnServer: store.remoteMenuState().offersProjectOnServer,
                 onServerMode: windowRuntime.projectPickerOnServer,
                 onAction: { action in
+                    guard windowRuntime.projectPickerShown else { return }
+                    if case .openOnServer = action { store.sheetOpens(on: windowRuntime.id, afterSheet: true) }
                     afterProjectPicker = action
                     if windowRuntime.projectPickerOnServer { windowRuntime.projectPickerOnServer = false }
                     windowRuntime.projectPickerShown = false
@@ -429,14 +433,19 @@ public struct SessionDetailView: View {
         )
     }
 
+    private func toggleSheet(_ isShown: Binding<Bool>) {
+        if !isShown.wrappedValue { store.sheetOpens(on: windowRuntime.id) }
+        isShown.wrappedValue.toggle()
+    }
+
     private func presentProjectPicker(onServer: Bool = false) {
         store.presentProjectPicker(in: windowRuntime, onServer: onServer)
     }
 
     private func runAfterCommandPalette() {
-        guard let work = afterCommandPalette else { return }
+        let work = afterCommandPalette
         afterCommandPalette = nil
-        work()
+        store.sheetClosed(on: windowRuntime.id) { work?() }
     }
 
     private func runAfterOpenQuickly() {
@@ -452,7 +461,7 @@ public struct SessionDetailView: View {
         case .open(let id, let mode):
             ProjectOpenPresenter.open(id: id, mode: mode, in: store)
         case .openOnServer(let id):
-            store.openProjectOnServer(id: id, in: windowRuntime)
+            store.sheetClosed(on: windowRuntime.id) { store.openProjectOnServer(id: id, in: windowRuntime) }
         case .attach(let key):
             ProjectOpenPresenter.attach(key, in: store)
         case .edit(let id):

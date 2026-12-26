@@ -110,9 +110,9 @@ struct ReminderEntryPointTests {
         let store = makeStore()
         let window = store.windows[0]
         let session = try #require(window.selectedSession)
-        ReminderActions.openBar(for: session, in: window, windowHasAttachedSheet: true)
+        ReminderActions.openBar(for: session, in: window, store: store, windowHasAttachedSheet: true)
         #expect(window.reminderBarSessionID == nil)
-        ReminderActions.openBar(for: session, in: window, windowHasAttachedSheet: false)
+        ReminderActions.openBar(for: session, in: window, store: store, windowHasAttachedSheet: false)
         #expect(window.reminderBarSessionID == session.id)
     }
 
@@ -122,9 +122,9 @@ struct ReminderEntryPointTests {
         let session = try #require(window.selectedSession)
         store.setReminder(.after(minutes: 5), note: "x", forSessionID: session.id)
         #expect(session.reminder != nil)
-        ReminderActions.openBar(for: session, in: window, windowHasAttachedSheet: true)
+        ReminderActions.openBar(for: session, in: window, store: store, windowHasAttachedSheet: true)
         #expect(window.reminderBarSessionID == nil)
-        ReminderActions.openBar(for: session, in: window, windowHasAttachedSheet: false)
+        ReminderActions.openBar(for: session, in: window, store: store, windowHasAttachedSheet: false)
         #expect(window.reminderBarSessionID == session.id)
     }
 

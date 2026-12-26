@@ -105,6 +105,9 @@ struct SessionColorPickerView: View {
     /// observe changing (review round 2).
     private let isAutomatic: Bool
     @FocusState private var isFocused: Bool
+    /// Return can come again while the sheet closes. Not `isPresented`: inside a
+    /// key handler a binding still has the value of the last update.
+    @State private var isClosed = false
 
     init(isPresented: Binding<Bool>, windowRuntime: WindowRuntime, sessionID: UUID, currentIndex: Int, isOverride: Bool) {
         self._isPresented = isPresented
@@ -136,13 +139,14 @@ struct SessionColorPickerView: View {
         .focusable()
         .focusEffectDisabled()
         .focused($isFocused)
+        .takesTypeAhead(when: isFocused, inField: false)
         .onAppear { isFocused = true }
         .onKeyPress(.leftArrow) { cursor = cursor.moved(dx: -1); return .handled }
         .onKeyPress(.rightArrow) { cursor = cursor.moved(dx: 1); return .handled }
         .onKeyPress(.upArrow) { cursor = cursor.moved(dy: -1); return .handled }
         .onKeyPress(.downArrow) { cursor = cursor.moved(dy: 1); return .handled }
         .onKeyPress(.return) { commit(cursor.position); return .handled }
-        .onKeyPress(.escape) { cancel(); return .handled }
+        .onKeyPress(.escape) { close(); return .handled }
     }
 
     private var content: some View {
@@ -197,16 +201,18 @@ struct SessionColorPickerView: View {
     }
 
     private func commit(_ target: SessionColorGridCursor.Position) {
+        guard !isClosed else { return }
         switch target {
         case .automatic:
             windowRuntime.resetSessionColor(id: sessionID)
         case .swatch(let index):
             windowRuntime.setSessionColor(id: sessionID, to: index)
         }
-        isPresented = false
+        close()
     }
 
-    private func cancel() {
+    private func close() {
+        isClosed = true
         isPresented = false
     }
 }

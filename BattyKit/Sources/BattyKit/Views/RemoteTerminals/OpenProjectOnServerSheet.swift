@@ -10,6 +10,8 @@ struct OpenProjectOnServerSheet: View {
     let open: (RemoteServerRef) -> Void
     let dismiss: () -> Void
     @State private var selectedPin: String
+    /// Return can come again while the sheet closes.
+    @State private var isClosed = false
 
     init(projectName: String, servers: [RemoteServerRef], preselectedPin: String, defaultPin: String?,
          open: @escaping (RemoteServerRef) -> Void, dismiss: @escaping () -> Void) {
@@ -36,7 +38,7 @@ struct OpenProjectOnServerSheet: View {
                 .foregroundStyle(.secondary)
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel, action: dismiss)
+                Button("Cancel", role: .cancel, action: close)
                     .keyboardShortcut(.cancelAction)
                 Button("Open", action: openAndClose)
                     .keyboardShortcut(.defaultAction)
@@ -45,12 +47,19 @@ struct OpenProjectOnServerSheet: View {
         }
         .padding(20)
         .frame(width: 380)
+        .takesTypeAhead(inField: false)
         .accessibilityIdentifier("open-project-on-server")
     }
 
-    private func openAndClose() {
-        let server = servers.first { $0.pin == selectedPin }
+    private func close() {
+        isClosed = true
         dismiss()
+    }
+
+    private func openAndClose() {
+        guard !isClosed else { return }
+        let server = servers.first { $0.pin == selectedPin }
+        close()
         if let server { open(server) }
     }
 }

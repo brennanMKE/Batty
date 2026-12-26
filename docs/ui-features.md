@@ -748,12 +748,41 @@ Quickly was caught as `[0150]`.
   Window becomes key. In memory only.
 - Search tiers: title prefix, title interior, server or folder name, folder path, Tab title, letters
   scattered in the title. A row found only by a Tab shows "Tab: <title>" instead of its folder.
-- Keys pressed before the search field has the keyboard wait in `PickerTypeAhead` and then go to the
-  field, so a quick `Cmd-K` Return never reaches the terminal. It gives the keyboard back when no picker
-  came within 2 seconds. Return and the arrows read the state again, not the last drawn rows.
+- Keys pressed before the search field has the keyboard go to it, so a quick `Cmd-K` Return never reaches
+  the terminal (see "Typing before a sheet is there").
 - Return and click select the Session as `Cmd-1..9` does, at once in this Window; another Window is
   brought forward from the sheet's `onDismiss`. The Session's focused Pane gets the keyboard.
 - Identifiers: `session-picker.root`, `session-picker.filter`, `session-picker.row.<Session title>`.
+
+**Typing before a sheet is there (#1307, #1309):**
+
+A sheet takes a moment to appear, and the terminal has the keyboard until then. Every sheet that the user
+asks for and that takes typing or Return uses one mechanism, `Commands/PickerTypeAhead.swift`:
+
+- The command calls `AppStateStore.sheetOpens(on:)` once it is certain that the sheet opens. Keys pressed
+  from then on wait. A shortcut that declines (no key Window, another sheet up) doesn't call it, so its
+  keys stay the terminal's. A command that closes one sheet to open the next (a Command Palette row) calls
+  it with `afterSheet: true`, and the host calls `sheetClosed(on:then:)` from `onDismiss`.
+- The sheet has `.takesTypeAhead()`. Once it is key and its text field is being edited, it gets the held
+  events themselves, in order. A sheet without a field passes `inField: false`, and `when:` for whatever
+  else must be ready.
+- When no sheet took them within 2 seconds, the terminal has the keyboard again and the held keys are
+  dropped: they were not meant for it.
+- A sheet that can take keys only more than 10 seconds after the command (the user went to another app)
+  gets none of them.
+- The repeats of the key that chose the command are swallowed until another key is pressed, also once the
+  sheet is there: a Return held on a palette row must not submit the form that the row opens.
+- Return and Escape press the sheet's default or Cancel button, but not while an input method composes.
+- **A sheet's action runs once.** Return can come again while the sheet closes, in the same turn. Guard the
+  action with a `@State` flag, or the palette's Close Tab closes two. Not with the sheet's `isPresented`
+  binding: inside a key handler it still has the value of the last update.
+- Letters and Return can arrive without an update between them. The key handlers read the state again, not
+  the last drawn rows, and a selection counts only in the search it was made in (`PickerCursor`).
+- Users: Session picker, Open Project picker, Open Quickly, Command Palette, both Theme selectors, Layout
+  picker, background picker and background settings, New Remote Terminal, Open Project on Remote's server
+  choice, the Quick Reminder bar, Rename Tab, Rename Session, the Session symbol and color pickers.
+- Not for a question the user didn't ask for (a close, End or paste confirmation, a startup command, a
+  Project that already runs): a key typed for the terminal must not answer it.
 
 **Open Quickly Project rows (#0491):**
 

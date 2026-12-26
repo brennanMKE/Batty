@@ -873,6 +873,7 @@ extension AppStateStore {
             localServerKeyHashes: remoteServerDirectory.localServerKeyHashes)
         let localFolders = self.localFolders
         Task { _ = await localFolders.presence(of: Dictionary(uniqueKeysWithValues: roots.map { ($0, FolderReads.waitLimit) })) }
+        if !windowRuntime.projectPickerShown { sheetOpens(on: windowRuntime.id) }
         windowRuntime.projectPickerShown = true
     }
 }

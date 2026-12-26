@@ -18,6 +18,8 @@ struct SymbolPickerSheet: View {
     @State private var catalog: SFSymbolCatalog?
     @State private var filter = ""
     @State private var names: [String] = []
+    /// The filter that `names` and `cursor` are for.
+    @State private var listedFilter = ""
     @State private var suggestedCount = 0
     @State private var cursor = ProjectSymbolListCursor(0, count: 0)
     @FocusState private var filterFocused: Bool
@@ -31,8 +33,8 @@ struct SymbolPickerSheet: View {
                 .textFieldStyle(.roundedBorder)
                 .focused($filterFocused)
                 .accessibilityIdentifier("\(identifierPrefix).filter")
-                .onKeyPress(.upArrow) { cursor = cursor.moved(.up); return .handled }
-                .onKeyPress(.downArrow) { cursor = cursor.moved(.down); return .handled }
+                .onKeyPress(.upArrow) { move(.up) }
+                .onKeyPress(.downArrow) { move(.down) }
                 .onKeyPress(.leftArrow) { filter.isEmpty ? move(.left) : .ignored }
                 .onKeyPress(.rightArrow) { filter.isEmpty ? move(.right) : .ignored }
 
@@ -82,6 +84,7 @@ struct SymbolPickerSheet: View {
         }
         .padding(14)
         .frame(width: 400, height: 420)
+        .takesTypeAhead(when: catalog != nil)
         .onAppear {
             filterFocused = true
             if usesReturnKeyMonitor { returnMonitor.start(choose: choose) }
@@ -91,7 +94,7 @@ struct SymbolPickerSheet: View {
             catalog = SFSymbolCatalog.shared
             reload()
         }
-        .onChange(of: filter) { reload() }
+        .onChange(of: filter) { listWholeFilter() }
     }
 
     private func header(_ title: LocalizedStringKey) -> some View {
@@ -138,6 +141,7 @@ struct SymbolPickerSheet: View {
         guard let catalog else { return }
         let listing = catalog.listing(for: filter)
         names = listing.names
+        listedFilter = filter
         suggestedCount = listing.suggestedCount
         let start = filter.trimmingCharacters(in: .whitespaces).isEmpty ? (names.firstIndex(of: selectedName) ?? 0) : 0
         cursor = ProjectSymbolListCursor(start, count: names.count)
@@ -149,11 +153,19 @@ struct SymbolPickerSheet: View {
     }
 
     private func move(_ direction: ProjectSymbolListCursor.Direction) -> KeyPress.Result {
+        listWholeFilter()
         cursor = cursor.moved(direction)
         return .handled
     }
 
+    /// A key can come before the update that follows the last letter, and must
+    /// act on what the whole filter finds.
+    private func listWholeFilter() {
+        if filter != listedFilter { reload() }
+    }
+
     private func chooseCursor() {
+        listWholeFilter()
         guard names.indices.contains(cursor.index) else { return }
         choose(names[cursor.index])
     }

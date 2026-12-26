@@ -47,6 +47,9 @@ struct CommandPaletteView: View {
     /// once. Opening a Project may present the startup-command trust sheet,
     /// which may not present over a sheet that is still closing.
     var afterDismiss: ((@escaping @MainActor () -> Void) -> Void)?
+    /// Called before `afterDismiss` when the work opens a sheet: keys pressed
+    /// from then on are for that sheet.
+    var willOpenSheet: (@MainActor () -> Void)?
     /// Presents the Open Project picker on the window hosting this palette.
     /// The row calls it directly rather than broadcasting a notification: the
     /// notification handler is gated on the key window, which is not
@@ -74,7 +77,10 @@ struct CommandPaletteView: View {
     @Environment(\.openSettings) private var openSettings
 
     @State private var query = ""
-    @State private var selectedIndex = 0
+    @State private var cursor = PickerCursor()
+    /// Return can come again while the sheet closes. Not `isPresented`: inside a
+    /// key handler a binding still has the value of the last update.
+    @State private var isClosed = false
     @FocusState private var queryFocused: Bool
 
     private var targetWindow: WindowRuntime? { hostWindow ?? store.keyWindowOrFirstRegistered() }
@@ -98,7 +104,7 @@ struct CommandPaletteView: View {
                         // The bar opens as its own sheet once the palette has
                         // closed. Swapped into the palette in place, its
                         // field never took keyboard focus.
-                        runAfterDismiss { ReminderActions.openBar(for: session, in: window) }
+                        runAfterDismiss(opensSheet: true) { ReminderActions.openBar(for: session, in: window, store: store) }
                     }
                 ))
                 continue
@@ -183,7 +189,7 @@ struct CommandPaletteView: View {
             title: String(localized: "Open Project\u{2026}"),
             keyHint: nil,
             action: {
-                runAfterDismiss {
+                runAfterDismiss(opensSheet: true) {
                     presentProjectPicker?()
                 }
             }
@@ -239,7 +245,7 @@ struct CommandPaletteView: View {
                     id: "project.openOnServer",
                     title: String(localized: "Open Project on Remote\u{2026}"),
                     keyHint: nil,
-                    action: { runAfterDismiss { presentProjectPickerOnServer?() } }
+                    action: { runAfterDismiss(opensSheet: true) { presentProjectPickerOnServer?() } }
                 ))
             }
         }
@@ -357,7 +363,7 @@ struct CommandPaletteView: View {
             state: state,
             hasTerminalPane: focusedPane != nil,
             create: { server in store.createRemoteTerminal(on: server) },
-            showSheet: { runAfterDismiss { store.presentNewRemoteTerminal(paneID: nil) } },
+            showSheet: { runAfterDismiss(opensSheet: true) { store.presentNewRemoteTerminal(paneID: nil) } },
             showList: { dispatch(.toggleRemoteTerminals) },
             listKeyHint: shortcuts.binding(for: .toggleRemoteTerminals).displayString,
             sheetKeyHint: shortcuts.binding(for: .newRemoteTerminal).displayString,
@@ -414,7 +420,8 @@ struct CommandPaletteView: View {
         }
     }
 
-    private func runAfterDismiss(_ work: @escaping @MainActor () -> Void) {
+    private func runAfterDismiss(opensSheet: Bool = false, _ work: @escaping @MainActor () -> Void) {
+        if opensSheet { willOpenSheet?() }
         if let afterDismiss {
             afterDismiss(work)
         } else {
@@ -424,9 +431,9 @@ struct CommandPaletteView: View {
 
     /// For a command that opens a sheet or a popover, which can't be done over
     /// the palette's sheet.
-    private func postAfterDismiss(_ name: Notification.Name, to window: WindowRuntime) {
+    private func postAfterDismiss(_ name: Notification.Name, to window: WindowRuntime, opensSheet: Bool = false) {
         let windowID = window.id
-        runAfterDismiss { WindowCommandPost.post(name, to: windowID) }
+        runAfterDismiss(opensSheet: opensSheet) { WindowCommandPost.post(name, to: windowID) }
     }
 
     private var filteredCommands: [PaletteCommand] {
@@ -438,10 +445,10 @@ struct CommandPaletteView: View {
     }
 
     private var commandList: some View {
-        // Snapshot once per render so ForEach, key handlers, and Return
-        // activation all see the same list — avoids SwiftUI identity
-        // confusion when the filter is re-evaluated mid-body.
+        // Snapshot once per render so the rows and the selection see the same
+        // list. The key handlers read the state again.
         let commands = filteredCommands
+        let selectedIndex = cursor.index(for: query, in: commands.map(\.id))
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
@@ -449,10 +456,10 @@ struct CommandPaletteView: View {
                 TextField("Filter commands…", text: $query)
                     .textFieldStyle(.plain)
                     .focused($queryFocused)
-                    .onKeyPress(.upArrow) { moveSelection(-1, in: commands); return .handled }
-                    .onKeyPress(.downArrow) { moveSelection(1, in: commands); return .handled }
-                    .onKeyPress(.return) { activate(commands: commands); return .handled }
-                    .onKeyPress(.escape) { isPresented = false; return .handled }
+                    .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
+                    .onKeyPress(.downArrow) { moveSelection(1); return .handled }
+                    .onKeyPress(.return) { activateSelected(); return .handled }
+                    .onKeyPress(.escape) { close(); return .handled }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -473,10 +480,7 @@ struct CommandPaletteView: View {
                             ForEach(Array(commands.enumerated()), id: \.element.id) { idx, cmd in
                                 PaletteCommandRow(command: cmd, isSelected: idx == selectedIndex)
                                     .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        selectedIndex = idx
-                                        activate(commands: commands)
-                                    }
+                                    .onTapGesture { activate(cmd) }
                             }
                         }
                     }
@@ -485,7 +489,6 @@ struct CommandPaletteView: View {
                             withAnimation { proxy.scrollTo(commands[newIdx].id, anchor: .center) }
                         }
                     }
-                    .onChange(of: query) { _, _ in selectedIndex = 0 }
                 }
             }
 
@@ -495,20 +498,33 @@ struct CommandPaletteView: View {
         .background(.regularMaterial)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("command-palette.root")
+        .takesTypeAhead()
         .onAppear { queryFocused = true }
+        .onChange(of: query) { _, query in cursor.searchChanged(to: query, first: filteredCommands.first?.id) }
     }
 
-    private func moveSelection(_ delta: Int, in commands: [PaletteCommand]) {
-        let count = commands.count
-        guard count > 0 else { return }
-        selectedIndex = (selectedIndex + delta + count) % count
-    }
-
-    private func activate(commands: [PaletteCommand]) {
-        guard commands.indices.contains(selectedIndex) else { return }
-        let cmd = commands[selectedIndex]
+    private func close() {
+        isClosed = true
         isPresented = false
-        cmd.action()
+    }
+
+    private func moveSelection(_ delta: Int) {
+        if let moved = cursor.moved(delta, in: filteredCommands.map(\.id), query: query) { cursor = moved }
+    }
+
+    /// The keys read the state again: Return can come before the update that
+    /// follows the last letter, and must run what the whole search finds.
+    private func activateSelected() {
+        let commands = filteredCommands
+        let index = cursor.index(for: query, in: commands.map(\.id))
+        if commands.indices.contains(index) { activate(commands[index]) }
+    }
+
+    /// Once: Return can come again while the sheet closes, and would close a second Tab.
+    private func activate(_ command: PaletteCommand) {
+        guard !isClosed else { return }
+        close()
+        command.action()
     }
 
     // Not `private` (#0316): CommandPaletteViewTests calls this directly to
@@ -592,13 +608,13 @@ struct CommandPaletteView: View {
         case .commandPalette:
             break
         case .openQuickly:
-            postAfterDismiss(.battyToggleOpenQuickly, to: window)
+            postAfterDismiss(.battyToggleOpenQuickly, to: window, opensSheet: true)
         case .switchSession:
-            postAfterDismiss(.battyToggleSessionPicker, to: window)
+            postAfterDismiss(.battyToggleSessionPicker, to: window, opensSheet: true)
         case .layoutPicker:
-            postAfterDismiss(.battyToggleLayoutPicker, to: window)
+            postAfterDismiss(.battyToggleLayoutPicker, to: window, opensSheet: true)
         case .themeSelector:
-            postAfterDismiss(.battyToggleThemeSelector, to: window)
+            postAfterDismiss(.battyToggleThemeSelector, to: window, opensSheet: true)
         case .newWindow:
             AppStateStore.shared.openWindowAction?()
         case .exitShell:
@@ -612,7 +628,7 @@ struct CommandPaletteView: View {
         case .resizeSplitDown:
             window.selectedSession?.tree.resizeFocusedSplit(.down)
         case .remindMe:
-            ReminderActions.openBar(in: window)
+            ReminderActions.openBar(in: window, store: store)
         case .toggleReminders:
             postAfterDismiss(.battyToggleReminders, to: window)
         case .toggleRemoteTerminals:
@@ -623,7 +639,7 @@ struct CommandPaletteView: View {
             runAfterDismiss { BellJumpAction.run(store: store) }
         case .newRemoteTerminal:
             // Gated actions get no catalog entry; `remoteCommands()` offers it.
-            runAfterDismiss { store.presentNewRemoteTerminal(paneID: nil, in: window) }
+            runAfterDismiss(opensSheet: true) { store.presentNewRemoteTerminal(paneID: nil, in: window) }
         case .createRemoteTerminal:
             store.createRemoteTerminal(in: window)
         case .newLocalTab:

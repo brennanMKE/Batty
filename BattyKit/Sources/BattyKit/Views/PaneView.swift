@@ -14,6 +14,7 @@ public struct PaneView: View {
     @Bindable public var pane: PaneRuntime
     @Bindable public var tree: SplitTree
     @Environment(\.appStateStore) private var appStore
+    @Environment(\.windowID) private var windowID
     @Environment(\.themeChrome) private var themeChrome
     @Environment(\.windowIsSeeThrough) private var windowIsSeeThrough
     @Environment(\.spanningBackground) private var spanningBackground
@@ -150,6 +151,7 @@ public struct PaneView: View {
                 title: $renameDraft,
                 placeholder: tab.terminalTitle,
                 onCommit: {
+                    guard renamingTab != nil else { return }
                     let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                     let prior = tab.titleOverride
                     tab.commitRename(trimmed.isEmpty ? nil : trimmed)
@@ -740,6 +742,7 @@ public struct PaneView: View {
         }
         Button("Rename…") {
             renameDraft = tab.titleOverride ?? ""
+            if let windowID { appStore?.sheetOpens(on: windowID) }
             renamingTab = tab
         }
         Button("Reset Title") {
@@ -755,6 +758,7 @@ public struct PaneView: View {
             Divider()
 
             Button("Background\u{2026}") {
+                if let windowID { appStore?.sheetOpens(on: windowID) }
                 backgroundTab = tab
             }
             Button("Clear Background") {

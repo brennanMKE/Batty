@@ -308,7 +308,7 @@ struct RemindersView: View {
         onDismiss()
         guard let session = windowRuntime.selectedSession else { return }
         ReminderActions.openBar(
-            for: session, in: windowRuntime,
+            for: session, in: windowRuntime, store: store,
             windowHasAttachedSheet: store.windowHasAttachedSheet(windowRuntime.id))
     }
 }

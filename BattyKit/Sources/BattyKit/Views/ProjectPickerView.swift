@@ -117,6 +117,7 @@ struct ProjectPickerView: View {
         .background(shortcutButtons)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("project-picker.root")
+        .takesTypeAhead()
         .onAppear {
             filterFocused = true
         }
