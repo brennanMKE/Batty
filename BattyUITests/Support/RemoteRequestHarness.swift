@@ -11,12 +11,12 @@ nonisolated struct RemoteRequestFolder {
     /// Asks as `batty` does in the terminal and returns the request's id.
     @discardableResult
     func ask(_ verb: String, _ arguments: [String: any Sendable] = [:], id: String = UUID().uuidString, from terminal: String = "uitest-asking",
-             requester: String? = nil, hold: Bool = false) throws -> String {
+             requester: String? = nil) throws -> String {
         let body: [String: Any] = ["v": 1, "id": UUID().uuidString, "verb": verb, "args": arguments]
         let json = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
         var request: [String: Any] = ["id": id, "token": Self.kind, "body": json, "wait": 120]
         if let requester { request["requester"] = ["pid": 1, "name": requester, "secret": "control"] }
-        try write(["terminal": terminal, "hold": hold, "request": request], extension: "send")
+        try write(["terminal": terminal, "request": request], extension: "send")
         return id
     }
 
@@ -24,20 +24,6 @@ nonisolated struct RemoteRequestFolder {
         let id = UUID().uuidString
         try write(["terminal": "uitest-asking", "request": ["id": id, "token": "open/1", "url": link]], extension: "send")
         return id
-    }
-
-    /// Belfry's word to go on, for a request sent with `hold`.
-    func proceed(_ id: String) throws {
-        try write(["terminal": "uitest-asking", "request": ["id": id, "token": Self.kind, "proceed": true]], extension: "send")
-    }
-
-    /// `callerGone`: the program stopped. `timedOut`: Belfry gave up waiting.
-    func cancel(_ id: String, reason: String) throws {
-        try write(["terminal": "uitest-asking", "request": ["id": id, "token": Self.kind, "cancelled": true, "reason": reason]], extension: "send")
-    }
-
-    func dropConnection(of terminal: String = "uitest-asking") throws {
-        try write(["terminal": terminal], extension: "drop")
     }
 
     private func write(_ item: [String: Any], extension name: String) throws {
@@ -92,11 +78,19 @@ nonisolated class RemoteRequestUITestCase: ProjectsUITestCase {
         requests = RemoteRequestFolder(folder: try makeDirectory("requests"))
     }
 
-    /// Batty with the asking terminal's Tab in front, focused.
+    /// What Batty does with the stand-in server's requests, for one launch only: it hides what
+    /// Settings has stored.
+    static func policyArguments(_ kind: String, _ policy: String) -> [String] {
+        ["-co.sstools.Batty.remoteTerminals.requestPolicyByServer", "{ \"\(pin)\" = { \(kind) = \(policy); }; }"]
+    }
+
+    /// Batty with the asking terminal's Tab in front, focused. A stored setting outlives its launch,
+    /// so only the test that changes it passes no `policy`: were it to stop at Never, every later
+    /// test would otherwise be answered `off`.
     @MainActor
-    func launchWithAskingTab(extraArguments: [String] = []) throws -> XCUIApplication {
+    func launchWithAskingTab(policy: [String] = policyArguments("programRequests", "ask")) throws -> XCUIApplication {
         let (app, _) = try launchApp(
-            projects: [], extraArguments: BattyUITestHarness.remoteTerminalsOptInArguments + extraArguments,
+            projects: [], extraArguments: BattyUITestHarness.remoteTerminalsOptInArguments + policy,
             extraEnvironment: [BattyUITestHarness.fakeGatewayEnvVar: "requests", "BATTY_UI_TEST_REMOTE_REQUESTS": requests.folder.path])
         XCTAssertTrue(app.windows.firstMatch.buttons["toolbar.remote-terminals"].waitForExistence(timeout: 20), "no Remote Terminals toolbar item")
         XCTAssertTrue(BattyUITestHarness.openRemoteTerminals(app).exists, "the Remote Terminals popover did not open")

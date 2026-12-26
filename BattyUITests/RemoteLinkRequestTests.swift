@@ -9,9 +9,7 @@ nonisolated final class RemoteLinkRequestTests: RemoteRequestUITestCase {
 
     @MainActor
     private func launch() throws -> XCUIApplication {
-        try launchWithAskingTab(extraArguments: [
-            "-co.sstools.Batty.remoteTerminals.requestPolicyByServer", "{ \"\(Self.pin)\" = { openLink = ask; }; }",
-        ])
+        try launchWithAskingTab(policy: Self.policyArguments("openLink", "ask"))
     }
 
     /// The answer's word, once there is one.

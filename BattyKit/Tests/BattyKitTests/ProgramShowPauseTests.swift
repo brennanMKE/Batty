@@ -22,6 +22,8 @@ struct ProgramShowPauseTests {
         try f.decline()
         #expect(f.statuses == [.declined])
         let lookups = f.lookups
+        await f.lookedUp()
+        f.expectNothingOpened()
         await f.clock.advance(by: .seconds(59))
         try f.send(["id": .string("another")])
         #expect(f.statuses == [.declined, .declined])

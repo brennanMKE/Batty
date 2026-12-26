@@ -158,6 +158,22 @@ struct ProjectEditorReviewTests {
         #expect(ends.all.sorted() == ["A closed", "B closed"])
     }
 
+    /// The close button, then the question about unsaved changes.
+    @Test func onlyDiscardingAtTheCloseButtonEndsTheReview() throws {
+        let controller = ProjectEditorWindowController()
+        defer { controller.window?.close() }
+        #expect(controller.prepare(store: world.appStore(), newDraft: draft("A"), review: ends.review("A")))
+        let window = try #require(controller.window), model = try #require(controller.model)
+        for resolution in [ProjectEditorUnsavedChoice.cancel, .discard] {
+            #expect(window.delegate?.windowShouldClose?(window) == false)
+            #expect(model.pendingNavigation == .closeWindow && ends.all.isEmpty)
+            model.resolveUnsaved(resolution)
+            #expect((controller.window == nil) == (resolution == .discard))
+        }
+        #expect(ends.all == ["A closed"])
+        #expect(store.projects.map(\.id) == [stored.id])
+    }
+
     @Test func aHandedInDraftKeepsItsChangedSharedOnSave() throws {
         for value in [true, false] {
             var changed = ProjectDraft(stored: try #require(store.project(id: stored.id)))

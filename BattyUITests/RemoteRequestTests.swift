@@ -3,14 +3,16 @@
 import XCTest
 
 /// What a program in a remote terminal may ask of this Mac, from its request to its answer, with
-/// the clicks a person makes. The stand-in Paired Server plays Belfry's part.
+/// the clicks a person makes. The stand-in Paired Server plays Belfry's part. How a request ends
+/// without a click is in `RemoteProgramRequestDeliveryTests` (BattyKit), and its bell in
+/// `ProgramShowBellTests`.
 nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
 
     // MARK: - A change
 
     @MainActor
     func testAllowedRenameChangesTheSessionAndAnswers() throws {
-        let app = try launchWithAskingTab()
+        let app = try launchWithAskingTab(policy: [])
         defer { app.terminate() }
         let before = try XCTUnwrap(BattyCLI.topology()?.selectedSession)
 
@@ -40,22 +42,23 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
         XCTAssertEqual(BattyCLI.topology()?.session(before.id)?.name, "Deploys")
         waitForNoQuestion(in: app)
         waitForMark(false, in: app)
-    }
 
-    @MainActor
-    func testDeclinedRenameChangesNothing() throws {
-        let app = try launchWithAskingTab()
-        defer { app.terminate() }
-        let before = try XCTUnwrap(BattyCLI.topology()?.selectedSession)
-
-        let id = try requests.ask("session.rename", ["name": "Deploys"])
+        // Never in Settings ends the next question, which nobody has answered, and every later one.
+        let waiting = try requests.ask("session.rename", ["name": "Later"])
         waitForMark(in: app)
-        reviewFromTheTabsMenu(in: app)
-        decline(in: app).click()
-        assertStatus("declined", of: try requests.waitForAnswer(to: id))
-        waitForNoQuestion(in: app)
+        XCTAssertNil(requests.answer(to: waiting))
+        let picker = requestsPicker(in: app)
+        choose("Never", in: picker, app: app)
+        keepScreenshot("settings")
+        assertStatus("off", of: try requests.waitForAnswer(to: waiting))
         waitForMark(false, in: app)
-        XCTAssertEqual(BattyCLI.topology()?.session(before.id)?.name, before.name)
+        for (verb, arguments) in [("session.rename", ["name": "Later"]), ("id", [:])] {
+            assertStatus("off", of: try requests.waitForAnswer(to: requests.ask(verb, arguments)))
+        }
+        XCTAssertFalse(isMarked(app), "a request is shown although the setting is Never")
+        XCTAssertEqual(BattyCLI.topology()?.session(before.id)?.name, "Deploys")
+        choose("Ask First", in: picker, app: app)
+        try requests.settle()
     }
 
     // MARK: - Keys and typing
@@ -94,80 +97,13 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
         app.typeText("closed-again")
         assertTyped("closed-again")
 
-        clickBubble(in: app)
+        // The other way to the question.
+        reviewFromTheTabsMenu(in: app)
         decline(in: app).click()
         assertStatus("declined", of: try requests.waitForAnswer(to: id))
-    }
-
-    // MARK: - Belfry's part
-
-    @MainActor
-    func testRequestShowsNothingBeforeProceed() throws {
-        let app = try launchWithAskingTab()
-        defer { app.terminate() }
-
-        let id = try requests.ask("session.rename", ["name": "Deploys"], hold: true)
-        XCTAssertTrue(waitFor({ self.requests.has(id, "received") }, timeout: 10), "Batty didn't take the request")
-        try requests.settle()
-        XCTAssertFalse(isMarked(app), "Batty asks before Belfry said to go on")
-
-        try requests.proceed(id)
-        waitForMark(in: app)
-        clickBubble(in: app)
-        allow(in: app).click()
-        assertStatus("ok", of: try requests.waitForAnswer(to: id))
-    }
-
-    /// Belfry gives up after two minutes at most (#1256). Here it says so at once.
-    @MainActor
-    func testTimedOutRequestKeepsItsQuestion() throws {
-        let app = try launchWithAskingTab()
-        defer { app.terminate() }
-
-        let id = try requests.ask("session.rename", ["name": "Deploys"])
-        waitForMark(in: app)
-        clickBubble(in: app)
-        try requests.cancel(id, reason: "timedOut")
-        try requests.settle()
-        XCTAssertTrue(allow(in: app).exists, "the question went away when Belfry gave up")
-        XCTAssertTrue(isMarked(app))
-
-        allow(in: app).click()
-        XCTAssertTrue(BattyUITestHarness.sessionRow(named: "Deploys", in: app).waitForExistence(timeout: 10), "a late Allow did nothing")
-        try requests.settle()
-        XCTAssertNil(requests.answer(to: id), "a request that Belfry gave up got an answer")
-    }
-
-    @MainActor
-    func testWithdrawnRequestTakesItsQuestionAway() throws {
-        let app = try launchWithAskingTab()
-        defer { app.terminate() }
-
-        let id = try requests.ask("session.rename", ["name": "Deploys"])
-        waitForMark(in: app)
-        clickBubble(in: app)
-        try requests.cancel(id, reason: "callerGone")
         waitForNoQuestion(in: app)
         waitForMark(false, in: app)
-        XCTAssertFalse(BattyUITestHarness.sessionRow(named: "Deploys", in: app).exists)
-    }
-
-    @MainActor
-    func testLostConnectionTakesTheQuestionAway() throws {
-        let app = try launchWithAskingTab()
-        defer { app.terminate() }
-
-        let id = try requests.ask("session.rename", ["name": "Deploys"])
-        waitForMark(in: app)
-        clickBubble(in: app)
-        try requests.dropConnection()
-        waitForNoQuestion(in: app)
-        waitForMark(false, in: app)
-
-        // Sent once the Tab has reconnected by itself.
-        try requests.settle()
-        XCTAssertFalse(isMarked(app), "the old question came back")
-        XCTAssertNil(requests.answer(to: id))
+        XCTAssertFalse(BattyUITestHarness.sessionRow(named: "Deploys", in: app).exists, "Don't Allow renamed the Session")
     }
 
     // MARK: - Another terminal
@@ -238,66 +174,11 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
         XCTAssertFalse(requests.typed(in: Self.worker).contains("four"), "typing went to the new Tab")
     }
 
-    @MainActor
-    func testDeclinedShowRequestOpensNothing() throws {
-        let app = try launchWithAskingTab()
-        defer { app.terminate() }
-        let before = try front()
-        let tabs = try XCTUnwrap(BattyCLI.topology()?.pane(try XCTUnwrap(before.pane))?.tabIDs)
-
-        let id = try requests.ask("terminal.show", Self.show)
-        waitForMark(in: app)
-        clickBubble(in: app)
-        decline(in: app).click()
-        assertStatus("declined", of: try requests.waitForAnswer(to: id))
-
-        // The same question again is declined without the user.
-        assertStatus("declined", of: try requests.waitForAnswer(to: requests.ask("terminal.show", Self.show)))
-        XCTAssertFalse(isMarked(app), "a declined question was asked again")
-        XCTAssertFalse(workerChip(in: app).exists)
-        XCTAssertEqual(BattyCLI.topology()?.pane(try XCTUnwrap(before.pane))?.tabIDs, tabs)
-        XCTAssertEqual(try front(), before)
-    }
-
-    @MainActor
-    func testShowRequestInAnotherSessionRingsOnceAndSelectsNothing() throws {
-        let app = try launchWithAskingTab()
-        defer { app.terminate() }
-        let asking = try front()
-        let (local, _) = try BattyCLI.newSession(at: try makeDirectory("local"))
-        XCTAssertNotNil(BattyCLI.waitForTopology { $0.selectedSessionID == local.id }, "the local Session isn't in front")
-        let before = try front()
-
-        let id = try requests.ask("terminal.show", Self.show)
-        XCTAssertTrue(waitFor({ self.requests.has(id, "received") }, timeout: 10))
-        BattyScreen.openBellFeed(in: app)
-        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count == 1 }, timeout: 10), "the question doesn't ring")
-        let entry = try XCTUnwrap(BattyScreen.bellEntryIDs(in: app).first)
-        let row = element("bell-feed-message.\(entry)", in: app)
-        XCTAssertEqual(BattyUITestHarness.text(of: row), "A program on UITest Server asks to show another terminal")
-        try requests.settle()
-        XCTAssertEqual(BattyScreen.bellEntryIDs(in: app), [entry], "one question rings more than once")
-        XCTAssertEqual(try front(), before, "a request brought its Session to the front")
-        keepScreenshot("bell")
-
-        row.click()
-        XCTAssertNotNil(BattyCLI.waitForTopology { $0.selectedSessionID == asking.session }, "the row doesn't lead to the asking Tab")
-        waitForMark(in: app)
-        clickBubble(in: app)
-        allow(in: app).click()
-        assertStatus("ok", of: try requests.waitForAnswer(to: id))
-        XCTAssertEqual(try front(), asking, "the new Tab took the front")
-    }
-
     // MARK: - Settings
 
+    /// Settings › Advanced › Remote Terminals, for this server, which nobody has changed yet.
     @MainActor
-    func testNeverInSettingsAnswersOffAndShowsNothing() throws {
-        let app = try launchWithAskingTab()
-        defer { app.terminate() }
-        let waiting = try requests.ask("session.rename", ["name": "Deploys"])
-        waitForMark(in: app)
-
+    private func requestsPicker(in app: XCUIApplication) -> XCUIElement {
         app.typeKey(",", modifierFlags: .command)
         let advanced = app.toolbars.buttons["Advanced"]
         XCTAssertTrue(advanced.waitForExistence(timeout: 10))
@@ -311,20 +192,7 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
         XCTAssertEqual(picker.value as? String, "Ask First")
         let explanation = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "or show another terminal of this server")).firstMatch
         XCTAssertTrue(explanation.exists, "the setting doesn't say that programs can ask to show a terminal")
-        choose("Never", in: picker, app: app)
-        keepScreenshot("settings")
-
-        assertStatus("off", of: try requests.waitForAnswer(to: waiting))
-        assertStatus("off", of: try requests.waitForAnswer(to: requests.ask("session.rename", ["name": "Deploys"])))
-        assertStatus("off", of: try requests.waitForAnswer(to: requests.ask("id")))
-        // The setting outlives the launch.
-        choose("Ask First", in: picker, app: app)
-        app.typeKey("w", modifierFlags: .command)
-        XCTAssertFalse(isMarked(app))
-        XCTAssertFalse(BattyUITestHarness.sessionRow(named: "Deploys", in: app).exists)
-
-        try requests.ask("session.rename", ["name": "Deploys"])
-        waitForMark(in: app)
+        return picker
     }
 
     @MainActor

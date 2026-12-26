@@ -29,11 +29,7 @@ struct RemoteTerminalRow: View {
                     .accessibilityIdentifier("remote-terminals.row.primary")
             }
             if row.actions.count > 1 {
-                Menu("…") {
-                    ForEach(row.actions.dropFirst(), id: \.self) { action in
-                        Button(row.title(for: action)) { run(action) }
-                    }
-                }
+                Menu("…") { moreItems }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
@@ -50,5 +46,12 @@ struct RemoteTerminalRow: View {
         .accessibilityLabel(row.accessibilityLabel)
         .accessibilityValue(row.accessibilityValue)
         .accessibilityIdentifier("remote-terminals.row.\(row.terminalID)")
+    }
+
+    /// The items of the "…" menu.
+    var moreItems: some View {
+        ForEach(row.actions.dropFirst(), id: \.self) { action in
+            Button(row.title(for: action)) { run(action) }
+        }
     }
 }

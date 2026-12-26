@@ -171,6 +171,20 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
         XCTAssertNil(BattyCLI.topology().flatMap { sessions(named: "Cancelled", in: $0).first }, "Escape opened the Project")
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "a cancelled open ran the startup command")
         XCTAssertNil(ProjectFixture.read(storeFile)?.first?["approvedCommandsHash"] as? String, "a cancelled open stored an approval")
+
+        // The server's items, and its list without a terminal: the toolbar gets its item only
+        // while the popover is open.
+        XCTAssertTrue(app.menuBars.firstMatch.menuItems["Open Project on Remote"].waitForExistence(timeout: 20), "the server's items aren't in the File menu")
+        let file = try XCTUnwrap(BattyUITestHarness.openMenuBarMenu("File", anchor: "New Window", in: app), "the File menu did not open")
+        for title in BattyUITestHarness.fileMenuRemoteTitles { XCTAssertTrue(file.menuItems[title].exists, "File has no \(title)") }
+        app.typeKey(.escape, modifierFlags: [])
+        let button = app.windows.firstMatch.buttons["toolbar.remote-terminals"]
+        XCTAssertFalse(button.exists, "the toolbar has Remote Terminals, and nothing runs")
+        let window = try XCTUnwrap(BattyUITestHarness.openMenuBarMenu("Window", anchor: "Show Reminders", in: app), "the Window menu did not open")
+        window.menuItems[BattyUITestHarness.showRemoteTerminalsTitle].click()
+        XCTAssertTrue(element("remote-terminals.empty", in: app).waitForExistence(timeout: 10), "the popover without terminals did not open")
+        XCTAssertFalse(element("remote-terminals.list", in: app).exists, "the popover lists a terminal")
+        XCTAssertTrue(button.exists, "the popover is open without its toolbar item")
     }
 
     /// `/bin/sh` is not zsh or bash, so Batty loads no shell integration into it and it never

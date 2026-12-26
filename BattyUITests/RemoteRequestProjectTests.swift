@@ -63,19 +63,4 @@ nonisolated final class RemoteRequestProjectTests: RemoteRequestUITestCase {
         XCTAssertEqual((stored["remote"] as? [String: Any])?["rootPath"] as? String, "/srv/uitest", "\(stored)")
         waitForMark(false, in: app)
     }
-
-    @MainActor
-    func testClosingTheEditorDeclinesAndSavesNothing() throws {
-        let app = try launchWithAskingTab()
-        defer { app.terminate() }
-        let id = try askAndReview(in: app)
-
-        editorWindow(in: app).buttons[XCUIIdentifierCloseWindow].click()
-        let discard = editorWindow(in: app).sheets.firstMatch.buttons["Discard Changes"]
-        if discard.waitForExistence(timeout: 5) { discard.click() }
-        assertStatus("declined", of: try requests.waitForAnswer(to: id))
-        XCTAssertFalse(editorWindow(in: app).exists)
-        XCTAssertEqual(ProjectFixture.names(in: storeFile), [])
-        waitForMark(false, in: app)
-    }
 }

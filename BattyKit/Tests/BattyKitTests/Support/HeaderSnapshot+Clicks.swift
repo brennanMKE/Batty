@@ -65,6 +65,14 @@ extension NSMenu {
     func choose(_ title: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
         let index = indexOfItem(withTitle: title)
         try #require(index >= 0, "no item \(title): \(titles)", sourceLocation: sourceLocation)
+        try #require(items[index].isEnabled, "\(title) is disabled", sourceLocation: sourceLocation)
+        choose(at: index)
+    }
+
+    /// Instead of `performActionForItem(at:)`: that sends the action through `NSApp`, which a test
+    /// process has only once something asked for it. Before, the action is lost without a word.
+    func choose(at index: Int) {
+        _ = NSApplication.shared
         performActionForItem(at: index)
     }
 }

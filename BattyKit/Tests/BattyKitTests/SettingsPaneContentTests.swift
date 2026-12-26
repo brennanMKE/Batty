@@ -1,6 +1,9 @@
 // SettingsPaneContentTests.swift
 
 import BattyCLICore
+import BelfryProtocol
+import Foundation
+import GatewayProtocol
 import SwiftUI
 import Testing
 @testable import BattyKit
@@ -134,21 +137,8 @@ struct SettingsPaneContentTests {
     @Test func serversAreHiddenWithTheOptInOff() async throws {
         let title = "Open terminals on other Macs"
         let onlyWhenOn = ["Paired Servers", "Add Server\u{2026}", "Found Nearby", "Find Nearby"]
-        let defaults = defaults
-        let flags = FeatureFlags(sharedProjectImages: false, remoteTerminals: true)
-        let calls = FakeGatewayCalls(), agent = FakeHostAgent()
-        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { .disabled }, gateOn: { true }, localHostName: "Cameron", defaults: defaults)
-        let model = RemoteTerminalsSettingsModel(
-            agent: agent, statusModel: GatewayClientStatusModel(client: GatewayClient(opener: FailingGatewayOpener(), clock: TestClock())),
-            flags: flags, defaults: defaults, connect: {}, disconnect: {}, directory: directory)
-        let discovery = RemoteDiscoveryModel(
-            hub: FakeDiscoveryHub(), tailnet: RemoteTailnetDiscovery(runner: ScriptedTailscaleRunner(TailscaleCommandResult(exitCode: 0, stdout: "")), locate: { nil }, calls: calls),
-            defaults: defaults, flags: flags, variant: .beta)
-        let section = RemoteTerminalsSettingsSection(
-            model: model,
-            servers: RemoteServersModel(calls: calls, variant: .beta, localHostName: "Cameron", directory: directory, defaults: defaults, tailscaleInstalled: { false }),
-            pairing: RemoteServerPairingModel(calls: calls, clock: TestClock()),
-            discovery: discovery)
+        let agent = FakeHostAgent()
+        let (section, _) = remoteSection(calls: FakeGatewayCalls(), agent: agent)
         try await show(form { section }) { snapshot in
             #expect(try !snapshot.isOn(title))
             for text in onlyWhenOn { #expect(snapshot.frames(of: text).isEmpty, "\(text): \(snapshot.texts)") }
@@ -156,6 +146,47 @@ struct SettingsPaneContentTests {
             try await snapshot.turnOn(title)
             for text in onlyWhenOn { await snapshot.probe.pump { !snapshot.frames(of: text).isEmpty } }
         }
+    }
+
+    @Test func onlyAServerThatPassesRequestsOnHasTheirSetting() async throws {
+        let title = "Requests from programs"
+        defaults.set(true, forKey: SettingsPreference.remoteTerminalsEnabledKey)
+        for capabilities in [["open/1", ServerCapability.clientRequests], ["open/1"]] {
+            let calls = FakeGatewayCalls()
+            var server = RemoteServerDirectoryTests.joe
+            server.details = GatewayServerDetails(serverVersion: "0.4.5", platform: nil, capabilities: capabilities, learnedAt: Date(timeIntervalSince1970: 0))
+            calls.answer("servers", with: .success(.servers([server])))
+            let (section, servers) = remoteSection(calls: calls)
+            await servers.reload()
+            try await show(form { section }) { snapshot in
+                await snapshot.probe.pump { !snapshot.frames(of: "Links from programs").isEmpty }
+                /// What the picker beside the title shows.
+                @MainActor func value() -> Int? {
+                    guard let label = snapshot.frames(of: title).first else { return nil }
+                    return snapshot.texts.first { $0.frame.minX > label.maxX && abs($0.frame.midY - label.midY) < 6 }?.characters
+                }
+                guard capabilities.contains(ServerCapability.clientRequests) else {
+                    #expect(snapshot.frames(of: title).isEmpty, "\(snapshot.texts)")
+                    return
+                }
+                #expect(value() == "Ask First".count, "\(snapshot.texts)")
+                servers.setProgramPolicy(.never, pin: server.pin)
+                await snapshot.probe.pump { value() == "Never".count }
+            }
+        }
+    }
+
+    private func remoteSection(calls: FakeGatewayCalls, agent: FakeHostAgent = FakeHostAgent()) -> (RemoteTerminalsSettingsSection, RemoteServersModel) {
+        let flags = FeatureFlags(sharedProjectImages: false, remoteTerminals: true)
+        let directory = RemoteServerDirectory(calls: calls, awaitConnected: { .disabled }, gateOn: { true }, localHostName: "Cameron", defaults: defaults)
+        let model = RemoteTerminalsSettingsModel(
+            agent: agent, statusModel: GatewayClientStatusModel(client: GatewayClient(opener: FailingGatewayOpener(), clock: TestClock())),
+            flags: flags, defaults: defaults, connect: {}, disconnect: {}, directory: directory)
+        let discovery = RemoteDiscoveryModel(
+            hub: FakeDiscoveryHub(), tailnet: RemoteTailnetDiscovery(runner: ScriptedTailscaleRunner(TailscaleCommandResult(exitCode: 0, stdout: "")), locate: { nil }, calls: calls),
+            defaults: defaults, flags: flags, variant: .beta)
+        let servers = RemoteServersModel(calls: calls, variant: .beta, localHostName: "Cameron", directory: directory, defaults: defaults, tailscaleInstalled: { false })
+        return (RemoteTerminalsSettingsSection(model: model, servers: servers, pairing: RemoteServerPairingModel(calls: calls, clock: TestClock()), discovery: discovery), servers)
     }
 
     // MARK: - Shortcuts

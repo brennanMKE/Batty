@@ -238,6 +238,10 @@ nonisolated enum BattyUITestHarness {
     /// argument domain; nothing is persisted.
     static let remoteTerminalsOptInArguments = ["-co.sstools.Batty.remoteTerminalsEnabled", "YES"]
 
+    /// What the File and Window menus have only with the opt-in on and a paired server.
+    static let fileMenuRemoteTitles = ["New Remote Terminal", "New Remote Terminal\u{2026}", "Open Project on Remote", "End Remote Terminal"]
+    static let showRemoteTerminalsTitle = "Show Remote Terminals"
+
     /// Launches with the Remote Terminals opt-in on and the stand-in gateway
     /// serving `scenario`.
     @MainActor

@@ -220,8 +220,8 @@ test and the stand-in share the folder that `BATTY_UI_TEST_REMOTE_REQUESTS` name
 
 | File | Written by | Meaning |
 |---|---|---|
-| `<name>.send` | the test | `{"terminal", "request", "hold"}`; `request` is Belfry's `ClientRequest`. After the app's `received` the stand-in sends `proceed`, unless `hold`. |
-| `<name>.drop` | the test | `{"terminal"}`: the terminal's connection is lost |
+| `<name>.send` | the test | `{"terminal", "request", "hold"}`; `request` is Belfry's `ClientRequest`. After the app's `received` the stand-in sends `proceed`, unless `hold`, which only `UITestGatewayTests` uses now. |
+| `<name>.drop` | the test | `{"terminal"}`: the terminal's connection is lost; only `UITestGatewayTests` uses it now |
 | `<request id>.<answer>` | the stand-in | `received`, `done` (with the answer's body), `opened`, `declined`, `unsupported` |
 | `<terminal>.input` | the stand-in | Everything typed into the terminal |
 

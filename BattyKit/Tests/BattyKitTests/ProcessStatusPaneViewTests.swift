@@ -98,7 +98,7 @@ struct ProcessStatusPaneViewTests {
         let panes = try #require(menu(content, tree: tree).items.first?.submenu)
         panes.update()
         #expect(panes.items.count == 2)
-        panes.performActionForItem(at: 1)
+        panes.choose(at: 1)
         #expect(content.target == .followingTab(second.activeTabID))
     }
 

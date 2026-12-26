@@ -68,7 +68,7 @@ struct PaneMenuItemStateTests {
         let commands = BattyCommands(model: f.model, store: f.store)
         let (menu, exit) = try item(commands.exitShellMenuItem(shownTab: shown))
         #expect(exit.title == "Exit Shell" && exit.isEnabled)
-        let recorder = recordingExitShell { menu.performActionForItem(at: 0) }
+        let recorder = recordingExitShell { menu.choose(at: 0) }
         #expect(recorder.events == [.paste("exit"), .pressReturn])
         #expect(recorder.tabIDs == [shown])
     }

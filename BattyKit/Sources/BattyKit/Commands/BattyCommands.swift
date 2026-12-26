@@ -277,6 +277,18 @@ public struct BattyCommands: Commands {
     }
 
     @ViewBuilder
+    var showRemoteTerminalsMenuItem: some View {
+        if snapshot.remote != nil {
+            Button {
+                postToContentWindow(.battyToggleRemoteTerminals)
+            } label: {
+                Label("Show Remote Terminals", systemImage: "network")
+            }
+            .keyboardShortcut(snapshot.shortcut(for: .toggleRemoteTerminals))
+        }
+    }
+
+    @ViewBuilder
     func logsMenuItem(_ direction: SplitDirection) -> some View {
         if snapshot.showsLogs {
             Button {
@@ -612,14 +624,7 @@ public struct BattyCommands: Commands {
             }
             .keyboardShortcut(snapshot.shortcut(for: .toggleReminders))
 
-            if snapshot.remote != nil {
-                Button {
-                    postToContentWindow(.battyToggleRemoteTerminals)
-                } label: {
-                    Label("Show Remote Terminals", systemImage: "network")
-                }
-                .keyboardShortcut(snapshot.shortcut(for: .toggleRemoteTerminals))
-            }
+            showRemoteTerminalsMenuItem
 
             Button {
                 store.markAllBellsSeen()

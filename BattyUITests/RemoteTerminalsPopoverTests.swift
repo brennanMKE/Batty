@@ -3,8 +3,10 @@
 import XCTest
 
 /// The Remote Terminals popover (⌘U) against the stand-in Paired Server
-/// (`BATTY_UI_TEST_FAKE_GATEWAY`): its groups, their order, the Disconnected
-/// group's Reconnect, and the empty state.
+/// (`BATTY_UI_TEST_FAKE_GATEWAY`): Reconnect with a click and with a key, and
+/// a terminal that is only watched at first. What the popover draws is in
+/// `RemoteTerminalsPopoverViewTests` (BattyKit); without a terminal it opens
+/// in `ProjectsStartupTests/testTrustSheetEscapeCancelsTheOpenAndReturnRunsNothing`.
 nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
 
     override func setUpWithError() throws {
@@ -29,20 +31,14 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
     }
 
     @MainActor
-    func testShowRemoteTerminalsFromThePalette() throws {
+    func testDisconnectedGroupReconnects() throws {
         let app = BattyUITestHarness.launchBattyWithRemoteServer(scenario: "disconnected")
         defer { app.terminate() }
         XCTAssertTrue(app.windows.firstMatch.buttons["toolbar.remote-terminals"].waitForExistence(timeout: 15), "the Remote Terminals toolbar item shows")
+        // From the Command Palette, whose sheet closes first.
         BattyUITestHarness.runPaletteRow("Show Remote Terminals", in: app)
-        let list = element("remote-terminals.list", in: app)
-        XCTAssertTrue(list.waitForExistence(timeout: 5), "the row opens the Remote Terminals popover")
-        XCTAssertFalse(waitFor({ !list.exists }, timeout: 2), "the popover opened, then closed again")
-    }
-
-    @MainActor
-    func testDisconnectedGroupReconnects() throws {
-        let app = launchAndOpen(scenario: "disconnected")
-        defer { app.terminate() }
+        XCTAssertTrue(element("remote-terminals.list", in: app).waitForExistence(timeout: 5), "the palette's row opens the Remote Terminals popover")
+        XCTAssertFalse(waitFor({ !self.element("remote-terminals.list", in: app).exists }, timeout: 2), "the popover opened, then closed again")
 
         let header = element("remote-terminals.group.disconnected", in: app)
         let row = element("remote-terminals.row.uitest-disconnected", in: app)
@@ -83,27 +79,6 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
 
         let chip = BattyUITestHarness.tabChip(named: "uitest-remote-ready", in: app)
         XCTAssertTrue(chip.waitForExistence(timeout: 10), "Return on the selected row reconnects it")
-    }
-
-    @MainActor
-    func testControlledElsewhereOffersObserveFirst() throws {
-        let app = launchAndOpen(scenario: "mixed")
-        defer { app.terminate() }
-
-        let row = element("remote-terminals.row.uitest-controlled-elsewhere", in: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
-        let primary = row.buttons["remote-terminals.row.primary"]
-        XCTAssertTrue(primary.waitForExistence(timeout: 5))
-        XCTAssertTrue(primary.label.hasPrefix("Observe"), "the primary button is Observe, got \(primary.label)")
-
-        let more = row.descendants(matching: .any).matching(identifier: "remote-terminals.row.more").firstMatch
-        XCTAssertTrue(more.waitForExistence(timeout: 5))
-        more.click()
-        let menuItems = app.menuItems
-        XCTAssertTrue(waitFor({ menuItems.count > 0 }, timeout: 5), "the … menu opens")
-        XCTAssertFalse(menuItems["Control"].exists, "no Control while another Mac controls it")
-        XCTAssertFalse(menuItems["Reconnect"].exists, "no Reconnect while another Mac controls it")
-        app.typeKey(.escape, modifierFlags: [])
     }
 
     @MainActor
@@ -161,45 +136,5 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
             (0 ..< 3).contains { abs(Int(pixels[offset + $0]) - Int(pixels[margin + $0])) > 48 }
         }
         return Double(inked) > 0.0005 * Double(width * height)
-    }
-
-    @MainActor
-    func testGroupsAppearInOrder() throws {
-        let app = launchAndOpen(scenario: "mixed")
-        defer { app.terminate() }
-
-        let order = ["needsYou", "agents", "disconnected", "running", "ended"]
-        // Ended needs a second listing, which the popover's own refresh brings.
-        XCTAssertTrue(element("remote-terminals.group.ended", in: app).waitForExistence(timeout: 15), "the Ended group shows")
-        var headers: [(id: String, y: CGFloat)] = []
-        for id in order {
-            let header = element("remote-terminals.group.\(id)", in: app)
-            XCTAssertTrue(header.waitForExistence(timeout: 5), "the \(id) group shows")
-            headers.append((id, header.frame.minY))
-        }
-        XCTAssertEqual(headers.sorted { $0.y < $1.y }.map(\.id), order, "the groups read in the design's order")
-    }
-
-    @MainActor
-    func testEmptyServerShowsNoRows() throws {
-        let app = BattyUITestHarness.launchBattyWithRemoteServer(scenario: "empty")
-        defer { app.terminate() }
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-
-        // No toolbar item with no active terminal, and an open menu doesn't
-        // update, so reopen File until the server list has loaded.
-        let loaded = waitFor({
-            let shown = BattyUITestHarness.openMenuBarMenu("File", anchor: "New Window", in: app, timeout: 2)?.menuItems["New Remote Terminal\u{2026}"].exists ?? false
-            app.typeKey(.escape, modifierFlags: [])
-            return shown
-        }, timeout: 15)
-        XCTAssertTrue(loaded, "the gate opened and the server list loaded")
-
-        let popover = BattyUITestHarness.openRemoteTerminals(app)
-        XCTAssertEqual(popover.identifier, "remote-terminals.empty", "an empty server shows the empty state")
-        XCTAssertTrue(popover.exists)
-        XCTAssertFalse(element("remote-terminals.list", in: app).exists)
-        XCTAssertFalse(element("remote-terminals.row.uitest-disconnected", in: app).exists, "another scenario's terminal never shows")
-        XCTAssertFalse(element("remote-terminals.row.primary", in: app).exists, "no rows")
     }
 }
