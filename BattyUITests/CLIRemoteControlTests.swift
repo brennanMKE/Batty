@@ -275,6 +275,33 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         BattyScreen.expectMatches(topology, in: app)
     }
 
+    /// #1319: three Panes side by side are equally wide, and so are the
+    /// terminals in them. The second one is split while it is beside another,
+    /// which changes the width of the place its old view leaves. The Panes'
+    /// frames here are their placeholders', so only the shells can tell.
+    @MainActor
+    func testAShellSplitBesideAnotherPaneGetsTheWidthOfItsPane() throws {
+        let (app, _, initial) = try launch()
+        defer { app.terminate() }
+
+        func columnsScript(_ name: String) throws -> (command: String, columns: () -> Int?) {
+            let file = scratch.appending(path: name + ".columns").path
+            let quoted = BattyCLI.shellQuoted(file), partial = BattyCLI.shellQuoted(file + ".partial")
+            let body = "while :; do stty size | cut -d' ' -f2 > \(partial) && mv \(partial) \(quoted); sleep 0.2; done"
+            return (try BattyCLI.makeScript(in: scratch, named: name + ".sh", body: body), { BattyCLI.readTrimmed(file).flatMap { Int($0) } })
+        }
+        let first = try XCTUnwrap(initial.selectedSession).focusedPaneID
+        let (second, third) = (try columnsScript("second"), try columnsScript("third"))
+        let secondPane = try splitTerminal("-h", of: first, extra: ["--command", second.command])
+        XCTAssertTrue(waitFor({ second.columns() != nil }, timeout: 20), "the second Pane's shell never told its size")
+        let alone = try XCTUnwrap(second.columns())
+        _ = try splitTerminal("-h", of: secondPane, extra: ["--command", third.command])
+        XCTAssertTrue(waitFor({
+            guard let left = second.columns(), let right = third.columns() else { return false }
+            return left < alone && abs(left - right) <= 1
+        }, timeout: 20), "columns: \(second.columns() ?? -1) beside \(third.columns() ?? -1), \(alone) before the split")
+    }
+
     // MARK: - pane hide / show / close
 
     @MainActor

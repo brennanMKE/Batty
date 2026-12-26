@@ -443,6 +443,37 @@ struct PaneHideTests {
         #expect(hostStore.reportedFrame(forTabID: tabAID) == nil)
     }
 
+    /// The number that tells a Pane's views to report again (#1319).
+    @Test func hidingAndShowingChangeTheArrangement() throws {
+        let store = AppStateStore()
+        let tree = store.sessions[0].tree
+        let pane = tree.focusedPane
+        let other = tree.splitFocusedPane(direction: .horizontal)
+        defer { for tab in pane.tabs + other.tabs { TerminalHostStore.shared.releaseTerminalView(forTabID: tab.id) } }
+
+        var last = tree.arrangement
+        func isAnotherArrangement() -> Bool {
+            defer { last = tree.arrangement }
+            return tree.arrangement > last
+        }
+        store.hidePane(id: pane.id)
+        #expect(isAnotherArrangement())
+        store.hidePane(id: pane.id)
+        store.hidePane(id: other.id)
+        #expect(!isAnotherArrangement(), "a refused hide")
+        store.showPane(id: pane.id)
+        #expect(isAnotherArrangement())
+        store.showPane(id: pane.id)
+        #expect(!isAnotherArrangement(), "it was shown already")
+
+        guard case .split(let id, _, _, _, _) = tree.root else { throw CancellationError() }
+        tree.updateRatio(forSplitID: id, to: 0.3)
+        tree.focusedPaneID = other.id
+        #expect(!isAnotherArrangement(), "a moved divider or focus")
+        tree.swapPanes(id: pane.id, with: other.id)
+        #expect(isAnotherArrangement())
+    }
+
     // MARK: 10. Non-terminal pane hide must not leak a placement (#0315 review round 1, finding 1)
 
     /// A non-terminal pane's `tabs` holds one structural placeholder

@@ -150,7 +150,7 @@ struct RemoteTerminalsPopoverViewTests {
             defer { f.tearDown() }
             let pane = PaneRuntime(kind: .systemMetrics, contentFactory: { _ in nil })
             var found: [String]?
-            let view = PaneView(pane: pane, tree: f.tree).environment(\.appStateStore, f.store).environment(\.windowID, WindowID())
+            let view = PaneView(pane: pane, tree: f.tree, arrangement: f.tree.arrangement).environment(\.appStateStore, f.store).environment(\.windowID, WindowID())
             try await show(view, defaults: f.defaults) { snapshot in
                 let point = snapshot.probe.root.convert(CGPoint(x: 200, y: PaneView.nonTerminalHeaderHeight / 2), to: nil)
                 found = snapshot.probe.root.menu(for: try rightClick(at: point, in: snapshot.probe.window))?.titles

@@ -28,6 +28,8 @@ final class RunRestoreWorld {
     let first: ProjectRunOpenWorld
     let hook = RunCallHook()
     let calls: RunCallProxy
+    /// What the relaunched stores measure their limits with, so a busy Mac reaches none (#1322).
+    let limits = TestClock()
     private(set) var requests: [RemoteTabSpec] = []
     private(set) var channels: [String: FakeRemoteChannel] = [:]
     /// One channel for all Tabs of the next launches, and what they ask through.
@@ -91,6 +93,8 @@ final class RunRestoreWorld {
             featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, projectRuns: projectRuns), layoutSnapshot: snapshot,
             remoteRestoreSpec: { spec($0, $1) })
         next.isBattyActiveProvider = { false }
+        // Before `runningProjects` is first used: it keeps the clock it is made with.
+        next.remoteListWaitClock = limits
         next.remoteServerDirectory = first.f.directory
         next.remoteCalls = calls
         next.remoteTabSpecFactory = { spec($0, $1) }
@@ -624,6 +628,31 @@ struct RunRestoreTests {
             w.hook.body = nil
             await w.answer()
             #expect(tabs(session).allSatisfy { $0.remote?.projectEnd == .ended })
+        }
+    }
+
+    /// The server is asked and says nothing until the limit has passed.
+    @Test func aQuestionWithoutAnAnswerIsAskedAgainWithTheNextList() async throws {
+        try await withWorld { w, _ in
+            _ = try await w.open()
+            let session = try #require(try w.relaunch())
+            let late = AsyncGate()
+            defer { late.open() }
+            w.hook.body = { call in
+                guard case .runs = call else { return nil }
+                await late.enterAndWait()
+                return .failure(RunCallProxy.lost)
+            }
+            let asked = Task { await w.asked { await w.answer() } }
+            await late.waitUntilEntered()
+            #expect(await w.limits.waitForSleepers(1), "the question has no limit on this clock")
+            #expect(await w.limits.advance(by: ProjectRunOpener.answerLimit) == 1)
+            #expect(await awaitTaskValueBounded(asked) == ["terminals": 1, "device": 1, "runs": 1])
+            #expect(session.isRunCheckDue && session.run != nil)
+            w.hook.body = nil
+            #expect(await w.asked { await w.answer() } == ["terminals": 1, "device": 1, "runs": 1])
+            #expect(!session.isRunCheckDue && tabs(session).allSatisfy { $0.remote?.projectEnd == nil })
+            #expect(await w.asked { await w.answer() } == Self.quiet)
         }
     }
 

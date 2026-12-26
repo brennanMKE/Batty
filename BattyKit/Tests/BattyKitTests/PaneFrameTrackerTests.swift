@@ -29,6 +29,40 @@ struct PaneFrameTrackerTests {
         #expect(tracker.frames[paneID] == CGRect(x: 0, y: 0, width: 600, height: 800))
     }
 
+    @Test func anEarlierArrangementDoesntOverwrite() {
+        let tracker = PaneFrameTracker()
+        let (paneID, old, new) = (UUID(), UUID(), UUID())
+        let (before, after) = (CGRect(x: 0, y: 0, width: 1200, height: 800), CGRect(x: 0, y: 0, width: 600, height: 800))
+        tracker.record(before, for: paneID, arrangement: 1, owner: old)
+        tracker.record(after, for: paneID, arrangement: 2, owner: new)
+        tracker.record(before, for: paneID, arrangement: 1, owner: old)
+        #expect(tracker.frames[paneID] == after)
+        // The late report took no ownership either.
+        tracker.remove(paneID: paneID, owner: old)
+        #expect(tracker.frames[paneID] == after)
+        tracker.remove(paneID: paneID, owner: new)
+        tracker.record(before, for: paneID, arrangement: 1, owner: old)
+        #expect(tracker.frames[paneID] == nil)
+        tracker.record(before, for: paneID, arrangement: 3, owner: old)
+        #expect(tracker.frames[paneID] == before)
+    }
+
+    /// A closed Pane's frame can stay, when its view was given another Pane.
+    @Test func theArrowsSkipAFrameWithoutAPane() {
+        let session = AppStateStore().sessions[0]
+        let left = session.tree.focusedPane
+        let right = session.tree.splitFocusedPane(direction: .horizontal)
+        defer { for tab in left.tabs + right.tabs { TerminalHostStore.shared.releaseTerminalView(forTabID: tab.id) } }
+        for (index, id) in [left.id, UUID(), right.id].enumerated() {
+            session.paneFrames.record(CGRect(x: index * 100, y: 0, width: 100, height: 100), for: id, owner: UUID())
+        }
+        session.tree.focusedPaneID = left.id
+        session.focusPane(adjacent: .right)
+        #expect(session.tree.focusedPaneID == right.id)
+        session.focusPane(adjacent: .left)
+        #expect(session.tree.focusedPaneID == left.id)
+    }
+
     // MARK: - Hosted
 
     private struct HostedSession: View {

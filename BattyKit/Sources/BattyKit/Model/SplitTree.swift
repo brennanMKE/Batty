@@ -137,7 +137,21 @@ extension SplitTreeNode {
 
 @Observable
 public final class SplitTree {
-    public var root: SplitTreeNode
+    public var root: SplitTreeNode {
+        didSet { arrangement += 1 }
+    }
+
+    /// Goes up whenever a Pane gets another place: with each write of `root`,
+    /// and when a Pane is hidden or shown. A view that reports a Pane's frame
+    /// reports it with the number it was made with (`ArrangedFrame`). Only
+    /// actions write it. A moved divider doesn't: it writes a ratio's own box.
+    private(set) var arrangement = 0
+
+    /// Called by the action that wrote a Pane's `isHidden`.
+    func notePaneVisibilityChanged() {
+        arrangement += 1
+    }
+
     /// Most-recent-first history of every pane this tree has deliberately
     /// focused (#0337). `@ObservationIgnored` — bookkeeping no view should
     /// re-render on, same precedent as `SessionRuntime.paneFrames`.

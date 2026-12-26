@@ -29,6 +29,8 @@ struct TerminalPlaceholderView: View {
     let tab: TabRuntime
     let paneID: UUID
     let isPaneFocused: Bool
+    /// The `SplitTree.arrangement` this view was made with (`ArrangedFrame`).
+    let arrangement: Int
 
     @Environment(\.windowID) private var windowID
 
@@ -48,10 +50,12 @@ struct TerminalPlaceholderView: View {
         let _ = TerminalHostStore.shared.terminalView(for: tab, windowID: windowID)
         Color.clear
             .onGeometryChange(
-                for: CGRect.self,
-                of: { $0.frame(in: .named(TerminalHostInstaller.coordinateSpaceName)) }
-            ) { frame in
-                TerminalHostStore.shared.reportFrame(frame, forTabID: tab.id)
+                for: ArrangedFrame.self,
+                of: { [arrangement] in
+                    ArrangedFrame(frame: $0.frame(in: .named(TerminalHostInstaller.coordinateSpaceName)), arrangement: arrangement)
+                }
+            ) { report in
+                TerminalHostStore.shared.reportFrame(report.frame, forTabID: tab.id, arrangement: report.arrangement)
             }
             .accessibilityElement()
             .accessibilityLabel(isPaneFocused ? "focused" : "unfocused")

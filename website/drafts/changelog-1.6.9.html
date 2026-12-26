@@ -45,6 +45,12 @@
                 <li><strong>The same holds for the Bell Feed, Reminders, Remote Terminals and Servers.</strong> Return right
                 after their shortcut or a click on their button no longer runs what stands at your prompt. The arrow keys and
                 Return work in the Bell Feed wherever the focus is, and its shortcut closes it again. (#1320)</li>
+                <li><strong>A terminal is as wide as its Pane again after a split.</strong> When you split one of several Panes
+                side by side, its terminal could stay wider than the Pane, and long lines ran on under the new one until you
+                resized the window. Hiding and showing a Pane at once, as in a script that calls <code>batty pane hide</code>
+                and <code>batty pane show</code>, could leave it empty or the one beside it too wide. After two Panes changed
+                places, or one was closed right after a split, ⌥⌘ and an arrow key could go to the wrong Pane or to none.
+                (#1319)</li>
                 <li><strong>A right-click or wheel-click in a terminal focuses its Pane.</strong> It used to move only the
                 keyboard, so what you typed ran in a Pane that wasn't highlighted. (#1280)</li>
                 <li><strong>A remote Tab that is still connecting follows a change of network.</strong> It starts again within

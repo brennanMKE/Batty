@@ -1626,6 +1626,7 @@ public final class WindowRuntime {
                 session.tree.focusedPaneID = successor
             }
             pane.isHidden = true
+            session.tree.notePaneVisibilityChanged()
             // Expand the session's sidebar pane list so the just-hidden
             // pane's restore control is reachable without hunting (#0258).
             session.isPaneListExpanded = true
@@ -1642,7 +1643,7 @@ public final class WindowRuntime {
                 for tab in pane.tabs {
                     tab.remote?.requestOffers.closeQuestion()
                     TerminalHostStore.shared.setTabShown(false, forTabID: tab.id)
-                    TerminalHostStore.shared.forgetFrame(forTabID: tab.id)
+                    TerminalHostStore.shared.forgetFrame(forTabID: tab.id, arrangement: session.tree.arrangement)
                 }
             }
             // Non-terminal content (#0303/#0314): suspend periodic
@@ -1662,6 +1663,7 @@ public final class WindowRuntime {
             guard let pane = session.tree.allPanes.first(where: { $0.id == id }) else { continue }
             guard pane.isHidden else { return }
             pane.isHidden = false
+            session.tree.notePaneVisibilityChanged()
             // Terminal (#0605): the action marks the active Tab shown, only
             // in the selected Session; the remounted placeholder's first
             // frame reveals it.

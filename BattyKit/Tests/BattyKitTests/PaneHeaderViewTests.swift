@@ -13,7 +13,7 @@ struct PaneHeaderViewTests {
     private func show(_ remote: RemoteCreateFixture, width: CGFloat = 900, _ read: (HeaderSnapshot) async throws -> Void) async throws {
         let windowID = WindowID()
         let snapshot = HeaderSnapshot(
-            PaneView(pane: remote.firstPane, tree: remote.tree)
+            PaneView(pane: remote.firstPane, tree: remote.tree, arrangement: remote.tree.arrangement)
                 .environment(\.appStateStore, remote.store)
                 .environment(\.windowID, windowID)
                 .defaultAppStorage(remote.defaults),

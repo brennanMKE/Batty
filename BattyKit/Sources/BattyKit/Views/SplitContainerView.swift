@@ -36,6 +36,17 @@ extension EnvironmentValues {
     }
 }
 
+/// A frame and the `SplitTree.arrangement` its view was made with: what a
+/// Pane's views give `onGeometryChange` to watch. That calls its action only
+/// when the value of its own view instance changes, and SwiftUI can take an
+/// animated change back by reviving the instance it had replaced. Its frame is
+/// then the one it reported last, although another instance has reported since;
+/// the number makes it report again (#1319).
+nonisolated struct ArrangedFrame: Equatable, Sendable {
+    var frame: CGRect
+    var arrangement: Int
+}
+
 public struct SplitContainerView: View {
     @Bindable public var tree: SplitTree
     @Environment(\.paneWindowCorners) private var windowCorners
@@ -45,13 +56,16 @@ public struct SplitContainerView: View {
     }
 
     public var body: some View {
-        SplitNodeView(tree: tree, node: tree.root, windowCorners: windowCorners)
+        SplitNodeView(tree: tree, node: tree.root, arrangement: tree.arrangement, windowCorners: windowCorners)
     }
 }
 
 private struct SplitNodeView: View {
     @Bindable var tree: SplitTree
     let node: SplitTreeNode
+    /// Handed down, not read from `tree` here or below: a view that is leaving
+    /// must keep the number it was made with.
+    let arrangement: Int
     let windowCorners: WindowCorners
 
     var body: AnyView {
@@ -63,17 +77,17 @@ private struct SplitNodeView: View {
             if pane.isHidden {
                 return AnyView(Color.clear.frame(width: 0, height: 0))
             }
-            return AnyView(PaneView(pane: pane, tree: tree).environment(\.paneWindowCorners, windowCorners))
+            return AnyView(PaneView(pane: pane, tree: tree, arrangement: arrangement).environment(\.paneWindowCorners, windowCorners))
 
         case let .split(id, direction, ratio, left, right):
             // If one arm is entirely hidden, give the visible arm 100% with
             // no divider. The stored `ratio` isn't read: it holds the size
             // the hidden arm gets when it is shown again.
             if left.isEntirelyHidden {
-                return AnyView(SplitNodeView(tree: tree, node: right, windowCorners: windowCorners))
+                return AnyView(SplitNodeView(tree: tree, node: right, arrangement: arrangement, windowCorners: windowCorners))
             }
             if right.isEntirelyHidden {
-                return AnyView(SplitNodeView(tree: tree, node: left, windowCorners: windowCorners))
+                return AnyView(SplitNodeView(tree: tree, node: left, arrangement: arrangement, windowCorners: windowCorners))
             }
             return AnyView(
                 DraggableSplitView(
@@ -82,8 +96,8 @@ private struct SplitNodeView: View {
                     onRatioChange: { newRatio in
                         tree.updateRatio(forSplitID: id, to: newRatio)
                     },
-                    leftContent: { SplitNodeView(tree: tree, node: left, windowCorners: windowCorners.firstChild(of: direction)) },
-                    rightContent: { SplitNodeView(tree: tree, node: right, windowCorners: windowCorners.secondChild(of: direction)) }
+                    leftContent: { SplitNodeView(tree: tree, node: left, arrangement: arrangement, windowCorners: windowCorners.firstChild(of: direction)) },
+                    rightContent: { SplitNodeView(tree: tree, node: right, arrangement: arrangement, windowCorners: windowCorners.secondChild(of: direction)) }
                 )
             )
         }

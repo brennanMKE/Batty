@@ -37,9 +37,13 @@ public struct PaneView: View {
     /// same y (#0334 review).
     static let nonTerminalHeaderHeight: CGFloat = 36
 
-    public init(pane: PaneRuntime, tree: SplitTree) {
+    /// The `SplitTree.arrangement` this view was made with (`ArrangedFrame`).
+    private let arrangement: Int
+
+    public init(pane: PaneRuntime, tree: SplitTree, arrangement: Int) {
         self.pane = pane
         self.tree = tree
+        self.arrangement = arrangement
     }
 
     private var isPaneFocused: Bool {
@@ -141,8 +145,10 @@ public struct PaneView: View {
             let paneID = pane.id
             let owner = frameOwner
             Color.clear
-                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("session")) }) {
-                    tracker?.record($0, for: paneID, owner: owner)
+                .onGeometryChange(for: ArrangedFrame.self, of: { [arrangement] in
+                    ArrangedFrame(frame: $0.frame(in: .named("session")), arrangement: arrangement)
+                }) {
+                    tracker?.record($0.frame, for: paneID, arrangement: $0.arrangement, owner: owner)
                 }
                 .onDisappear { tracker?.remove(paneID: paneID, owner: owner) }
         }
@@ -266,7 +272,8 @@ public struct PaneView: View {
                     TerminalPlaceholderView(
                         tab: tab,
                         paneID: pane.id,
-                        isPaneFocused: isPaneFocused
+                        isPaneFocused: isPaneFocused,
+                        arrangement: arrangement
                     )
                         .allowsHitTesting(tab.id == pane.activeTabID)
                         // Deliberately NO .onChange(of: tab.terminal.isFocused)

@@ -15,13 +15,20 @@ public enum PaneFocusDirection: Sendable {
 public final class PaneFrameTracker {
     public internal(set) var frames: [UUID: CGRect] = [:]
     private var owners: [UUID: UUID] = [:]
+    /// Pane id → the `SplitTree.arrangement` of its last report. Kept when the
+    /// frame is removed, so a view from before that can't bring it back.
+    private var arrangements: [UUID: Int] = [:]
 
     public init() {}
 
     /// `owner` identifies the recording view instance, so a rebuilt Pane's
     /// stale instance disappearing after its successor recorded cannot
-    /// remove the successor's entry.
-    func record(_ frame: CGRect, for paneID: UUID, owner: UUID) {
+    /// remove the successor's entry. `arrangement` keeps the stale instance
+    /// from recording over the successor's frame.
+    func record(_ frame: CGRect, for paneID: UUID, arrangement: Int, owner: UUID) {
+        let last = arrangements[paneID] ?? 0
+        guard arrangement >= last else { return }
+        if arrangement > last { arrangements[paneID] = arrangement }
         if frames[paneID] != frame { frames[paneID] = frame }
         if owners[paneID] != owner { owners[paneID] = owner }
     }
@@ -39,7 +46,10 @@ extension EnvironmentValues {
 
 extension SessionRuntime {
     public func focusPane(adjacent direction: PaneFocusDirection) {
-        let frames = paneFrames.frames
+        // A hidden or closed Pane can keep its frame: until its view has gone, or
+        // for good when that view was given another Pane.
+        let visible = Set(tree.visiblePanes.map(\.id))
+        let frames = paneFrames.frames.filter { visible.contains($0.key) }
         let currentID = tree.focusedPaneID
         guard let current = frames[currentID] else { return }
 

@@ -126,7 +126,7 @@ struct ReleasedTabTerminalViewTests {
     /// `PaneViewRenderTests.host` pattern) and lays it out synchronously,
     /// which evaluates its `body`.
     private func mountPlaceholder(for tab: TabRuntime, windowID: WindowID) -> NSWindow {
-        let content = TerminalPlaceholderView(tab: tab, paneID: UUID(), isPaneFocused: true)
+        let content = TerminalPlaceholderView(tab: tab, paneID: UUID(), isPaneFocused: true, arrangement: 0)
             .environment(\.windowID, windowID)
         let size = CGSize(width: 400, height: 300)
         let hostingView = NSHostingView(rootView: content)

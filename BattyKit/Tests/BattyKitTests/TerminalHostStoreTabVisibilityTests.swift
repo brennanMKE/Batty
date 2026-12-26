@@ -45,7 +45,8 @@ struct TerminalHostStoreTabVisibilityTests {
         }
 
         func report(_ tab: TabRuntime, frame: CGRect) {
-            hostStore.reportFrame(frame, forTabID: tab.id)
+            let tree = windowRuntime.sessions.map(\.tree).first { $0.allPanes.contains { $0.tabs.contains { $0 === tab } } }
+            hostStore.reportFrame(frame, forTabID: tab.id, arrangement: tree?.arrangement ?? 0)
         }
 
         /// Mounts every terminal Tab in `session` and reports a distinct frame
@@ -369,7 +370,63 @@ struct TerminalHostStoreTabVisibilityTests {
         #expect(view.frame != frame, "a hidden Tab's view was moved")
     }
 
+    /// SwiftUI keeps a replaced placeholder for a moment, and it goes on
+    /// reporting (#1319).
+    @Test func aReportFromAnEarlierArrangementIsIgnored() throws {
+        let harness = Harness()
+        defer { harness.tearDown() }
+        let tab = try #require(harness.windowRuntime.selectedSession?.tree.focusedPane.activeTab)
+        let view = try #require(harness.mount(tab))
+        let (old, new) = (harness.nextFrame(), harness.nextFrame())
+        harness.hostStore.reportFrame(old, forTabID: tab.id, arrangement: 1)
+        harness.hostStore.reportFrame(new, forTabID: tab.id, arrangement: 2)
+        harness.hostStore.reportFrame(old, forTabID: tab.id, arrangement: 1)
+        #expect(view.frame == new && harness.hostStore.reportedFrame(forTabID: tab.id) == new)
+        harness.hostStore.reportFrame(old, forTabID: tab.id, arrangement: 2)
+        #expect(view.frame == old, "a report from the present arrangement was ignored")
+    }
+
     // MARK: - Pane hide and show
+
+    @Test func aLeavingPlaceholderCantBringBackAForgottenFrame() throws {
+        let harness = Harness()
+        defer { harness.tearDown() }
+        let windowRuntime = harness.windowRuntime
+        let tree = try #require(windowRuntime.selectedSession).tree
+        let pane = tree.focusedPane
+        tree.splitFocusedPane(direction: .horizontal)
+        let tab = try #require(pane.activeTab)
+        let view = try #require(harness.mount(tab))
+        let (old, new) = (harness.nextFrame(), harness.nextFrame())
+        let before = tree.arrangement
+        harness.hostStore.reportFrame(old, forTabID: tab.id, arrangement: before)
+
+        windowRuntime.hidePane(id: pane.id)
+        harness.hostStore.reportFrame(old, forTabID: tab.id, arrangement: before)
+        #expect(harness.hostStore.reportedFrame(forTabID: tab.id) == nil)
+
+        windowRuntime.showPane(id: pane.id)
+        #expect(view.isHidden, "revealed at the frame it had before it was hidden")
+        harness.hostStore.reportFrame(new, forTabID: tab.id, arrangement: tree.arrangement)
+        #expect(!view.isHidden && view.frame == new)
+    }
+
+    @Test func theSameFrameInANewArrangementRevealsAHiddenTab() throws {
+        let harness = Harness()
+        defer { harness.tearDown() }
+        let windowRuntime = harness.windowRuntime
+        let tree = try #require(windowRuntime.selectedSession).tree
+        let pane = tree.focusedPane
+        tree.splitFocusedPane(direction: .horizontal)
+        let tab = try #require(pane.activeTab)
+        let view = try #require(harness.mount(tab))
+        let frame = harness.nextFrame()
+        harness.report(tab, frame: frame)
+        windowRuntime.hidePane(id: pane.id)
+        windowRuntime.showPane(id: pane.id)
+        harness.report(tab, frame: frame)
+        #expect(!view.isHidden && view.frame == frame)
+    }
 
     @Test func hidingAPaneForgetsItsFrameSoShowWaitsForTheRemount() throws {
         let harness = Harness()

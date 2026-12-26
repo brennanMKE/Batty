@@ -99,6 +99,10 @@ public final class TerminalHostStore {
     /// reports one.
     private var frames: [UUID: CGRect] = [:]
 
+    /// `tab.id` → the `SplitTree.arrangement` that `frames[id]`, or its
+    /// absence after ``forgetFrame(forTabID:arrangement:)``, is from.
+    private var frameArrangements: [UUID: Int] = [:]
+
     /// `tab.id` → the controller's grid an observer remote Tab draws at, and
     /// what fitting it has learned. Its view is placed at the grid's frame
     /// inside `frames[id]`, not at `frames[id]` itself.
@@ -476,6 +480,7 @@ public final class TerminalHostStore {
         // still have been marked shown (or, in tests, given a frame).
         shownTabIDs.remove(id)
         frames.removeValue(forKey: id)
+        frameArrangements.removeValue(forKey: id)
         observerFits.removeValue(forKey: id)
         remoteSurfaceMetrics.removeValue(forKey: id)
         dimmedTabIDs.remove(id)
@@ -582,8 +587,14 @@ public final class TerminalHostStore {
     /// report still re-applies the view's effective surface visibility and
     /// the occluded tick set, so a background Tab's freshly created view is
     /// told it is not visible (a surface defaults to visible).
-    public func reportFrame(_ frame: CGRect, forTabID id: UUID) {
-        guard !releasedTabIDs.contains(id) else { return }
+    ///
+    /// `arrangement` is the `SplitTree.arrangement` the placeholder was made
+    /// with. SwiftUI lays a replaced placeholder out once more, and keeps it
+    /// while the change is animated, so it goes on reporting; an earlier
+    /// number than the last one is ignored (#1319). A Tab never changes its
+    /// `SplitTree`.
+    public func reportFrame(_ frame: CGRect, forTabID id: UUID, arrangement: Int) {
+        guard !releasedTabIDs.contains(id), takesReport(of: arrangement, forTabID: id) else { return }
         recordFrame(frame, forTabID: id)
         guard let view = terminalViews[id] else { return }
         applySurfaceVisibility(forTabID: id, view: view, caller: "reportFrame")
@@ -665,8 +676,19 @@ public final class TerminalHostStore {
     /// Drops `id`'s recorded frame. For a placeholder that unmounts while its
     /// Tab can be shown again (`hidePane`): the reveal then waits for the
     /// remounted placeholder's first frame instead of flashing at a stale one.
-    public func forgetFrame(forTabID id: UUID) {
+    /// The leaving placeholder is from before `arrangement`, the number of the
+    /// change that hides it, so it can't bring the frame back.
+    public func forgetFrame(forTabID id: UUID, arrangement: Int) {
         frames.removeValue(forKey: id)
+        frameArrangements[id] = max(arrangement, frameArrangements[id] ?? 0)
+    }
+
+    /// False for an earlier `arrangement` than the last one seen for `id`.
+    /// Remembers a later one.
+    private func takesReport(of arrangement: Int, forTabID id: UUID) -> Bool {
+        let last = frameArrangements[id] ?? 0
+        if arrangement > last { frameArrangements[id] = arrangement }
+        return arrangement >= last
     }
 
     /// Resigns `view` (or a subview of it) as its window's first responder,

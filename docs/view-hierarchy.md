@@ -272,6 +272,18 @@ and kill the shell. The persistent-host design moves ownership of the
   `updatePlacements(_:forWindowID:)` is a per-window reconcile, kept
   for tests, scoped so one window's placements cannot affect another
   window's terminals (amendment 4 in §4).
+- Each report carries the `SplitTree.arrangement` its placeholder was
+  made with (`ArrangedFrame`, #1319). SwiftUI lays the views of the
+  previous arrangement out once more, and keeps them while a change is
+  animated: they go on reporting, and a quick change back revives them
+  with a frame they have reported before, so they would say nothing. The number goes up with each write of
+  `SplitTree.root` and in `hidePane` and `showPane`, only in actions. A new
+  number makes every live placeholder report again; the store and
+  `PaneFrameTracker` ignore an earlier number than the last. A frame that
+  didn't change writes nothing to the terminal's view. `SplitContainerView`
+  reads the number once and hands it down as a parameter. Never read it
+  further down or put it in the environment: a leaving view would take the
+  new number.
 - An observer remote Tab (#0845) draws at the controller's grid, not
   its Pane's. Its view's frame is the grid's frame, centred inside the
   rect its placeholder reports and clamped to it, while `frames[id]`

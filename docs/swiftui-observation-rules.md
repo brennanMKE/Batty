@@ -215,6 +215,12 @@ preference. Geometry a view renders from lives in the smallest view that
 reads it (`PaneTabStrip`'s width), so a resize re-runs only that view
 (#0610).
 
+`onGeometryChange` compares with the last value of *its own view instance*.
+Where several instances report to one home, an instance that comes back
+(an animated change taken back) doesn't report by itself, and one that is
+leaving still does. A Pane's views therefore watch their frame together
+with `SplitTree.arrangement` (`ArrangedFrame`, #1319).
+
 **Give scrolling one owner inside a hosting tree.** A `List` or `Table`
 nested in a SwiftUI `ScrollView` brings its own `NSScrollView` and
 `NSTableView`, and posts window update-constraints requests for its visible
