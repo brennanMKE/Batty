@@ -121,4 +121,10 @@ struct CloseCommandParsingTests {
         #expect(command.json)
         #expect(try !NotifyCommand.parse(["--title", "t"]).json)
     }
+
+    @Test func aMalformedIDEndsTheCommandWithExitOne() {
+        #expect(throws: ExitCode.failure) { try resolveTargetPaneID(flag: "not-a-uuid") }
+        #expect(throws: ExitCode.failure) { try resolveTargetSessionID(flag: "not-a-uuid") }
+        #expect(throws: ExitCode.failure) { try resolveCloseTarget(flag: "not-a-uuid", isSelf: false, flagName: "pane", environmentKey: .paneID) }
+    }
 }

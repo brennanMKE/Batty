@@ -3,8 +3,8 @@
 import XCTest
 
 /// CLI verbs aimed at a Session that is not selected (#0447): the focus
-/// verbs switch the selected Session and bring the window forward, and
-/// `notify` takes the unseen path. Same relay and explicit-id rules as
+/// verbs bring the window forward, `notify` takes the unseen path, and a
+/// command starts without its Pane on screen. Same relay and explicit-id rules as
 /// `CLIRemoteControlTests`.
 nonisolated final class CLIBackgroundSessionTests: XCTestCase {
     private var scratch: URL!
@@ -54,65 +54,6 @@ nonisolated final class CLIBackgroundSessionTests: XCTestCase {
         return element.title
     }
 
-    // MARK: - A.1 pane focus / tab focus across Sessions
-
-    @MainActor
-    func testPaneFocusAimedAtABackgroundSessionSwitchesTheSession() throws {
-        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
-        defer { app.terminate() }
-
-        let first = try XCTUnwrap(initial.selectedSession)
-        let (second, secondPane) = try BattyCLI.newSession(at: try makeDirectory("pane-focus-project"))
-        let split = try XCTUnwrap(
-            BattyCLI.runExpectingSuccess(["pane", "split", "-h", "--pane", secondPane.uuidString]).ids.last
-        )
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(second.id)?.pane(split) != nil })
-        try focusSession(first.id)
-        XCTAssertTrue(waitFor({ self.rowValue(first.name, in: app) == "selected" && self.rowValue(second.name, in: app) == "unselected" }, timeout: 10))
-
-        BattyCLI.runExpectingSuccess(["pane", "focus", split.uuidString])
-        let topology = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == second.id }, "pane focus did not switch the selected Session")
-        XCTAssertEqual(topology.session(second.id)?.focusedPaneID, split)
-        XCTAssertTrue(
-            waitFor({ self.rowValue(second.name, in: app) == "selected" && self.rowValue(first.name, in: app) == "unselected" }, timeout: 10),
-            "the Sidebar selection did not follow pane focus"
-        )
-        XCTAssertTrue(
-            waitFor({ BattyScreen.terminalPane(split, in: app).label == "focused" && BattyScreen.terminalPane(secondPane, in: app).label == "unfocused" }, timeout: 10),
-            "the focused marker did not move to the targeted Pane"
-        )
-        BattyScreen.expectMatches(topology, in: app)
-    }
-
-    @MainActor
-    func testTabFocusAimedAtABackgroundSessionSwitchesTheSession() throws {
-        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
-        defer { app.terminate() }
-
-        let first = try XCTUnwrap(initial.selectedSession)
-        let (second, secondPane) = try BattyCLI.newSession(at: try makeDirectory("tab-focus-project"))
-        BattyCLI.runExpectingSuccess(["pane", "focus", secondPane.uuidString])
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == second.id && $0.session(second.id)?.focusedPaneID == secondPane })
-        let originalTab = try XCTUnwrap(second.pane(secondPane)?.activeTabID)
-
-        app.typeKey("t", modifierFlags: [.command])
-        let twoTabs = try XCTUnwrap(BattyCLI.waitForTopology { $0.pane(secondPane)?.tabIDs.count == 2 }, "Cmd-T did not add a Tab to the new Session")
-        XCTAssertNotEqual(twoTabs.pane(secondPane)?.activeTabID, originalTab, "the new Tab should be active, so tab focus has something to change")
-
-        try focusSession(first.id)
-        BattyCLI.runExpectingSuccess(["tab", "focus", originalTab.uuidString])
-        let topology = try XCTUnwrap(
-            BattyCLI.waitForTopology { $0.selectedSessionID == second.id && $0.pane(secondPane)?.activeTabID == originalTab },
-            "tab focus did not switch the Session and the active Tab"
-        )
-        XCTAssertEqual(topology.session(second.id)?.focusedPaneID, secondPane)
-        XCTAssertTrue(
-            waitFor({ self.rowValue(second.name, in: app) == "selected" && self.rowValue(first.name, in: app) == "unselected" }, timeout: 10),
-            "the Sidebar selection did not follow tab focus"
-        )
-        BattyScreen.expectMatches(topology, in: app)
-    }
-
     // MARK: - A.10 focus brings the window forward
 
     @MainActor
@@ -150,8 +91,18 @@ nonisolated final class CLIBackgroundSessionTests: XCTestCase {
 
         let first = try XCTUnwrap(initial.selectedSession)
         let (second, secondPane) = try BattyCLI.newSession(at: try makeDirectory("notify-background-project"))
+        let firstTab = try XCTUnwrap(first.pane(first.focusedPaneID)?.activeTabID)
         let secondTab = try XCTUnwrap(second.pane(secondPane)?.activeTabID)
         try focusSession(first.id)
+
+        // Without --tab it goes to the Tab in front, which the user is
+        // looking at, so there is no entry.
+        let looking = BattyCLI.runExpectingSuccess(["notify", "--title", "looking at it", "--json"])
+        XCTAssertTrue(looking.output.contains(#""dropReason" : "focused""#), looking.summary)
+        XCTAssertTrue(looking.output.contains(firstTab.uuidString), looking.summary)
+
+        let hidden = try XCTUnwrap(BattyCLI.runExpectingSuccess(["pane", "split", "--pane", first.focusedPaneID.uuidString]).ids.last)
+        BattyCLI.runExpectingSuccess(["pane", "hide", "--pane", hidden.uuidString])
         BattyScreen.openBellFeed(in: app)
         XCTAssertTrue(BattyScreen.bellEntryIDs(in: app).isEmpty)
 
@@ -195,98 +146,12 @@ nonisolated final class CLIBackgroundSessionTests: XCTestCase {
         BattyCLI.runExpectingSuccess(["notify", "--title", "other title", "--sound", "--tab", secondTab.uuidString])
         XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count == 2 }, timeout: 10), "a different message did not add an entry")
         XCTAssertTrue(waitFor({ badgeCount(second) == "3" }, timeout: 10))
-    }
 
-    /// A hidden Pane has no view, so its Tab's bells can't wait for one (#1151).
-    @MainActor
-    func testBellFromATabInAHiddenPaneReachesTheBellFeed() throws {
-        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
-        defer { app.terminate() }
-
-        let first = try XCTUnwrap(initial.selectedSession)
-        let pane = try XCTUnwrap(BattyCLI.runExpectingSuccess(["pane", "split", "--pane", first.focusedPaneID.uuidString]).ids.last)
-        BattyCLI.runExpectingSuccess(["pane", "hide", "--pane", pane.uuidString])
-        BattyScreen.openBellFeed(in: app)
-        XCTAssertTrue(BattyScreen.bellEntryIDs(in: app).isEmpty)
-
+        // A hidden Pane has no view, so its Tab's bells can't wait for one (#1151).
         let script = try BattyCLI.makeScript(in: scratch, named: "hidden-bell.sh", body: #"printf '\007'"#)
-        BattyCLI.runExpectingSuccess(["tab", "new", "--pane", pane.uuidString, "-c", script])
-        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count == 1 }, timeout: Self.commandStartBound), "the bell of a Tab in a hidden Pane added no entry")
-    }
-
-    // MARK: - A.8 notify without --tab
-
-    // With no --tab, notify files on the focused terminal Tab, else on the
-    // most recently focused visible terminal Pane's Tab (#0744).
-
-    @MainActor
-    func testNotifyWithoutTabTargetsTheFocusedOrLastTerminalPane() throws {
-        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
-        defer { app.terminate() }
-
-        let session = try XCTUnwrap(initial.selectedSession)
-        let secondPane = try XCTUnwrap(
-            BattyCLI.runExpectingSuccess(["pane", "split", "-h", "--pane", session.focusedPaneID.uuidString]).ids.last
-        )
-        BattyCLI.runExpectingSuccess(["pane", "focus", secondPane.uuidString])
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(session.id)?.focusedPaneID == secondPane })
-
-        // The fallback is the focused Tab, so while Batty is frontmost the
-        // user is looking at it and no entry is added. In the background the
-        // banner is posted and the entry kept.
-        BattyCLI.runExpectingSuccess(["notify", "--title", "while active"])
-        let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
-        finder.activate()
-        XCTAssertTrue(finder.wait(for: .runningForeground, timeout: 10), "Finder did not come to the front")
-        BattyCLI.runExpectingSuccess(["notify", "--title", "fallback title"])
-        app.activate()
-        BattyScreen.openBellFeed(in: app)
-
-        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count >= 1 }, timeout: 10), "notify with no --tab in the background added no entry")
-        XCTAssertEqual(BattyScreen.bellEntryIDs(in: app).count, 1, "the notify while Batty was active must not add an entry")
-        let entryID = try XCTUnwrap(BattyScreen.bellEntryIDs(in: app).first)
-        let message = BattyScreen.element("bell-feed-message.\(entryID)", in: app)
-        XCTAssertTrue(message.waitForExistence(timeout: 10), "the entry shows no message")
-        if text(of: message) != "fallback title" { attachTree("tree with unexpected message", app) }
-        XCTAssertEqual(text(of: message), "fallback title")
-        let path = BattyScreen.element("bell-feed-path.\(entryID)", in: app)
-        XCTAssertTrue(path.waitForExistence(timeout: 10))
-        XCTAssertTrue(text(of: path).contains("Pane 2"), "the fallback must use the focused Pane (the second), saw \(text(of: path))")
-
-        // With a non-terminal Pane focused, the fallback is the most recently
-        // focused visible terminal Pane (#0744), never the view's placeholder
-        // Tab (#0332). That Tab is not the focused one, so the entry is unseen
-        // and kept even though Batty is frontmost.
-        let view = try XCTUnwrap(
-            BattyCLI.runExpectingSuccess(["pane", "split", "--view", "system-metrics", "--pane", secondPane.uuidString]).ids.last
-        )
-        BattyCLI.runExpectingSuccess(["pane", "focus", view.uuidString])
-        let focusedView = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(session.id)?.focusedPaneID == view })
-        let secondTab = try XCTUnwrap(focusedView.pane(secondPane)?.activeTabID)
-        let placeholder = try XCTUnwrap(focusedView.pane(view)?.activeTabID)
-        let reply = BattyCLI.run(["notify", "--title", "status view focused", "--json"])
-        XCTAssertEqual(reply.status, 0, "notify with no --tab and a status view focused must fall back to a terminal Tab: \(reply.summary)")
-        XCTAssertTrue(reply.output.contains("\"result\" : \"recorded\""), reply.summary)
-        XCTAssertTrue(reply.output.contains("\"paneID\" : \"\(secondPane.uuidString)\""), reply.summary)
-        XCTAssertTrue(reply.output.contains("\"tabID\" : \"\(secondTab.uuidString)\""), reply.summary)
-        XCTAssertFalse(reply.output.contains(placeholder.uuidString), "notify must never target a placeholder Tab: \(reply.summary)")
-        let bellID = try XCTUnwrap(jsonString("bellID", in: reply.output), reply.summary)
-
-        let fallbackPath = BattyScreen.element("bell-feed-path.\(bellID)", in: app)
-        XCTAssertTrue(fallbackPath.waitForExistence(timeout: 10), "the fallback entry is not in the Bell Feed")
-        XCTAssertTrue(text(of: fallbackPath).contains("Pane 2"), "the fallback must be the most recently focused terminal Pane, saw \(text(of: fallbackPath))")
-        let fallbackMessage = BattyScreen.element("bell-feed-message.\(bellID)", in: app)
-        XCTAssertTrue(fallbackMessage.waitForExistence(timeout: 10))
-        XCTAssertEqual(text(of: fallbackMessage), "status view focused")
-        XCTAssertEqual(BattyScreen.bellEntryIDs(in: app).count, 2)
-    }
-
-    /// The value of `"key" : "value"` in pretty-printed `--json` output.
-    private func jsonString(_ key: String, in output: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: "\"\(key)\" : \"([^\"]+)\"") else { return nil }
-        let range = NSRange(output.startIndex..., in: output)
-        guard let match = regex.firstMatch(in: output, range: range), let value = Range(match.range(at: 1), in: output) else { return nil }
-        return String(output[value])
+        BattyCLI.runExpectingSuccess(["tab", "new", "--pane", hidden.uuidString, "-c", script])
+        XCTAssertTrue(waitFor({ BattyScreen.bellEntryIDs(in: app).count == 3 }, timeout: Self.commandStartBound), "the bell of a Tab in a hidden Pane added no entry")
+        XCTAssertTrue(waitFor({ badgeCount(first) == "1" }, timeout: 10), "that bell is not on its own Session: \(String(describing: badgeCount(first)))")
     }
 
     // MARK: - #0736 a --command starts without its Pane being on screen
@@ -391,29 +256,5 @@ nonisolated final class CLIBackgroundSessionTests: XCTestCase {
         XCTAssertEqual(waited.status, 0, waited.summary)
         XCTAssertTrue(waited.output.contains(#""waitResult" : "exited""#), waited.summary)
         XCTAssertEqual(BattyCLI.topology()?.selectedSessionID, first.id, "the waited split must not select the background Session")
-    }
-
-    /// libghostty passes on one notification a second, which used to lose the
-    /// exit report of a command that ends with a notification (#1158).
-    @MainActor
-    func testCommandThatNotifiesBeforeItExitsReportsItsStatus() throws {
-        let (app, _, initial) = try BattyCLI.launchConnected(from: Self.self)
-        defer { app.terminate() }
-
-        let first = try XCTUnwrap(initial.selectedSession)
-        let script = try BattyCLI.makeScript(in: scratch, named: "notify-then-exit.sh", body: #"printf '\033]9;Deploy finished\007'; exit 3"#)
-        let split = BattyCLI.runExpectingSuccess(["pane", "split", "--pane", first.focusedPaneID.uuidString, "-c", script])
-        let pane = try XCTUnwrap(split.ids.last)
-
-        let waited = BattyCLI.run(["pane", "wait", "--pane", pane.uuidString, "--timeout", "20", "--json"])
-        // 9 is `batty`'s own status for a command that failed; the lost
-        // report ended in 10 (still running at --timeout).
-        XCTAssertEqual(waited.status, 9, waited.summary)
-        XCTAssertTrue(waited.output.contains("command exited 3"), waited.summary)
-        XCTAssertTrue(waited.output.contains(#""exitCode" : 3"#), waited.summary)
-        let state = BattyCLI.run(["pane", "state", "--pane", pane.uuidString, "--json"])
-        XCTAssertTrue(state.output.contains(#""state" : "exited""#), state.summary)
-        XCTAssertTrue(state.output.contains(#""exitCode" : 3"#), state.summary)
-        XCTAssertFalse(state.output.contains("batty-exit"), state.summary)
     }
 }

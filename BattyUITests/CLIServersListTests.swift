@@ -94,18 +94,12 @@ nonisolated final class CLIServersListTests: XCTestCase {
     // MARK: - Tests
 
     @MainActor
-    func testFreshLaunchShowsNoServersButton() throws {
-        let (app, _) = try launch()
-        defer { app.terminate() }
-        XCTAssertTrue(BattyScreen.element("toolbar.bell-feed", in: app).waitForExistence(timeout: 10))
-        XCTAssertFalse(serversButton(in: app).exists, "a fresh launch shows the Servers button")
-    }
-
-    @MainActor
     func testServerStartShowsServersButtonWithItsPort() throws {
         let (app, session) = try launch()
         defer { app.terminate() }
         let port = try freePort(from: session.focusedPaneID)
+        XCTAssertTrue(BattyScreen.element("toolbar.bell-feed", in: app).waitForExistence(timeout: 10))
+        XCTAssertFalse(serversButton(in: app).exists, "the Servers button shows before a server runs")
         let result = start(port, from: session.focusedPaneID)
         XCTAssertEqual(result.status, 0, result.summary)
         let json = try reply(result)
@@ -229,7 +223,7 @@ nonisolated final class CLIServersListTests: XCTestCase {
 
     @MainActor
     func testServerShareListsTheServerAndOpensAProcessStatusPane() throws {
-        let (app, session) = try launch()
+        let (app, session) = try launch(extraEnvironment: ["BATTY_UI_TEST_FAKE_TAILSCALE": "absent"])
         defer { app.terminate() }
         let port = try freePort(from: session.focusedPaneID)
         let command = pythonServer(port).joined(separator: " ")
@@ -260,8 +254,13 @@ nonisolated final class CLIServersListTests: XCTestCase {
         XCTAssertFalse(rowMenu.menuItems["servers.row.stop"].exists, "a shared server offers Stop in the Servers list")
         XCTAssertFalse(rowMenu.menuItems["servers.row.restart"].exists, "a shared server offers Restart in the Servers list")
         XCTAssertTrue(rowMenu.menuItems["servers.row.unshare"].exists, "a shared server has no Remove from List")
+        XCTAssertFalse(rowMenu.menuItems["servers.row.tailnet-share"].exists, "Share on Tailnet shows without Tailscale")
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey(.escape, modifierFlags: [])
+
+        let tailnet = BattyCLI.run(["server", "tailnet", "--port", String(port)])
+        XCTAssertEqual(tailnet.status, 4, tailnet.summary)
+        XCTAssertTrue(tailnet.summary.contains("isn't installed"), tailnet.summary)
 
         let again = BattyCLI.run(["server", "share", "--port", String(port), "--json"])
         XCTAssertEqual(again.status, 0, again.summary)
@@ -316,17 +315,6 @@ nonisolated final class CLIServersListTests: XCTestCase {
     }
 
     @MainActor
-    private func openRowMenu(_ id: UUID, in app: XCUIApplication) -> XCUIElement {
-        let row = openRow(id, in: app)
-        let menu = row.descendants(matching: .any).matching(identifier: "servers.row-menu").firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 5))
-        menu.click()
-        let rowMenu = app.menus.containing(.menuItem, identifier: "servers.row.open-in-browser").firstMatch
-        XCTAssertTrue(rowMenu.waitForExistence(timeout: 5))
-        return rowMenu
-    }
-
-    @MainActor
     func testServerTailnetShowsCopyTailnetURLAndStopSharing() throws {
         let (app, session) = try launch(extraEnvironment: ["BATTY_UI_TEST_FAKE_TAILSCALE": "running"])
         defer { app.terminate() }
@@ -351,6 +339,11 @@ nonisolated final class CLIServersListTests: XCTestCase {
         XCTAssertTrue(rowMenu.waitForExistence(timeout: 5))
         XCTAssertTrue(rowMenu.menuItems["servers.row.copy-tailnet-url"].exists, "no Copy Tailnet URL menu item")
         XCTAssertTrue(rowMenu.menuItems["servers.row.open-tailnet-url"].exists, "no Open Tailnet URL menu item")
+        NSPasteboard.general.clearContents()
+        rowMenu.menuItems["servers.row.copy-tailnet-url"].click()
+        XCTAssertTrue(BattyUITestHarness.waitFor({ NSPasteboard.general.string(forType: .string) == expected }, timeout: 5), "Copy Tailnet URL did not copy \(expected)")
+        menu.click()
+        XCTAssertTrue(rowMenu.waitForExistence(timeout: 5))
         let stop = rowMenu.menuItems["servers.row.tailnet-unshare"]
         XCTAssertTrue(stop.exists, "a tailnet-shared server has no Stop Sharing on Tailnet")
         stop.click()
@@ -363,71 +356,6 @@ nonisolated final class CLIServersListTests: XCTestCase {
         XCTAssertFalse(rowMenu.menuItems["servers.row.open-tailnet-url"].exists, "Open Tailnet URL menu item stayed after stopping")
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey(.escape, modifierFlags: [])
-
-        _ = BattyCLI.run(["server", "unshare", "--port", String(port)])
-        BattyCLI.closeFixturePane(terminal)
-    }
-
-    @MainActor
-    func testCopyTailnetURLMenuItemCopiesTheTailnetURL() throws {
-        let (app, session) = try launch(extraEnvironment: ["BATTY_UI_TEST_FAKE_TAILSCALE": "running"])
-        defer { app.terminate() }
-        let port = try freePort(from: session.focusedPaneID)
-        let (id, terminal) = try sharePythonServer(port, from: session.focusedPaneID)
-        let expected = "https://batty-vm.example.ts.net:\(port)/"
-        let tailnet = BattyCLI.run(["server", "tailnet", "--port", String(port), "--json"])
-        XCTAssertEqual(tailnet.status, 0, tailnet.summary)
-        NSPasteboard.general.clearContents()
-
-        let rowMenu = openRowMenu(id, in: app)
-        let item = rowMenu.menuItems["servers.row.copy-tailnet-url"]
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "no Copy Tailnet URL menu item")
-        item.click()
-        XCTAssertTrue(BattyUITestHarness.waitFor({ NSPasteboard.general.string(forType: .string) == expected }, timeout: 5), "pasteboard isn't \(expected)")
-        app.typeKey(.escape, modifierFlags: [])
-
-        _ = BattyCLI.run(["server", "unshare", "--port", String(port)])
-        BattyCLI.closeFixturePane(terminal)
-    }
-
-    @MainActor
-    func testUnsharedRowHasNoTailnetLine() throws {
-        let (app, session) = try launch(extraEnvironment: ["BATTY_UI_TEST_FAKE_TAILSCALE": "running"])
-        defer { app.terminate() }
-        let port = try freePort(from: session.focusedPaneID)
-        let (id, terminal) = try sharePythonServer(port, from: session.focusedPaneID)
-
-        let row = openRow(id, in: app)
-        XCTAssertFalse(row.descendants(matching: .any).matching(identifier: "servers.tailnet-url").firstMatch.exists, "an unshared row shows a tailnet line")
-        XCTAssertFalse(row.descendants(matching: .any).matching(identifier: "servers.copy-tailnet-url").firstMatch.exists, "an unshared row shows Copy Tailnet URL")
-        row.descendants(matching: .any).matching(identifier: "servers.row-menu").firstMatch.click()
-        let rowMenu = app.menus.containing(.menuItem, identifier: "servers.row.open-in-browser").firstMatch
-        XCTAssertTrue(rowMenu.waitForExistence(timeout: 5))
-        XCTAssertTrue(rowMenu.menuItems["servers.row.tailnet-share"].exists, "no Share on Tailnet")
-        XCTAssertFalse(rowMenu.menuItems["servers.row.copy-tailnet-url"].exists, "an unshared row offers Copy Tailnet URL")
-        XCTAssertFalse(rowMenu.menuItems["servers.row.open-tailnet-url"].exists, "an unshared row offers Open Tailnet URL")
-        app.typeKey(.escape, modifierFlags: [])
-        app.typeKey(.escape, modifierFlags: [])
-
-        _ = BattyCLI.run(["server", "unshare", "--port", String(port)])
-        BattyCLI.closeFixturePane(terminal)
-    }
-
-    @MainActor
-    func testNoTailnetActionWithoutTailscale() throws {
-        let (app, session) = try launch(extraEnvironment: ["BATTY_UI_TEST_FAKE_TAILSCALE": "absent"])
-        defer { app.terminate() }
-        let port = try freePort(from: session.focusedPaneID)
-        let (id, terminal) = try sharePythonServer(port, from: session.focusedPaneID)
-
-        let rowMenu = openRowMenu(id, in: app)
-        XCTAssertFalse(rowMenu.menuItems["servers.row.tailnet-share"].exists, "Share on Tailnet shows without Tailscale")
-        app.typeKey(.escape, modifierFlags: [])
-        app.typeKey(.escape, modifierFlags: [])
-
-        let tailnet = BattyCLI.run(["server", "tailnet", "--port", String(port)])
-        XCTAssertNotEqual(tailnet.status, 0, tailnet.summary)
-        XCTAssertTrue(tailnet.summary.contains("isn't installed"), tailnet.summary)
 
         _ = BattyCLI.run(["server", "unshare", "--port", String(port)])
         BattyCLI.closeFixturePane(terminal)

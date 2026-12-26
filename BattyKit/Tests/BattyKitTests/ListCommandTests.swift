@@ -194,6 +194,23 @@ struct ListCommandTests {
         #expect(lines[0].hasPrefix("pane \(Self.otherPane.uuidString) session=\(Self.otherSession.uuidString)"))
     }
 
+    @Test func plainTextHasALineForEverySessionAndEveryTab() throws {
+        let sessions = ListCommand.plainTextLines(Self.fixture, scope: .sessions, includeDimensions: false)
+        #expect(sessions.map { $0.components(separatedBy: " path=")[0].components(separatedBy: " background=")[0] } == [
+            "session \(Self.splitSession) \"split\" active panes=2",
+            "session \(Self.mutedSession) \"muted\" muted panes=1",
+            "session \(Self.otherSession) \"other\" active panes=1",
+        ])
+        let tabs = ListCommand.plainTextLines(Self.fixture, scope: .tabs, includeDimensions: false)
+        #expect(tabs == [
+            "tab \(Self.tab1) pane=\(Self.leftPane) session=\(Self.splitSession) \"tab 0\" active cwd=/tmp",
+            "tab \(Self.tab2) pane=\(Self.leftPane) session=\(Self.splitSession) \"tab 1\" cwd=/tmp",
+            "tab \(Self.tab3) pane=\(Self.hiddenPane) session=\(Self.splitSession) \"tab 0\" active cwd=/tmp",
+            "tab \(Self.tab4) pane=\(Self.mutedPane) session=\(Self.mutedSession) \"tab 0\" active cwd=/tmp",
+            "tab \(Self.tab5) pane=\(Self.otherPane) session=\(Self.otherSession) \"tab 0\" active cwd=/tmp",
+        ])
+    }
+
     @Test func parsesSessionAndSelfAndScope() throws {
         let own = try ListCommand.parse(["panes", "--self", "--json"])
         #expect(own.scope == .panes)

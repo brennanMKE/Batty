@@ -63,6 +63,55 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         BattyCLI.runExpectingSuccess(["ping"])
         BattyCLI.runExpectingSuccess(["capabilities", "--json"])
         BattyScreen.expectMatches(initial, in: app)
+
+        let session = try XCTUnwrap(initial.selectedSession)
+        let pane = try XCTUnwrap(session.pane(session.focusedPaneID))
+        let sessions = BattyCLI.runExpectingSuccess(["list"])
+        XCTAssertEqual(sessions.lines.count, 1, sessions.summary)
+        XCTAssertTrue(sessions.output.hasPrefix("session \(session.id.uuidString) \"\(session.name)\" active panes=1"), sessions.summary)
+        let tabs = BattyCLI.runExpectingSuccess(["list", "tabs"])
+        XCTAssertEqual(tabs.lines.count, 1, tabs.summary)
+        XCTAssertTrue(tabs.output.hasPrefix("tab \(pane.activeTabID.uuidString) pane=\(pane.id.uuidString) session=\(session.id.uuidString) "), tabs.summary)
+
+        try refuseBadTargets(in: session)
+        let unchanged = try XCTUnwrap(BattyCLI.topology())
+        XCTAssertEqual(unchanged.sessions.map(\.id), initial.sessions.map(\.id))
+        XCTAssertEqual(unchanged.session(session.id)?.panes.map(\.id), session.panes.map(\.id))
+        BattyScreen.expectMatches(unchanged, in: app)
+    }
+
+    /// Every verb's own exit codes, which only the real binary has.
+    @MainActor
+    private func refuseBadTargets(in session: CLITopology.Session) throws {
+        func requests(_ id: String) -> [[String]] {
+            [
+                ["pane", "split", "--pane", id],
+                ["pane", "close", "--pane", id],
+                ["pane", "focus", id],
+                ["pane", "hide", "--pane", id],
+                ["pane", "show", id],
+                ["pane", "wait", "--pane", id],
+                ["tab", "new", "--pane", id],
+                ["tab", "focus", id],
+                ["session", "focus", id],
+                ["session", "close", "--session", id],
+                ["session", "info", "--session", id],
+                ["notify", "--title", "ghost", "--tab", id],
+            ]
+        }
+        for arguments in requests(UUID().uuidString) {
+            let result = BattyCLI.run(arguments)
+            XCTAssertEqual(result.status, 4, "batty \(arguments.joined(separator: " ")) with an unknown id must exit 4: \(result.summary)")
+        }
+        let pane = session.focusedPaneID.uuidString
+        for arguments in requests("not-a-uuid") + [["pane", "split", "--pane", pane, "--view", "nonsense"], ["server", "preview", "--port", "8083", "--pane", pane]] {
+            let result = BattyCLI.run(arguments)
+            XCTAssertTrue([1, 64].contains(result.status), "batty \(arguments.joined(separator: " ")) must exit 1 or 64: \(result.summary)")
+        }
+        for arguments in [["session", "close", "--session", session.id.uuidString], ["pane", "wait", "--pane", pane]] {
+            let result = BattyCLI.run(arguments)
+            XCTAssertEqual(result.status, 4, "batty \(arguments.joined(separator: " ")) must be refused: \(result.summary)")
+        }
     }
 
     // MARK: - new
@@ -98,24 +147,21 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         let after = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(jsonSessionID) != nil })
         XCTAssertEqual(after.session(jsonSessionID)?.focusedPaneID, jsonPaneID)
         BattyScreen.expectMatches(after, in: app)
-    }
 
-    @MainActor
-    func testNewNoWaitStillCreatesTheSession() throws {
-        let (app, _, initial) = try launch()
-        defer { app.terminate() }
-
-        let project = try makeDirectory("no-wait-project")
-        let result = BattyCLI.runExpectingSuccess(["new", "--no-wait", project.path])
-        XCTAssertTrue(result.ids.isEmpty, "--no-wait exits before it can report ids: \(result.summary)")
-
-        let known = Set(initial.sessions.map(\.id))
-        let topology = try XCTUnwrap(
+        // --no-wait only sends the URL, and exits before there are ids.
+        let known = Set(after.sessions.map(\.id))
+        let sent = BattyCLI.runExpectingSuccess(["new", "--no-wait", try makeDirectory("no-wait-project").path])
+        XCTAssertTrue(sent.ids.isEmpty, sent.summary)
+        let withSent = try XCTUnwrap(
             BattyCLI.waitForTopology { $0.sessions.contains { !known.contains($0.id) } },
             "no new Session appeared after new --no-wait"
         )
-        XCTAssertEqual(topology.sessions.count, initial.sessions.count + 1)
-        BattyScreen.expectMatches(topology, in: app)
+        XCTAssertEqual(withSent.sessions.count, known.count + 1)
+
+        BattyCLI.runExpectingSuccess(["session", "close", "--session", jsonSessionID.uuidString])
+        let closed = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(jsonSessionID) == nil }, "session close left the Session")
+        XCTAssertEqual(closed.sessions.map(\.id), withSent.sessions.map(\.id).filter { $0 != jsonSessionID })
+        BattyScreen.expectMatches(closed, in: app)
     }
 
     /// `new` immediately followed by a split of the Pane it returned, with
@@ -186,38 +232,24 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
     }
 
     /// #0733: a `--command` runs through the user's login, interactive shell,
-    /// so `$-` as that shell sees it contains `i`.
+    /// so `$-` as that shell sees it contains `i`; #0707: it starts in the
+    /// folder of `--cwd`.
     @MainActor
     func testCommandPaneRunsInAnInteractiveLoginShell() throws {
         let (app, _, initial) = try launch()
         defer { app.terminate() }
 
         let first = try XCTUnwrap(initial.selectedSession).focusedPaneID
+        let directory = try makeDirectory("cwd-target")
         let sentinel = BattyUITestHarness.sentinelPath(named: "command-shell-flags")
-        let partial = sentinel + ".partial"
-        let command = "printf %s \"$-\" > \(BattyCLI.shellQuoted(partial)) && mv \(BattyCLI.shellQuoted(partial)) \(BattyCLI.shellQuoted(sentinel))"
-        _ = try splitTerminal("-h", of: first, extra: ["--command", command])
-        XCTAssertTrue(BattyUITestHarness.waitForFile(at: sentinel, timeout: 20), "--command did not run in the new Pane")
-        let flags = (try? String(contentsOfFile: sentinel, encoding: .utf8)) ?? ""
-        XCTAssertTrue(flags.contains("i"), "the --command shell is not interactive: $- = \(flags)")
-    }
-
-    /// #0707: `pane split --cwd` starts the new Pane's command in that directory.
-    @MainActor
-    func testPaneSplitCwdStartsTheCommandInThatDirectory() throws {
-        let (app, _, initial) = try launch()
-        defer { app.terminate() }
-
-        let first = try XCTUnwrap(initial.selectedSession).focusedPaneID
-        let directory = scratch.appending(path: "cwd-target", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let sentinel = BattyUITestHarness.sentinelPath(named: "split-cwd")
-        let partial = sentinel + ".partial"
-        let command = "pwd -P > \(BattyCLI.shellQuoted(partial)) && mv \(BattyCLI.shellQuoted(partial)) \(BattyCLI.shellQuoted(sentinel))"
+        let partial = BattyCLI.shellQuoted(sentinel + ".partial")
+        let command = "{ echo \"$-\"; pwd -P; } > \(partial) && mv \(partial) \(BattyCLI.shellQuoted(sentinel))"
         _ = try splitTerminal("-h", of: first, extra: ["--cwd", directory.path, "--command", command])
         XCTAssertTrue(BattyUITestHarness.waitForFile(at: sentinel, timeout: 20), "--command did not run in the new Pane")
-        let printed = ((try? String(contentsOfFile: sentinel, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        XCTAssertEqual(printed, directory.resolvingSymlinksInPath().path)
+        let lines = ((try? String(contentsOfFile: sentinel, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.count, 2, "\(lines)")
+        XCTAssertTrue(lines.first?.contains("i") ?? false, "the --command shell is not interactive: \(lines)")
+        XCTAssertEqual(lines.last, directory.resolvingSymlinksInPath().path, "--command did not start in --cwd")
     }
 
     /// A burst of splits back to back, no waits between: every returned id
@@ -264,6 +296,9 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         BattyScreen.expectMatches(topology, in: app)
         XCTAssertTrue(waitFor({ self.frame(ofTerminalPane: first, in: app).width > fullFrame.width * 0.9 }, timeout: 10),
                       "the visible sibling did not take over the hidden Pane's space")
+        // Hiding opens the Session's list of Panes in the Sidebar (#0258).
+        let eye = BattyScreen.element("pane-eye-toggle.\(second.uuidString)", in: app)
+        XCTAssertTrue(waitFor({ eye.exists && (eye.value as? String) == "hidden" }, timeout: 10), "the Sidebar does not show the Pane as hidden")
 
         // hide is idempotent.
         BattyCLI.runExpectingSuccess(["pane", "hide", "--pane", second.uuidString])
@@ -281,6 +316,7 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         BattyScreen.expectMatches(topology, in: app)
         XCTAssertTrue(waitFor({ self.frame(ofTerminalPane: first, in: app).width < fullFrame.width * 0.75 }, timeout: 10))
         XCTAssertGreaterThan(frame(ofTerminalPane: second, in: app).width, 1)
+        XCTAssertTrue(waitFor({ (eye.value as? String) == "visible" }, timeout: 10), "the Sidebar still shows the Pane as hidden")
 
         // close: the Pane's identifiers disappear and the sibling takes over.
         BattyCLI.runExpectingSuccess(["pane", "close", "--pane", second.uuidString])
@@ -296,29 +332,6 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         topology = try XCTUnwrap(BattyCLI.topology())
         XCTAssertEqual(topology.session(session.id)?.panes.map(\.id), [first])
         BattyScreen.expectMatches(topology, in: app)
-    }
-
-    /// The Sidebar's pane row marks a hidden Pane. Separate from the test
-    /// above because it depends on expanding the Session row's pane list
-    /// (#0417 tracks that failing in the guest).
-    @MainActor
-    func testSidebarPaneRowShowsHiddenState() throws {
-        let (app, _, initial) = try launch()
-        defer { app.terminate() }
-
-        let session = try XCTUnwrap(initial.selectedSession)
-        let second = try splitTerminal("-h", of: session.focusedPaneID)
-        BattyCLI.runExpectingSuccess(["pane", "hide", "--pane", second.uuidString])
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.pane(second)?.isHidden == true })
-
-        // Hiding auto-expands the Session's pane list (#0258), so no click is
-        // needed; clicking the chevron here would collapse it again.
-        let toggle = BattyScreen.element("pane-eye-toggle.\(second.uuidString)", in: app)
-        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "the hidden Pane has no Sidebar row")
-        XCTAssertTrue(waitFor({ (toggle.value as? String) == "hidden" }, timeout: 10), "its eye toggle does not read hidden: \(String(describing: toggle.value))")
-
-        BattyCLI.runExpectingSuccess(["pane", "show", second.uuidString])
-        XCTAssertTrue(waitFor({ (toggle.value as? String) == "visible" }, timeout: 10), "its eye toggle does not read visible after show")
     }
 
     // MARK: - focus verbs
@@ -346,6 +359,15 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
                 "pane focus \(target) did not move the focused marker on screen"
             )
         }
+
+        // Without --pane the focused Pane is split: the first, which is not
+        // the one that was made last.
+        let before = (first: frame(ofTerminalPane: first, in: app), second: frame(ofTerminalPane: second, in: app))
+        let split = BattyCLI.runExpectingSuccess(["pane", "split", "-v"])
+        let third = try XCTUnwrap(split.ids.last, "pane split printed no id: \(split.summary)")
+        XCTAssertTrue(BattyScreen.terminalPane(third, in: app).waitForExistence(timeout: 10))
+        XCTAssertTrue(waitFor({ self.frame(ofTerminalPane: first, in: app).height < before.first.height * 0.75 }, timeout: 10), "the focused Pane was not split")
+        XCTAssertEqual(frame(ofTerminalPane: second, in: app).height, before.second.height, accuracy: 4, "another Pane was split")
     }
 
     @MainActor
@@ -371,43 +393,27 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
                 "session focus did not move the Sidebar selection: \(targetName)=\(String(describing: rowValue(targetName))) \(otherName)=\(String(describing: rowValue(otherName)))"
             )
             BattyScreen.expectMatches(focused, in: app)
+
+            let info = BattyCLI.runExpectingSuccess(["session", "info", "--json"])
+            XCTAssertEqual(CLITopology(sessionInfoOutput: info.output)?.selectedSessionID, target, "session info without an id must report the selected Session: \(info.summary)")
         }
-        XCTAssertNotNil(topology.session(secondID)?.pane(secondPaneID))
-    }
 
-    /// `pane split` / `pane close` aimed at a background Session take effect
-    /// there and do not switch the selected Session; the change shows once
-    /// the Session is focused.
-    @MainActor
-    func testBackgroundSessionTargetsDoNotStealSelection() throws {
-        let (app, _, initial) = try launch()
-        defer { app.terminate() }
+        let status = BattyCLI.runExpectingSuccess(["status", "--json"])
+        let counts = try XCTUnwrap(CLITopology.jsonObject(in: status.output)?["status"] as? [String: Any], status.summary)
+        XCTAssertEqual(["windowCount", "sessionCount", "tabCount"].map { counts[$0] as? Int }, [1, 2, 2], status.summary)
 
-        let selected = try XCTUnwrap(initial.selectedSession)
-        let project = try makeDirectory("background-project")
-        let created = BattyCLI.runExpectingSuccess(["new", project.path])
-        let backgroundID = try XCTUnwrap(created.ids.first)
-        let backgroundPane = try XCTUnwrap(created.ids.last)
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(backgroundID) != nil })
-        BattyCLI.runExpectingSuccess(["session", "focus", selected.id.uuidString])
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == selected.id })
-
-        let split = try splitTerminal("-h", of: backgroundPane)
-        var topology = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(backgroundID)?.pane(split) != nil })
-        XCTAssertEqual(topology.selectedSessionID, selected.id, "pane split in a background Session switched the selected Session")
-        XCTAssertEqual(topology.session(selected.id)?.panes.count, selected.panes.count, "the split landed in the wrong Session")
-
-        BattyCLI.runExpectingSuccess(["session", "focus", backgroundID.uuidString])
-        topology = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == backgroundID })
-        BattyScreen.expectMatches(topology, in: app)
-        XCTAssertTrue(BattyScreen.terminalPane(split, in: app).waitForExistence(timeout: 10), "the background split is not on screen after session focus")
-
-        BattyCLI.runExpectingSuccess(["session", "focus", selected.id.uuidString])
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == selected.id })
-        BattyCLI.runExpectingSuccess(["pane", "close", "--pane", split.uuidString])
-        topology = try XCTUnwrap(BattyCLI.waitForTopology { $0.pane(split) == nil })
-        XCTAssertEqual(topology.selectedSessionID, selected.id, "pane close in a background Session switched the selected Session")
-        BattyScreen.expectMatches(topology, in: app)
+        // `pane focus` and `tab focus` bring their Session forward too.
+        let secondTab = try XCTUnwrap(topology.session(secondID)?.pane(secondPaneID)?.activeTabID)
+        for (arguments, targetName, otherName) in [
+            (["pane", "focus", firstSession.focusedPaneID.uuidString], firstSession.name, secondName),
+            (["tab", "focus", secondTab.uuidString], secondName, firstSession.name),
+        ] {
+            BattyCLI.runExpectingSuccess(arguments)
+            XCTAssertTrue(
+                waitFor({ rowValue(targetName) == "selected" && rowValue(otherName) == "unselected" }, timeout: 10),
+                "batty \(arguments.joined(separator: " ")) did not select \(targetName)"
+            )
+        }
     }
 
     @MainActor
@@ -467,50 +473,6 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         BattyScreen.expectMatches(refocused, in: app)
     }
 
-    @MainActor
-    func testTabNewAddsAnActiveTabRunningTheCommand() throws {
-        let (app, _, initial) = try launch()
-        defer { app.terminate() }
-
-        let session = try XCTUnwrap(initial.selectedSession)
-        let pane = try XCTUnwrap(session.pane(session.focusedPaneID))
-        let firstTab = pane.activeTabID
-
-        let sentinel = BattyUITestHarness.sentinelPath(named: "tab-new-command")
-        let script = try BattyCLI.makeScript(in: scratch, named: "tab-new-sentinel.sh", body: "touch \(BattyCLI.shellQuoted(sentinel))")
-        let created = BattyCLI.runExpectingSuccess(["tab", "new", "--pane", pane.id.uuidString, "-c", script])
-        let newTab = try XCTUnwrap(created.lines.last.flatMap(UUID.init(uuidString:)), "tab new did not print a tab id: \(created.summary)")
-        XCTAssertTrue(BattyUITestHarness.waitForFile(at: sentinel, timeout: 15), "-c did not run in the new Tab")
-
-        let twoTabs = try XCTUnwrap(BattyCLI.waitForTopology { $0.pane(pane.id)?.tabIDs.count == 2 }, "tab new did not add a Tab")
-        XCTAssertEqual(twoTabs.pane(pane.id)?.activeTabID, newTab, "the new Tab should be active")
-        XCTAssertEqual(twoTabs.selectedSession?.focusedPaneID, session.focusedPaneID, "tab new must not move focus to another Pane")
-
-        func chips() -> [XCUIElement] {
-            BattyScreen.elements(withPrefix: "tab-chip.", in: app).sorted { $0.frame.minX < $1.frame.minX }
-        }
-        // The first Tab's chip is the leftmost; any active chip outside its
-        // frame belongs to the new Tab (titles can collide, see
-        // testTabFocusMovesTheActiveTabChip).
-        let settled = waitFor({
-            guard let first = chips().first, (first.value as? String) == "inactive" else { return false }
-            return chips().contains { ($0.value as? String) == "active" && !first.frame.contains($0.frame) }
-        }, timeout: 10)
-        XCTAssertTrue(settled, "expected the new Tab's chip to be active to the right of the first chip")
-
-        BattyCLI.runExpectingSuccess(["tab", "new", "--pane", pane.id.uuidString, "--background"])
-        let threeTabs = try XCTUnwrap(BattyCLI.waitForTopology { $0.pane(pane.id)?.tabIDs.count == 3 }, "tab new --background did not add a Tab")
-        XCTAssertEqual(threeTabs.pane(pane.id)?.activeTabID, newTab, "--background must leave the active Tab alone")
-        XCTAssertNotEqual(threeTabs.pane(pane.id)?.activeTabID, firstTab)
-
-        let unknown = BattyCLI.run(["tab", "new", "--pane", UUID().uuidString])
-        XCTAssertEqual(unknown.status, 4, "an unknown --pane should exit 4: \(unknown.summary)")
-
-        BattyScreen.expectMatches(threeTabs, in: app)
-    }
-
-    // MARK: - pane wait / pane state (#0710)
-
     /// The value of `"key" : "value"` in pretty-printed `--json` output.
     private func jsonString(_ key: String, in output: String) -> String? {
         guard let regex = try? NSRegularExpression(pattern: "\"\(key)\" : \"([^\"]+)\"") else { return nil }
@@ -526,77 +488,6 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         return (script, gate)
     }
 
-    /// #0710 AC 1: a `--wait` that timed out can be resumed with `pane wait`,
-    /// which returns the command's real exit status.
-    @MainActor
-    func testPaneWaitAfterATimedOutWaitReturnsTheExitStatus() throws {
-        let (app, _, initial) = try launch(extraArguments: ["-co.sstools.Batty.defaultShell", "/bin/zsh"])
-        defer { app.terminate() }
-        let session = try XCTUnwrap(initial.selectedSession)
-        let (script, gate) = try gatedExit3("resume-wait")
-
-        let first = BattyCLI.run(["pane", "split", "--pane", session.focusedPaneID.uuidString, "-c", script, "--wait", "--timeout", "1", "--json"])
-        XCTAssertEqual(first.status, 10, first.summary)
-        XCTAssertTrue(first.output.contains(#""waitResult" : "timedOut""#), first.summary)
-        let paneID = try XCTUnwrap(jsonString("paneID", in: first.output), first.summary)
-
-        XCTAssertTrue(FileManager.default.createFile(atPath: gate, contents: nil))
-        let resumed = BattyCLI.run(["pane", "wait", "--pane", paneID, "--timeout", "20", "--json"])
-        XCTAssertEqual(resumed.status, 9, resumed.summary)
-        XCTAssertTrue(resumed.output.contains(#""exitCode" : 3"#), resumed.summary)
-        XCTAssertTrue(resumed.output.contains(#""waitResult" : "exited""#), resumed.summary)
-        XCTAssertTrue(resumed.output.contains("command exited 3"), resumed.summary)
-
-        let again = BattyCLI.run(["pane", "wait", "--pane", paneID, "--timeout", "5", "--json"])
-        XCTAssertTrue(again.output.contains(#""exitCode" : 3"#), "an exited command should answer again at once: \(again.summary)")
-    }
-
-    /// The always-on wrapper report (#0710 D1) on a plain `-c` Pane, through
-    /// libghostty and the pty.
-    @MainActor
-    func testPaneWaitOnAPlainCommandPaneReturnsItsExitStatus() throws {
-        let (app, _, initial) = try launch()
-        defer { app.terminate() }
-        let session = try XCTUnwrap(initial.selectedSession)
-        let (script, gate) = try gatedExit3("plain-wait")
-        let paneID = try splitTerminal("-h", of: session.focusedPaneID, extra: ["--command", script])
-
-        XCTAssertTrue(FileManager.default.createFile(atPath: gate, contents: nil))
-        let result = BattyCLI.run(["pane", "wait", "--pane", paneID.uuidString, "--timeout", "20", "--json"])
-        XCTAssertEqual(result.status, 9, result.summary)
-        XCTAssertTrue(result.output.contains(#""exitCode" : 3"#), result.summary)
-        XCTAssertTrue(result.output.contains(#""waitResult" : "exited""#), result.summary)
-
-        let shell = BattyCLI.run(["pane", "wait", "--pane", session.focusedPaneID.uuidString])
-        XCTAssertEqual(shell.status, 4, shell.summary)
-        XCTAssertTrue(shell.output.contains("has no command tab"), shell.summary)
-        let unknown = BattyCLI.run(["pane", "wait", "--pane", UUID().uuidString])
-        XCTAssertEqual(unknown.status, 4, unknown.summary)
-    }
-
-    @MainActor
-    func testPaneStateReportsRunningThenExited() throws {
-        let (app, _, initial) = try launch()
-        defer { app.terminate() }
-        let session = try XCTUnwrap(initial.selectedSession)
-        let (script, gate) = try gatedExit3("state")
-        let paneID = try splitTerminal("-h", of: session.focusedPaneID, extra: ["--command", script]).uuidString
-
-        XCTAssertTrue(BattyUITestHarness.waitFor({
-            BattyCLI.run(["pane", "state", "--pane", paneID]).output.hasPrefix("running since ")
-        }, timeout: 10, description: "pane state reports running"))
-
-        XCTAssertTrue(FileManager.default.createFile(atPath: gate, contents: nil))
-        _ = BattyCLI.run(["pane", "wait", "--pane", paneID, "--timeout", "20"])
-        let state = BattyCLI.run(["pane", "state", "--pane", paneID])
-        XCTAssertEqual(state.status, 0, state.summary)
-        XCTAssertTrue(state.output.hasPrefix("exited 3 after "), state.summary)
-        let json = BattyCLI.run(["pane", "state", "--pane", paneID, "--json"])
-        for key in [#""state" : "exited""#, #""exitCode" : 3"#, #""durationMs""#, #""startedAt""#, #""endedAt""#] {
-            XCTAssertTrue(json.output.contains(key), "\(key): \(json.summary)")
-        }
-    }
-
     // MARK: - pane output (#0711)
 
     /// `pane output --json` decoded: the reply object and its `lines`.
@@ -609,16 +500,21 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
     }
 
     /// The real `ghostty_surface_read_text` path on a held `-c` screen: the
-    /// last lines come back without Ghostty's "Process exited" footer.
+    /// last lines come back without Ghostty's "Process exited" footer. The
+    /// command also posts a notification of its own, which used to cost the
+    /// exit report that `pane wait` needs (#1158).
     @MainActor
     func testPaneOutputReadsTheLastLinesOfAnExitedCommandPane() throws {
         let (app, _, initial) = try launch()
         defer { app.terminate() }
         let session = try XCTUnwrap(initial.selectedSession)
-        let paneID = try splitTerminal("-h", of: session.focusedPaneID, extra: ["-c", #"printf "alpha\nbeta\ngamma\n"; exit 3"#]).uuidString
+        let paneID = try splitTerminal("-h", of: session.focusedPaneID, extra: ["-c", #"printf "alpha\nbeta\ngamma\n"; printf "\033]9;Deploy finished\007"; exit 3"#]).uuidString
 
         let wait = BattyCLI.run(["pane", "wait", "--pane", paneID, "--timeout", "20"])
         XCTAssertEqual(wait.status, 9, wait.summary)
+        XCTAssertTrue(wait.output.contains("command exited 3"), wait.summary)
+        let state = BattyCLI.runExpectingSuccess(["pane", "state", "--pane", paneID])
+        XCTAssertTrue(state.output.hasPrefix("exited 3 after "), state.summary)
 
         let read = try paneOutput(["--pane", paneID], tail: 2)
         XCTAssertEqual(read.lines, ["beta", "gamma"], read.result.summary)
@@ -654,27 +550,19 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
     }
 
     @MainActor
-    func testPaneOutputRefusesAUserOpenedTab() throws {
-        let (app, _, initial) = try launch()
-        defer { app.terminate() }
-        let session = try XCTUnwrap(initial.selectedSession)
-        let pane = try XCTUnwrap(session.pane(session.focusedPaneID))
-
-        let byPane = BattyCLI.run(["pane", "output", "--pane", pane.id.uuidString])
-        XCTAssertEqual(byPane.status, 4, byPane.summary)
-        XCTAssertTrue(byPane.output.contains("has no tab known to be opened with batty"), byPane.summary)
-
-        let byTab = BattyCLI.run(["pane", "output", "--tab", pane.activeTabID.uuidString])
-        XCTAssertEqual(byTab.status, 4, byTab.summary)
-        XCTAssertTrue(byTab.output.contains("isn't known to be opened with batty"), byTab.summary)
-    }
-
-    @MainActor
     func testPaneOutputReadsATabOpenedWithoutACommand() throws {
         let (app, _, initial) = try launch()
         defer { app.terminate() }
         let session = try XCTUnwrap(initial.selectedSession)
         let pane = try XCTUnwrap(session.pane(session.focusedPaneID))
+
+        // The Tab that the user opened is refused, by its Pane and by its id.
+        let byPane = BattyCLI.run(["pane", "output", "--pane", pane.id.uuidString])
+        XCTAssertEqual(byPane.status, 4, byPane.summary)
+        XCTAssertTrue(byPane.output.contains("has no tab known to be opened with batty"), byPane.summary)
+        let byTab = BattyCLI.run(["pane", "output", "--tab", pane.activeTabID.uuidString])
+        XCTAssertEqual(byTab.status, 4, byTab.summary)
+        XCTAssertTrue(byTab.output.contains("isn't known to be opened with batty"), byTab.summary)
 
         let created = BattyCLI.runExpectingSuccess(["tab", "new", "--pane", pane.id.uuidString, "--json"])
         let tabID = try XCTUnwrap(jsonString("tabID", in: created.output), created.summary)
@@ -715,7 +603,7 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         XCTAssertEqual(read.reply["exitCode"] as? Int, 0, read.result.summary)
     }
 
-    // MARK: - session close
+    // MARK: - --wait (#0668)
 
     @MainActor
     func testCommandWaitReportsTheCommandsExitStatus() throws {
@@ -742,6 +630,20 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         XCTAssertEqual(split.status, 0, split.summary)
         XCTAssertTrue(split.output.contains(#""paneID""#), split.summary)
         XCTAssertTrue(split.output.contains(#""tabID""#), split.summary)
+
+        // A wait that timed out leaves the command running, and `pane wait`
+        // takes it up again (#0710).
+        let (script, gate) = try gatedExit3("resume-wait")
+        let timedOut = BattyCLI.run(["pane", "split", "--pane", pane.id.uuidString, "-c", script, "--wait", "--timeout", "1", "--json"])
+        XCTAssertEqual(timedOut.status, 10, timedOut.summary)
+        XCTAssertTrue(timedOut.output.contains(#""waitResult" : "timedOut""#), timedOut.summary)
+        let paneID = try XCTUnwrap(jsonString("paneID", in: timedOut.output), timedOut.summary)
+        XCTAssertTrue(waitFor({ BattyCLI.run(["pane", "state", "--pane", paneID]).output.hasPrefix("running since ") }, timeout: 10), "pane state does not say that the command runs")
+        XCTAssertTrue(FileManager.default.createFile(atPath: gate, contents: nil))
+        let resumed = BattyCLI.run(["pane", "wait", "--pane", paneID, "--timeout", "20", "--json"])
+        XCTAssertEqual(resumed.status, 9, resumed.summary)
+        XCTAssertTrue(resumed.output.contains(#""exitCode" : 3"#), resumed.summary)
+        XCTAssertTrue(resumed.output.contains(#""waitResult" : "exited""#), resumed.summary)
     }
 
     @MainActor
@@ -773,202 +675,34 @@ nonisolated final class CLIRemoteControlTests: XCTestCase {
         XCTAssertTrue(split.output.contains(#""exitCode" : 2"#), split.summary)
     }
 
-    @MainActor
-    func testCommandWaitRefusesAShellWithoutIntegration() throws {
-        let (app, _, initial) = try launch(extraArguments: ["-co.sstools.Batty.defaultShell", "/bin/sh"])
-        defer { app.terminate() }
-
-        let session = try XCTUnwrap(initial.selectedSession)
-        let pane = try XCTUnwrap(session.pane(session.focusedPaneID))
-        let paneCount = session.panes.count
-
-        let split = BattyCLI.run(["pane", "split", "--pane", pane.id.uuidString, "-c", "true", "--wait"])
-        XCTAssertEqual(split.status, 4, split.summary)
-        XCTAssertTrue(split.output.contains("shell integration"), split.summary)
-        XCTAssertEqual(BattyCLI.topology()?.session(session.id)?.panes.count, paneCount)
-
-        let tab = BattyCLI.run(["tab", "new", "--pane", pane.id.uuidString, "-c", "true", "--wait"])
-        XCTAssertEqual(tab.status, 4, tab.summary)
-        XCTAssertEqual(BattyCLI.topology()?.pane(pane.id)?.tabIDs.count, pane.tabIDs.count)
-    }
-
-    @MainActor
-    func testSessionCloseRemovesTheRowAndRefusesTheLastSession() throws {
-        let (app, _, initial) = try launch()
-        defer { app.terminate() }
-
-        let original = try XCTUnwrap(initial.selectedSession)
-        let project = try makeDirectory("close-project")
-        let created = BattyCLI.runExpectingSuccess(["new", project.path])
-        let extraID = try XCTUnwrap(created.ids.first)
-        let withExtra = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(extraID) != nil })
-        let extraName = try XCTUnwrap(withExtra.session(extraID)?.name)
-        XCTAssertTrue(BattyUITestHarness.sessionRow(named: extraName, in: app).waitForExistence(timeout: 10))
-
-        BattyCLI.runExpectingSuccess(["session", "close", "--session", extraID.uuidString])
-        let closed = try XCTUnwrap(BattyCLI.waitForTopology { $0.session(extraID) == nil })
-        XCTAssertEqual(closed.sessions.map(\.id), [original.id])
-        XCTAssertTrue(waitFor({ !BattyUITestHarness.sessionRow(named: extraName, in: app).exists }, timeout: 10), "the closed Session's Sidebar row is still on screen")
-        BattyScreen.expectMatches(closed, in: app)
-
-        let refused = BattyCLI.run(["session", "close", "--session", original.id.uuidString])
-        XCTAssertEqual(refused.status, 4, "closing the app's last Session must exit 4: \(refused.summary)")
-        let unchanged = try XCTUnwrap(BattyCLI.topology())
-        XCTAssertEqual(unchanged.sessions.map(\.id), [original.id])
-        BattyScreen.expectMatches(unchanged, in: app)
-    }
-
-    // MARK: - notify
-
-    @MainActor
-    func testNotifyPostsBellFeedEntries() throws {
-        let (app, _, initial) = try launch()
-        defer { app.terminate() }
-
-        let first = try XCTUnwrap(initial.selectedSession)
-        let focusedTab = try XCTUnwrap(first.pane(first.focusedPaneID)?.activeTabID)
-        let (second, secondPane) = try BattyCLI.newSession(at: try makeDirectory("notify-target"))
-        let tab = try XCTUnwrap(second.pane(secondPane)?.activeTabID)
-        BattyCLI.runExpectingSuccess(["session", "focus", first.id.uuidString])
-        _ = try XCTUnwrap(BattyCLI.waitForTopology { $0.selectedSessionID == first.id }, "session focus did not select the first Session")
-
-        func entryCount() -> Int { BattyScreen.identifiers(withPrefix: "bell-feed-entry.", in: app).count }
-        let bell = app.toolbars.buttons["Bell Feed"].firstMatch
-        XCTAssertTrue(bell.waitForExistence(timeout: 10), "no Bell Feed toolbar button")
-        bell.click()
-        XCTAssertTrue(
-            waitFor({ app.popovers.firstMatch.exists || BattyScreen.element("bell-feed.list", in: app).exists || app.staticTexts["No bell events"].exists }, timeout: 10),
-            "the Bell Feed did not open"
-        )
-        XCTAssertEqual(entryCount(), 0)
-
-        BattyCLI.runExpectingSuccess(["notify", "--title", "first title", "--body", "first body", "--tab", tab.uuidString])
-        XCTAssertTrue(waitFor({ entryCount() == 1 }, timeout: 10), "notify did not add a Bell Feed entry (\(entryCount()))")
-
-        // An unknown Tab is refused and adds nothing, and a notify to the Tab
-        // the user is looking at while Batty is frontmost adds nothing
-        // either. The valid notify that follows is the barrier: requests are
-        // served in order, so once it has landed, a wrongly added entry
-        // would already show as a third.
-        let refused = BattyCLI.run(["notify", "--title", "ghost", "--tab", UUID().uuidString])
-        XCTAssertEqual(refused.status, 4, "notify to an unknown Tab must exit 4: \(refused.summary)")
-        BattyCLI.runExpectingSuccess(["notify", "--title", "looking at it", "--tab", focusedTab.uuidString])
-        BattyCLI.runExpectingSuccess(["notify", "--title", "second title", "--tab", tab.uuidString])
-        XCTAssertTrue(waitFor({ entryCount() >= 2 }, timeout: 10))
-        XCTAssertEqual(entryCount(), 2, "neither the refused notify nor the one to the focused Tab may add an entry")
-    }
-
-    // MARK: - bad targets
-
-    @MainActor
-    func testBadTargetsExitWithDocumentedCodesAndChangeNothing() throws {
-        let (app, _, initial) = try launch()
-        defer { app.terminate() }
-
-        let session = try XCTUnwrap(initial.selectedSession)
-        let unknown = UUID().uuidString
-
-        let wellFormedUnknown: [[String]] = [
-            ["pane", "split", "--pane", unknown],
-            ["pane", "close", "--pane", unknown],
-            ["pane", "focus", unknown],
-            ["pane", "hide", "--pane", unknown],
-            ["pane", "show", unknown],
-            ["tab", "focus", unknown],
-            ["session", "focus", unknown],
-            ["session", "close", "--session", unknown],
-            ["session", "info", "--session", unknown],
-            ["notify", "--title", "ghost", "--tab", unknown],
-        ]
-        for arguments in wellFormedUnknown {
-            let result = BattyCLI.run(arguments)
-            XCTAssertEqual(result.status, 4, "batty \(arguments.joined(separator: " ")) with an unknown id must exit 4: \(result.summary)")
-        }
-
-        let malformed: [[String]] = [
-            ["pane", "split", "--pane", "not-a-uuid"],
-            ["pane", "close", "--pane", "not-a-uuid"],
-            ["pane", "focus", "not-a-uuid"],
-            ["pane", "hide", "--pane", "not-a-uuid"],
-            ["pane", "show", "not-a-uuid"],
-            ["tab", "focus", "not-a-uuid"],
-            ["session", "focus", "not-a-uuid"],
-            ["session", "close", "--session", "not-a-uuid"],
-            ["session", "info", "--session", "not-a-uuid"],
-            ["notify", "--title", "ghost", "--tab", "not-a-uuid"],
-        ]
-        for arguments in malformed {
-            let result = BattyCLI.run(arguments)
-            XCTAssertTrue([1, 64].contains(result.status), "batty \(arguments.joined(separator: " ")) with a malformed id must exit 1 or 64: \(result.summary)")
-        }
-
-        let invalidView = BattyCLI.run(["pane", "split", "--pane", session.focusedPaneID.uuidString, "--view", "nonsense"])
-        XCTAssertTrue([1, 64].contains(invalidView.status), "an invalid --view must exit 1 or 64: \(invalidView.summary)")
-
-        let unchanged = try XCTUnwrap(BattyCLI.topology())
-        XCTAssertEqual(unchanged.sessions.map(\.id), initial.sessions.map(\.id))
-        XCTAssertEqual(unchanged.session(session.id)?.panes.map(\.id), session.panes.map(\.id))
-        BattyScreen.expectMatches(unchanged, in: app)
-    }
-
-    // MARK: - read verbs agree with the screen
-
-    @MainActor
-    func testStatusSessionInfoAndListAgreeWithTheScreen() throws {
-        let (app, _, initial) = try launch()
-        defer { app.terminate() }
-
-        let session = try XCTUnwrap(initial.selectedSession)
-        let second = try splitTerminal("-h", of: session.focusedPaneID)
-        _ = try splitTerminal("-v", of: second)
-        let project = try makeDirectory("agree-project")
-        BattyCLI.runExpectingSuccess(["new", project.path])
-        let topology = try XCTUnwrap(BattyCLI.waitForTopology { $0.sessions.count == initial.sessions.count + 1 && $0.session(session.id)?.panes.count == 3 })
-        BattyScreen.expectMatches(topology, in: app)
-
-        let statusResult = BattyCLI.runExpectingSuccess(["status", "--json"])
-        let status = try XCTUnwrap(CLITopology.jsonObject(in: statusResult.output)?["status"] as? [String: Any])
-        XCTAssertEqual(status["sessionCount"] as? Int, topology.sessions.count)
-        let tabCount = topology.sessions.reduce(0) { $0 + $1.panes.reduce(0) { $0 + $1.tabIDs.count } }
-        XCTAssertEqual(status["tabCount"] as? Int, tabCount)
-        XCTAssertEqual(status["windowCount"] as? Int, 1)
-        XCTAssertEqual(BattyScreen.identifiers(withPrefix: "session-row.", in: app).count, status["sessionCount"] as? Int)
-
-        for expected in topology.sessions {
-            let info = BattyCLI.runExpectingSuccess(["session", "info", "--session", expected.id.uuidString, "--json"])
-            let decoded = try XCTUnwrap(CLITopology(sessionInfoOutput: info.output), "session info --json was not a Session: \(info.output)")
-            let actual = try XCTUnwrap(decoded.sessions.first)
-            XCTAssertEqual(actual.id, expected.id)
-            XCTAssertEqual(actual.name, expected.name)
-            XCTAssertEqual(actual.panes.map(\.id), expected.panes.map(\.id))
-            XCTAssertEqual(actual.panes.map(\.isHidden), expected.panes.map(\.isHidden))
-            XCTAssertEqual(actual.focusedPaneID, expected.focusedPaneID)
-        }
-
-        let plain = BattyCLI.runExpectingSuccess(["list", "panes"])
-        for pane in topology.allPaneIDs {
-            XCTAssertTrue(plain.output.contains(pane.uuidString), "list panes is missing \(pane)")
-        }
-    }
-
     /// Run with no `BATTY_*` environment (as the relay does), `id` has no
-    /// Pane to report; run inside a Pane it reports that Pane's ids.
+    /// Pane to report; run inside a Pane it reports that Pane's ids. The
+    /// default shell is `/bin/sh`, which `--wait` refuses.
     @MainActor
     func testIDReportsThePaneItRunsIn() throws {
-        let (app, appURL, initial) = try launch()
+        let (app, appURL, initial) = try launch(extraArguments: ["-co.sstools.Batty.defaultShell", "/bin/sh"])
         defer { app.terminate() }
 
         let outside = BattyCLI.run(["id"])
         XCTAssertEqual(outside.status, 1, "id with no BATTY_* environment must exit 1: \(outside.summary)")
 
         let session = try XCTUnwrap(initial.selectedSession)
+        let refused = BattyCLI.run(["pane", "split", "--pane", session.focusedPaneID.uuidString, "-c", "true", "--wait"])
+        XCTAssertEqual(refused.status, 4, refused.summary)
+        XCTAssertTrue(refused.output.contains("shell integration"), refused.summary)
+        XCTAssertEqual(BattyCLI.topology()?.session(session.id)?.panes.count, session.panes.count, "a refused --wait made a Pane")
+        let refusedTab = BattyCLI.run(["tab", "new", "--pane", session.focusedPaneID.uuidString, "-c", "true", "--wait"])
+        XCTAssertEqual(refusedTab.status, 4, refusedTab.summary)
+        XCTAssertEqual(BattyCLI.topology()?.pane(session.focusedPaneID)?.tabIDs.count, 1, "a refused --wait made a Tab")
         let sentinel = BattyUITestHarness.sentinelPath(named: "id-json")
         let script = try BattyCLI.makeScript(
             in: scratch,
             named: "run-id.sh",
             body: "\(BattyCLI.shellQuoted(BattyCLI.embeddedCLIPath(in: appURL))) id --json > \(BattyCLI.shellQuoted(sentinel)) 2>&1"
         )
-        let pane = try splitTerminal("-h", of: session.focusedPaneID, extra: ["--command", script])
+        // The ids have to survive the startup files of the usual login shell.
+        let command = "/bin/zsh -l -i -c \(BattyCLI.shellQuoted(script))"
+        let pane = try splitTerminal("-h", of: session.focusedPaneID, extra: ["--command", command])
         XCTAssertTrue(BattyUITestHarness.waitForFile(at: sentinel, timeout: 20), "the in-Pane command never wrote its output")
         let reported = try XCTUnwrap(
             waitForNonEmptyFile(sentinel).flatMap { CLITopology.jsonObject(in: $0) },

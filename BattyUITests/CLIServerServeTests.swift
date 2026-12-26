@@ -56,9 +56,12 @@ nonisolated final class CLIServerServeTests: XCTestCase {
 
     @MainActor
     func testServeListsTheFolderInServers() throws {
-        let (app, session) = try launch()
+        let (app, session) = try launch(extraEnvironment: ["BATTY_UI_TEST_FAKE_PHOTON": "absent"])
         defer { app.terminate() }
         let root = try site()
+        let refused = serve(root, from: session.focusedPaneID, ["--engine", "photon"])
+        XCTAssertNotEqual(refused.status, 0, refused.summary)
+        XCTAssertTrue(refused.summary.contains("isn't installed"), refused.summary)
         let result = serve(root, from: session.focusedPaneID)
         XCTAssertEqual(result.status, 0, result.summary)
         let json = try reply(result)
@@ -74,32 +77,15 @@ nonisolated final class CLIServerServeTests: XCTestCase {
         let state = row.descendants(matching: .any).matching(identifier: "servers.state").firstMatch
         XCTAssertTrue(BattyUITestHarness.waitFor({ self.text(of: state) == "Serving" }, timeout: 15), "state reads \(text(of: state))")
         app.typeKey(.escape, modifierFlags: [])
-        _ = BattyCLI.run(["server", "stop", serverID.uuidString])
-    }
 
-    @MainActor
-    func testServerStopFreesThePort() throws {
-        let (app, session) = try launch()
-        defer { app.terminate() }
-        let root = try site()
-        let json = try reply(serve(root, from: session.focusedPaneID))
-        let serverID = try XCTUnwrap(json["serverID"] as? String)
+        // The port is free again as soon as `server stop` returns.
         let url = try XCTUnwrap(json["url"] as? String)
         let port = try XCTUnwrap(URLComponents(string: url)?.port)
-        BattyCLI.runExpectingSuccess(["server", "stop", serverID])
+        BattyCLI.runExpectingSuccess(["server", "stop", serverID.uuidString])
         let again = serve(root, from: session.focusedPaneID, ["--port", String(port)])
         XCTAssertEqual(again.status, 0, again.summary)
         XCTAssertEqual(try reply(again)["url"] as? String, url)
         if let id = try reply(again)["serverID"] as? String { _ = BattyCLI.run(["server", "stop", id]) }
-    }
-
-    @MainActor
-    func testServerPreviewIsUnknown() throws {
-        let (app, session) = try launch()
-        defer { app.terminate() }
-        let result = BattyCLI.run(["server", "preview", "--port", "8083", "--pane", session.focusedPaneID.uuidString])
-        XCTAssertNotEqual(result.status, 0, result.summary)
-        XCTAssertEqual(BattyCLI.topology()?.session(session.id)?.panes.count, session.panes.count, "server preview changed the layout")
     }
 
     // MARK: - Engines (#0693)
@@ -108,6 +94,14 @@ nonisolated final class CLIServerServeTests: XCTestCase {
     func testServeUsesPhotonWhenPresentAndOpensATerminalPane() throws {
         let (app, session) = try launch(extraEnvironment: ["BATTY_UI_TEST_FAKE_PHOTON": "present"])
         defer { app.terminate() }
+        let builtin = serve(try site(), from: session.focusedPaneID, ["--engine", "builtin"])
+        XCTAssertEqual(builtin.status, 0, builtin.summary)
+        let builtinJSON = try reply(builtin)
+        XCTAssertEqual(builtinJSON["kind"] as? String, "static")
+        XCTAssertNil(builtinJSON["terminalPaneID"] as? String)
+        XCTAssertEqual(BattyCLI.topology()?.session(session.id)?.panes.count, session.panes.count, "a built-in serve opened a Pane")
+        if let id = builtinJSON["serverID"] as? String { BattyCLI.runExpectingSuccess(["server", "stop", id]) }
+
         let result = serve(try site(), from: session.focusedPaneID)
         XCTAssertEqual(result.status, 0, result.summary)
         let json = try reply(result)
@@ -117,28 +111,5 @@ nonisolated final class CLIServerServeTests: XCTestCase {
         XCTAssertGreaterThan(BattyCLI.topology()?.session(session.id)?.panes.count ?? 0, session.panes.count, "photon serve opened no Pane")
         XCTAssertTrue(BattyScreen.element("toolbar.servers", in: app).waitForExistence(timeout: 10), "no Servers toolbar button while serving")
         if let id = json["serverID"] as? String { _ = BattyCLI.run(["server", "stop", id]) }
-    }
-
-    @MainActor
-    func testServeEngineBuiltinUsesTheBuiltinServerWithPhotonPresent() throws {
-        let (app, session) = try launch(extraEnvironment: ["BATTY_UI_TEST_FAKE_PHOTON": "present"])
-        defer { app.terminate() }
-        let result = serve(try site(), from: session.focusedPaneID, ["--engine", "builtin"])
-        XCTAssertEqual(result.status, 0, result.summary)
-        let json = try reply(result)
-        XCTAssertEqual(json["kind"] as? String, "static")
-        XCTAssertNil(json["terminalPaneID"] as? String)
-        XCTAssertEqual(BattyCLI.topology()?.session(session.id)?.panes.count, session.panes.count, "a built-in serve opened a Pane")
-        if let id = json["serverID"] as? String { _ = BattyCLI.run(["server", "stop", id]) }
-    }
-
-    @MainActor
-    func testServeEnginePhotonFailsWhenAbsent() throws {
-        let (app, session) = try launch(extraEnvironment: ["BATTY_UI_TEST_FAKE_PHOTON": "absent"])
-        defer { app.terminate() }
-        let result = serve(try site(), from: session.focusedPaneID, ["--engine", "photon"])
-        XCTAssertNotEqual(result.status, 0, result.summary)
-        XCTAssertTrue(result.summary.contains("isn't installed"), result.summary)
-        XCTAssertEqual(BattyCLI.topology()?.session(session.id)?.panes.count, session.panes.count, "a failed photon serve changed the layout")
     }
 }

@@ -114,49 +114,7 @@ private struct ServerRow: View {
 
     private var rowMenu: some View {
         Menu {
-            Button("Open in Browser") { store.openServerInBrowser(entry) }
-                .accessibilityIdentifier("servers.row.open-in-browser")
-            if ServerEntryDisplay.tailnetAddress(entry.tailnetURL) != nil {
-                Button("Copy Tailnet URL") { store.copyServerTailnetURL(entry) }
-                    .accessibilityIdentifier("servers.row.copy-tailnet-url")
-                Button("Open Tailnet URL in Browser") { store.openServerTailnetURLInBrowser(entry) }
-                    .accessibilityIdentifier("servers.row.open-tailnet-url")
-            }
-            if store.serverTerminalTabID(entry) != nil {
-                Button("Show Terminal") { store.showServerTerminal(entry) }
-                    .accessibilityIdentifier("servers.row.show-terminal")
-            }
-            switch ServerEntryDisplay.tailnetMenuAction(hasURL: entry.tailnetURL != nil, adopted: entry.isTailnetAdopted, offersSharing: store.tailnet.offersSharing) {
-            case .share:
-                Button("Share on Tailnet") { store.shareServerOnTailnet(entry) }
-                    .disabled(entry.isTailnetBusy)
-                    .accessibilityIdentifier("servers.row.tailnet-share")
-            case .stop:
-                Button("Stop Sharing on Tailnet") { store.stopSharingServerOnTailnet(entry) }
-                    .disabled(entry.isTailnetBusy)
-                    .accessibilityIdentifier("servers.row.tailnet-unshare")
-            case .adoptedNote:
-                Button("Shared on Tailnet outside Batty") {}
-                    .disabled(true)
-                    .accessibilityIdentifier("servers.row.tailnet-adopted")
-            case nil:
-                EmptyView()
-            }
-            if ServerEntryDisplay.offersStopAndRestart(kind: entry.backend.kind) {
-                Divider()
-                Button("Restart") { entry.restart() }
-                    .disabled(!entry.canRestart)
-                    .accessibilityIdentifier("servers.row.restart")
-                    .help(entry.stopRefusal ?? "")
-                Button("Stop") { entry.stop() }
-                    .disabled(!entry.canStop)
-                    .accessibilityIdentifier("servers.row.stop")
-                    .help(entry.stopRefusal ?? "")
-            } else {
-                Divider()
-                Button("Remove from List") { store.unshareServer(entry) }
-                    .accessibilityIdentifier("servers.row.unshare")
-            }
+            ServerRowMenuItems(store: store, entry: entry)
         } label: {
             Label("More", systemImage: "ellipsis.circle")
         }
@@ -174,6 +132,58 @@ private struct ServerRow: View {
         case .good: .green
         case .warning: .orange
         case .bad: .red
+        }
+    }
+}
+
+/// The items of a row's menu.
+struct ServerRowMenuItems: View {
+    let store: AppStateStore
+    let entry: ServerEntry
+
+    var body: some View {
+        Button("Open in Browser") { store.openServerInBrowser(entry) }
+            .accessibilityIdentifier("servers.row.open-in-browser")
+        if ServerEntryDisplay.tailnetAddress(entry.tailnetURL) != nil {
+            Button("Copy Tailnet URL") { store.copyServerTailnetURL(entry) }
+                .accessibilityIdentifier("servers.row.copy-tailnet-url")
+            Button("Open Tailnet URL in Browser") { store.openServerTailnetURLInBrowser(entry) }
+                .accessibilityIdentifier("servers.row.open-tailnet-url")
+        }
+        if store.serverTerminalTabID(entry) != nil {
+            Button("Show Terminal") { store.showServerTerminal(entry) }
+                .accessibilityIdentifier("servers.row.show-terminal")
+        }
+        switch ServerEntryDisplay.tailnetMenuAction(hasURL: entry.tailnetURL != nil, adopted: entry.isTailnetAdopted, offersSharing: store.tailnet.offersSharing) {
+        case .share:
+            Button("Share on Tailnet") { store.shareServerOnTailnet(entry) }
+                .disabled(entry.isTailnetBusy)
+                .accessibilityIdentifier("servers.row.tailnet-share")
+        case .stop:
+            Button("Stop Sharing on Tailnet") { store.stopSharingServerOnTailnet(entry) }
+                .disabled(entry.isTailnetBusy)
+                .accessibilityIdentifier("servers.row.tailnet-unshare")
+        case .adoptedNote:
+            Button("Shared on Tailnet outside Batty") {}
+                .disabled(true)
+                .accessibilityIdentifier("servers.row.tailnet-adopted")
+        case nil:
+            EmptyView()
+        }
+        if ServerEntryDisplay.offersStopAndRestart(kind: entry.backend.kind) {
+            Divider()
+            Button("Restart") { entry.restart() }
+                .disabled(!entry.canRestart)
+                .accessibilityIdentifier("servers.row.restart")
+                .help(entry.stopRefusal ?? "")
+            Button("Stop") { entry.stop() }
+                .disabled(!entry.canStop)
+                .accessibilityIdentifier("servers.row.stop")
+                .help(entry.stopRefusal ?? "")
+        } else {
+            Divider()
+            Button("Remove from List") { store.unshareServer(entry) }
+                .accessibilityIdentifier("servers.row.unshare")
         }
     }
 }

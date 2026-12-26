@@ -265,6 +265,14 @@ struct NewSessionCommandTests {
         try NewSessionCommand.parse(["/tmp"] + arguments).run(environment: [:], steps: steps(trace, connect: connect, reply: reply))
     }
 
+    @Test func noWaitOnlySendsTheURLAndPrintsNothing() throws {
+        let trace = Trace()
+        try run(trace, ["--no-wait"], reply: .success(SessionNewReply(sessionID: UUID(), paneID: UUID())))
+        #expect(trace.events == ["open batty"])
+        #expect(trace.output.isEmpty)
+        #expect(trace.reports.isEmpty)
+    }
+
     /// The connect step starts Batty; nothing is sent before it is there,
     /// and the URL, which would open a second Session, isn't sent at all.
     @Test func aColdLaunchConnectsBeforeItAsks() throws {
