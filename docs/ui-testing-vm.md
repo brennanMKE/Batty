@@ -296,7 +296,8 @@ the file extension) and strips the `_<n>_<UUID>` Xcode appends.
 - **Gating.** The class is on request only and enforced: `setUpWithError` skips unless
   `BATTY_UI_GALLERY=1` is in the runner's environment. `tools/run-ui-tests-vm.sh` exports it
   (as `TEST_RUNNER_BATTY_UI_GALLERY=1` on the `xcodebuild` line) only when a filter argument
-  names `ViewGalleryTests`, so a plain full run, or any other filter, skips all 7 tests. It
+  names `ViewGalleryTests`, so a plain full run, or any other filter, skips its tests. Never
+  name it in the shards of a whole run (user decision, 2026-12-26). It
   also skips unless `kern.hv_vmm_present == 1`, because it drives System Settings and
   Notification Center.
 
@@ -1073,7 +1074,7 @@ Nobody answers, so that dialog covers part of the later ones. It takes no input 
 of the checkout it ran in. `--if-needed` compares that commit with the ref over the pathspecs in
 `tools/remote-loop-paths.txt` and ends with `CHECK REMOTE: PASSED (not needed)` when they are the same. Add
 a path there when remote terminals start to depend on it. SlidingTabs is another repository, so a change
-there doesn't make a run due; the daily run covers it. A green commit is recorded only when the loop's
+there doesn't make a run due; the run of all scenarios before a release covers it. A green commit is recorded only when the loop's
 scripts in the checkout are the tested commit's own.
 
 **Proving that a check can fail.** `--expect <check-id>=<json>` changes one expected value for a real run:

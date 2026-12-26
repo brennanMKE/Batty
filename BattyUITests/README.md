@@ -69,6 +69,10 @@ Sentinels live under `NSTemporaryDirectory()` with the
 
 ## Adding tests
 
+Write a unit test unless the check needs real focus, keys, clicks, drags,
+windows, a relaunch or a real shell: the whole suite runs only once a week
+and before a release ("Verification tiers" in `issues/Issues.md`).
+
 `Support/BattyUITestHarness.swift` carries the shared helpers (launch,
 sidebar/row/chip lookups, sentinel utilities). Reach for those before
 hand-rolling a new lookup.

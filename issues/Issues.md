@@ -204,7 +204,7 @@ Issues are worked **one at a time, in ascending order**. Every branch is cut fro
 
     Then **remove the issue's worktree** (user directive, 2026-10-27): `git worktree remove .claude/worktrees/issue-NNNN`, plus any `vm-NNNN` worktree made for the issue. The branch stays. If the worktree has uncommitted changes, confirm they already landed on `main` before `git worktree remove --force`; if not, stop and ask. For a patch release, cherry-pick from the branch or the squash commit first if needed — both survive the removal.
     Before removing a worktree, keep the evidence of any `./build.sh unit` run in it that failed for a reason the issue did not fix (a flake, an unexplained failure, a count well short of the full suite): copy its `build/checks/unit-<run>.log`, `unit-<run>.log.failures.txt` and `unit-<run>.xcresult` to `build/checks/kept/issue-NNNN/` in the main checkout, and copy any `~/Library/Logs/DiagnosticReports/xctest-*` report from that run beside them. Also copy any `build/checks/kept/timeout-*/` folder (the spindump of a test that exceeded its execution time allowance) there. Name the kept files in the issue's `## Work log` or `## Gotchas`. `build/checks/` lives inside the worktree and is deleted with it, and `check-report.py` keeps only the last 10 runs of each stage, which is why `kept/` is a subfolder it does not prune.
-9. UI tests are not run per issue; the daily UI run covers the merged change (see "Daily UI run").
+9. UI tests are not run per issue (user decision, 2026-12-26). After a **risky** merge, start the smoke run at once; otherwise the daily smoke run and the weekly whole run cover the change (see "Smoke run and whole run").
 10. Move on to the next open issue, or stop if only one was requested.
 
 ### Phase 1 — Plan (Opus, medium)
@@ -214,7 +214,7 @@ Issues are worked **one at a time, in ascending order**. Every branch is cut fro
 3. **Write `## Plan`** into `issues/NNNN.md`, after `## Description`:
    - **Files** to change or add, and the approach in each.
    - **Tests** to add or change, by suite and test name, and which existing tests guard the area.
-   - **Verification:** the tier (fast or UI confirmation, with the reason). For a UI confirmation issue, the exact failing `BattyUITests/<Class>/<test>` filters from the daily run. For a UI-visible change, which existing or new UI tests the daily run will exercise.
+   - **Verification:** the tier (fast or UI confirmation, with the reason). For a UI confirmation issue, the exact failing `BattyUITests/<Class>/<test>` filters from the failed run; no other plan names a VM run (user decision, 2026-12-26). For a UI-visible change, the unit tests that cover it, and the UI tests that the next smoke or whole run will exercise. Say whether the merge is risky.
    - **User checklist:** what the user should check by hand before closing.
    - Open questions that need a user decision. If one blocks the work, say so and stop — the orchestrator asks the user.
 4. Write no code. Leave status `open`. Commit the plan on the branch: `#NNNN Plan`.
@@ -226,7 +226,7 @@ You start with fresh context on the issue branch (`issue/NNNN`, in its worktree)
 1. **Orient.** Read `issues/Issues.md` (this file — authoritative for the issue workflow), `AGENTS.md` (binding for code and repo conventions), and `issues/NNNN.md` in full, **including its `## Plan`**. Read `PRD.md` / `Concepts.md` only as the plan requires; use the `Concepts.md` vocabulary exactly.
 2. **Set status to `in-progress`** and commit it on the branch (`#NNNN Claim`).
 3. **Make the changes the plan describes.** If you deviate, say why in `## Fix`. Commit checkpoints freely, messages prefixed `#NNNN`.
-4. **Build first:** `./build.sh`. Fix compile errors before any test run. If you changed `BattyUITests`, also run `./build.sh ui-typecheck`, which type-checks the UI tests on the host in seconds; a UI-test compile error must never reach the daily run. Both print only a short tail: act on the exit code and the final `CHECK …` line, and on FAILED fix from the printed summary or digest.
+4. **Build first:** `./build.sh`. Fix compile errors before any test run. If you changed `BattyUITests`, also run `./build.sh ui-typecheck`, which type-checks the UI tests on the host in seconds; a UI-test compile error must never reach a VM run. Both print only a short tail: act on the exit code and the final `CHECK …` line, and on FAILED fix from the printed summary or digest.
 5. **Run the fast tier** (see "Verification tiers"). Mandatory; cannot be shortcutted. `./build.sh unit` captures the log and prints a short tail; that tail is the output contract:
    - Exit **0** and `CHECK UNIT: PASSED (N tests)`; exit **1** and `CHECK UNIT: FAILED (…)`; exit **2** and `CHECK UNIT: ERROR (…)` (could not run).
    - **Never `cat`, `grep` or `tail` the full log under `build/checks/`.** On failure read the printed Haiku summary or raw digest, or `<log>.failures.txt` when the printed digest was cut off.
@@ -261,18 +261,21 @@ Status flow: `open` (with `## Plan`) → `in-progress` → `resolved`, or bounce
 
 ### Verification tiers
 
-Builds and unit tests run on the host; **UI tests run only in the Tart VM** (`AGENTS.md`, `docs/ui-testing-vm.md`). A VM run costs minutes of fixed overhead before the first test and the whole suite takes over half an hour, so **UI tests are not part of per-issue verification.** They run once a day against `main` (below), failures become issues, and those issues are confirmed by re-running only the tests that failed.
+Builds and unit tests run on the host; **UI tests run only in the Tart VM** (`AGENTS.md`, `docs/ui-testing-vm.md`). A VM run costs minutes of fixed overhead before the first test and the whole suite takes almost three hours of half of the Mac's cores, so **UI tests are not part of per-issue verification** (user decision, 2026-12-26). A smoke set runs once a day and right after a risky merge, the whole suite once a week and before a release (below), failures become issues, and those issues are confirmed by re-running only the tests that failed.
 
 | Stage | When | What runs |
 |---|---|---|
 | **Build** | Implementer, after editing, before any test run | `./build.sh` → `CHECK BUILD: PASSED`. Stops early on compile errors. Never counts as verification. |
 | **UI type-check** | Implementer and reviewer, whenever `BattyUITests` changed | `./build.sh ui-typecheck` → `CHECK UI-TYPECHECK: PASSED` — type-checks `BattyUITests` on the host in seconds without building or running it. Never counts as verification. |
 | **Fast tier** (every issue) | Every implementation and every review | `./build.sh unit` → `CHECK UNIT: PASSED (N tests)`. No VM run. |
-| **UI confirmation** | Issues filed from a daily UI run failure | The fast tier, plus `tools/run-ui-tests-vm.sh` with only the failing `BattyUITests/<Class>/<test>` filters recorded in the issue. The issue isn't resolved until those tests pass in the VM. |
-| **Remote loop** | After each merge that touches a path in `tools/remote-loop-paths.txt` | `tools/run-remote-loop-beta.sh --app <the new Beta>` → `CHECK REMOTE-BETA: PASSED`. A failed scenario is run once more alone, then filed with its check id. The VM's `tools/run-remote-loop-vm.sh` runs with the UI tests after a batch of issues. |
+| **Smoke** (user decision, 2026-12-26) | Once a day if `main` changed, 02:00 to 06:00, with an idle Mac; and at once after a risky merge | The smoke set in the VM, about 10 minutes. See "Smoke run and whole run". |
+| **Whole run** (user decision, 2026-12-26) | Once a week if `main` changed and no release run happened, in the same night window | The whole `BattyUITests` suite in the VM, in shards as for a release. |
+| **UI confirmation** | Only issues filed from a failed VM run (smoke, whole or release) | The fast tier, plus `tools/run-ui-tests-vm.sh` with only the failing `BattyUITests/<Class>/<test>` filters recorded in the issue. The issue isn't resolved until those tests pass in the VM. |
+| **Remote loop** | After each merge that touches a path in `tools/remote-loop-paths.txt` | `tools/run-remote-loop-beta.sh --app <the new Beta>` → `CHECK REMOTE-BETA: PASSED`. A failed scenario is run once more alone, then filed with its check id. The VM's `tools/run-remote-loop-vm.sh --if-needed` runs once a day at most, in the night window; the `project-…` scenarios run in the VM only then (user decision, 2026-12-26), and all scenarios before a release. |
 | **Release** | Before any release (`AGENTS.md`), from the branch being released | All tests: the unit tests including slow ones (`./build.sh unit --full`), the **whole** `BattyUITests` suite in the VM in sequential shards each under the guest's 40-minute bound (#0518), and the Release archive check (`./build.sh release archive …`). A shard that ends `CHECK UI: ERROR`, or that lists selected tests that didn't finish, isn't evidence for a release: re-run the tests it lists (`<log>.unfinished.txt`). |
 
-- **UI-visible changes** still add or update UI tests, type-checked with `./build.sh ui-typecheck`. Their first VM run is the next daily run; the plan names them and `## Gotchas` says they haven't run in the VM yet. Visual sign-off stays with the user.
+- **UI-visible changes** are covered by unit tests where those can see the change. A UI test is added only for real focus, keys, clicks, drags, windows, a relaunch or a real shell, and type-checked with `./build.sh ui-typecheck`. Its first VM run is the next smoke run if its class is in the smoke set, else the next whole run; the plan names it and `## Gotchas` says it hasn't run in the VM yet.
+- **A UI test is deleted** only after the production code it guards was broken and a named unit test failed (user decision, 2026-12-26). The issue records both; for the present clean-up that is #1314. Visual sign-off stays with the user.
 - **Quote evidence from the tail:** `## Verification` quotes the ALL-CAPS `CHECK …` line, the `==> unit:` counts line and the log path; for each VM run, its run id, the `==> RESULT:` line and the `CHECK UI:` line.
 - **Switches:** `--verbose` or `BATTY_CHECK_VERBOSE=1` streams the full log as well (for humans only); `BATTY_CHECK_SUMMARY=0` prints the raw digest instead of the Haiku summary; `BATTY_CHECK_SUMMARY_TIMEOUT` (seconds, default 90) bounds the Haiku call. Exit codes and the `CHECK` line never depend on Haiku.
 - **Run the VM runner in the foreground or with the Bash tool's `run_in_background`** — not with `&`, `nohup` or a redirect to a file — so its time is measurable for the work log. One VM at a time.
@@ -283,13 +286,21 @@ Builds and unit tests run on the host; **UI tests run only in the Tart VM** (`AG
   - `BattyKitTests` `HostHelperReplacementTests` (the 7 tests whose recovery gets past the boot-out, `replacesARejectedPeerThenReregisters` among them), `nil == true`: failed in full `./build.sh unit` runs `unit-20261217-121922-90780`, `unit-20261222-073418-65672` and `unit-20261222-081658-24781` (and 16 of the suite in `unit-20261219-162422-71992`); passed alone in `unit-20261217-122402-6016`, `unit-20261217-122412-6298` and `unit-20261222-082102-35791`, and in full runs `unit-20261217-122423-6516`, `unit-20261217-122816-23793`, `unit-20261222-073848-1578` and `unit-20261222-074204-32957`. Fixed by #0979: the shared waits' wall-clock bound ran out while the main queue was backlogged.
 - Unit tests follow `AGENTS.md` "Asynchronous tests" — never pass by waiting.
 
-### Daily UI run
+### Smoke run and whole run
 
-Once a day, the orchestrator (or a scheduled session) runs the whole `BattyUITests` suite in the VM against the current `main`, in shards as in the Release tier. It is the only routine UI-test run.
+(User decision, 2026-12-26; #1308.) The orchestrator (or a scheduled session) runs them in the VM against the current `main`. They are the only routine UI-test runs.
+
+- **Smoke run:** once a day if `main` changed, about 10 minutes, one run with these filters: `KeyboardShortcutTests`, `LifecycleTests`, `PaneFocusTests`, `ViewPaneKeyboardTests`, `CopyRoutingTests`, `ShiftEnterTests`, `TerminalPersistenceTests`, `WindowCloseQuitTests`, `MultiWindowTests`, `SplitDividerDragTests`, `BellFeedTests/testBellByteProducesFeedEntry`, `CLIServersListTests/testServerRestartOfACommandThatNeverListensRunsItOnce` and `CLIServersListTests/testServerStartTwiceOnSamePortReusesTheEntry`.
+- **After a risky merge** the smoke run comes at once, at any time of day, and counts as that day's. Risky: the terminal host, focus and key routing, drag and drop, windows, server job control, a new libghostty pin.
+- **Whole run:** once a week if `main` changed and no release run happened that week, in shards as in the Release tier. Shards name neither `ViewGalleryTests` nor `DemoSceneTests`: both are for requests only, and a filter that names `ViewGalleryTests` turns it on.
+- **When:** the daily and the weekly run start only between 02:00 and 06:00, when the Mac is idle: nobody typed for 15 minutes, the load is under 6, and `tart-lease status` shows no holder and no one waiting. Other projects go first, also between shards. If the night ends before the Mac is idle, the run waits for the next night. The runner doesn't check this yet (#1308, Part 2), so whoever starts the run does.
+- **Cores:** six, as before. Four only after a trial has shown that the tests stay reliable (#1308, Part 3).
+
+After either run, and after a release run:
 
 1. Record each shard's run id, the `Executed N tests, with M failures` line, the `==> RESULT:` line and the `CHECK UI:` line. A shard that ends `ERROR` or lists selected tests that didn't finish is incomplete: run the tests in its `<log>.unfinished.txt` before counting it.
 2. **Re-run each failing test once** with its own `BattyUITests/<Class>/<test>` filter to separate real failures from flakes. A test that passes on the re-run goes under "Known flaky tests" with both run ids, and gets an issue to fix the flakiness.
-3. **File an issue for each real failure** through a filer subagent, one per root cause. Several tests failing on the same cause share one issue. Before filing, check for an open issue that already covers the test. The issue records the run id, the failure message, the exact `BattyUITests/<Class>/<test>` filters, and the commits that landed on `main` since the last green daily run, which are the likely cause.
+3. **File an issue for each real failure** through a filer subagent, one per root cause. Several tests failing on the same cause share one issue. Before filing, check for an open issue that already covers the test. The issue records the run id, the failure message, the exact `BattyUITests/<Class>/<test>` filters, and the commits that landed on `main` since the last green run of that test, which are the likely cause.
 4. Those issues go through plan → implement → review like any other, with the **UI confirmation** tier: the implementer and the reviewer each re-run only the failing tests.
 5. If the run can't start (a VM precondition fails), report it to the user rather than working around it.
 
