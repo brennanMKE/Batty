@@ -19,7 +19,7 @@ struct BackgroundSetsView: View {
     let onClose: () -> Void
 
     @State private var selection: GridSelection<HostedImageKey>
-    @State private var query = ""
+    @State private var query: String
     @State private var scrollOnce = PickerScrollOnce()
     /// Written only by a click, never read in `body`: Return re-picks it.
     @State private var lastClicked: HostedBackgroundImage?
@@ -30,6 +30,7 @@ struct BackgroundSetsView: View {
     init(
         model: BackgroundImagesModel,
         current: HostedImageKey? = nil,
+        query: String = "",
         onPick: @escaping (String) -> Void,
         onClose: @escaping () -> Void
     ) {
@@ -38,6 +39,7 @@ struct BackgroundSetsView: View {
         self.onPick = onPick
         self.onClose = onClose
         _selection = State(initialValue: GridSelection(id: current))
+        _query = State(initialValue: query)
     }
 
     private var hosted: HostedBackgroundsModel { model.hosted }

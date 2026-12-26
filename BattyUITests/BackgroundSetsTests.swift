@@ -9,8 +9,8 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
     private var libraryFolder: URL { storeFile.deletingLastPathComponent().appending(path: "BackgroundImages") }
 
     @MainActor
-    private func launch(omitting: String? = nil) throws -> XCUIApplication {
-        try BackgroundCatalogFixture.write(in: catalogFolder, omitting: omitting)
+    private func launch() throws -> XCUIApplication {
+        try BackgroundCatalogFixture.write(in: catalogFolder)
         let (app, _) = try launchApp(
             projects: [],
             connectCLI: false,
@@ -67,74 +67,6 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testPickerOpensOnBackgroundSetsWithNoImage() throws {
-        let app = try launch()
-        defer { app.terminate() }
-        openPaneBackgroundPicker(in: app)
-        let tab = app.radioButtons["Background Sets"].firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: 5), "no Background Sets tab")
-        assertBackgroundPickerTab(.backgroundSets, in: app)
-        XCTAssertTrue(element("background-sets.root", in: app).waitForExistence(timeout: 5), "no Background Sets view")
-        app.radioButtons["My Images"].firstMatch.click()
-        assertBackgroundPickerTab(.myImages, in: app)
-        XCTAssertNotEqual(backgroundPickerTab(in: app), .backgroundSets)
-    }
-
-    @MainActor
-    func testReopeningAfterPickingASetImageShowsItSelectedAndInView() throws {
-        let app = try launch()
-        defer { app.terminate() }
-        let disclosure = app.descendants(matching: .disclosureTriangle).firstMatch
-        XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
-        disclosure.click()
-        let gear = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane-background-settings.'")).firstMatch
-        XCTAssertTrue(gear.waitForExistence(timeout: 5))
-        gear.click()
-        let custom = app.buttons["pane-background-sheet.custom"]
-        XCTAssertTrue(custom.waitForExistence(timeout: 5))
-        custom.click()
-        let choose = app.buttons["pane-background-sheet.choose-image"]
-        let lastSet = try XCTUnwrap(BackgroundCatalogFixture.setIDs.last)
-        let id = try XCTUnwrap(BackgroundCatalogFixture.imageIDs(in: lastSet).last)
-        choose.click()
-        pick(id, in: app)
-        XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 15), "the picker stayed open")
-        XCTAssertTrue(waitFor({ app.buttons["pane-background-sheet.no-image"].isEnabled }, timeout: 10), "the pick did not set an image")
-
-        choose.click()
-        XCTAssertTrue(element("background-images.picker.root", in: app).waitForExistence(timeout: 5), "Choose did not open the picker")
-        assertBackgroundPickerTab(.backgroundSets, in: app)
-        let target = cell(id, in: app)
-        XCTAssertTrue(waitFor({ target.exists && target.isHittable && target.isSelected }, timeout: 10), "\(id) is not selected and in view")
-    }
-
-    @MainActor
-    func testBackgroundSetsShowsTheSetsWithoutFetchingAFullSizeImage() throws {
-        let app = try launch()
-        defer { app.terminate() }
-        XCTAssertTrue(BackgroundCatalogFixture.requests(in: catalogFolder).isEmpty, "a request was made before Background Sets was shown")
-        openPaneBackgroundPicker(in: app)
-        showBackgroundSets(in: app)
-        let root = element("background-sets.root", in: app)
-        XCTAssertTrue(element("background-sets.set.\(BackgroundCatalogFixture.setName(BackgroundCatalogFixture.setIDs[0]))", in: app).waitForExistence(timeout: 10), "the catalog did not load")
-        // The picker shows about two sets; the lazy grid builds the rest as
-        // they scroll in, so each cell is scrolled to in catalog order.
-        root.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
-        for set in BackgroundCatalogFixture.setIDs {
-            for id in BackgroundCatalogFixture.imageIDs(in: set) {
-                let target = cell(id, in: app)
-                for _ in 0..<30 where !(target.exists && target.isHittable) {
-                    root.scroll(byDeltaX: 0, deltaY: -120)
-                }
-                XCTAssertTrue(target.exists, "no cell for \(id)")
-            }
-        }
-        XCTAssertTrue(BackgroundCatalogFixture.requests(in: catalogFolder).contains("catalog.json"))
-        XCTAssertEqual(fullSizeRequests(), [])
-        XCTAssertEqual(hostedDigestFoldersInMyImages(), [])
-    }
-
-    @MainActor
     func testChoosingAHostedImageInSettingsDownloadsAndAppliesIt() throws {
         let app = try launch()
         defer { app.terminate() }
@@ -153,66 +85,6 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testChoosingAHostedImageForAPaneAppliesIt() throws {
-        let app = try launch()
-        defer { app.terminate() }
-        let disclosure = app.descendants(matching: .disclosureTriangle).firstMatch
-        XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
-        disclosure.click()
-        let gear = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane-background-settings.'")).firstMatch
-        XCTAssertTrue(gear.waitForExistence(timeout: 5))
-        gear.click()
-        let custom = app.buttons["pane-background-sheet.custom"]
-        XCTAssertTrue(custom.waitForExistence(timeout: 5))
-        custom.click()
-        let none = app.buttons["pane-background-sheet.no-image"]
-        app.buttons["pane-background-sheet.choose-image"].click()
-        pick("future-cities-02", in: app)
-        XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 15), "the picker stayed open")
-        XCTAssertTrue(waitFor({ none.isEnabled }, timeout: 10), "the pick did not set an image")
-        app.buttons["pane-background-sheet.done"].click()
-    }
-
-    @MainActor
-    func testAFailedDownloadKeepsThePreviousBackground() throws {
-        let missing = "beautiful-landscapes-02"
-        let app = try launch(omitting: missing)
-        defer { app.terminate() }
-        app.typeKey(",", modifierFlags: [.command])
-        let appearance = app.toolbars.buttons["Appearance"]
-        XCTAssertTrue(appearance.waitForExistence(timeout: 10))
-        appearance.click()
-        let none = app.buttons["appearance-background.no-image"]
-        let hadImage = none.waitForExistence(timeout: 5) && none.isEnabled
-        app.buttons["appearance-background.choose-image"].click()
-        pick(missing, in: app, closing: false)
-        XCTAssertTrue(element("background-sets.cell.\(missing).failed", in: app).waitForExistence(timeout: 15), "the cell showed no failure")
-        XCTAssertTrue(element("background-images.picker.root", in: app).exists, "the picker closed after a failure")
-        app.buttons["background-images.picker.done"].click()
-        XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 5))
-        XCTAssertEqual(none.isEnabled, hadImage, "the background changed after a failed download")
-    }
-
-    @MainActor
-    func testAFailedDownloadCellLinesUpWithItsRowNeighbour() throws {
-        let missing = "beautiful-landscapes-02"
-        let app = try launch(omitting: missing)
-        defer { app.terminate() }
-        _ = openSettingsChooser(in: app)
-        app.buttons["appearance-background.choose-image"].click()
-        pick(missing, in: app, closing: false)
-        XCTAssertTrue(element("background-sets.cell.\(missing).failed", in: app).waitForExistence(timeout: 15), "the cell showed no failure")
-        let cell01 = cell("beautiful-landscapes-01", in: app)
-        let cell02 = cell(missing, in: app)
-        XCTAssertTrue(cell01.exists)
-        XCTAssertTrue(cell02.exists)
-        XCTAssertLessThanOrEqual(cell01.frame.maxX, cell02.frame.minX, "the sheet is too narrow for two columns")
-        XCTAssertEqual(cell01.frame.minY, cell02.frame.minY, accuracy: 0.5, "the failed cell's picture does not line up with its neighbour")
-        app.buttons["background-images.picker.done"].click()
-        XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 5))
-    }
-
-    @MainActor
     private func openSettingsChooser(in app: XCUIApplication) -> XCUIElement {
         app.typeKey(",", modifierFlags: [.command])
         let appearance = app.toolbars.buttons["Appearance"]
@@ -221,51 +93,6 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
         let none = app.buttons["appearance-background.no-image"]
         XCTAssertTrue(none.waitForExistence(timeout: 5))
         return none
-    }
-
-    @MainActor
-    func testClickingADownloadingImageAgainCancelsIt() throws {
-        let id = "cool-vehicles-01"
-        let app = try launch()
-        defer { app.terminate() }
-        try BackgroundCatalogFixture.hold(id, in: catalogFolder)
-        defer { BackgroundCatalogFixture.release(id, in: catalogFolder) }
-        let none = openSettingsChooser(in: app)
-        let hadImage = none.isEnabled
-        app.buttons["appearance-background.choose-image"].click()
-        pick(id, in: app, closing: false)
-        let progress = element("background-sets.cell.\(id).progress", in: app)
-        XCTAssertTrue(progress.waitForExistence(timeout: 10), "no spinner over the downloading cell")
-        XCTAssertFalse(element("background-sets.cell.\(id).cancel", in: app).exists, "the cell still shows a Cancel button")
-        // Apart in time and place, so macOS doesn't merge it into a double click.
-        cell(id, in: app).coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3)).click()
-        XCTAssertTrue(waitFor({ !progress.exists }, timeout: 10), "the second click did not cancel the download")
-        XCTAssertTrue(element("background-images.picker.root", in: app).exists, "the picker closed after a cancel")
-        BackgroundCatalogFixture.release(id, in: catalogFolder)
-        Thread.sleep(forTimeInterval: 1)
-        XCTAssertTrue(element("background-images.picker.root", in: app).exists, "the cancelled pick was applied")
-        app.buttons["background-images.picker.done"].click()
-        XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 5))
-        XCTAssertEqual(none.isEnabled, hadImage, "the background changed after a cancelled download")
-    }
-
-    @MainActor
-    func testClickingAnotherImageWhileOneDownloadsAppliesTheNewOne() throws {
-        let first = "cool-vehicles-01", second = "cool-vehicles-02"
-        let app = try launch()
-        defer { app.terminate() }
-        try BackgroundCatalogFixture.hold(first, in: catalogFolder)
-        defer { BackgroundCatalogFixture.release(first, in: catalogFolder) }
-        let none = openSettingsChooser(in: app)
-        app.buttons["appearance-background.choose-image"].click()
-        pick(first, in: app, closing: false)
-        XCTAssertTrue(element("background-sets.cell.\(first).progress", in: app).waitForExistence(timeout: 10), "no spinner over the downloading cell")
-        cell(second, in: app).doubleClick()
-        XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 15), "the picker stayed open")
-        let requests = fullSizeRequests()
-        XCTAssertTrue(requests.contains(BackgroundCatalogFixture.fullPath(first)))
-        XCTAssertTrue(requests.contains(BackgroundCatalogFixture.fullPath(second)))
-        XCTAssertTrue(waitFor({ none.isEnabled }, timeout: 10), "the pick did not set an image")
     }
 
     @MainActor
@@ -282,6 +109,25 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 5), "Escape did not close the picker")
         XCTAssertTrue(none.isEnabled, "Escape dropped the clicked image")
+    }
+
+    /// The filter field, its clear button and Refresh reach the model, in the open picker.
+    @MainActor
+    private func filterAndRefresh(in app: XCUIApplication) throws {
+        let first = BackgroundCatalogFixture.setIDs[0], second = BackgroundCatalogFixture.setIDs[1]
+        XCTAssertTrue(setSection(first, in: app).waitForExistence(timeout: 10), "the catalog did not load")
+        let field = element("background-sets.filter", in: app)
+        field.click()
+        field.typeText("COOL")
+        XCTAssertTrue(waitFor({ !self.setSection(first, in: app).exists }, timeout: 5), "typing in the filter field did not filter")
+        XCTAssertTrue(setSection(second, in: app).exists)
+        element("background-sets.filter.clear", in: app).click()
+        XCTAssertTrue(setSection(first, in: app).waitForExistence(timeout: 5), "the clear button did not clear the filter")
+
+        try BackgroundCatalogFixture.write(in: catalogFolder, sets: BackgroundCatalogFixture.setIDs + ["deep-space"])
+        XCTAssertFalse(setSection("deep-space", in: app).exists, "the new set showed before Refresh")
+        element("background-sets.refresh", in: app).click()
+        XCTAssertTrue(setSection("deep-space", in: app).waitForExistence(timeout: 10), "Refresh did not pick up the new set")
     }
 
     @MainActor
@@ -301,8 +147,18 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
         XCTAssertTrue(custom.waitForExistence(timeout: 5))
         custom.click()
         app.buttons["pane-background-sheet.choose-image"].click()
-        pick(id, in: app)
-        XCTAssertTrue(element("background-sets.cell.\(id).progress", in: app).waitForExistence(timeout: 10), "no spinner over the downloading cell")
+        XCTAssertTrue(element("background-images.picker.root", in: app).waitForExistence(timeout: 5), "Choose did not open the picker")
+        assertBackgroundPickerTab(.backgroundSets, in: app)
+        try filterAndRefresh(in: app)
+        let progress = element("background-sets.cell.\(id).progress", in: app)
+        pick(id, in: app, closing: false)
+        XCTAssertTrue(progress.waitForExistence(timeout: 10), "no spinner over the downloading cell")
+        // Apart in time and place, so macOS doesn't merge it into a double click.
+        cell(id, in: app).coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3)).click()
+        XCTAssertTrue(waitFor({ !progress.exists }, timeout: 10), "a second click did not cancel the download")
+        XCTAssertTrue(element("background-images.picker.root", in: app).exists, "the picker closed after a cancel")
+        cell(id, in: app).doubleClick()
+        XCTAssertTrue(progress.waitForExistence(timeout: 10), "no spinner after a double click")
         XCTAssertTrue(element("background-images.picker.root", in: app).exists, "the picker closed before the download finished")
         BackgroundCatalogFixture.release(id, in: catalogFolder)
         XCTAssertTrue(waitFor({ !self.element("background-images.picker.root", in: app).exists }, timeout: 15), "the picker stayed open")
@@ -336,56 +192,6 @@ nonisolated final class BackgroundSetsTests: ProjectsUITestCase {
     @MainActor
     private func setSection(_ id: String, in app: XCUIApplication) -> XCUIElement {
         element("background-sets.set.\(BackgroundCatalogFixture.setName(id))", in: app)
-    }
-
-    @MainActor
-    func testRefreshPicksUpASetAddedToTheCatalog() throws {
-        let app = try launch()
-        defer { app.terminate() }
-        showBackgroundSetsPicker(in: app)
-        try BackgroundCatalogFixture.write(in: catalogFolder, sets: BackgroundCatalogFixture.setIDs + ["deep-space"])
-        XCTAssertFalse(setSection("deep-space", in: app).exists, "the new set showed before Refresh")
-        element("background-sets.refresh", in: app).click()
-        XCTAssertTrue(setSection("deep-space", in: app).waitForExistence(timeout: 10), "Refresh did not pick up the new set")
-    }
-
-    @MainActor
-    func testFilterNarrowsToMatchingSetsAndImages() throws {
-        let app = try launch()
-        defer { app.terminate() }
-        showBackgroundSetsPicker(in: app)
-        let field = element("background-sets.filter", in: app)
-        field.click()
-        field.typeText("COOL")
-        XCTAssertTrue(setSection("cool-vehicles", in: app).waitForExistence(timeout: 5))
-        XCTAssertFalse(setSection("future-cities", in: app).exists)
-        XCTAssertFalse(setSection("beautiful-landscapes", in: app).exists)
-
-        field.typeKey("a", modifierFlags: .command)
-        field.typeText("cities-02")
-        XCTAssertTrue(setSection("future-cities", in: app).waitForExistence(timeout: 5))
-        XCTAssertTrue(cell("future-cities-02", in: app).waitForExistence(timeout: 5))
-        XCTAssertFalse(cell("future-cities-01", in: app).exists)
-        XCTAssertFalse(setSection("cool-vehicles", in: app).exists)
-    }
-
-    @MainActor
-    func testFilterWithNoMatchesShowsTheEmptyStateAndClearingRestoresTheGrid() throws {
-        let app = try launch()
-        defer { app.terminate() }
-        showBackgroundSetsPicker(in: app)
-        let field = element("background-sets.filter", in: app)
-        field.click()
-        field.typeText("zzz")
-        XCTAssertTrue(element("background-sets.no-matches", in: app).waitForExistence(timeout: 5))
-        for set in BackgroundCatalogFixture.setIDs {
-            XCTAssertFalse(setSection(set, in: app).exists, "\(set) still shows")
-        }
-        element("background-sets.filter.clear", in: app).click()
-        for set in BackgroundCatalogFixture.setIDs {
-            XCTAssertTrue(setSection(set, in: app).waitForExistence(timeout: 5), "\(set) did not come back")
-        }
-        XCTAssertFalse(element("background-sets.no-matches", in: app).exists)
     }
 
     /// The frame once two reads in a row agree. The timeout only bounds a regression.

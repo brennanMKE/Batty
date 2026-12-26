@@ -17,28 +17,28 @@ nonisolated final class TerminalSeeThroughTests: XCTestCase {
 
     @MainActor
     func testClickAtZeroOpacityFocusesThePaneUnderIt() throws {
-        let app = BattyUITestHarness.launchBatty()
+        let app = BattyUITestHarness.launchBatty(extraArguments: opacityArguments(0))
         defer { app.terminate() }
         splitIntoTwoPanes(in: app)
-
-        withSettings(in: app) { setTerminalOpacity("0", in: app) }
         attachScreenshot(named: "zero-opacity")
 
         clickLeftPaneAndExpectFocus(in: app, "A click at opacity 0 should focus the Pane under it")
-
-        withSettings(in: app) { app.buttons["appearance-background.restore-defaults"].click() }
     }
 
+    /// The one test that changes the opacity of an open window, as a user does;
+    /// the others launch with theirs. The drag's failure doesn't stop the test,
+    /// so the stored opacity is always restored.
     @MainActor
     func testBackToFullOpacityKeepsClickingWorking() throws {
         let app = BattyUITestHarness.launchBatty()
         defer { app.terminate() }
         splitIntoTwoPanes(in: app)
 
-        withSettings(in: app) {
-            setTerminalOpacity("0", in: app)
-            app.buttons["appearance-background.restore-defaults"].click()
-        }
+        withSettings(in: app) { setTerminalOpacity("0", in: app) }
+        continueAfterFailure = true
+        assertTitleBarOverTheTerminalDragsTheWindow(in: app)
+        continueAfterFailure = false
+        withSettings(in: app) { app.buttons["appearance-background.restore-defaults"].click() }
 
         clickLeftPaneAndExpectFocus(in: app, "A click after returning to full opacity should focus the Pane under it")
     }
@@ -47,28 +47,28 @@ nonisolated final class TerminalSeeThroughTests: XCTestCase {
 
     @MainActor
     func testTitleBarOverTheTerminalDragsTheWindowBelowFullOpacity() throws {
-        runWithOpacity("80", theme: Self.noTheme) { app in
+        runWithOpacity(0.8, theme: Self.noTheme) { app in
             assertTitleBarOverTheTerminalDragsTheWindow(in: app)
         }
     }
 
     @MainActor
     func testTitleBarOverTheTerminalDragsTheWindowBelowFullOpacityWithATheme() throws {
-        runWithOpacity("80", theme: Self.theme) { app in
+        runWithOpacity(0.8, theme: Self.theme) { app in
             assertTitleBarOverTheTerminalDragsTheWindow(in: app)
         }
     }
 
     @MainActor
     func testTitleBarDragsTheWindowFromTitleHeightBelowFullOpacity() throws {
-        runWithOpacity("80", theme: Self.noTheme) { app in
+        runWithOpacity(0.8, theme: Self.noTheme) { app in
             assertDragMovesWindow(from: titleHeightPoint(in: app), in: app)
         }
     }
 
     @MainActor
     func testTitleBarDragsTheWindowFromTitleHeightBelowFullOpacityWithATheme() throws {
-        runWithOpacity("80", theme: Self.theme) { app in
+        runWithOpacity(0.8, theme: Self.theme) { app in
             assertDragMovesWindow(from: titleHeightPoint(in: app), in: app)
         }
     }
@@ -89,7 +89,7 @@ nonisolated final class TerminalSeeThroughTests: XCTestCase {
 
     @MainActor
     func testTitleBarOverTheSidebarDragsTheWindowBelowFullOpacity() throws {
-        runWithOpacity("80", theme: Self.noTheme) { app in
+        runWithOpacity(0.8, theme: Self.noTheme) { app in
             let window = app.windows.firstMatch
             let x = window.frame.minX + 120
             XCTAssertLessThan(x, firstPane(in: app).frame.minX, "The point must be over the Sidebar")
@@ -99,14 +99,14 @@ nonisolated final class TerminalSeeThroughTests: XCTestCase {
 
     @MainActor
     func testTitleBarOverTheTerminalDragsTheWindowAtZeroOpacity() throws {
-        runWithOpacity("0", theme: Self.noTheme) { app in
+        runWithOpacity(0, theme: Self.noTheme) { app in
             assertTitleBarOverTheTerminalDragsTheWindow(in: app)
         }
     }
 
     @MainActor
     func testTitleBarDragsTheWindowBelowFullOpacityWithTheSidebarCollapsed() throws {
-        runWithOpacity("80", theme: Self.noTheme) { app in
+        runWithOpacity(0.8, theme: Self.noTheme) { app in
             collapseSidebar(in: app)
             assertTitleBarOverTheTerminalDragsTheWindow(in: app)
         }
@@ -115,7 +115,7 @@ nonisolated final class TerminalSeeThroughTests: XCTestCase {
     @MainActor
     func testTitleBarDoubleClickZoomsTheWindowBelowFullOpacity() throws {
         try skipUnlessDoubleClickZooms()
-        runWithOpacity("80", theme: Self.noTheme) { app in
+        runWithOpacity(0.8, theme: Self.noTheme) { app in
             assertDoubleClickZoomsWindow(at: titleBarPoint(x: firstPane(in: app).frame.midX, in: app), in: app)
         }
     }
@@ -123,14 +123,14 @@ nonisolated final class TerminalSeeThroughTests: XCTestCase {
     @MainActor
     func testTitleBarDoubleClickFromTitleHeightZoomsTheWindowBelowFullOpacity() throws {
         try skipUnlessDoubleClickZooms()
-        runWithOpacity("80", theme: Self.noTheme) { app in
+        runWithOpacity(0.8, theme: Self.noTheme) { app in
             assertDoubleClickZoomsWindow(at: titleHeightPoint(in: app), in: app)
         }
     }
 
     @MainActor
     func testMinimizeButtonWorksBelowFullOpacityWithTheSidebarCollapsed() throws {
-        runWithOpacity("80", theme: Self.noTheme) { app in
+        runWithOpacity(0.8, theme: Self.noTheme) { app in
             collapseSidebar(in: app)
             let window = app.windows.firstMatch
             window.buttons[XCUIIdentifierMinimizeWindow].click()
@@ -143,7 +143,7 @@ nonisolated final class TerminalSeeThroughTests: XCTestCase {
 
     @MainActor
     func testToolbarButtonWorksBelowFullOpacity() throws {
-        runWithOpacity("80", theme: Self.noTheme) { app in
+        runWithOpacity(0.8, theme: Self.noTheme) { app in
             let button = app.descendants(matching: .any).matching(identifier: "toolbar.split-horizontal").firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 5))
             button.click()
@@ -162,7 +162,7 @@ nonisolated final class TerminalSeeThroughTests: XCTestCase {
             ["intent": "createTab"],
             ["intent": "renameActiveTab", "to": "TabBeta"]
         ]
-        runWithOpacity("80", theme: Self.noTheme, script: script) { app in
+        runWithOpacity(0.8, theme: Self.noTheme, script: script) { app in
             XCTAssertNil(BattyUITestHarness.waitForDriverErrors(), "Driver script failed")
             let chip = app.descendants(matching: .any).matching(identifier: "tab-chip.TabAlpha").firstMatch
             XCTAssertTrue(chip.waitForExistence(timeout: 5))
@@ -176,7 +176,7 @@ nonisolated final class TerminalSeeThroughTests: XCTestCase {
 
     @MainActor
     func testDragInsideTheTerminalDoesNotMoveTheWindowBelowFullOpacity() throws {
-        runWithOpacity("80", theme: Self.noTheme) { app in
+        runWithOpacity(0.8, theme: Self.noTheme) { app in
             let window = app.windows.firstMatch
             let pane = firstPane(in: app).frame
             let before = window.frame
@@ -204,33 +204,32 @@ nonisolated final class TerminalSeeThroughTests: XCTestCase {
         ]
     }
 
-    /// `opacity` of `nil` leaves Settings alone, the state of a user who never
-    /// opened them. Assertions in `body` don't stop the test, so Terminal
-    /// Opacity is restored and one failure can't change the next test's state.
+    /// `SettingsPreference.resolvedBackground` takes only a number, which a plain
+    /// `0.8` isn't: an argument is parsed as a property list. Nothing is stored,
+    /// so nothing has to be restored.
+    private func opacityArguments(_ opacity: Double) -> [String] {
+        ["-co.sstools.Batty.backgroundOpacity", "<real>\(opacity)</real>"]
+    }
+
+    /// `opacity` of `nil` leaves it alone, the state of a user who never
+    /// opened Settings.
     @MainActor
     private func runWithOpacity(
-        _ opacity: String?,
+        _ opacity: Double?,
         theme: String,
         script: [[String: Any]] = [],
         _ body: (XCUIApplication) -> Void
     ) {
-        let app = BattyUITestHarness.launchBatty(script: script, extraArguments: themeArguments(theme))
+        let app = BattyUITestHarness.launchBatty(script: script, extraArguments: themeArguments(theme) + (opacity.map(opacityArguments) ?? []))
         defer { app.terminate() }
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(firstPane(in: app).waitForExistence(timeout: 10))
 
-        if let opacity {
-            withSettings(in: app) { setTerminalOpacity(opacity, in: app) }
-        }
         attachScreenshot(named: "before-gesture")
 
         continueAfterFailure = true
         body(app)
         continueAfterFailure = false
-
-        if opacity != nil {
-            withSettings(in: app) { app.buttons["appearance-background.restore-defaults"].click() }
-        }
     }
 
     @MainActor

@@ -265,6 +265,18 @@ struct HostedBackgroundsModelTests {
         #expect(fetcher.count(userURL) == userBefore + 1)
     }
 
+    @Test func refreshAllShowsAnAddedSet() async throws {
+        try serveCatalog()
+        await hosted.browseAppeared()
+        func set(_ name: String, _ id: String) -> [String: Any] {
+            ["name": name, "images": [["title": id, "full": "\(id).png", "thumbnail": "\(id)-thumb.png"]]]
+        }
+        fetcher.set(.ok(CatalogJSON.data(["sets": [set("Set", "one"), set("Added", "new")]]), etag: "\"c2\""), for: catalogURL)
+        #expect(hosted.contents.first?.catalog?.sets.map(\.name) == ["Set"])
+        await hosted.refreshAll()
+        #expect(hosted.contents.first?.catalog?.sets.map(\.name) == ["Set", "Added"])
+    }
+
     @Test func refreshAllIsRefreshingUntilItFinishes() async throws {
         try serveCatalog()
         await hosted.browseAppeared()
@@ -603,6 +615,20 @@ struct HostedBackgroundsModelTests {
         let task = try #require(hosted.pickOrCancel(one, clickCount: 2) { picked.append($0) })
         await task.value
         #expect(picked.count == 1)
+    }
+
+    @Test func aFailedPickDeliversNothing() async throws {
+        try serveCatalog(["one"])
+        await hosted.browseAppeared()
+        let one = try image("one")
+        fetcher.set(.failure(.notFound), for: one.full)
+        var picked: [String] = []
+        for clickCount in [1, 2] {
+            let pick = try #require(hosted.pickOrCancel(one, clickCount: clickCount) { picked.append($0) })
+            await pick.value
+        }
+        #expect(picked.isEmpty)
+        #expect(hosted.fetches[HostedImageKey(one)] == .failed("Not found (404)"))
     }
 
     @Test func clickingAQueuedPickAgainCancelsItAndLeavesTheQueue() async throws {

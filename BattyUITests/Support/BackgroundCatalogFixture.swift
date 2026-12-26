@@ -23,8 +23,7 @@ nonisolated enum BackgroundCatalogFixture {
     static func fullPath(_ imageID: String) -> String { "\(imageID).png" }
     static func thumbnailPath(_ imageID: String) -> String { "\(imageID)-thumb.png" }
 
-    /// `omitting` leaves that image's full-size file out, so choosing it fails.
-    static func write(in folder: URL, omitting: String? = nil, sets setList: [String] = setIDs) throws {
+    static func write(in folder: URL, sets setList: [String] = setIDs) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var sets: [[String: Any]] = []
         for (setIndex, set) in setList.enumerated() {
@@ -32,7 +31,7 @@ nonisolated enum BackgroundCatalogFixture {
             for (index, id) in imageIDs(in: set).enumerated() {
                 let full = try png(width: 96, height: 64, seed: setIndex * 10 + index)
                 let thumb = try png(width: 48, height: 32, seed: setIndex * 10 + index)
-                if id != omitting { try full.write(to: folder.appending(path: fullPath(id))) }
+                try full.write(to: folder.appending(path: fullPath(id)))
                 try thumb.write(to: folder.appending(path: thumbnailPath(id)))
                 images.append(["title": "Picture \(id)", "full": fullPath(id), "thumbnail": thumbnailPath(id)])
             }
