@@ -46,7 +46,7 @@ While something else of the Project runs, **Tab › Restart** starts the termina
 
 ## Detach and attach
 
-**Detach Project** puts a running Project aside: its Session closes, and everything keeps running on the server. It is in the **File** menu, in the Command Palette, and in the Session's menu in the Sidebar in place of **Close**. Batty asks first only when a program runs in one of the Session's Tabs on this Mac, because that one ends.
+**Detach Project** puts a running Project aside: its Session closes, and everything keeps running on the server. It is in the **File** menu, in the Command Palette, and in the Session's menu in the Sidebar in place of **Close**. The programs in its Tabs on this Mac end. Batty asks first only for a command that was started with `batty`, for example `batty tab new -c "npm test"`. **It doesn't notice a program that you typed into the shell, a startup command or a dev server,** so those end without a question.
 
 To see the Project again, attach to it. **Attach starts nothing and types nothing.** It shows what runs, with the same Tabs, names and places. You can also open the Project as usual: if it runs, that is the same.
 

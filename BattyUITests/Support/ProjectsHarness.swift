@@ -312,6 +312,16 @@ nonisolated class ProjectsUITestCase: XCTestCase {
         XCTAssertTrue(waitFor({ !self.element("project-picker.root", in: app).exists }, timeout: 10), "the picker did not close after Return")
     }
 
+    /// As `openThroughPicker`, for a Project that a server lists as running: it has a row
+    /// under "Running on …" and no card. Return attaches.
+    @MainActor
+    func attachThroughPicker(_ name: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        presentPicker(in: app)
+        XCTAssertTrue(element("project-picker.running-row.\(name)", in: app).waitForExistence(timeout: 10), "no row for the running Project \(name)", file: file, line: line)
+        pressReturn(in: app)
+        XCTAssertTrue(waitFor({ !self.element("project-picker.root", in: app).exists }, timeout: 10), "the picker did not close after Return", file: file, line: line)
+    }
+
     @MainActor
     func presentOpenQuickly(in app: XCUIApplication) {
         app.typeKey("o", modifierFlags: [.command, .shift])

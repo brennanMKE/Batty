@@ -4,7 +4,8 @@ import XCTest
 
 /// File › Attach Project, Attach in the Open Project picker, Detach Project (#1133) and End Project (#1022), with the stand-in server, on which a Project
 /// runs that isn't saved on this Mac. That the menus have nothing new when nothing runs is in
-/// `MenuBarSnapshotTests`.
+/// `MenuBarSnapshotTests`, and the rest of the picker in `ProjectPickerRunningTests` and
+/// `ProjectPickerRunningViewTests`.
 ///
 /// Runs only through `tools/run-ui-tests-vm.sh`, never on a host Mac.
 nonisolated final class ProjectAttachUITests: ProjectsUITestCase {
@@ -25,26 +26,17 @@ nonisolated final class ProjectAttachUITests: ProjectsUITestCase {
     }
 
     /// The menu is filled from the server's terminal list, which Batty reads at launch.
+    /// XCUITest can't read a menu item's check mark; `theMenuKnowsWhatIsOpenHere` in
+    /// `RemoteProjectAttachTests` has it.
     @MainActor
-    private func attachFromTheFileMenu(in app: XCUIApplication, isOpen: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+    private func attachFromTheFileMenu(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(app.menuBars.firstMatch.menuItems[Self.submenu].waitForExistence(timeout: 20), "File has no \(Self.submenu)", file: file, line: line)
         let item = openMenu("File", in: app).menuItems[Self.submenu]
         item.click()
         let submenu = item.menus.firstMatch
         let row = menuItem(Self.name, in: submenu)
         XCTAssertTrue(row.waitForExistence(timeout: 5), "no row for the running Project: \(menuTitles(submenu))", file: file, line: line)
-        XCTAssertEqual(isChecked(row), isOpen, "the check mark", file: file, line: line)
         row.click()
-    }
-
-    /// The sheet closes first, and then it attaches. The rest of the picker is in
-    /// `ProjectPickerRunningTests` and `ProjectPickerRunningViewTests`.
-    @MainActor
-    private func attachFromThePicker(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        element("session-sidebar.open-project-button", in: app).click()
-        XCTAssertTrue(element("project-picker.running-row.\(Self.name)", in: app).waitForExistence(timeout: 10), "no row for the running Project", file: file, line: line)
-        app.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(waitFor({ !self.element("project-picker.root", in: app).exists }, timeout: 5), "the picker stayed up", file: file, line: line)
     }
 
     @MainActor
@@ -109,7 +101,7 @@ nonisolated final class ProjectAttachUITests: ProjectsUITestCase {
         // Again: it is open, and comes to the front.
         let (other, _) = try BattyCLI.newSession(at: try makeDirectory("local"))
         XCTAssertNotNil(BattyCLI.waitForTopology { $0.selectedSessionID == other.id }, "the local Session is not selected")
-        attachFromTheFileMenu(in: app, isOpen: true)
+        attachFromTheFileMenu(in: app)
         XCTAssertNotNil(BattyCLI.waitForTopology { $0.selectedSessionID == session.id }, "the open Project didn't come to the front")
         XCTAssertEqual(waitForSessions(named: Self.name).map(\.id), [session.id])
         // From the File menu, too.
@@ -125,7 +117,7 @@ nonisolated final class ProjectAttachUITests: ProjectsUITestCase {
         let app = try launch("running")
         defer { app.terminate() }
         for fromThePicker in [false, true] {
-            if fromThePicker { attachFromThePicker(in: app) } else { attachFromTheFileMenu(in: app) }
+            if fromThePicker { attachThroughPicker(Self.name, in: app) } else { attachFromTheFileMenu(in: app) }
             XCTAssertEqual(waitForSessions(named: Self.name).count, 1)
             assertTabs(in: app)
             if fromThePicker { endFromTheSidebar(in: app) } else { detachFromTheSidebar(in: app) }
@@ -139,13 +131,12 @@ nonisolated final class ProjectAttachUITests: ProjectsUITestCase {
         let app = try launch("running")
         defer { app.terminate() }
         attachFromTheFileMenu(in: app)
-        XCTAssertEqual(waitForSessions(named: Self.name).count, 1)
+        let session = try XCTUnwrap(waitForSessions(named: Self.name).first)
         assertTabs(in: app)
-        openMenu("Tab", in: app).menuItems["New Local Tab"].click()
-        XCTAssertNotNil(BattyCLI.waitForTopology { self.sessions(named: Self.name, in: $0).first.flatMap { $0.pane($0.focusedPaneID) }?.tabIDs.count == 4 }, "no local Tab")
-        let runs = scratch.appending(path: "runs").path
-        app.typeText("touch '\(runs)'; exec sleep 600\n")
-        XCTAssertTrue(BattyUITestHarness.waitForFile(at: runs, timeout: 20), "the command didn't run")
+        // Started by Batty: a command typed into the shell is not asked about (#0781).
+        let created = BattyCLI.runExpectingSuccess(["tab", "new", "--pane", session.focusedPaneID.uuidString, "--json", "-c", "sleep 600"])
+        let tab = try XCTUnwrap(CLITopology.jsonObject(in: created.output)?["tabID"] as? String, created.summary)
+        XCTAssertTrue(BattyUITestHarness.waitFor({ BattyCLI.run(["pane", "state", "--tab", tab]).output.hasPrefix("running since") }, timeout: 20), "the command didn't run")
 
         let question = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", "Detaching will end that process.", "Detaching will end that process.")).firstMatch
         detachFromTheSidebar(in: app)

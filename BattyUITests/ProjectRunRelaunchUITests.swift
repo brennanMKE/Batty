@@ -32,7 +32,7 @@ nonisolated final class ProjectRunRelaunchUITests: ProjectsUITestCase {
     /// Opens the Project that already runs, and returns its Session.
     @MainActor
     private func openRunning(in app: XCUIApplication) throws -> CLITopology.Session {
-        openThroughPicker("Site", in: app)
+        attachThroughPicker("Site", in: app)
         let session = try XCTUnwrap(waitForSessions(named: "Site").first)
         for name in ["Server", "Tests", "Added"] { assertTab(name, in: app) }
         return session

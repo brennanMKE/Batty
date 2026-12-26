@@ -132,6 +132,24 @@ struct DetachProjectTests {
         }
     }
 
+    /// With the state that Batty itself keeps for a command, not the tests' override.
+    @Test func aCommandThatBattyStartedIsAskedAboutUntilItEnds() async throws {
+        try await withOpen { w, _, session in
+            let window = try w.f.window(of: session)
+            let pane = try #require(tabs(session).first.flatMap { first in session.tree.allPanes.first { $0.tabs.contains { $0 === first } } })
+            _ = w.store.newTabForXPC(paneID: pane.id, sourceTabID: nil, command: "sleep 600", workingDirectory: nil, background: false)
+            let tab = try #require(pane.activeTab)
+            #expect(!tab.isRemote && tab.needsConfirmCloseOverride == nil)
+            tab.startWrappedCommand()
+            w.store.detachProject(sessionID: session.id)
+            #expect(window.pendingCloseRequest?.kind == .detach(sessionID: session.id) && w.sessions.first === session)
+            window.cancelPendingClose()
+            try tab.reportWrappedExit("0")
+            w.store.detachProject(sessionID: session.id)
+            #expect(w.sessions.isEmpty && window.pendingCloseRequest == nil)
+        }
+    }
+
     @Test func anIdleLocalTabIsNotAskedAbout() async throws {
         try await withOpen { w, _, session in
             let window = try w.f.window(of: session)
