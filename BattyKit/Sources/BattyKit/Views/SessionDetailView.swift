@@ -200,8 +200,8 @@ public struct SessionDetailView: View {
             isPresented: pendingCloseBinding,
             titleVisibility: .visible,
             presenting: windowRuntime.pendingCloseRequest
-        ) { _ in
-            Button("Close", role: .destructive) {
+        ) { request in
+            Button(request.confirmTitle, role: .destructive) {
                 windowRuntime.confirmPendingClose()
             }
             Button("Cancel", role: .cancel) {

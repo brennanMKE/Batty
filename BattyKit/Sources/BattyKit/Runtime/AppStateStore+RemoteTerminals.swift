@@ -160,6 +160,7 @@ extension AppStateStore {
         guard let tab else { return .unavailable }
         tab.runSlot = runSlot
         tab.isAddedToRun = run != nil
+        if let run { tab.remote?.joinsUnsavedProject = projectStore.project(id: run.projectID) == nil }
         RemoteCreateMemory.record(pin: pick.pin, folder: folder, defaults: preferences)
         logger.notice("created remote tab in pane \(pane.id, privacy: .public) (\(String(describing: placement), privacy: .public)) on \(pick.logLabel, privacy: .public)")
         return .created(tabID: tab.id)

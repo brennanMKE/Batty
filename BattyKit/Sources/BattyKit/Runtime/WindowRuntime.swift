@@ -248,6 +248,9 @@ public final class WindowRuntime {
     /// suggestion is cancelled. Set by `AppStateStore`; nil for a bare
     /// `WindowRuntime` in a unit test.
     @ObservationIgnored var sessionClosingHandler: ((UUID) -> Void)?
+    /// Whether closing a Session detaches a running Project
+    /// (`AppStateStore.canDetach`). Set by `AppStateStore`.
+    @ObservationIgnored var detachesProject: (SessionRuntime) -> Bool = { _ in false }
 
     /// Puts the keyboard where the focused Pane is. Called only by
     /// `requestTerminalFocus`, for a Pane of any kind. `init` sets it to
@@ -697,9 +700,13 @@ public final class WindowRuntime {
         }
         let busyCount = busy.count
         let title = session.title
-        var message = busyCount == 1
-            ? String(localized: "\(title) has a tab that is still running a process. Closing it will end that process.")
-            : String(localized: "\(title) has \(busyCount) tabs that are still running processes. Closing it will end them.")
+        let detaches = detachesProject(session)
+        var message = switch (detaches, busyCount) {
+        case (false, 1): String(localized: "\(title) has a tab that is still running a process. Closing it will end that process.")
+        case (false, _): String(localized: "\(title) has \(busyCount) tabs that are still running processes. Closing it will end them.")
+        case (true, 1): String(localized: "\(title) has a tab on this Mac that is still running a process. Detaching will end that process.")
+        case (true, _): String(localized: "\(title) has \(busyCount) tabs on this Mac that are still running processes. Detaching will end them.")
+        }
         let context = reminderTimeContext()
         if let reminder = session.reminder, let due = reminder.fireDate(calendar: context.calendar) {
             let when = ReminderFormat.phrase(for: due, now: context.now, calendar: context.calendar)
@@ -707,8 +714,12 @@ public final class WindowRuntime {
         }
         if let remote = Self.remoteKeepRunningSentence(count: Self.remoteTerminalsKeepingRunning(tabs), scope: .session) {
             message += " " + remote
+        } else if detaches {
+            // Its Tabs there were closed or have stopped, so Batty can't say that
+            // something still runs.
+            message += " " + String(localized: "Nothing ends on its server.", comment: "Detach Project?: when the Session has no open remote Tab left")
         }
-        pendingCloseRequest = PendingCloseRequest(kind: .session(sessionID: id), message: message)
+        pendingCloseRequest = PendingCloseRequest(kind: detaches ? .detach(sessionID: id) : .session(sessionID: id), message: message)
     }
 
     public func renameSession(id: UUID, to newTitle: String, remembering: Bool = true) {
@@ -1126,7 +1137,7 @@ public final class WindowRuntime {
                 .flatMap({ $0.tree.allPanes })
                 .first(where: { $0.id == paneID }) else { return }
             closeOtherTabs(in: pane, keeping: keepingTabID)
-        case .session(let sessionID):
+        case .session(let sessionID), .detach(let sessionID):
             removeSession(id: sessionID)
         }
     }

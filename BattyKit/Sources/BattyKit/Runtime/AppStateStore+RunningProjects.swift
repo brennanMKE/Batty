@@ -32,6 +32,22 @@ extension AppStateStore {
         }
     }
 
+    /// What File › Attach Project and the Command Palette list, by name, with
+    /// this Mac's look for a saved Project. From the servers' last answers:
+    /// nothing is asked. One that is being ended can't be attached.
+    func runningProjectItems() -> [RunningProjectItem] {
+        guard featureFlags.projectRuns, remoteMenuState().isVisible else { return [] }
+        return RunningProjectItem.sorted(remoteServerDirectory.servers.flatMap { server in
+            (runningProjects.server(server.pin)?.rows ?? []).filter { !$0.isEnding }.map { row in
+                let saved = projectStore.project(id: row.id.projectID)
+                return RunningProjectItem(
+                    id: row.id, name: saved?.name ?? row.name,
+                    systemImage: ProjectAppearance.systemName(symbol: saved?.symbol ?? row.look.symbol, customName: saved == nil ? row.look.customSymbolName : saved?.customSymbolName),
+                    server: server.name, isOpen: attachedSession(row.id, look: row.look) != nil)
+            }
+        })
+    }
+
     /// For the registry: whether a terminal without a Tab here is one of a
     /// Project that its server lists as running, so no warning is due.
     func isOfListedProject(_ terminal: TerminalInfo, pin: String) -> Bool {

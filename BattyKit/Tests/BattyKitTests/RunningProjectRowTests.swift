@@ -8,7 +8,7 @@ import Testing
 /// What a server says about its running Projects is cleaned before it is shown (#1133).
 @MainActor
 struct RunningProjectRowTests {
-    private static let id = "6f1c1d2a-6e43-4c49-9c1b-8f6a3c2e4b10"
+    static let id = "6f1c1d2a-6e43-4c49-9c1b-8f6a3c2e4b10"
 
     static func run(_ id: String = id, run: String = "run", name: String = "Batty", color: String? = nil, icon: RunIcon? = nil, state: RunState = .running,
                     running: Int = 2, connected: [RunConnection]? = nil) -> RunSummary {

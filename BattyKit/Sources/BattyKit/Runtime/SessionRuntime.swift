@@ -99,10 +99,10 @@ public final class SessionRuntime: Identifiable {
     /// What an Update of the Project compares this Session with. No view reads
     /// it. Kept over a relaunch only in the terminal layout.
     @ObservationIgnored var projectBase: SessionProjectBase?
-    /// Set while this Session shows a Project that runs on its server. No view
-    /// reads it. Kept over a relaunch only in the terminal layout, as are
-    /// `runPlace`, `runClosed` and `showsWhatRuns`.
-    @ObservationIgnored var run: SessionRun?
+    /// Set while this Session shows a Project that runs on its server. The
+    /// menus follow it (`AppStateStore.canDetach`). Kept over a relaunch only in
+    /// the terminal layout, as are `runPlace`, `runClosed` and `showsWhatRuns`.
+    var run: SessionRun?
     /// Where what this Session shows runs, also without a `run`. Its new
     /// terminals open there, wherever its Project opens by now.
     @ObservationIgnored var runPlace: SessionRunPlace?

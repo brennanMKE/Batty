@@ -67,6 +67,10 @@ struct CommandPaletteView: View {
     /// opt-in and `RemoteServerDirectory.shared`.
     var remoteMenuState: (@MainActor () -> RemoteMenuState)?
 
+    /// Test seam for the "Attach Project" commands; nil attaches through
+    /// `ProjectOpenPresenter`.
+    var attachProject: (@MainActor (ProjectRunKey) -> Void)?
+
     @Environment(\.openSettings) private var openSettings
 
     @State private var query = ""
@@ -240,6 +244,7 @@ struct CommandPaletteView: View {
             }
         }
 
+        cmds.append(contentsOf: runningProjectCommands())
         cmds.append(contentsOf: remoteCommands())
 
         for theme in BattyThemeCatalog.allThemes {
@@ -253,6 +258,35 @@ struct CommandPaletteView: View {
             ))
         }
 
+        return cmds
+    }
+
+    /// From the servers' last answers: opening the palette asks nothing. Each
+    /// acts on the Session or Project it names.
+    private func runningProjectCommands() -> [PaletteCommand] {
+        var cmds: [PaletteCommand] = []
+        if let session = targetWindow?.selectedSession, store.canDetach(session) {
+            let id = session.id
+            cmds.append(PaletteCommand(
+                id: "project.detach",
+                title: String(localized: "Detach Project: \(store.runningProjectName(of: session))"),
+                keyHint: nil,
+                // It can ask, and can close the window.
+                action: { runAfterDismiss { store.detachProject(sessionID: id) } }
+            ))
+        }
+        for item in store.runningProjectItems() where !item.isOpen {
+            cmds.append(PaletteCommand(
+                id: "project.attach.\(item.id.pin).\(item.id.projectID.uuidString)",
+                title: String(localized: "Attach Project: \(item.name) on \(item.server)", comment: "Command Palette: show a Project that runs on a server; the arguments are the Project's and the server's name"),
+                keyHint: nil,
+                action: {
+                    runAfterDismiss {
+                        if let attachProject { attachProject(item.id) } else { ProjectOpenPresenter.attach(item.id, in: store) }
+                    }
+                }
+            ))
+        }
         return cmds
     }
 

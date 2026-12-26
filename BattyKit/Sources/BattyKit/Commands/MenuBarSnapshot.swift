@@ -60,7 +60,15 @@ struct MenuBarSnapshot: Equatable {
         var canEnd = false
         var offers = RemoteTabOffers.none
         var canReconnectLast = false
+        /// File › Attach Project; it is there only with one.
+        var running: [RunningProjectItem] = []
+        var hasMoreRunning = false
+        /// The selected Session shows a running Project.
+        var canDetach = false
     }
+
+    /// As many running Projects as the menu lists.
+    static let mostRunning = 20
 
     /// What the items were shown for. An item chosen in an open menu acts only
     /// while these are still the focused ones (`BattyCommands.tabIsCurrent`).
@@ -164,7 +172,7 @@ struct MenuBarSnapshot: Equatable {
         snapshot.hasReminder = session?.reminder != nil
         snapshot.projectItems = ProjectFileMenuModel.make(projects: projects, openProjectIDs: openProjectIDs).items
         snapshot.saveSession = SaveSessionAsProject.menuModel(store: store, session: session)
-        snapshot.remote = remote(store: store, tab: tab, projects: projects, openProjectIDs: openProjectIDs)
+        snapshot.remote = remote(store: store, session: session, tab: tab, projects: projects, openProjectIDs: openProjectIDs)
         snapshot.hasUnseenBells = store.bellFeed.unseenCount > 0
         snapshot.hasReadBells = store.bellFeed.readCount > 0
         let dark = isDark ?? NSApp?.effectiveAppearance.isDark ?? true
@@ -184,7 +192,7 @@ struct MenuBarSnapshot: Equatable {
         window?.selectedSession?.focusedPaneAnyKind.activeTab?.id
     }
 
-    private static func remote(store: AppStateStore, tab: TabRuntime?, projects: [Project], openProjectIDs: Set<UUID>) -> Remote? {
+    private static func remote(store: AppStateStore, session: SessionRuntime?, tab: TabRuntime?, projects: [Project], openProjectIDs: Set<UUID>) -> Remote? {
         let state = store.remoteMenuState()
         guard state.isVisible else { return nil }
         let creatable = RemoteTerminalsMenu.createServers(state.servers, denied: state.denied)
@@ -210,6 +218,10 @@ struct MenuBarSnapshot: Equatable {
         remote.canEnd = tab?.remote?.canEndRemoteTerminal == true
         remote.offers = tab.map { store.remoteTabOffers(for: $0) } ?? RemoteTabOffers.none
         remote.canReconnectLast = store.reconnectLastTarget() != nil
+        let running = store.runningProjectItems()
+        remote.running = Array(running.prefix(mostRunning))
+        remote.hasMoreRunning = running.count > mostRunning
+        remote.canDetach = session.map(store.canDetach) ?? false
         return remote
     }
 }

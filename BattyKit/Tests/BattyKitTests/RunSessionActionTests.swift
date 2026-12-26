@@ -806,6 +806,25 @@ struct RunSessionActionTests {
         }
     }
 
+    /// ⌘T, where this Mac has the Project and where it hasn't.
+    @Test(arguments: [true, false])
+    func aNewTabAfterTheEndOffersAnOpenOnlyForASavedProject(isSaved: Bool) async throws {
+        try await withRun { r in
+            if !isSaved { try r.store.projectStore.delete(id: r.f.project.id) }
+            let first = try #require(await r.terminals().first)
+            guard case .success = await r.harness.call(.terminate(r.harness.target, id: first.id)) else { throw Unexpected() }
+            let tab = try await r.newTab()
+            let remote = try #require(tab.remote)
+            remote.apply(try #require(tab.remoteBridge).snapshot)
+            let text = isSaved ? "This Project has ended on loopback. Open it again to start it." : "This Project has ended on loopback."
+            #expect(remote.stripText == text && remote.statusLine == text)
+            guard !isSaved else { return }
+            // The server said meanwhile that it runs again.
+            remote.noteProjectEnd(RemoteProjectEnd(isRunningAgain: true, canOpen: false))
+            #expect(remote.stripText == "This Project was started again on loopback. Choose File \u{203A} Attach Project to see it.")
+        }
+    }
+
     @Test func anEndedTabsPlaceGoesAndADisconnectedOneStays() async throws {
         try await withRun { r in
             let added = try await r.newTab()

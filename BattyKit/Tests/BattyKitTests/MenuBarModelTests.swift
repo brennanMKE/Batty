@@ -364,4 +364,25 @@ struct MenuBarModelTests {
         #expect(snapshot, "the bell was read")
         #expect(!rows)
     }
+
+    /// The terminal list named a run that Batty didn't know, and the server says which Project it is.
+    @Test func aNewRunWaitsForTheMenuToClose() async {
+        let f = MenuBarFixture(projectRuns: true)
+        defer { f.tearDown() }
+        let site = RunningProjectRowTests.run(name: "Site")
+        await f.answerRuns([site])
+        f.turns.runOne()
+        #expect(f.model.snapshot.remote?.running.map(\.name) == ["Site"])
+        f.menus.begin(f.menus.main)
+        let (before, makes) = (f.model.snapshot, f.makes)
+        await f.answerRuns([site, RunningProjectRowTests.run("7f1c1d2a-6e43-4c49-9c1b-8f6a3c2e4b10", run: "other", name: "Web")])
+        f.turns.runOne()
+        await f.answerRuns([])
+        f.window.sessions[0].run = SessionRun(pin: "aa11", projectID: UUID(), runID: "run")
+        f.turns.runOne()
+        #expect(f.model.snapshot == before && f.makes == makes && f.model.isPending)
+        f.menus.end(f.menus.main)
+        f.turns.runOne()
+        #expect(f.model.snapshot.remote?.running == [] && f.model.snapshot.remote?.canDetach == true)
+    }
 }

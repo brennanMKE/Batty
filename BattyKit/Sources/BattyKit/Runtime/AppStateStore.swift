@@ -4066,6 +4066,7 @@ public final class AppStateStore {
         window.selectionChangedHandler = { [weak self] window, previous in
             self?.noteSessionsShown(in: window, after: previous)
         }
+        window.detachesProject = { [weak self] session in self?.canDetach(session) ?? false }
         window.selectionThemeHandler = { [weak self] window in
             self?.applySelectionTheme(for: window)
         }

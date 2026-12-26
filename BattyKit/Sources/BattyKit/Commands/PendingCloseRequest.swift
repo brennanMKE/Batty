@@ -19,6 +19,9 @@ public struct PendingCloseRequest: Identifiable, Equatable {
         /// Session itself (#0396) — the Sidebar's "Close" control routed
         /// through the same confirmation gate `singleTab`/`otherTabs` use.
         case session(sessionID: UUID)
+        /// The same for a Session of a running Project, which goes on running
+        /// on its server.
+        case detach(sessionID: UUID)
     }
 
     public var title: String {
@@ -26,6 +29,14 @@ public struct PendingCloseRequest: Identifiable, Equatable {
         case .singleTab: return String(localized: "Close tab?")
         case .otherTabs: return String(localized: "Close other tabs?")
         case .session: return String(localized: "Close session?")
+        case .detach: return String(localized: "Detach Project?")
+        }
+    }
+
+    var confirmTitle: String {
+        switch kind {
+        case .singleTab, .otherTabs, .session: String(localized: "Close")
+        case .detach: String(localized: "Detach", comment: "Button that closes the Session of a running Project")
         }
     }
 }

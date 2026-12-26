@@ -347,7 +347,7 @@ struct RemoteProjectAttachTests {
             await awaitTaskBounded(w.store.projectAttachTask)
             let again = try #require(result).get()
             #expect(again.wasCreated && again.session !== old)
-            #expect(tabs(old)[0].remote?.stripText == "Ended on cameron (exit 0). This Project was started again on cameron.")
+            #expect(tabs(old)[0].remote?.stripText == "Ended on cameron (exit 0). This Project was started again on cameron. Choose File \u{203A} Attach Project to see it.")
             #expect(w.store.projectStore.projects == projects && w.calls.starts.isEmpty && w.first.armed == 0)
         } catch {
             await harness.shutdown()
@@ -414,6 +414,30 @@ struct RemoteProjectAttachTests {
             #expect(!opened.wasCreated && !opened.attached && opened.session === session && window.selectedSession === session)
             // Nobody was asked.
             #expect(w.calls.calls.count == count)
+        }
+    }
+
+    /// The menus' items: this Mac's look for a saved Project, and which one is open.
+    @Test func theMenuKnowsWhatIsOpenHere() async throws {
+        try await withServer { w, harness in
+            try await World.start(World.siteProject(pin: w.pin), on: harness)
+            try await World.start(try w.open.stored(), on: harness)
+            try w.open.change {
+                $0.name = "Mine"
+                $0.symbol = .hammer
+            }
+            await w.list()
+            #expect(w.store.runningProjectItems().map(\.name) == ["Mine", "Site"])
+            #expect(w.store.runningProjectItems().map(\.systemImage) == [ProjectSymbol.hammer.systemName, "figure.walk.circle"])
+            #expect(w.store.runningProjectItems().allSatisfy { !$0.isOpen && $0.server == "cameron" })
+            // Open on this Mac or on another server is another Session.
+            let session = try #require(await w.attach(w.siteKey)).get().session
+            #expect(w.store.runningProjectItems().map(\.isOpen) == [false, true])
+            #expect(w.store.runningProjectName(of: session) == "Site")
+            let count = w.calls.calls.count
+            // One that only shows what is over isn't.
+            for tab in tabs(session) { see(tab, .ended(exitCode: 0)) }
+            #expect(w.store.runningProjectItems().map(\.isOpen) == [false, false] && w.calls.calls.count == count)
         }
     }
 
@@ -729,7 +753,10 @@ struct RemoteProjectAttachTests {
     @Test func withTheFlagOffNothingIsAttached() async throws {
         let w = try World(pin: "aa11", projectRuns: false, calls: RunCallProxy { _ in .failure(RunCallProxy.lost) })
         defer { w.tearDown() }
-        for key in [w.siteKey, w.savedKey] { await #expect(throws: (any Error).self) { _ = try #require(await w.attach(key)).get() } }
+        // An end that shows nothing.
+        for key in [w.siteKey, w.savedKey] { await #expect(throws: ProjectOpenError.cancelled) { _ = try #require(await w.attach(key)).get() } }
+        ProjectOpenPresenter.attach(w.siteKey, in: w.store, showProblem: { _, _ in Issue.record("an alert") }, showError: { _ in Issue.record("an alert") })
+        #expect(w.store.pendingProjectAttaches.isEmpty)
         #expect(w.calls.calls.isEmpty && w.sessions().isEmpty && w.open.sessions.isEmpty)
     }
 }

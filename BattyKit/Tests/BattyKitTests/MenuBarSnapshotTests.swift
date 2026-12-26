@@ -1,7 +1,9 @@
 // MenuBarSnapshotTests.swift
 
 @testable import BattyKit
+import BelfryProtocol
 import Foundation
+import GatewayProtocol
 import Testing
 
 @MainActor
@@ -86,5 +88,99 @@ struct MenuBarSnapshotTests {
         #expect(snapshot(f).remote?.keyedPin == "aa11", "the focused remote Tab's server wins")
         _ = f.store.createRemoteTerminal(in: f.window)
         #expect(f.requests.last?.0.pin == "aa11", "the create picks the same server")
+    }
+
+    // MARK: - Running Projects (#1133)
+
+    private static func run(_ id: String, _ name: String, state: RunState = .running, terminals: Int = 2) -> RunSummary {
+        RunningProjectRowTests.run(id, run: "run-\(name)", name: name, icon: RunIcon(symbol: "hammer.fill"), state: state, running: terminals)
+    }
+
+    private static func id(_ n: Int) -> String { String(format: "6f1c1d2a-6e43-4c49-9c1b-%012x", n) }
+
+    @Test func nothingNewShowsWithoutARunningProject() async throws {
+        let f = MenuBarFixture(projectRuns: true)
+        defer { f.tearDown() }
+        let before = f.model.snapshot
+        #expect(before.remote?.running == [] && before.remote?.hasMoreRunning == false && before.remote?.canDetach == false)
+        await f.answerRuns([])
+        #expect(snapshot(f.remote) == before)
+        // Over, being ended, or without a terminal that runs.
+        await f.answerRuns([Self.run(Self.id(1), "A", state: .ended), Self.run(Self.id(2), "B", state: .ending), Self.run(Self.id(3), "C", terminals: 0)])
+        #expect(snapshot(f.remote) == before)
+        await f.answerRuns([Self.run(Self.id(9), "Site")])
+        #expect(snapshot(f.remote) != before)
+    }
+
+    @Test func runningProjectsAreListedByName() async throws {
+        let f = MenuBarFixture(servers: [RemoteCreateFixture.joe, RemoteCreateFixture.gordon], projectRuns: true)
+        defer { f.tearDown() }
+        await f.answerRuns([Self.run(Self.id(1), "site 10"), Self.run(Self.id(2), "Web")])
+        await f.answerRuns([Self.run(Self.id(2), "Web"), Self.run(Self.id(3), "Site 9")], pin: "bb22")
+        let items = try #require(snapshot(f.remote).remote).running
+        #expect(items.map { "\($0.name) \($0.isOn)" } == ["Site 9 on joe", "site 10 on gordon", "Web on gordon", "Web on joe"])
+        #expect(items.allSatisfy { $0.systemImage == "hammer.fill" && !$0.isOpen } && Set(items.map(\.id)).count == 4)
+        // Its last rows stay when a server can't be asked.
+        f.calls.answer("runs", pin: "bb22", with: .failure(RunCallProxy.lost))
+        _ = await f.store.runningProjects.ask("bb22").value
+        #expect(snapshot(f.remote).remote?.running == items)
+        // Asked only by the test: making a snapshot asks nothing.
+        #expect(f.calls.calls.count == 3)
+    }
+
+    @Test func moreThanTwentyEndWithThePicker() async throws {
+        let f = MenuBarFixture(projectRuns: true)
+        defer { f.tearDown() }
+        await f.answerRuns((1...20).map { Self.run(Self.id($0), "P\($0)") })
+        #expect(snapshot(f.remote).remote?.running.count == 20 && snapshot(f.remote).remote?.hasMoreRunning == false)
+        await f.answerRuns((1...23).map { Self.run(Self.id($0), "P\($0)") })
+        #expect(snapshot(f.remote).remote?.running.map(\.name) == (1...20).map { "P\($0)" } && snapshot(f.remote).remote?.hasMoreRunning == true)
+    }
+
+    @Test func aNewCountChangesNoMenu() async throws {
+        let f = MenuBarFixture(projectRuns: true)
+        defer { f.tearDown() }
+        await f.answerRuns([Self.run(Self.id(9), "Site", terminals: 1)])
+        f.turns.runOne()
+        #expect(f.model.snapshot.remote?.running.map(\.name) == ["Site"])
+        let makes = f.makes, before = f.model.snapshot
+        let flag = MenuChangeFlag()
+        withObservationTracking { _ = f.model.snapshot } onChange: { flag.fired = true }
+        var more = Self.run(Self.id(9), "Site", terminals: 5)
+        more.connected = [RunConnection(controlledBy: .device(name: "MacBook", keyHash: "k"), name: "MacBook", slots: ["a"])]
+        await f.answerRuns([more])
+        f.turns.runOne()
+        #expect(f.makes == makes + 1 && !flag.fired && f.model.snapshot == before)
+    }
+
+    /// Batty (Prod): no question, no item, also with a run in the server's terminal list.
+    @Test func withTheFlagOffTheMenusAreAsBefore() async throws {
+        let f = MenuBarFixture(projectRuns: false)
+        defer { f.tearDown() }
+        let before = f.model.snapshot
+        f.window.sessions[0].run = SessionRun(pin: "aa11", projectID: UUID(), runID: "run")
+        await f.answerRuns([Self.run(Self.id(9), "Site")])
+        #expect(snapshot(f.remote) == before && f.store.runningProjectItems().isEmpty)
+        #expect(!f.store.canDetach(f.window.sessions[0]))
+        f.window.sessions[0].tree.allPanes[0].tabs[0].needsConfirmCloseOverride = true
+        f.window.requestRemoveSession(id: f.window.sessions[0].id)
+        #expect(f.window.pendingCloseRequest?.kind == .session(sessionID: f.window.sessions[0].id))
+    }
+
+    /// The menus follow the Session, not only the servers.
+    @Test func detachFollowsTheSelectedSession() {
+        let f = MenuBarFixture(projectRuns: true)
+        defer { f.tearDown() }
+        let first = f.window.sessions[0]
+        first.run = SessionRun(pin: "aa11", projectID: UUID(), runID: "run")
+        f.turns.runOne()
+        #expect(f.model.snapshot.remote?.canDetach == true)
+        f.window.addSession()
+        f.turns.runOne()
+        #expect(f.model.snapshot.remote?.canDetach == false)
+        f.window.setSelectedSession(id: first.id)
+        first.forgetRun()
+        f.turns.runOne()
+        #expect(f.model.snapshot.remote?.canDetach == false)
     }
 }

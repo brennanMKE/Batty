@@ -2,6 +2,8 @@
 
 import AppKit
 @testable import BattyKit
+import BattyXPCCore
+import BelfryProtocol
 import Foundation
 import GatewayProtocol
 import Observation
@@ -78,6 +80,7 @@ final class MenuBarFixture {
     let remote: RemoteCreateFixture
     let menus = MenuTrackingFixture()
     let turns = ManualTurns()
+    let calls = FakeTargetedGatewayCalls()
     let shortcuts: ShortcutsStore
     let model: MenuBarModel
     private let counter: Counter
@@ -91,10 +94,12 @@ final class MenuBarFixture {
         var changed: (@MainActor () -> Void)?
     }
 
-    init(servers: [GatewayPairedServer] = [RemoteCreateFixture.gordon]) {
-        let remote = RemoteCreateFixture(servers: servers)
+    init(servers: [GatewayPairedServer] = [RemoteCreateFixture.gordon], projectRuns: Bool = false) {
+        let remote = RemoteCreateFixture(flags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, projectRuns: projectRuns), servers: servers)
         // Before anything can make a call: the default is the real gateway.
-        remote.store.remoteCalls = FakeTargetedGatewayCalls()
+        remote.store.remoteCalls = calls
+        // The limit of an answer must not run out while a full run keeps the main actor busy.
+        remote.store.remoteListWaitClock = TestClock()
         let shortcuts = ShortcutsStore(userDefaults: remote.defaults)
         let counter = Counter()
         let appearance = Appearance()
@@ -121,6 +126,12 @@ final class MenuBarFixture {
     var window: WindowRuntime { remote.window }
     /// How many times a snapshot was made, the first included.
     var makes: Int { counter.makes }
+
+    /// The server says what runs, as after its terminal list named a new run.
+    func answerRuns(_ runs: [RunSummary], pin: String = "aa11") async {
+        calls.answer("runs", pin: pin, with: .success(.runs(RunList(runs: runs))))
+        _ = await store.runningProjects.ask(pin).value
+    }
 
     func changeAppearance() { appearance.changed?() }
 

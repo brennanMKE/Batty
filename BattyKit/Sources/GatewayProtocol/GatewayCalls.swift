@@ -498,6 +498,12 @@ public nonisolated enum GatewayCallError: Error, Codable, Sendable, Equatable {
         return false
     }
 
+    /// For a create that was to join a running Project: that has ended.
+    public var meansRunEnded: Bool {
+        if case .runRefused(let refusal) = self { return refusal.reason == RunRefusal.Reason.notRunning }
+        return false
+    }
+
     /// For a call that changes the server and is sent once: whether the server may have done it all
     /// the same. True for a lost or unreadable answer, and for a failure inside the server, which
     /// can come after its terminals started.

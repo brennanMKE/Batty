@@ -211,6 +211,36 @@ public struct BattyCommands: Commands {
         }
     }
 
+    /// File › Attach Project: what runs on the servers, by their last answers.
+    /// Opening it asks nothing. One that is open here comes to the front.
+    private func attachProjectMenu(_ remote: MenuBarSnapshot.Remote) -> some View {
+        Menu {
+            ForEach(remote.running) { item in
+                Toggle(isOn: Binding(
+                    get: { item.isOpen },
+                    set: { _ in
+                        logger.notice("File → Attach Project")
+                        ProjectOpenPresenter.attach(item.id, in: store)
+                    }
+                )) {
+                    Image(systemName: item.systemImage)
+                    Text(item.name)
+                    Text(item.isOn)
+                }
+            }
+            if remote.hasMoreRunning {
+                Divider()
+                Button("More in Open Project\u{2026}") {
+                    guard let actionWindow else { return }
+                    store.presentProjectPicker(in: actionWindow)
+                }
+            }
+        } label: {
+            Label("Attach Project", systemImage: "cable.connector")
+        }
+        .disabled(!snapshot.hasWindow)
+    }
+
     @ViewBuilder
     private func projectMenuItem(_ item: ProjectFileMenuModel.Item) -> some View {
         switch item {
@@ -355,6 +385,8 @@ public struct BattyCommands: Commands {
 
                     openProjectOnServerMenu(remote)
 
+                    if !remote.running.isEmpty { attachProjectMenu(remote) }
+
                     let shownTab = snapshot.focusedTabID
                     Button(remote.endTitle) {
                         guard let actionWindow else { return }
@@ -363,6 +395,11 @@ public struct BattyCommands: Commands {
                     }
                     .keyboardShortcut(snapshot.optionalShortcut(for: .endRemoteTerminal))
                     .disabled(!remote.canEnd)
+
+                    if remote.canDetach {
+                        let shownSession = snapshot.selectedSessionID
+                        Button("Detach Project") { detachProject(shownFor: shownSession, in: actionWindow) }
+                    }
                 }
             }
 
@@ -1023,6 +1060,12 @@ public struct BattyCommands: Commands {
     func endRemoteTerminal(shownFor tabID: UUID?, in window: WindowRuntime, event: NSEvent? = NSApp?.currentEvent) -> Task<Void, Never>? {
         guard tabIsCurrent(tabID, in: window, event: event) else { return nil }
         return store.requestEndRemoteTerminal(in: window)
+    }
+
+    func detachProject(shownFor sessionID: UUID?, in window: WindowRuntime?, event: NSEvent? = NSApp?.currentEvent) {
+        guard let window, let sessionID, sessionIsCurrent(sessionID, in: window, event: event) else { return }
+        logger.notice("File → Detach Project")
+        store.detachProject(sessionID: sessionID)
     }
 
     func closeFocusedTab(shownFor tabID: UUID?, in window: WindowRuntime?, event: NSEvent? = NSApp?.currentEvent) {

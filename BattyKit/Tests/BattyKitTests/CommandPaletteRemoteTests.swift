@@ -105,4 +105,42 @@ struct CommandPaletteRemoteTests {
         waiting.popLast()?()
         #expect(f.requests.last?.1 == .restore(terminalID: "new", savedRole: .controller))
     }
+
+    /// Attach and Detach (#1133), by the servers' last answers. Opening the palette asks nothing.
+    @Test func attachAndDetachAreThereOnlyWithARun() async throws {
+        func rows(_ view: CommandPaletteView) -> [PaletteCommand] { view.allCommands.filter { $0.id.hasPrefix("project.attach.") || $0.id == "project.detach" } }
+        for isOn in [true, false] {
+            let f = MenuBarFixture(projectRuns: isOn)
+            defer { f.tearDown() }
+            var waiting: [@MainActor () -> Void] = [], attached: [ProjectRunKey] = []
+            var view = CommandPaletteView(isPresented: .constant(true), store: f.store, hostWindow: f.window, afterDismiss: { waiting.append($0) })
+            view.attachProject = { attached.append($0) }
+            #expect(rows(view).isEmpty)
+            let first = f.window.sessions[0]
+            let key = ProjectRunKey(projectID: try #require(UUID(uuidString: RunningProjectRowTests.id)), pin: "aa11")
+            await f.answerRuns([RunningProjectRowTests.run(name: "Site")])
+            first.run = SessionRun(pin: "aa11", projectID: UUID(), runID: "run")
+            first.title = "Batty"
+            guard isOn else {
+                #expect(rows(view).isEmpty)
+                continue
+            }
+            #expect(rows(view).map(\.title) == ["Detach Project: Batty", "Attach Project: Site on gordon"])
+            #expect(rows(view).allSatisfy { $0.keyHint == nil })
+            let count = f.calls.calls.count
+            rows(view)[1].action()
+            #expect(attached.isEmpty && waiting.count == 1, "it can show a sheet, so it waits for the palette's")
+            waiting.removeFirst()()
+            #expect(attached == [key] && f.calls.calls.count == count)
+            // It is for the Session that it names.
+            let detach = rows(view)[0]
+            let second = f.window.addSession()
+            #expect(rows(view).map(\.title) == ["Attach Project: Site on gordon"])
+            first.tree.allPanes[0].tabs[0].needsConfirmCloseOverride = false
+            detach.action()
+            #expect(f.window.sessions.count == 2)
+            waiting.removeFirst()()
+            #expect(f.window.sessions.map(\.id) == [second.id])
+        }
+    }
 }

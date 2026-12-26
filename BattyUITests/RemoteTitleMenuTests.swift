@@ -50,15 +50,19 @@ nonisolated final class RemoteTitleMenuTests: ProjectsUITestCase {
     }
 
     @MainActor
-    private func chooseProjectOnRemote(titles: Bool, tab: RemoteTab = .focused, twoServers: Bool = false) throws {
+    private func chooseProjectOnRemote(titles: Bool, tab: RemoteTab = .focused, twoServers: Bool = false, attaches: Bool = false) throws {
+        let submenuTitle = attaches ? "Attach Project" : Self.submenuTitle
+        // A running one that isn't saved here has the stand-in server's name.
+        let projectName = attaches ? "UITest" : Self.projectName
         let project = ProjectFixture.project(name: Self.projectName, root: try makeDirectory("menu-one"), layout: ProjectFixture.terminal())
         var environment = [BattyUITestHarness.fakeGatewayEnvVar: "disconnected"]
         if titles { environment["BATTY_UI_TEST_REMOTE_TITLES"] = titleCountFile }
         if twoServers { environment["BATTY_UI_TEST_SECOND_SERVER"] = "1" }
+        if attaches { environment.merge(["BATTY_UI_TEST_PROJECT_RUN": "running", "BATTY_UI_TEST_PROJECT_ID": UUID().uuidString]) { _, new in new } }
         let (app, _) = try launchApp(
             projects: [project], extraArguments: BattyUITestHarness.remoteTerminalsOptInArguments, extraEnvironment: environment)
         defer { app.terminate() }
-        XCTAssertTrue(app.menuBars.firstMatch.menuItems[Self.submenuTitle].waitForExistence(timeout: 20), "no \(Self.submenuTitle)")
+        XCTAssertTrue(app.menuBars.firstMatch.menuItems[submenuTitle].waitForExistence(timeout: 20), "no \(submenuTitle)")
 
         XCTAssertTrue(BattyUITestHarness.openRemoteTerminals(app).exists, "the Remote Terminals popover did not open")
         let reconnect = BattyUITestHarness.element("remote-terminals.row.uitest-disconnected", in: app).buttons["remote-terminals.row.primary"]
@@ -78,17 +82,17 @@ nonisolated final class RemoteTitleMenuTests: ProjectsUITestCase {
         }
 
         // Hovering, not clicking: the pointer rests where it is while the user reads.
-        let submenuItem = openMenu("File", in: app).menuItems[Self.submenuTitle]
+        let submenuItem = openMenu("File", in: app).menuItems[submenuTitle]
         submenuItem.hover()
-        assertMenusStayOpen(2, whileTitlesChange: titles, Self.submenuTitle)
-        var choice = submenuItem.menus.firstMatch.menuItems[Self.projectName]
+        assertMenusStayOpen(2, whileTitlesChange: titles, submenuTitle)
+        var choice = menuItem(projectName, in: submenuItem.menus.firstMatch)
         if twoServers {
             choice.hover()
             assertMenusStayOpen(3, whileTitlesChange: titles, "the Project's server submenu")
             choice = choice.menus.firstMatch.menuItems["UITest Server"]
         }
         choice.click()
-        XCTAssertEqual(waitForSessions(named: Self.projectName).count, 1, "choosing the Project did not open it")
+        XCTAssertEqual(waitForSessions(named: projectName).count, 1, "choosing the Project did not open it")
     }
 
     /// The control: without titles it stayed open before the fix too.
@@ -110,5 +114,12 @@ nonisolated final class RemoteTitleMenuTests: ProjectsUITestCase {
     @MainActor
     func testServerSubmenuStaysOpenWhileTitlesChange() throws {
         try chooseProjectOnRemote(titles: true, twoServers: true)
+    }
+
+    /// File › Attach Project (#1133).
+    @MainActor
+    func testAnOpenAttachMenuStaysOpen() throws {
+        try XCTSkipUnless(ProjectRunOpenUITests.isOnInBeta, "running Projects are off in this build")
+        try chooseProjectOnRemote(titles: true, attaches: true)
     }
 }

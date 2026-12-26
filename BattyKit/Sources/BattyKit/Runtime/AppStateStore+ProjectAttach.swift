@@ -33,6 +33,11 @@ extension AppStateStore {
     /// of the attach, or nil when it has already ended.
     @discardableResult
     func requestAttach(_ key: ProjectRunKey, completion: ((Result<ProjectOpenResult, Error>) -> Void)? = nil) -> UUID? {
+        guard featureFlags.projectRuns else {
+            // An end that shows nothing.
+            completion?(.failure(ProjectOpenError.cancelled))
+            return nil
+        }
         if let id = pendingProjectAttaches.first(where: { $0.value.key == key })?.key {
             if let completion { pendingProjectAttaches[id]?.completions.append(completion) }
             return id
@@ -70,7 +75,7 @@ extension AppStateStore {
             let saved = projectStore.project(id: key.projectID)?.remote
             return paired ?? pending.server ?? RemoteServerRef(pin: key.pin, savedName: saved?.serverKeyHash == key.pin ? saved?.serverName : nil)
         }
-        guard featureFlags.projectRuns, remoteTerminalsEnabled else {
+        guard remoteTerminalsEnabled else {
             endAttach(id, with: .failure(ProjectOpenError.remoteOff(known().name)))
             return nil
         }
@@ -187,12 +192,22 @@ extension AppStateStore {
     private func focusesAttached(_ id: UUID) -> Bool {
         guard let pending = pendingProjectAttaches[id], let server = remoteServerDirectory.servers.first(where: { $0.pin == pending.key.pin }) else { return false }
         let project = attachedProject(pending, on: server, folder: nil)
-        let opened = Self.remoteOverride(attachPlace(of: project, on: server, folder: nil), for: project).map(project.opening(on:)) ?? project
-        guard let session = focusProjectSession(of: project, fromCli: false, where: {
-            Self.isFocusable($0, projectID: project.id, onServerPin: server.pin) && !showsNothingThatRuns($0, of: opened)
-        }) else { return false }
+        guard let session = focusProjectSession(of: project, fromCli: false, where: showsRunning(project, on: server)) else { return false }
         endAttach(id, with: .success(ProjectOpenResult(session: session, wasCreated: false)))
         return true
+    }
+
+    /// The open Session that an attach to `key` comes back to, if there is one.
+    /// `look` is what the server said of a Project that isn't saved here.
+    func attachedSession(_ key: ProjectRunKey, look: RunningProjectLook) -> SessionRuntime? {
+        guard let server = remoteServerDirectory.servers.first(where: { $0.pin == key.pin }) else { return nil }
+        let project = projectStore.project(id: key.projectID) ?? look.project(id: key.projectID, on: server, folder: nil)
+        return windows.lazy.flatMap(\.sessions).first(where: showsRunning(project, on: server))
+    }
+
+    private func showsRunning(_ project: Project, on server: RemoteServerRef) -> (SessionRuntime) -> Bool {
+        let opened = Self.remoteOverride(attachPlace(of: project, on: server, folder: nil), for: project).map(project.opening(on:)) ?? project
+        return { Self.isFocusable($0, projectID: project.id, onServerPin: server.pin) && !self.showsNothingThatRuns($0, of: opened) }
     }
 
     // MARK: - The Project

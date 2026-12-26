@@ -669,6 +669,10 @@ public nonisolated enum RemoteTabStatusText {
         let text = strip(state, server: server, endedOutput: endedOutput, refusal: refusal, createWait: createWait, hint: hint, trouble: trouble)
         guard let projectEnd else { return text }
         switch state {
+        // The error's own text says to open it, which this Mac can't.
+        case .stopped(.createFailed(let error)) where error.meansRunEnded && !projectEnd.canOpen:
+            if projectEnd.isRunningAgain { return projectText(projectEnd, server: server) }
+            return String(localized: "This Project has ended on \(server).", comment: "A new Tab couldn't join a running Project that isn't saved on this Mac; the argument is a server's name")
         case .ended, .stopped(.gone): return "\(text)\(text.hasSuffix(".") ? "" : ".") \(projectText(projectEnd, server: server))"
         default: return text
         }
@@ -686,8 +690,8 @@ public nonisolated enum RemoteTabStatusText {
             String(localized: "This Project isn't running on \(server) any more.",
                    comment: "Follows the sentence that a remote Tab's terminal ended or is gone, when the Project was deleted; the argument is a server's name")
         case (true, false):
-            String(localized: "This Project was started again on \(server).",
-                   comment: "Follows the sentence that a remote Tab's terminal ended or is gone, when the Project was deleted; the argument is a server's name")
+            String(localized: "This Project was started again on \(server). Choose File \u{203A} Attach Project to see it.",
+                   comment: "Follows the sentence that a remote Tab's terminal ended or is gone, when the Project isn't saved on this Mac; File › Attach Project is a menu item; the argument is a server's name")
         }
     }
 

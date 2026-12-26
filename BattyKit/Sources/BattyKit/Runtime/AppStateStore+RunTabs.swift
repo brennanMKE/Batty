@@ -100,14 +100,41 @@ extension AppStateStore {
     /// Whether what `session` shows of a running Project is certainly over:
     /// each of its terminals ended, or the server said so of the Project.
     func isRunOver(_ session: SessionRuntime) -> Bool {
-        let members = runTabs(of: session)
-        return !members.isEmpty && members.allSatisfy { tab in
+        // A Tab that got no terminal says nothing, unless that is why. One whose
+        // create had no answer can have a terminal that runs.
+        let says = runTabs(of: session).compactMap { tab -> Bool? in
             switch tab.remote?.connection {
             case .live: false
             case .ended, .stopped(.gone): true
+            case .stopped(.createFailed(let error)) where error.meansRunEnded || tab.remote?.projectEnd != nil: true
+            case .stopped(.createFailed(let error)): error.leavesOutcomeOpen ? false : nil
             default: tab.remote?.projectEnd != nil
             }
         }
+        return !says.isEmpty && says.allSatisfy(\.self)
+    }
+
+    /// Whether closing `session` leaves a running Project that can be attached
+    /// again, so the item says Detach Project and not Close. Also while its
+    /// server is away.
+    func canDetach(_ session: SessionRuntime) -> Bool {
+        guard featureFlags.projectRuns, remoteTerminalsEnabled, let run = session.run else { return false }
+        return remoteServerDirectory.servers.contains { $0.pin == run.pin } && !isRunOver(session)
+    }
+
+    /// Closes the Session and ends nothing on the server, which isn't even
+    /// asked. The user is asked first when a program runs in one of its Tabs on
+    /// this Mac. Call from an event handler.
+    func detachProject(sessionID: UUID) {
+        guard let window = windowOwning(sessionID: sessionID) else { return }
+        logger.notice("detach session \(sessionID, privacy: .public)")
+        window.requestRemoveSession(id: sessionID)
+    }
+
+    /// The name of the Project that `session` shows, also when it isn't saved here.
+    func runningProjectName(of session: SessionRuntime) -> String {
+        guard let id = session.projectID else { return session.title }
+        return projectStore.project(id: id)?.name ?? session.projectBase(for: id)?.name ?? session.title
     }
 
     func mark(_ tab: TabRuntime, as member: RunMember) {

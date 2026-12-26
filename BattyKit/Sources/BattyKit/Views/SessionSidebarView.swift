@@ -771,8 +771,23 @@ private struct SessionRowMenu: View {
             }
         }
         Divider()
-        Button("Close", role: .destructive) {
-            windowRuntime.requestRemoveSession(id: session.id)
+        SessionCloseMenuItem(session: session, store: store, windowRuntime: windowRuntime)
+    }
+}
+
+/// Apart from the menu, so that a remote Tab that connects or ends updates this
+/// item and not the whole menu.
+private struct SessionCloseMenuItem: View {
+    let session: SessionRuntime
+    let store: AppStateStore
+    let windowRuntime: WindowRuntime
+
+    var body: some View {
+        if store.canDetach(session) {
+            Button("Detach Project") { store.detachProject(sessionID: session.id) }
+                .accessibilityIdentifier("menu.sidebar.detachProject")
+        } else {
+            Button("Close", role: .destructive) { windowRuntime.requestRemoveSession(id: session.id) }
         }
     }
 }
