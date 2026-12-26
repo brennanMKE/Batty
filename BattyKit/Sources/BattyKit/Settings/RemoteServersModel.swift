@@ -13,6 +13,8 @@ protocol GatewayCalling: Sendable {
     func passesStartIDs() async -> Bool?
     /// Whether the helper passes on that a server left a command untyped. False while none is connected.
     func passesInputNotTyped() async -> Bool
+    /// Whether the helper passes a restart's `requestID` and `replaces` on. Nil while none is connected.
+    func passesRestartGuards() async -> Bool?
 }
 
 extension GatewayClient: GatewayCalling {}

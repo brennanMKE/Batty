@@ -115,7 +115,7 @@ extension AppStateStore {
             let check = RunRestoreCheck(
                 projectID: project, runID: run?.runID, shown: shownRunTerminals(of: session, pin: pin),
                 shownAnywhere: Set(everyTab.compactMap(knownTerminalID)),
-                pendingSlots: Set(everyTab.filter { knownTerminalID($0) == nil }.compactMap(\.runSlot)),
+                pendingSlots: Set(everyTab.filter { knownTerminalID($0) == nil }.compactMap(\.runSlot)).union(placesBeingRestarted(pin: pin)),
                 closed: session.showsWhatRuns ? session.runClosed : nil, terminals: terminals, isListFresh: fresh != nil, found: found,
                 rights: snapshot.access.flatMap { access in access.deviceKeyHash.map { .init(keyHash: $0, permissions: access.permissions) } },
                 refused: refused)

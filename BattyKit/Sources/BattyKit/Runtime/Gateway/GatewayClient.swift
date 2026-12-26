@@ -354,6 +354,8 @@ nonisolated final class GatewayClient: @unchecked Sendable {
 
     func passesInputNotTyped() async -> Bool { await acknowledgement()?.passesInputNotTyped ?? false }
 
+    func passesRestartGuards() async -> Bool? { await acknowledgement()?.passesRestartGuards }
+
     /// The connected helper's.
     private func acknowledgement() async -> GatewayHelloAck? {
         await withCheckedContinuation { continuation in

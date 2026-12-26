@@ -112,7 +112,7 @@ enum VisibleFolder {
         return result
     }
 
-    private static func isUnseen(_ scalar: Unicode.Scalar, after previous: Unicode.Scalar?) -> Bool {
+    nonisolated static func isUnseen(_ scalar: Unicode.Scalar, after previous: Unicode.Scalar?) -> Bool {
         // Chooses the emoji form of the symbol before it.
         if scalar.value == 0xFE0F, let previous, previous.value > 0xFF, previous.properties.isEmoji { return false }
         return switch scalar.properties.generalCategory {

@@ -341,9 +341,7 @@ struct CommandPaletteView: View {
             lastUsedPin: RemoteCreateMemory.lastServerPin(store.preferences)
         )
         let tab = focusedPane?.activeTab
-        let offers = tab?.remote.map { remote in
-            remote.offers(gateOpen: state.isVisible, canControlOnServer: !state.denied.contains(remote.server.pin))
-        } ?? .none
+        let offers = tab.map { store.remoteTabOffers(for: $0) } ?? .none
         let shortcuts = ShortcutsStore.shared
         let openSettings = openSettings
         var reconnectLast: (@MainActor () -> Void)?
@@ -367,6 +365,7 @@ struct CommandPaletteView: View {
             keyedPin: keyed?.pin,
             defaultPin: defaultPin,
             tab: offers,
+            tabName: tab.map { TabTitleFormatter.chipTitle(for: $0) } ?? "",
             reconnectLast: reconnectLast,
             reconnectLastKeyHint: shortcuts.binding(for: .reconnectLastRemoteTerminal).displayString,
             disconnected: state.isVisible ? store.remotePaletteReconnects() : [],
@@ -381,7 +380,7 @@ struct CommandPaletteView: View {
                 case .forget: shortcuts.binding(for: .forgetRemoteTerminal).displayString
                 case .disconnect: shortcuts.binding(for: .closeTab).displayString
                 case .end: shortcuts.binding(for: .endRemoteTerminal).displayString
-                case .remedy: nil
+                case .remedy, .restart: nil
                 }
             },
             perform: { command in
@@ -391,6 +390,7 @@ struct CommandPaletteView: View {
                 case .tryAgain: store.retryRemoteTab(tabID: tabID)
                 case .remedy: runAfterDismiss { store.performRemoteRemedy(tabID: tabID, openSettings: { openSettings() }) }
                 case .forget: Task { await store.forgetRemoteTab(tabID: tabID) }
+                case .restart: runAfterDismiss { ProjectOpenPresenter.restart(tabID: tabID, in: store) }
                 case .disconnect: store.requestCloseTab(id: tabID)
                 case .end: store.requestEndRemoteTerminal(tabID: tabID)
                 }

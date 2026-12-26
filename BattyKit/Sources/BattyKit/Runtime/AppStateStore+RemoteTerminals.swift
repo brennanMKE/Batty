@@ -638,6 +638,7 @@ extension AppStateStore {
     /// Called from refresh completions and server-list events.
     func dropStaleListedEnds() {
         dropStaleProjectEnds()
+        dropStaleRestarts()
         for window in windows {
             guard case .terminal(let pin, let terminalID)? = window.pendingRemoteEnd?.target else { continue }
             let stillRunning: Bool = {
@@ -893,7 +894,7 @@ extension AppStateStore {
         if !state.isVisible, remoteTerminalsEnabled, case .helperUnavailable? = remote.trouble {
             return RemoteTabOffers(tryAgain: remote.canRetry, remedy: remote.canRetry ? .openSettings : nil)
         }
-        return remote.offers(gateOpen: state.isVisible, canControlOnServer: !state.denied.contains(remote.server.pin))
+        return remote.offers(gateOpen: state.isVisible, canControlOnServer: !state.denied.contains(remote.server.pin), canRestart: canRestart(tab))
     }
 
     /// Take Control or Observe Only for `tab`, when one applies: the gate is
@@ -911,6 +912,7 @@ extension AppStateStore {
               let bridge = tab.remoteBridge, let server = tab.remote?.server else { return .failure(.other("Forget doesn't apply to this Tab.")) }
         guard await ensureRecentSignIn(server: server) else { return .failure(.other("cancelled")) }
         logger.notice("forget: tab \(tabID, privacy: .public)")
+        await giveUpRunPlace(of: tab)
         let result = await bridge.forgetOnServer()
         if case .success = result { closeTabUnrecorded(id: tabID) }
         remoteTerminalRegistry.noteChanged(pin: bridge.server.pin)

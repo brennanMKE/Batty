@@ -19,11 +19,11 @@ final class ProjectRunOpener {
     /// each copy keeps the user a minute longer than one that hangs at a single one.
     static let repeatLimit: Duration = .seconds(180)
 
-    private let projectID: String
-    private let server: RemoteServerRef
-    private let calls: any GatewayCalling
-    private let clientName: String
-    private let clock: any SchedulingClock
+    let projectID: String
+    let server: RemoteServerRef
+    let calls: any GatewayCalling
+    let clientName: String
+    let clock: any SchedulingClock
     private let newLabel: () -> String
     /// A start got no clear answer, so terminals of ours may run on the server (its pin).
     private let onUnclear: (String) -> Void
@@ -40,7 +40,8 @@ final class ProjectRunOpener {
     /// Whether the server was sure to know the start by its id when this open first sent it. A
     /// helper or server that was replaced since then can't have learned it.
     private var knewStarts: Bool?
-    private var firstSentAt: Duration?
+    /// Of this opener's one start or restart.
+    var firstSentAt: Duration?
     /// What the last look allows, once.
     private var allowed: Allowed?
 
@@ -217,16 +218,10 @@ final class ProjectRunOpener {
         case .start:
             if firstSentAt != nil, let sent, sent.definition.needsPaste, await !pastesNow() { return .started(.failure(ProjectRunOpenState.noAnswer)) }
             if let sent { sentStarts.note(sent, for: key, at: .init(clock)) }
-            let since = firstSentAt ?? clock.uptime
-            firstSentAt = since
-            return .started(await sendStart(start, limit: max(Self.answerLimit, min(Self.startLimit, since + Self.repeatLimit - clock.uptime))))
+            return .started(await sendStart(start, limit: limitOfNextCopy()))
         case .mayRepeat:
-            guard knewStarts == true else { return .mayRepeat(knewStarts) }
-            guard let sent, let since = firstSentAt, let knows = await knowsStarts(), clock.uptime < since + Self.repeatLimit,
-                  sent.isRemembered(at: .init(clock)) else { return .mayRepeat(nil) }
-            guard knows else { return .mayRepeat(false) }
-            logger.notice("project run \(self.projectID, privacy: .public) on \(self.server.logLabel, privacy: .public): no answer; sending the same start again")
-            return .mayRepeat(true)
+            guard let sentAt = sent?.sentAt else { return .mayRepeat(nil) }
+            return .mayRepeat(await mayRepeat(knew: knewStarts, sentAt: sentAt, knowsStarts))
         case .adopt(let own):
             var request = adoption
             if own { request?.arrangement = start?.arrangement }
@@ -235,6 +230,25 @@ final class ProjectRunOpener {
             await clock.sleep(for: Self.pollInterval)
             return .waited
         }
+    }
+
+    /// How long to wait for the answer to the next copy of a start or a restart.
+    func limitOfNextCopy() -> Duration {
+        let since = firstSentAt ?? clock.uptime
+        firstSentAt = since
+        return max(Self.answerLimit, min(Self.startLimit, since + Self.repeatLimit - clock.uptime))
+    }
+
+    /// The one rule for sending a start or a restart again that got no answer: the server was sure
+    /// to know it by its id before the first copy (`knew`), is so now, and still remembers it. Nil
+    /// when the server didn't say, or time is up.
+    func mayRepeat(knew: Bool?, sentAt: RemoteSentCreate.Moment, _ knows: () async -> Bool?) async -> Bool? {
+        guard knew == true else { return knew }
+        guard let since = firstSentAt, let knows = await knows(), clock.uptime < since + Self.repeatLimit,
+              ProjectSentStart.isRemembered(sentAt, at: .init(clock)) else { return nil }
+        guard knows else { return false }
+        logger.notice("project run \(self.projectID, privacy: .public) on \(self.server.logLabel, privacy: .public): no answer; sending the same again")
+        return true
     }
 
     /// Whether the server knows a start by its id, asked now: a wrong yes can run the commands
@@ -249,7 +263,7 @@ final class ProjectRunOpener {
     /// Asked now, since on a server that types commands as keys another text could run than was
     /// approved. No answer means no. So does an older helper: a command that the server left out
     /// would get no word.
-    private func pastesNow() async -> Bool {
+    func pastesNow() async -> Bool {
         guard await calls.passesInputNotTyped(), case .success(.info(let info)) = await ask(.info(server.target)) else { return false }
         return info.offers(ServerCapability.terminalsInputPaste)
     }
@@ -262,7 +276,7 @@ final class ProjectRunOpener {
     }
 
     /// A call without an answer in time failed. Time that this Mac sleeps doesn't count.
-    private func ask(_ call: GatewayCall, limit: Duration = answerLimit) async -> Result<GatewayReply, GatewayCallError> {
+    func ask(_ call: GatewayCall, limit: Duration = answerLimit) async -> Result<GatewayReply, GatewayCallError> {
         let (calls, clock) = (calls, clock)
         return await withTaskGroup(of: Result<GatewayReply, GatewayCallError>?.self) { group in
             group.addTask { await Self.send(call, to: calls) }
@@ -284,7 +298,7 @@ final class ProjectRunOpener {
         }
     }
 
-    private static func reply<Value>(_ result: Result<GatewayReply, GatewayCallError>, _ value: (GatewayReply) -> Value?) -> Result<Value, GatewayCallError> {
+    static func reply<Value>(_ result: Result<GatewayReply, GatewayCallError>, _ value: (GatewayReply) -> Value?) -> Result<Value, GatewayCallError> {
         result.flatMap { reply in value(reply).map { .success($0) } ?? .failure(.other("unexpected reply")) }
     }
 }

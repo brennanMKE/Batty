@@ -55,7 +55,8 @@ nonisolated struct ProjectRunDefinition: Sendable, Equatable {
     var definition: RunDefinition { RunDefinition(inline: project.json) }
     /// Whether it has a command that only a server with `terminals.input.paste`
     /// may get.
-    var needsPaste: Bool { project.tabs.contains { $0.command.map { $0.contains("\t") || $0.utf8.count > Self.maxTypedCommandBytes } ?? false } }
+    var needsPaste: Bool { project.tabs.contains { $0.command.map(Self.needsPaste) ?? false } }
+    static func needsPaste(_ command: String) -> Bool { command.contains("\t") || command.utf8.count > maxTypedCommandBytes }
     var commandsHash: String { ProjectRuns.commandsHash(for: project) }
 
     /// `project` is the one to open, so for an Open on Server it is
@@ -119,7 +120,7 @@ nonisolated struct ProjectRunDefinition: Sendable, Equatable {
     /// Belfry takes a leading `~` for a home folder and refuses it here, but
     /// in a Tab's folder it is a name.
     @MainActor
-    private static func folder(_ saved: String) -> String? {
+    static func folder(_ saved: String) -> String? {
         ProjectRemote.relativeFolder(saved).map { $0.hasPrefix("~") ? "./" + $0 : $0 }
     }
 }

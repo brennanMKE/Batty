@@ -195,6 +195,24 @@ nonisolated struct RemoteTabControlTests {
         #expect(offered.remedy == nil)
     }
 
+    /// Restart (#1135) and Forget are never both there.
+    @Test func restartTakesThePlaceOfForget() {
+        func offers(_ connection: RemoteConnectionState, canRestart: Bool = true, canControl: Bool = true, gateOpen: Bool = true) -> RemoteTabOffers {
+            RemoteTabControl.offers(connection: connection, terminalID: "t1", observedSlot: nil, control: Self.mine, serverName: "gordon",
+                                    gateOpen: gateOpen, canControlOnServer: canControl, canRestart: canRestart)
+        }
+        for connection in [RemoteConnectionState.ended(exitCode: 1), .stopped(.gone)] {
+            #expect(offers(connection).restart && !offers(connection).forget && !offers(connection).tryAgain)
+            #expect(!offers(connection, canRestart: false).restart && !offers(connection, gateOpen: false).restart)
+            #expect(!offers(connection, canControl: false).restart, "the server doesn't let this Mac start terminals")
+        }
+        #expect(offers(.ended(exitCode: 1), canRestart: false).forget)
+        for connection in [RemoteConnectionState.live(.controller), .connecting, .reconnecting(attempt: 1), .unreachable, .stopped(.displaced), .stopped(.notPaired)] {
+            #expect(!offers(connection).restart)
+        }
+        #expect(RemoteTerminalsMenu.tabEntries(offers(.ended(exitCode: 1)), named: "Logs").map(\.2) == ["Restart Tab: Logs"])
+    }
+
     @Test func forgetOnlyForAnEndedTerminalWithAnID() {
         #expect(offers(.ended(exitCode: 0)).forget)
         #expect(offers(.ended(exitCode: 0), control: nil).forget)

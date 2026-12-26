@@ -12,6 +12,7 @@ import Testing
 extension GatewayCalling {
     nonisolated func passesStartIDs() async -> Bool? { false }
     nonisolated func passesInputNotTyped() async -> Bool { false }
+    nonisolated func passesRestartGuards() async -> Bool? { false }
 }
 
 /// Passes calls on to a Mac's gateway, and loses or delays the starts a test names.
@@ -34,6 +35,7 @@ nonisolated final class RunCallProxy: GatewayCalling, @unchecked Sendable {
     /// Nil while no helper is connected.
     private var passesIDs: Bool?
     private var passesNotTyped: Bool
+    private var passesGuards: Bool? = false
     private let lock = NSLock()
     private var fates: [Fate]
     private var recorded: [GatewayCall] = []
@@ -55,6 +57,11 @@ nonisolated final class RunCallProxy: GatewayCalling, @unchecked Sendable {
     func passesStartIDs() async -> Bool? { lock.withLock { passesIDs } }
 
     func passesInputNotTyped() async -> Bool { lock.withLock { passesNotTyped } }
+
+    func passesRestartGuards() async -> Bool? { lock.withLock { passesGuards } }
+
+    /// Whether the helper passes a Restart's guards on, from now on.
+    func passRestartGuards(_ passes: Bool?) { lock.withLock { passesGuards = passes } }
 
     /// Another helper answers from now on.
     func replaceHelper(passesStartIDs: Bool?, passesInputNotTyped: Bool = false) {

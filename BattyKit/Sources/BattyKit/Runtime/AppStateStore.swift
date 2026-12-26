@@ -467,6 +467,13 @@ public final class AppStateStore {
     @ObservationIgnored var leftProjectEnds: [ProjectRunKey: LeftProjectEnd] = [:]
     /// The last step of one, up to its question or its end; tests await it.
     @ObservationIgnored var projectEndTask: Task<Void, Never>?
+    /// Every Restart of a Tab of a running Project that hasn't ended.
+    @ObservationIgnored var pendingRunRestarts: [UUID: PendingRunRestart] = [:]
+    /// The last step of one, up to its question or its end; tests await it.
+    @ObservationIgnored var runRestartTask: Task<Void, Never>?
+    /// The Tabs whose last Restart had no clear answer, and what they showed then. The next one
+    /// always asks about the command.
+    @ObservationIgnored var unclearRestarts: [UUID: RunPlace] = [:]
     /// The lasting notes about each Project's Sessions that the user has seen.
     @ObservationIgnored var shownProjectNotes: [UUID: Set<String>] = [:]
     /// Limits each question and start that an open sends to its server. Tests
@@ -761,6 +768,9 @@ public final class AppStateStore {
         }
         for request in windows.first(where: { $0.id == windowID })?.pendingProjectEnds ?? [] {
             cancelProjectEnd(questionID: request.id)
+        }
+        for request in windows.first(where: { $0.id == windowID })?.pendingRestarts ?? [] {
+            cancelRestart(questionID: request.id)
         }
         if let closing = windows.first(where: { $0.id == windowID }) {
             for session in closing.sessions {

@@ -173,6 +173,19 @@ enum ProjectOpenPresenter {
         }
     }
 
+    /// Restart for the ended Tab `tabID`: says why its terminal didn't start. Try Again looks at the
+    /// server first, as every Restart does.
+    static func restart(tabID: UUID, in store: AppStateStore, showProblem: @escaping ProblemAlert = problemAlert) {
+        store.requestRestart(tabID: tabID) { problem in
+            guard let problem else { return }
+            logger.notice("restart: \(problem.title, privacy: .private)")
+            showProblem(problem) { answer in
+                guard answer == .tryAgain else { return }
+                restart(tabID: tabID, in: store, showProblem: showProblem)
+            }
+        }
+    }
+
     /// Reads the file again: the Project may have changed while the panel was open.
     private static func setRootFolder(_ url: URL, ofProject id: UUID, in store: AppStateStore) throws {
         store.projectStore.retryLoadIfNeeded()

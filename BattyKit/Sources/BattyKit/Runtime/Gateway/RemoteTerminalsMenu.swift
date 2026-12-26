@@ -36,6 +36,7 @@ nonisolated enum RemotePaletteTabCommand: Sendable, Equatable {
     case tryAgain
     case remedy(RemoteTabRemedy)
     case forget
+    case restart
     case disconnect
     case end
 }
@@ -81,6 +82,7 @@ nonisolated enum RemoteTerminalsMenu {
         keyedPin: String? = nil,
         defaultPin: String? = nil,
         tab: RemoteTabOffers = .none,
+        tabName: String = "",
         reconnectLast: (@MainActor () -> Void)? = nil,
         reconnectLastKeyHint: String? = nil,
         disconnected: [RemotePaletteReconnect] = [],
@@ -117,7 +119,7 @@ nonisolated enum RemoteTerminalsMenu {
                 action: showSheet
             ))
         }
-        for (command, id, title) in tabEntries(tab) {
+        for (command, id, title) in tabEntries(tab, named: tabName) {
             let hint = keyHint(command)
             commands.append(PaletteCommand(
                 id: id,
@@ -152,7 +154,7 @@ nonisolated enum RemoteTerminalsMenu {
     }
 
     /// The focused Tab's entries in menu order, each with its stable id.
-    static func tabEntries(_ tab: RemoteTabOffers) -> [(RemotePaletteTabCommand, String, String)] {
+    static func tabEntries(_ tab: RemoteTabOffers, named name: String = "") -> [(RemotePaletteTabCommand, String, String)] {
         var entries: [(RemotePaletteTabCommand, String, String)] = []
         if let control = tab.control {
             entries.append((.control(control), control == .takeControl ? "remote.takeControl" : "remote.observeOnly", tab.controlTitle ?? control.title))
@@ -162,6 +164,9 @@ nonisolated enum RemoteTerminalsMenu {
             if let remedy = tab.remedy {
                 entries.append((.remedy(remedy), remedy == .signIn ? "remote.signIn" : "remote.openSettings", remedy.title))
             }
+        }
+        if tab.restart {
+            entries.append((.restart, "remote.restart", String(localized: "Restart Tab: \(name)", comment: "Command Palette: start the ended terminal of the focused Tab again on its server; the argument is the Tab's name")))
         }
         if tab.forget {
             entries.append((.forget, "remote.forget", String(localized: "Forget", comment: "Command Palette: remove the focused ended remote terminal from its server's list and close the Tab")))

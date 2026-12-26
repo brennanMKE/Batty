@@ -212,7 +212,8 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     case runEnd(GatewayServerTarget, projectID: String, membersRevision: UInt64, run: String? = nil)
     case runAddMembers(GatewayServerTarget, projectID: String, terminals: [String])
     case runPutArrangement(GatewayServerTarget, projectID: String, RunArrangementPut)
-    /// Starts the terminal of a slot that isn't running, and types its command.
+    /// Starts the terminal of a slot that isn't running, and types its command. As for `runStart`,
+    /// the gateway never repeats it; the app may, by its `requestID`.
     case runRestartSlot(GatewayServerTarget, projectID: String, slot: String, RunRestartRequest)
     case runRemoveSlot(GatewayServerTarget, projectID: String, slot: String)
     /// Store-only: sets the server's short name. Never reaches the server.

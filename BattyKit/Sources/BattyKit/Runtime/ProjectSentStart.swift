@@ -19,8 +19,10 @@ nonisolated struct ProjectSentStart: Sendable {
     let sentAt: RemoteSentCreate.Moment
 
     /// False once the clock was set back.
-    func isRemembered(at now: RemoteSentCreate.Moment) -> Bool {
-        now.seconds(since: sentAt).map { $0 < Self.limit } ?? false
+    func isRemembered(at now: RemoteSentCreate.Moment) -> Bool { Self.isRemembered(sentAt, at: now) }
+
+    static func isRemembered(_ sentAt: RemoteSentCreate.Moment, at now: RemoteSentCreate.Moment) -> Bool {
+        now.seconds(since: sentAt).map { $0 < limit } ?? false
     }
 
     /// Whether `other` starts the same: the same Tabs, folders and commands in the same layout.

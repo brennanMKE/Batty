@@ -25,29 +25,7 @@ struct ProjectStartupTrustSheet: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("project-startup-trust.server")
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(request.rows.enumerated()), id: \.element.id) { index, row in
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(row.label)
-                                .foregroundStyle(.secondary)
-                            Text(row.folder)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text("$ \(row.command)")
-                                .textSelection(.enabled)
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("project-startup-trust.command.\(index + 1)")
-                    }
-                }
-                .font(.system(.callout, design: .monospaced))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-            }
-            .frame(maxHeight: 240)
-            .background(Color(nsColor: .textBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            StartupCommandList(rows: request.rows, identifier: "project-startup-trust.command")
             if request.canRemember {
                 Toggle("Don\u{2019}t ask again until the commands change", isOn: $rememberApproval)
                     .accessibilityIdentifier("project-startup-trust.remember")

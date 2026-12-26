@@ -715,6 +715,10 @@ public struct PaneView: View {
                         .accessibilityIdentifier("tab-context.remedy")
                 }
             }
+            if let appStore, appStore.remoteTabOffers(for: tab).restart {
+                Button("Restart") { ProjectOpenPresenter.restart(tabID: tab.id, in: appStore) }
+                    .accessibilityIdentifier("tab-context.restart")
+            }
             if appStore?.remoteTabOffers(for: tab).forget == true {
                 Button("Forget") { Task { await appStore?.forgetRemoteTab(tabID: tab.id) } }
                     .accessibilityIdentifier("tab-context.forget")

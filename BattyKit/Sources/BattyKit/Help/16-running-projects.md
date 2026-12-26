@@ -28,11 +28,21 @@ The server types each startup command into its terminal as soon as the shell sta
 - **⌘T, ⌘D, ⇧⌘D and Duplicate Tab** make a terminal that belongs to the running Project. The next time you open the Project, here or on another Mac, it is there too, in the first terminal Pane, without changing the saved Project.
 - **⌘W** closes the Tab, and the terminal keeps running. So does everything when you close the Session or quit Batty Beta. To see it, open the Project again. After you quit, the Session also comes back by itself, as the next part says.
 - **End Remote Terminal**, or a program that ends in the Tab in front of you, takes the Tab out of the running Project.
-- **A program that ended while you didn't look** keeps its place. If something else of the Project still runs when you open it again, the Tab is back, says **Ended** with the exit code and shows the last output. It comes back until you close it.
+- **A program that ended while you didn't look** keeps its place. If something else of the Project still runs when you open it again, the Tab is back, says **Ended** with the exit code and shows the last output. It comes back until you close it or restart it.
 - **When everything has ended,** open the Project again to start it. If its old Session is still there, it stays beside the new one, with the last output. Close it when you no longer need it.
 - **A Project has one Session.** Opening it again brings that Session to the front, also with ⌥, since two Sessions would show the same terminals.
 - **Tab and Pane backgrounds** are missing when Batty shows a Project that already runs. The Project's own background is there.
 - **Update Project** saves only what you changed since the Session opened. **Save as Project** makes another Project; the Session stays with the running one.
+
+## Restart an ended Tab
+
+While something else of the Project runs, **Tab › Restart** starts the terminal of an ended Tab again, at the same place and with the same name. It is also in the Tab's context menu and in the Command Palette, in place of **Forget**. Nothing restarts by itself. The Tab's old output stays until the new terminal is there.
+
+**Batty shows the startup command before it runs again.** It is the one that the Project was started with, even if you changed the Project since. Choose **Restart**, or **Restart Without Running** for a shell only. Both work a second after the question appears, and ↩ does nothing there. Batty doesn't ask when the Tab has no startup command, or when you approved this command for this folder with **Don't ask again**. A server with Belfry older than 0.4.4 doesn't name the folder, so there Batty always asks.
+
+- **If another Mac restarted the Tab already,** Batty shows that terminal and starts nothing.
+- **"This terminal hasn't ended yet on *server*."** Its program is still ending. Try again in a moment.
+- **"Batty got no clear answer from *server*, so the terminal may have started again."** The connection broke. With Belfry 0.4.4 or later Batty first repeats the same Restart by itself, and the server never carries it out twice. Choose **Restart** again: Batty looks first, and asks before it runs a command.
 
 ## Detach and attach
 

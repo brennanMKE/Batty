@@ -105,6 +105,18 @@ nonisolated struct GatewayCallCodingTests {
         #expect(try roundTrip(newer) == newer)
     }
 
+    @Test func anAckWithoutTheFlagPassesNoRestartGuards() throws {
+        let json = #"{"protocolVersion":12,"gatewayVersion":"1310.1","pid":7,"key":{"failed":{"reason":"locked"}},"passesStartIDs":true,"passesInputNotTyped":true}"#
+        #expect(try !BelfryJSON.decoder().decode(GatewayHelloAck.self, from: Data(json.utf8)).passesRestartGuards)
+        let newer = GatewayHelloAck(protocolVersion: 12, gatewayVersion: "t", pid: 7, key: .failed(reason: "locked"), passesRestartGuards: true)
+        #expect(try roundTrip(newer) == newer)
+    }
+
+    @Test func aRestartKeepsItsGuards() throws {
+        let call = GatewayCall.runRestartSlot(Self.target, projectID: "p", slot: "a", RunRestartRequest(commandsHash: "h", requestID: "r1", replaces: "t1", client: "batty", columns: 132, rows: 43))
+        #expect(try roundTrip(call) == call)
+    }
+
     @Test func aStartKeepsItsID() throws {
         let call = GatewayCall.runStart(Self.target, projectID: "p", RunStartRequest(requestID: "r1"))
         #expect(try roundTrip(call) == call)

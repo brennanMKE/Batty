@@ -635,10 +635,11 @@ public final class RemoteTabModel {
     var retryTitle: String { RemoteTabControl.retryTitle(connection) }
 
     /// Every per-Tab remote action that applies now.
-    func offers(gateOpen: Bool, canControlOnServer: Bool) -> RemoteTabOffers {
+    func offers(gateOpen: Bool, canControlOnServer: Bool, canRestart: Bool = false) -> RemoteTabOffers {
         RemoteTabControl.offers(
             connection: connection, terminalID: terminalID, observedSlot: observedSlot, control: control,
-            serverName: server.name, gateOpen: gateOpen, canControlOnServer: canControlOnServer, createWait: createWait, trouble: trouble)
+            serverName: server.name, gateOpen: gateOpen, canControlOnServer: canControlOnServer, createWait: createWait, trouble: trouble,
+            canRestart: canRestart)
     }
 
     /// The chip's glyph, its motion and tint, the title's dimming, and the

@@ -89,12 +89,20 @@ struct RunAttachPlanTests {
         #expect(plan([ended]).notShown == .init(ended: 1))
     }
 
-    @Test func emptyAndLostSlotsMakeNoTab() {
-        let slots = [Fixtures.running("a"), RunSlot(slot: "b", state: .empty, title: "B"), RunSlot(slot: "c", terminal: "t-c", state: .lost, title: "C")]
+    @Test func emptyAndHiddenLostSlotsMakeNoTab() {
+        let slots = [Fixtures.running("a"), RunSlot(slot: "b", state: .empty, title: "B"), RunSlot(slot: "c", state: .lost, title: "C", visible: false)]
         let plan = plan(slots, Fixtures.terminals("b", "c", "a", active: "a"))
         #expect(Fixtures.slots(plan) == [["a"]])
         #expect(plan.notShown == .init(lost: 1, empty: 1))
         #expect(self.plan(Array(slots.dropFirst()), Fixtures.terminals("b", "c")).layout == nil)
+    }
+
+    /// The user can start it again, as one that ended.
+    @Test func aLostTerminalGetsATabWhileOthersRun() {
+        let lost = RunSlot(slot: "c", terminal: "t-c", state: .lost, title: "C")
+        let shown = plan([Fixtures.running("a"), lost], Fixtures.terminals("c", "a"))
+        #expect(shown.tabs.map(\.slot) == ["c", "a"] && shown.tabs.map(\.ended) == [.init(exitCode: nil), nil] && shown.notShown == .init())
+        #expect(plan([lost]).layout == nil)
     }
 
     @Test func aPaneWithoutTabsClosesUp() throws {
@@ -263,7 +271,7 @@ struct RunAttachPlanTests {
             for pane in places {
                 #expect(Set(plan.tabs.filter { pane.contains($0.slot) }.map(\.pane)).count <= 1, "round \(round): together")
             }
-            let ended = slots.filter { $0.state == .exited && $0.visible }.map(\.slot)
+            let ended = slots.filter { [.exited, .lost].contains($0.state) && $0.visible }.map(\.slot)
             #expect(plan.tabs.isEmpty || plan.tabs.filter { $0.ended != nil }.map(\.slot).sorted() == ended, "round \(round): every ended one too")
 
             guard let layout = plan.layout else {

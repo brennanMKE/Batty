@@ -459,6 +459,8 @@ extension AppStateStore {
         let shown = remoteCLIOpenTabs().filter { $0.pin == server.pin && $0.terminalID == request.terminalID }.map(\.tabID)
         for tabID in shown { closeTab(id: tabID) }
         logger.notice("remote terminate: ended \(request.terminalID, privacy: .public) on \(server.logLabel, privacy: .public), closed \(shown.count, privacy: .public) tabs")
+        // A place in a running Project goes first; it is found by this terminal's record.
+        await runPlaceTask?.value
         let note = await remoteCLIForgetEnded(terminalID: request.terminalID, on: server)
         remoteTerminalRegistry.noteChanged(pin: server.pin)
         return .success(RemoteTerminateReply(server: server.name, terminalID: request.terminalID, closedTabID: shown.first, note: note))

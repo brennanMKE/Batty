@@ -972,16 +972,27 @@ public struct BattyCommands: Commands {
                 if let remedy = offers.remedy, let tabID = snapshot.focusedTabID {
                     RemoteRemedyButton(remedy: remedy, tabID: tabID, store: store)
                 }
-                Button("Forget") {
-                    guard let actionWindow else { return }
-                    logger.notice("Tab → Forget")
-                    guard tabIsCurrent(shownTab, in: actionWindow), store.forgetRemoteTab(in: actionWindow) != nil else {
-                        NSSound.beep()
-                        return
+                if offers.restart {
+                    Button("Restart") {
+                        logger.notice("Tab → Restart")
+                        guard let shownTab, tabIsCurrent(shownTab, in: actionWindow) else {
+                            NSSound.beep()
+                            return
+                        }
+                        ProjectOpenPresenter.restart(tabID: shownTab, in: store)
                     }
+                } else {
+                    Button("Forget") {
+                        guard let actionWindow else { return }
+                        logger.notice("Tab → Forget")
+                        guard tabIsCurrent(shownTab, in: actionWindow), store.forgetRemoteTab(in: actionWindow) != nil else {
+                            NSSound.beep()
+                            return
+                        }
+                    }
+                    .keyboardShortcut(snapshot.optionalShortcut(for: .forgetRemoteTerminal))
+                    .disabled(!offers.forget)
                 }
-                .keyboardShortcut(snapshot.optionalShortcut(for: .forgetRemoteTerminal))
-                .disabled(!offers.forget)
                 Button("Reconnect Last Remote Terminal") {
                     guard let actionWindow else { return }
                     logger.notice("Tab → Reconnect Last Remote Terminal")

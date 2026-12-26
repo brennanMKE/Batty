@@ -97,6 +97,8 @@ public nonisolated struct RemoteTabOffers: Sendable, Equatable {
     /// Never set without `tryAgain`.
     public var remedy: RemoteTabRemedy?
     public var forget: Bool
+    /// In place of `forget`, never beside it: closing such a Tab forgets its terminal.
+    public var restart = false
     public var disconnect: Bool
     public var end: Bool
 
@@ -194,6 +196,7 @@ public nonisolated enum RemoteTabControl {
     /// ended terminal whose record the server may still keep; Belfry lets a
     /// device forget only what it created, so another device's terminal
     /// isn't offered, and an unknown creator is (a refusal is reported).
+    /// `canRestart`: the Tab is one of a running Project (`AppStateStore.canRestart`).
     public static func offers(
         connection: RemoteConnectionState,
         terminalID: String?,
@@ -203,7 +206,8 @@ public nonisolated enum RemoteTabControl {
         gateOpen: Bool,
         canControlOnServer: Bool,
         createWait: RemoteCreateWait? = nil,
-        trouble: RemoteTabTrouble? = nil
+        trouble: RemoteTabTrouble? = nil,
+        canRestart: Bool = false
     ) -> RemoteTabOffers {
         guard gateOpen else { return .none }
         let tryAgain = canRetry(connection, createWait: createWait)
@@ -232,6 +236,7 @@ public nonisolated enum RemoteTabControl {
             end: canEnd(connection, terminalID: terminalID)
         )
         offers.controlTitle = action?.title(agent: control?.agent)
+        if canRestart, canControlOnServer, ended || connection == .stopped(.gone) { (offers.restart, offers.forget) = (true, false) }
         return offers
     }
 }

@@ -68,6 +68,18 @@ struct RunSessionActionTests {
             return calls.calls.compactMap { if case .runRemoveSlot(_, _, let slot) = $0 { slot } else { nil } }
         }
 
+        /// What was removed and forgotten once a Tab closed, in order.
+        func cleaned() async -> [String] {
+            await store.runPlaceTask?.value
+            return calls.calls.compactMap { call in
+                switch call {
+                case .runRemoveSlot(_, _, let slot): "place \(slot)"
+                case .forget(_, let id): "record \(id)"
+                default: nil
+                }
+            }
+        }
+
         /// A Tab of the run, live on its server.
         func live(_ tab: TabRuntime, role: TerminalRole = .controller, _ info: TerminalInfo, permissions: [String] = ["controlOwn", "controlOthers"]) async throws -> FakeRemoteChannel.Open {
             let channel = try #require(channels[info.id])
@@ -192,10 +204,9 @@ struct RunSessionActionTests {
             w.serve([ended, Fixtures.running("b")])
             w.store.closeTab(id: tab.id)
             bridge.close()
-            #expect(await w.removals() == (onScreen ? ["a"] : []))
-            // The record has the last output, for the next Open.
-            #expect((bridge.closeForget != nil) == onScreen)
-            await bridge.closeForget?.value
+            // The record has the last output, for the next Open, and says whose the place is until that is gone.
+            #expect(await w.cleaned() == (onScreen ? ["place a", "record t-a"] : []))
+            #expect(bridge.closeForget == nil)
         }
     }
 
@@ -216,9 +227,8 @@ struct RunSessionActionTests {
         w.serve([ended], state: .ended)
         _ = w.store.closePane(id: session.tree.allPanes[0].id)
         bridge.close()
-        #expect(await w.removals() == ["a"])
-        #expect(bridge.closeForget != nil)
-        await bridge.closeForget?.value
+        #expect(await w.cleaned() == ["place a", "record t-a"])
+        #expect(bridge.closeForget == nil)
     }
 
     @Test func endingATabRemovesItsPlaceAlsoBehindAnother() async throws {
@@ -249,14 +259,16 @@ struct RunSessionActionTests {
         tab.remoteBridge?.setOnScreen(false)
         w.serve([Fixtures.running("a"), Fixtures.running("b")])
         w.calls.answer("terminals", pin: "aa11", with: .success(.terminals([Self.info("t-a"), Self.info("t-b")])))
-        _ = try await w.store.remoteTerminateForCLI(RemoteTerminateRequest(terminalID: "t-a")).get()
-        #expect(tabs(session).count == 1)
+        let answer = Task { await w.store.remoteTerminateForCLI(RemoteTerminateRequest(terminalID: "t-a")) }
         #expect(await clock.waitForSleepers(1))
+        #expect(tabs(session).count == 1)
+        #expect(!w.calls.calls.contains { $0.kind == "forget" }, "its place is found by its record")
         var ended = Fixtures.running("a")
         ended.state = .exited
         w.serve([ended, Fixtures.running("b")])
         await clock.advance(by: AppStateStore.remoteForgetRetryInterval)
-        #expect(await w.removals() == ["a"])
+        _ = try await answer.value.get()
+        #expect(await w.cleaned() == ["place a", "record t-a"])
     }
 
     enum Closing: CaseIterable { case shortcut, cli, pane, otherTabs }
@@ -340,6 +352,55 @@ struct RunSessionActionTests {
             w.store.closeTab(id: tab.id)
             #expect(await w.removals().isEmpty)
             #expect(w.calls.calls.contains { if case .run = $0 { true } else { false } })
+        }
+    }
+
+    /// Its record is gone, so the server hides the place from this Mac, and another Mac's terminal
+    /// that ended in it looks the same.
+    @Test func aPlaceThatAnotherMacRestartedStays() async throws {
+        for others in [RunSlot(slot: "a", state: .exited, visible: false), Fixtures.running("a", terminal: "t-new")] {
+            let w = try World()
+            defer { w.tearDown() }
+            let session = try w.attach([Fixtures.running("a"), Fixtures.running("b")], [Self.info("t-a"), Self.info("t-b")])
+            let tab = tabs(session)[0], bridge = try #require(tab.remoteBridge)
+            let open = try await w.live(tab, Self.info("t-a"))
+            bridge.setOnScreen(true)
+            open.events(.frame(.exited(code: 1, runtimeMilliseconds: 9)))
+            w.serve([others, Fixtures.running("b")])
+            w.store.closeTab(id: tab.id)
+            #expect(await w.cleaned() == ["record t-a"], "no place needs it any more")
+        }
+    }
+
+    /// Without the server's word, nothing is forgotten either.
+    @Test func aRecordStaysWithItsPlaceWhileTheServerIsAway() async throws {
+        let w = try World()
+        defer { w.tearDown() }
+        let session = try w.attach([Fixtures.running("a"), Fixtures.running("b")], [Self.info("t-a"), Self.info("t-b")])
+        let tab = tabs(session)[0], bridge = try #require(tab.remoteBridge)
+        let open = try await w.live(tab, Self.info("t-a"))
+        bridge.setOnScreen(true)
+        open.events(.frame(.exited(code: 1, runtimeMilliseconds: 9)))
+        w.calls.answer("run", pin: "aa11", with: .failure(RunCallProxy.lost))
+        w.store.closeTab(id: tab.id)
+        #expect(await w.cleaned().isEmpty)
+        #expect(bridge.closeForget == nil)
+    }
+
+    /// The server has no run of the Project any more, so no place needs the record.
+    @Test func aRecordGoesWhenItsRunIsGone() async throws {
+        let answers: [GatewayCallError] = [.runRefused(RunRefusal(error: "no run", code: BelfryErrorCode.notFound)), .belfry(.http(status: 404, message: ""))]
+        for answer in answers {
+            let w = try World()
+            defer { w.tearDown() }
+            let session = try w.attach([Fixtures.running("a"), Fixtures.running("b")], [Self.info("t-a"), Self.info("t-b")])
+            let tab = tabs(session)[0], bridge = try #require(tab.remoteBridge)
+            let open = try await w.live(tab, Self.info("t-a"))
+            bridge.setOnScreen(true)
+            open.events(.frame(.exited(code: 1, runtimeMilliseconds: 9)))
+            w.calls.answer("run", pin: "aa11", with: .failure(answer))
+            w.store.closeTab(id: tab.id)
+            #expect(await w.cleaned() == ["record t-a"])
         }
     }
 
@@ -822,6 +883,20 @@ struct RunSessionActionTests {
             // The server said meanwhile that it runs again.
             remote.noteProjectEnd(RemoteProjectEnd(isRunningAgain: true, canOpen: false))
             #expect(remote.stripText == "This Project was started again on loopback. Choose File \u{203A} Attach Project to see it.")
+        }
+    }
+
+    /// Forgetting a terminal alone would leave its place, which could read as lost.
+    @Test func removingATabNeverMakesTheProjectLookLost() async throws {
+        try await withRun { r in
+            let tab = try await r.newTab(), bridge = try #require(tab.remoteBridge)
+            let id = try #require(bridge.snapshot.terminalID)
+            r.harness.provider.change(id) { $0.state = .exited(code: 0) }
+            bridge.noteEndAsked(true)
+            r.store.closeTab(id: tab.id)
+            await r.store.runPlaceTask?.value
+            let run = try await r.run()
+            #expect(run.state == .running && run.slots.map(\.state) == [.running] && !run.slots.contains { $0.terminal == id })
         }
     }
 

@@ -2381,6 +2381,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         releaseHeldReplay()
     }
 
+    /// The size that the Tab's surface last had; nil when it was never shown.
+    var lastViewport: TerminalGrid? { lock.withLock { viewport } }
+
     /// Whether `viewport` has `grid`'s columns and rows.
     static func sameCells(_ viewport: TerminalGrid?, _ grid: TerminalGrid?) -> Bool {
         guard let viewport, let grid else { return false }
@@ -3853,6 +3856,20 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// its place in a running Project stays.
     func keepRecordWhenClosed() { lock.withLock { keepsRecord = true } }
 
+    /// The caller forgets the terminal in place of `close()`, which comes next, if this says that it
+    /// would have.
+    func handOverForget() -> Bool {
+        lock.withLock {
+            defer { keepsRecord = true }
+            return forgetsWhenClosedLocked
+        }
+    }
+
+    private var forgetsWhenClosedLocked: Bool {
+        let isOthers = (isAgreedLocked || isRunMember) && control?.creatorIsMine != true
+        return exitedAsController && !forgotten && !isOthers && !keepsRecord
+    }
+
     /// Forget: removes an ended terminal's record from the server. A record
     /// already gone counts as forgotten. A refusal stays in the snapshot for
     /// the status line until the next Forget.
@@ -4014,8 +4031,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             endProgramRequestsLocked()
             defer { streamHandle = nil }
             // Started under the lock, so `closeForget` is set before `close()` returns.
-            let isOthers = (isAgreedLocked || isRunMember) && control?.creatorIsMine != true
-            if exitedAsController && !forgotten && !isOthers && !keepsRecord, let id = terminalID {
+            if forgetsWhenClosedLocked, let id = terminalID {
                 closeForgetTask = Task { _ = try? await channel.call(.forget(target, id: id)) }
             }
             return (streamHandle, closeForgetTask != nil, takeUnansweredReportLocked())

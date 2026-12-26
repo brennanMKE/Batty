@@ -82,10 +82,13 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
     /// (`TerminalInfo.inputNotTyped`, and in a `metadata` frame). An older one drops it, so there
     /// nobody would hear of it.
     public var passesInputNotTyped: Bool
+    /// The gateway passes a slot restart's `requestID` and `replaces` on to the server. As for
+    /// `passesStartIDs`: with an older one a repeated restart could run the Tab's command twice.
+    public var passesRestartGuards: Bool
 
     public init(protocolVersion: Int, gatewayVersion: String, pid: Int32, key: GatewayKeyStatus, readsRawOutput: Bool = false,
                 passesCreateIDs: Bool = false, takesRunCalls: Bool = false, passesStartIDs: Bool = false,
-                passesInputNotTyped: Bool = false) {
+                passesInputNotTyped: Bool = false, passesRestartGuards: Bool = false) {
         self.protocolVersion = protocolVersion
         self.gatewayVersion = gatewayVersion
         self.pid = pid
@@ -95,10 +98,12 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
         self.takesRunCalls = takesRunCalls
         self.passesStartIDs = passesStartIDs
         self.passesInputNotTyped = passesInputNotTyped
+        self.passesRestartGuards = passesRestartGuards
     }
 
     private enum CodingKeys: String, CodingKey {
-        case protocolVersion, gatewayVersion, pid, key, readsRawOutput, passesCreateIDs, takesRunCalls, passesStartIDs, passesInputNotTyped
+        case protocolVersion, gatewayVersion, pid, key, readsRawOutput, passesCreateIDs, takesRunCalls, passesStartIDs, passesInputNotTyped,
+             passesRestartGuards
     }
 
     public init(from decoder: any Decoder) throws {
@@ -112,6 +117,7 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
         takesRunCalls = try container.decodeIfPresent(Bool.self, forKey: .takesRunCalls) ?? false
         passesStartIDs = try container.decodeIfPresent(Bool.self, forKey: .passesStartIDs) ?? false
         passesInputNotTyped = try container.decodeIfPresent(Bool.self, forKey: .passesInputNotTyped) ?? false
+        passesRestartGuards = try container.decodeIfPresent(Bool.self, forKey: .passesRestartGuards) ?? false
     }
 }
 

@@ -150,6 +150,19 @@ nonisolated struct GatewayRunsEndToEndTests {
         }
     }
 
+    /// The same Restart twice, the second after its terminal ended, on the helper's real way.
+    @Test func theHelperPassesARestartsGuards() async throws {
+        #expect(await GatewayClient(opener: GatewaySocketPairOpener(), clock: TestClock()).passesRestartGuards() == nil)
+        try await withServer { harness in
+            #expect(await harness.client.passesRestartGuards() == true)
+            guard case .success(.info(let info)) = await harness.call(.info(harness.target)) else {
+                Issue.record("expected the server's info")
+                return
+            }
+            #expect(info.offers(ServerCapability.projectsRunsRestartOnce) && info.offers(ServerCapability.projectsRunsRestartReplaces))
+        }
+    }
+
     /// In the list, in the run and on the stream, on the helper's real way.
     @Test func theHelperPassesOnWhatWasNotTyped() async throws {
         #expect(await !GatewayClient(opener: GatewaySocketPairOpener(), clock: TestClock()).passesInputNotTyped())

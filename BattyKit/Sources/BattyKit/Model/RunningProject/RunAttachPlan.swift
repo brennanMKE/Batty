@@ -147,6 +147,8 @@ struct RunAttachPlan: Sendable, Equatable {
         for slot in slots {
             let isRunning: Bool
             switch slot.state {
+            // The rest of the Project runs, so the user can start it again.
+            case .lost where slot.visible && slot.terminal != nil: isRunning = false
             case .lost: notShown.lost += 1; continue
             case .empty: notShown.empty += 1; continue
             case .exited: isRunning = false

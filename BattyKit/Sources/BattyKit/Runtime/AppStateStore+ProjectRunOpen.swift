@@ -404,6 +404,7 @@ extension AppStateStore {
         guard windows.contains(where: { $0.pendingProjectOpenings.contains { $0.id == requestID } }) else { return }
         cancelProjectAttach(id: requestID)
         cancelProjectEnd(id: requestID)
+        cancelRestart(id: requestID)
         cancelProjectOpen(id: requestID)
     }
 }

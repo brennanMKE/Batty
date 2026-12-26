@@ -269,6 +269,81 @@ extension ProjectRunProblem {
                 text: String(localized: "\(server) was told to end them. If they stay, look for them in Remote Terminals."))
     }
 
+    // MARK: - Restart
+
+    private static var nothingStarted: String { String(localized: "Nothing was started.") }
+
+    /// What the user reads after Restart. Nil when the Tab shows a terminal, or the user cancelled.
+    static func ofRestart(_ outcome: RunRestartOutcome, tab: String, project: String = "", server: String, isSaved: Bool = true) -> ProjectRunProblem? {
+        switch outcome {
+        case .shows, .cancelled, .cannotRun: nil
+        case .changed(let look): placeChanged(look, project: project, server: server, isSaved: isSaved)
+        case .cannotTell:
+            ProjectRunProblem(
+                title: String(localized: "\(server) doesn't say any more which terminal \u{201C}\(tab)\u{201D} had, so Batty can't restart it.",
+                              comment: "Restart of a Tab failed; the arguments are a server's and a Tab's name"),
+                text: "\(nothingStarted) \(String(localized: "Open a new Tab instead."))")
+        case .refused(let error): restartRefused(error, server: server)
+        case .mayHaveStarted:
+            ProjectRunProblem(
+                title: String(localized: "The terminal may have started again on \(server).", comment: "Restart of a Tab was cut off; the argument is a server's name"),
+                text: lookAgain)
+        case .unclear(let error):
+            // Another question's error says nothing of the Restart.
+            ProjectRunProblem(
+                title: RemoteTerminalError(error.flatMap { $0.leavesOutcomeOpen ? $0 : nil } ?? ProjectRunOpenState.noAnswer, operation: .runRestart, serverName: server).message,
+                text: lookAgain)
+        }
+    }
+
+    private static var lookAgain: String {
+        String(localized: "Choose Restart again to look.", comment: "Follows: the terminal of a Tab may have started again on a server; Restart is a menu item, which asks the server first")
+    }
+
+    private static func placeChanged(_ look: RunPlaceLook, project: String, server: String, isSaved: Bool) -> ProjectRunProblem? {
+        switch look {
+        case .ended, .moved: nil
+        case .stillRuns:
+            ProjectRunProblem(
+                title: String(localized: "This terminal hasn't ended yet on \(server).", comment: "Restart of a Tab failed; the argument is a server's name"),
+                text: "\(nothingStarted) \(String(localized: "Try again in a moment."))", step: .tryAgain)
+        case .hidden:
+            ProjectRunProblem(
+                title: String(localized: "This Tab was started again on \(server), which doesn't let this Mac see its terminal.", comment: "Restart of a Tab failed; the argument is a server's name"),
+                text: "\(nothingStarted) \(devices(server))")
+        case .gone:
+            ProjectRunProblem(title: String(localized: "This Tab isn't part of the Project any more."), text: nothingStarted)
+        case .over(false):
+            notRunning(project: project, server: server, isSaved: isSaved)
+        case .over(true):
+            ProjectRunProblem(
+                title: String(localized: "\u{201C}\(project)\u{201D} was started again on \(server).", comment: "Restart of a Tab failed; the arguments are the Project's and the server's name"),
+                text: isSaved
+                    ? "\(nothingStarted) \(String(localized: "Open the Project to see it."))"
+                    : "\(nothingStarted) \(String(localized: "Choose File \u{203A} Attach Project to see it.", comment: "File › Attach Project is a menu item"))")
+        case .failed(let error): restartRefused(error, server: server)
+        }
+    }
+
+    private static func restartRefused(_ error: GatewayCallError, server: String) -> ProjectRunProblem {
+        switch error {
+        case .runRefused(let refusal) where refusal.code == BelfryErrorCode.notPermitted && refusal.terminals == nil && !isAboutThisMac(refusal):
+            ProjectRunProblem(title: String(localized: "\(server) doesn't let this Mac create terminals."), text: "\(nothingStarted) \(devices(server))")
+        case .belfry(.limit): ProjectRunProblem(title: limitText(error, server: server), text: nothingStarted, step: .tryAgain)
+        case .runRefused(let refusal) where [BelfryErrorCode.limitReached, BelfryErrorCode.rateLimited, BelfryErrorCode.atCapacity].contains(refusal.code):
+            ProjectRunProblem(title: limitText(error, server: server), text: nothingStarted, step: .tryAgain)
+        case .runRefused(let refusal) where RemoteTerminalError(.runRefused(refusal), operation: .runs, serverName: server).kind == .folderMissing:
+            ProjectRunProblem(title: String(localized: "The folder doesn't exist on \(server).", comment: "Why a Tab of a Project couldn't start; the argument is a server's name"), text: nothingStarted)
+        case .helperTooOld: ProjectRunProblem(title: RemoteTerminalError(.helperTooOld, operation: .runs, serverName: server).message, text: nothingStarted)
+        default: failed(error, server: server, done: nothingStarted)
+        }
+    }
+
+    /// The server's word about the pairing or its owner, and not about terminals.
+    private static func isAboutThisMac(_ refusal: RunRefusal) -> Bool {
+        RemoteTerminalError(.runRefused(refusal), operation: .runs, serverName: "").kind != .notPermitted
+    }
+
     // MARK: - What can't be started
 
     static func cannotStart(_ problem: ProjectRunDefinition.Problem, project: Project, server: String) -> ProjectRunProblem {

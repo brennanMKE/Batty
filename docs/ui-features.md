@@ -1440,6 +1440,19 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
     nor `RunRestoreCheck` has them join another run. One that a Tab of the Session shows is left to the server.
   - Covered by `ProjectEndSummaryTests` (what is shown), `ProjectRunEndStepTests` (the rules), `ProjectEndTests` (a real
     `BelfryServer`), `EndProjectSheetTests` (the keys) and one step of `ProjectAttachUITests`.
+- **Restart** (#1135) is in the menus of an ended Tab of a running Project in place of Forget, and in the Command
+  Palette ("Restart Tab: Logs"). `AppStateStore.canRestart(_:)` and `RemoteTabControl.offers` decide.
+  - `RestartTabSheet` shows the command, unless the same command in the same folder is one of the saved Project's, that
+    Project is approved, and it opens in that folder on that server (`RunCommandApproval`). No button is the default,
+    and none takes a click in the first second, as in `EndProjectSheet`.
+  - `ProjectRunOpener.restart` is the only sender. It repeats a Restart without an answer by the rule for starts
+    (`mayRepeat`), and only where the server and the helper know both `requestID` and `replaces`. After Cancel it
+    sends no further copy.
+  - The new Tab is added before the ended one closes, takes over its name, background and place, and no focus.
+  - **An ended Tab that is closed gives up its place first; its record is forgotten after that.** Without the record the
+    server doesn't say whose the place is, and another Mac's terminal could be in it (`removeRunPlace`).
+  - Covered by `RunRestartTests` (a real `BelfryServer`), `RunCommandApprovalTests`, `RestartTabSheetTests` and
+    `RunSessionActionTests`.
 - The File menu items have no key equivalents and there is no new
   `ShortcutAction`. The submenu is always enabled; only its Project items are
   disabled when no window is registered (#0656).

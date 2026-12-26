@@ -568,7 +568,7 @@ nonisolated struct ProjectRunOpenState: Sendable, Equatable {
     }
 
     /// Also when nothing was sent: the start before it was.
-    private static func meansNoAnswer(_ error: GatewayCallError) -> Bool {
+    static func meansNoAnswer(_ error: GatewayCallError) -> Bool {
         switch error {
         case .transport, .gatewayUnavailable: true
         default: false

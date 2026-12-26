@@ -211,6 +211,8 @@ public final class WindowRuntime {
     /// The questions before running Projects end, oldest first; the sheet shows
     /// the first. Written only by `AppStateStore`, as `pendingStartupTrusts` is.
     var pendingProjectEnds: [EndProjectRequest] = []
+    /// The questions before a Tab's command runs again on its server, as `pendingProjectEnds`.
+    var pendingRestarts: [RestartTabRequest] = []
     /// Called when `removeSession` empties `sessions`. Set by `AppStateStore`
     /// on new runtimes to close the owning window; `RootWindowView` replaces
     /// it with a closure that calls `NSWindow.performClose` on the live window.

@@ -176,7 +176,7 @@ extension AppStateStore {
                 if withSession || session.isEndingRun || !bridge.givesUpPlace {
                     bridge.keepRecordWhenClosed()
                 } else if !remoteTabsBeingReplaced.contains(tab.id) {
-                    removeRunPlace(of: terminalID, slot: tab.runSlot, in: run, of: session, on: remote.server, isExiting: bridge.isEndAsked)
+                    removeRunPlace(of: terminalID, in: run, of: session, on: remote.server, isExiting: bridge.isEndAsked, thenForgets: bridge.handOverForget())
                 }
             }
         }
@@ -212,19 +212,39 @@ extension AppStateStore {
         }
     }
 
+    /// Before Forget: the ended `tab` gives up its place in the running Project, while the server
+    /// still says which one that is.
+    func giveUpRunPlace(of tab: TabRuntime) async {
+        guard let session = window(holdingTab: tab.id)?.locate(tabID: tab.id)?.session, let run = session.run, tab.runSlot != nil,
+              let remote = tab.remote, remote.server.pin == run.pin, let terminalID = remote.terminalID else { return }
+        removeRunPlace(of: terminalID, in: run, of: session, on: remote.server, isExiting: false, thenForgets: false)
+        await runPlaceTask?.value
+    }
+
     /// Best effort. The run is read first: it can be another one by now, and
     /// the place can hold another terminal. The server refuses it for a
     /// terminal that runs. `isExiting`: the user ended it, and the server
     /// answers that before the program is gone, so it is asked again.
-    private func removeRunPlace(of terminalID: String, slot: String?, in run: SessionRun, of session: SessionRuntime, on server: RemoteServerRef, isExiting: Bool) {
+    ///
+    /// The place is found by its terminal alone. By its own id it could hold the terminal that
+    /// another Mac started there since. So the terminal's record is forgotten only after this
+    /// (`thenForgets`): without one the server doesn't say whose the place is. When the server
+    /// dropped the record itself, or doesn't answer, the place stays. A server that has no run of
+    /// the Project any more has no place either, so the record goes.
+    private func removeRunPlace(of terminalID: String, in run: SessionRun, of session: SessionRuntime, on server: RemoteServerRef, isExiting: Bool, thenForgets: Bool) {
         let (calls, target, projectID, previous, clock) = (remoteCalls, server.target, run.projectID.uuidString.lowercased(), runPlaceTask, remoteForgetClock)
         runPlaceTask = Task { [weak session] in
             await previous?.value
             var looks = 1
             do throws(GatewayCallError) {
                 func place() async throws(GatewayCallError) -> RunSlot? {
-                    guard case .run(let status) = try await calls.call(.run(target, projectID: projectID)), status.id == run.runID else { return nil }
-                    return status.slots.first(where: { $0.terminal == terminalID }) ?? status.slots.first(where: { $0.slot == slot && $0.terminal == nil })
+                    do throws(GatewayCallError) {
+                        guard case .run(let status) = try await calls.call(.run(target, projectID: projectID)), status.id == run.runID else { return nil }
+                        return status.slots.first { $0.terminal == terminalID }
+                    } catch {
+                        guard ProjectRunOpenState.meansNotFound(error) || error.meansNoRuns else { throw error }
+                        return nil
+                    }
                 }
                 var found = try await place()
                 while isExiting, found?.state == .running, looks < Self.remoteForgetAttempts {
@@ -232,10 +252,13 @@ extension AppStateStore {
                     await clock.sleep(for: Self.remoteForgetRetryInterval)
                     found = try await place()
                 }
-                guard let place = found, [.exited, .lost].contains(place.state) else { return }
-                _ = try await calls.call(.runRemoveSlot(target, projectID: projectID, slot: place.slot))
-                session?.runClosed?.remove(terminalID)
-                logger.notice("removed the place of ended terminal \(terminalID, privacy: .public) from its running Project")
+                if let place = found {
+                    guard [.exited, .lost].contains(place.state) else { return }
+                    _ = try await calls.call(.runRemoveSlot(target, projectID: projectID, slot: place.slot))
+                    session?.runClosed?.remove(terminalID)
+                    logger.notice("removed the place of ended terminal \(terminalID, privacy: .public) from its running Project")
+                }
+                if thenForgets { _ = try await calls.call(.forget(target, id: terminalID)) }
             } catch {
                 logger.notice("couldn't remove the place of ended terminal \(terminalID, privacy: .public)")
             }
