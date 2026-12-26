@@ -205,6 +205,17 @@ struct ProjectPickerModelTests {
         #expect(after.selectedCard?.isOpen == true)
         let gone = m.refreshed(projects: [a, c], openProjectIDs: [])
         #expect(gone.selectedID == a.id)
+        #expect(gone.openAction(optionHeld: false) == nil && gone.openAction(optionHeld: true) == nil && gone.editAction() == nil, "nobody has seen that yet")
+        #expect(gone.settled().openAction(optionHeld: false) == .open(a.id, .focusExistingOrOpen) && gone.settled().editAction() == .edit(a.id))
+    }
+
+    /// A double click on a card that is still drawn.
+    @Test func aCardThatIsGoneOpensNoOther() {
+        let a = project("Alpha"), b = project("Beta")
+        var m = model([a, b]).refreshed(projects: [a], openProjectIDs: [])
+        #expect(m.selectedID == a.id)
+        #expect(m.open(b.id) == nil)
+        #expect(m.open(a.id) == .open(a.id, .focusExistingOrOpen))
     }
 
     @Test func selectionMovesOverTheTiersWithoutWrapping() {

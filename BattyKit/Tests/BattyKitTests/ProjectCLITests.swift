@@ -115,6 +115,11 @@ struct ProjectCLITests {
             #expect(ProjectOpenCommand.helpDiscussion(flags: flags).contains("--new always opens another copy") == !isOn)
             #expect(schema["new"]?.description.contains("unless it runs on a server") == isOn)
         }
+        for (variant, isOn) in [(ServiceNames.Variant.prod, false), (.beta, true)] {
+            let text = SessionCloseCommand.helpDiscussion(flags: .shipping(variant))
+            #expect(text.contains("Detach") == isOn && text.contains("Prints nothing unless --json."))
+        }
+        #expect(!SessionCloseCommand.helpMessage().contains("Detach"))
         #expect(!ProjectOpenCommand.helpMessage().contains("attached"), "`swift test` builds the released `batty`")
     }
 

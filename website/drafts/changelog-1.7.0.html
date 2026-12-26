@@ -1,7 +1,7 @@
 <!-- Held draft (website/.deploy-hold). At the 1.7.0 release, paste the
      article below at the top of changelog.html's list, set the date in its
      <h2>, and delete this file ("Per-release workflow" step 3 in
-     website/README.md). The entries about Projects that keep running (#1023, #1132) go
+     website/README.md). The entries about Projects that keep running (#1023, #1132, #1133) go
      out only with FeatureFlags.projectRuns on in Batty: until then it is in Batty
      Beta only. If 1.7.0 ships with the flag off, move it to the next draft. -->
         <article id="v1-7-0">
@@ -19,6 +19,11 @@
                 and connect, those you closed stay closed, and a terminal that was added on another Mac gets a Tab. That one only
                 watches until you choose Take Control. If the Project ended meanwhile, its Tabs say so, and nothing starts by
                 itself. It needs Keep terminals running. (#1132)</li>
+                <li><strong>Detach a Project, and attach to it later or on another Mac.</strong> Detach Project closes the
+                Session, and its terminals on the server keep running. It is in the File menu, and in the Session&rsquo;s menu in
+                the Sidebar in place of Close. File &gt; Attach Project and the Open Project picker list what runs on your
+                Paired Servers, also a Project that isn&rsquo;t saved on this Mac. Attach shows the same Tabs and starts nothing.
+                While nothing runs, the menus and the picker are as before. (#1133)</li>
                 <li><strong>An agent in a remote terminal can bring you to another one that needs you.</strong> When an agent
                 there runs more agents on the same server and one of them needs you, it can ask Batty to show that terminal:
                 <code>batty terminal show</code>. Your Mac rings once, and a speech bubble appears on the Tab. The question

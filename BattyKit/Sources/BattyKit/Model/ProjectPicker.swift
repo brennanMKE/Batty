@@ -12,6 +12,8 @@ enum ProjectPickerAction: Equatable {
     case open(UUID, AppStateStore.ProjectOpenMode)
     /// Open on Server, this one time.
     case openOnServer(UUID)
+    /// Shows what runs there; starts nothing.
+    case attach(ProjectRunKey)
     case edit(UUID)
     case newProject
 }
@@ -43,6 +45,8 @@ struct ProjectPickerCard: Identifiable, Equatable {
     /// is on; nil otherwise.
     var opensOnServer: String? = nil
     var serverIsPaired = false
+    /// Something else runs on that server, and it says that this one doesn't.
+    var isNotRunning = false
 
     var drawnColor: Color { ProjectAppearance.color(palette: color, customHex: customColorHex) }
     var systemName: String { ProjectAppearance.systemName(symbol: symbol, customName: customSymbolName) }
@@ -81,11 +85,17 @@ struct ProjectPickerModel: Equatable {
     static let openNowColumns = 4
 
     private(set) var query = ""
-    private(set) var selectedID: UUID?
+    /// What the user, or a search, selected last. It can be gone by now:
+    /// `selection` is what counts.
+    private var chosen: ProjectPickerSelection?
     /// Why the last share was refused, shown as a caption under the cards.
     private(set) var syncError: String?
     /// The `projects.json` that can't be read, which is why the list is empty.
     private(set) var unreadableFilePath: String?
+    /// The paired servers that said something, or didn't, about what runs
+    /// there. Empty without running Projects and in on-server mode, and then
+    /// the picker has nothing of them.
+    private(set) var servers: [ProjectPickerServer]
     private var projects: [Project]
     private var openProjectIDs: Set<UUID>
     private let homeDirectory: String
@@ -113,8 +123,10 @@ struct ProjectPickerModel: Equatable {
         remoteServers: [RemoteServerRef]? = nil,
         localServerKeyHashes: Set<String> = [],
         offersOnServer: Bool = false,
-        onServerMode: Bool = false
+        onServerMode: Bool = false,
+        servers: [ProjectPickerServer] = []
     ) {
+        self.servers = offersOnServer && onServerMode ? [] : servers
         self.offersOnServer = offersOnServer
         self.onServerMode = offersOnServer && onServerMode
         self.remoteServers = remoteServers
@@ -125,31 +137,152 @@ struct ProjectPickerModel: Equatable {
         self.homeDirectory = homeDirectory
         self.flags = flags
         self.missingRoots = missingRoots
-        selectedID = ranked.first?.id
+        chosen = defaultSelection
+    }
+
+    // MARK: - Selection
+
+    var selection: ProjectPickerSelection? {
+        switch chosen {
+        case nil: return defaultSelection
+        case .project(let id):
+            guard filtered.contains(where: { $0.id == id }) else { return defaultSelection }
+            // Its card can be in the section of its server now.
+            return home(of: id).map { .run($0) } ?? chosen
+        case .run(let key):
+            // One that is gone leaves nothing selected. With another choice
+            // Return would open, and could start, what the user didn't pick.
+            return shows(key) ? chosen : nil
+        }
+    }
+
+    /// The newest Project without a search, else the best match. A Project
+    /// that is only on a server comes after an equally good saved one.
+    private var defaultSelection: ProjectPickerSelection? {
+        let (project, run) = (scoredProjects.first, bestRun)
+        if let project, project.score >= run?.score ?? 0 {
+            return home(of: project.project.id).map { .run($0) } ?? .project(project.project.id)
+        }
+        return run.map { .run($0.run.id) }
+    }
+
+    /// The selected Project, unless what is selected is one that runs on a server.
+    var selectedID: UUID? {
+        if case .project(let id)? = selection { id } else { nil }
+    }
+
+    var selectedRun: ProjectPickerRun? {
+        guard case .run(let key)? = selection else { return nil }
+        return runs.first { $0.id == key }
+    }
+
+    /// What Return and ⌘E act on: nothing while the selection moved by itself,
+    /// for example because its Project was deleted elsewhere, and that may not
+    /// be drawn yet. A card that is in the section of its server now is the
+    /// same Project.
+    private var seen: ProjectPickerSelection? {
+        guard let selection else { return nil }
+        if case .run(let key) = selection, chosen == .project(key.projectID) { return selection }
+        return chosen == selection ? selection : nil
+    }
+
+    var isSettled: Bool { selection == nil || chosen == selection }
+
+    /// `selection` holds from now on: the user has seen it. A running Project
+    /// keeps its key, so that a saved one isn't opened, and started, in its
+    /// place once it is over.
+    func settled() -> ProjectPickerModel {
+        guard !isSettled else { return self }
+        var copy = self
+        copy.chosen = selection
+        return copy
+    }
+
+    // MARK: - Running on a server
+
+    /// The server on which an Open of this Project would find it running, with
+    /// its key there. Its card is in that section, unless it is open.
+    private func home(of id: UUID) -> ProjectRunKey? {
+        guard !servers.isEmpty, !openProjectIDs.contains(id), let project = projects.first(where: { $0.id == id }), opensOnServer(project)?.paired == true,
+              let server = servers.first(where: { $0.pin == project.remote?.serverKeyHash }) else { return nil }
+        let key = ProjectRunKey(projectID: id, pin: server.pin)
+        return server.rows.contains { $0.id == key } ? key : nil
+    }
+
+    /// By the names that are shown, so that no answer changes the order.
+    private func runs(on server: ProjectPickerServer) -> [(run: ProjectPickerRun, score: Int)] {
+        guard !server.rows.isEmpty else { return [] }
+        let query = trimmedQuery
+        let byID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let found: [(run: ProjectPickerRun, score: Int)] = server.rows.compactMap { row in
+            let saved = byID[row.id.projectID]
+            if saved != nil, server.openHere.contains(row.id) { return nil }
+            let run = ProjectPickerRun(row, on: server, saved: saved)
+            guard !query.isEmpty else { return (run, 0) }
+            let score = saved.map { self.score(of: $0, query: query) } ?? FuzzyMatcher.score(query, in: run.name) * 2
+            return score > 0 ? (run, score) : nil
+        }
+        return found.sorted { a, b in
+            let order = a.run.name.localizedStandardCompare(b.run.name)
+            return order == .orderedSame ? a.run.id.projectID.uuidString < b.run.id.projectID.uuidString : order == .orderedAscending
+        }
+    }
+
+    private func shows(_ key: ProjectRunKey) -> Bool {
+        servers.contains { $0.pin == key.pin && $0.rows.contains { $0.id == key } && runs(on: $0).contains { $0.run.id == key } }
+    }
+
+    /// Every one that is shown, in the order of the sections.
+    private var runs: [ProjectPickerRun] { servers.flatMap { runs(on: $0).map(\.run) } }
+
+    private var bestRun: (run: ProjectPickerRun, score: Int)? {
+        var best: (run: ProjectPickerRun, score: Int)?
+        for run in servers.flatMap({ runs(on: $0) }) where run.score > best?.score ?? -1 { best = run }
+        return best
+    }
+
+    var runSections: [ProjectPickerRunSection] {
+        servers.compactMap { server in
+            ProjectPickerRunSection(
+                server, runs: runs(on: server).map(\.run),
+                mayMissSome: !isFiltering && server.rows.isEmpty && (server.hadRuns || projects.contains { opensOnServer($0)?.paired == true && $0.remote?.serverKeyHash == server.pin }))
+        }
+    }
+
+    /// Which rows there are and what each server is, without what changes in a
+    /// row: a view that scrolls to the selection leaves out what a server caused.
+    var serverRows: [[String]] {
+        servers.map { server in [server.pin, "\(server.status)"] + server.rows.map { "\($0.id.projectID) \(server.openHere.contains($0.id))" } }
+    }
+
+    func attachAction(for key: ProjectRunKey) -> ProjectPickerAction? {
+        runs.first { $0.id == key }.flatMap { $0.isEnding ? nil : .attach(key) }
     }
 
     /// The same query and selection over current data, for a view that reads
     /// Projects and open Sessions live. The selection stays on its Project by
-    /// id; if that Project is gone or filtered out, the best match is chosen.
-    func refreshed(projects: [Project], openProjectIDs: Set<UUID>, syncError: String? = nil, unreadableFilePath: String? = nil, missingRoots: Set<String>? = nil) -> ProjectPickerModel {
+    /// id; if that Project is gone or filtered out, the best match is selected,
+    /// and nothing acts on it before `settled()`.
+    func refreshed(projects: [Project], openProjectIDs: Set<UUID>, syncError: String? = nil, unreadableFilePath: String? = nil, missingRoots: Set<String>? = nil, servers: [ProjectPickerServer] = []) -> ProjectPickerModel {
         var copy = self
+        copy.servers = onServerMode ? [] : servers
         if let missingRoots { copy.missingRoots = missingRoots }
         copy.syncError = syncError
         copy.unreadableFilePath = unreadableFilePath
         copy.projects = ProjectRecency.ranked(projects, openProjectIDs: openProjectIDs)
         copy.openProjectIDs = openProjectIDs
-        if let selectedID, copy.filtered.contains(where: { $0.id == selectedID }) { return copy }
-        copy.selectedID = copy.filtered.first?.id
         return copy
     }
 
     var cards: [ProjectPickerCard] {
-        filtered.map(card(for:))
+        filtered.filter { home(of: $0.id) == nil }.map(card(for:))
     }
 
     var isFiltering: Bool {
-        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !trimmedQuery.isEmpty
     }
+
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// The cards split into the picker's three groups, derived once from the
     /// ranked list. With a blank query open Projects leave the two tiers for
@@ -195,9 +328,10 @@ struct ProjectPickerModel: Equatable {
     }
 
     /// The tier headings are drawn from three closed Projects up; below that
-    /// the row holds the Projects and the New Project card on their own.
+    /// the row holds the Projects and the New Project card on their own, or
+    /// needs a heading to end the last server's section.
     var showsTierHeadings: Bool {
-        !isFiltering && closedCount >= Self.featuredCount
+        !isFiltering && (closedCount >= Self.featuredCount || closedCount > 0 && !runSections.isEmpty)
     }
 
     var matchCountText: String {
@@ -231,8 +365,8 @@ struct ProjectPickerModel: Equatable {
         Self.cursor(for: tiers)
     }
 
-    private static func cursor(for tiers: Tiers) -> ProjectPickerGridCursor {
-        ProjectPickerGridCursor(sections: [
+    private static func cursor(for tiers: Tiers, runs: [Int] = []) -> ProjectPickerGridCursor {
+        ProjectPickerGridCursor(sections: runs.map { .init(columns: 1, count: $0) } + [
             .init(columns: featuredColumns, count: tiers.featured.count),
             .init(columns: restColumns, count: tiers.rest.count),
             .init(columns: openNowColumns, count: tiers.openNow.count),
@@ -247,9 +381,9 @@ struct ProjectPickerModel: Equatable {
     var emptyState: ProjectPickerEmptyState? {
         if projects.isEmpty {
             if let unreadableFilePath { return .unreadableFile(path: unreadableFilePath) }
-            return .noProjects
+            guard isFiltering, servers.contains(where: { !$0.rows.isEmpty }) else { return .noProjects }
         }
-        return filtered.isEmpty ? .noMatches : nil
+        return filtered.isEmpty && runs.isEmpty ? .noMatches : nil
     }
 
     /// A new filter selects its best match, because the old selection may
@@ -257,12 +391,27 @@ struct ProjectPickerModel: Equatable {
     mutating func setQuery(_ newValue: String) {
         guard newValue != query else { return }
         query = newValue
-        selectedID = filtered.first?.id
+        chosen = defaultSelection
     }
 
     mutating func select(_ id: UUID) {
         guard filtered.contains(where: { $0.id == id }) else { return }
-        selectedID = id
+        chosen = .project(id)
+        // Seen as a card, but it runs by now.
+        chosen = selection
+    }
+
+    /// A double click on a card or an Open now chip: that Project, or nothing
+    /// when it is gone by now.
+    mutating func open(_ id: UUID) -> ProjectPickerAction? {
+        guard filtered.contains(where: { $0.id == id }) else { return nil }
+        select(id)
+        return openAction(optionHeld: false)
+    }
+
+    mutating func select(_ key: ProjectRunKey) {
+        guard shows(key) else { return }
+        chosen = .run(key)
     }
 
     var escapeHint: PickerEscapeHint { isFiltering ? .clear : .dismiss }
@@ -278,22 +427,28 @@ struct ProjectPickerModel: Equatable {
     /// reading order (see `ProjectPickerGridCursor`).
     mutating func move(_ direction: ProjectPickerDirection) {
         let tiers = tiers
-        let visible = tiers.featured + tiers.rest + tiers.openNow
+        let sections = servers.map { runs(on: $0).map(\.run) }
+        let visible = sections.joined().map { ProjectPickerSelection.run($0.id) } + (tiers.featured + tiers.rest + tiers.openNow).map { .project($0.id) }
         guard !visible.isEmpty else { return }
-        guard let selectedID, let index = visible.firstIndex(where: { $0.id == selectedID }) else {
-            self.selectedID = visible[0].id
+        guard let selection, let index = visible.firstIndex(of: selection) else {
+            chosen = visible[0]
             return
         }
-        self.selectedID = visible[Self.cursor(for: tiers).moved(from: index, direction)].id
+        chosen = visible[Self.cursor(for: tiers, runs: sections.map(\.count)).moved(from: index, direction)]
     }
 
     /// Return opens, focusing the open Session if there is one; Option-Return
     /// always opens another. Control-Return, or Return in on-server mode,
-    /// opens on a server while that is offered.
+    /// opens on a server while that is offered. On a running Project each of
+    /// them attaches, since it has one Session.
     func openAction(optionHeld: Bool, controlHeld: Bool = false) -> ProjectPickerAction? {
-        guard let selectedID else { return nil }
-        if offersOnServer, controlHeld || onServerMode { return .openOnServer(selectedID) }
-        return .open(selectedID, optionHeld ? .openNew : .focusExistingOrOpen)
+        switch seen {
+        case nil: return nil
+        case .run(let key): return attachAction(for: key)
+        case .project(let id):
+            if offersOnServer, controlHeld || onServerMode { return .openOnServer(id) }
+            return .open(id, optionHeld ? .openNew : .focusExistingOrOpen)
+        }
     }
 
     /// The Open now chip's `+` button: a plain click that opens another copy
@@ -304,10 +459,20 @@ struct ProjectPickerModel: Equatable {
     }
 
     func editAction() -> ProjectPickerAction? {
-        selectedID.map { .edit($0) }
+        switch seen {
+        case nil: nil
+        case .run: selectedRun.flatMap { $0.isSaved ? .edit($0.id.projectID) : nil }
+        case .project(let id): .edit(id)
+        }
     }
 
     var hint: String {
+        if let run = selectedRun {
+            if run.isEnding { return run.detail }
+            return run.isOpen
+                ? Self.hint(name: run.name, isOpen: true)
+                : String(localized: "\u{21A9} Attach to \(run.name) on \(run.server)", comment: "Open Project picker: hint for a Project that runs on a server; the arguments are its name and the server's")
+        }
         guard let card = selectedCard else { return "" }
         if onServerMode {
             return String(localized: "\u{21A9} Open \(card.name) on a remote", comment: "Open Project picker: hint in Open Project on Remote mode")
@@ -361,19 +526,26 @@ struct ProjectPickerModel: Equatable {
     }
 
     private var filtered: [Project] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return projects }
+        scoredProjects.map(\.project)
+    }
+
+    private var scoredProjects: [(project: Project, score: Int)] {
+        let trimmed = trimmedQuery
+        guard !trimmed.isEmpty else { return projects.map { ($0, 0) } }
         let scored: [(offset: Int, project: Project, score: Int)] = projects.enumerated().compactMap { offset, project in
-            let nameScore = FuzzyMatcher.score(trimmed, in: project.name) * 2
-            let shownPath = project.displayFolder(homeDirectory: homeDirectory)
-            let pathMatches = [project.rootPath, shownPath].contains { $0.range(of: trimmed, options: .caseInsensitive) != nil }
-            let pathScore = pathMatches ? 1 : 0
-            let best = max(nameScore, pathScore)
+            let best = score(of: project, query: trimmed)
             return best > 0 ? (offset, project, best) : nil
         }
         return scored
             .sorted { $0.score != $1.score ? $0.score > $1.score : $0.offset < $1.offset }
-            .map(\.project)
+            .map { ($0.project, $0.score) }
+    }
+
+    private func score(of project: Project, query: String) -> Int {
+        let nameScore = FuzzyMatcher.score(query, in: project.name) * 2
+        let shownPath = project.displayFolder(homeDirectory: homeDirectory)
+        let pathMatches = [project.rootPath, shownPath].contains { $0.range(of: query, options: .caseInsensitive) != nil }
+        return max(nameScore, pathMatches ? 1 : 0)
     }
 
     private func card(for project: Project) -> ProjectPickerCard {
@@ -394,8 +566,15 @@ struct ProjectPickerModel: Equatable {
             isShared: project.isShared,
             rootIsMissing: project.hasLocalFolder && missingRoots.contains(project.rootPath),
             opensOnServer: opensOnServer(project)?.name,
-            serverIsPaired: opensOnServer(project)?.paired ?? false
+            serverIsPaired: opensOnServer(project)?.paired ?? false,
+            isNotRunning: isNotRunning(project)
         )
+    }
+
+    private func isNotRunning(_ project: Project) -> Bool {
+        guard !servers.isEmpty, !openProjectIDs.contains(project.id), opensOnServer(project)?.paired == true,
+              let server = servers.first(where: { $0.pin == project.remote?.serverKeyHash }) else { return false }
+        return server.status == .answered && !server.rows.isEmpty && !server.rows.contains { $0.id.projectID == project.id }
     }
 
     /// The roots of the Projects that open on this Mac.

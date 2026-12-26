@@ -62,6 +62,9 @@ final class RunningProjects {
     /// Pin → its last answer; none for a server that wasn't asked.
     private var answers: [String: Server] = [:]
     @ObservationIgnored private var listings: [String: Listing] = [:]
+    /// The servers where something ran since Batty was opened. It changes only
+    /// with `answers`, or before the question that a new list causes.
+    @ObservationIgnored private var pinsWithRuns: Set<String> = []
     /// The questions that are on their way, for tests to await.
     @ObservationIgnored private var questions: [String: Question] = [:]
     @ObservationIgnored private var lastQuestion = 0
@@ -97,6 +100,10 @@ final class RunningProjects {
         guard isOpen(), lists(pin) else { return nil }
         return answers[pin]
     }
+
+    /// Whether something ran on `pin` since Batty was opened, by its own word or
+    /// by its terminals' labels.
+    func hadRuns(_ pin: String) -> Bool { pinsWithRuns.contains(pin) }
 
     /// Whether one of this app's own terminals, running without a Tab, is no
     /// surprise: its server lists the Project it runs in, or hasn't said yet.
@@ -143,6 +150,7 @@ final class RunningProjects {
     /// gone. A label that never gets into an answer is asked about once.
     func noteListed(pin: String, runs: Set<String>) {
         guard isOpen(), lists(pin) else { return }
+        if !runs.isEmpty { pinsWithRuns.insert(pin) }
         var listing = listings[pin] ?? Listing()
         listing.number += 1
         // The answer on its way can still have a run that is gone by now.
@@ -212,6 +220,7 @@ final class RunningProjects {
             server.status = .unknown
             isSettled = false
         }
+        if !server.rows.isEmpty { pinsWithRuns.insert(pin) }
         if answers[pin] != server { answers[pin] = server }
         var listing = listings[pin] ?? Listing()
         let about = runs.intersection(listing.runs)
@@ -242,6 +251,7 @@ final class RunningProjects {
         let pins = Set(servers().map(\.pin))
         questions = questions.filter { pins.contains($0.key) }
         listings = listings.filter { pins.contains($0.key) }
+        pinsWithRuns.formIntersection(pins)
         if !answers.keys.allSatisfy(pins.contains) { answers = answers.filter { pins.contains($0.key) } }
     }
 
@@ -249,6 +259,7 @@ final class RunningProjects {
     func clear() {
         questions = [:]
         listings = [:]
+        pinsWithRuns = []
         if !answers.isEmpty { answers = [:] }
     }
 }

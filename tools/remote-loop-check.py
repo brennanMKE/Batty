@@ -1217,6 +1217,38 @@ def project_ended_tab(s):
     p.counted(1, 3)
 
 
+def project_detach(s):
+    p = ProjectRuns(s, "detach")
+    other_device(s)
+    p.opened("first", attached=True)
+    p.shown("remote", "server")
+    s.reply("detached")
+    s.check("control-is-free", p.run("detached").get("connected", MISSING), [])
+    s.check("not-in-a-tab", [len(labelled(rows(s.reply("remote-detached").get("terminals")), p.id)), p.in_tabs("remote-detached")], [3, []])
+    p.opened("again", attached=True)
+    p.same_run("server", "server-detached", "server-again")
+    before, after = ([[slot.get("slot"), slot.get("terminal")] for slot in rows(p.run(stem).get("slots"))] for stem in ("server", "server-again"))
+    s.check("same-places", after, before)
+    s.check("names", p.names("again"), p.names("first"))
+    s.check("controls-again", [row.get("controlledHere") for row in p.shown("remote-again", "server-again")], [True] * 3)
+    p.counted(1, 2, 3)
+
+
+def project_reconnect_held(s):
+    p = ProjectRuns(s, "held")
+    p.started_once("first", "remote", "server")
+    s.reply("closed")
+    s.check("same-key", bool(key_of(s.load(worked(s, "held")))), True, needed=True)
+    listed = rows(s.reply("remote-reconnected").get("terminals"))
+    for name, here in (("held", False), ("free", True)):
+        row = rows_of(listed, s.reply(f"attach-{name}").get("terminalID"))
+        s.check(f"{name}-tab", [row.get("openTabID"), row.get("controlledHere", MISSING)], [s.reply(f"attach-{name}").get("tabID"), here])
+    s.check("never-lost-control", s.text("holder.txt").split("\n")[:-1], ["controls"])
+    # With `ifUncontrolled` the server refuses, so only a request without it takes anything.
+    s.check("never-took-control", [line for line in logged(s, "RemoteTerminalBridge", " opening as controller") if "(ifUncontrolled)" not in line], [])
+    p.same_run("server", "server-after")
+
+
 def project_commands(s):
     p = ProjectRuns(s, "commands")
     s.check("other-started", [other_device(s).get(key) for key in ("started", "adopted")], [True, False])
@@ -1238,12 +1270,12 @@ REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path"
         "project-relaunch-elsewhere": project_relaunch_elsewhere, "project-relaunch-closed": project_relaunch_closed,
         "project-relaunch-ended": project_relaunch_ended, "project-relaunch-away": project_relaunch_away, "project-ended": project_ended,
         "project-frozen": project_frozen, "project-dropped": project_dropped, "project-twice": project_twice, "project-elsewhere": project_elsewhere,
-        "project-ended-tab": project_ended_tab, "project-commands": project_commands, "server-gone": server_gone, "view-only": view_only}
+        "project-ended-tab": project_ended_tab, "project-detach": project_detach, "project-reconnect-held": project_reconnect_held, "project-commands": project_commands, "server-gone": server_gone, "view-only": view_only}
 SCENARIOS = {**STAND_IN, **REAL}
 SLOW = {"ask-unanswered", "show-unanswered", "unshown-many", "needs-you-alone", "server-back"}
 TYPES = {"project-commands"}  # into a login shell, whose history keeps it
 SAVES = {name for name in REAL if name.startswith("project-")} - TYPES
-RESTARTS = {"off", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-commands", "relaunch", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
+RESTARTS = {"off", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-commands", "relaunch", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
 
 
 # `only_reads` in remote-loop-scenarios.zsh: calls that may be asked again though nothing says whether they were done.

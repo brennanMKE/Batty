@@ -45,7 +45,7 @@
 # project-relaunch-elsewhere, project-relaunch-closed, project-relaunch-ended,
 # project-relaunch-away,
 # project-ended, project-frozen, project-dropped, project-twice, project-elsewhere,
-# project-ended-tab.
+# project-ended-tab, project-detach, project-reconnect-held.
 # The last line is CHECK REMOTE-BETA: PASSED|FAILED|ERROR (detail).
 # Exit 0, 1 or 2, 129/130/143 interrupted. Results: build/remote-loop/beta-<run-id>/.
 # --abort <scenario> stops that scenario half way, to see that the ones after it
@@ -85,7 +85,7 @@ LOCK="$PRIVATE.lock"
 STATE="$PRIVATE/state"
 OPENED="$PRIVATE/tabs"
 # These save Projects in Batty Beta, and `batty project open` activates it, as a click would.
-FRONT=(project-start project-again project-relaunch project-relaunch-elsewhere project-relaunch-closed project-relaunch-ended project-relaunch-away project-ended project-frozen project-dropped project-twice project-elsewhere project-ended-tab)
+FRONT=(project-start project-again project-relaunch project-relaunch-elsewhere project-relaunch-closed project-relaunch-ended project-relaunch-away project-ended project-frozen project-dropped project-twice project-elsewhere project-ended-tab project-detach project-reconnect-held)
 REAL=(create drop half-open half-open-path relaunch requests ask-dropped ask-unanswered no-client child-request show-ask show-unanswered unshown unshown-elsewhere unshown-ended unshown-many unshown-question child needs-you needs-you-alone ended server-back "${FRONT[@]}" server-gone view-only)
 # Batty gives an open question 100 s, and other scenarios restart the app or freeze
 # the server meanwhile, so these can't run beside them. needs-you-alone waits for

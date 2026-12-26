@@ -19,6 +19,12 @@ struct ProjectPickerView: View {
     let syncError: () -> String?
     let unreadableFilePath: () -> String?
     let onCancel: () -> Void
+    /// The paired servers and what runs there, by their last answers.
+    let servers: () -> [ProjectPickerServer]
+    /// Asks them for as long as the sheet is up.
+    let refreshServers: () async -> Void
+    /// Sign In…; the sheet stays up.
+    let onSignIn: (_ pin: String) -> Void
 
     @State private var base: ProjectPickerModel
     @State private var roots: ProjectPickerRoots
@@ -40,12 +46,15 @@ struct ProjectPickerView: View {
         onSetShared: @escaping (UUID, Bool) -> Void,
         syncError: @escaping () -> String? = { nil },
         unreadableFilePath: @escaping () -> String? = { nil },
-        onCancel: @escaping () -> Void
+        onCancel: @escaping () -> Void,
+        servers: @escaping () -> [ProjectPickerServer] = { [] },
+        refreshServers: @escaping () async -> Void = {},
+        onSignIn: @escaping (String) -> Void = { _ in }
     ) {
         let base = ProjectPickerModel(
             projects: projects(), openProjectIDs: openProjectIDs(), homeDirectory: homeDirectory, flags: flags,
             remoteServers: remoteServers, localServerKeyHashes: localServerKeyHashes,
-            offersOnServer: offersOnServer, onServerMode: onServerMode)
+            offersOnServer: offersOnServer, onServerMode: onServerMode, servers: servers())
         _base = State(initialValue: base)
         _roots = State(initialValue: ProjectPickerRoots(base.rootsOnThisMac, folders: folders))
         self.projects = projects
@@ -55,10 +64,13 @@ struct ProjectPickerView: View {
         self.syncError = syncError
         self.unreadableFilePath = unreadableFilePath
         self.onCancel = onCancel
+        self.servers = servers
+        self.refreshServers = refreshServers
+        self.onSignIn = onSignIn
     }
 
     private var model: ProjectPickerModel {
-        get { base.refreshed(projects: projects(), openProjectIDs: openProjectIDs(), syncError: syncError(), unreadableFilePath: unreadableFilePath(), missingRoots: roots.missing) }
+        get { base.refreshed(projects: projects(), openProjectIDs: openProjectIDs(), syncError: syncError(), unreadableFilePath: unreadableFilePath(), missingRoots: roots.missing, servers: servers()) }
         nonmutating set { base = newValue }
     }
 
@@ -76,11 +88,12 @@ struct ProjectPickerView: View {
 
             Divider()
 
-            if let empty = current.emptyState {
+            let sections = current.runSections
+            if let empty = current.emptyState, sections.isEmpty {
                 emptyState(empty)
             } else {
                 let tiers = current.tiers
-                self.tiers(current, tiers: tiers)
+                self.tiers(current, tiers: tiers, sections: sections)
                 if !tiers.openNow.isEmpty {
                     openNowStrip(tiers.openNow, selectedID: current.selectedID)
                 }
@@ -108,6 +121,12 @@ struct ProjectPickerView: View {
             filterFocused = true
         }
         .task(id: current.rootsOnThisMac) { await roots.ask(for: current.rootsOnThisMac) }
+        .task { await refreshServers() }
+        // A server's answer, a change to the Projects, or the user moves it, never
+        // the layout. What the user selects is settled already.
+        .onChange(of: current.selection) {
+            if !model.isSettled { model = model.settled() }
+        }
     }
 
     private var filterField: some View {
@@ -145,15 +164,20 @@ struct ProjectPickerView: View {
         .padding(.bottom, 12)
     }
 
-    private func tiers(_ current: ProjectPickerModel, tiers: ProjectPickerModel.Tiers) -> some View {
+    private func tiers(_ current: ProjectPickerModel, tiers: ProjectPickerModel.Tiers, sections: [ProjectPickerRunSection]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if current.isFiltering {
-                        tier(
-                            heading: current.matchCountText,
-                            cards: tiers.rest, style: .compact, columns: ProjectPickerModel.restColumns, spacing: 10,
-                            selectedID: current.selectedID, identifier: "project-picker.rest")
+                    ForEach(sections) { runSection($0, selected: current.selectedRun?.id) }
+                    if let empty = current.emptyState {
+                        emptyState(empty).padding(.top, 24)
+                    } else if current.isFiltering {
+                        if sections.isEmpty || !tiers.rest.isEmpty {
+                            tier(
+                                heading: current.matchCountText,
+                                cards: tiers.rest, style: .compact, columns: ProjectPickerModel.restColumns, spacing: 10,
+                                selectedID: current.selectedID, identifier: "project-picker.rest")
+                        }
                     } else {
                         tier(
                             heading: current.showsTierHeadings ? String(localized: "Recent", comment: "Open Project picker: heading above the most recently opened Projects") : nil,
@@ -170,10 +194,57 @@ struct ProjectPickerView: View {
                 }
                 .padding(16)
             }
-            .onChange(of: current.selectedPosition) { _, position in
-                if let position, position.tier != .openNow { proxy.scrollTo(position.id) }
+            .onChange(of: ScrollTarget(position: current.selectedPosition, run: current.selectedRun?.id, serverRows: current.serverRows)) { old, new in
+                // What a server says moves cards, but not the user.
+                guard old.serverRows == new.serverRows else { return }
+                if let run = new.run {
+                    proxy.scrollTo(run)
+                } else if let position = new.position, position.tier != .openNow {
+                    proxy.scrollTo(position.id)
+                }
             }
         }
+    }
+
+    private struct ScrollTarget: Equatable {
+        let position: ProjectPickerPosition?
+        let run: ProjectRunKey?
+        let serverRows: [[String]]
+    }
+
+    private func runSection(_ section: ProjectPickerRunSection, selected: ProjectRunKey?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // One line in every state, so an answer that changes it moves nothing.
+            HStack(spacing: 8) {
+                if let heading = section.heading {
+                    Text(heading)
+                        .fontWeight(.semibold)
+                        .accessibilityIdentifier("project-picker.running-heading.\(section.server)")
+                }
+                if let notice = section.notice {
+                    Text(notice).accessibilityIdentifier("project-picker.running-notice.\(section.server)")
+                }
+                if section.offersSignIn {
+                    Button("Sign In\u{2026}") { onSignIn(section.pin) }
+                        .controlSize(.small)
+                        .accessibilityLabel(Text("Sign In to \(section.server)\u{2026}", comment: "Open Project picker, VoiceOver: the button beside \"Sign in to cameron to see what runs there.\""))
+                        .accessibilityIdentifier("project-picker.sign-in.\(section.server)")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .frame(height: 20)
+            ForEach(section.runs) { run in
+                ProjectPickerRunRowView(
+                    run: run, isSelected: run.id == selected,
+                    onSelect: { model.select(run.id) },
+                    onAttach: { if let action = model.attachAction(for: run.id) { onAction(action) } })
+                    .id(run.id)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("project-picker.running.\(section.server)")
     }
 
     private func tier(
@@ -198,8 +269,7 @@ struct ProjectPickerView: View {
                         card: card, style: style, isSelected: card.id == selectedID, now: Date(),
                         onSelect: { model.select(card.id) },
                         onOpen: {
-                            model.select(card.id)
-                            if let action = model.openAction(optionHeld: false) { onAction(action) }
+                            if let action = model.open(card.id) { onAction(action) }
                         },
                         onSetShared: { onSetShared(card.id, $0) })
                         .id(card.id)
@@ -228,8 +298,7 @@ struct ProjectPickerView: View {
                         isSelected: card.id == selectedID,
                         onSelect: { model.select(card.id) },
                         onSwitch: {
-                            model.select(card.id)
-                            if let action = model.openAction(optionHeld: false) { onAction(action) }
+                            if let action = model.open(card.id) { onAction(action) }
                         },
                         onAnother: {
                             if let action = model.anotherCopyAction(for: card.id) { onAction(action) }
@@ -323,6 +392,8 @@ struct ProjectPickerView: View {
                         Text(onServer).accessibilityIdentifier("project-picker.key.on-server")
                     }
                     Text("\u{2318}E Edit")
+                } else if current.editAction() != nil {
+                    Text("\u{2318}E Edit")
                 }
                 if current.offersNewProject {
                     Text("\u{2318}N New Project\u{2026}")
@@ -355,7 +426,7 @@ struct ProjectPickerView: View {
                 if let action = model.editAction() { onAction(action) }
             }
             .keyboardShortcut("e", modifiers: .command)
-            .disabled(model.selectedID == nil)
+            .disabled(model.editAction() == nil)
             // Stays enabled when New Project isn't offered, so the chord still
             // stops here instead of reaching File > New Session.
             Button("New Project") {
@@ -366,6 +437,63 @@ struct ProjectPickerView: View {
         .frame(width: 0, height: 0)
         .opacity(0)
         .accessibilityHidden(true)
+    }
+}
+
+/// A Project that runs on a server. One that isn't saved on this Mac looks the same.
+private struct ProjectPickerRunRowView: View {
+    let run: ProjectPickerRun
+    let isSelected: Bool
+    let onSelect: () -> Void
+    let onAttach: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: run.systemName)
+                    .foregroundStyle(run.drawnColor)
+                    .frame(width: 16)
+                    .accessibilityHidden(true)
+                Text(run.name)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                if run.isOpen {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 7, height: 7)
+                        .accessibilityElement()
+                        .accessibilityLabel(Text("Open"))
+                }
+                Text(run.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityIdentifier("project-picker.running-detail.\(run.name)")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2, perform: onAttach)
+            .onTapGesture(perform: onSelect)
+            if !run.isEnding, !run.isOpen {
+                Button("Attach", action: onAttach)
+                    .controlSize(.small)
+                    .accessibilityLabel(Text("Attach to \(run.name) on \(run.server)", comment: "Open Project picker, VoiceOver: the button Attach of a Project that runs on a server"))
+                    .accessibilityIdentifier("project-picker.attach.\(run.name)")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: isSelected ? .controlBackgroundColor : .windowBackgroundColor)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(isSelected ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: isSelected ? 2 : 1)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(run.name))
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("project-picker.running-row.\(run.name)")
     }
 }
 
@@ -479,7 +607,9 @@ private struct ProjectPickerCardView: View {
     private var pathLabel: some View {
         if let server = card.opensOnServer {
             Label(
-                card.serverIsPaired
+                card.isNotRunning
+                    ? String(localized: "Opens on \(server) \u{00B7} not running", comment: "Open Project picker: caption on a card whose Project opens on a server where others run and this one doesn't; the argument is the server's name")
+                    : card.serverIsPaired
                     ? String(localized: "Opens on \(server)", comment: "Open Project picker: caption on a card whose Project opens on a Belfry server; the argument is its name")
                     : String(localized: "Opens on \(server) \u{00B7} not paired", comment: "Open Project picker: caption on a card whose Project opens on a server this Mac isn't paired with; the argument is its name"),
                 systemImage: "network")

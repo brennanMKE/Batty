@@ -119,7 +119,9 @@ struct HelpCatalogTests {
         #expect(!listed(.prod).contains("16-running-projects"))
         for section in HelpCatalog.sections where section.id != "16-running-projects" {
             let file = Self.helpFolder().appending(path: "\(section.resourceName).md", directoryHint: .notDirectory)
-            #expect(try !String(contentsOf: file, encoding: .utf8).contains("16-running-projects"), "\(section.id) links a page that Batty doesn't have")
+            let text = try String(contentsOf: file, encoding: .utf8)
+            #expect(!text.contains("16-running-projects"), "\(section.id) links a page that Batty doesn't have")
+            #expect(!text.contains("Detach Project") && !text.contains("Attach Project"), "\(section.id) describes what Batty doesn't have")
         }
         let page = try String(contentsOf: Self.helpFolder().appending(path: "16-running-projects.md", directoryHint: .notDirectory), encoding: .utf8)
         #expect(page.contains("This page is about Batty Beta."))

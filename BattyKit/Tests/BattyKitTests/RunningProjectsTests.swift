@@ -174,6 +174,83 @@ struct RunningProjectsTests {
         #expect(w.rows == ["run"] && w.asked == ["bb22", "aa11"])
     }
 
+    // MARK: - In the picker
+
+    @Test func thePickerReadsTheLastAnswers() async throws {
+        let w = await World()
+        defer { w.tearDown() }
+        #expect(w.store.projectPickerServers().isEmpty)
+        w.runs([World.run()], pin: "bb22")
+        let picker = Task { await w.store.askForRunningProjects(for: w.store.windows[0]) }
+        #expect(await w.waits.waitForSleepers(1))
+        await w.settle()
+        // By name, and one that has nothing is there too, for "not running".
+        #expect(w.store.projectPickerServers().map(\.name) == ["gordon", "joe"])
+        #expect(w.store.projectPickerServers().map { $0.rows.map(\.runID) } == [[], ["run"]] && w.store.projectPickerServers().map(\.hadRuns) == [false, true])
+        #expect(w.asked.count == 2 && w.store.projectPickerServers().allSatisfy { $0.openHere.isEmpty })
+        // The sheet closes.
+        picker.cancel()
+        await awaitTaskBounded(picker)
+        await w.waits.advance(by: .seconds(60))
+        #expect(w.asked.count == 2 && w.waits.pendingCount == 0)
+        // It ended, and then the server can't be reached: something may be missing.
+        w.runs([], pin: "bb22")
+        _ = await w.projects.ask("bb22").value
+        w.answers.answer("runs", pin: "bb22", with: .failure(Self.away))
+        _ = await w.projects.ask("bb22").value
+        #expect(w.store.projectPickerServers().last == ProjectPickerServer(pin: "bb22", name: "joe", status: .unknown, hadRuns: true))
+    }
+
+    @Test func openOnRemoteAsksNothing() async throws {
+        let w = await World()
+        defer { w.tearDown() }
+        let window = w.store.windows[0]
+        w.store.presentProjectPicker(in: window, onServer: true)
+        #expect(window.projectPickerOnServer)
+        await w.store.askForRunningProjects(for: window)
+        #expect(w.asked.isEmpty)
+    }
+
+    @Test func withTheFlagOffThePickerAsksAndHasNothing() async throws {
+        let w = await World(projectRuns: false)
+        defer { w.tearDown() }
+        w.runs([World.run()])
+        await w.store.askForRunningProjects(for: w.store.windows[0])
+        w.store.signInForRunningProjects(pin: "aa11")
+        #expect(w.calls.calls.isEmpty && w.store.projectPickerServers().isEmpty && w.store.remoteSignInTask == nil)
+    }
+
+    /// The page comes from the button only, and what runs is asked after it.
+    @Test(arguments: [true, false])
+    func signInFromThePickerAsksAgain(staysUp: Bool) async throws {
+        let w = await World(servers: [RemoteSignInPreflightTests.boundGordon])
+        defer { w.tearDown() }
+        let kit = SignInKit()
+        w.store.accountSignIn = kit.store
+        let needed = GatewaySignInNeeded(account: FakeOIDCServer.account, serverName: "gordon", recent: false, appUnavailable: false)
+        w.answers.answer("runs", pin: "aa11", with: .failure(.signInRequired(needed)))
+        let window = w.store.windows[0]
+        window.projectPickerShown = true
+        let picker = Task { await w.store.askForRunningProjects(for: window) }
+        #expect(await w.waits.waitForSleepers(1))
+        await w.settle()
+        #expect(w.store.projectPickerServers().map(\.status) == [.signInRequired] && kit.presenter.urls.isEmpty)
+        let asked = w.asked.count
+        w.runs([World.run()])
+        kit.presenter.holds = true
+        w.store.signInForRunningProjects(pin: "aa11")
+        _ = await kit.presenter.shown.next()
+        if !staysUp {
+            window.projectPickerShown = false
+            picker.cancel()
+        }
+        kit.presenter.release.put(true)
+        #expect(await w.store.remoteSignInTask?.value == true)
+        #expect(kit.presenter.urls.count == 1 && w.asked.count == asked + (staysUp ? 1 : 0) && w.rows == (staysUp ? ["run"] : []))
+        picker.cancel()
+        await awaitTaskBounded(picker)
+    }
+
     // MARK: - With the terminal list
 
     @Test func nothingIsAskedWithoutAPickerOrANewRun() async throws {

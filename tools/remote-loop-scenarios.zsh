@@ -878,7 +878,7 @@ project_relaunch_away() {
 }
 
 project_scenario() {
-  local holding project project_id project_dir session one pid what holder n
+  local holding project project_id project_dir session one pid what holder n held free tab
   case "$1" in
   project-start)
     project_new start "$PROJECT_TABS"
@@ -1052,6 +1052,51 @@ print(json.dumps({"root": {"kind": "terminal", "tabs": [{"title": f"Tab {n} " + 
     project_counted 1 3
     project_over
     real_server loop ;;
+  project-detach)
+    # `session close` is Detach Project. The other device's programs keep what is typed.
+    second_device detach
+    project_of_programs detach
+    project_open first
+    project_live remote 3
+    project_server server
+    project_close detached
+    project_server server-detached
+    record remote-detached remote list --json
+    project_open again
+    project_live remote-again 3
+    project_server server-again
+    project_close closed
+    project_counted 1 2 3
+    project_over
+    real_server loop ;;
+  project-reconnect-held)
+    project_new held "$PROJECT_TABS"
+    project_open first
+    project_live remote 3
+    project_server server
+    one=( $(project_term remote Tests) ); held=${one[1]}
+    one=( $(project_term remote Server) ); free=${one[1]}
+    project_close closed
+    # As the other app of this Mac: a client with Batty Beta's own key.
+    hold "$STATE/client" holder "$held"
+    trap "kill -TERM $holding 2>/dev/null" EXIT
+    mark
+    # Not Reconnect Last, which only the menu has; it asks the same function.
+    for one in held free; do
+      record "attach-$one" remote attach "${(P)one}" --json
+      tab=$(field "attach-$one" tabID)
+      [[ -z "$tab" ]] || opened "$tab"
+    done
+    wait_server 30 "the other client's terminal has a watcher" held "$held" "d.get('observerCount')"
+    WANT=$free wait_json 30 "Batty Beta controls the free terminal" remote-reconnected "t(want).get('controlledHere') is True" remote list --json
+    events "$held" > "$D/events.txt"
+    project_server server-after
+    for one in held free; do
+      tab=$(field "attach-$one" tabID)
+      [[ -z "$tab" ]] || record "closed-$one" tab close --tab "$tab" --json
+    done
+    kill -TERM "$holding"; trap - EXIT
+    project_over ;;
   project-commands)
     # The server types into the login shell, whose history keeps it. So never on a Mac
     # that somebody uses.

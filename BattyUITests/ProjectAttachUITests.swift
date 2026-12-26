@@ -2,7 +2,7 @@
 
 import XCTest
 
-/// File › Attach Project and Detach Project (#1133), with the stand-in server, on which a Project
+/// File › Attach Project, Attach in the Open Project picker, and Detach Project (#1133), with the stand-in server, on which a Project
 /// runs that isn't saved on this Mac. That the menus have nothing new when nothing runs is in
 /// `MenuBarSnapshotTests`.
 ///
@@ -34,6 +34,16 @@ nonisolated final class ProjectAttachUITests: ProjectsUITestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5), "no row for the running Project: \(menuTitles(submenu))", file: file, line: line)
         XCTAssertEqual(isChecked(row), isOpen, "the check mark", file: file, line: line)
         row.click()
+    }
+
+    /// The sheet closes first, and then it attaches. The rest of the picker is in
+    /// `ProjectPickerRunningTests` and `ProjectPickerRunningViewTests`.
+    @MainActor
+    private func attachFromThePicker(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        element("session-sidebar.open-project-button", in: app).click()
+        XCTAssertTrue(element("project-picker.running-row.\(Self.name)", in: app).waitForExistence(timeout: 10), "no row for the running Project", file: file, line: line)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(waitFor({ !self.element("project-picker.root", in: app).exists }, timeout: 5), "the picker stayed up", file: file, line: line)
     }
 
     @MainActor
@@ -89,11 +99,11 @@ nonisolated final class ProjectAttachUITests: ProjectsUITestCase {
     }
 
     @MainActor
-    func testDetachFromTheSidebarAndAttachAgain() throws {
+    func testDetachFromTheSidebarAndAttachAgainFromThePicker() throws {
         let app = try launch("running")
         defer { app.terminate() }
-        for _ in 0..<2 {
-            attachFromTheFileMenu(in: app)
+        for fromThePicker in [false, true] {
+            if fromThePicker { attachFromThePicker(in: app) } else { attachFromTheFileMenu(in: app) }
             XCTAssertEqual(waitForSessions(named: Self.name).count, 1)
             assertTabs(in: app)
             detachFromTheSidebar(in: app)

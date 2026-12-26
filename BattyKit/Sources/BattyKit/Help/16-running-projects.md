@@ -33,6 +33,28 @@ The server types each startup command into its terminal as soon as the shell sta
 - **Tab and Pane backgrounds** are missing when Batty shows a Project that already runs. The Project's own background is there.
 - **Update Project** saves only what you changed since the Session opened. **Save as Project** makes another Project; the Session stays with the running one.
 
+## Detach and attach
+
+**Detach Project** puts a running Project aside: its Session closes, and everything keeps running on the server. It is in the **File** menu, in the Command Palette, and in the Session's menu in the Sidebar in place of **Close**. Batty asks first only when a program runs in one of the Session's Tabs on this Mac, because that one ends.
+
+To see the Project again, attach to it. **Attach starts nothing and types nothing.** It shows what runs, with the same Tabs, names and places. You can also open the Project as usual: if it runs, that is the same.
+
+- **File › Attach Project** lists the Projects that run on your Paired Servers. One with a check mark is open here, and choosing it brings it to the front. The Command Palette has them too.
+- **Open Project,** the button below the Sidebar, shows them above your other Projects, under **Running on *server***, with the number of terminals and the name of the Mac that controls some of them. Click **Attach**, or select one and press ↩.
+
+Nothing of this is shown while nothing runs.
+
+| | On this Mac | On the server |
+|---|---|---|
+| **Detach Project** | The Session closes. Its Tabs on this Mac end. | Everything keeps running. |
+| **Disconnect** (⌘W) | One remote Tab closes. | Its terminal keeps running. |
+| **Close,** for any other Session | The Session closes. Its Tabs on this Mac end. | Remote terminals keep running. |
+| **End Remote Terminal** (⌥⌘W) | One remote Tab closes. | That terminal ends. |
+
+**When a server doesn't answer,** Batty never says that a Project isn't running there. "**Running on *server* · can't reach it**" shows what ran when it last answered. "**Can't reach *server*, so Projects running there may be missing**" means that Batty has no list. If the server needs a sign-in, choose **Sign In…** beside it. "**Opens on *server* · not running**" is there only when the server said so.
+
+If the Project ended meanwhile, Attach says that it isn't running any more, and starts nothing. Open it to start it.
+
 ## When you quit and open Batty Beta again
 
 If **Keep terminals running when Batty quits** is on in **Settings › Advanced › Terminals**, the Session comes back with its Tabs, and they connect by themselves. Batty then asks the server what became of the Project. **It starts nothing, ends nothing and types nothing.** It asks again when the server was out of reach or your Mac was asleep.
@@ -55,6 +77,7 @@ If Keep terminals running is off, no Session comes back. The Project still runs 
 - If the server doesn't let this Mac control another Mac's terminals, Batty says so once and lets you watch them. On the server you can change that in Belfry, under Devices.
 - Batty and Batty Beta on one Mac count as two in the same way.
 - If two Macs open the Project at the same moment, it starts once.
+- **On a Mac that doesn't have the Project saved,** you can attach to it all the same. The Session has its name, color and symbol, but not its Theme and backgrounds. Nothing is saved on that Mac, so **Edit Project** and **Update Project** aren't there. **Save as Project…** makes a separate Project, and the Session stays with the running one. To start the Project, open it on a Mac that has it.
 
 ## If something goes wrong
 

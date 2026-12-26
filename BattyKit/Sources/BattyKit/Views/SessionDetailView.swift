@@ -155,7 +155,10 @@ public struct SessionDetailView: View {
                 onCancel: {
                     if windowRuntime.projectPickerOnServer { windowRuntime.projectPickerOnServer = false }
                     windowRuntime.projectPickerShown = false
-                }
+                },
+                servers: { store.projectPickerServers() },
+                refreshServers: { await store.askForRunningProjects(for: windowRuntime) },
+                onSignIn: { store.signInForRunningProjects(pin: $0) }
             )
         }
         .sheet(item: reminderBarBinding) { session in
@@ -429,6 +432,8 @@ public struct SessionDetailView: View {
             ProjectOpenPresenter.open(id: id, mode: mode, in: store)
         case .openOnServer(let id):
             store.openProjectOnServer(id: id, in: windowRuntime)
+        case .attach(let key):
+            ProjectOpenPresenter.attach(key, in: store)
         case .edit(let id):
             ProjectEditorWindowController.shared.show(store: store, selecting: id)
         case .newProject:

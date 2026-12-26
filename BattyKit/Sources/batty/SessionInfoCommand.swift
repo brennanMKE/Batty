@@ -254,7 +254,11 @@ struct SessionCloseCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "close",
         abstract: "Close a session, ending every Tab's Terminal Session across its panes.",
-        discussion: """
+        discussion: helpDiscussion(flags: .current)
+    )
+
+    nonisolated static func helpDiscussion(flags: FeatureFlags) -> String {
+        """
         Ends every Tab's Terminal Session across the calling/target \
         session's panes and removes the session. Refused (exit 4) rather \
         than closed outright when: the session id is unknown/stale; a Tab \
@@ -266,8 +270,14 @@ struct SessionCloseCommand: ParsableCommand {
         and never falls back, so a missing id can't close the session this \
         command runs in. Deletes its tabs' Bell Feed rows \
         (removedBellCount in --json). Prints nothing unless --json.
+        """ + (flags.projectRuns ? "\n\n" + runningProjectText : "")
+    }
+
+    /// Only where `FeatureFlags.projectRuns` is on, as `project open`'s.
+    nonisolated static let runningProjectText = """
+        A Project that runs on a server keeps running there: this is Detach \
+        Project. `project open` shows it again and starts nothing.
         """
-    )
 
     static let missingTargetMessage = "pass --session <id>, or --self to close the session this command runs in"
     static let bothMessage = "pass --session <id> or --self, not both"

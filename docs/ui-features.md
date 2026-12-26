@@ -1395,6 +1395,30 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
   on this window directly (#0483) through `AppStateStore.presentProjectPicker(in:)`.
   Every presenter goes through that action, which retries a failed
   `projects.json` read before the sheet appears.
+- **Running Projects** (#1133, `FeatureFlags.projectRuns`, so in Batty Beta only). Above the cards, one
+  section for each Paired Server, by server name: "Running on <server>", compact rows with the Project's name,
+  color and symbol, how many terminals run and who controls some, and **Attach**. Its rules are in
+  `ProjectPickerModel` and `ProjectPickerRunning.swift`; `AppStateStore.projectPickerServers()` reads
+  `RunningProjects`' last answers.
+  - A saved Project that opens on that server has one place: its card moves into the section, with this Mac's
+    look. One that opens elsewhere has both, and an open one stays in Open now.
+  - The sheet's `.task` asks each server when it opens and every 15 seconds, and ends with the sheet. Open
+    Project on Remote… asks nothing and has no section.
+  - The selection is a Project or a run (`ProjectPickerSelection`). An answer never moves it to something else:
+    it follows a card into the section, and when the selected run is over nothing is selected, so Return can't
+    start what was shown as Attach. The view scrolls to the selection only after the user changed it, not after
+    an answer. The first answer can push the cards down once.
+  - When the selected Project is deleted elsewhere, the best match is selected, as before. ↩ and ⌘E act on it only
+    once that has been drawn (`settled()`), and a double click on a card that is gone opens nothing.
+  - ↩, ⌥↩, ⌃↩, a double click and the button all attach, through `ProjectOpenPresenter.attach` once the sheet
+    has closed. ⌘E works on a saved one.
+  - A server that can't be asked keeps its rows under "· can't reach it", and is never called "not running".
+    Sign In… opens the page from its button only, and the sheet stays up.
+  - Covered by `ProjectPickerRunningTests`, `ProjectPickerRunningViewTests` (the hosted sheet) and
+    `RunningProjectsTests`; end to end by `ProjectAttachUITests`.
+- **Detach Project** and **File › Attach Project** (#1133) are in the menus only while a Project runs;
+  `AppStateStore.canDetach(_:)` and `runningProjectItems()` decide. Covered by `DetachProjectTests` and
+  `MenuBarSnapshotTests`.
 - The File menu items have no key equivalents and there is no new
   `ShortcutAction`. The submenu is always enabled; only its Project items are
   disabled when no window is registered (#0656).
@@ -1430,6 +1454,10 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
 - Cards `project-picker.card.<Project name>`; OPEN badge
   `project-picker.open-badge.<Project name>` (present only for a Project with
   an open Session).
+- Running Projects: section `project-picker.running.<server>`, its heading
+  `project-picker.running-heading.<server>`, notice `project-picker.running-notice.<server>` and
+  `project-picker.sign-in.<server>`; row `project-picker.running-row.<Project name>` with
+  `project-picker.running-detail.<Project name>` and `project-picker.attach.<Project name>`.
 - Empty state `project-picker.empty`, with `project-picker.new-project` when no
   Projects exist.
 - File menu: submenu title "Open Project", items titled by Project name (a

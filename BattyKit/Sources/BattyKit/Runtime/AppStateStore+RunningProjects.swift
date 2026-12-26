@@ -48,6 +48,39 @@ extension AppStateStore {
         })
     }
 
+    /// The Open Project picker's servers, by name as the directory has them. Reads the last answers and
+    /// asks nothing. None with the flag off.
+    func projectPickerServers() -> [ProjectPickerServer] {
+        guard featureFlags.projectRuns, remoteMenuState().isVisible else { return [] }
+        return remoteServerDirectory.servers.compactMap { server in
+            guard let last = runningProjects.server(server.pin) else { return nil }
+            return ProjectPickerServer(
+                pin: server.pin, name: server.name, status: last.status, rows: last.rows,
+                openHere: Set(last.rows.filter { attachedSession($0.id, look: $0.look) != nil }.map(\.id)), hadRuns: runningProjects.hadRuns(server.pin))
+        }
+    }
+
+    /// For the picker's `.task`, which ends it with the sheet. Open Project on
+    /// Remote… shows no running Project, so nothing is asked for it.
+    func askForRunningProjects(for window: WindowRuntime) async {
+        guard featureFlags.projectRuns, !window.projectPickerOnServer else { return }
+        await runningProjects.refreshWhileOpen()
+    }
+
+    /// Sign In… in the picker: the page, then what runs there, if the picker is
+    /// still up. Call from the button's action.
+    func signInForRunningProjects(pin: String) {
+        guard featureFlags.projectRuns, let server = remoteServerDirectory.servers.first(where: { $0.pin == pin }) else { return }
+        remoteSignInTask = Task { [weak self] () -> Bool in
+            guard let self, await signInToRemoteServer(server, recent: false) else { return false }
+            // An answer from before the sign-in won't do.
+            _ = await runningProjects.question(pin)?.value
+            guard windows.contains(where: \.projectPickerShown), remoteServerDirectory.servers.contains(where: { $0.pin == pin }) else { return true }
+            _ = await runningProjects.ask(pin).value
+            return true
+        }
+    }
+
     /// For the registry: whether a terminal without a Tab here is one of a
     /// Project that its server lists as running, so no warning is due.
     func isOfListedProject(_ terminal: TerminalInfo, pin: String) -> Bool {
