@@ -74,10 +74,10 @@ Batty adds its own overlays on top of the terminal:
 
 ## 5. The AppKit z-order constraint
 
-The terminal NSView is placed by `TerminalHostStore` directly into the window's AppKit layer — it is **not** a child of any SwiftUI `NSViewRepresentable`. This means:
+The terminal NSView is a subview of its window's `TerminalHostView`, which `TerminalHostInstaller` puts into the SwiftUI tree as the first child of `SessionDetailView`'s `ZStack`. This means:
 
-- SwiftUI rendering order (ZStack, `.overlay`, `.background`) does **not** determine which AppKit view is on top.
-- The terminal NSView's position in the AppKit z-order is set by when `TerminalHostStore` adds it relative to SwiftUI's container NSViews.
+- **What is drawn follows SwiftUI's order.** Everything a `PaneView` draws, its `.background`s too, is over the terminal. An opaque fill there hides it (#1313; see `docs/view-hierarchy.md` §4).
+- **Event dispatch doesn't have to.** Which AppKit view gets a drag depends on the NSViews SwiftUI makes, not on what is seen on top.
 - A SwiftUI `.overlay` is rendered by SwiftUI's own NSView container, which may be **below** the terminal NSView in AppKit's z-order even though it renders on top visually.
 
 **Consequence for drag and drop:** AppKit's drag routing (`NSDraggingDestination` dispatch) follows AppKit's z-order, not SwiftUI's visual z-order. A SwiftUI overlay that appears visually on top of the terminal may still receive drags **before** the terminal NSView only if its backing NSView is actually above the terminal NSView in AppKit's subview list — which is not guaranteed and depends on insertion order.
