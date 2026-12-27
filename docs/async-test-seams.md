@@ -155,6 +155,10 @@ ChildProcessReadiness.makeFIFO(at: path)   // before spawning the child
 let ready = await ChildProcessReadiness.waitForFIFOReady(at: path)
 ```
 
+A child writes into the FIFO with `ChildProcessReadiness.announce("ready", to: "'\(path)'")`, never with
+`echo ready > path`: that waits in the open for a reader, and for good when the test process dies first (#1318).
+The child must go on after it, because what is in a FIFO is lost when its last descriptor closes.
+
 `bound` is a **hang guard only** — it resolves `false` on expiry, and that
 is never how the wait normally succeeds. `ResumeOnce<T>`
 (`BattyKit/Tests/BattyKitTests/ResumeOnce.swift`) guarantees the readability
@@ -504,20 +508,23 @@ Unit tests run on the host, so a test must never signal a process it didn't star
 
 ## 8. Child processes: no main-actor waits, no timed lifetimes (#0677)
 
-Two rules for every child a BattyKit test spawns:
+Three rules for every child a BattyKit test spawns:
 
 - **No blocking wait on the main actor.** `Process.waitUntilExit()`, a blocking `waitpid`, `OwnedChild.reapNow()` and the synchronous `ChildProcessFixture.killAndReap`/`killAndReapAll` stall every other main-actor test while they wait. Use them only from `nonisolated` code.
 - **No child that lives on a wall-clock timer.** A `sleep 30` child either outlives its test or, under load, dies before the test is done with it. A child that must stay alive holds a stdin pipe nobody writes to (`/bin/cat`), and ends when it is killed or the pipe closes. A self-exiting child (`sleep 0.05`, `chmod`) is fine; await its exit.
+- **Every child ends by itself when the test process is gone, at every step of its script** (#1318). A run can be killed at any moment, and then no `defer` runs. A child that has only its stdin pipe to end it must not wait for anything else before it reads that pipe. So a script never opens a FIFO only for reading or only for writing (`read x < fifo`, `cat fifo`, `echo ready > fifo`), and never ends in `tail -f /dev/null` or `kill -STOP $$`. The one exception is a script in a terminal that leaves SIGHUP at its default: the hangup ends it wherever it waits.
 
 Helpers (`ChildProcessFixture.swift`, `SignalAudit.swift`):
 
 - `ChildProcessFixture.exitEvent(of:)` returns a closure that resolves `true` once the process has exited and been reaped. Create it **before** `run()`: it installs the `terminationHandler`, which `ChildProcessFixture.run` chains.
 - `ChildProcessFixture.killAndAwaitExit(_:)` and `fixture.killAndAwaitAll()` `SIGKILL` and reap off the main actor, recording an issue if the hang guard expires.
 - `TestChildSpawner.spawnHeld(...)` spawns with a held stdin pipe; the returned `OwnedChild` owns its write end. Reap with `await child.reap()`.
+- `ChildLifeline` (`ChildLifetime.swift`) is for a child whose stdin the test can't choose, because production code gives it `/dev/null` or a terminal. It is a FIFO that the test process holds open. The script starts with `\(lifeline.attach)` and ends in `\(ChildLifeline.hold)`, or reads `<&4`; it gets EOF on `release()` and when the test process ends. Always keep it with `defer { lifeline.release() }`: Swift may free it after its last use, and the child then ends too early.
+- `StandInParent` (`Support/StandInParent.swift`) proves the third rule for a script: it starts the script under a shell that plays the test process, `die()` kills that shell, and `child.hasEnded()` awaits the end of the script as an event. With `defer { await parent.finish() }` a script that stays fails the test and is killed by its saved pid.
 
 A `@MainActor` suite cleans up with `defer { await ChildProcessFixture.killAndAwaitExit(process) }` or `defer { await fixture.killAndAwaitAll() }`; Swift accepts `await` in a `defer` of an `async` function.
 
-`ChildProcessWaitAuditTests` scans `Tests/BattyKitTests` for both rules. Allowlisted: `ChildProcessFixture.swift`, `SignalAudit.swift`, `AtlasOwnershipExperimentTests.swift` (slow tier) and the audit's own file. The scan is lexical: a wait counts as `nonisolated` when its enclosing `func` (or the attribute line above it) or its top-level declaration (or that declaration's attributes) says so. So a blocking wait inside a `Task.detached` closure in a main-actor function is still flagged (route it through a helper), and a `sleep` child whose argument is built at run time is not seen.
+`ChildProcessWaitAuditTests` scans `Tests/BattyKitTests` for all three rules. Allowlisted: `ChildProcessFixture.swift`, `SignalAudit.swift`, `AtlasOwnershipExperimentTests.swift` (slow tier) and the audit's own file. The scan is lexical: a wait counts as `nonisolated` when its enclosing `func` (or the attribute line above it) or its top-level declaration (or that declaration's attributes) says so. So a blocking wait inside a `Task.detached` closure in a main-actor function is still flagged (route it through a helper), and a `sleep` child whose argument is built at run time is not seen. For the third rule it knows only `tail -f /dev/null`, `kill -STOP` and a FIFO made in a file that isn't in `fifoFiles`; it doesn't see a script that ignores SIGHUP in a terminal, nor a new bad script in a listed file.
 
 ### Child exit before the child is reapable: `ChildWaiting` and `ProcessExitObserving` (#0811)
 

@@ -17,7 +17,9 @@ import Foundation
 /// - **FIFO** (`waitForFIFOReady(at:bound:)`, or `readFIFO(at:bound:)` for
 ///   the bytes themselves): the content's own factory
 ///   owns stdout, so the test can't attach its own `Pipe` — the child
-///   writes into a `mkfifo` path instead (`LMStudioSIGTERMIgnoringFixture`).
+///   writes into a `mkfifo` path instead (`LMStudioSIGTERMIgnoringFixture`),
+///   with `announce(_:to:)`: a plain `echo ready > path` waits in the open
+///   for a reader, for good when the test process dies before it reads.
 ///   Opened `O_NONBLOCK` so the read side never blocks waiting for the
 ///   child to open its write end (the child may not have spawned yet); the
 ///   same readability-handler path then waits for the write to actually
@@ -31,7 +33,12 @@ import Foundation
 /// the timeout fire from different queues.
 nonisolated enum ChildProcessReadiness {
     static func waitForData(on pipe: Pipe, bound: TimeInterval = TestBounds.hangGuard) async -> Bool {
-        await readAvailableData(on: pipe.fileHandleForReading, bound: bound) != nil
+        await readData(on: pipe, bound: bound) != nil
+    }
+
+    /// The first bytes from `pipe`, or `nil` on EOF or when `bound` expires.
+    static func readData(on pipe: Pipe, bound: TimeInterval = TestBounds.hangGuard) async -> Data? {
+        await readAvailableData(on: pipe.fileHandleForReading, bound: bound)
     }
 
     static func waitForFIFOReady(at path: String, bound: TimeInterval = TestBounds.hangGuard) async -> Bool {
@@ -57,6 +64,14 @@ nonisolated enum ChildProcessReadiness {
         if mkfifo(path, 0o600) != 0, errno != EEXIST {
             preconditionFailure("mkfifo(\(path)) failed: errno=\(errno)")
         }
+    }
+
+    /// The script line that writes `text` into the FIFO named by the shell word
+    /// `word`, without waiting for a reader. The child must keep descriptor 5
+    /// open until the test has read it, so it must not end right after: what is
+    /// in a FIFO is lost when its last descriptor closes.
+    static func announce(_ text: String, to word: String) -> String {
+        "exec 5<>\(word); echo \(text) >&5"
     }
 
     private static func readAvailableData(on handle: FileHandle, bound: TimeInterval) async -> Data? {

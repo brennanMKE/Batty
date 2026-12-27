@@ -54,13 +54,15 @@ nonisolated struct ChildProcessReadinessTests {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "echo ready > '\(fifoPath)'"]
-        try process.run()
+        process.arguments = ["-c", "\(ChildProcessReadiness.announce("ready", to: "'\(fifoPath)'")); \(ChildLifetime.holdCommand)"]
+        ChildLifetime.hold(process)
+        let fixture = ChildProcessFixture()
+        defer { fixture.killAndReapAll() }
+        try fixture.run(process)
 
         let ready = await ChildProcessReadiness.waitForFIFOReady(at: fifoPath)
 
         #expect(ready)
-        process.waitUntilExit()
     }
 
     @Test func waitForFIFOReadyResolvesFalseWithinTheBoundWhenNoWriterEverOpensIt() async throws {

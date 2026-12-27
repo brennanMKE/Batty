@@ -78,7 +78,13 @@ nonisolated struct HostSupervisorProcessTests {
         let events = AsyncMailbox<HostSupervisor.Event>()
         let scheduler = ManualHostScheduler()
         let supervisor = makeSupervisor(events: events, scheduler: scheduler)
-        let (client, id, pid) = try await start("trap '' HUP TERM; echo ready; exec /usr/bin/tail -f /dev/null", supervisor: supervisor)
+        let folder = TestTemporaryDirectory.directory("escalation")
+        let lifeline = ChildLifeline(at: folder.appending(path: "lifeline").path)
+        defer {
+            lifeline.release()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let (client, id, pid) = try await start("trap '' HUP TERM; \(lifeline.attach); echo ready; \(ChildLifeline.hold)", supervisor: supervisor)
         client.send(.close(sessionID: id))
         #expect(await events.next(where: { $0 == .signalled(pgid: pid, signal: SIGHUP) }) != nil)
         scheduler.advance(by: 2)

@@ -627,17 +627,14 @@ struct ProcessGitStatusScannerTests {
     }
 
     @Test nonisolated func diffOfAHungGitIsKilledAtTheDeadline() async {
-        // A git that never finishes, with no timer: `cat` blocks opening a
-        // FIFO nobody writes to. `exec`, so the pid `Process` holds is `cat`
-        // itself and SIGKILL closes the pipes.
+        // A git that never finishes, with no timer: `cat` waits on the
+        // lifeline. `exec`, so the pid `Process` holds is `cat` itself and
+        // SIGKILL closes the pipes.
         let fifoDir = Self.makeTempDirectory()
-        let fifo = fifoDir + "/never-written"
-        #expect(mkfifo(fifo, 0o600) == 0)
-        let fakeDir = Self.makeFakeGit("exec /bin/cat '\(fifo)'")
+        let lifeline = ChildLifeline(at: fifoDir + "/lifeline")
+        let fakeDir = Self.makeFakeGit("\(lifeline.attach); \(ChildLifeline.hold)")
         defer {
-            // Releases a `cat` that a failed run left blocked on the FIFO.
-            let writer = open(fifo, O_WRONLY | O_NONBLOCK)
-            if writer >= 0 { close(writer) }
+            lifeline.release()
             Self.removeTempDirectory(fakeDir)
             Self.removeTempDirectory(fifoDir)
         }

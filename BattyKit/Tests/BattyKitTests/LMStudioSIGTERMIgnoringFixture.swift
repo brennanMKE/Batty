@@ -27,8 +27,14 @@ import Foundation
 ///
 /// The script ends in `ChildLifetime.holdCommand`: `exec` replaces the
 /// shell with `cat`, `SIG_IGN` survives `exec`, so exactly one process exists
-/// and it ignores `SIGTERM`. It lives until it is killed, never on a timer.
+/// and it ignores `SIGTERM`. It lives until it is killed or the test process
+/// is gone, never on a timer. No step before that waits for the test: the
+/// write into the FIFO doesn't need a reader (`ChildProcessReadiness.announce`).
 nonisolated enum LMStudioSIGTERMIgnoringFixture {
+    static func script(readyPath: String) -> String {
+        "trap '' TERM; \(ChildProcessReadiness.announce("ready", to: "'\(readyPath)'")); \(ChildLifetime.holdCommand)"
+    }
+
     /// A process that installs a `SIGTERM` trap, signals readiness by
     /// writing into the FIFO at `readyFileURL` (created by
     /// `makeReadyDirectory`/this function — see below), then execs into
@@ -38,7 +44,7 @@ nonisolated enum LMStudioSIGTERMIgnoringFixture {
         ChildProcessReadiness.makeFIFO(at: readyFileURL.path)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "trap '' TERM; echo ready > '\(readyFileURL.path)'; \(ChildLifetime.holdCommand)"]
+        process.arguments = ["-c", script(readyPath: readyFileURL.path)]
         ChildLifetime.hold(process)
         return process
     }

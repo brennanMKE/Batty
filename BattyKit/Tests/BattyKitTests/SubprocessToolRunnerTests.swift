@@ -33,8 +33,15 @@ nonisolated struct SubprocessToolRunnerTests {
     @Test func cancellationTerminatesTheChild() async throws {
         let (launched, launchedContinuation) = AsyncStream<Void>.makeStream()
         let runner = SubprocessToolRunner(executableURL: shell, onLaunch: { launchedContinuation.yield() })
-        // `exec` so the signal reaches the long-running child itself.
-        let call = Task { await runner.run(["-c", "exec tail -f /dev/null"]) }
+        let folder = TestTemporaryDirectory.directory("tool-runner")
+        let lifeline = ChildLifeline(at: folder.appending(path: "lifeline").path)
+        defer {
+            lifeline.release()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        // `hold` is an `exec`, so the signal reaches the long-running child itself.
+        let script = "\(lifeline.attach); \(ChildLifeline.hold)"
+        let call = Task { await runner.run(["-c", script]) }
         let didLaunch = await awaitBoundedValue { () -> Bool in
             for await _ in launched { return true }
             return false

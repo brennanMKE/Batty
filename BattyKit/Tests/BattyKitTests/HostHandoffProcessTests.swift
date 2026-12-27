@@ -199,6 +199,15 @@ nonisolated struct HostHandoffProbeProcessTests {
         return await results.next()
     }
 
+    private func makeLifeline() -> (ChildLifeline, cleanUp: () -> Void) {
+        let folder = TestTemporaryDirectory.directory("probe")
+        let lifeline = ChildLifeline(at: folder.appending(path: "lifeline").path)
+        return (lifeline, {
+            lifeline.release()
+            try? FileManager.default.removeItem(at: folder)
+        })
+    }
+
     @Test func probeReadsVersionsFromAChild() async {
         // /bin/echo stands in for the candidate: a freshly written script
         // would wait on the system's first-run scan of a new executable.
@@ -209,7 +218,9 @@ nonisolated struct HostHandoffProbeProcessTests {
 
     @Test func probeKillsAndReapsAChildThatNeverAnswers() async {
         let scheduler = ManualHostScheduler()
-        let result = await run(ProcessHandoffProbe(scheduler: scheduler, arguments: ["600"]), path: "/bin/sleep") {
+        let (lifeline, cleanUp) = makeLifeline()
+        defer { cleanUp() }
+        let result = await run(ProcessHandoffProbe(scheduler: scheduler, arguments: ["-c", "\(lifeline.attach); \(ChildLifeline.hold)"]), path: "/bin/sh") {
             scheduler.advance(by: 5)
         }
         #expect(result == .noAnswer("timed out"))
@@ -218,7 +229,9 @@ nonisolated struct HostHandoffProbeProcessTests {
     @Test func probeKillsAChildThatClosesStdoutButKeepsRunning() async {
         let scheduler = ManualHostScheduler()
         let closedOutput = AsyncMailbox<Void>()
-        let probe = ProcessHandoffProbe(scheduler: scheduler, arguments: ["-c", "exec 1>&-; kill -STOP $$"], onEndOfOutput: { closedOutput.put(()) })
+        let (lifeline, cleanUp) = makeLifeline()
+        defer { cleanUp() }
+        let probe = ProcessHandoffProbe(scheduler: scheduler, arguments: ["-c", "\(lifeline.attach); exec 1>&-; \(ChildLifeline.hold) > /dev/null"], onEndOfOutput: { closedOutput.put(()) })
         let results = AsyncMailbox<HandoffProbeResult>()
         probe.probe(path: "/bin/sh", timeout: 5) { results.put($0) }
         #expect(await closedOutput.next() != nil)

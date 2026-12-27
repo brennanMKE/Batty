@@ -185,7 +185,7 @@ nonisolated struct HostSupervisorPasteTests {
         let old = try PasteReader()
         let client = try await rig.client()
         let env = ["PATH": "/usr/bin:/bin"]
-        let ignoring = SpawnSpec(path: "/bin/sh", argv: ["sh", "-c", "trap '' HUP; printf ready; read -r _ < '\(old.directory.path)/go'; exit 0"], env: env, cwd: "/", cols: 80, rows: 24)
+        let ignoring = SpawnSpec(path: "/bin/sh", argv: ["sh", "-c", "trap '' HUP; \(ChildLifeline.attach("'\(old.directory.path)/go'")); printf ready; read -r _ <&4; exit 0"], env: env, cwd: "/", cols: 80, rows: 24)
         let (id, pid) = try await rig.start(ignoring, on: client)
         client.send(.close(sessionID: id))
         #expect(await rig.events.next(where: { $0 == .signalled(pgid: pid, signal: SIGHUP) }) != nil)

@@ -4,8 +4,9 @@ import Foundation
 import Testing
 
 /// Lexical rules for `docs/async-test-seams.md` §8: no blocking wait on a
-/// child process from main-actor test code, and no fixture child that lives
-/// on a wall-clock `sleep`. Heuristic by design; see §8 for its limits.
+/// child process from main-actor test code, no fixture child that lives on a
+/// wall-clock `sleep`, and none that stays when the test process is gone.
+/// Heuristic by design; see §8 for its limits.
 nonisolated enum ChildProcessWaitAudit {
     static let allowlist: Set<String> = [
         "ChildProcessFixture.swift",
@@ -19,6 +20,29 @@ nonisolated enum ChildProcessWaitAudit {
     private static let timedSleep = try! NSRegularExpression(
         pattern: #"(?<![A-Za-z_.])(/bin/)?sleep["']?[\s,]+["']?([0-9]+(\.[0-9]+)?)"#)
     private static let argumentsValue = try! NSRegularExpression(pattern: #"\[\s*"([0-9.]+)""#)
+    private static let endlessCommand = try! NSRegularExpression(
+        pattern: #"(?<![A-Za-z_])tail["']?[\s,]+["']?-f["']?[\s,]+["']?/dev/null|(?<![A-Za-z_])kill\s+-(s\s+)?(SIG)?STOP"#)
+    private static let fifo = try! NSRegularExpression(pattern: #"(?<![A-Za-z_])(mkfifo|makeFIFO)\("#)
+
+    /// Files that may make a FIFO by themselves. In every other file a child
+    /// waits on a `ChildLifeline`, since opening a FIFO only for reading or
+    /// only for writing waits for good once the test process is gone.
+    static let fifoFiles: [String: String] = [
+        "ChildLifetime.swift": "makes the lifeline",
+        "ChildProcessReadiness.swift": "makes the FIFO that says ready",
+        "ChildProcessReadinessTests.swift": "tests it; its child uses announce",
+        "ChildLifetimeTests.swift": "tests the lifeline; its children use announce and attach",
+        "LMStudioSIGTERMIgnoringFixture.swift": "its child uses announce and holds its stdin",
+        "ProcessTailscaleCommandRunnerTests.swift": "its scripts use attach and announce",
+        "StandInParent.swift": "makes the FIFO its shell opens read-write",
+        "TemporaryFolderGuardTests.swift": "no child",
+        "StaticServerFixture.swift": "no child",
+        "ProjectNameResolverTests.swift": "no child",
+        "LivePINPairingDiagnosticTests.swift": "no child; a person writes into it",
+        "PasteFixture.swift": "its shell has a terminal, whose hangup ends it",
+        "ServerRealShellTests.swift": "its shell has a terminal, whose hangup ends it",
+    ]
+
     private static let topLevelDeclaration = try! NSRegularExpression(
         pattern: #"^([A-Za-z@()_]+\s+)*(struct|class|enum|extension|actor)\s"#)
 
@@ -48,13 +72,24 @@ nonisolated enum ChildProcessWaitAudit {
             var offending = captures(timedSleep, line, group: 2).contains { (Double($0) ?? 0) >= 1 }
             if !offending, line.contains("\"/bin/sleep\"") {
                 let following = lines[(index + 1)..<min(index + 4, lines.count)]
-                offending = following.contains { next in
+                offending = ([line] + following).contains { next in
                     captures(argumentsValue, next, group: 1).contains { (Double($0) ?? 0) >= 1 }
                 }
             }
             if offending { result.append("\(file):\(index + 1): \(code)") }
         }
         return result
+    }
+
+    /// Children that stay when the test process is gone, and FIFOs made in a
+    /// file that isn't in `fifoFiles`.
+    static func openEndedChildren(in text: String, file: String) -> [String] {
+        text.components(separatedBy: "\n").enumerated().compactMap { index, line in
+            let code = line.trimmingCharacters(in: .whitespaces)
+            if code.hasPrefix("//") { return nil }
+            guard matches(endlessCommand, line) || (fifoFiles[file] == nil && matches(fifo, line)) else { return nil }
+            return "\(file):\(index + 1): \(code)"
+        }
     }
 
     private static func isNonisolated(lineAt index: Int, in lines: [String]) -> Bool {
@@ -112,6 +147,12 @@ nonisolated struct ChildProcessWaitAuditTests {
 
     @Test func noFixtureChildLivesOnAWallClockTimer() throws {
         let offenders = try ChildProcessWaitAudit.scanTestSources(ChildProcessWaitAudit.timedChildren, filePath: #filePath)
+        #expect(offenders.isEmpty, Comment(rawValue: offenders.joined(separator: "\n")))
+    }
+
+    /// See `ChildLifeline` for what to use instead.
+    @Test func noFixtureChildOutlivesTheTestProcess() throws {
+        let offenders = try ChildProcessWaitAudit.scanTestSources(ChildProcessWaitAudit.openEndedChildren, filePath: #filePath)
         #expect(offenders.isEmpty, Comment(rawValue: offenders.joined(separator: "\n")))
     }
 
@@ -179,8 +220,9 @@ nonisolated struct ChildProcessWaitAuditTests {
         TestChildSpawner.spawn("/bin/sleep", arguments: ["sleep", "2"], ownGroup: true)
         process.executableURL = URL(fileURLWithPath: "/bin/sleep")
         process.arguments = ["1"]
+        await run(Probe(arguments: ["600"]), path: "/bin/sleep")
         """
-        #expect(ChildProcessWaitAudit.timedChildren(in: source, file: "S.swift").count == 4)
+        #expect(ChildProcessWaitAudit.timedChildren(in: source, file: "S.swift").count == 5)
     }
 
     @Test func acceptsSubSecondSleepAndTaskSleep() {
@@ -193,5 +235,30 @@ nonisolated struct ChildProcessWaitAuditTests {
         // sleep 30 in a comment
         """
         #expect(ChildProcessWaitAudit.timedChildren(in: source, file: "S.swift").isEmpty)
+    }
+
+    @Test func flagsChildrenThatNothingEnds() {
+        let source = """
+        runner.run(["-c", "exec tail -f /dev/null"])
+        start("trap '' HUP; exec /usr/bin/tail -f /dev/null")
+        process.arguments = ["tail", "-f", "/dev/null"]
+        probe(["-c", "exec 1>&-; kill -STOP $$"])
+        probe(["-c", "kill -s STOP $$"])
+        #expect(mkfifo(path, 0o600) == 0)
+        ChildProcessReadiness.makeFIFO(at: path)
+        """
+        #expect(ChildProcessWaitAudit.openEndedChildren(in: source, file: "S.swift").count == 7)
+        #expect(ChildProcessWaitAudit.openEndedChildren(in: source, file: "PasteFixture.swift").count == 5)
+    }
+
+    @Test func acceptsChildrenOnALifeline() {
+        let source = """
+        let lifeline = ChildLifeline(at: path)
+        runner.run(["-c", "\\(lifeline.attach); \\(ChildLifeline.hold)"])
+        ProjectTab(startupCommand: "tail -f log")
+        ProcessSignal.send(SIGSTOP, to: process)
+        // exec tail -f /dev/null and mkfifo(path, 0o600) in a comment
+        """
+        #expect(ChildProcessWaitAudit.openEndedChildren(in: source, file: "S.swift").isEmpty)
     }
 }

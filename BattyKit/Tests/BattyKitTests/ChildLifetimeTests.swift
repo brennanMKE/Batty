@@ -79,4 +79,82 @@ nonisolated struct ChildLifetimeTests {
         #expect(process.terminationReason == .uncaughtSignal)
         #expect(process.terminationStatus == SIGKILL)
     }
+
+    // MARK: - The test process is gone
+
+    private struct Folder {
+        let url = TestTemporaryDirectory.directory("lifetime")
+        var ready: String { url.appendingPathComponent("ready").path }
+        var life: String { url.appendingPathComponent("life").path }
+
+        init() { ChildProcessReadiness.makeFIFO(at: ready) }
+        func remove() { try? FileManager.default.removeItem(at: url) }
+    }
+
+    @Test func aChildThatNobodyReadsReadyFromEndsWithItsParent() async throws {
+        let folder = Folder()
+        defer { folder.remove() }
+        let parent = try await StandInParent(running: LMStudioSIGTERMIgnoringFixture.script(readyPath: folder.ready), life: folder.life)
+        defer { await parent.finish() }
+        parent.die()
+        #expect(await parent.child.hasEnded())
+    }
+
+    @Test func aChildThatSaidReadyEndsWithItsParent() async throws {
+        let folder = Folder()
+        defer { folder.remove() }
+        let parent = try await StandInParent(running: LMStudioSIGTERMIgnoringFixture.script(readyPath: folder.ready), life: folder.life)
+        defer { await parent.finish() }
+        #expect(await ChildProcessReadiness.waitForFIFOReady(at: folder.ready))
+        parent.die()
+        #expect(await parent.child.hasEnded())
+    }
+
+    @Test func aChildOnALifelineThatIgnoresSignalsEndsWithItsParent() async throws {
+        let folder = Folder()
+        defer { folder.remove() }
+        let script = #"trap '' HUP INT TERM; \#(ChildLifeline.attach(#""$2""#)); \#(ChildProcessReadiness.announce("ready", to: #""$1""#)); \#(ChildLifeline.hold)"#
+        let parent = try await StandInParent(running: script, arguments: [folder.ready, folder.life], life: folder.life)
+        defer { await parent.finish() }
+        #expect(await ChildProcessReadiness.waitForFIFOReady(at: folder.ready))
+        parent.die()
+        #expect(await parent.child.hasEnded())
+    }
+
+    @Test func aChildThatAttachesAfterTheTestProcessIsGoneEnds() async throws {
+        let folder = Folder()
+        defer { folder.remove() }
+        ChildProcessReadiness.makeFIFO(at: folder.life)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "\(ChildLifeline.attach("'\(folder.life)'")); \(ChildLifeline.hold)"]
+        let exited = ChildProcessFixture.exitEvent(of: process)
+        let fixture = ChildProcessFixture()
+        defer { fixture.killAndReapAll() }
+        try fixture.run(process)
+        try #require(await exited())
+        #expect(process.terminationReason == .exit)
+        #expect(process.terminationStatus == 0)
+    }
+
+    @Test func releasingALifelineEndsItsChild() async throws {
+        let folder = Folder()
+        let lifeline = ChildLifeline(at: folder.life)
+        defer {
+            lifeline.release()
+            folder.remove()
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "\(lifeline.attach); \(ChildProcessReadiness.announce("ready", to: "'\(folder.ready)'")); \(ChildLifeline.hold)"]
+        let exited = ChildProcessFixture.exitEvent(of: process)
+        let fixture = ChildProcessFixture()
+        defer { fixture.killAndReapAll() }
+        try fixture.run(process)
+        #expect(await ChildProcessReadiness.waitForFIFOReady(at: folder.ready))
+        #expect(process.isRunning)
+        lifeline.release()
+        try #require(await exited())
+        #expect(process.terminationReason == .exit)
+    }
 }
