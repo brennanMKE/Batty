@@ -73,7 +73,23 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
         let app = launchAndOpen(scenario: "disconnected")
         defer { app.terminate() }
 
-        XCTAssertTrue(element("remote-terminals.row.uitest-disconnected", in: app).waitForExistence(timeout: 10))
+        let row = element("remote-terminals.row.uitest-disconnected", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+
+        // A click on the row's name, then one between its texts and its buttons,
+        // takes the keyboard from the filter field: letters no longer filter.
+        let noMatches = element("remote-terminals.no-matches", in: app)
+        for (place, offset) in [("name", CGVector(dx: 0.06, dy: 0.25)), ("empty part", CGVector(dx: 0.55, dy: 0.5))] {
+            app.typeKey("f", modifierFlags: .command)
+            app.typeText("zz")
+            XCTAssertTrue(noMatches.waitForExistence(timeout: 5), "\u{2318}F goes to the filter field")
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "Escape clears the filter")
+            row.coordinate(withNormalizedOffset: offset).click()
+            app.typeText("zz")
+            XCTAssertFalse(noMatches.waitForExistence(timeout: 2), "a click on the row's \(place) goes to the list")
+        }
+
         app.typeKey(.downArrow, modifierFlags: [])
         app.typeKey(.return, modifierFlags: [])
 

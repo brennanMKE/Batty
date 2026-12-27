@@ -45,6 +45,13 @@ enum RemoteTerminalsKey: Equatable {
         case list, filter
     }
 
+    var isForSelectedRow: Bool {
+        switch self {
+        case .open, .observe, .openInSplit, .forget, .end: true
+        case .up, .down, .escape, .toList: false
+        }
+    }
+
     /// The ⌫ of a keyboard, as a `KeyPress` has it. It isn't equal to `.delete`, which is U+0008.
     private static let backspace: KeyEquivalent = "\u{7F}"
 

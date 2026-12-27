@@ -115,6 +115,19 @@ struct RemoteTerminalsPopoverFilterTests {
             try press(Key.tab)
             await snapshot.wait(until: { !isInField }, sourceLocation: sourceLocation)
         }
+
+        /// The "…" button of a row, counted from 0. The rows' other buttons have no view of their own.
+        func focusMoreButton(ofRow row: Int, sourceLocation: SourceLocation = #_sourceLocation) throws {
+            let buttons = snapshot.controls.map(\.control).filter { $0 is NSPopUpButton }
+            try #require(buttons.count == 5, sourceLocation: sourceLocation)
+            #expect(window.makeFirstResponder(buttons[row]), sourceLocation: sourceLocation)
+            #expect(window.firstResponder === buttons[row], sourceLocation: sourceLocation)
+        }
+
+        func goToList(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            try await goToField(sourceLocation: sourceLocation)
+            try await leaveField(sourceLocation: sourceLocation)
+        }
     }
 
     private func popover(gordon: [TerminalInfo] = onGordon, joe: [TerminalInfo] = onJoe, _ body: (Shown) async throws -> Void) async throws {
@@ -347,6 +360,108 @@ struct RemoteTerminalsPopoverFilterTests {
             try shown.press(Key.escape)
             #expect(shown.dismissals() == 1)
         }
+    }
+
+    /// The focus is on a button of another row than the selected one. Cobalt offers
+    /// Forget, bravo End.
+    @Test(arguments: [(3, NSEvent.ModifierFlags(), 4, "forget cobalt"), (2, .command, 0, "terminate bravo")])
+    func deleteOnAFocusedButtonRemovesNothing(presses: Int, modifiers: NSEvent.ModifierFlags, buttonRow: Int, inList: String) async throws {
+        try await popover { shown in
+            for _ in 0..<presses { try shown.press(Key.down) }
+            await shown.snapshot.probe.settleConverged()
+            try shown.focusMoreButton(ofRow: buttonRow)
+            // Before the view has heard of the new focus, and after that.
+            for _ in 0..<2 {
+                try shown.press(Key.delete, modifiers)
+                await shown.snapshot.probe.settleConverged()
+            }
+            #expect(shown.removed == [])
+            try await shown.goToList()
+            try shown.press(Key.delete, modifiers)
+            await shown.snapshot.wait { !shown.removed.isEmpty }
+            #expect(shown.removed == [inList])
+        }
+    }
+
+    @Test(arguments: [NSEvent.ModifierFlags(), .option, .command])
+    func returnOnAFocusedButtonOpensNoOtherRow(modifiers: NSEvent.ModifierFlags) async throws {
+        try await popover { shown in
+            for _ in 0..<2 { try shown.press(Key.down) }
+            await shown.snapshot.probe.settleConverged()
+            try shown.focusMoreButton(ofRow: 0)
+            await shown.snapshot.probe.settleConverged()
+            try shown.press(Key.returnKey, modifiers)
+            await shown.snapshot.probe.settleConverged()
+            #expect(shown.opened.isEmpty && shown.dismissals() == 0)
+            try await shown.goToList()
+            try shown.press(Key.returnKey, modifiers)
+            await shown.snapshot.wait { shown.dismissals() > 0 }
+            #expect(shown.opened == ["bravo"])
+        }
+    }
+
+    @Test func arrowsAndEscapeWorkOnAFocusedButton() async throws {
+        try await popover { shown in
+            try shown.focusMoreButton(ofRow: 4)
+            await shown.snapshot.probe.settleConverged()
+            for key in [Key.down, Key.down, Key.down, Key.up] { try shown.press(key) }
+            try await shown.goToList()
+            try shown.press(Key.delete, .command)
+            await shown.snapshot.wait { !shown.removed.isEmpty }
+            #expect(shown.removed == ["terminate bravo"])
+            try shown.focusMoreButton(ofRow: 0)
+            await shown.snapshot.probe.settleConverged()
+            try shown.press(Key.escape)
+            #expect(shown.dismissals() == 1)
+        }
+    }
+
+    /// The rows' first buttons are drawn by SwiftUI, and Tab doesn't reach them in
+    /// a hidden window. So this has a button of its own.
+    private struct ListWithAButton: View {
+        let heard: (RemoteTerminalsKey) -> Void
+        let hasFocus: (Bool) -> Void
+        @FocusState private var isOnButton: Bool
+        @FocusState private var focus: RemoteTerminalsKey.Focus?
+
+        var body: some View {
+            VStack {
+                Button("Show Output") {}
+                    .buttonStyle(.bordered)
+                    .focusable()
+                    .focused($isOnButton)
+            }
+            .remoteTerminalsListKeys($focus) { key in
+                heard(key)
+                return .handled
+            }
+            .onAppear { isOnButton = true }
+            .onChange(of: isOnButton) { hasFocus(isOnButton) }
+        }
+    }
+
+    @Test func aDrawnButtonHandsOnlyTheArrowsAndEscapeToTheList() async throws {
+        final class Heard { var keys: [RemoteTerminalsKey] = []; var isOnButton = false }
+        let heard = Heard()
+        let probe = LayoutConvergenceProbe(
+            ListWithAButton(heard: { heard.keys.append($0) }, hasFocus: { heard.isOnButton = $0 }), size: CGSize(width: 200, height: 100))
+        defer { probe.tearDown() }
+        probe.window.actsAsKey = true
+        await probe.settleConverged()
+        try #require(heard.isOnButton)
+        let chords: [((String, UInt16), NSEvent.ModifierFlags)] = [
+            (Key.delete, []), (Key.delete, .command), (Key.returnKey, []), (Key.returnKey, .option), (Key.returnKey, .command),
+            (Key.up, []), (Key.down, []), (Key.escape, []),
+        ]
+        for (key, modifiers) in chords {
+            let event = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: probe.window.windowNumber, context: nil,
+                characters: key.0, charactersIgnoringModifiers: key.0, isARepeat: false, keyCode: key.1))
+            if modifiers.contains(.command), probe.window.performKeyEquivalent(with: event) { continue }
+            probe.window.sendEvent(event)
+        }
+        #expect(heard.isOnButton)
+        #expect(heard.keys == [.up, .down, .escape])
     }
 
     // MARK: - The selection

@@ -45,13 +45,7 @@ struct RemoteTerminalsPopover: View {
             // Beside the field, not around it: SwiftUI hands a key that a focused
             // view doesn't use to the views around it, and here Delete forgets.
             list(shown, all: all)
-                .focusable()
-                .focusEffectDisabled()
-                .focused($focus, equals: .list)
-                .onKeyPress(phases: [.down, .repeat]) { press in
-                    // The Escape that cleared the text can still be down.
-                    guard press.phase == .down else { return press.key == .escape ? .handled : .ignored }
-                    guard let key = RemoteTerminalsKey.of(press.key, press.modifiers, in: .list) else { return .ignored }
+                .remoteTerminalsListKeys($focus) { key in
                     // Right after ⌘F the list still gets the keys. A Delete is then meant for the field.
                     if filterAnchor.isAwaited, key == .forget || key == .end { return .handled }
                     return perform(key)
@@ -163,7 +157,8 @@ struct RemoteTerminalsPopover: View {
                                     sectionView(section)
                                 }
                             }
-                            .background(listFocusArea)
+                            .contentShape(Rectangle())
+                            .onTapGesture { focus = .list }
                         }
                         .frame(maxHeight: Self.listMaxHeight)
                         .fixedSize(horizontal: false, vertical: true)
@@ -172,20 +167,15 @@ struct RemoteTerminalsPopover: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(listFocusArea)
+            // A click beside the buttons leaves the field. On the content, not behind
+            // it: a row's texts and its highlight can keep the click for themselves.
+            .contentShape(Rectangle())
+            .onTapGesture { focus = .list }
             // Only the user's keys change these, never a refresh.
             .onChange(of: ScrollTarget(selection: selection, words: RemoteTerminalFilter.words(filter))) { _, target in
                 if let selection = target.selection { proxy.scrollTo(selection) }
             }
         }
-    }
-
-    /// Behind the rows, so that a click beside their buttons leaves the field.
-    private var listFocusArea: some View {
-        Color.clear
-            .contentShape(Rectangle())
-            .onTapGesture { focus = .list }
-            .accessibilityHidden(true)
     }
 
     private var noMatches: some View {
@@ -368,6 +358,36 @@ struct RemoteTerminalsPopover: View {
             if await model.perform(action, row: row, server: server) { onDismiss() } else { isOpening = false }
         }
         return .handled
+    }
+}
+
+extension View {
+    /// The list's focus and keys. The focus is on a view behind the content, not on
+    /// one around it, and only that view takes the keys for the selected row: a
+    /// button in the content can have the focus while another row is selected.
+    /// A handler on the content can't stop them, since SwiftUI asks the outer one
+    /// first, and a focus around the content reads `.list` for a button too.
+    func remoteTerminalsListKeys(
+        _ focus: FocusState<RemoteTerminalsKey.Focus?>.Binding,
+        perform: @escaping (RemoteTerminalsKey) -> KeyPress.Result
+    ) -> some View {
+        background {
+            Color.clear
+                .focusable()
+                .focusEffectDisabled()
+                .focused(focus, equals: .list)
+                .onKeyPress(phases: .down) { press in
+                    guard let key = RemoteTerminalsKey.of(press.key, press.modifiers, in: .list), key.isForSelectedRow else { return .ignored }
+                    return perform(key)
+                }
+                .accessibilityHidden(true)
+        }
+        .onKeyPress(phases: [.down, .repeat]) { press in
+            // The Escape that cleared the text can still be down.
+            guard press.phase == .down else { return press.key == .escape ? .handled : .ignored }
+            guard let key = RemoteTerminalsKey.of(press.key, press.modifiers, in: .list), !key.isForSelectedRow else { return .ignored }
+            return perform(key)
+        }
     }
 }
 

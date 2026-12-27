@@ -815,6 +815,11 @@ button can be hidden or in the overflow menu) and because a key can delete somet
   a terminal. `RemoteTerminalsKey` says what a key means in each; in the field Delete never means anything.
   In the list only a fresh ⌫ or ⌘⌫ without other modifiers counts, no repeat, and none between ⌘F and the
   moment the field has the focus, because the list still gets the keys then.
+  With keyboard navigation on, a button in the list can have the focus while another row is highlighted.
+  ⌫, ⌘⌫ and the Return keys then do nothing; the arrows and Escape still work (#1325). For that the list's
+  focus is on a view behind the rows, which alone takes the keys for the highlighted row
+  (`remoteTerminalsListKeys`). SwiftUI asks key handlers from the outside in, so a handler on the rows can't
+  hold a key back from one around them.
 
 **Open Quickly Project rows (#0491):**
 
