@@ -776,6 +776,9 @@ asks for and that takes typing or Return uses one mechanism, `Commands/PickerTyp
 - The repeats of the key that chose the command are swallowed until another key is pressed, also once the
   sheet is there: a Return held on a palette row must not submit the form that the row opens.
 - Return and Escape press the sheet's default or Cancel button, but not while an input method composes.
+- **While an input method composes, every key is its own** (#1324): Return accepts the word, the arrows choose a
+  candidate, Escape cancels. SwiftUI asks `onKeyPress` on or around a text field first, so use
+  `onKeyPressUnlessComposing` there. `ComposingKeyPressAuditTests` finds a plain one.
 - **A sheet's action runs once.** Return can come again while the sheet closes, in the same turn. Guard the
   action with a `@State` flag, or the palette's Close Tab closes two. Not with the sheet's `isPresented`
   binding: inside a key handler it still has the value of the last update.

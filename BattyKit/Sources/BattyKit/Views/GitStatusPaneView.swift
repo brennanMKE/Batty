@@ -193,10 +193,10 @@ public struct GitStatusPaneView: View {
                 .frame(minWidth: 320)
                 .focused($serverFolderFocused)
                 .onSubmit { commitServerFolder() }
-                .onKeyPress(.upArrow) { moveHighlight(-1, in: suggestions.items) }
-                .onKeyPress(.downArrow) { moveHighlight(1, in: suggestions.items) }
-                .onKeyPress(.return) { fillHighlighted(from: suggestions.items) }
-                .onKeyPress(.escape) { clearHighlight() }
+                .onKeyPressUnlessComposing(.upArrow) { moveHighlight(-1, in: suggestions.items) }
+                .onKeyPressUnlessComposing(.downArrow) { moveHighlight(1, in: suggestions.items) }
+                .onKeyPressUnlessComposing(.return) { fillHighlighted(from: suggestions.items) }
+                .onKeyPressUnlessComposing(.escape) { clearHighlight() }
                 .accessibilityIdentifier("git-status.server-folder-field")
             if !suggestions.items.isEmpty {
                 serverFolderSuggestionRows(suggestions.items)

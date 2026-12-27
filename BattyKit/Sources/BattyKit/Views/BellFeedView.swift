@@ -13,7 +13,7 @@ public struct BellFeedView: View {
     @State private var suggestion: SuggestionTarget?
     /// A second Return can come while the popover closes.
     @State private var isClosing = false
-    @FocusState private var focusedRegion: FocusRegion?
+    @FocusState private var focusedRegion: BellFeedFocusRegion?
 
     public init(
         store: AppStateStore,
@@ -236,7 +236,7 @@ private struct BellFeedRow: View {
     }
 }
 
-private enum FocusRegion: Hashable {
+enum BellFeedFocusRegion: Hashable {
     case suggestionField
 }
 
@@ -245,14 +245,14 @@ private struct SuggestionTarget {
     let snapshot: BellRatingSnapshot
 }
 
-private struct BellSuggestionEditor: View {
-    let focus: FocusState<FocusRegion?>.Binding
+struct BellSuggestionEditor: View {
+    let focus: FocusState<BellFeedFocusRegion?>.Binding
     let onSave: (String) -> Void
     let onCancel: () -> Void
 
     @State private var draft: String
 
-    init(focus: FocusState<FocusRegion?>.Binding, initialText: String, onSave: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
+    init(focus: FocusState<BellFeedFocusRegion?>.Binding, initialText: String, onSave: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
         self.focus = focus
         _draft = State(initialValue: initialText)
         self.onSave = onSave
@@ -274,11 +274,11 @@ private struct BellSuggestionEditor: View {
                 .lineLimit(4...10)
                 .textFieldStyle(.roundedBorder)
                 .focused(focus, equals: .suggestionField)
-                .onKeyPress(.escape) {
+                .onKeyPressUnlessComposing(.escape) {
                     onCancel()
                     return .handled
                 }
-                .onKeyPress(keys: [.return]) { press in
+                .onKeyPressUnlessComposing(keys: [.return]) { press in
                     guard press.modifiers.isEmpty else { return .ignored }
                     guard canSave else { return .handled }
                     onSave(draft)
@@ -298,7 +298,7 @@ private struct BellSuggestionEditor: View {
             }
         }
         .padding(12)
-        .onKeyPress(.escape) {
+        .onKeyPressUnlessComposing(.escape) {
             onCancel()
             return .handled
         }

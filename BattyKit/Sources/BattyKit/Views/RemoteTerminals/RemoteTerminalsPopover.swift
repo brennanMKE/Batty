@@ -14,7 +14,7 @@ struct RemoteTerminalsPopover: View {
     @State private var model: RemoteTerminalListModel
     @State private var showAll = false
     @State private var filter = ""
-    @State private var filterAnchor = FilterFieldAnchor()
+    @State private var filterRequest = FilterFocusRequest()
     /// The key of a row. One that isn't listed any more counts as none.
     @State private var selection: String?
     /// A second Return can come before the first one's Tab is there.
@@ -47,7 +47,7 @@ struct RemoteTerminalsPopover: View {
             list(shown, all: all)
                 .remoteTerminalsListKeys($focus) { key in
                     // Right after ⌘F the list still gets the keys. A Delete is then meant for the field.
-                    if filterAnchor.isAwaited, key == .forget || key == .end { return .handled }
+                    if filterRequest.isAwaited, key == .forget || key == .end { return .handled }
                     return perform(key)
                 }
             Divider()
@@ -58,7 +58,7 @@ struct RemoteTerminalsPopover: View {
         .background(filterShortcut)
         .takesTypeAhead(popover: .remoteTerminals, in: { store.nsWindow(for: windowRuntime.id) }, when: focus == Self.openingFocus)
         .onAppear { focus = Self.openingFocus }
-        .onChange(of: focus) { filterAnchor.isAwaited = false }
+        .onChange(of: focus) { filterRequest.isAwaited = false }
         .task { await model.registry.refreshWhileOpen() }
         .task { await model.keepAgesCurrent() }
     }
@@ -78,17 +78,14 @@ struct RemoteTerminalsPopover: View {
             TextField("Filter terminals", text: Binding(get: { filter }, set: { setFilter($0) }))
                 .textFieldStyle(.plain)
                 .focused($focus, equals: .filter)
-                .onKeyPress(phases: [.down, .repeat]) { press in
-                    // SwiftUI asks here before the input method.
-                    guard !filterAnchor.isComposing,
-                          let key = RemoteTerminalsKey.of(press.key, press.modifiers, in: .filter) else { return .ignored }
+                .onKeyPressUnlessComposing(phases: [.down, .repeat]) { press in
+                    guard let key = RemoteTerminalsKey.of(press.key, press.modifiers, in: .filter) else { return .ignored }
                     if press.phase == .down || key == .up || key == .down { _ = perform(key) }
                     // The field would end the editing with a Return it gets.
                     return .handled
                 }
                 .accessibilityLabel(Text("Filter terminals"))
                 .accessibilityIdentifier("remote-terminals.filter")
-                .background(FilterFieldAnchor.Tag(anchor: filterAnchor))
             if !filter.isEmpty {
                 Button {
                     setFilter("")
@@ -111,7 +108,7 @@ struct RemoteTerminalsPopover: View {
     private var filterShortcut: some View {
         Button("Filter terminals") {
             guard offersFilter(model.sections(showAll: showAll)) else { return }
-            filterAnchor.isAwaited = true
+            filterRequest.isAwaited = true
             focus = .filter
         }
         .keyboardShortcut("f", modifiers: .command)
@@ -391,26 +388,8 @@ extension View {
     }
 }
 
-/// Knows the window of the filter field. Not observable: only key handlers read it.
-private final class FilterFieldAnchor {
-    private weak var view: NSView?
+/// Not observable: only key handlers read it.
+private final class FilterFocusRequest {
     /// ⌘F was pressed, and the focus hasn't moved yet: that takes an update of the view.
     var isAwaited = false
-
-    /// Whether an input method is composing in the field. Then every key is its own.
-    var isComposing: Bool {
-        (view?.window?.firstResponder as? NSTextView)?.hasMarkedText() == true
-    }
-
-    struct Tag: NSViewRepresentable {
-        let anchor: FilterFieldAnchor
-
-        func makeNSView(context: Context) -> NSView {
-            let view = NSView()
-            anchor.view = view
-            return view
-        }
-
-        func updateNSView(_ nsView: NSView, context: Context) {}
-    }
 }

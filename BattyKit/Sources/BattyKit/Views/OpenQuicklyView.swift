@@ -255,13 +255,13 @@ struct OpenQuicklyView: View {
                 TextField("Jump to session, tab or project…", text: $query)
                     .textFieldStyle(.plain)
                     .focused($queryFocused)
-                    .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
-                    .onKeyPress(.downArrow) { moveSelection(1); return .handled }
-                    .onKeyPress(keys: [.return], phases: .down) { press in
+                    .onKeyPressUnlessComposing(.upArrow) { moveSelection(-1); return .handled }
+                    .onKeyPressUnlessComposing(.downArrow) { moveSelection(1); return .handled }
+                    .onKeyPressUnlessComposing(keys: [.return], phases: .down) { press in
                         activateSelected(optionHeld: press.modifiers.contains(.option))
                         return .handled
                     }
-                    .onKeyPress(.escape) { close(); return .handled }
+                    .onKeyPressUnlessComposing(.escape) { close(); return .handled }
                     .accessibilityIdentifier("open-quickly.filter")
             }
             .padding(.horizontal, 16)

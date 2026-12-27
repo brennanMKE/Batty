@@ -101,13 +101,19 @@ final class SheetReturnKeyMonitor {
     func start(choose: @escaping (String) -> Void) {
         stop()
         token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard Self.isChooseKey(event, isSheet: event.window?.isSheet == true, sheetParentIdentifier: event.window?.sheetParent?.identifier?.rawValue),
-                  let name = self?.selection
+            guard Self.takes(event, in: event.window), let name = self?.selection
             else { return event }
             self?.stop()
             choose(name)
             return nil
         }
+    }
+
+    /// Not while an input method composes in the filter: the monitor sees the
+    /// Return that accepts the word before the input method does.
+    static func takes(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        isChooseKey(event, isSheet: window?.isSheet == true, sheetParentIdentifier: window?.sheetParent?.identifier?.rawValue)
+            && window?.isComposingText != true
     }
 
     /// A plain Return, in a sheet whose direct parent is the Project Editor

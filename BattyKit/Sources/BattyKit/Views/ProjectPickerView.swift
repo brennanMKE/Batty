@@ -139,19 +139,19 @@ struct ProjectPickerView: View {
             )
             .textFieldStyle(.plain)
             .focused($filterFocused)
-            .onKeyPress(.leftArrow) { model.move(.left); return .handled }
-            .onKeyPress(.rightArrow) { model.move(.right); return .handled }
-            .onKeyPress(.upArrow) { model.move(.up); return .handled }
-            .onKeyPress(.downArrow) { model.move(.down); return .handled }
-            .onKeyPress(keys: [.return], phases: .down) { press in
+            .onKeyPressUnlessComposing(.leftArrow) { model.move(.left); return .handled }
+            .onKeyPressUnlessComposing(.rightArrow) { model.move(.right); return .handled }
+            .onKeyPressUnlessComposing(.upArrow) { model.move(.up); return .handled }
+            .onKeyPressUnlessComposing(.downArrow) { model.move(.down); return .handled }
+            .onKeyPressUnlessComposing(keys: [.return], phases: .down) { press in
                 if let action = model.openAction(optionHeld: press.modifiers.contains(.option), controlHeld: press.modifiers.contains(.control)) {
                     onAction(action)
                 }
                 return .handled
             }
-            .onKeyPress(.home) { model.move(.home); return .handled }
-            .onKeyPress(.end) { model.move(.end); return .handled }
-            .onKeyPress(.escape) {
+            .onKeyPressUnlessComposing(.home) { model.move(.home); return .handled }
+            .onKeyPressUnlessComposing(.end) { model.move(.end); return .handled }
+            .onKeyPressUnlessComposing(.escape) {
                 if model.escape() == .dismiss { onCancel() }
                 return .handled
             }

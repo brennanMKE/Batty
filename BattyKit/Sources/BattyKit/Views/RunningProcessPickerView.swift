@@ -47,10 +47,10 @@ struct RunningProcessPickerView: View {
                     .textFieldStyle(.plain)
                     .focused($queryFocused)
                     .accessibilityIdentifier("process-status.picker.filter-field")
-                    .onKeyPress(.upArrow) { moveHighlight(-1, in: rows); return .handled }
-                    .onKeyPress(.downArrow) { moveHighlight(1, in: rows); return .handled }
-                    .onKeyPress(.return) { pickHighlighted(in: rows); return .handled }
-                    .onKeyPress(.escape) { escape(); return .handled }
+                    .onKeyPressUnlessComposing(.upArrow) { moveHighlight(-1, in: rows); return .handled }
+                    .onKeyPressUnlessComposing(.downArrow) { moveHighlight(1, in: rows); return .handled }
+                    .onKeyPressUnlessComposing(.return) { pickHighlighted(in: rows); return .handled }
+                    .onKeyPressUnlessComposing(.escape) { escape(); return .handled }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

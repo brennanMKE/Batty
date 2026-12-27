@@ -46,10 +46,10 @@ struct ReminderBarView: View {
                 TextField("Remind me to…", text: $model.text)
                     .textFieldStyle(.plain)
                     .focused(focus, equals: .text)
-                    .onKeyPress(.upArrow) { model.moveHighlight(-1); return .handled }
-                    .onKeyPress(.downArrow) { model.moveHighlight(1); return .handled }
-                    .onKeyPress(.return) { activate(model.highlightedRow); return .handled }
-                    .onKeyPress(.escape) { escape(); return .handled }
+                    .onKeyPressUnlessComposing(.upArrow) { model.moveHighlight(-1); return .handled }
+                    .onKeyPressUnlessComposing(.downArrow) { model.moveHighlight(1); return .handled }
+                    .onKeyPressUnlessComposing(.return) { activate(model.highlightedRow); return .handled }
+                    .onKeyPressUnlessComposing(.escape) { escape(); return .handled }
                     .accessibilityIdentifier("reminder-bar.text")
                 Text(session.title)
                     .foregroundStyle(.secondary)

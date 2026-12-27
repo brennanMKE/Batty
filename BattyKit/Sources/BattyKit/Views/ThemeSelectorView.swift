@@ -127,10 +127,10 @@ struct ThemeSelectorView: View {
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
                     .accessibilityIdentifier("theme-selector.filter")
-                    .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
-                    .onKeyPress(.downArrow) { moveSelection(1); return .handled }
-                    .onKeyPress(.return) { confirmSelection(); return .handled }
-                    .onKeyPress(.escape) { close(); return .handled }
+                    .onKeyPressUnlessComposing(.upArrow) { moveSelection(-1); return .handled }
+                    .onKeyPressUnlessComposing(.downArrow) { moveSelection(1); return .handled }
+                    .onKeyPressUnlessComposing(.return) { confirmSelection(); return .handled }
+                    .onKeyPressUnlessComposing(.escape) { close(); return .handled }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -364,10 +364,10 @@ struct SessionThemeSelectorView: View {
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
                     .accessibilityIdentifier("theme-selector.filter")
-                    .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
-                    .onKeyPress(.downArrow) { moveSelection(1); return .handled }
-                    .onKeyPress(.return) { confirmSelection(); return .handled }
-                    .onKeyPress(.escape) { close(); return .handled }
+                    .onKeyPressUnlessComposing(.upArrow) { moveSelection(-1); return .handled }
+                    .onKeyPressUnlessComposing(.downArrow) { moveSelection(1); return .handled }
+                    .onKeyPressUnlessComposing(.return) { confirmSelection(); return .handled }
+                    .onKeyPressUnlessComposing(.escape) { close(); return .handled }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)

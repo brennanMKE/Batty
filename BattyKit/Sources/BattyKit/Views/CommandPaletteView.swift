@@ -509,10 +509,10 @@ struct CommandPaletteView: View {
                 TextField("Filter commands…", text: $query)
                     .textFieldStyle(.plain)
                     .focused($queryFocused)
-                    .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
-                    .onKeyPress(.downArrow) { moveSelection(1); return .handled }
-                    .onKeyPress(.return) { activateSelected(); return .handled }
-                    .onKeyPress(.escape) { close(); return .handled }
+                    .onKeyPressUnlessComposing(.upArrow) { moveSelection(-1); return .handled }
+                    .onKeyPressUnlessComposing(.downArrow) { moveSelection(1); return .handled }
+                    .onKeyPressUnlessComposing(.return) { activateSelected(); return .handled }
+                    .onKeyPressUnlessComposing(.escape) { close(); return .handled }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)

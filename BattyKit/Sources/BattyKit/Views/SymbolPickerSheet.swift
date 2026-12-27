@@ -33,10 +33,10 @@ struct SymbolPickerSheet: View {
                 .textFieldStyle(.roundedBorder)
                 .focused($filterFocused)
                 .accessibilityIdentifier("\(identifierPrefix).filter")
-                .onKeyPress(.upArrow) { move(.up) }
-                .onKeyPress(.downArrow) { move(.down) }
-                .onKeyPress(.leftArrow) { filter.isEmpty ? move(.left) : .ignored }
-                .onKeyPress(.rightArrow) { filter.isEmpty ? move(.right) : .ignored }
+                .onKeyPressUnlessComposing(.upArrow) { move(.up) }
+                .onKeyPressUnlessComposing(.downArrow) { move(.down) }
+                .onKeyPressUnlessComposing(.leftArrow) { filter.isEmpty ? move(.left) : .ignored }
+                .onKeyPressUnlessComposing(.rightArrow) { filter.isEmpty ? move(.right) : .ignored }
 
             if catalog == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

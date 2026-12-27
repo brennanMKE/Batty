@@ -34,10 +34,10 @@ struct SessionPickerView: View {
                 TextField("Switch to session…", text: $query)
                     .textFieldStyle(.plain)
                     .focused($queryFocused)
-                    .onKeyPress(.upArrow) { move(-1); return .handled }
-                    .onKeyPress(.downArrow) { move(1); return .handled }
-                    .onKeyPress(.return) { chooseSelected(); return .handled }
-                    .onKeyPress(.escape) { close(); return .handled }
+                    .onKeyPressUnlessComposing(.upArrow) { move(-1); return .handled }
+                    .onKeyPressUnlessComposing(.downArrow) { move(1); return .handled }
+                    .onKeyPressUnlessComposing(.return) { chooseSelected(); return .handled }
+                    .onKeyPressUnlessComposing(.escape) { close(); return .handled }
                     .accessibilityIdentifier("session-picker.filter")
             }
             .padding(.horizontal, 16)
