@@ -94,7 +94,7 @@ Record each gate site (file, symbol, what the flag changes) as you add it, so re
   - `ProjectOpenCommand.helpDiscussion(flags:)`, `newHelp` and `jsonHelp`: `batty project open --help`, `capabilities` and its MCP tool describe running Projects only with the flag (compile time, `FeatureFlags.current`). The website's CLI reference is made with Prod's flags, so it changes when the flag goes. Test: `ProjectCLITests.openHelpDescribesRunningProjectsOnlyWithTheirFlag`.
   - `SessionCloseCommand.helpDiscussion(flags:)` (#1133): `batty session close --help` says that a running Project keeps running only with the flag (compile time). Test: the same.
   - Not in the `batty-cli` skill, which is the same file for both apps: `attached` and `note` in the JSON explain themselves. Add them when the flag goes.
-  - The changelog entry is in `website/drafts/changelog-1.7.0.html`, held until the flag is on in Prod.
+  - The changelog entry is in `website/drafts/changelog-unscheduled.html`, held until the flag is on in Prod.
   - No gate of their own, since only an open behind the flag makes such a Session: `SessionRuntime.run` and `showsWhatRuns`, `AppStateStore+RunTabs.swift`, and the `attached` and `note` fields of `batty project open --json`.
   - Flag-off tests: `ProjectRunFlagTests`; the cases without it in `RemoteCLIAppTests.attachNeverTakesARunningProjectsTerminalFromTheOtherApp`; `RemoteProjectOpenTests`, `RemoteProjectOnServerTests` and `RemoteProjectSignInTests`, which run with it off.
 
