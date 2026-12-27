@@ -116,6 +116,13 @@ it). A test that exceeds it is sampled and its process killed, the rest of the r
 ends `CHECK UNIT: FAILED` with a `==> test timeout:` line, and the spindump is kept under
 `build/checks/kept/timeout-<run>/`.
 
+**Each new test binary with a failing test costs disk space** (#1321): the first failure recorded after a
+link, about 0.06 GB since #1321 and 0.4 GB before. Passing tests and further failures in the same binary cost
+nothing. So when you check that tests fail with their rules switched off, switch several rules off in one
+build and put them all back in the next. To repeat a run, start the same `./build.sh unit` again without a
+change: it links nothing. `build` and `unit` end with `CHECK <STAGE>: ERROR (only N GB free on the disk; …)`
+and exit code 2 below 15 GB; `BATTY_MIN_FREE_GB` changes the limit. Free space first instead of lowering it.
+
 `CHECK UNIT: ERROR (the test process stood still for N s; look for an open permission dialog)` means that
 macOS had suspended the test process, usually because a permission dialog of some program is still
 unanswered (#1220). `tools/unit-watch.py` ended the run, and its result says nothing about the code. Report it

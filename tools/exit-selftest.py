@@ -241,7 +241,13 @@ def build(scripts):
         if active:
             b.active.write_text(b.before)
         b.stand_in("xcodebuild", XCODEBUILD)
+        disk(b, 500)
         return b
+
+    def disk(b, gb):
+        """The free space that build.sh sees."""
+        kb = gb * 1_000_000_000 // 1024 + 1
+        b.stand_in("df", f"#!/bin/sh\necho Filesystem 1024-blocks Used Available Capacity Mounted\necho /dev/disk0 1 1 {kb} 1% /\n")
 
     def wrong(b, p, pids=()):
         now = b.active.read_text() if b.active.exists() else None
@@ -308,6 +314,23 @@ def build(scripts):
             if "--verbose" in action and "** BUILD SUCCEEDED **" not in next((b.repo / "build/checks").glob("*.log")).read_text():
                 problems.append("the log isn't complete")
             expect(f"build.sh {' '.join(action)}, passed", problems)
+    for action, gb, limit, error in (
+            (["build"], 14, None, "only 14 GB free on the disk; "), (["unit"], 14, None, "only 14 GB free on the disk; "),
+            (["build"], 15, None, None), (["unit"], 15, None, None),
+            (["build"], 14, "10", None), (["build"], 40, "50", "only 40 GB free on the disk; "), (["build"], 0, "0", None),
+            (["unit"], 500, "1.5", "BATTY_MIN_FREE_GB must be ")):
+        with bench() as b:
+            disk(b, gb)
+            (b.dir / "passes").touch()
+            rc, out = b.end(b.start("build.sh", *action, **({"BATTY_MIN_FREE_GB": limit} if limit else {})))
+            problems = wrong(b, None)
+            if (b.dir / "int-is-default").exists() == bool(error):
+                problems.append("xcodebuild was started" if error else "xcodebuild wasn't started")
+            if error and (rc != 2 or not out[-1].startswith(f"CHECK {action[0].upper()}: ERROR ({error}")):
+                problems.append((rc, out[-3:]))
+            if not error and action == ["build"] and rc != 0:
+                problems.append((rc, out[-3:]))
+            expect(f"build.sh {action[0]}, {gb} GB free, limit {limit or 'as it is'}", problems)
     for action in (["terminate"], ["clean", "terminate"]):
         with bench() as b:
             for name in ("pkill", "killall", "pgrep", "osascript", "xcodebuild"):

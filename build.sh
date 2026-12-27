@@ -42,6 +42,8 @@
 #   --verbose / BATTY_CHECK_VERBOSE=1   also stream the full log (for humans)
 #   BATTY_CHECK_SUMMARY=0               print the raw digest, skip Haiku
 #   BATTY_CHECK_SUMMARY_TIMEOUT=<secs>  Haiku timeout (default 90)
+#   BATTY_MIN_FREE_GB=<GB>              build and unit end with ERROR when less is free
+#                                       on the disk (default 15; 0 turns the check off)
 #
 # Any other action is passed through to xcodebuild under the Beta scheme,
 # so `./build.sh archive`, `./build.sh analyze`, etc. still work.
@@ -183,6 +185,21 @@ run_check() {
     return $check_rc
 }
 
+# require_disk <stage>: a full disk breaks more than the build that filled it (#1321).
+require_disk() {
+    local stage="${(U)1}" limit="${BATTY_MIN_FREE_GB:-15}" kb gb
+    if [[ "$limit" != <-> ]]; then
+        print "CHECK $stage: ERROR (BATTY_MIN_FREE_GB must be a whole number of GB)"
+        return 2
+    fi
+    kb="$(df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }')" || kb=""
+    [[ "$kb" == <-> ]] || return 0
+    gb=$(( kb * 1024 / 1000000000 ))
+    (( gb < limit )) || return 0
+    print "CHECK $stage: ERROR (only $gb GB free on the disk; free some space first; BATTY_MIN_FREE_GB, now $limit, changes the limit)"
+    return 2
+}
+
 if (( ${ARGS[(Ie)terminate]} )); then
     # At any position: xcodebuild would get the word as an action.
     print -u2 "build.sh: terminate was removed: quit Batty Beta with Cmd-Q"
@@ -274,6 +291,7 @@ case "$ACTION" in
 
     build)
         (( $# > 0 )) && shift
+        require_disk build || exit $?
         select_variant Beta
         print "==> xcodebuild build (Beta) — output captured"
         run_check build "" xcodebuild \
@@ -312,11 +330,18 @@ case "$ACTION" in
             print "CHECK UNIT: ERROR (BATTY_UNIT_TEST_ALLOWANCE must be a whole number of seconds)"
             exit 2
         fi
+        require_disk unit || exit $?
         select_variant Beta
         mkdir -p "$REPO/build/checks"
         XCRESULT="$REPO/build/checks/unit-$(date +%Y%m%d-%H%M%S)-$$.xcresult"
         rm -rf "$XCRESULT"
         print "==> xcodebuild test (BattyKitTests, ${UNIT_TIER}$UNIT_SCHEME) — output captured"
+        # The first failure recorded in a newly linked test binary costs disk space
+        # that grows with its symbols (#1321). So link without the debugger's
+        # entries (-S) and without local symbols, except the test functions and
+        # their async parts, which unit-watch.py and printed stacks name. Only
+        # here: a run from Xcode keeps its breakpoints, and the app its symbols.
+        UNIT_LDFLAGS="\$(inherited) -Xlinker -S -Xlinker -non_global_symbols_no_strip_list -Xlinker \"$REPO/tools/unit-keep-symbols.txt\""
         # The default on-failure diagnostics policy adds ~12 s after a full
         # passing run; check-report.py reads only the xcresult summary.
         run_check unit "$XCRESULT" xcodebuild test \
@@ -328,6 +353,7 @@ case "$ACTION" in
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance "$UNIT_TEST_ALLOWANCE" \
             -maximum-test-execution-time-allowance "$UNIT_TEST_ALLOWANCE" \
+            "OTHER_LDFLAGS=$UNIT_LDFLAGS" \
             "${FILTERS[@]}" || exit $?
         exit 0
         ;;

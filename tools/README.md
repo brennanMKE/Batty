@@ -641,3 +641,5 @@ The redaction, paired-server extraction, crash-report filter and log predicate l
 `build.sh` runs it beside `xcodebuild test` in the `unit` stage. When the CPU time of this run's own test process hasn't grown for 90 s, it takes a `sample`. If that shows a suspended process, which an open macOS permission dialog can cause, it ends the run, and `check-report.py` reports `CHECK UNIT: ERROR` with exit code 2. If the process is only idle, the run goes on and the 10-minute allowance applies. The sample is kept in `build/checks/kept/stalled-<run>/`.
 
 `python3 tools/unit-watch-selftest.py` covers the logic and samples two small programs that it starts itself (about 5 s). `python3 tools/check-report-selftest.py` covers the report.
+
+`unit-keep-symbols.txt` lists the local symbols that the unit test binary keeps (#1321): test functions, helpers and their async parts, so that a sample and a printed stack still name them. Patterns only, no comments: the linker reads the file.
