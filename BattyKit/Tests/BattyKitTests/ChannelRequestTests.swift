@@ -101,7 +101,7 @@ nonisolated enum ChannelFixture {
         case .reminderCancel:
             ["id": .string(tab.uuidString)]
         case .terminalShow:
-            ["id": .string("Ab9._-"), "mode": .string("observe"), "placement": .string("down"), "reason": .string("wants to edit files")]
+            ["ids": .array([.string("Ab9._-")]), "mode": .string("observe"), "placement": .string("down"), "reason": .string("wants to edit files")]
         }
     }
 
@@ -131,7 +131,7 @@ nonisolated enum ChannelFixture {
         case .reminderList: .reminderList(ChannelTarget(session: session))
         case .reminderCancel: .reminderCancel(id: tab)
         case .sessionMute, .sessionUnmute: .sessionMute(ChannelSessionMute(muted: verb == .sessionMute, session: session))
-        case .terminalShow: .terminalShow(ChannelTerminalShow(terminalID: "Ab9._-", mode: .observe, placement: .down, reason: "wants to edit files"))
+        case .terminalShow: .terminalShow(ChannelTerminalShow(terminalIDs: ["Ab9._-"], mode: .observe, placement: .down, reason: "wants to edit files"))
         }
     }
 
@@ -461,34 +461,63 @@ nonisolated struct ChannelRequestTests {
     }
 
     @Test func terminalShowTakesItsFourFields() throws {
-        #expect(ChannelVerb.terminalShow.fields.map(\.name) == ["id", "mode", "placement", "reason"])
+        #expect(ChannelVerb.terminalShow.fields.map(\.name) == ["ids", "mode", "placement", "reason"])
         #expect(ChannelVerb.terminalShow.kind == .show)
-        #expect(try show(#"{"id":"Ab9._-","mode":"observe","placement":"right","reason":"needs you"}"#)
-            == ChannelTerminalShow(terminalID: "Ab9._-", mode: .observe, placement: .right, reason: "needs you"))
-        for args in [#"{"id":"a","mode":"type"}"#, #"{"id":"a","placement":"window"}"#, #"{"id":"a","reason":3}"#] {
+        #expect(try show(#"{"ids":["Ab9._-"],"mode":"observe","placement":"right","reason":"needs you"}"#)
+            == ChannelTerminalShow(terminalIDs: ["Ab9._-"], mode: .observe, placement: .right, reason: "needs you"))
+        for args in [#"{"ids":["a"],"mode":"type"}"#, #"{"ids":["a"],"placement":"window"}"#, #"{"ids":["a"],"reason":3}"#] {
             #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "terminal.show", args: args))?.status == .invalid)
         }
     }
 
     @Test func controlAndATabAreTheDefaults() throws {
-        #expect(try show(#"{"id":"a"}"#) == ChannelTerminalShow(terminalID: "a", mode: .control, placement: .tab, reason: nil))
-        #expect(try show(#"{"id":"a","reason":"  "}"#)?.reason == nil)
+        #expect(try show(#"{"ids":["a"]}"#) == ChannelTerminalShow(terminalIDs: ["a"], mode: .control, placement: .tab, reason: nil))
+        #expect(try show(#"{"ids":["a"],"reason":"  "}"#)?.reason == nil)
     }
 
     @Test(arguments: ["", " ", "a b", "a/b", "../a", "a:b", "a\\n", "a\\u202e", "\u{E9}", "a\\u0000", String(repeating: "a", count: 65)])
     func aTerminalIDWithOtherCharactersIsInvalid(_ id: String) {
-        #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "terminal.show", args: #"{"id":"\#(id)"}"#)) == ChannelFixture.invalid("id"))
+        #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "terminal.show", args: #"{"ids":["\#(id)"]}"#)) == ChannelFixture.invalid("ids"))
     }
 
     @Test func theLongestTerminalIDAndNone() throws {
         let longest = String(repeating: "Z", count: 64)
-        #expect(try show(#"{"id":"\#(longest)"}"#)?.terminalID == longest)
-        #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "terminal.show")) == ChannelFixture.invalid("id"))
+        #expect(try show(#"{"ids":["\#(longest)"]}"#)?.terminalIDs == [longest])
+        #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "terminal.show")) == ChannelFixture.invalid("ids"))
     }
 
     @Test(arguments: ["server", "session", "pane", "tab", "window", "command", "remote", "cwd"])
     func showRefusesAServerASessionAndAPane(_ name: String) {
-        let body = ChannelFixture.body(verb: "terminal.show", args: #"{"id":"a","\#(name)":"x"}"#)
+        let body = ChannelFixture.body(verb: "terminal.show", args: #"{"ids":["a"],"\#(name)":"x"}"#)
         #expect(ChannelFixture.refusal(body) == ChannelFixture.invalid(name))
+    }
+
+    @Test func terminalShowTakesAListOfIDs() throws {
+        #expect(try show(#"{"ids":["b","a","b","c","a"],"placement":"right"}"#)?.terminalIDs == ["b", "a", "c"])
+    }
+
+    @Test(arguments: [#"["a","b c"]"#, #"["a",""]"#, #"["a",3]"#, #"["a",null]"#, #"["a",["b"]]"#])
+    func aListWithOneBadIDIsRefusedWhole(_ ids: String) {
+        #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "terminal.show", args: #"{"ids":\#(ids)}"#)) == ChannelFixture.invalid("ids"))
+    }
+
+    @Test func anEmptyListOrTooManyIsRefused() throws {
+        func ids(_ count: Int) -> String { (0..<count).map { #""t\#($0)""# }.joined(separator: ",") }
+        #expect(try show(#"{"ids":[\#(ids(8))]}"#)?.terminalIDs.count == 8)
+        #expect(try show(#"{"ids":[\#(ids(8)),"t0"]}"#)?.terminalIDs.count == 8)
+        for args in [#"{"ids":[]}"#, #"{"ids":[\#(ids(9))]}"#, #"{"ids":"a"}"#, #"{"ids":3}"#] {
+            #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "terminal.show", args: args)) == ChannelFixture.invalid("ids"), "\(args)")
+        }
+    }
+
+    /// As a Beta from before the list sent it. It must not count as a request without ids.
+    @Test func aSingleIDFieldIsRefused() {
+        #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "terminal.show", args: #"{"id":"a"}"#)) == ChannelFixture.invalid("ids"))
+    }
+
+    @Test func downTakesOnlyOneTerminal() throws {
+        #expect(try show(#"{"ids":["a","a"],"placement":"down"}"#)?.placement == .down)
+        #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "terminal.show", args: #"{"ids":["a","b"],"placement":"down"}"#))
+            == ChannelFixture.invalid("placement"))
     }
 }

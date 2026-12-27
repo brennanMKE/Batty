@@ -352,15 +352,28 @@ nonisolated struct ChannelHostileInputTests {
         }
     }
 
+    /// Nothing of it comes back, however long the list is.
+    @Test func aHostileListOfIDsIsRefused() throws {
+        let marker = "SECRET"
+        let bad = ["\\u001b[31m\(marker)", "../\(marker)", String(repeating: marker, count: 11)]
+        let lists = bad.map { #"["a","\#($0)"]"# } + ["[" + (0..<1_000).map { #""\#(marker)\#($0)""# }.joined(separator: ",") + "]"]
+        for list in lists {
+            let refused = refusal(#"{"ids":\#(list)}"#, verb: "terminal.show")
+            #expect(refused == ChannelFixture.invalid("ids"))
+            let answer = try ChannelAnswer(refusal: try #require(refused)).encoded()
+            #expect(!String(decoding: answer, as: UTF8.self).contains(marker))
+        }
+    }
+
     @Test func aReasonLosesControlAndDirectionCharacters() throws {
         func reason(_ json: String) throws -> String? {
-            let body = ChannelFixture.body(verb: "terminal.show", args: #"{"id":"a","reason":"\#(json)"}"#)
+            let body = ChannelFixture.body(verb: "terminal.show", args: #"{"ids":["a"],"reason":"\#(json)"}"#)
             guard case .terminalShow(let show) = try ChannelRequest.validate(body).action else { return nil }
             return show.reason
         }
         #expect(try reason(#"a\u202eb\u001b[31mc\nd\u200be"#) == "ab[31mc de")
         #expect(try reason(#"\u202e\u200b"#) == nil)
         #expect(try reason(String(repeating: "x", count: 200))?.count == 200)
-        #expect(refusal(#"{"id":"a","reason":"\#(String(repeating: "x", count: 201))"}"#, verb: "terminal.show") == ChannelFixture.invalid("reason"))
+        #expect(refusal(#"{"ids":["a"],"reason":"\#(String(repeating: "x", count: 201))"}"#, verb: "terminal.show") == ChannelFixture.invalid("reason"))
     }
 }

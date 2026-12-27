@@ -49,6 +49,8 @@ BattyKit/Sources/BattyKit/Runtime/Gateway
 BattyKit/Sources/BattyKit/Runtime/RemoteTerminal
 BattyKit/Sources/BattyKit/Runtime/AppStateStore.swift
 BattyKit/Sources/BattyKit/Runtime/AppStateStore+ProgramRequests.swift
+BattyKit/Sources/BattyKit/Runtime/AppStateStore+ProgramShow.swift
+BattyKit/Sources/BattyKit/Runtime/ProgramShowPlan.swift
 :(glob)BattyKit/Sources/BattyKit/Runtime/AppStateStore+Project*.swift
 BattyKit/Sources/BattyKit/Runtime/AppStateStore+RunArrangement.swift
 BattyKit/Sources/BattyKit/Runtime/AppStateStore+RunRestart.swift
@@ -63,6 +65,7 @@ BattyKit/Sources/BattyKit/Runtime/TerminalHostStore.swift
 BattyKit/Sources/BattyKit/Runtime/WindowRuntime.swift
 BattyKit/Sources/BattyKit/Runtime/HostTerminal/TerminalTransport.swift
 BattyKit/Sources/BattyKit/Model/PaneSource.swift
+BattyKit/Sources/BattyKit/Model/SplitTree.swift
 BattyKit/Sources/BattyKit/Model/RunningProject
 BattyKit/Sources/BattyKit/Model/ProjectTreeBuilder.swift
 BattyKit/Sources/BattyKit/Views/RemoteTerminals

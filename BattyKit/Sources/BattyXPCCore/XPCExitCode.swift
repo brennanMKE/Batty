@@ -71,4 +71,8 @@ public nonisolated enum XPCExitCode {
     /// The app was busy and never started the request, so nothing was done.
     /// The one code after which running the same command again is always safe.
     public static let notStarted: Int32 = 13
+
+    /// `terminal show` for several terminals: the user allowed it, and some are
+    /// shown but not all. The output names each. Batty did not fail.
+    public static let partlyDone: Int32 = 14
 }

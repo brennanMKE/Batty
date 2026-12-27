@@ -11,8 +11,9 @@ struct RemoteRequestQuestion: Equatable {
     enum Kind: Equatable {
         /// Every row is a change.
         case change
-        /// Every row is a fact about a terminal that would be shown.
-        case show(terminalID: String)
+        /// Every row is a fact about the terminals that would be shown. The ids are all that the
+        /// program named, also those that can't be shown.
+        case show(terminalIDs: [String])
     }
 
     struct Row: Equatable {
@@ -26,6 +27,14 @@ struct RemoteRequestQuestion: Equatable {
         var isLive = false
     }
 
+    /// The rows about one of several terminals. Batty numbers them, so that two with one name can
+    /// be told apart.
+    struct Group: Equatable {
+        /// From the server or the program, so it stands by itself.
+        let title: String
+        let rows: [Row]
+    }
+
     let sessionID: UUID
     /// The Tab that will change, when it isn't the whole Session: two Tabs can have one title.
     var tabID: UUID?
@@ -34,8 +43,9 @@ struct RemoteRequestQuestion: Equatable {
     var tabTitle: String?
     /// Batty's words only: text from the request appears nowhere but as a row's value.
     let title: String
-    /// Every value that will be set, in full.
+    /// Every value that will be set, in full. With `groups`, what holds for all of them.
     let rows: [Row]
+    var groups: [Group] = []
     /// What Allow also means, in Batty's words. Never text from the request.
     var note: String?
     let action: Action
@@ -43,15 +53,19 @@ struct RemoteRequestQuestion: Equatable {
 
     /// The same question, safe to draw.
     var cleaned: RemoteRequestQuestion {
-        RemoteRequestQuestion(
+        func clean(_ rows: [Row]) -> [Row] {
+            rows.map { row in
+                Row(label: ChannelText.clean(row.label), before: row.before.map(ChannelText.clean),
+                    after: ChannelText.clean(row.after), isAutomatic: row.isAutomatic, isLive: row.isLive)
+            }
+        }
+        return RemoteRequestQuestion(
             sessionID: sessionID,
             tabID: tabID,
             tabTitle: tabTitle.map(ChannelText.clean),
             title: ChannelText.clean(title),
-            rows: rows.map { row in
-                Row(label: ChannelText.clean(row.label), before: row.before.map(ChannelText.clean),
-                    after: ChannelText.clean(row.after), isAutomatic: row.isAutomatic, isLive: row.isLive)
-            },
+            rows: clean(rows),
+            groups: groups.map { Group(title: ChannelText.clean($0.title), rows: clean($0.rows)) },
             note: note.map(ChannelText.clean),
             action: action,
             kind: kind)
@@ -66,7 +80,7 @@ struct RemoteRequestQuestion: Equatable {
             isLive ? Row(label: row.label, before: nil, after: row.after, isAutomatic: row.isAutomatic, isLive: true) : row
         }
         return kind == other.kind && (kind != .change || sessionID == other.sessionID) && tabID == other.tabID && title == other.title
-            && note == other.note && action == other.action
+            && groups == other.groups && note == other.note && action == other.action
             && zip(rows, other.rows).allSatisfy { mine, theirs in
                 let isLive = mine.isLive && theirs.isLive
                 return compared(mine, isLive: isLive) == compared(theirs, isLive: isLive)
@@ -233,11 +247,14 @@ final class RemoteRequestOffers {
         return true
     }
 
-    /// Whether a request to show `terminalID` is declined without a question.
-    func declinesShow(of terminalID: String) -> Bool {
-        let now = clock.uptime
-        showDeclines = showDeclines.filter { now - $0.value < Self.sameTerminalDeclinePause }
-        return showDeclines[terminalID] != nil || showDeclines.values.contains { now - $0 < Self.showDeclinePause }
+    /// Whether every request to show a terminal is declined without a question.
+    var isShowPaused: Bool {
+        showDeclines.values.contains { clock.uptime - $0 < Self.showDeclinePause }
+    }
+
+    /// Whether the user declined to show `terminalID` lately.
+    func wasShowDeclined(_ terminalID: String) -> Bool {
+        showDeclines[terminalID].map { clock.uptime - $0 < Self.sameTerminalDeclinePause } ?? false
     }
 
     /// Whether a question may ring now. `noteRang` starts the time over.
@@ -285,7 +302,11 @@ final class RemoteRequestOffers {
 
     func decline(_ id: UUID) {
         guard let offer, offer.id == id, let pending, !pending.isPerforming else { return }
-        if case .show(let terminalID) = offer.question.kind { showDeclines[terminalID] = clock.uptime }
+        if case .show(let terminalIDs) = offer.question.kind {
+            let now = clock.uptime
+            showDeclines = showDeclines.filter { now - $0.value < Self.sameTerminalDeclinePause }
+            for id in terminalIDs { showDeclines[id] = now }
+        }
         end(pending, reply: .outcome(.declined))
     }
 

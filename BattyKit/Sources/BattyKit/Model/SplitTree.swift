@@ -359,10 +359,13 @@ public final class SplitTree {
     /// Starts the terminals of a Pane a split just inserted into the tree.
     /// Called after the insertion, so a split that fails creates no view.
     private func startTerminals(of newPane: PaneRuntime, splitFrom source: PaneRuntime?, direction: SplitDirection) {
+        startTerminals(of: newPane, seed: source.flatMap { $0.kind == .terminal ? .split(sourceTabID: $0.activeTabID, direction: direction) : nil } ?? .none)
+    }
+
+    private func startTerminals(of newPane: PaneRuntime, seed: TerminalSeedSource) {
         guard newPane.kind == .terminal else { return }
         for tab in newPane.tabs { terminalWirer?(tab) }
         guard let terminalStarter else { return }
-        let seed: TerminalSeedSource = source.flatMap { $0.kind == .terminal ? .split(sourceTabID: $0.activeTabID, direction: direction) : nil } ?? .none
         for tab in newPane.tabs {
             terminalStarter(tab, seed)
         }
@@ -1043,6 +1046,33 @@ public final class SplitTree {
         }
         startTerminals(of: newPane, splitFrom: targetPane, direction: direction)
         return newPane
+    }
+
+    /// Adds one Pane for each of `panes` in a column to the right of `paneID`, top to bottom in
+    /// that order, and evens out the row and the column. The Pane is split once, `root` is written
+    /// once, and the focus stays where it is. False when `paneID` isn't here or a Pane would have
+    /// no Tab. Event-origin only.
+    func addColumn(rightOf paneID: UUID, panes: [[TabRuntime]]) -> Bool {
+        guard !panes.isEmpty, panes.allSatisfy({ !$0.isEmpty }), let source = root.findPane(id: paneID) else { return false }
+        let newPanes = panes.map { PaneRuntime(tabs: $0) }
+        var newRoot = root
+        var above = paneID
+        for (index, pane) in newPanes.enumerated() {
+            let direction: SplitDirection = index == 0 ? .horizontal : .vertical
+            guard let inserted = SplitTreeNode.inserting(newPane: pane, adjacentTo: above, direction: direction, ratio: 0.5, into: newRoot)
+            else { return false }
+            newRoot = inserted
+            // The row while the column is still one Pane, since a chain ends at a split the other way.
+            if index == 0 || index == newPanes.count - 1 {
+                newRoot = SplitTreeNode.rebalancingChain(containing: pane.id, direction: direction, in: newRoot, parentIsDSplit: false).updatedNode ?? newRoot
+            }
+            above = pane.id
+        }
+        for pane in newPanes { adopt(pane) }
+        root = newRoot
+        let seed: TerminalSeedSource = source.kind == .terminal ? .column(sourceTabID: source.activeTabID, count: newPanes.count) : .none
+        for pane in newPanes { startTerminals(of: pane, seed: seed) }
+        return true
     }
 
     /// Delegates to `removePane(id:)` so the two never drift (#0337) — this

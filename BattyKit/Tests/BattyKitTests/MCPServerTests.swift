@@ -342,6 +342,19 @@ nonisolated struct MCPServerTests {
         }
     }
 
+    @Test func aPartialResultIsNotAToolError() async throws {
+        let runner = ScriptedRunner(result: MCPToolRunResult(
+            exitCode: XPCExitCode.partlyDone, stdout: #"{"changed":true}"# + "\n", stderr: "batty: t-2 isn't shown: that terminal has ended\n"))
+        try await MCPHarness.withHarness(runner: runner) { harness in
+            harness.send(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list","arguments":{}}}"#)
+            let reply = try await harness.reply("tools/call list")
+            #expect(reply["result"]?["isError"] == .bool(false))
+            let fields = try Self.decodedObject(texts(reply).first)
+            #expect(fields["changed"] == .bool(true))
+            #expect(fields["hint"] == .string("t-2 isn't shown: that terminal has ended"))
+        }
+    }
+
     private static func decodedObject(_ text: String?) throws -> [String: MCPJSONValue] {
         let value = try JSONDecoder().decode(MCPJSONValue.self, from: Data((text ?? "").utf8))
         guard case let .object(fields) = value else { throw CocoaError(.coderReadCorrupt) }

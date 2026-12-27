@@ -66,7 +66,7 @@ struct RemoteChannelBuiltTests {
 
     @Test func everyExitCodeIsListed() throws {
         let codes = CapabilitiesCommand.exitCodes(flags: MCPToolGroupsTests.remoteOn)
-        #expect(codes.map(\.code) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 64])
+        #expect(codes.map(\.code) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 64])
         for code: Int32 in [3, 4, 5, 11, 12] {
             #expect(try #require(codes.first { $0.code == code }).meaning.contains("In a remote terminal"), "\(code)")
         }

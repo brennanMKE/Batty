@@ -912,17 +912,17 @@
         </table>
         <h2 id="noun-terminal"><code>terminal</code></h2>
         <h3 id="verb-terminal-show"><code>batty terminal show</code></h3>
-        <p>In a remote terminal: ask the user to open another terminal of this server beside this one, in the Batty they are looking at.</p>
-        <p>For a terminal you started that needs the user. `role` observer in the reply: they can only watch it. `waiting` (exit code 12): they haven&#x27;t decided yet; don&#x27;t ask again at once.</p>
+        <p>In a remote terminal: ask the user to open other terminals of this server beside this one, in the Batty they are looking at.</p>
+        <p>For terminals you started that need the user: name them all in one call. `role` observer in the reply: they can only watch it. `notShown`: `message` says why. `waiting` (exit code 12): they haven&#x27;t decided yet; don&#x27;t ask again at once.</p>
         <p>Hints: idempotent</p>
         <table>
             <thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Required</th><th>Default</th><th>Allowed values</th><th>Range</th><th>Description</th></tr></thead>
             <tbody>
-                <tr><td><code>&lt;id&gt;</code></td><td>positional</td><td>string</td><td>yes</td><td></td><td></td><td></td><td>The terminal&#x27;s full id, as `belfry create` prints it.</td></tr>
-                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON (terminalID, tabID, paneID, role, changed).</td></tr>
-                <tr><td><code>--observe</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Open it only to watch. Without it the user can also type in it, if Batty may control it.</td></tr>
+                <tr><td><code>&lt;ids&gt;</code></td><td>positional</td><td>array</td><td>yes</td><td></td><td></td><td></td><td>The full ids of 1 to 8 terminals, as `belfry create` prints them.</td></tr>
+                <tr><td><code>--json</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Emit JSON: changed, and for each of terminals its terminalID, state (opened, shown or notShown), tabID, paneID and role, or reason and message.</td></tr>
+                <tr><td><code>--observe</code></td><td>flag</td><td>boolean</td><td>no</td><td>false</td><td></td><td></td><td>Open them only to watch. Without it the user can also type in each one that Batty may control.</td></tr>
                 <tr><td><code>--reason</code></td><td>option</td><td>string</td><td>no</td><td></td><td></td><td></td><td>Why the user is needed, at most 200 characters. Shown as what the program says.</td></tr>
-                <tr><td><code>--split</code></td><td>option</td><td>string</td><td>no</td><td></td><td>right, down</td><td></td><td>Open it in a new Pane to the right or below instead of a new Tab.</td></tr>
+                <tr><td><code>--split</code></td><td>option</td><td>string</td><td>no</td><td></td><td>right, down</td><td></td><td>Split Panes instead of opening Tabs: right stacks a Pane for each terminal on the right; down takes one terminal only.</td></tr>
             </tbody>
         </table>
         <h2 id="noun-agent"><code>agent</code></h2>
@@ -964,6 +964,7 @@
                 <tr><td>11</td><td>remote verbs only: a Belfry server limit refused the request (terminal limit, rate limit or capacity); --json has usage and, when rate-limited, retryAfterSeconds. In a remote terminal: another request is waiting, or there were too many.</td></tr>
                 <tr><td>12</td><td>In a remote terminal only: the user hasn&#x27;t answered in the Batty showing it. It isn&#x27;t done yet and may still happen; running it again doesn&#x27;t help.</td></tr>
                 <tr><td>13</td><td>Batty was busy and didn&#x27;t start the request in time. Nothing was done; try again.</td></tr>
+                <tr><td>14</td><td>terminal show only: some of the terminals are shown and some aren&#x27;t; the output says which and why.</td></tr>
                 <tr><td>64</td><td>Invalid CLI syntax (ArgumentParser usage error).</td></tr>
             </tbody>
         </table>

@@ -35,7 +35,8 @@
 # ask-unanswered, show-unanswered, unshown-many, needs-you-alone and server-back
 # (two minutes each: only with --full or by name), no-client, child-request, show-ask, unshown,
 # unshown-elsewhere, unshown-ended, unshown-question, child, modes-late, control-named, needs-you, ended, server-gone,
-# view-only. server-restart kills the run's own test server and starts it again on its folder,
+# view-only. Questions stay unanswered here: what needs Allow (show-several, #1330) can only
+# come in the VM. server-restart kills the run's own test server and starts it again on its folder,
 # twice; only by name.
 #
 # The project-... scenarios belong in the VM. They save Projects in Batty Beta and

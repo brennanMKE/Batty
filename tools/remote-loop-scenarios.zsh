@@ -1853,6 +1853,12 @@ except Exception: print("")' "$D/created.json")
     inside unknown "$dir" terminal show no-such-terminal --reason "Remote loop reason" --json
     inside itself "$dir" terminal show "$term" --json
     inside child-itself "$child_dir" terminal show "$child" --json
+    inside none-left "$dir" terminal show no-such-terminal-1 no-such-terminal-2 --json
+    inside partly "$dir" terminal show "$term" no-such-terminal "$term" --json
+    # Nine different ids are one too many: refused by `batty` itself, so the server hears of nothing.
+    record_belfry too-many-before info "$term" --json
+    inside too-many "$dir" terminal show no-such-terminal-{1..9} --json
+    record_belfry too-many-after info "$term" --json
     record quiet-bells bell list --json
     # 2. A question that stays open. Nothing opens, and there is room for no other.
     ask_for asked terminal show "$child" --reason "Remote loop reason" --json
@@ -1869,6 +1875,26 @@ except Exception: print("")' "$D/created.json")
     record_belfry asked-server info "$term" --json
     wait_detached left
     record after list --json
+    # 4. Shown again, one question about several: the child twice, one that isn't there, and the
+    # asking terminal, so Allow would open one. Nobody clicks it.
+    record attach remote attach "$term" --json
+    tab=$(field attach tabID)
+    [[ -n "$tab" ]] || return 0
+    opened "$tab"
+    wait_mine 20 again
+    record shown-again list --json
+    ask_for several terminal show "$child" no-such-terminal "$child" "$term" --split right --reason "Remote loop reason" --json
+    inside several-second "$dir" terminal show "$child" --json
+    unanswered several
+    record several-during list --json
+    record several-remote remote list --json
+    record several-bells bell list --json
+    record_belfry several-child info "$child" --json
+    record close-again tab close --tab "$tab" --json
+    answered 30 several
+    record_belfry several-server info "$term" --json
+    wait_detached left-again
+    record several-after list --json
     drop_child
     drop_terminal ;;
   show-unanswered)

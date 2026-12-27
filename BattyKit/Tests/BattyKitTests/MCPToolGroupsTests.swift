@@ -254,8 +254,8 @@ struct MCPToolGroupsTests {
         }
     }
 
-    /// Measured 5,412 and 24,410 bytes. With every group, `terminal_show` takes 980 of them.
-    @Test(arguments: [(false, 5_500), (true, 24_500)])
+    /// Measured 5,412 and 24,564 bytes. With every group, `terminal_show` takes 1,134 of them.
+    @Test(arguments: [(false, 5_500), (true, 24_650)])
     func remoteChannelListStaysWithinByteBudget(allGroups: Bool, budget: Int) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

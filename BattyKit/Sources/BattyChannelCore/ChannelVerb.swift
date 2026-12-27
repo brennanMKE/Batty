@@ -120,7 +120,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
             [ChannelField("id", .id, required: true)]
         case .terminalShow:
             [
-                ChannelField("id", .terminalID, required: true),
+                ChannelField("ids", .terminalIDs(max: ChannelLimits.shownTerminals), required: true),
                 ChannelField("mode", .oneOf(ChannelTerminalShow.Mode.allCases.map(\.rawValue))),
                 ChannelField("placement", .oneOf(ChannelTerminalShow.Placement.allCases.map(\.rawValue))),
                 ChannelField("reason", .text(ChannelLimits.showReason)),
@@ -173,8 +173,9 @@ public nonisolated struct ChannelField: Sendable, Equatable {
         case integer(ClosedRange<Int>)
         case flag
         case id
-        /// Belfry's id of a terminal, taken as sent: plain letters, digits, `.`, `_` and `-`.
-        case terminalID
+        /// Belfry's ids of 1 to `max` terminals, repeats not counted. Each is taken as sent: plain
+        /// letters, digits, `.`, `_` and `-`.
+        case terminalIDs(max: Int)
     }
 
     public let name: String

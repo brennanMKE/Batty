@@ -106,6 +106,12 @@ public nonisolated struct CapabilitiesPayload: Codable, Sendable, Equatable {
         meaning: "In a remote terminal only: the user hasn't answered in the Batty showing it. It isn't done yet and may still happen; running it again doesn't help."
     )
 
+    /// Listed with `awaitingUserExitCode`.
+    public static let partlyDoneExitCode = CapabilitiesExitCodePayload(
+        code: XPCExitCode.partlyDone,
+        meaning: "terminal show only: some of the terminals are shown and some aren't; the output says which and why."
+    )
+
     /// What some codes also mean once a remote terminal can reach the Batty showing it.
     public static let remoteChannelMeanings: [Int32: String] = [
         XPCExitCode.appUnavailable: "In a remote terminal: no Batty controls it, or Belfry isn't answering.",

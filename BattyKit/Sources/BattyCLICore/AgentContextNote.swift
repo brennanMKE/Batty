@@ -102,7 +102,7 @@ public nonisolated enum AgentContextNote {
             "\(hasChannel ? "" : "But ")`\(cliName) notify` reaches the user's Mac.",
             "`belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in this terminal, if that CLI is installed.",
         ] + (hasChannel
-            ? ["When a terminal you started on this server needs the user, `\(cliName) terminal show <id> --reason <text>` asks them to open it beside this one."]
+            ? ["When a terminal you started on this server needs the user, `\(cliName) terminal show <id> --reason <text>` asks them to open it beside this one; up to 8 ids."]
             : [])
     }
 

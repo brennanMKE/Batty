@@ -183,10 +183,10 @@ nonisolated struct RemoteTerminalBridgeTests {
         let states = AsyncMailbox<RemoteTerminalSnapshot>()
         let bridge: RemoteTerminalBridge
 
-        init(request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel = FakeRemoteChannel(), savedModes: SavedTerminalModes? = nil, controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.clientName(for: .prod), isAgreed: Bool = false, isAgreedToControl: Bool = false) {
+        init(request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel = FakeRemoteChannel(), savedModes: SavedTerminalModes? = nil, controls: RemoteControlRegistry? = nil, network: RemoteNetworkCoordinator? = nil, clientName: String = BelfryTerminalTags.clientName(for: .prod), isAgreed: Bool = false, isAgreedToControl: Bool = false, movesControlHere: Bool = false) {
             self.channel = channel
             let states = states
-            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request, channel: channel, clock: clock, controls: controls, network: network, clientName: clientName, savedModes: savedModes, isAgreed: isAgreed, isAgreedToControl: isAgreedToControl) { states.put($0) }
+            bridge = RemoteTerminalBridge(tabID: UUID(), server: RemoteTerminalBridgeTests.server, request: request, channel: channel, clock: clock, controls: controls, network: network, clientName: clientName, savedModes: savedModes, isAgreed: isAgreed, isAgreedToControl: isAgreedToControl, movesControlHere: movesControlHere) { states.put($0) }
             bridge.setSink(sink)
         }
 

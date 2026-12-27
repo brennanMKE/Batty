@@ -303,31 +303,43 @@ extension AppStateStore {
         return tab
     }
 
-    /// Opens a Tab the user allowed (`RemoteTabSpec.isAgreed`) on another terminal, next to `tabID`
-    /// or in a split beside its Pane, wherever that Tab is now. Selects and focuses nothing, and
-    /// isn't a Tab that local agents may read. Nil when the gate is off or `tabID` is gone.
-    func showRemoteTerminal(_ spec: RemoteTabSpec, beside tabID: UUID, placement: ChannelTerminalShow.Placement) -> WindowRuntime.BellLocation? {
-        guard remoteTerminalsEnabled, let window = windows.first(where: { $0.locate(tabID: tabID) != nil }),
-              let asking = window.locate(tabID: tabID) else { return nil }
-        var spec = stampingRemoteControl(spec)
-        spec.isAgreed = true
-        let tab: TabRuntime?
+    /// Opens Tabs the user allowed (`RemoteTabSpec.isAgreed`) on other terminals, in the order given:
+    /// next to `tabID`, or in `paneCount` new Panes beside its Pane (`ProgramShowPlan.columns`),
+    /// wherever that Tab is now. Selects and focuses nothing, and they aren't Tabs that local agents
+    /// may read. One place for each, or nil and nothing opened when the gate is off or `tabID` is gone.
+    /// Call from user-event handlers.
+    func showRemoteTerminals(
+        _ specs: [RemoteTabSpec], beside tabID: UUID, placement: ChannelTerminalShow.Placement, paneCount: Int
+    ) -> [WindowRuntime.BellLocation]? {
+        guard remoteTerminalsEnabled, !specs.isEmpty, let window = windows.first(where: { $0.locate(tabID: tabID) != nil }),
+              let asking = window.locate(tabID: tabID), asking.pane.kind == .terminal else { return nil }
+        let specs = specs.map { spec in
+            var spec = stampingRemoteControl(spec)
+            spec.isAgreed = true
+            return spec
+        }
+        let tree = asking.session.tree
+        var tabs: [TabRuntime] = []
         switch placement {
         case .tab:
-            tab = asking.pane.addRemoteTab(spec, select: false, at: asking.pane.tabs.firstIndex { $0.id == tabID }.map { $0 + 1 })
-        case .right, .down:
-            let new = TabRuntime(remote: spec)
+            let first = asking.pane.tabs.firstIndex { $0.id == tabID }.map { $0 + 1 } ?? asking.pane.tabs.count
+            tabs = specs.enumerated().compactMap { asking.pane.addRemoteTab($1, select: false, at: first + $0) }
+        case .right:
+            tabs = specs.map { TabRuntime(remote: $0) }
+            guard tree.addColumn(rightOf: asking.pane.id, panes: ProgramShowPlan.columns(tabs, paneCount: paneCount)) else { return nil }
+        case .down:
+            tabs = specs.map { TabRuntime(remote: $0) }
             let isSessionSelected = window.selectedSessionID == asking.session.id && window.isWindowVisible
-            tab = asking.session.tree.splitPane(
-                id: asking.pane.id, direction: placement == .right ? .horizontal : .vertical, tabs: [new], movesFocus: false,
-                isSessionSelected: isSessionSelected) == nil ? nil : new
+            guard tree.splitPane(id: asking.pane.id, direction: .vertical, tabs: tabs, movesFocus: false, isSessionSelected: isSessionSelected) != nil
+            else { return nil }
         }
-        guard let tab else { return nil }
-        wireCreateRefusal(tab)
-        wireRegistry(tab, spec: spec)
-        wireDemotion(tab)
-        wireProgramRequests(tab)
-        return window.locate(tabID: tab.id)
+        for (tab, spec) in zip(tabs, specs) {
+            wireCreateRefusal(tab)
+            wireRegistry(tab, spec: spec)
+            wireDemotion(tab)
+            wireProgramRequests(tab)
+        }
+        return tabs.compactMap { window.locate(tabID: $0.id) }
     }
 
     /// A refusal for lack of create permission drops the server from every

@@ -36,7 +36,7 @@ struct ProgramShowTests {
         try await f.ask(["reason": .string("wants to edit files outside its folder")])
         let question = try #require(f.question)
         #expect(question.title == "A program on cameron wants to show another terminal")
-        #expect(question.kind == .show(terminalID: "theirs"))
+        #expect(question.kind == .show(terminalIDs: ["theirs"]))
         #expect(question.action == .allow)
         let started = Fixture.created.formatted(.dateTime.day().month(.abbreviated).hour().minute())
         #expect(question.rows.map(\.label) == ["Terminal", "Runs", "Folder", "Started", "Opens", "You can", "The program says"])
@@ -184,7 +184,7 @@ struct ProgramShowTests {
         #expect(f.session.tree.allPanes.count == 1)
 
         let shown = try f.shown()
-        #expect(shown == ChannelTerminalShown(terminalID: "theirs", tabID: new.id, paneID: f.pane.id, role: "controller", changed: true))
+        #expect(shown == ChannelTerminalsShown.Terminal(terminalID: "theirs", tabID: new.id, paneID: f.pane.id, role: "controller", isNew: true))
         #expect(new.remote?.server == Fixture.server)
         #expect(new.remote?.terminalID == "theirs")
         #expect(new.remote?.terminalDescription == "Claude: website")
@@ -280,7 +280,7 @@ struct ProgramShowTests {
         let other = TabRuntime(hostBridgeFactory: .disabled, remote: spec)
         other.remote?.apply(RemoteTerminalSnapshot(terminalID: "elsewhere", connection: .live(.controller)))
         f.front.tree.allPanes[0].tabs[0] = other
-        try await f.ask(["id": .string("elsewhere")])
+        try await f.ask(["ids": .array([.string("elsewhere")])])
         expectRefused(Self.notListed)
         #expect(f.calls.received.buffered.allSatisfy { $0.target?.pin == Fixture.server.pin })
     }
@@ -347,15 +347,15 @@ struct ProgramShowTests {
         let (lookups, bells) = (f.lookups, f.store.bellFeed.entries.count)
         try f.send()
         #expect(f.statuses == [.ok, .ok])
-        #expect(try f.shown(1) == ChannelTerminalShown(terminalID: "theirs", tabID: new.id, paneID: f.pane.id, role: role.rawValue, changed: false))
+        #expect(try f.shown(1) == ChannelTerminalsShown.Terminal(terminalID: "theirs", tabID: new.id, paneID: f.pane.id, role: role.rawValue, isNew: false))
         #expect(f.lookups == lookups)
         #expect(f.store.bellFeed.entries.count == bells)
         #expect(f.opened.count == 1)
     }
 
     @Test func theAskingTerminalItselfIsShownAlready() throws {
-        try f.send(["id": .string("asking")])
-        #expect(try f.shown() == ChannelTerminalShown(terminalID: "asking", tabID: f.tab.id, paneID: f.pane.id, role: "controller", changed: false))
+        try f.send(["ids": .array([.string("asking")])])
+        #expect(try f.shown() == ChannelTerminalsShown.Terminal(terminalID: "asking", tabID: f.tab.id, paneID: f.pane.id, role: "controller", isNew: false))
         #expect(f.lookups == 0)
     }
 
@@ -385,7 +385,7 @@ struct ProgramShowTests {
             await f.lookedUp()
         }
         #expect(f.statuses == [.ok])
-        #expect(try !f.shown().changed)
+        #expect(try f.shown().state == "shown")
         #expect(try f.shown().role == "observer")
         #expect(f.opened.count == 1)
     }
@@ -397,11 +397,11 @@ struct ProgramShowTests {
         theirs.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
         #expect(f.store.remoteInputOwner(pin: Fixture.server.pin, terminalID: "theirs") == .person)
         try await f.ask()
-        #expect(f.row("You can") == "Only watch it: another Tab on this Mac controls it")
+        #expect(f.row("You can") == "Type in it. Control moves here from another Tab on this Mac.")
         try await f.allow()
         let shown = try f.shown()
-        #expect(shown.changed)
-        #expect(shown.role == "observer")
+        #expect(shown.state == "opened")
+        #expect(shown.role == "controller")
         #expect(shown.tabID == f.opened.first?.id)
         let text = String(decoding: try #require(f.bytes.first), as: UTF8.self)
         for secret in [theirs.id.uuidString, f.front.id.uuidString, "another Tab", "Other"] { #expect(!text.contains(secret), "\(secret)") }
@@ -509,19 +509,19 @@ struct ProgramShowTests {
     @Test func aTerminalOfAnotherKeyIsOnlyWatched() async throws {
         f.serve([Fixture.terminal(creator: .device(name: "MacBook", keyHash: "ffee"))])
         try await f.ask()
-        #expect(f.row("You can") == "Only watch it")
+        #expect(f.row("You can") == "Only watch it: it wasn't started from this Mac")
     }
 
     @Test func aServerThatCannotKeepControlOfOthersIsOnlyWatched() async throws {
         f.serve([Fixture.terminal()], capabilities: [])
         try await f.ask()
-        #expect(f.row("You can") == "Only watch it")
+        #expect(f.row("You can") == "Only watch it: Belfry on the server may need an update")
     }
 
     @Test func withoutControlOwnItIsOnlyWatched() async throws {
         f.serve([Fixture.terminal()], permissions: ["observeOthers"])
         try await f.ask()
-        #expect(f.row("You can") == "Only watch it")
+        #expect(f.row("You can") == "Only watch it: this Mac may only watch on this server")
     }
 
     /// The creator is this Mac's key, and the user agrees to this very terminal.
@@ -574,12 +574,12 @@ struct ProgramShowTests {
         #expect(f.store.remoteInputOwner(pin: Fixture.server.pin, terminalID: "theirs") == .agent)
     }
 
-    /// Its Tab offers a sign-in with Take Control.
-    @Test func withoutARecentSignInItIsOnlyWatched() async throws {
+    /// Allow then signs in first (`ProgramShowControlTests`).
+    @Test func withoutARecentSignInTheQuestionSaysSo() async throws {
         f.requireSignIn()
         #expect(f.store.remoteSignInNeeded(pin: Fixture.server.pin) == nil)
         try await f.ask()
-        #expect(f.row("You can") == "Only watch it: typing in it needs a new sign-in")
+        #expect(f.row("You can") == "Type in it, after you sign in")
         #expect(f.store.remoteSignInNeeded(pin: Fixture.server.pin) != nil)
     }
 }

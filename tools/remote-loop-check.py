@@ -47,6 +47,7 @@ MISSING = object()
 KNOWN = {}
 
 LATER = [(name, "needs a click: #1251 part E, in the VM") for name in ("background", "declined", "project", "show", "never")]
+LATER.append(("show-several", "needs a click on Allow (#1330), and nothing in the loop can click yet: #1251 part E, in the VM"))
 LATER.append(("project-approved", "Batty has a Project's own commands started: needs a click on Run Commands, in the VM"))
 
 
@@ -739,13 +740,14 @@ def tab_ids(tree):
     return sorted(str(t.get("id")) for p in panes(tree) for t in rows(p.get("tabs")))
 
 
-def nothing_opened(s, *stems):
-    """No new Tab, and the same Session in front."""
-    before = s.reply("before")
+def nothing_opened(s, *stems, since="before"):
+    """No new Tab or Pane, and the same Session in front."""
+    before = s.reply(since)
     front = [w.get("selectedSessionID") for w in rows(before.get("windows"))]
     for stem in stems:
         now = s.reply(stem)
         s.check(f"{stem}-tabs", tab_ids(now), tab_ids(before))
+        s.check(f"{stem}-panes", [p.get("id") for p in panes(now)], [p.get("id") for p in panes(before)])
         s.check(f"{stem}-front", [w.get("selectedSessionID") for w in rows(now.get("windows"))], front)
 
 
@@ -753,34 +755,73 @@ def bells_of(s, stem, tab):
     return [b for b in rows(s.reply(stem).get("entries")) if b.get("tabID") == tab]
 
 
+NOT_LISTED = "there is no such terminal, or this Mac may not see it"
+
+
+def still_hidden(s, name, child, remote, server):
+    """The child runs on, without a Tab here and with nobody in control."""
+    row = terminals(s.reply(remote)).get(child, {})
+    s.check(f"{name}-not-open", [row.get("state"), row.get("openTabID"), row.get("own", False)], ["running", None, False])
+    controller = (s.load(worked(s, server)).get("clientRequests") or {}).get("controller") or {}
+    s.check(f"{name}-controlled", controller.get("controlled", MISSING), False)
+
+
+def one_question(s, stem, tab, name=""):
+    """One bell, which says how many Allow would open (here one) and nothing of the program's."""
+    rang = bells_of(s, stem, tab)
+    s.check(f"{name}rang-once", len(rang), 1)
+    s.check(f"{name}bell-text", [SHOW_BELL in json.dumps(rang), LOOP_REASON in json.dumps(rang)], [True, False])
+
+
 def show_ask(s):
     s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
     ids = s.load("ids.json")
     unknown = refused_inside(s, "unknown", "failed", 4)
-    s.check("unknown-says", "there is no such terminal, or this Mac may not see it" in str(unknown.get("message")), True)
+    s.check("unknown-says", NOT_LISTED in str(unknown.get("message")), True)
     s.check("unknown-hint", "--as-parent" in json.dumps(s.load("unknown.json")), True)
+    pane = pane_of(s.reply("before"), ids.get("tab"))
+    s.check("asking-tab-has-a-pane", pane != "no Pane", True)
+    own = {"terminalID": ids.get("terminal"), "state": "shown", "tabID": ids.get("tab"), "paneID": pane, "role": "controller"}
     itself = inside(s, "itself")
-    s.check("shown-already", {k: itself.get(k) for k in ("terminalID", "tabID", "role", "changed")},
-            {"terminalID": ids.get("terminal"), "tabID": ids.get("tab"), "role": "controller", "changed": False})
+    s.check("shown-already", [itself.get("changed"), itself.get("terminals")], [False, [own]])
     nobody(s, "child-itself")
+    none = str(refused_inside(s, "none-left", "failed", 4).get("message"))
+    s.check("none-left-names-both", [f"no-such-terminal-{n}: {NOT_LISTED}" in none for n in (1, 2)], [True, True])
+    # The same id twice is one entry.
+    partly = inside(s, "partly", 14)
+    s.check("partly-says", [partly.get("changed"), partly.get("terminals")],
+            [False, [own, {"terminalID": "no-such-terminal", "state": "notShown", "reason": "notListed", "message": NOT_LISTED}]])
+    many = s.load("too-many.json")
+    s.check("too-many-exit-code", many.get("exit", MISSING), 1)
+    s.check("too-many-says", [many.get("stdout"), "at most 8 terminals at a time" in str(many.get("stderr"))], ["", True])
+    sent = [[r.get("id") for r in rows(requests_on_server(s, f"too-many-{end}").get("requests"))] for end in ("before", "after")]
+    s.check("too-many-server-tells", len(sent[0]) > 0, True)
+    s.check("too-many-not-sent", sent[1], sent[0])
     s.check("asked-nobody-yet", bells_of(s, "quiet-bells", ids.get("tab")), [])
 
     refused_inside(s, "second", "busy", 4)
     refused_inside(s, "second-change", "busy", 4)
     s.check("asked-is-open", s.load("asked-open.json").get("open", MISSING), True)
     nothing_opened(s, "during")
-    row = terminals(s.reply("during-remote")).get(ids.get("child"), {})
-    s.check("child-not-open", [row.get("state"), row.get("openTabID"), row.get("own", False)], ["running", None, False])
-    controller = (s.load(worked(s, "child-server")).get("clientRequests") or {}).get("controller") or {}
-    s.check("child-controlled", controller.get("controlled", MISSING), False)
-    rang = bells_of(s, "bells", ids.get("tab"))
-    s.check("rang-once", len(rang), 1)
-    s.check("bell-text", [SHOW_BELL in json.dumps(rang), LOOP_REASON in json.dumps(rang)], [True, False])
+    still_hidden(s, "child", ids.get("child"), "during-remote", "child-server")
+    one_question(s, "bells", ids.get("tab"))
 
     s.reply("close")
     detached(s, "asked")
     s.check("after-tabs", tab_ids(s.reply("after")), [t for t in tab_ids(s.reply("before")) if t != ids.get("tab")])
     s.check("not-renamed", "Hijacked" in s.text("after.json"), False)
+
+    again = ident(s.reply("attach"), "tabID")
+    s.check("again-has-tab-id", again is not MISSING, True, needed=True)
+    s.check("again-in-a-pane", pane_of(s.reply("shown-again"), again) != "no Pane", True)
+    refused_inside(s, "several-second", "busy", 4)
+    s.check("several-is-open", s.load("several-open.json").get("open", MISSING), True)
+    nothing_opened(s, "several-during", since="shown-again")
+    still_hidden(s, "several-child", ids.get("child"), "several-remote", "several-child")
+    one_question(s, "several-bells", again, "several-")
+    s.reply("close-again")
+    detached(s, "several")
+    s.check("several-after-tabs", tab_ids(s.reply("several-after")), [t for t in tab_ids(s.reply("shown-again")) if t != again])
     s.reply("terminated-child")
     s.reply("terminated")
 

@@ -4,7 +4,7 @@ import BelfryProtocol
 import Foundation
 import GatewayProtocol
 
-/// Asks a server now about one of its terminals and what this Mac may do there. Calls `finish`
+/// Asks a server now, once, about some of its terminals and what this Mac may do there. Calls `finish`
 /// once, on the main actor, within `limit`; never after `cancel`.
 @MainActor
 final class RemoteTerminalLookup {
@@ -17,10 +17,19 @@ final class RemoteTerminalLookup {
         var keepsControlOfOthers: Bool
     }
 
+    struct Listing: Equatable {
+        /// Those of the asked ones that the server's list for this Mac has.
+        var terminals: [String: TerminalInfo]
+        var access: RemoteServerAccess
+        var keepsControlOfOthers: Bool
+
+        func found(_ terminalID: String) -> Found? {
+            terminals[terminalID].map { Found(terminal: $0, access: access, keepsControlOfOthers: keepsControlOfOthers) }
+        }
+    }
+
     enum Answer: Equatable {
-        case found(Found)
-        /// The server's list for this Mac doesn't have it.
-        case notListed
+        case found(Listing)
         /// No answer in time, or a refusal.
         case noAnswer
     }
@@ -30,7 +39,7 @@ final class RemoteTerminalLookup {
     private(set) var work: Task<Void, Never>?
     private(set) var timer: Task<Void, Never>?
 
-    init(terminalID: String, server: RemoteServerRef, calls: any GatewayCalling, clientName: String, clock: any SchedulingClock,
+    init(terminalIDs: [String], server: RemoteServerRef, calls: any GatewayCalling, clientName: String, clock: any SchedulingClock,
          finish: @escaping @MainActor (Answer) -> Void) {
         self.finish = finish
         let target = server.target
@@ -39,9 +48,10 @@ final class RemoteTerminalLookup {
             async let device = RemoteTerminalQuery.device(calls, target)
             async let info = try? calls.call(.info(target))
             guard case .success(let list) = await listing, case .success(let device) = await device else { return end(.noAnswer) }
-            guard let terminal = list.first(where: { $0.id == terminalID }) else { return end(.notListed) }
+            let asked = list.filter { terminalIDs.contains($0.id) }
             let server: ServerInfo? = if case .info(let info)? = await info { info } else { nil }
-            end(.found(Found(terminal: terminal, access: RemoteServerAccess(server: server, device: device, clientName: clientName),
+            end(.found(Listing(terminals: Dictionary(asked.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+                             access: RemoteServerAccess(server: server, device: device, clientName: clientName),
                              keepsControlOfOthers: server?.offers(ServerCapability.streamIfUncontrolled) == true)))
         }
         timer = Task {

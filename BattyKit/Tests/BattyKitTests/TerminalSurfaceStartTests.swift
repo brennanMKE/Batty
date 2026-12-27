@@ -201,6 +201,22 @@ struct TerminalSurfaceStartTests {
         #expect(below.activeTab?.terminalNSView?.frame.size == CGSize(width: 600, height: 200))
     }
 
+    /// Otherwise each would start with the whole window's size, and keep it in a Session that isn't shown.
+    @Test func aColumnSeedDividesTheHeight() throws {
+        let harness = Harness()
+        defer { harness.tearDown() }
+        let background = harness.backgroundSession()
+        let source = background.tree.focusedPane
+        harness.hostStore.reportFrame(CGRect(x: 0, y: 0, width: 600, height: 400), forTabID: source.activeTabID)
+        func tab() -> TabRuntime { TabRuntime(workingDirectory: "/tmp", hostBridgeFactory: .disabled) }
+
+        #expect(background.tree.addColumn(rightOf: source.id, panes: [[tab()], [tab()], [tab()], [tab(), tab()]]))
+
+        let new = background.tree.allPanes.filter { $0 !== source }.flatMap(\.tabs)
+        #expect(new.count == 5)
+        for tab in new { #expect(tab.terminalNSView?.frame.size == CGSize(width: 300, height: 100)) }
+    }
+
     @Test func aNewTabSeedsItsSiblingsReportedSize() throws {
         let harness = Harness()
         defer { harness.tearDown() }
@@ -221,6 +237,7 @@ struct TerminalSurfaceStartTests {
 
         #expect(tab.terminalNSView?.frame.size == TerminalHostStore.fallbackSeedSize)
         #expect(TerminalHostStore().seedSize(.sibling(tabID: UUID()), windowID: WindowID()) == TerminalHostStore.fallbackSeedSize)
+        #expect(TerminalHostStore().seedSize(.column(sourceTabID: UUID(), count: 3), windowID: WindowID()) == TerminalHostStore.fallbackSeedSize)
     }
 
     @Test func startingATerminalRecordsNoFrame() throws {

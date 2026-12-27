@@ -25,14 +25,14 @@ struct ProgramShowPauseTests {
         await f.lookedUp()
         f.expectNothingOpened()
         await f.clock.advance(by: .seconds(59))
-        try f.send(["id": .string("another")])
+        try f.send(["ids": .array([.string("another")])])
         #expect(f.statuses == [.declined, .declined])
         // Not even whether there is such a terminal.
-        try f.send(["id": .string("nowhere")])
+        try f.send(["ids": .array([.string("nowhere")])])
         #expect(f.statuses == [.declined, .declined, .declined])
         #expect(f.lookups == lookups)
         await f.clock.advance(by: .seconds(1))
-        try await f.ask(["id": .string("another")])
+        try await f.ask(["ids": .array([.string("another")])])
         #expect(f.question != nil)
     }
 
@@ -53,7 +53,7 @@ struct ProgramShowPauseTests {
         await f.lookedUp()
         f.store.cancelProgramRequest(id: request, from: f.tab.id, reason: .timedOut)
         try f.decline()
-        try f.send(["id": .string("another")])
+        try f.send(["ids": .array([.string("another")])])
         #expect(f.statuses == [.declined])
     }
 
@@ -62,7 +62,7 @@ struct ProgramShowPauseTests {
         try f.decline()
         f.tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "asking", connection: .reconnecting(attempt: 1)))
         f.tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "asking", connection: .live(.controller)))
-        try f.send(["id": .string("another")])
+        try f.send(["ids": .array([.string("another")])])
         #expect(f.statuses == [.declined, .declined])
     }
 
@@ -75,7 +75,7 @@ struct ProgramShowPauseTests {
         #expect(f.question?.title == "A program on cameron wants to change this Session")
         try f.decline()
         await f.clock.advance(by: .seconds(60))
-        try await f.ask(["id": .string("another")])
+        try await f.ask(["ids": .array([.string("another")])])
         #expect(f.question != nil)
     }
 }

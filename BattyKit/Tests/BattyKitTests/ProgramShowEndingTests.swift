@@ -45,11 +45,11 @@ struct ProgramShowEndingTests {
 
     @Test func aSecondRequestDuringTheLookupIsBusy() async throws {
         let gate = try sendGated()
-        try f.send(["id": .string("another")])
+        try f.send(["ids": .array([.string("another")])])
         #expect(f.statuses == [.busy])
         await open(gate)
-        #expect(f.question?.kind == .show(terminalID: "theirs"))
-        try f.send(["id": .string("another")])
+        #expect(f.question?.kind == .show(terminalIDs: ["theirs"]))
+        try f.send(["ids": .array([.string("another")])])
         #expect(f.statuses == [.busy, .busy])
     }
 
@@ -127,7 +127,7 @@ struct ProgramShowEndingTests {
     }
 
     private func ask(_ id: String, on open: FakeRemoteChannel.Open, terminal: String = "theirs") async throws {
-        let body = try ChannelRequest(verb: ChannelVerb.terminalShow.rawValue, args: ["id": .string(terminal)]).encoded()
+        let body = try ChannelRequest(verb: ChannelVerb.terminalShow.rawValue, args: ["ids": .array([.string(terminal)])]).encoded()
         open.events(.frame(Frames.request(id, String(decoding: body, as: UTF8.self))))
         open.events(.frame(Frames.proceed(id)))
         await mainTurn()
@@ -148,7 +148,7 @@ struct ProgramShowEndingTests {
         try await f.allow()
         let answer = try #require(try answer("a", on: stream))
         #expect(answer.status == .ok)
-        #expect(answer.result(as: ChannelTerminalShown.self)?.tabID == f.opened.first?.id)
+        #expect(answer.result(as: ChannelTerminalsShown.self)?.terminals.first?.tabID == f.opened.first?.id)
     }
 
     @Test(arguments: [ClientRequestCancelReason.callerGone, .controlMoved])
@@ -186,7 +186,7 @@ struct ProgramShowEndingTests {
         #expect(f.offers.isBusy)
         secondGate.put(list)
         await latest.work?.value
-        #expect(f.question?.kind == .show(terminalID: "other"))
+        #expect(f.question?.kind == .show(terminalIDs: ["other"]))
         #expect(try answer("a", on: second) == nil)
     }
 
@@ -221,7 +221,7 @@ struct ProgramShowEndingTests {
         let stream = try await live()
         let held = AsyncMailbox<RemoteProgramRequestEvent>()
         f.tab.remote?.onProgramRequest = { held.put($0) }
-        let body = try ChannelRequest(verb: ChannelVerb.terminalShow.rawValue, args: ["id": .string("theirs")]).encoded()
+        let body = try ChannelRequest(verb: ChannelVerb.terminalShow.rawValue, args: ["ids": .array([.string("theirs")])]).encoded()
         stream.events(.frame(Frames.request("a", String(decoding: body, as: UTF8.self))))
         stream.events(.frame(Frames.proceed("a")))
         #expect(await f.clock.waitForSleepers(1))
@@ -259,7 +259,7 @@ struct ProgramShowEndingTests {
         #expect(try await timerAnswer(on: stream).status == .waiting)
         #expect(f.question == nil && f.offers.isBusy)
         await open(gate)
-        #expect(f.question?.kind == .show(terminalID: "theirs"))
+        #expect(f.question?.kind == .show(terminalIDs: ["theirs"]))
         f.offers.allow(try #require(f.offers.offer).id)
         await open(gate)
         #expect(f.opened.count == 1)
@@ -274,7 +274,7 @@ struct ProgramShowEndingTests {
         await mainTurn()
         #expect(f.offers.isBusy && f.offers.pauseSeconds == nil)
         await open(gate)
-        #expect(f.question?.kind == .show(terminalID: "theirs"))
+        #expect(f.question?.kind == .show(terminalIDs: ["theirs"]))
         #expect(try answer("a", on: stream) == nil)
     }
 
@@ -302,7 +302,7 @@ struct ProgramShowEndingTests {
 
     @Test func aSecondRequestWhileItOpensIsBusy() async throws {
         let gate = try await allowGated()
-        try f.send(["id": .string("another")])
+        try f.send(["ids": .array([.string("another")])])
         #expect(f.statuses == [.busy])
         await open(gate)
         #expect(f.statuses == [.busy, .ok])

@@ -100,8 +100,11 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             return .flag(flag)
         case (.id, .string(let raw)):
             if let uuid = uuid(raw) { return .id(uuid) }
-        case (.terminalID, .string(let raw)):
-            if isTerminalID(raw) { return .text(raw) }
+        case (.terminalIDs(let limit), .array(let items)):
+            // One bad id refuses them all, so that a program never gets a part without being told.
+            let given = items.compactMap(\.stringValue).filter(isTerminalID)
+            let ids = withoutRepeats(given)
+            if given.count == items.count, (1...limit).contains(ids.count) { return .texts(ids) }
         default:
             break
         }
@@ -202,11 +205,13 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
         case .sessionMute, .sessionUnmute:
             return .sessionMute(ChannelSessionMute(muted: verb == .sessionMute, session: values["session"]?.id))
         case .terminalShow:
-            guard let terminalID = values["id"]?.text else { throw .invalid("id", id: id) }
+            guard let terminalIDs = values["ids"]?.texts else { throw .invalid("ids", id: id) }
+            let placement = values["placement"]?.text.flatMap(ChannelTerminalShow.Placement.init) ?? .tab
+            guard placement != .down || terminalIDs.count == 1 else { throw .invalid("placement", id: id) }
             return .terminalShow(ChannelTerminalShow(
-                terminalID: terminalID,
+                terminalIDs: terminalIDs,
                 mode: values["mode"]?.text.flatMap(ChannelTerminalShow.Mode.init) ?? .control,
-                placement: values["placement"]?.text.flatMap(ChannelTerminalShow.Placement.init) ?? .tab,
+                placement: placement,
                 reason: values["reason"]?.text))
         }
     }
@@ -325,6 +330,12 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
         }
     }
 
+    /// `ids` in their order, each once.
+    public static func withoutRepeats(_ ids: [String]) -> [String] {
+        var seen: Set<String> = []
+        return ids.filter { seen.insert($0).inserted }
+    }
+
     private static func isPlainName(_ name: String) -> Bool {
         (1...32).contains(name.utf8.count) && name.utf8.allSatisfy { byte in
             switch byte {
@@ -336,9 +347,10 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
 }
 
 private nonisolated enum ChannelValue {
-    case text(String), integer(Int), flag(Bool), id(UUID)
+    case text(String), texts([String]), integer(Int), flag(Bool), id(UUID)
 
     var text: String? { if case .text(let value) = self { value } else { nil } }
+    var texts: [String]? { if case .texts(let value) = self { value } else { nil } }
     var integer: Int? { if case .integer(let value) = self { value } else { nil } }
     var flag: Bool? { if case .flag(let value) = self { value } else { nil } }
     var id: UUID? { if case .id(let value) = self { value } else { nil } }
@@ -491,15 +503,17 @@ public nonisolated struct ChannelSessionMute: Sendable, Equatable {
     public let session: UUID?
 }
 
-/// Another terminal of the server that the request came from. There is no way to name a server, a
+/// Other terminals of the server that the request came from. There is no way to name a server, a
 /// Session or a Pane.
 public nonisolated struct ChannelTerminalShow: Sendable, Equatable {
     public enum Mode: String, Sendable, CaseIterable { case control, observe }
     /// Beside the requesting Tab.
+    /// `right`: a column of Panes in the order given. `down` takes one terminal only.
     public enum Placement: String, Sendable, CaseIterable { case tab, right, down }
 
-    /// Belfry's id. It says nothing about whether there is such a terminal.
-    public let terminalID: String
+    /// Belfry's ids, 1 to `ChannelLimits.shownTerminals`, each once, in the order given. They say
+    /// nothing about whether there are such terminals.
+    public let terminalIDs: [String]
     public let mode: Mode
     public let placement: Placement
     /// The program's claim. Shown only as a labeled value, never in a sentence of Batty's.

@@ -215,6 +215,7 @@ struct XPCContractTests {
         #expect(XPCExitCode.appBundleUnresolved == 7)
         #expect(XPCExitCode.awaitingUser == 12)
         #expect(XPCExitCode.notStarted == 13)
+        #expect(XPCExitCode.partlyDone == 14)
     }
 
     @Test func anOldRequestDecodesWithoutADeadline() throws {
@@ -238,8 +239,9 @@ struct XPCContractTests {
             XPCExitCode.remoteLimitReached,
             XPCExitCode.awaitingUser,
             XPCExitCode.notStarted,
+            XPCExitCode.partlyDone,
         ]
-        #expect(codes.count == 12)
+        #expect(codes.count == 13)
     }
 
     // MARK: - StatusPayload (#0271) round trips

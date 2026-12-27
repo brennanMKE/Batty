@@ -13,6 +13,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 public enum TerminalSeedSource: Equatable, Sendable {
     /// A new Pane split from the Pane whose active Tab is `sourceTabID`.
     case split(sourceTabID: UUID, direction: SplitDirection)
+    /// One of `count` new Panes in a column to the right of the Pane whose active Tab is `sourceTabID`.
+    case column(sourceTabID: UUID, count: Int)
     /// A new Tab beside `tabID` in the same Pane.
     case sibling(tabID: UUID)
     /// No source: the host's bounds, else the fallback size.
@@ -308,7 +310,7 @@ public final class TerminalHostStore {
 
     /// The size ``startTerminal(for:windowID:seed:)`` gives a never-sized
     /// view: half the split source's reported frame along the split axis
-    /// (`.horizontal` lays Panes side by side), or a sibling Tab's reported
+    /// (`.horizontal` lays Panes side by side), a column's share of its source's, or a sibling Tab's reported
     /// size, else the host's bounds, else ``fallbackSeedSize``.
     func seedSize(_ seed: TerminalSeedSource, windowID: WindowID) -> CGSize {
         var size: CGSize?
@@ -318,6 +320,10 @@ public final class TerminalHostStore {
                 size = direction == .horizontal
                     ? CGSize(width: frame.width / 2, height: frame.height)
                     : CGSize(width: frame.width, height: frame.height / 2)
+            }
+        case .column(let sourceTabID, let count):
+            if let frame = frames[sourceTabID], !frame.isEmpty {
+                size = CGSize(width: frame.width / 2, height: frame.height / CGFloat(max(1, count)))
             }
         case .sibling(let tabID):
             if let frame = frames[tabID], !frame.isEmpty {

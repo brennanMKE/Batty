@@ -31,6 +31,7 @@ public final class RemoteTabModel {
     static let signInNoticeDuration: Duration = .seconds(30)
     static let requestNoticeDuration: Duration = .seconds(8)
     static let requestFailureNoticeDuration: Duration = .seconds(10)
+    static let requestListNoticeDuration: Duration = .seconds(30)
     /// At most one request notice in this long, so a program that asks again and again can't keep it up.
     static let requestNoticeInterval: TimeInterval = 60
     /// How long the sentences about missed output and lost typing stay after
@@ -467,8 +468,11 @@ public final class RemoteTabModel {
     }
 
     /// The user allowed something that couldn't be done. Event-origin only.
-    func showRequestFailure(_ text: String) {
-        showNotice(text, for: Self.requestFailureNoticeDuration)
+    /// `isList`: it names several terminals, and nothing else says what became of them, so it is
+    /// shown whole and for longer.
+    func showRequestFailure(_ text: String, isList: Bool = false) {
+        showNotice(PaneNotice(message: text, lineLimit: isList ? 12 : nil),
+                   for: isList ? Self.requestListNoticeDuration : Self.requestFailureNoticeDuration)
     }
 
     /// A file for this Tab can't be on the server, so nothing was inserted. Event-origin only.

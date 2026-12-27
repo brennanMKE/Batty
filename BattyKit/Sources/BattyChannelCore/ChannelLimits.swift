@@ -36,6 +36,8 @@ public nonisolated enum ChannelLimits {
     public static let reminderTime = 32
     public static let terminalID = 64
     public static let showReason = 200
+    /// Terminals in one `terminal.show`, repeats not counted.
+    public static let shownTerminals = 8
 
     /// What `ChannelSession.fitted` leaves for the rest of the answer.
     static let envelopeBytes = 1_024

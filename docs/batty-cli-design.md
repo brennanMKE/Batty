@@ -307,11 +307,13 @@ every paired server (an id on two servers is an error naming them).
     `name`, `reason`), `note`. When nothing was asked, or nothing runs, it is the usual `error`.
   - It never opens a sign-in page and never answers the question of the app: while that is up, or another End of the
     Project goes on, it is refused. What can't be sent within 60 seconds isn't sent any more, nor anything after `batty` was interrupted.
-- **`terminal show <id> [--observe] [--split right|down] [--reason <text>] [--json]`** (MCP `terminal_show`, `remote` group, #1234) is the
-  twin of `remote attach` for a program in a remote terminal: it asks the user to open another
-  terminal of the same server beside this one, over the channel (`terminal.show`). Its text output is the new Tab's id. It has no `--server`,
+- **`terminal show <id>... [--observe] [--split right|down] [--reason <text>] [--json]`** (MCP `terminal_show`, `remote` group, #1234, #1330) is the
+  twin of `remote attach` for a program in a remote terminal: it asks the user to open up to eight
+  other terminals of the same server beside this one, over the channel (`terminal.show`), with one question. `--split right` stacks ordinary
+  Panes on the right; `--split down` takes one id. Its text output is the new Tab's id, or `<terminal id> <Tab id>` lines for several.
+  Exit `14`: some are shown and some aren't. It has no `--server`,
   `--pane` or `--on host`. Outside a remote terminal it is refused with exit `1`, and MCP lists it only in one. A Batty that doesn't know
-  it also gives exit `1`, where the older channel verbs give `4`. See "Showing another terminal" in `docs/design/remote-parity.md`.
+  it also gives exit `1`, where the older channel verbs give `4`. See "Showing other terminals" in `docs/design/remote-parity.md`.
 - **Gate contract.** Listing (`--help`, `capabilities`, MCP `tools/list`,
   `batty_tools`' `enable` enum, exit `11`) follows `FeatureFlags.listsRemoteCLI`
   alone. In a build without it, `batty remote …` exits `1` with `batty: remote

@@ -238,22 +238,55 @@ public nonisolated struct ChannelMuteEdit: Codable, Sendable, Equatable {
     }
 }
 
-/// `terminal.show`: the Tab beside the requesting one that shows the terminal.
-public nonisolated struct ChannelTerminalShown: Codable, Sendable, Equatable {
-    public let terminalID: String
-    public let tabID: UUID
-    public let paneID: UUID
-    /// `controller` or `observer`: what the Tab was opened to be, or is when it was there already.
-    public let role: String
-    /// False when the requesting terminal's Session showed it already.
-    public let changed: Bool
+/// `terminal.show`: what became of each terminal, in the order of the request.
+public nonisolated struct ChannelTerminalsShown: Codable, Sendable, Equatable {
+    public struct Terminal: Codable, Sendable, Equatable {
+        public enum State: String, Sendable {
+            /// The user allowed it, and it has a new Tab.
+            case opened
+            /// The requesting terminal's Session showed it already.
+            case shown
+            case notShown
+        }
 
-    public init(terminalID: String, tabID: UUID, paneID: UUID, role: String, changed: Bool) {
-        self.terminalID = terminalID
-        self.tabID = tabID
-        self.paneID = paneID
-        self.role = role
-        self.changed = changed
+        public enum Reason: String, Sendable { case notListed, ended, unknownKind, changed, declined }
+
+        public let terminalID: String
+        /// A `State`; a string, so that one added later still decodes. So is `reason`.
+        public let state: String
+        public let tabID: UUID?
+        public let paneID: UUID?
+        /// `controller` or `observer`: what the Tab was opened to be, or is when it was there already.
+        public let role: String?
+        /// Only for `notShown`, as is `message`, Batty's words for it.
+        public let reason: String?
+        public let message: String?
+
+        public init(terminalID: String, tabID: UUID, paneID: UUID, role: String, isNew: Bool) {
+            self.terminalID = terminalID
+            state = (isNew ? State.opened : .shown).rawValue
+            self.tabID = tabID
+            self.paneID = paneID
+            self.role = role
+            (reason, message) = (nil, nil)
+        }
+
+        public init(terminalID: String, notShown reason: Reason, message: String) {
+            self.terminalID = terminalID
+            state = State.notShown.rawValue
+            (tabID, paneID, role) = (nil, nil, nil)
+            self.reason = reason.rawValue
+            self.message = message
+        }
+    }
+
+    /// Whether anything was opened.
+    public let changed: Bool
+    public let terminals: [Terminal]
+
+    public init(terminals: [Terminal]) {
+        changed = terminals.contains { $0.state == Terminal.State.opened.rawValue }
+        self.terminals = terminals
     }
 }
 

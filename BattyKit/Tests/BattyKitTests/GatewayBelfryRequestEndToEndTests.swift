@@ -549,7 +549,7 @@ struct GatewayBelfryRequestEndToEndTests {
 
         let runs = try world.command(["terminal", "show", child.id, "--reason", "asks before it deletes a folder"])
         let offer = try await world.offer(on: tab)
-        #expect(offer.question.kind == .show(terminalID: child.id))
+        #expect(offer.question.kind == .show(terminalIDs: [child.id]))
         #expect(row(offer, "Says it runs") == "claude")
         #expect(row(offer, "Started")?.hasSuffix(", from this terminal") == true)
         #expect(row(offer, "You can") == "Type in it")
@@ -580,8 +580,8 @@ struct GatewayBelfryRequestEndToEndTests {
         // Asked again, it is there already, and nobody is asked.
         let again = try #require(try await world.command(["terminal", "show", child.id, "--json"]).next())
         #expect(again.exitCode == 0)
-        #expect(try JSONDecoder().decode(ChannelTerminalShown.self, from: Data(again.output.joined(separator: "\n").utf8))
-            == ChannelTerminalShown(terminalID: child.id, tabID: new.id, paneID: pane.id, role: "controller", changed: false))
+        #expect(try JSONDecoder().decode(ChannelTerminalsShown.self, from: Data(again.output.joined(separator: "\n").utf8))
+            == ChannelTerminalsShown(terminals: [.init(terminalID: child.id, tabID: new.id, paneID: pane.id, role: "controller", isNew: false)]))
         #expect(tab.remote?.requestOffers.offer == nil)
         new.remoteBridge?.close()
         tab.remoteBridge?.close()
@@ -645,7 +645,7 @@ struct GatewayBelfryRequestEndToEndTests {
         }
         let offer = try await world.offer(on: tab)
         #expect(row(offer, "Started")?.hasSuffix(", from another terminal") == true)
-        #expect(row(offer, "You can") == "Only watch it")
+        #expect(row(offer, "You can") == "Only watch it: it wasn't started from this Mac")
         tab.remote?.requestOffers.allow(offer.id)
         #expect(await runs.next()?.reports.last?.hasSuffix("it was opened only to watch") == true)
         let new = try #require(remoteTabs(session).last { $0.id != tab.id })

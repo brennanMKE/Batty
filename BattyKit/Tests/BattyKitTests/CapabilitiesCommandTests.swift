@@ -179,14 +179,14 @@ struct CapabilitiesCommandTests {
         }
     }
 
-    @Test func exitCodeTableHasExactlyFifteenEntries() {
+    @Test func exitCodeTableHasExactlySixteenEntries() {
         // 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 64 — the full vocabulary (8 is the
         // awaiting-confirmation code; 9 and 10 are the wait outcomes; 13 says that nothing was done) — plus
-        // the remote limit code and `awaitingUser` (12), listed in both variants
+        // the remote limit code, `awaitingUser` (12) and `partlyDone` (14), listed in both variants
         // with the `remoteTerminals` flag. A future code added to XPCExitCode should
         // grow this list, so this count is meant to be revisited
         // deliberately, not silently pass.
-        #expect(CapabilitiesCommand.buildPayload().exitCodes.count == 15)
+        #expect(CapabilitiesCommand.buildPayload().exitCodes.count == 16)
         #expect(CapabilitiesCommand.exitCodes(flags: FeatureFlags(sharedProjectImages: false)).count == 13)
     }
 

@@ -7,6 +7,8 @@ import SwiftUI
 nonisolated struct PaneNotice: Equatable {
     let message: String
     var command: String?
+    /// Nil for the usual limit.
+    var lineLimit: Int?
 
     var text: String { command.map { "\(message) \($0)" } ?? message }
 }
@@ -22,7 +24,7 @@ struct PaneNoticeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(notice.message)
-                .lineLimit(notice.command == nil ? 2 : 5)
+                .lineLimit(notice.lineLimit ?? (notice.command == nil ? 2 : 5))
                 .truncationMode(.tail)
             if let command = notice.command {
                 // The joiners keep a line from ending between a dash and its option's name.

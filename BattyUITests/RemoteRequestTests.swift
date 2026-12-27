@@ -108,7 +108,7 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
 
     // MARK: - Another terminal
 
-    private static let show: [String: any Sendable] = ["id": worker, "reason": "The build needs you"]
+    private static let show: [String: any Sendable] = ["ids": [worker], "reason": "The build needs you"]
 
     @MainActor
     private func workerChip(in app: XCUIApplication) -> XCUIElement {

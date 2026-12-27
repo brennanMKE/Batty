@@ -40,11 +40,12 @@ struct RemoteRequestQuestionViewTests {
         private let drawn = Drawn()
 
         init(_ rows: [Row], requester: String? = "claude", action: RemoteRequestQuestion.Action = .allow, tabTitle: String? = nil, note: String? = nil,
-             title: String = "A program on cameron wants to change this Session", kind: RemoteRequestQuestion.Kind = .change) {
+             title: String = "A program on cameron wants to change this Session", groups: [RemoteRequestQuestion.Group] = [],
+             kind: RemoteRequestQuestion.Kind = .change) {
             let offer = RemoteRequestOffer(
                 id: UUID(), serverName: "cameron", requester: requester,
                 question: RemoteRequestQuestion(sessionID: UUID(), tabTitle: tabTitle, title: title,
-                                                rows: rows, note: note, action: action, kind: kind).cleaned)
+                                                rows: rows, groups: groups, note: note, action: action, kind: kind).cleaned)
             host = NSHostingView(rootView: Probe(question: RemoteRequestQuestionView(offer: offer, paneID: UUID()) { _ in }, drawn: drawn))
             window = OffscreenTestWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize),
                                          styleMask: [.borderless], backing: .buffered, defer: false)
@@ -240,7 +241,7 @@ struct RemoteRequestQuestionViewTests {
     }
 
     private func hosted(_ question: RemoteRequestQuestion) -> Hosted {
-        Hosted(question.rows, note: question.note, title: question.title, kind: question.kind)
+        Hosted(question.rows, note: question.note, title: question.title, groups: question.groups, kind: question.kind)
     }
 
     @Test func aShowQuestionDrawsEveryFact() async throws {
@@ -280,5 +281,78 @@ struct RemoteRequestQuestionViewTests {
             #expect(hosted.shows(shown), "\(shown)")
         }
         #expect(RemoteRequestQuestionView.moreNote(count: 7) == "7 changes. Scroll to see all of them.")
+    }
+
+    // MARK: - Showing several terminals
+
+    /// Terminals named `names`, each with its number in its folder.
+    private func severalQuestion(_ names: [String], reason: String = "they wait for your approval") async throws -> RemoteRequestQuestion {
+        let fixture = ProgramShowFixture()
+        let ids = names.indices.map { "t\($0)" }
+        fixture.serve(zip(ids, names).map { id, name in
+            ProgramShowFixture.terminal(id, folder: "/srv/\(id)", command: "run \(id)", description: name, parent: "asking")
+        })
+        try await fixture.ask(["ids": .array(ids.map { .string($0) }), "placement": .string("right"), "reason": .string(reason)])
+        return try #require(fixture.question)
+    }
+
+    @Test func eachTerminalsFactsAreInItsBlock() async throws {
+        let hosted = hosted(try await severalQuestion(["Claude", "Claude"]))
+        let titles = hosted.texts.filter { $0.text == "Claude" }.map(\.frame)
+        try #require(titles.count == 2)
+        for (index, title) in titles.enumerated() {
+            let number = try #require(hosted.frame(of: "\(index + 1)"))
+            #expect(abs(number.midY - title.midY) < 4 && number.maxX <= title.minX)
+            for fact in ["run t\(index)", "/srv/t\(index)"] {
+                let frame = try #require(hosted.frame(of: fact))
+                #expect(frame.minY >= title.maxY - 1, "\(fact)")
+                if index == 0 { #expect(frame.maxY <= titles[1].minY, "\(fact)") }
+            }
+        }
+        #expect(RemoteRequestQuestionView.spokenRow(.init(label: "You can", before: nil, after: "Type in it"), of: "Claude: api") == "Claude: api, You can: Type in it")
+    }
+
+    @Test(arguments: [2, 5, 8])
+    func fiveAndEightFitOrSayThatThereIsMore(count: Int) async throws {
+        let question = try await severalQuestion((0..<count).map { "Claude: \($0)" })
+        let hosted = hosted(question)
+        let note = "\(count) terminals. Scroll to see all of them."
+        if hosted.scrollView == nil {
+            #expect(!hosted.texts.contains { $0.text == note })
+            for index in 0..<count { #expect(hosted.shows("Claude: \(index)") && hosted.shows("/srv/t\(index)")) }
+        } else {
+            #expect(hosted.shows(note))
+        }
+        #expect((hosted.scrollView == nil) == (count == 2))
+        #expect(hosted.host.bounds.height < 760)
+    }
+
+    @Test func opensAndReasonAreOutsideTheScrollArea() async throws {
+        let reason = String(repeating: "W", count: 200)
+        let hosted = hosted(try await severalQuestion((0..<8).map { "Claude: \($0)" }, reason: reason))
+        let scroll = try #require(hosted.scrollView)
+        let scrollBottom = hosted.host.bounds.height - scroll.convert(scroll.bounds, to: nil).minY
+        for text in ["8 terminals. Scroll to see all of them.", "Opens", "In 8 new Panes to the right, one below the other", "The program says", reason, "Allow"] {
+            #expect(hosted.shows(text), "\(text)")
+            #expect(try #require(hosted.frame(of: text)).minY >= scrollBottom - 1, "\(text)")
+        }
+    }
+
+    @Test func aLongNameHidesNoOtherTerminal() async throws {
+        let hosted = hosted(try await severalQuestion([String(repeating: "W", count: 9_000), "Claude: api"]))
+        let second = try #require(hosted.frame(of: "Claude: api"))
+        #expect(!second.isEmpty)
+        if hosted.scrollView != nil { #expect(hosted.shows("2 terminals. Scroll to see all of them.")) }
+        let long = try #require(hosted.texts.first { $0.text.hasPrefix("WWW") })
+        #expect(long.text.unicodeScalars.count <= 120 && long.frame.maxY <= second.minY)
+        #expect(hosted.shows("In 2 new Panes to the right, one below the other") && hosted.shows("Don't Allow"))
+    }
+
+    @Test func oneTerminalLooksAsBefore() async throws {
+        let question = try await showQuestion()
+        #expect(question.groups.isEmpty)
+        #expect(question.rows.map(\.label) == ["Terminal", "Runs", "Folder", "Started", "Opens", "You can", "The program says"])
+        #expect(hosted(question).host.fittingSize.width == RemoteRequestQuestionView.width)
+        #expect(hosted(try await severalQuestion(["a", "b"])).host.fittingSize.width == RemoteRequestQuestionView.groupsWidth)
     }
 }

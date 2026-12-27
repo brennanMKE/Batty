@@ -119,7 +119,7 @@ struct CapabilitiesCommand: ParsableCommand {
                     CapabilitiesExitCodePayload(code: code.code, meaning: "\(code.meaning) \($0)")
                 } ?? code
             }
-            codes.append(CapabilitiesPayload.awaitingUserExitCode)
+            codes += [CapabilitiesPayload.awaitingUserExitCode, CapabilitiesPayload.partlyDoneExitCode]
         }
         return codes.sorted { $0.code < $1.code }
     }

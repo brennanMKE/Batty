@@ -18,12 +18,15 @@ protocol ChannelCommand: ParsableCommand {
     nonisolated func channelText(_ answer: ChannelAnswer) -> [String]?
     /// What the answer leaves out, one sentence each, without a final period.
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String]
+    /// The exit code of an answer that is `ok`.
+    nonisolated func channelExitCode(_ answer: ChannelAnswer) -> Int32
     /// What to do about a failure, a whole sentence; nil when there is nothing to add.
     nonisolated func channelHint(_ failure: RemoteChannelClient.Failure) -> String?
 }
 
 extension ChannelCommand {
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { [] }
+    nonisolated func channelExitCode(_ answer: ChannelAnswer) -> Int32 { 0 }
     nonisolated func channelHint(_ failure: RemoteChannelClient.Failure) -> String? { nil }
 }
 
@@ -151,6 +154,8 @@ nonisolated enum RemoteChannelClient {
             let names = ignored.map { "`\($0)`" }.joined(separator: ", ")
             report("\(prefix)Batty on \(answer.mac ?? "the Mac showing this terminal") doesn't know \(names) and skipped \(ignored.count == 1 ? "it" : "them")")
         }
+        let code = command.channelExitCode(answer)
+        if code != 0 { throw ExitCode(code) }
     }
 
     /// Asks which verbs the Batty showing the terminal takes.

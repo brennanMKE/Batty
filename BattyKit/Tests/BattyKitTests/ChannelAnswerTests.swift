@@ -109,7 +109,22 @@ nonisolated struct ChannelAnswerTests {
         case .sessionMute, .sessionUnmute:
             #expect(try roundTrip(ChannelMuteEdit(sessionID: ChannelFixture.session, muted: true, changed: true)))
         case .terminalShow:
-            #expect(try roundTrip(ChannelTerminalShown(terminalID: "t1", tabID: ChannelFixture.tab, paneID: ChannelFixture.session, role: "observer", changed: true)))
+            #expect(try roundTrip(ChannelTerminalsShown(terminals: [
+                .init(terminalID: "t1", tabID: ChannelFixture.tab, paneID: ChannelFixture.session, role: "observer", isNew: true),
+                .init(terminalID: "t2", notShown: .ended, message: "that terminal has ended"),
+            ])))
+        }
+    }
+
+    @Test func theLongestShowAnswerFits() throws {
+        let ids = (0..<ChannelLimits.shownTerminals).map { "\($0)" + String(repeating: "x", count: ChannelLimits.terminalID - 1) }
+        for terminals in [
+            ids.map { ChannelTerminalsShown.Terminal(terminalID: $0, tabID: ChannelFixture.tab, paneID: ChannelFixture.session, role: "controller", isNew: true) },
+            ids.map { .init(terminalID: $0, notShown: .unknownKind, message: String(repeating: "x", count: 200)) },
+        ] {
+            let answer = ChannelAnswer(id: ChannelFixture.id, status: .ok, result: try ChannelJSON(encoding: ChannelTerminalsShown(terminals: terminals)),
+                                       app: "Batty Beta/1.6.10", mac: String(repeating: "m", count: 253))
+            #expect(try ChannelAnswer.decode(answer.encoded()).result(as: ChannelTerminalsShown.self)?.terminals == terminals)
         }
     }
 

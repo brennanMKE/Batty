@@ -26,9 +26,10 @@ nonisolated struct RemoteAgreedTabTests {
 
     static func harness(
         _ request: RemoteTerminalRequest = .attach(terminalID: "t1", role: .controller), _ list: [TerminalInfo] = [theirs()],
-        offered: Bool = true, controls: RemoteControlRegistry? = nil, isAgreed: Bool = true, toControl: Bool = false
+        offered: Bool = true, controls: RemoteControlRegistry? = nil, isAgreed: Bool = true, toControl: Bool = false,
+        moves: Bool = false
     ) -> Harness {
-        let harness = Harness(request: request, controls: controls, isAgreed: isAgreed, isAgreedToControl: toControl)
+        let harness = Harness(request: request, controls: controls, isAgreed: isAgreed, isAgreedToControl: toControl, movesControlHere: moves)
         harness.channel.reply(Base.serving(list, capabilities: offered ? Base.offered : []))
         return harness
     }
@@ -123,6 +124,98 @@ nonisolated struct RemoteAgreedTabTests {
         let harness = Self.harness(controls: controls)
         let open = try await harness.start()
         #expect(open.role == .observer)
+        #expect(tabHere.yieldCount == 0)
+        withExtendedLifetime(tabHere) {}
+    }
+
+    // MARK: - Moving control from a Tab here (#1330)
+
+    /// A registry with a Tab here that controls `t1`.
+    private static func held() -> (RemoteControlRegistry, FakeControlHolder) {
+        let controls = RemoteControlRegistry()
+        let tabHere = FakeControlHolder(Base.claim("t1"))
+        controls.register(tabHere)
+        return (controls, tabHere)
+    }
+
+    /// Also when the server has that Tab's stream without a name.
+    @Test(arguments: [false, true])
+    func aMoveTakesControlFromTheTabHere(isListed: Bool) async throws {
+        let (controls, tabHere) = Self.held()
+        let harness = Self.harness(.attach(terminalID: "t1", role: .controller), [isListed ? Self.controlledWithThisKey : Self.theirs()],
+                                   controls: controls, toControl: true, moves: true)
+        let open = try await harness.start()
+        #expect(open.role == .controller)
+        #expect(open.ifUncontrolled)
+        #expect(tabHere.yieldCount == 1)
+        withExtendedLifetime(tabHere) {}
+    }
+
+    @Test func withoutIfUncontrolledAMoveYieldsNothing() async throws {
+        let (controls, tabHere) = Self.held()
+        let harness = Self.harness(offered: false, controls: controls, toControl: true, moves: true)
+        #expect(try await harness.start().role == .observer)
+        #expect(tabHere.yieldCount == 0)
+        withExtendedLifetime(tabHere) {}
+    }
+
+    /// Another device came first.
+    @Test func aMoveRefusedByTheServerWatches() async throws {
+        let (controls, tabHere) = Self.held()
+        let harness = Self.harness(controls: controls, toControl: true, moves: true)
+        let first = try await harness.start()
+        #expect(first.ifUncontrolled)
+        first.events(.ended(.controlled, terminal: nil))
+        let second = try await harness.nextOpen()
+        #expect(second.role == .observer)
+        second.events(.frame(.replayEnd))
+        #expect(harness.bridge.persistedRecord?.role == .observer)
+        withExtendedLifetime(tabHere) {}
+    }
+
+    /// The Tab that yielded may be asking for control at that moment, in a reconnect of its own. It
+    /// was here first, but the new Tab's claim counts already.
+    @Test func aMovedControlCountsBeforeTheFirstReplay() async throws {
+        let controls = RemoteControlRegistry()
+        let earlier = Self.harness(controls: controls)
+        let live = try await controlling(earlier)
+        let later = Self.harness(controls: controls, toControl: true, moves: true)
+        #expect(try await later.start().ifUncontrolled)
+        #expect(earlier.bridge.controlClaim == nil)
+        #expect(later.bridge.controlClaim == Base.claim("t1"))
+        #expect(controls.deciding(pin: Base.claim("t1").pin, terminalID: "t1", for: earlier.bridge) { $0 })
+        #expect(try await reopenAfterDrop(earlier, live).role == .observer)
+        #expect(later.bridge.controlClaim == Base.claim("t1"))
+    }
+
+    /// A Tab here that takes control back keeps it: after a drop, also one before the first replay
+    /// ended, and after a relaunch.
+    @Test(arguments: [true, false], [true, false])
+    func aMoveIsOnlyForTheFirstAttach(wasHeldAtFirst: Bool, wasLive: Bool) async throws {
+        let (controls, tabHere) = Self.held()
+        if !wasHeldAtFirst { tabHere.controlClaim = nil }
+        let harness = Self.harness(controls: controls, toControl: true, moves: true)
+        let first = try await harness.start()
+        #expect(first.role == .controller)
+        if wasLive { first.events(.frame(.replayEnd)) }
+        let yields = tabHere.yieldCount
+        #expect(yields == (wasHeldAtFirst ? 1 : 0))
+        tabHere.controlClaim = Base.claim("t1")
+        #expect(try await reopenAfterDrop(harness, first).role == .observer)
+        #expect(tabHere.yieldCount == yields)
+
+        let record = try #require(harness.bridge.persistedRecord)
+        let restored = Self.harness(.restore(terminalID: record.terminalID, savedRole: .controller), controls: controls,
+                                    isAgreed: record.agreed, toControl: record.agreedToControl, moves: true)
+        #expect(try await restored.start().role == .observer)
+        #expect(tabHere.yieldCount == yields)
+        withExtendedLifetime(tabHere) {}
+    }
+
+    @Test func withoutTheAgreementNothingMoves() async throws {
+        let (controls, tabHere) = Self.held()
+        let harness = Self.harness(.attach(terminalID: "t1", role: .controller), controls: controls, isAgreed: false, moves: true)
+        #expect(try await harness.start().role == .controller)
         #expect(tabHere.yieldCount == 0)
         withExtendedLifetime(tabHere) {}
     }

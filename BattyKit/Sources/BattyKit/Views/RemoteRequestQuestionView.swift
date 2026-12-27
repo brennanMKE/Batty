@@ -15,6 +15,9 @@ struct RemoteRequestQuestionView: View {
 
     static let width: CGFloat = 340
     static let maxRowsHeight: CGFloat = 320
+    /// With a block for each of several terminals.
+    static let groupsWidth: CGFloat = 420
+    static let maxGroupsHeight: CGFloat = 400
 
     static let labelWidth: CGFloat = 72
 
@@ -32,6 +35,11 @@ struct RemoteRequestQuestionView: View {
         return value.isEmpty ? emptyValue : value
     }
 
+    /// `title`: the terminal that the row is about, when the question is about several.
+    static func spokenRow(_ row: RemoteRequestQuestion.Row, of title: String?) -> String {
+        title.map { "\($0), \(spokenRow(row))" } ?? spokenRow(row)
+    }
+
     static func spokenRow(_ row: RemoteRequestQuestion.Row) -> String {
         let after = shownValue(row.after, isAutomatic: row.isAutomatic)
         guard let before = row.before else { return "\(row.label): \(after)" }
@@ -46,6 +54,18 @@ struct RemoteRequestQuestionView: View {
         case (.change, _): String(localized: "\(count) changes. Scroll to see all of them.")
         case (.show, _): String(localized: "\(count) lines. Scroll to see all of them.")
         }
+    }
+
+    /// As `moreNote(count:kind:)`, for blocks.
+    static func moreTerminalsNote(count: Int) -> String {
+        String(localized: "\(count) terminals. Scroll to see all of them.")
+    }
+
+    private var hasGroups: Bool { !offer.question.groups.isEmpty }
+
+    private var moreNote: String {
+        hasGroups ? Self.moreTerminalsNote(count: offer.question.groups.count)
+            : Self.moreNote(count: offer.question.rows.count, kind: offer.question.kind)
     }
 
     static func settingsNote(server: String) -> String {
@@ -73,14 +93,14 @@ struct RemoteRequestQuestionView: View {
                 .accessibilityElement(children: .combine)
                 .clipped()
             }
-            HeightCap(maxHeight: Self.maxRowsHeight) {
+            HeightCap(maxHeight: hasGroups ? Self.maxGroupsHeight : Self.maxRowsHeight) {
                 // Which one fits is decided in layout, so no state is written from geometry.
                 ViewThatFits(in: .vertical) {
-                    rows
+                    details
                     VStack(alignment: .leading, spacing: 8) {
-                        ScrollView { rows }
+                        ScrollView { details }
                         Label {
-                            drawn(Self.moreNote(count: offer.question.rows.count, kind: offer.question.kind))
+                            drawn(moreNote)
                         } icon: {
                             Image(systemName: "arrow.up.arrow.down")
                         }
@@ -91,6 +111,11 @@ struct RemoteRequestQuestionView: View {
             }
             // Stacked combining marks draw outside their line; keep them off Batty's own words.
             .clipped()
+            if hasGroups {
+                Divider()
+                rows(offer.question.rows)
+                    .clipped()
+            }
             if let note = offer.question.note {
                 drawn(note)
                     .font(.callout)
@@ -123,15 +148,40 @@ struct RemoteRequestQuestionView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
-        .frame(width: Self.width)
+        .frame(width: hasGroups ? Self.groupsWidth : Self.width)
         // Without a container the identifier replaces those of the controls inside.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("remote-request.\(paneID)")
     }
 
-    private var rows: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(offer.question.rows.enumerated()), id: \.offset) { _, row in
+    /// What can be too long to fit.
+    @ViewBuilder
+    private var details: some View {
+        if hasGroups { groups } else { rows(offer.question.rows) }
+    }
+
+    private var groups: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(Array(offer.question.groups.enumerated()), id: \.offset) { index, group in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    drawn("\(index + 1)")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 6) {
+                        value(group.title)
+                            .fontWeight(.semibold)
+                            .accessibilityAddTraits(.isHeader)
+                        rows(group.rows, of: group.title)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func rows(_ rows: [RemoteRequestQuestion.Row], of title: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: title == nil ? 8 : 4) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     label(row.label)
                         .fixedSize(horizontal: false, vertical: true)
@@ -146,7 +196,7 @@ struct RemoteRequestQuestionView: View {
                     }
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Self.spokenRow(row))
+                .accessibilityLabel(Self.spokenRow(row, of: title))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -354,13 +404,41 @@ private func previewShow(_ access: String, command: String = "/bin/zsh -lic clau
             sessionID: UUID(), title: "A program on cameron wants to show another terminal",
             rows: rows.map { .init(label: $0.0, before: nil, after: $0.1) },
             note: "Closing the new Tab doesn't end the terminal. Check what it shows before you type a password or approve anything.",
-            action: .allow, kind: .show(terminalID: "t1"))),
+            action: .allow, kind: .show(terminalIDs: ["t1"]))),
         paneID: UUID()) { _ in }
 }
 
 #Preview("Show a terminal to type in") { previewShow("Type in it", reason: "wants to edit files outside its folder") }
 
 #Preview("Show a terminal to watch") { previewShow("Only watch it: another device controls it", reason: nil) }
+
+private func previewShowSeveral(_ count: Int) -> RemoteRequestQuestionView {
+    let names = ["Claude: website", "Claude: api", "Codex: docs", "Claude: tests", "Claude: release", "zsh", "Claude: help", "t-6a7b8c9d"]
+    let access = ["Type in it", "Type in it. Control moves here from another Tab on this Mac.", "Only watch it: another device controls it"]
+    let groups = names.prefix(count).enumerated().map { index, name -> RemoteRequestQuestion.Group in
+        if index == 7 { return .init(title: name, rows: [.init(label: "Not shown", before: nil, after: "It has ended")]) }
+        return .init(title: name, rows: [
+            ("You can", access[index % access.count]), ("Says it runs", "/bin/zsh -lic claude"), ("Folder", "~/Developer/website"),
+            ("Started", "Dec 27 at 2:02 PM, from this terminal"),
+        ].map { .init(label: $0.0, before: nil, after: $0.1) })
+    }
+    let opened = min(count, 7)
+    return RemoteRequestQuestionView(
+        offer: RemoteRequestOffer(id: UUID(), serverName: "cameron", requester: "claude", question: RemoteRequestQuestion(
+            sessionID: UUID(), title: "A program on cameron wants to show \(opened) terminals",
+            rows: [.init(label: "Opens", before: nil, after: "In \(opened) new Panes to the right, one below the other"),
+                   .init(label: "The program says", before: nil, after: "\(opened) agents wait for your approval")],
+            groups: groups,
+            note: "Closing a Pane doesn't end its terminal. Check what each one shows before you type a password or approve anything.",
+            action: .allow, kind: .show(terminalIDs: Array(names.prefix(count))))),
+        paneID: UUID()) { _ in }
+}
+
+#Preview("Show two terminals") { previewShowSeveral(2) }
+
+#Preview("Show five terminals") { previewShowSeveral(5) }
+
+#Preview("Show seven of eight terminals") { previewShowSeveral(8) }
 
 #Preview("Show, longest command and reason") {
     previewShow("Type in it", command: String(repeating: "W", count: 99) + "\u{2026}" + String(repeating: "W", count: 99), reason: String(repeating: "please ", count: 28))

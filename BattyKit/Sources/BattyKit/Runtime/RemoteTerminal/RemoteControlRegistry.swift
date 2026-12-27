@@ -8,7 +8,8 @@ nonisolated struct RemoteControlClaim: Sendable, Equatable {
     var terminalID: String
     /// Still probing, before its first replay: a restore, or the first attach
     /// of a Tab the user allowed for another program's terminal or of one on
-    /// a running Project's terminal.
+    /// a running Project's terminal. Not once control moved here from another
+    /// Tab, which the user agreed to.
     var restoring: Bool
 }
 

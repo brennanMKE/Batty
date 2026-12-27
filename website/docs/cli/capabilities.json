@@ -58,6 +58,10 @@
       "meaning" : "Batty was busy and didn't start the request in time. Nothing was done; try again."
     },
     {
+      "code" : 14,
+      "meaning" : "terminal show only: some of the terminals are shown and some aren't; the output says which and why."
+    },
+    {
       "code" : 64,
       "meaning" : "Invalid CLI syntax (ArgumentParser usage error)."
     }
@@ -5069,8 +5073,8 @@
       "remoteTerminal" : "refused"
     },
     {
-      "abstract" : "In a remote terminal: ask the user to open another terminal of this server beside this one, in the Batty they are looking at.",
-      "agentNotes" : "For a terminal you started that needs the user. `role` observer in the reply: they can only watch it. `waiting` (exit code 12): they haven't decided yet; don't ask again at once.",
+      "abstract" : "In a remote terminal: ask the user to open other terminals of this server beside this one, in the Batty they are looking at.",
+      "agentNotes" : "For terminals you started that need the user: name them all in one call. `role` observer in the reply: they can only watch it. `notShown`: `message` says why. `waiting` (exit code 12): they haven't decided yet; don't ask again at once.",
       "aliases" : [
 
       ],
@@ -5085,20 +5089,20 @@
 
         ],
         "properties" : {
-          "id" : {
+          "ids" : {
             "cliKind" : "positional",
             "cliRequired" : true,
-            "description" : "The terminal's full id, as `belfry create` prints it.",
+            "description" : "The full ids of 1 to 8 terminals, as `belfry create` prints them.",
             "names" : [
 
             ],
-            "type" : "string"
+            "type" : "array"
           },
           "json" : {
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit JSON (terminalID, tabID, paneID, role, changed).",
+            "description" : "Emit JSON: changed, and for each of terminals its terminalID, state (opened, shown or notShown), tabID, paneID and role, or reason and message.",
             "names" : [
               "--json"
             ],
@@ -5108,7 +5112,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Open it only to watch. Without it the user can also type in it, if Batty may control it.",
+            "description" : "Open them only to watch. Without it the user can also type in each one that Batty may control.",
             "names" : [
               "--observe"
             ],
@@ -5126,7 +5130,7 @@
           "split" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Open it in a new Pane to the right or below instead of a new Tab.",
+            "description" : "Split Panes instead of opening Tabs: right stacks a Pane for each terminal on the right; down takes one terminal only.",
             "enum" : [
               "right",
               "down"
@@ -5138,7 +5142,7 @@
           }
         },
         "required" : [
-          "id"
+          "ids"
         ],
         "type" : "object"
       },

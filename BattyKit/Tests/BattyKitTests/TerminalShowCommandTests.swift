@@ -16,8 +16,8 @@ struct TerminalShowCommandTests {
     private static let prefix = "batty: remote terminal on cameron: "
     private static let answered = "\(prefix)answered by Batty on MacBook"
 
-    private static func shown(role: String = "controller", changed: Bool = true) throws -> ChannelJSON {
-        try ChannelJSON(encoding: ChannelTerminalShown(terminalID: "t-7", tabID: tab, paneID: pane, role: role, changed: changed))
+    private static func shown(_ id: String = "t-7", role: String = "controller", changed: Bool = true) throws -> ChannelJSON {
+        try ChannelJSON(encoding: ChannelTerminalsShown(terminals: [.init(terminalID: id, tabID: tab, paneID: pane, role: role, isNew: changed)]))
     }
 
     private func show(_ arguments: [String], _ transport: ScriptedChannelTransport?) throws -> ChannelDispatch {
@@ -28,14 +28,14 @@ struct TerminalShowCommandTests {
 
     @Test func terminalShowSendsWhatWasTyped() throws {
         let cases: [([String], ChannelTerminalShow)] = [
-            (["t-7"], ChannelTerminalShow(terminalID: "t-7", mode: .control, placement: .tab, reason: nil)),
+            (["t-7"], ChannelTerminalShow(terminalIDs: ["t-7"], mode: .control, placement: .tab, reason: nil)),
             (["t-7", "--observe", "--split", "right", "--reason", "asks before it deletes a folder"],
-             ChannelTerminalShow(terminalID: "t-7", mode: .observe, placement: .right, reason: "asks before it deletes a folder")),
-            (["--split=down", "--json", "A.b_c-9"], ChannelTerminalShow(terminalID: "A.b_c-9", mode: .control, placement: .down, reason: nil)),
-            (["t-7", "--reason", " \n"], ChannelTerminalShow(terminalID: "t-7", mode: .control, placement: .tab, reason: nil)),
+             ChannelTerminalShow(terminalIDs: ["t-7"], mode: .observe, placement: .right, reason: "asks before it deletes a folder")),
+            (["--split=down", "--json", "A.b_c-9"], ChannelTerminalShow(terminalIDs: ["A.b_c-9"], mode: .control, placement: .down, reason: nil)),
+            (["t-7", "--reason", " \n"], ChannelTerminalShow(terminalIDs: ["t-7"], mode: .control, placement: .tab, reason: nil)),
         ]
         for (arguments, expected) in cases {
-            let transport = ScriptedChannelTransport(result: try Self.shown())
+            let transport = ScriptedChannelTransport(result: try Self.shown(expected.terminalIDs[0]))
             _ = try show(arguments, transport)
             #expect(transport.actions == [.terminalShow(expected)], "\(arguments)")
             #expect(transport.sent.first?.limit == RemoteChannelClient.askLimit)
@@ -87,8 +87,11 @@ struct TerminalShowCommandTests {
             Issue.record("not an object")
             return
         }
-        #expect(fields["terminalID"] == .string("t-7") && fields["role"] == .string("controller") && fields["changed"] == .bool(true))
-        #expect(fields["tabID"] == .string(Self.tab.uuidString) && fields["answeredBy"] != nil)
+        #expect(fields["changed"] == .bool(true) && fields["answeredBy"] != nil)
+        #expect(fields["terminals"] == .array([.object([
+            "terminalID": .string("t-7"), "state": .string("opened"), "role": .string("controller"),
+            "tabID": .string(Self.tab.uuidString), "paneID": .string(Self.pane.uuidString),
+        ])]))
     }
 
     @Test func alreadyShownIsSaid() throws {
@@ -147,7 +150,7 @@ struct TerminalShowCommandTests {
         let codes = line.dropFirst("Exit codes: ".count).split(separator: ";").compactMap { Int32($0.split(separator: " ")[0]) }
         #expect(codes == [
             0, 1, XPCExitCode.appUnavailable, XPCExitCode.requestFailed, XPCExitCode.sessionTerminated,
-            XPCExitCode.remoteLimitReached, XPCExitCode.awaitingUser,
+            XPCExitCode.remoteLimitReached, XPCExitCode.awaitingUser, XPCExitCode.partlyDone,
         ])
         for (outcome, code) in [(RemoteChannelOutcome.noClient, 3), (.limited(anotherIsPending: true, retryAfterSeconds: 5), 11), (.limited(anotherIsPending: false, retryAfterSeconds: nil), 11)] as [(RemoteChannelOutcome, Int32)] {
             #expect(try show(["t-7"], ScriptedChannelTransport(outcome)).exitCode == code)
@@ -201,13 +204,117 @@ struct TerminalShowCommandTests {
     @Test func theToolTakesTheSameArguments() throws {
         let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolGroupsTests.remoteOn))
         let argv = try catalog.arguments(forToolName: "terminal_show", callArguments: [
-            "id": .string("t-7"), "observe": .bool(true), "split": .string("down"), "reason": .string("--json"),
+            "ids": .array([.string("t-7")]), "observe": .bool(true), "split": .string("down"), "reason": .string("--json"),
         ])
         #expect(argv == ["terminal", "show", "--observe", "--reason=--json", "--split=down", "--json", "--", "t-7"])
         #expect(try BattyCLI.parseAsRoot(argv) is TerminalShowCommand)
         let tool = try #require(catalog.tool(named: "terminal_show"))
         #expect(tool.description.contains("don't ask again at once"))
         #expect(tool.description.contains("they can only watch it"))
+    }
+
+    @Test func theToolTakesAListOfIDs() throws {
+        let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolGroupsTests.remoteOn))
+        let argv = try catalog.arguments(forToolName: "terminal_show", callArguments: [
+            "ids": .array([.string("t-1"), .string("t-2")]), "split": .string("right"),
+        ])
+        #expect(argv == ["terminal", "show", "--split=right", "--json", "--", "t-1", "t-2"])
+        #expect((try BattyCLI.parseAsRoot(argv) as? TerminalShowCommand)?.ids == ["t-1", "t-2"])
+        #expect(catalog.tool(named: "terminal_show")?.inputSchema["properties"]?["ids"]?["type"] == .string("array"))
+    }
+
+    // MARK: - Several terminals
+
+    private static let ended = ChannelTerminalsShown.Terminal(terminalID: "t-3", notShown: .ended, message: "that terminal has ended")
+
+    private static func answer(_ terminals: [ChannelTerminalsShown.Terminal]) throws -> ScriptedChannelTransport {
+        ScriptedChannelTransport(result: try ChannelJSON(encoding: ChannelTerminalsShown(terminals: terminals)))
+    }
+
+    private static func terminal(_ id: String, role: String = "controller", isNew: Bool = true) -> ChannelTerminalsShown.Terminal {
+        .init(terminalID: id, tabID: tab, paneID: pane, role: role, isNew: isNew)
+    }
+
+    @Test func severalIDsAreOneRequest() throws {
+        let transport = try Self.answer(["t-2", "t-1"].map { Self.terminal($0) })
+        let run = try show(["t-2", "t-1", "t-2", "--split", "right"], transport)
+        #expect(transport.actions == [.terminalShow(ChannelTerminalShow(terminalIDs: ["t-2", "t-1"], mode: .control, placement: .right, reason: nil))])
+        #expect(run.exitCode == 0)
+        #expect(run.output == ["t-2 \(Self.tab.uuidString)", "t-1 \(Self.tab.uuidString)"])
+        #expect(run.reports == [Self.answered])
+    }
+
+    @Test func tooManyIDsAreNotSent() throws {
+        let ids = (0..<9).map { "t-\($0)" }
+        let transport = try Self.answer([])
+        let run = try show(ids + ["--json"], transport)
+        #expect(run.exitCode == 1 && run.output.isEmpty && transport.sent.isEmpty)
+        #expect(run.reports == ["batty: at most 8 terminals at a time"])
+        _ = try show(Array(ids.prefix(8)) + ["t-0"], transport)
+        #expect(transport.sent.count == 1)
+    }
+
+    @Test func oneMalformedIDAmongSeveralSendsNothing() throws {
+        let transport = try Self.answer([])
+        #expect(try show(["t-1", "t/2"], transport).reports == ["batty: that isn't a terminal's id; give the full id, as `belfry create` prints it"])
+        #expect(transport.sent.isEmpty)
+    }
+
+    @Test func downWithSeveralIsNotSent() throws {
+        let transport = try Self.answer([Self.terminal("t-1")])
+        let run = try show(["t-1", "t-2", "--split", "down"], transport)
+        #expect(run.exitCode == 1 && transport.sent.isEmpty)
+        #expect(run.reports == ["batty: `--split down` takes one terminal; use `--split right` to stack several Panes on the right"])
+        #expect(try show(["t-1", "t-1", "--split", "down"], transport).exitCode == 0)
+    }
+
+    @Test func eachTerminalHasItsLine() throws {
+        let transport = try Self.answer([
+            Self.terminal("t-1"), Self.terminal("t-2", role: "observer"), Self.ended, Self.terminal("t-4", isNew: false),
+            Self.terminal("t-5", role: "observer", isNew: false), .init(terminalID: "t-6", notShown: .notListed, message: ChannelTerminalShow.notListedMessage),
+        ])
+        let ids = ["t-1", "t-2", "t-3", "t-4", "t-5", "t-6"]
+        let run = try show(ids, transport)
+        #expect(run.output == ["t-1", "t-2", "t-4", "t-5"].map { "\($0) \(Self.tab.uuidString)" })
+        #expect(run.reports == [Self.answered] + [
+            "t-2 was opened only to watch",
+            "t-3 isn't shown: that terminal has ended",
+            "t-4 was open already in this terminal's Session",
+            "t-5 was open already in this terminal's Session, only to watch",
+            "t-6 isn't shown: there is no such terminal, or this Mac may not see it",
+            RemoteChannelTerminal.notListedHint,
+        ].map { Self.prefix + $0 })
+        let json = try show(ids + ["--json", "--observe"], transport)
+        #expect(json.reports.map { $0.dropFirst(Self.prefix.count).prefix(3) } == ["t-3", "t-6", "Sta"])
+    }
+
+    @Test func someNotShownExitsWith14() throws {
+        #expect(XPCExitCode.partlyDone == 14)
+        for options in [[], ["--json"]] {
+            #expect(try show(["t-1", "t-3"] + options, try Self.answer([Self.terminal("t-1"), Self.ended])).exitCode == 14)
+        }
+        // One that the answer leaves out isn't shown either.
+        let run = try show(["t-1", "t-2"], try Self.answer([Self.terminal("t-1")]))
+        #expect(run.exitCode == 14 && run.reports.last == "\(Self.prefix)t-2 isn't shown: Batty didn't say why")
+    }
+
+    @Test func allShownExitsWith0AlsoWhenWatching() throws {
+        let transport = try Self.answer([Self.terminal("t-1", role: "observer"), Self.terminal("t-2", isNew: false)])
+        #expect(try show(["t-1", "t-2"], transport).exitCode == 0)
+        #expect(try show(["t-1", "t-2", "--json"], transport).exitCode == 0)
+    }
+
+    @Test func noneShownNamesEach() throws {
+        let transport = ScriptedChannelTransport(status: .failed, message: "t-1: that terminal has ended; t-2: \(ChannelTerminalShow.notListedMessage)")
+        let run = try show(["t-1", "t-2"], transport)
+        #expect(run.exitCode == 4 && run.output.isEmpty)
+        #expect(run.reports == ["batty: Batty on MacBook couldn't do it: t-1: that terminal has ended; t-2: \(ChannelTerminalShow.notListedMessage). \(RemoteChannelTerminal.notListedHint)"])
+    }
+
+    @Test func aReleasedBattyIsToldToUpdate() throws {
+        let run = try show(["t-1", "t-2"], ScriptedChannelTransport(.clientLacksChannel(app: "Batty/1.6.8")))
+        #expect(run.exitCode == 1)
+        #expect(run.reports.first?.contains("Batty 1.6.8 on the Mac showing this terminal can't take requests (it lacks batty/1). Update it.") == true)
     }
 
     // MARK: - Agent context
@@ -217,7 +324,7 @@ struct TerminalShowCommandTests {
             AgentContextNote.remoteTerminalLines(
                 context: RemoteChannelClientTests.context, cliName: "batty", hasChannel: channel, own: .prod).joined(separator: "\n")
         }
-        #expect(text(channel: true).contains("`batty terminal show <id> --reason <text>` asks them to open it beside this one."))
+        #expect(text(channel: true).contains("`batty terminal show <id> --reason <text>` asks them to open it beside this one; up to 8 ids."))
         #expect(!text(channel: false).contains("terminal show"))
     }
 }

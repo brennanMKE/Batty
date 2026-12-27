@@ -42,6 +42,12 @@
                 says in which folder the terminal is, who started it and whether you can type in it. After you click
                 Allow, it opens in a new Tab beside the asking one and doesn't take the focus. Closing that Tab doesn't end the
                 terminal. It needs Belfry 0.4.0 or later on the server, and this Batty on both Macs. (#1234)</li>
+                <li><strong>One question for all the agents that need you.</strong> An agent in a remote terminal can ask Batty
+                to show up to eight terminals of its server at once:
+                <code>batty terminal show &lt;id&gt; &lt;id&gt; &hellip; --split right</code>. The question lists each one and
+                says whether you can type in it. After you click Allow, they open in split Panes stacked on the right, ready to
+                type in. If another Tab on your Mac controls one, the question says that control moves, and that Tab goes on
+                watching. (#1330)</li>
                 <li><strong>A terminal that an agent started shows when it needs you.</strong> While it asks for you, it is
                 listed under Needs You in Remote Terminals, and the button there turns the accent color. Observe opens it to
                 watch, and Take Control lets you type. There is no bell for it. (#1235)</li>

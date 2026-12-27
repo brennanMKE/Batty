@@ -110,7 +110,7 @@ final class ProgramShowFixture {
     var openedAnywhere: Int { store.windows.flatMap(\.sessions).flatMap { $0.tree.allPanes }.flatMap(\.tabs).count - 4 }
 
     static func request(_ args: [String: ChannelJSON] = [:]) throws -> ValidatedChannelRequest {
-        let args = ["id": .string("theirs")].merging(args) { $1 }
+        let args = ["ids": ids("theirs")].merging(args) { $1 }
         return try ChannelRequest.validate(try ChannelRequest(verb: ChannelVerb.terminalShow.rawValue, args: args).encoded())
     }
 
@@ -145,8 +145,25 @@ final class ProgramShowFixture {
 
     func decline() throws { offers.decline(try #require(offers.offer).id) }
 
-    func shown(_ index: Int = 0) throws -> ChannelTerminalShown {
-        try #require(answers.indices.contains(index) ? answers[index].result(as: ChannelTerminalShown.self) : nil)
+    static func ids(_ ids: String...) -> ChannelJSON { .array(ids.map { .string($0) }) }
+
+    /// What an answer says of its only terminal.
+    func shown(_ index: Int = 0) throws -> ChannelTerminalsShown.Terminal {
+        let result = try results(index)
+        try #require(result.count == 1)
+        return result[0]
+    }
+
+    func results(_ index: Int = 0) throws -> [ChannelTerminalsShown.Terminal] {
+        let result = try #require(answers.indices.contains(index) ? answers[index].result(as: ChannelTerminalsShown.self) : nil)
+        #expect(result.changed == result.terminals.contains { $0.state == "opened" })
+        return result.terminals
+    }
+
+    /// The rows of the block at `index`, by label.
+    func block(_ index: Int) -> [String: String] {
+        guard let groups = question?.groups, groups.indices.contains(index) else { return [:] }
+        return Dictionary(groups[index].rows.map { ($0.label, $0.after) }, uniquingKeysWith: { $0 + $1 })
     }
 
     func row(_ label: String) -> String? { question?.rows.first { $0.label == label }?.after }

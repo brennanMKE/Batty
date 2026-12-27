@@ -8,57 +8,11 @@ import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+ProgramShow")
 
-/// `terminal.show`: a program in a remote terminal asks to show another terminal of the same
-/// server. The program names only an id; what the question says about the terminal comes from the
-/// server, asked when the request arrives and again on Allow.
+/// `terminal.show`: a program in a remote terminal asks to show other terminals of the same server.
+/// The program names only ids; what the question says about each terminal comes from the server,
+/// asked once for all of them when the request arrives and again on Allow.
 extension AppStateStore {
-    /// What the Tab may do, which the question says.
-    enum ShownAccess: Equatable {
-        case type
-        case watch(WatchReason?)
-
-        enum WatchReason { case otherDevice, otherTab, otherProgram, agent, signIn }
-
-        var role: TerminalRole { self == .type ? .controller : .observer }
-    }
-
-    private enum ShowRefusal: Error {
-        case notListed, ended, unknownKind, noAnswer, changed
-
-        init?(_ answer: RemoteTerminalLookup.Answer) {
-            switch answer {
-            case .noAnswer: self = .noAnswer
-            case .notListed: self = .notListed
-            case .found(let found):
-                // First, so that the other answers don't tell that there is such a terminal.
-                guard found.access.maySee(found.terminal) else { self = .notListed; return }
-                if case .exited = found.terminal.state { self = .ended; return }
-                guard found.terminal.isAttachable else { self = .unknownKind; return }
-                return nil
-            }
-        }
-
-        /// The same for a terminal that isn't there and one this Mac can't see.
-        var programText: String {
-            switch self {
-            case .notListed: ChannelTerminalShow.notListedMessage
-            case .ended: "that terminal has ended"
-            case .unknownKind: "that terminal is of a kind or in a state that this version of Batty doesn't know"
-            case .noAnswer: "couldn't ask the server about it"
-            case .changed: "that terminal isn't the one the question was about any more"
-            }
-        }
-
-        func userText(server: String) -> String {
-            switch self {
-            case .notListed: String(localized: "The terminal couldn't be opened: \(server) doesn't list it any more.")
-            case .ended: String(localized: "The terminal couldn't be opened: it has ended.")
-            case .unknownKind: String(localized: "The terminal couldn't be opened: this version of Batty doesn't know its kind.")
-            case .noAnswer: String(localized: "The terminal couldn't be opened: \(server) didn't answer.")
-            case .changed: String(localized: "The terminal wasn't opened: it isn't the one you were asked about any more.")
-            }
-        }
-    }
+    private static let noAnswerText = "couldn't ask the server about it"
 
     /// What one request leaves behind until it ends.
     @MainActor
@@ -78,8 +32,10 @@ extension AppStateStore {
         let offers = remote.requestOffers
         let (tabID, server) = (location.tab.id, remote.server)
         // Before the lookup, so that nothing is learned from the answer.
-        guard !offers.declinesShow(of: show.terminalID) else { return answer(.outcome(.declined)) }
-        if let shown = shownAlready(show.terminalID, at: location) { return answer(.outcome(.ok(shown, message: nil))) }
+        let declined = Set(show.terminalIDs.filter(offers.wasShowDeclined))
+        guard !offers.isShowPaused, declined.count < show.terminalIDs.count else { return answer(.outcome(.declined)) }
+        let known = show.terminalIDs.compactMap { knownEntry($0, declined: declined, at: location) }
+        if known.count == show.terminalIDs.count { return answer(.outcome(ProgramShowPlan.outcome(known))) }
 
         let attempt = Attempt()
         let reservation = offers.reserve(requestID: requestID, onEnd: { [weak self, weak remote] in
@@ -92,203 +48,199 @@ extension AppStateStore {
         // Every way of closing a Tab releases its terminal view.
         attempt.release = TerminalHostStore.shared.addReleaseObserver(forTabID: tabID) { [weak offers] in
             offers?.withdraw()
-            // `onEnd` won't come if the Tab goes while its terminal is opened.
+            // `onEnd` won't come if the Tab goes while its terminals are opened.
             if let release = attempt.release { TerminalHostStore.shared.removeReleaseObserver(release) }
         }
-        attempt.lookup = lookUp(show.terminalID, on: server, for: offers) { [weak self, weak offers] found in
+        attempt.lookup = lookUp(show.terminalIDs, on: server, for: offers) { [weak self, weak offers] found in
             guard let self, let offers else { return }
             // Finds the Tab again: it may be in another Session by now.
             guard !isQuitting(), let location = controllingLocation(ofTab: tabID),
                   let remote = location.tab.remote, remote.server.pin == server.pin
             else { return offers.finish(reservation, nil) }
-            if let refusal = ShowRefusal(found) { return offers.finish(reservation, .outcome(.failed(refusal.programText))) }
-            guard case .found(let found) = found else { return }
-            if let shown = shownAlready(show.terminalID, at: location) {
-                return offers.finish(reservation, .outcome(.ok(shown, message: nil)))
-            }
-            let access = shownAccess(show.mode, found, on: server)
+            guard case .found(let listing) = found else { return offers.finish(reservation, .outcome(.failed(Self.noAnswerText))) }
+            let plan = showPlan(show, listing, on: server, declined: declined, at: location)
+            guard plan.openCount > 0 else { return offers.finish(reservation, .outcome(ProgramShowPlan.outcome(plan.entries))) }
+            let change = showing(show, plan, from: location)
             guard offers.ask(
-                reservation, serverName: remote.server.name, requester: requester,
-                change: showing(show, found, access, from: location),
+                reservation, serverName: remote.server.name, requester: requester, change: change,
                 prepare: { [weak self] in
                     guard let self, let location = controllingLocation(ofTab: tabID), location.tab.remote?.server.pin == server.pin
                     else { return .gone(nil) }
-                    if let shown = shownAlready(show.terminalID, at: location) { return .done(shown) }
-                    return .change(showing(show, found, access, from: location))
+                    if let shown = openedByHand(plan, at: location) { return .done(ProgramShowPlan.result(shown)) }
+                    return .change(change)
                 })
             else { return }
-            logger.info("program show: tab=\(tabID, privacy: .public) offered")
+            logger.info("program show: tab=\(tabID, privacy: .public) offered=\(plan.openCount, privacy: .public) of=\(plan.entries.count, privacy: .public)")
             remote.requestArrived(isShowing: isShowing(location))
             guard offers.mayRing else { return }
-            attempt.bellID = recordProgramQuestion(
-                tabID: tabID, message: String(localized: "A program on \(remote.server.name) asks to show another terminal"))
+            let message = plan.openCount == 1
+                ? String(localized: "A program on \(remote.server.name) asks to show another terminal")
+                : String(localized: "A program on \(remote.server.name) asks to show \(plan.openCount) terminals")
+            attempt.bellID = recordProgramQuestion(tabID: tabID, message: message)
             if attempt.bellID != nil { offers.noteRang() }
         }
     }
 
     private func lookUp(
-        _ terminalID: String, on server: RemoteServerRef, for offers: RemoteRequestOffers,
+        _ terminalIDs: [String], on server: RemoteServerRef, for offers: RemoteRequestOffers,
         finish: @escaping @MainActor (RemoteTerminalLookup.Answer) -> Void
     ) -> RemoteTerminalLookup {
-        let lookup = RemoteTerminalLookup(terminalID: terminalID, server: server, calls: remoteCalls, clientName: belfryClientName,
+        let lookup = RemoteTerminalLookup(terminalIDs: terminalIDs, server: server, calls: remoteCalls, clientName: belfryClientName,
                                           clock: offers.clock) { [weak self] answer in
             // The account it names decides whether typing needs a sign-in.
-            if case .found(let found) = answer { self?.remoteServerDirectory.noteAccess(pin: server.pin, access: found.access) }
+            if case .found(let listing) = answer { self?.remoteServerDirectory.noteAccess(pin: server.pin, access: listing.access) }
             finish(answer)
         }
         offers.latestLookup = lookup
         return lookup
     }
 
-    /// The answer when the requesting Tab's Session shows the terminal. A Tab of another Session
-    /// is never told, not even that there is one.
-    private func shownAlready(_ terminalID: String, at location: WindowRuntime.BellLocation) -> ChannelJSON? {
+    /// The Tab of the requesting Tab's Session that shows the terminal. A program is never told of
+    /// one in another Session, not even that there is one.
+    private func shownAlready(_ terminalID: String, at location: WindowRuntime.BellLocation) -> ProgramShowPlan.Shown? {
         guard let pin = location.tab.remote?.server.pin else { return nil }
         for pane in location.session.tree.allPanes {
             for tab in pane.tabs {
                 guard let remote = tab.remote, remote.server.pin == pin, remote.terminalID == terminalID,
                       remote.connection.isConnectedOrConnecting else { continue }
                 let role = if case .live(let role) = remote.connection { role } else { tab.remoteBridge?.persistedRecord?.role ?? .observer }
-                return Self.shownAnswer(terminalID, tab: tab.id, pane: pane.id, role: role, changed: false)
+                return .init(tabID: tab.id, paneID: pane.id, role: role, title: TabTitleFormatter.chipTitle(for: tab))
             }
         }
         return nil
     }
 
-    private static func shownAnswer(_ terminalID: String, tab: UUID, pane: UUID, role: TerminalRole, changed: Bool) -> ChannelJSON? {
-        try? ChannelJSON(encoding: ChannelTerminalShown(terminalID: terminalID, tabID: tab, paneID: pane, role: role.rawValue, changed: changed))
+    /// What is known of a terminal without asking the server.
+    private func knownEntry(_ terminalID: String, declined: Set<String>, at location: WindowRuntime.BellLocation) -> ProgramShowPlan.Entry? {
+        if declined.contains(terminalID) { return .init(terminalID: terminalID, item: .refused(.declined)) }
+        return shownAlready(terminalID, at: location).map { .init(terminalID: terminalID, item: .shown($0)) }
+    }
+
+    private func showPlan(
+        _ show: ChannelTerminalShow, _ listing: RemoteTerminalLookup.Listing, on server: RemoteServerRef, declined: Set<String>,
+        at location: WindowRuntime.BellLocation
+    ) -> ProgramShowPlan {
+        let entries = show.terminalIDs.map { id -> ProgramShowPlan.Entry in
+            if let known = knownEntry(id, declined: declined, at: location) { return known }
+            let found = listing.found(id)
+            if let refusal = ShowRefusal(found) { return .init(terminalID: id, item: .refused(refusal)) }
+            guard let found else { return .init(terminalID: id, item: .refused(.notListed)) }
+            return .init(terminalID: id, item: .open(found, shownAccess(show.mode, found, on: server)))
+        }
+        let openCount = entries.count { if case .open = $0.item { true } else { false } }
+        var plan = ProgramShowPlan(entries: entries, paneCount: ProgramShowPlan.paneCount(
+            terminals: openCount, askingRows: location.tab.terminal.surfaceSize.map { Int($0.rows) }))
+        plan.needsSignIn = remoteSignInNeeded(pin: server.pin) != nil
+        return plan
+    }
+
+    /// The entries as they are now, when the user opened all that Allow would open.
+    private func openedByHand(_ plan: ProgramShowPlan, at location: WindowRuntime.BellLocation) -> [ProgramShowPlan.Entry]? {
+        guard plan.openIDs.allSatisfy({ shownAlready($0, at: location) != nil }) else { return nil }
+        return plan.entries.map { entry in
+            .init(terminalID: entry.terminalID,
+                  item: ProgramShowPlan.onAllow(entry.item, now: nil, shown: shownAlready(entry.terminalID, at: location), access: { _ in .watch(.asked) }))
+        }
     }
 
     /// Whether the new Tab may type, by the rules its first attach follows
-    /// (`RemoteTerminalBridge.probeRole`), so that the question promises no more than it gets.
+    /// (`RemoteTerminalBridge.probeRole`), so that the question promises no more than it gets. A
+    /// sign-in that typing needs is asked for after Allow, so it isn't a reason here.
     private func shownAccess(_ mode: ChannelTerminalShow.Mode, _ found: RemoteTerminalLookup.Found, on server: RemoteServerRef) -> ShownAccess {
         let (terminal, access) = (found.terminal, found.access)
-        guard mode == .control, access.permissions.contains(.controlOwn), case .device(_, let creator) = terminal.creator,
-              creator == access.deviceKeyHash else { return .watch(nil) }
-        if remoteInputOwner(pin: server.pin, terminalID: terminal.id) == .person { return .watch(.otherTab) }
+        guard mode == .control else { return .watch(.asked) }
+        guard access.permissions.contains(.controlOwn) else { return .watch(.notPermitted) }
+        guard case .device(_, let creator) = terminal.creator, creator == access.deviceKeyHash else { return .watch(.notFromHere) }
+        let isHeldHere = remoteInputOwner(pin: server.pin, terminalID: terminal.id) == .person
+        // The server first: a Tab here that lost control while it reconnects still claims it.
         switch RemoteAttachRole.control(of: terminal, myKeyHash: access.deviceKeyHash, myClient: access.clientName) {
         case .held: return .watch(.otherDevice)
-        case .mine, .otherProgram: return .watch(.otherProgram)
+        case .otherProgram: return .watch(.otherProgram)
+        // A stream without a name may be that Tab's or another program's.
+        case .mine: if !isHeldHere { return .watch(.otherProgram) }
         case .free, .own: break
         }
         // An agent types through Batty without holding control, so the server can't say so. Take
-        // Control in the new Tab takes over from it.
-        guard RemoteAgentLabels.of(terminal) == nil else { return .watch(.agent) }
-        guard found.keepsControlOfOthers else { return .watch(nil) }
-        return remoteSignInNeeded(pin: server.pin) == nil ? .type : .watch(.signIn)
+        // Control in the new Tab takes over from it. Once a Tab here did, control is the user's.
+        guard isHeldHere || RemoteAgentLabels.of(terminal) == nil else { return .watch(.agent) }
+        guard found.keepsControlOfOthers else { return .watch(.noIfUncontrolled) }
+        return isHeldHere ? .typeMovingControl : .type
     }
 
-    // MARK: - The question
-
-    private func showing(
-        _ show: ChannelTerminalShow, _ found: RemoteTerminalLookup.Found, _ access: ShownAccess, from location: WindowRuntime.BellLocation
-    ) -> PreparedProgramChange {
+    private func showing(_ show: ChannelTerminalShow, _ plan: ProgramShowPlan, from location: WindowRuntime.BellLocation) -> PreparedProgramChange {
         let (tabID, remote) = (location.tab.id, location.tab.remote)
-        let question = RemoteRequestQuestion(
-            sessionID: location.session.id,
-            title: String(localized: "A program on \(remote?.server.name ?? "") wants to show another terminal"),
-            rows: Self.showRows(show, found, access, from: remote?.terminalID, home: remote?.home),
-            note: String(localized: "Closing the new Tab doesn't end the terminal. Check what it shows before you type a password or approve anything."),
-            action: .allow,
-            kind: .show(terminalID: show.terminalID))
+        let question = plan.question(show, server: remote?.server.name ?? "", sessionID: location.session.id, asking: remote?.terminalID, home: remote?.home)
         return PreparedProgramChange(question: question) { [weak self] finish in
             guard let self, let remote else { return finish(.failed(nil)) }
-            _ = lookUp(show.terminalID, on: remote.server, for: remote.requestOffers) { [weak self] now in
-                finish(self?.openShown(show, asked: found, access, now: now, beside: tabID, on: remote.server) ?? .failed(nil))
+            let open: @MainActor (AppStateStore) -> Void = { store in
+                _ = store.lookUp(plan.openIDs, on: remote.server, for: remote.requestOffers) { [weak store] now in
+                    finish(store?.openShown(show, plan, now: now, beside: tabID, on: remote.server) ?? .failed(nil))
+                }
+            }
+            // As Take Control does. Also when the last sign-in got too old only while the question was up.
+            guard plan.opensToType, remoteSignInNeeded(pin: remote.server.pin) != nil else { return open(self) }
+            remoteSignInTask = Task { [weak self] in
+                let isSignedIn = await self?.ensureRecentSignIn(server: remote.server) ?? false
+                guard let self else {
+                    finish(.failed(nil))
+                    return false
+                }
+                // Without the sign-in they open to watch.
+                open(self)
+                return isSignedIn
             }
         }
     }
 
-    /// Every value from the server or the program stands in a row of its own. The program's reason
-    /// is last, so that it can't push a fact away.
-    static func showRows(
-        _ show: ChannelTerminalShow, _ found: RemoteTerminalLookup.Found, _ access: ShownAccess, from asking: String?, home: String?
-    ) -> [RemoteRequestQuestion.Row] {
-        let info = found.terminal
-        func row(_ label: String, _ value: String) -> RemoteRequestQuestion.Row { .init(label: label, before: nil, after: value) }
-        func cut(_ value: String?) -> String { ChannelText.shortenedInMiddle(ChannelText.clean(value ?? ""), to: 200) }
-        // Stricter than `RemoteTerminalOwnership.isOwn`: a missing name says nothing.
-        let isBattys = if case .device(_, let creator) = info.creator {
-            creator == found.access.deviceKeyHash && info.client == found.access.clientName
-        } else { false }
-        let date = info.createdAt.formatted(.dateTime.day().month(.abbreviated).hour().minute())
-        // `parent` first: such a terminal has this Mac's key too, and Belfry alone sets it.
-        let started = switch info.parent {
-        case let parent? where parent == asking: String(localized: "\(date), from this terminal")
-        case _?: String(localized: "\(date), from another terminal")
-        case nil: isBattys ? String(localized: "\(date), by Batty on this Mac") : String(localized: "\(date), by another program")
-        }
-        // Belfry has the real command only of what a device started itself. On the server the program
-        // that starts a terminal chooses the text (`belfry create --display`).
-        let isCommandKnown = if case .device = info.creator { info.parent == nil } else { false }
-        let opens = switch show.placement {
-        case .tab: String(localized: "In a new Tab beside this one")
-        case .right: String(localized: "In a new Pane to the right")
-        case .down: String(localized: "In a new Pane below")
-        }
-        let youCan = switch access {
-        case .type: String(localized: "Type in it")
-        case .watch(nil): String(localized: "Only watch it")
-        case .watch(.otherDevice?): String(localized: "Only watch it: another device controls it")
-        case .watch(.otherTab?): String(localized: "Only watch it: another Tab on this Mac controls it")
-        case .watch(.otherProgram?): String(localized: "Only watch it: another program on this Mac controls it")
-        case .watch(.agent?): String(localized: "Only watch it: an agent controls it")
-        case .watch(.signIn?): String(localized: "Only watch it: typing in it needs a new sign-in")
-        }
-        var rows = [
-            row(String(localized: "Terminal"), ChannelText.shortened(ChannelText.clean(RemoteTerminalRegistry.name(of: info)), to: ChannelLimits.tabTitle)),
-            row(isCommandKnown ? String(localized: "Runs") : String(localized: "Says it runs"), cut(info.command)),
-            row(String(localized: "Folder"), cut(info.workingDirectory.map { shownFolder($0, home: home) })),
-            row(String(localized: "Started"), started),
-            row(String(localized: "Opens"), opens),
-            row(String(localized: "You can"), youCan),
-        ]
-        if let reason = show.reason { rows.append(row(String(localized: "The program says"), reason)) }
-        return rows
-    }
-
-    private static func shownFolder(_ path: String, home: String?) -> String {
-        guard let home, home.count > 1, path == home || path.hasPrefix(home + "/") else { return path }
-        return "~" + path.dropFirst(home.count)
-    }
-
     // MARK: - After Allow
 
-    /// Opens the Tab, or nothing. By now it is the user's own action, so it goes on when the
-    /// requesting terminal's connection or control went away; not when its Tab is gone, the server's
-    /// setting became Never, or Batty is quitting.
+    /// Opens what the question said and still is so. By now it is the user's own action, so it goes
+    /// on when the requesting terminal's connection or control went away; not when its Tab is gone,
+    /// the server's setting became Never, or Batty is quitting.
     private func openShown(
-        _ show: ChannelTerminalShow, asked: RemoteTerminalLookup.Found, _ access: ShownAccess, now: RemoteTerminalLookup.Answer,
-        beside tabID: UUID, on server: RemoteServerRef
+        _ show: ChannelTerminalShow, _ plan: ProgramShowPlan, now: RemoteTerminalLookup.Answer, beside tabID: UUID, on server: RemoteServerRef
     ) -> RemoteRequestOutcome {
         guard !isQuitting(),
               RemoteHostRequestPolicyStore.programPolicy(pin: server.pin, defaults: preferences) != .never,
               let location = windows.lazy.compactMap({ $0.locate(tabID: tabID) }).first, let remote = location.tab.remote
         else { return .failed(nil) }
-        if let shown = shownAlready(show.terminalID, at: location) { return .ok(shown, message: nil) }
-
-        func refused(_ refusal: ShowRefusal) -> RemoteRequestOutcome {
-            remote.showRequestFailure(refusal.userText(server: remote.server.name))
-            return .failed(refusal.programText)
+        if let shown = openedByHand(plan, at: location) { return ProgramShowPlan.outcome(shown) }
+        guard case .found(let listing) = now else {
+            remote.showRequestFailure(plan.entries.count == 1
+                ? String(localized: "The terminal couldn't be opened: \(remote.server.name) didn't answer.")
+                : String(localized: "The terminals couldn't be opened: \(remote.server.name) didn't answer."))
+            return .failed(Self.noAnswerText)
         }
-        if let refusal = ShowRefusal(now) { return refused(refusal) }
-        guard case .found(let found) = now else { return .failed(nil) }
-        guard Self.isSameTerminal(found.terminal, asked.terminal) else { return refused(.changed) }
-
-        let role: TerminalRole = access == .type ? shownAccess(show.mode, found, on: server).role : .observer
-        var spec = remoteTabSpecFactory(remote.server, .attach(terminalID: show.terminalID, role: role))
-        // Also when somebody took control since the question: the user agreed to type.
-        spec.isAgreedToControl = access == .type
-        spec.knownDescription = found.terminal.description
-        guard let opened = showRemoteTerminal(spec, beside: tabID, placement: show.placement) else { return .failed(nil) }
-        logger.notice("program show: tab=\(tabID, privacy: .public) opened tab=\(opened.tab.id, privacy: .public) role=\(role.rawValue, privacy: .public)")
-        return .ok(Self.shownAnswer(show.terminalID, tab: opened.tab.id, pane: opened.pane.id, role: role, changed: true), message: nil)
-    }
-
-    /// What the question said and no program can change on a running terminal. Titles and folders
-    /// change by themselves.
-    private static func isSameTerminal(_ a: TerminalInfo, _ b: TerminalInfo) -> Bool {
-        a.id == b.id && a.createdAt == b.createdAt && a.creator == b.creator && a.client == b.client && a.parent == b.parent
-            && a.command == b.command
+        var entries = plan.entries.map { entry in
+            ProgramShowPlan.Entry(terminalID: entry.terminalID, item: ProgramShowPlan.onAllow(
+                entry.item, now: listing.found(entry.terminalID), shown: shownAlready(entry.terminalID, at: location),
+                access: { found in
+                    let access = shownAccess(show.mode, found, on: server)
+                    return access.types && remoteSignInNeeded(pin: server.pin) != nil ? .watch(.signIn) : access
+                }))
+        }
+        let shortfall = plan.shortfall(entries, server: remote.server.name)
+        var specs: [(index: Int, spec: RemoteTabSpec)] = []
+        for (index, entry) in entries.enumerated() {
+            guard case .open(let found, let access) = entry.item, case .open(_, let said) = plan.entries[index].item else { continue }
+            var spec = remoteTabSpecFactory(remote.server, .attach(terminalID: entry.terminalID, role: access.role))
+            // Also when somebody took control since the question: the user agreed to type.
+            spec.isAgreedToControl = said.types
+            spec.movesControlHere = access == .typeMovingControl
+            spec.knownDescription = found.terminal.description
+            specs.append((index, spec))
+        }
+        if !specs.isEmpty {
+            guard let opened = showRemoteTerminals(specs.map(\.spec), beside: tabID, placement: show.placement, paneCount: plan.paneCount)
+            else { return .failed(nil) }
+            for ((index, _), location) in zip(specs, opened) {
+                guard case .open(_, let access) = entries[index].item else { continue }
+                logger.notice("program show: tab=\(tabID, privacy: .public) opened tab=\(location.tab.id, privacy: .public) role=\(access.role.rawValue, privacy: .public)")
+                entries[index] = .init(terminalID: entries[index].terminalID, item: .shown(
+                    .init(tabID: location.tab.id, paneID: location.pane.id, role: access.role, isNew: true)))
+            }
+        }
+        if let shortfall { remote.showRequestFailure(shortfall, isList: plan.entries.count > 1) }
+        return ProgramShowPlan.outcome(entries)
     }
 }

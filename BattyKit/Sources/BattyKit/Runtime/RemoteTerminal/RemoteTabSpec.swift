@@ -33,6 +33,9 @@ public struct RemoteTabSpec {
     var isAgreed: Bool = false
     /// The agreement was to type in the terminal, not only to watch it.
     var isAgreedToControl: Bool = false
+    /// The user agreed that control moves here from another Tab of this Mac. Only for the first
+    /// attach, and never saved, so a relaunch or a reconnect takes control from no Tab.
+    var movesControlHere: Bool = false
     /// For a terminal of a running Project: the user asked only to watch it.
     var watchesRunMember: Bool = false
     /// For a terminal of a running Project: the role that the Tab had when the
