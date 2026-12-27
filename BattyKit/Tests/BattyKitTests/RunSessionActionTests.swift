@@ -308,6 +308,55 @@ struct RunSessionActionTests {
         #expect(await w.removals() == ["a"])
     }
 
+    private func mainTurn() async {
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    }
+
+    @Test func aTabThatHadEndedSaysSoBeforeItIsShown() async throws {
+        let w = try World()
+        defer { w.tearDown() }
+        var ended = Fixtures.running("a")
+        ended.state = .exited
+        let info = Self.info("t-a", state: .exited(code: 7))
+        let session = try w.attach([ended, Fixtures.running("b")], [info, Self.info("t-b")])
+        let (tab, running) = (tabs(session)[0], tabs(session)[1])
+        await mainTurn()
+        let indicator = try #require(tab.remote?.chipIndicator(title: "zsh"))
+        #expect(indicator.help == "zsh, on gordon, ended")
+        #expect(!indicator.rotates && indicator.closeHelp == nil)
+        #expect(tab.remote?.connection == .connecting)
+        #expect(running.remote?.chipIndicator(title: "zsh").rotates == true)
+        #expect(running.remote?.keepsRunningOnServer == true)
+
+        let serving = RemoteTerminalBridgeTests.serving([info], capabilities: RemoteTerminalBridgeTests.offered)
+        try #require(w.channels["t-a"]).reply { call in
+            if case .device = call { return .success(.device(RunMemberControlTests.device(["controlOwn"]))) }
+            return serving(call)
+        }
+        tab.remoteBridge?.setOnScreen(true)
+        tab.remoteBridge?.handleResize(Self.grid)
+        await tab.remoteBridge?.pendingAttach?.value
+        #expect(tab.remoteBridge?.snapshot.connection == .ended(exitCode: 7))
+        #expect(tab.remoteBridge?.snapshot.isKnownOver == false)
+    }
+
+    /// A state that a newer server adds may be one of a terminal that runs.
+    @Test(arguments: [(.exited, true), (.lost, true), (.running, false), (.unknown("paused"), false)] as [(RunSlotState, Bool)])
+    func onlyAnEndedPlaceMakesItsNewTabSayEnded(state: RunSlotState, isOver: Bool) throws {
+        let w = try World()
+        defer { w.tearDown() }
+        let session = try w.attach([Fixtures.running("a"), Fixtures.running("b")], [Self.info("t-a"), Self.info("t-b")])
+        let old = tabs(session)[0]
+        var slot = Fixtures.running("a")
+        slot.terminal = "t-new"
+        slot.state = state
+        w.store.replaceRunTab(old, on: try #require(old.remote?.server), with: slot)
+        let new = tabs(session)[0]
+        #expect(new.id != old.id && new.remote?.terminalID == "t-new")
+        #expect(new.remoteBridge?.snapshot.isKnownOver == isOver)
+        #expect(new.remoteBridge?.givesUpPlace == isOver)
+    }
+
     /// One that doesn't end keeps its place, and nothing asks for ever.
     @Test func aTerminalThatSurvivesItsEndKeepsItsPlace() async throws {
         let w = try World()

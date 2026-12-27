@@ -105,6 +105,9 @@ nonisolated struct RemoteTerminalSnapshot: Sendable, Equatable {
     var role: TerminalRole? = nil
     /// The server user's home, when a create reply showed it.
     var home: String? = nil
+    /// The server said that the terminal is over, and the Tab hasn't been shown
+    /// since. `connection` is still `.connecting`: the first showing asks again.
+    var isKnownOver = false
 }
 
 /// Joins one remote Tab's `.inMemory` surface to a Belfry stream relayed by
@@ -541,7 +544,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The user ended the terminal, in this Tab or elsewhere in this app.
     private var endAsked = false
     /// The server said that the terminal is over, and this Tab hasn't been
-    /// looked at since, so `connection` doesn't say it yet.
+    /// looked at since, so `connection` doesn't say it yet. A stream that goes
+    /// live, or a new terminal, proves it wrong or out of date.
     private var foundOver = false
     /// The terminal ended while this Tab had control, so the Tab closes by
     /// itself: whether it was on screen, or the user had ended it. Nil for any
@@ -689,7 +693,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// Every snapshot is made under the lock, so its sequence is lock order.
     private func snapshotLocked() -> RemoteTerminalSnapshot {
         sequence += 1
-        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, isNewTerminalUncertain: isNewTerminalUncertain, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: attachRefusal, trouble: troubleLocked, isSilent: isSilent && listening == .none, createWait: createWait, demotion: demotion, missedOutput: missedOutput, lostInput: lostInput, sequence: sequence, role: role, home: home)
+        return RemoteTerminalSnapshot(terminalID: terminalID, connection: connection, grid: grid, metadata: metadata, status: status, slotResolution: slotResolution, isNewTerminalUncertain: isNewTerminalUncertain, observedSlot: observedSlot, startOwnError: startOwnError, takeControlError: takeControlError, control: control, forgetError: forgetError, endedOutput: endedOutput, refusal: attachRefusal, trouble: troubleLocked, isSilent: isSilent && listening == .none, createWait: createWait, demotion: demotion, missedOutput: missedOutput, lostInput: lostInput, sequence: sequence, role: role, home: home, isKnownOver: foundOver && connection == .connecting)
     }
 
     private var troubleLocked: RemoteTabTrouble? {
@@ -2875,6 +2879,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 }
                 hasAttached = true
                 wasLive = true
+                foundOver = false
                 replayDone = true
                 if join == .rebuild {
                     liveBytesUnattached = 0
@@ -3626,6 +3631,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             // The new terminal counts its output from 0.
             listener = RemoteOutputListener()
             exitedAsController = false
+            foundOver = false
             endedOutput = nil
             endedSavedRole = nil
             readsEndedOutput = false
@@ -4035,7 +4041,14 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     func noteEndAsked(_ asked: Bool) { lock.withLock { endAsked = asked } }
 
     /// The server listed the terminal as ended when this Tab was made for it.
-    func noteFoundOver() { lock.withLock { foundOver = true } }
+    func noteFoundOver() {
+        let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
+            guard !foundOver, !closed else { return nil }
+            foundOver = true
+            return snapshotLocked()
+        }
+        if let snapshot { onStateChange(snapshot) }
+    }
 
     /// Whether the user ended the terminal, which can take a moment to exit.
     var isEndAsked: Bool { lock.withLock { endAsked } }
@@ -4294,10 +4307,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     /// True when the first attach was for listening. Then the Tab is as it was
-    /// before, nothing is shown, and the queue decides about another try.
-    /// `isOver`: the terminal ended or is gone; `.over` is also said of one that runs and isn't this Mac's.
+    /// before, nothing is drawn, and the queue decides about another try.
+    /// `isOver`: the terminal ended or is gone, which the Tab's icon says; `.over` is also said of one that runs and isn't this Mac's.
     private func listenFailed(_ outcome: RemoteListenOutcome, isOver: Bool = false, generation: Int?) -> Bool {
-        let failed = lock.withLock { () -> (@Sendable (RemoteListenOutcome) -> Void)? in
+        let failed = lock.withLock { () -> ((@Sendable (RemoteListenOutcome) -> Void)?, RemoteTerminalSnapshot?)? in
             guard isCurrentLocked(generation), listening == .opening else { return nil }
             let done = listenDone
             listening = .none
@@ -4305,11 +4318,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             restoreSavedRoleLocked()
             if isOver { foundOver = true }
             if outcome == .over { tellMissedAlertsLocked() } else { missedAlertsWaitLocked() }
-            return done
+            return (done, isOver ? snapshotLocked() : nil)
         }
-        guard let failed else { return false }
+        guard let (done, snapshot) = failed else { return false }
         logger.notice("\(self.logLabel, privacy: .public) isn't listening: \(String(describing: outcome), privacy: .public)")
-        failed(outcome)
+        if let snapshot { onStateChange(snapshot) }
+        done?(outcome)
         return true
     }
 
@@ -4321,6 +4335,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             tellMissedAlertsLocked()
             listening = .on
             wasLive = true
+            foundOver = false
             replayDone = true
             restoring = false
             failures = 0

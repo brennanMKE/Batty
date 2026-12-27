@@ -57,6 +57,8 @@ public final class RemoteTabModel {
     public let requestedWorkingDirectory: String?
     public private(set) var terminalID: String?
     public private(set) var connection: RemoteConnectionState = .connecting
+    /// The terminal is over, though `connection` is `.connecting` until the Tab is shown.
+    public private(set) var isKnownOver = false
     /// The controller's grid, from `geometry`.
     public private(set) var lastGrid: TerminalGrid?
     /// The grid this Tab draws at while it observes: `lastGrid` while the
@@ -648,6 +650,8 @@ public final class RemoteTabModel {
     /// The chip's glyph, its motion and tint, the title's dimming, and the
     /// tooltips, for a chip titled `title`.
     public func chipIndicator(title: String) -> BattyTabChip.RemoteIndicator {
+        // The exit code isn't known yet, and nothing here says it.
+        let connection = isKnownOver ? .ended(exitCode: 0) : connection
         let (symbol, dimmed, rotates, titleDimmed, tint): (String, Bool, Bool, Bool, BattyTabChip.RemoteIndicator.Tint) = switch connection {
         case .live(.controller): (agent == nil ? "network" : "person.fill", false, false, false, .secondary)
         case .live(.observer), .live(.unknown): ("eye", false, false, false, .secondary)
@@ -664,8 +668,8 @@ public final class RemoteTabModel {
     }
 
     /// Whether the terminal still runs on its server once this Tab closes:
-    /// live, connecting, reconnecting or unreachable.
-    public var keepsRunningOnServer: Bool { isConnectedOrConnecting }
+    /// live, connecting, reconnecting or unreachable, and not known to be over.
+    public var keepsRunningOnServer: Bool { isConnectedOrConnecting && !isKnownOver }
 
     /// Calls `body` once, from a later `apply`, with the terminal id as soon
     /// as it is known, or with nil if the Tab gives up first. A caller that
@@ -739,6 +743,7 @@ public final class RemoteTabModel {
         }
         if lastGrid != snapshot.grid { lastGrid = snapshot.grid }
         if metadata != snapshot.metadata { metadata = snapshot.metadata }
+        if isKnownOver != snapshot.isKnownOver { isKnownOver = snapshot.isKnownOver }
         if home != snapshot.home { home = snapshot.home }
         if status != snapshot.status { status = snapshot.status }
         isNewTerminalUncertain = snapshot.isNewTerminalUncertain

@@ -1851,6 +1851,15 @@ nonisolated extension RemoteTerminalBridgeTests {
         #expect(harness.channel.opens.buffered.isEmpty)
     }
 
+    @Test func theNewTerminalOfStartOwnIsNotOver() async throws {
+        let (harness, _) = try await Self.observingTheirs()
+        harness.bridge.noteFoundOver()
+        #expect(harness.bridge.givesUpPlace)
+        harness.bridge.startOwn(Self.slot, onCreated: { _ in })
+        #expect(!harness.bridge.snapshot.isKnownOver)
+        #expect(!harness.bridge.givesUpPlace)
+    }
+
     @Test func startOwnCreatesWithTheSlotLabelsAndAttachesAsController() async throws {
         let (harness, _) = try await Self.observingTheirs()
         let ids = LockedTerminalIDs()

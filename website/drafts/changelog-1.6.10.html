@@ -90,6 +90,9 @@
                 <li><strong>Remote Tabs come back when their server does.</strong> When a server was away for more than half a
                 minute, its Tabs waited for a change of network or <strong>Try Again</strong>. Now they reconnect by themselves
                 within a minute or two of its return. (#1281)</li>
+                <li><strong>A remote Tab whose terminal has ended says so before you look at it.</strong> After Batty was
+                reopened, or a running Project attached, its icon went on turning as if it were connecting until you clicked the
+                Tab. (#1303)</li>
                 <li><strong>A remote Tab says within seconds that its server isn't answering.</strong> A frozen server, or a
                 connection that died while the Mac slept, used to look live while your keys went nowhere. What you type is still
                 sent once the server goes on, and a dead connection is replaced. A server's views reconnect too. (#0921)</li>
@@ -146,6 +149,8 @@
                 <li><strong>What rang while Batty was closed is in the Bell Feed when you open it.</strong> Each Tab has one row with
                 its last notification, or a bell, and the time it rang; one macOS notification stands for all of them. Local
                 terminals need the helper of this version, so the first update to it doesn't have them yet. (#1008)</li>
+                <li><strong>A restored Tab never shows its screen twice.</strong> That could happen when the connection to the
+                terminal helper dropped and came back at the moment you first looked at the Tab. (#1302)</li>
                 <li><strong>“Needs your permission” right after “Done” isn't lost.</strong> Of two notifications that a program
                 sent within a second, only the first arrived. Now all do, up to five in five seconds, and the last one always.
                 With <strong>Keep terminals running when Batty quits</strong> off, it stays as it was. (#1174)</li>

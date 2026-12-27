@@ -605,6 +605,25 @@ struct RemoteTabChipTests {
         #expect(model(.ended(exitCode: 0)).chipIndicator(title: "zsh").closeHelp == nil)
         #expect(model(.stopped(.gone)).chipIndicator(title: "zsh").closeHelp == nil)
     }
+
+    /// Nobody has looked at it yet, so it is still "connecting" (#1303).
+    @Test func aTabKnownToBeOverSaysEnded() {
+        let known = model(.connecting)
+        let turning = known.chipIndicator(title: "zsh")
+        #expect(turning.rotates && turning.closeHelp != nil && known.keepsRunningOnServer)
+
+        known.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .connecting, isKnownOver: true))
+        let ended = known.chipIndicator(title: "zsh")
+        #expect(ended == model(.ended(exitCode: 0)).chipIndicator(title: "zsh"))
+        #expect(ended.systemImage == "stop.circle" && !ended.rotates && ended.closeHelp == nil)
+        #expect(ended.help == "zsh, on gordon, ended")
+        #expect(!known.keepsRunningOnServer)
+        #expect(known.connection == .connecting)
+
+        known.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .connecting))
+        #expect(known.chipIndicator(title: "zsh") == turning)
+        #expect(known.keepsRunningOnServer)
+    }
 }
 
 @MainActor

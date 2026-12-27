@@ -792,7 +792,7 @@ public struct PaneView: View {
 
         Divider()
 
-        Button(tab.remote?.isConnectedOrConnecting == true ? "Disconnect" : "Close Tab") {
+        Button(WindowRuntime.closeTitle(of: tab)) {
             if let appStore {
                 appStore.requestCloseTab(id: tab.id)
             } else {

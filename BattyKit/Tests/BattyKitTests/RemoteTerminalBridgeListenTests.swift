@@ -376,7 +376,10 @@ nonisolated struct RemoteTerminalBridgeListenTests {
         open.events(.frame(.metadata(TerminalMetadata(title: "vim"))))
         open.events(.ended(reason, terminal: nil))
         #expect(await harness.outcomes.next() == outcome)
-        #expect(harness.states.buffered.isEmpty)
+        // Only a terminal that is over says so, in the Tab's icon.
+        #expect(harness.states.buffered.map(\.isKnownOver) == (reason == .gone ? [true] : []))
+        #expect(harness.bridge.snapshot.isKnownOver == (reason == .gone))
+        #expect(harness.sink.calls.isEmpty)
         #expect(harness.connection == .connecting)
         #expect(harness.clock.pendingCount == 0)
         #expect(harness.bridge.controlClaim == nil)
@@ -393,8 +396,7 @@ nonisolated struct RemoteTerminalBridgeListenTests {
         let answers: [(GatewayCallError?, [TerminalInfo], RemoteListenOutcome)] = [
             (.transport(domain: NSURLErrorDomain, code: -1001, message: "timed out"), [], .unreachable),
             (.notPaired(pin: "aa11"), [], .serverRefused),
-            (nil, [], .over),
-            (nil, [Base.info(state: .exited(code: 1))], .over),
+            // Another program's, which runs.
             (nil, [Base.info(client: "other")], .over),
         ]
         for (error, list, outcome) in answers {
@@ -404,8 +406,70 @@ nonisolated struct RemoteTerminalBridgeListenTests {
             harness.bridge.listen { [outcomes = harness.outcomes] in outcomes.put($0) }
             #expect(await harness.outcomes.next() == outcome)
             #expect(harness.states.buffered.isEmpty)
+            #expect(!harness.bridge.snapshot.isKnownOver)
             #expect(harness.channel.opens.buffered.isEmpty)
         }
+    }
+
+    @Test func aTabFoundOverSaysSoOnceAndNeverOnceClosed() {
+        let harness = Harness()
+        harness.bridge.noteFoundOver()
+        harness.bridge.noteFoundOver()
+        #expect(harness.states.buffered.map(\.isKnownOver) == [true])
+        let closed = Harness()
+        closed.bridge.close()
+        let before = closed.states.buffered.count
+        closed.bridge.noteFoundOver()
+        #expect(closed.states.buffered.count == before)
+    }
+
+    enum Over: CaseIterable { case exited, notListed, refusedAsGone }
+
+    /// Its icon says that it ended, and nothing else changes until it is shown (#1303).
+    @Test(arguments: Over.allCases)
+    func aTabFoundOverWhileItTriesToListenSaysSo(over: Over) async throws {
+        let harness = Harness(over == .exited ? [Base.info(state: .exited(code: 1))] : over == .notListed ? [] : [Base.info()])
+        if over == .refusedAsGone {
+            let open = try await harness.listen()
+            open.events(.ended(.gone, terminal: nil))
+        } else {
+            harness.bridge.start()
+            harness.bridge.listen { [outcomes = harness.outcomes] in outcomes.put($0) }
+        }
+        #expect(await harness.outcomes.next() == .over)
+        #expect(harness.states.buffered.map(\.isKnownOver) == [true])
+        #expect(harness.states.buffered.map(\.connection) == [.connecting])
+        #expect(harness.bridge.givesUpPlace)
+        #expect(harness.sink.calls.isEmpty)
+        #expect(harness.channel.opens.buffered.isEmpty)
+    }
+
+    /// What was said of it was wrong or out of date: it runs. Its first showing
+    /// connects again, and closing it leaves its place in a running Project.
+    @Test func aTabThatGoesLiveWhileItListensIsNoLongerOver() async throws {
+        let harness = Harness([Self.elsewhere])
+        harness.bridge.noteFoundOver()
+        _ = try await harness.listening("$ ")
+        #expect(harness.connection == .live(.observer))
+        #expect(!harness.bridge.givesUpPlace)
+        harness.serve([Base.info()])
+        harness.show()
+        _ = try await harness.nextOpen()
+        #expect(harness.connection == .connecting)
+        #expect(!harness.bridge.snapshot.isKnownOver)
+    }
+
+    @Test func aTabThatGoesLiveWhenShownIsNoLongerOver() async throws {
+        let harness = Harness([])
+        harness.bridge.start()
+        harness.bridge.listen { [outcomes = harness.outcomes] in outcomes.put($0) }
+        #expect(await harness.outcomes.next() == .over)
+        #expect(harness.bridge.givesUpPlace)
+        harness.serve([Base.info()])
+        harness.show()
+        try await harness.nextOpen().replay("$ ")
+        #expect(harness.connection == .live(.controller))
+        #expect(!harness.bridge.givesUpPlace)
     }
 
     // MARK: - Requests

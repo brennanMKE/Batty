@@ -181,6 +181,10 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     /// Set while the transport attaches a Tab that has a screen already
     /// (#1175): the next snapshot replaces it.
     private var replacesScreen = false
+    /// The generation whose attach was answered and drawn. The helper sends a
+    /// snapshot only as the answer to an attach, so one that comes after this
+    /// is a whole new screen and replaces the one there.
+    private var attachedGeneration: Int?
     private var awaitsScreen: Bool
     /// A restored Tab that hasn't been shown only listens: it is attached, its
     /// output is read for alerts and thrown away, and the helper keeps it for
@@ -571,6 +575,7 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         case .snapshot(let data):
             lock.withLock {
                 unconfirmedInput = nil
+                if pendingSnapshot.isEmpty, attachedGeneration == eventGeneration { replacesScreen = true }
                 hearSnapshotLocked(data, isFirst: pendingSnapshot.isEmpty)
                 pendingSnapshot.append(data)
             }
@@ -588,6 +593,9 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         case .attached:
             let wasReattaching = lock.withLock {
                 unconfirmedInput = nil
+                // Not where a snapshot is drawn: the screen can be empty here,
+                // and output drawn before the next one, which has it too.
+                attachedGeneration = eventGeneration
                 return replacesScreen
             }
             flushSnapshot(sink: sink)

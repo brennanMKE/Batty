@@ -1009,12 +1009,14 @@ public final class WindowRuntime {
     /// matching the item's disabled state in that case.
     public var closeFocusedItemTitle: String {
         guard let session = selectedSession, session.focusedPaneAnyKind.kind != .terminal else {
-            if let remote = selectedSession?.focusedPaneAnyKind.activeTab?.remote, remote.isConnectedOrConnecting {
-                return String(localized: "Disconnect")
-            }
-            return String(localized: "Close Tab")
+            return Self.closeTitle(of: selectedSession?.focusedPaneAnyKind.activeTab)
         }
         return String(localized: "Close Pane")
+    }
+
+    /// "Disconnect" only where a terminal goes on running on its server.
+    static func closeTitle(of tab: TabRuntime?) -> String {
+        tab?.remote?.keepsRunningOnServer == true ? String(localized: "Disconnect") : String(localized: "Close Tab")
     }
 
     public func requestCloseTab(id tabID: UUID) {

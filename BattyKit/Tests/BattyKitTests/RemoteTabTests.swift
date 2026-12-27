@@ -122,6 +122,20 @@ struct RemoteTabTests {
         #expect(store.windows[0].closeFocusedItemTitle == "Disconnect")
     }
 
+    @Test func aTabKnownToBeOverIsClosedAndNotCountedAsRunning() throws {
+        defer { testDefaults.tearDown() }
+        let store = makeStore()
+        let pane = store.sessions[0].tree.allPanes[0]
+        let tab = try #require(store.openRemoteTerminal(spec(), inPaneID: pane.id))
+        #expect(WindowRuntime.closeTitle(of: tab) == "Disconnect")
+        #expect(QuitConfirmation.terminalCount(store: store).remoteRunning == 1)
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .connecting, isKnownOver: true))
+        #expect(WindowRuntime.closeTitle(of: tab) == "Close Tab")
+        #expect(store.windows[0].closeFocusedItemTitle == "Close Tab")
+        #expect(QuitConfirmation.terminalCount(store: store).remoteRunning == 0)
+        #expect(WindowRuntime.remoteTerminalsKeepingRunning([tab]) == 0)
+    }
+
     @Test func aWaitingTabIsNotCountedAsRunning() throws {
         defer { testDefaults.tearDown() }
         let store = makeStore()

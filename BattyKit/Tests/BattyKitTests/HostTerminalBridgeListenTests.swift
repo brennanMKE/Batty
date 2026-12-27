@@ -257,6 +257,39 @@ nonisolated struct HostTerminalBridgeListenTests {
         #expect(harness.sink.calls.filter { $0 != .wait } == [.discard, .replay(Data("\u{1B}ca".utf8))])
     }
 
+    /// The whole reconnect happens between the first showing's decision to
+    /// attach and its attach, which the helper then answers too (#1302).
+    private func shown(whileReconnecting events: [TransportEvent], then answer: [TransportEvent]) -> [FakeSurfaceSink.Call] {
+        let harness = Harness()
+        harness.listening("a")
+        harness.transport.beforeAttach = { [unowned harness] in
+            harness.emit(.reattaching)
+            events.forEach(harness.emit)
+        }
+        harness.show()
+        answer.forEach(harness.emit)
+        #expect(harness.transport.calls.filter { $0 == .attach(harness.tabID) }.count == 2)
+        return harness.sink.calls.filter { $0 != .wait }
+    }
+
+    private static func snapshot(_ text: String) -> TransportEvent { .snapshot(Data(text.utf8)) }
+
+    @Test func aReconnectDuringTheCallThatShowsTheTabDrawsTheScreenOnce() {
+        let calls = shown(whileReconnecting: [Self.snapshot("a"), .attached], then: [Self.snapshot("a"), .attached])
+        let screen = FakeSurfaceSink.Call.replay(Data("\u{1B}ca".utf8))
+        #expect(calls == [.discard, screen, .discard, screen])
+    }
+
+    @Test func outputAfterAReconnectDuringThatCallIsDrawnOnce() {
+        let calls = shown(whileReconnecting: [.attached, .output(Data("b".utf8))], then: [Self.snapshot("b"), .attached])
+        #expect(calls == [.receive(Data("b".utf8)), .discard, .replay(Data("\u{1B}cb".utf8))])
+    }
+
+    @Test func theSecondScreenInChunksIsOneReplay() {
+        let calls = shown(whileReconnecting: [Self.snapshot("a"), .attached], then: [Self.snapshot("a"), Self.snapshot("b"), .attached])
+        #expect(calls == [.discard, .replay(Data("\u{1B}ca".utf8)), .discard, .replay(Data("\u{1B}cab".utf8))])
+    }
+
     @Test(arguments: [false, true])
     func closingOrQuittingAnswersTheQueue(quits: Bool) {
         let harness = Harness()

@@ -339,7 +339,7 @@ extension AppStateStore {
         new.restoreBackgroundOverride(tab.backgroundOverride, pendingImage: tab.pendingTabImage)
         new.projectBackgroundSeed = tab.projectBackgroundSeed
         (new.projectStartupCommand, new.startupCommandRecord, new.isAddedToRun) = (tab.projectStartupCommand, tab.startupCommandRecord, tab.isAddedToRun)
-        if slot.state != .running { new.remoteBridge?.noteFoundOver() }
+        if [.exited, .lost].contains(slot.state) { new.remoteBridge?.noteFoundOver() }
         place.session.runClosed?.remove(terminalID)
         wireCreateRefusal(new)
         wireRegistry(new, spec: spec)

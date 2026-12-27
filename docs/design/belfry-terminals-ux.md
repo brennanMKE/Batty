@@ -199,7 +199,7 @@ One glyph, nothing for local Tabs.
   | Observer, connected (another Mac or an agent is in control) | `eye` | secondary | normal |
   | Connecting or reconnecting | `arrow.triangle.2.circlepath` (slow rotation; static with Reduce Motion) | secondary | dimmed to 55% |
   | Can't connect (retries stopped: unpaired, not permitted, sign-in needed, gone) | `network.slash` | orange, the same orange as the startup-command warning | dimmed |
-  | Ended | `stop.circle` | secondary | dimmed |
+  | Ended, also when Batty knows it before the Tab is first shown (#1303) | `stop.circle` | secondary | dimmed |
   | Took over from an agent (Q8) | `person.fill` | secondary | normal |
   | Needs attention (agent process, Q8 part B) | `hand.raised` | accent | normal, plus the existing unseen dot |
 
