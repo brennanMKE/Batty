@@ -355,6 +355,7 @@ extension AppStateStore {
             summary.otherTabs = terminalTabs(of: session).count { !gone.contains($0.id) }
             if session.projectID == pending.key.projectID, projectStore.project(id: pending.key.projectID) != nil {
                 summary.unsavedTabs = closing.count(where: \.isAddedToRun)
+                summary.isRearranged = isRearranged(session)
             }
         }
         return .looked(outcome, summary)
@@ -373,7 +374,7 @@ extension AppStateStore {
         }
         setEnding(false, pending.key)
         window.pendingProjectEnds.append(EndProjectRequest(id: UUID(), endID: id, summary: summary, reason: reason,
-                                                             unsavedIn: summary.unsavedTabs > 0 ? shownSession(pending)?.id : nil))
+                                                             unsavedIn: summary.unsavedRemark != nil ? shownSession(pending)?.id : nil))
         if auxiliaryWindowIsKey { activateWindow(window) }
     }
 

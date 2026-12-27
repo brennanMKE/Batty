@@ -58,6 +58,9 @@ nonisolated struct ProjectEndSummary: Sendable, Equatable {
     /// another Mac may have. None without a Session here, or
     /// for a Project that isn't saved on this Mac.
     var unsavedTabs = 0
+    /// The Panes or Tabs of the Session here were changed since the Project started, and aren't those
+    /// of the saved one.
+    var isRearranged = false
 
     var ids: Set<String> { Set(rows.map(\.id)) }
 
@@ -207,7 +210,7 @@ nonisolated extension ProjectEndSummary {
 
     var unsavedRemark: String? {
         switch unsavedTabs {
-        case 0: nil
+        case 0: isRearranged ? String(localized: "Its Panes or Tabs were changed since it started, and may not be saved in it.", comment: "End Project?: beside the button Update Project…") : nil
         case 1: String(localized: "1 Tab was added since the Project started, and may not be saved in it.", comment: "End Project?: beside the button Update Project…")
         default: String(localized: "\(unsavedTabs) Tabs were added since the Project started, and may not be saved in it.", comment: "End Project?: beside the button Update Project…")
         }

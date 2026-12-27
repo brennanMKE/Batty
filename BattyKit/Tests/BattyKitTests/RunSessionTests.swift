@@ -214,6 +214,7 @@ struct RunSessionTests {
                 names.map { Fixtures.running($0) }, names.map { Self.info("t-\($0)", random.chance(50) ? $0 : nil) },
                 arrangement: arrangement, canSplit: { splits -= 1; return splits >= 0 })
             #expect(terminalIDs(session).flatMap { $0 }.compactMap { $0 }.sorted() == names.map { "t-\($0)" }.sorted())
+            if tabs(session).contains(where: \.isAddedToRun) { try asksAboutAddedTabs(w, session) }
             let update = try w.update(session)
             let stored = ProjectDraft.normalized(try w.stored())
             #expect(update.conflicts.isEmpty && !update.project.isDifferent(from: stored), "an attach is no change")
@@ -470,6 +471,13 @@ struct RunSessionTests {
         session.tree.allPanes.filter { $0.kind == .terminal }.map { [$0.backgroundOverride?.terminalOpacity] + $0.tabs.map { $0.backgroundOverride?.terminalOpacity } }
     }
 
+    /// An Update asks about the Tabs that aren't the saved Project's. From here on it doesn't, to see
+    /// that nothing else is a change.
+    private func asksAboutAddedTabs(_ w: World, _ session: SessionRuntime) throws {
+        #expect(try session.baseIsRearranged && w.update(session).conflicts == [.layout])
+        session.baseIsRearranged = false
+    }
+
     /// What this Mac started is shown again after a Detach, with a Tab from ⌘T, and another Pane order.
     @Test func backgroundsAreThereAfterAnAttach() throws {
         let w = try World(savedWithLooks, remoteViews: true)
@@ -480,6 +488,7 @@ struct RunSessionTests {
         #expect(opacities(session) == [[0.6, nil, 0.4, nil], [nil, nil]], "\(opacities(session))")
         #expect(tabs(session).map(\.isAddedToRun) == [false, false, true, false])
         #expect(tabs(session).allSatisfy { $0.projectBackgroundSeed == nil && $0.startupCommandRecord == .unsure })
+        try asksAboutAddedTabs(w, session)
         let unchanged = try w.update(session)
         #expect(try unchanged.conflicts.isEmpty && !unchanged.project.isDifferent(from: ProjectDraft.normalized(w.stored())))
         // One that the user takes away is a change.
@@ -496,6 +505,7 @@ struct RunSessionTests {
         let again = try w.opened(slots + [Fixtures.running("x")], terminals + [Self.info("t-x", "added", at: 50)], arrangement: arrangement)
         #expect(opacities(again) == [[nil, nil], [0.6, 0.4, nil, nil]], "\(opacities(again))")
         #expect(tabs(again).map(\.isAddedToRun) == [false, false, true, false])
+        try asksAboutAddedTabs(w, again)
         let update = try w.update(again)
         #expect(try update.conflicts.isEmpty && !update.project.isDifferent(from: ProjectDraft.normalized(w.stored())))
     }
@@ -562,6 +572,7 @@ struct RunSessionTests {
         }
         #expect(opacities(session) == [[nil, nil, 0.4, nil, 0.3]])
         #expect(tabs(session).map(\.pendingTabImage) == [nil, nil, nil, away] && w.store.tabImageDownloads.count == downloads, "no image is asked for")
+        try asksAboutAddedTabs(w, session)
         let update = try w.update(session)
         #expect(try update.conflicts.isEmpty && !update.project.isDifferent(from: ProjectDraft.normalized(w.stored())))
     }
@@ -837,6 +848,7 @@ struct RunSessionTests {
         var appearing = RunningProjectRandom(state: 1132), appeared = 0
         var arranging = RunningProjectRandom(state: 1134), looked = 0
         var returning = RunningProjectRandom(state: 11341), returned = 0
+        var asked = 0
         for round in 0..<230 {
             // What is saved.
             var number = 0
@@ -918,8 +930,27 @@ struct RunSessionTests {
 
             if kind >= 2, tabs(session).contains(where: { $0.backgroundOverride != nil }) { looked += 1 }
             let stored = ProjectDraft.normalized(try w.stored())
+            // A Tab that another Mac added is asked about. The rest is about what isn't.
+            #expect(session.baseIsRearranged == (session.run != nil && tabs(session).contains(where: \.isAddedToRun)), "round \(round)")
+            session.baseIsRearranged = false
             let untouched = try w.update(session)
             #expect(untouched.conflicts.isEmpty && !untouched.project.isDifferent(from: stored), "round \(round): an attach is no change")
+            // The same, had the run been rearranged: what differs is asked about, and Keep Mine keeps each command.
+            if kind == 2 || kind == 3 {
+                session.baseIsRearranged = true
+                let model = w.editor(session), mine = try #require(model.draft).makeProject()
+                if mine.layout.isSameDefinition(as: stored.layout) {
+                    #expect(model.openConflicts.isEmpty, "round \(round)")
+                } else {
+                    asked += 1
+                    #expect(model.save() == nil && model.pendingConflict?.source == .rearranged, "round \(round)")
+                    for tab in stored.layout.panes.flatMap(\.tabs) where tab.title?.hasPrefix("saved") == true {
+                        guard let own = mine.layout.panes.flatMap(\.tabs).first(where: { $0.isSamePlace(as: tab) }) else { continue }
+                        #expect(own.commandText == tab.commandText, "round \(round): \(tab)")
+                    }
+                }
+                session.baseIsRearranged = false
+            }
 
             // Batty is quit and started, once at a random point and then now and then.
             let firstRelaunch = Int.random(in: 0..<4, using: &random)
@@ -1064,6 +1095,7 @@ struct RunSessionTests {
                 }
             }
         }
+        #expect(asked > 30, "\(asked)")
         #expect(kinds.count == 5 && unasked > 100 && relaunches > 100 && appeared > 100 && looked > 30 && returned > 15, "\(unasked) \(relaunches) \(appeared) \(looked) \(returned)")
     }
 

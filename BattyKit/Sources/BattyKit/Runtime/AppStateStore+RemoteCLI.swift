@@ -445,7 +445,7 @@ extension AppStateStore {
         }
         let watches = isRunMember && isHeld
         return remoteCLIOpenTab(server: server, terminalID: info.id, role: request.observe ? .observer : .controller, paneID: pane.id, split: request.split,
-                                isRunMember: isRunMember)
+                                labels: info.placementLabels)
             .map { reply in
                 var reply = reply
                 if watches { reply.role = TerminalRole.observer.rawValue }
@@ -649,8 +649,10 @@ extension AppStateStore {
         return RemoteAgentLabels.trimmed(value) == nil
     }
 
-    private func remoteCLIOpenTab(server: RemoteServerRef, terminalID: String, role: TerminalRole, paneID: UUID, split: RemoteSplit?, isRunMember: Bool = false) -> Result<RemoteTabReply, RemoteErrorPayload> {
-        let spec = reopenSpec(server, .attach(terminalID: terminalID, role: role), isAgreed: false, isRunMember: isRunMember)
+    private func remoteCLIOpenTab(server: RemoteServerRef, terminalID: String, role: TerminalRole, paneID: UUID, split: RemoteSplit?, labels: [String: String] = [:]) -> Result<RemoteTabReply, RemoteErrorPayload> {
+        let spec = reopenSpec(server, .attach(terminalID: terminalID, role: role), isAgreed: false, isRunMember: isLabelledRunMember(labels))
+        // Only in the Session of the Pane: in another one it isn't at a place of the running Project.
+        let member = locate(paneID: paneID).flatMap { runMember(terminalID, pin: server.pin, labels: labels, among: [$0.1]) }
         let tab: TabRuntime? = switch split {
         case nil: openRemoteTerminal(spec, inPaneID: paneID)
         case .right?: splitRemoteTerminal(spec, from: paneID, direction: .horizontal)
@@ -660,6 +662,7 @@ extension AppStateStore {
             return .failure(.local(RemoteErrorPayload.noTerminalPaneKind, "couldn't open a Tab for terminal \(terminalID)"))
         }
         tab.markOpenedByAgent()
+        if let member { mark(tab, as: member) }
         logger.notice("remote \(role.rawValue, privacy: .public) tab \(tab.id, privacy: .public) on \(server.logLabel, privacy: .public) opened for an agent")
         return .success(RemoteTabReply(server: server.name, terminalID: terminalID, sessionID: sessionID, paneID: tabPaneID, tabID: tab.id, role: role.rawValue))
     }

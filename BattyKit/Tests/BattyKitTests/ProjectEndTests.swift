@@ -285,6 +285,37 @@ struct ProjectEndTests {
         }
     }
 
+    /// Said for what was moved in what runs, and not for an edit of the saved Project.
+    @Test func movedPanesOfTheSessionAreMentioned() async throws {
+        try await withOpen { f, session in
+            @MainActor func remark() async throws -> String? {
+                await f.request(from: session)
+                let question = try #require(f.questions.first)
+                f.store.cancelProjectEnd(questionID: question.id)
+                #expect((question.unsavedIn == session.id) == (question.summary.unsavedRemark != nil))
+                return question.summary.unsavedRemark
+            }
+            #expect(try await remark() == nil)
+            try f.w.change { $0.layout.root = .split(direction: .vertical, children: [$0.layout.root, .pane(ProjectPane(kind: .processStatus))]) }
+            #expect(try await remark() == nil)
+            let pane = session.tree.allPanes[0]
+            _ = try #require(session.tree.splitPane(id: pane.id, direction: .horizontal, tabs: [pane.tabs.removeLast()], isSessionSelected: false))
+            #expect(try await remark() == "Its Panes or Tabs were changed since it started, and may not be saved in it.")
+            // Saved, there is nothing to say.
+            var draft = SaveSessionAsProject.draft(for: session, destination: .update(f.w.id), store: f.store)
+            let source = draft.sessionSource, previous = try f.w.stored()
+            draft.layout = try #require(source?.captured).layout
+            try f.store.projectStore.upsert(draft.makeProject())
+            f.store.applyProjectSave(previous: previous, saved: try f.w.stored(), source: source)
+            #expect(try await remark() == nil)
+            // Attached after it was moved.
+            session.baseIsRearranged = true
+            #expect(try await remark() == nil)
+            try f.w.change { $0.layout = previous.layout }
+            #expect(try await remark() != nil)
+        }
+    }
+
     @Test func updateProjectEndsNothing() async throws {
         try await withOpen { f, session in
             tabs(session)[1].isAddedToRun = true

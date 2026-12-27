@@ -2343,7 +2343,10 @@ public final class AppStateStore {
                     if session.themeOverride != saved.theme { session.themeOverride = saved.theme }
                     applyActiveSessionTheme(for: session, isDark: isDark)
                 }
-                let captured = [source, merged].compactMap { $0 }.first { $0.sessionID == session.id }?.captured
+                let own = [source, merged].compactMap { $0 }.first { $0.sessionID == session.id }
+                // Also when the user took the saved layout: that was the answer.
+                if own != nil { session.baseIsRearranged = false }
+                let captured = own?.captured
                 session.followProjectBase(captured: captured, applied: applied, saved: saved)
                 session.clearImageProblemIfNoneIsMissing()
             }

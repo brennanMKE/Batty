@@ -105,6 +105,18 @@ struct ProjectEndSummaryTests {
         #expect(s.remarks == ["The Session stays open with its other Tab."])
         (s.otherTabs, s.hidden) = (2, 2)
         #expect(s.remarks == ["2 terminals keep running, since this Mac may not see them.", "The Session stays open with its 2 other Tabs."])
-        #expect(s.note(.asked) == nil && s.note(.changed) == "This Project changed." && s.note(.unanswered) == "cameron didn't answer. These still run.")
+        #expect(s.unsavedRemark == nil && s.note(.asked) == nil && s.note(.changed) == "This Project changed." && s.note(.unanswered) == "cameron didn't answer. These still run.")
+    }
+
+    @Test func movedPanesAreMentioned() {
+        var s = Self.summary([Self.slot("a", "A")], [Self.info("a")])
+        s.isRearranged = true
+        #expect(s.unsavedRemark == "Its Panes or Tabs were changed since it started, and may not be saved in it.")
+    }
+
+    @Test func addedTabsAreSaidFirst() {
+        var s = Self.summary([Self.slot("a", "A")], [Self.info("a")])
+        (s.isRearranged, s.unsavedTabs) = (true, 1)
+        #expect(s.unsavedRemark == "1 Tab was added since the Project started, and may not be saved in it.")
     }
 }

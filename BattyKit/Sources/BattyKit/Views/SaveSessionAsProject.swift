@@ -192,6 +192,7 @@ enum SaveSessionAsProject {
         if session.projectID == stored.id {
             draft.lacksHeldTabs = !session.wasSavedWithoutHeldTabs && store.heldRemoteLayout?.holds(sessionID: session.id) == true
             draft.lacksUnsavedTabs = session.lacksUnsavedTabs
+            draft.baseIsRearranged = session.baseIsRearranged
             draft.unplacedRunTabs = unplacedRunTabs(of: session, in: draft)
             draft.compareWithSession(base: session.projectBase(for: stored.id), stored: stored)
         }

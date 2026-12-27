@@ -1236,6 +1236,7 @@ extension AppStateStore {
         registry.onListed = { [weak self] pin in
             self?.dropStaleListedEnds()
             self?.noteListedRuns(afterRefreshOf: [pin], repeatsUnanswered: false)
+            self?.checkForNewTabs(on: pin)
         }
         registry.onWake = { [weak self] in self?.expectRunChecks() }
         registry.onAnswered = { [weak self] pin in self?.remoteServerAnswered(pin: pin) }

@@ -130,11 +130,16 @@ nonisolated struct RunRestoreCheck: Sendable, Equatable {
 
     /// Whether the list has something that the run's slots have to be read for.
     private func hasNews(in found: Found) -> Bool {
-        guard closed != nil else { return false }
-        return !strays(of: found).isEmpty || terminals.contains { terminal in
-            terminal.state == .running && terminal.labels[ProjectRuns.runLabel] == found.id && isProjects(terminal)
+        !strays(of: found).isEmpty || !newcomers(inRun: found.id).isEmpty
+    }
+
+    /// The running terminals that the list names as the run's and that have no Tab yet, for example
+    /// one that another Mac added.
+    func newcomers(inRun runID: String) -> Set<String> {
+        Set(terminals.filter { terminal in
+            terminal.state == .running && terminal.labels[ProjectRuns.runLabel] == runID && isProjects(terminal)
                 && isNew(terminal.id, slot: terminal.labels[ProjectRuns.slotLabel])
-        }
+        }.map(\.id))
     }
 
     private func new(in slots: [RunSlot]) -> [RunSlot] {

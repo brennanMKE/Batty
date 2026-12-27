@@ -141,9 +141,17 @@ public final class SessionRuntime: Identifiable {
     /// no `run` to change (`ProjectRunOutcome.watchOnly`), so a Tab without a
     /// known place in the Project may be no saved one.
     @ObservationIgnored var showsWhatRuns = false
+    /// `projectBase` has changes that were made to the run and not in this Session: before it was
+    /// attached, here or on another Mac, or a Tab that another Mac added since. The saved Project
+    /// didn't have them. An Update then asks which layout to keep, until one was saved from here.
+    /// Kept over a relaunch only in the terminal layout.
+    @ObservationIgnored var baseIsRearranged = false
     /// What this Session shows has to be compared with its server when that
     /// answers next (`AppStateStore.checkRuns(afterRefreshOf:)`).
     @ObservationIgnored var isRunCheckDue = false
+    /// How often the server was asked about a running terminal of `run` that has no Tab here, by
+    /// terminal id, only while it has none (`AppStateStore.checkForNewTabs(on:)`).
+    @ObservationIgnored var newTabsAskedAbout: [String: Int] = [:]
 
     /// The Session's layout was saved to a Project after its remote Tabs were
     /// held back at launch, so that Project no longer has them unknown to the
@@ -437,6 +445,7 @@ extension SessionRuntime {
         runSlots = [:]
         runClosed = []
         showsWhatRuns = false
+        baseIsRearranged = false
     }
 
     /// The one-off server and folder this Session's folders are measured from,

@@ -91,7 +91,7 @@ struct HostLayoutDamageTests {
                                                    dueAt: Date(timeIntervalSinceReferenceDate: 2), firedAt: Date(timeIntervalSinceReferenceDate: 3),
                                                    requesterName: "cameron", requesterPin: "aa11")]),
                 sessionsLackingTabs: [full.id.uuidString],
-                projectRuns: [full.id.uuidString: Layout.ProjectRun(serverPin: "aa11", projectID: "21111111-2222-4333-8444-555555555555", runID: "r", folder: "~/x", closed: ["t9"], unsent: "[]", pendingImages: [local.id.uuidString: .custom(digest: String(repeating: "a", count: 64), name: "A")])],
+                projectRuns: [full.id.uuidString: Layout.ProjectRun(serverPin: "aa11", projectID: "21111111-2222-4333-8444-555555555555", runID: "r", folder: "~/x", closed: ["t9"], unsent: "[]", rearranged: true, pendingImages: [local.id.uuidString: .custom(digest: String(repeating: "a", count: 64), name: "A")])],
                 pendingImages: [full.id.uuidString: [local.id.uuidString: .custom(digest: String(repeating: "b", count: 64), name: "B")]]
             )
         }
@@ -406,7 +406,7 @@ struct HostLayoutDamageTests {
         let snapshot = Fixture().snapshot
         let root = try Self.json(snapshot)
         let all = Self.paths(root).filter { $0.first == .key("projectRuns") }
-        #expect(all.count == 13)
+        #expect(all.count == 14)
         for path in all {
             for new in [NSNull(), 42, "text", [1], ["a": 1]] as [Any] {
                 let loaded = try Self.load(Self.setting(root, at: path[...], to: new))

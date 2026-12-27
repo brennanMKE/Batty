@@ -8,8 +8,9 @@ import OSLog
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+RunRestore")
 
 /// Compares the Sessions of running Projects with their servers: after a
-/// relaunch, after a server was away or needed a sign-in, and after this Mac
-/// woke. It starts, ends and types nothing and takes no control. All of it is
+/// relaunch, after a server was away or needed a sign-in, after this Mac woke,
+/// and when a list names a terminal that another Mac added. It starts, ends and
+/// types nothing and takes no control. All of it is
 /// behind `FeatureFlags.projectRuns`, and it asks nothing before the server has
 /// answered the Remote Terminals list.
 extension AppStateStore {
@@ -22,21 +23,65 @@ extension AppStateStore {
                 expectRunChecks { $0 == pin }
                 continue
             }
-            guard runCheckTasks[pin] == nil else { continue }
-            let due = windows.flatMap(\.sessions).filter { ($0.isRunCheckDue || lostTerminalsUnseen($0, pin: pin)) && heldRemoteLayout?.holds(sessionID: $0.id) != true }
-            let asking = due.filter { session in
-                let isAsked = isWorthAsking(session, pin: pin)
-                if isAsked || runPin(of: session) == pin { session.isRunCheckDue = false }
-                return isAsked
-            }.map(\.id)
-            guard !asking.isEmpty else { continue }
-            let question = runningProjects.ask(pin, sinceLastList: true)
-            runCheckTasks[pin] = Task { [weak self] in
-                let answer = await question.value
-                await self?.checkRuns(of: asking, pin: pin, answer: answer)
-                self?.runCheckTasks[pin] = nil
-            }
+            startRunCheck(on: pin) { $0.isRunCheckDue || lostTerminalsUnseen($0, pin: pin) }
         }
+    }
+
+    /// `onListed` of the registry, for a list that can come at any time: only a terminal that needs a
+    /// Tab is worth a question then. All else waits for the next turn.
+    func checkForNewTabs(on pin: String) {
+        guard featureFlags.projectRuns, remoteTerminalRegistry.snapshots[pin]?.status == .connected else { return }
+        startRunCheck(on: pin) { _ in false }
+    }
+
+    private func startRunCheck(on pin: String, where isDue: (SessionRuntime) -> Bool) {
+        guard runCheckTasks[pin] == nil else { return }
+        let due = windows.flatMap(\.sessions).filter { session in
+            let isDue = isDue(session)
+            guard heldRemoteLayout?.holds(sessionID: session.id) != true else { return false }
+            return hasNewTab(session, pin: pin) || isDue
+        }
+        let asking = due.filter { session in
+            let isAsked = isWorthAsking(session, pin: pin)
+            if isAsked || runPin(of: session) == pin { session.isRunCheckDue = false }
+            return isAsked
+        }.map(\.id)
+        guard !asking.isEmpty else { return }
+        let question = runningProjects.ask(pin, sinceLastList: true)
+        let listed = remoteTerminalRegistry.snapshots[pin]?.terminals
+        runCheckTasks[pin] = Task { [weak self] in
+            let answer = await question.value
+            await self?.checkRuns(of: asking, pin: pin, answer: answer)
+            guard let self else { return }
+            runCheckTasks[pin] = nil
+            // A list that came meanwhile found this check at work.
+            if remoteTerminalRegistry.snapshots[pin]?.terminals != listed { checkForNewTabs(on: pin) }
+        }
+    }
+
+    /// A list can name a terminal just before its run does, so it is asked about again then.
+    private static let mostQuestionsAboutANewTab = 3
+
+    /// Whether the last list has a terminal of `session`'s run that needs a Tab here. Once the run
+    /// was read with it, it isn't asked about again: one that gets no Tab, for example since no
+    /// terminal Pane is left, would be with every list.
+    private func hasNewTab(_ session: SessionRuntime, pin: String) -> Bool {
+        guard let run = session.run, run.pin == pin, run.projectID == session.projectID, session.endedRunID != run.runID,
+              !session.isEndingRun, !isBeingStartedAgain(session), let snapshot = remoteTerminalRegistry.snapshots[pin] else { return false }
+        let waiting = restoreCheck(of: session, projectID: run.projectID, runID: run.runID, pin: pin, terminals: snapshot.terminals).newcomers(inRun: run.runID)
+        session.newTabsAskedAbout = session.newTabsAskedAbout.filter { waiting.contains($0.key) }
+        let asking = waiting.filter { session.newTabsAskedAbout[$0, default: 0] < Self.mostQuestionsAboutANewTab }
+        for id in asking { session.newTabsAskedAbout[id, default: 0] += 1 }
+        return !asking.isEmpty
+    }
+
+    private func restoreCheck(of session: SessionRuntime, projectID: UUID, runID: String?, pin: String, terminals: [TerminalInfo]) -> RunRestoreCheck {
+        let everyTab = remoteTabs().filter { $0.remote?.server.pin == pin }
+        return RunRestoreCheck(
+            projectID: projectID.uuidString.lowercased(), runID: runID, shown: shownRunTerminals(of: session, pin: pin),
+            shownAnywhere: Set(everyTab.compactMap(knownTerminalID)),
+            pendingSlots: Set(everyTab.filter { knownTerminalID($0) == nil && $0.remoteBridge?.startsPlace == nil }.compactMap(\.runSlot)).union(placesBeingRestarted(pin: pin)),
+            closed: session.showsWhatRuns ? session.runClosed : nil, terminals: terminals)
     }
 
     /// The Sessions on what runs on a server that `isAway` names have to be
@@ -112,7 +157,7 @@ extension AppStateStore {
         let run = session(id: sessionID)?.run
         var found = found
         var folder: String?
-        var origins: [String: RunArrangement.Place] = [:]
+        var arrangement: RunArrangement?
         var fresh: [TerminalInfo]?
         var refused: Set<String> = []
         var asked: Set<String> = []
@@ -120,21 +165,18 @@ extension AppStateStore {
             guard let session = session(id: sessionID), session.projectID == projectID, session.run == run,
                   featureFlags.projectRuns, listedEndStillApplies(pin: pin), let snapshot = remoteTerminalRegistry.snapshots[pin] else { return }
             let terminals = fresh ?? snapshot.terminals
-            let everyTab = remoteTabs().filter { $0.remote?.server.pin == pin }
-            let check = RunRestoreCheck(
-                projectID: project, runID: run?.runID, shown: shownRunTerminals(of: session, pin: pin),
-                shownAnywhere: Set(everyTab.compactMap(knownTerminalID)),
-                pendingSlots: Set(everyTab.filter { knownTerminalID($0) == nil && $0.remoteBridge?.startsPlace == nil }.compactMap(\.runSlot)).union(placesBeingRestarted(pin: pin)),
-                closed: session.showsWhatRuns ? session.runClosed : nil, terminals: terminals, isListFresh: fresh != nil, found: found,
-                rights: snapshot.access.flatMap { access in access.deviceKeyHash.map { .init(keyHash: $0, permissions: access.permissions) } },
-                refused: refused)
+            var check = restoreCheck(of: session, projectID: projectID, runID: run?.runID, pin: pin, terminals: terminals)
+            (check.isListFresh, check.found, check.refused) = (fresh != nil, found, refused)
+            check.rights = snapshot.access.flatMap { access in access.deviceKeyHash.map { .init(keyHash: $0, permissions: access.permissions) } }
             func later() { session.isRunCheckDue = true }
+            // Its Tabs are about to close. An End that ends nothing leaves the check for the next turn.
+            if session.isEndingRun { return later() }
             switch check.result {
             case .askRun:
                 guard asked.insert("run").inserted, case .success(.run(let status)) = await askAboutRuns(.run(target, projectID: project)),
                       ProjectRuns.normalizedID(status.projectId) == project else { return later() }
                 (found, folder) = (.init(id: status.id, state: status.state, slots: status.slots), status.snapshot.folder)
-                origins = status.arrangement.flatMap(RunArrangement.init(decoding:))?.origins ?? [:]
+                arrangement = status.arrangement.flatMap(RunArrangement.init(decoding:))
             case .askTerminals:
                 guard case .success(.terminals(let list)) = await askAboutRuns(.terminals(target, labels: [:])) else { return later() }
                 fresh = list
@@ -158,7 +200,10 @@ extension AppStateStore {
                     return later()
                 }
             case .runs(let runID, let slots):
-                show(slots, ofRun: runID, places: found?.slots ?? [], origins: origins, folder: folder, terminals: terminals, in: session, pin: pin)
+                for id in found?.slots?.compactMap(\.terminal) ?? [] where session.newTabsAskedAbout[id] != nil {
+                    session.newTabsAskedAbout[id] = Self.mostQuestionsAboutANewTab
+                }
+                show(slots, ofRun: runID, places: found?.slots ?? [], arrangement: arrangement, folder: folder, terminals: terminals, in: session, pin: pin)
                 return
             case .over(let startedAgain, let isLost):
                 // It shows the new terminals itself in a moment.
@@ -230,8 +275,8 @@ extension AppStateStore {
     }
 
     /// `slots` are the running ones that need a Tab, `places` all that the
-    /// server named, if it was asked, and `origins` the arrangement's.
-    private func show(_ slots: [RunSlot], ofRun runID: String, places: [RunSlot], origins: [String: RunArrangement.Place], folder: String?, terminals: [TerminalInfo], in session: SessionRuntime, pin: String) {
+    /// server named, if it was asked, and `arrangement` its own.
+    private func show(_ slots: [RunSlot], ofRun runID: String, places: [RunSlot], arrangement: RunArrangement?, folder: String?, terminals: [TerminalInfo], in session: SessionRuntime, pin: String) {
         guard let projectID = session.projectID else { return }
         takeArrangement(of: session)
         defer { followArrangement(of: session) }
@@ -260,19 +305,33 @@ extension AppStateStore {
                 replaceRunTab(unstarted, on: server, with: slot, watches: true)
                 continue
             }
-            addTab(for: slot, info: slot.terminal.flatMap { infos[$0] }, origins: origins, places: places, to: session, pin: pin)
+            addTab(for: slot, info: slot.terminal.flatMap { infos[$0] }, origins: arrangement?.origins ?? [:], places: places, arrangement: arrangement, to: session, pin: pin)
         }
     }
 
-    /// One more Tab, last in the first terminal Pane that the user can see. It
-    /// isn't selected and only watches: control stays the user's to take. With `watches` false it
+    /// The Pane for a Tab at `slot` that another Mac added: the one with a Tab at that place or with
+    /// its nearest neighbor in the server's `arrangement`, else the first. Never one that is hidden
+    /// while another is there.
+    private func pane(forArrivingAt slot: String, _ arrangement: RunArrangement?, in session: SessionRuntime, pin: String) -> PaneRuntime? {
+        let panes = session.tree.allPanes.filter { $0.kind == .terminal }
+        let visible = panes.filter { !$0.isHidden }
+        let own = arrangement?.root.leaves.lazy.map(\.slots).first { $0.contains(slot) } ?? []
+        let place = own.firstIndex(of: slot) ?? 0
+        for neighbor in [slot] + own.prefix(place).reversed() + own.dropFirst(place + 1) {
+            if let pane = visible.first(where: { $0.tabs.contains { $0.runSlot == neighbor && $0.remote?.server.pin == pin } }) { return pane }
+        }
+        return visible.first ?? panes.first
+    }
+
+    /// One more Tab, last in its Pane: the first terminal Pane that the user can see, or with an
+    /// `arrangement` the one that shows a neighbor of it there. It isn't selected and only watches:
+    /// control stays the user's to take. With `watches` false it
     /// has the role that an Open gives it. For a place that never got a terminal it says so, and
     /// `notStarted` is why. `origins` are the arrangement's, and `places` all of the run's.
     /// It has the background that is saved for it, and no image is asked for.
-    func addTab(for slot: RunSlot, info: TerminalInfo?, origins: [String: RunArrangement.Place] = [:], places: [RunSlot] = [], to session: SessionRuntime, pin: String, watches: Bool = true, notStarted: GatewayCallError? = nil) {
+    func addTab(for slot: RunSlot, info: TerminalInfo?, origins: [String: RunArrangement.Place] = [:], places: [RunSlot] = [], arrangement: RunArrangement? = nil, to session: SessionRuntime, pin: String, watches: Bool = true, notStarted: GatewayCallError? = nil) {
         guard slot.terminal != nil || slot.state == .empty, let server = remoteServerDirectory.servers.first(where: { $0.pin == pin }) else { return }
-        let panes = session.tree.allPanes.filter { $0.kind == .terminal }
-        guard let pane = panes.first(where: { !$0.isHidden }) ?? panes.first else {
+        guard let pane = pane(forArrivingAt: slot.slot, arrangement, in: session, pin: pin) else {
             logger.notice("place \(slot.slot, privacy: .public) of a running Project has no Pane to go to")
             return
         }
@@ -301,7 +360,11 @@ extension AppStateStore {
         wireProgramRequests(tab)
         let look = savedLook(of: tab, in: pane, of: session, base: base, origins: origins, places: places, info: info)
         if let look { dress(tab, with: look, in: session) }
-        if isAsInBase, let base { takeIntoBase(tab, look, in: pane, of: session, base: base) }
+        if isAsInBase, let base {
+            takeIntoBase(tab, look, in: pane, of: session, base: base)
+            // Nor may it leave out a Tab that the saved Project doesn't have without a word.
+            if tab.isAddedToRun { session.baseIsRearranged = true }
+        }
         logger.notice("added a tab for place \(slot.slot, privacy: .public) of a running Project to session \(session.id, privacy: .public)")
     }
 

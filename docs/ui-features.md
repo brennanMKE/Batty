@@ -1504,7 +1504,9 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
     and only when run, revision and terminals are those that were shown, and no agent or other client has begun to use one.
     Otherwise the question comes again.
   - "2 Tabs were added since the Project started, and may not be saved in it." with **Update Project…** is there when Tabs with `isAddedToRun`
-    would close and the Project is saved here. The button ends nothing and opens the Project Editor.
+    would close and the Project is saved here. Without such Tabs, "Its Panes or Tabs were changed since it started, and may
+    not be saved in it." is there when the Session's Panes, Tabs or names were changed since the start and aren't the saved ones
+    (`AppStateStore.isRearranged(_:)`, #1134); sizes don't count. The button ends nothing and opens the Project Editor.
   - The Session closes on the server's word. The Project's turn (`projectRunTurns`) is kept until the server lists none of
     it as running, up to 6 seconds, so an Open right after it starts anew and adopts nothing.
   - After an End without a clear answer, `leftProjectEnds` keeps its terminals. An Open or Attach that finds them running

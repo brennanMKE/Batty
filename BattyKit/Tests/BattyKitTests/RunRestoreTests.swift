@@ -166,6 +166,14 @@ final class RunRestoreWorld {
         return try update.conflicts.isEmpty && !update.project.isDifferent(from: ProjectDraft.normalized(stored()))
     }
 
+    /// An Update asks about the Tabs that another Mac added, and changes nothing besides.
+    func asksOnlyAboutAddedTabs(_ session: SessionRuntime) throws -> Bool {
+        let asks = try update(session).conflicts == [.layout] && session.baseIsRearranged
+        session.baseIsRearranged = false
+        defer { session.baseIsRearranged = true }
+        return try asks && changesNothing(session)
+    }
+
     func tearDown() {
         for store in launches {
             store.remoteTerminalRegistry.stop()
@@ -1029,7 +1037,7 @@ struct RunRestoreTests {
             guard case .success(.run(let run)) = await harness.call(.run(harness.target, projectID: w.id.uuidString.lowercased())) else { throw CancellationError() }
             #expect(run.slots.compactMap(\.terminal) == ids + ["old"] && tabs(session).map(\.runSlot) == run.slots.map(\.slot))
             #expect(await w.asked { await w.answer() } == Self.quiet)
-            #expect(try w.changesNothing(session))
+            #expect(try w.asksOnlyAboutAddedTabs(session))
         }
     }
 
@@ -1167,7 +1175,7 @@ struct RunRestoreTests {
 
     // MARK: - Update Project
 
-    @Test func anAddedTabIsNoChangeForAnUpdate() async throws {
+    @Test func anAddedTabIsNoChangeOfTheUsersOwn() async throws {
         // Named, and with nothing that tells its Tabs apart.
         for saved in [ProjectRunOpenWorld.tabs, [ProjectTab(), ProjectTab()]] {
             try await withWorld(tabs: saved) { w, harness in
@@ -1179,12 +1187,13 @@ struct RunRestoreTests {
                 try await addElsewhere(mac, to: run, named: nil)
                 await w.answer()
                 #expect(tabs(session).count == saved.count + 2)
-                #expect(try w.changesNothing(session))
+                #expect(try w.asksOnlyAboutAddedTabs(session))
                 // Nor after the next launch, or once a Tab reports its folder.
                 let again = try #require(try w.relaunch())
                 await w.answer()
-                #expect(try w.changesNothing(again))
-                // A change of the user's own is saved, and only that.
+                #expect(try w.asksOnlyAboutAddedTabs(again))
+                // Without that question a change of the user's own is saved, and only that.
+                again.baseIsRearranged = false
                 tabs(again)[0].titleOverride = "renamed"
                 let update = try w.update(again)
                 if update.conflicts.isEmpty { #expect(update.project.layout.panes[0].tabs.first?.title == "renamed") }
@@ -1217,6 +1226,8 @@ struct RunRestoreTests {
             await w.answer()
             #expect(tabs(session).contains { $0.titleOverride == "Extra" })
             if !isBefore { act() }
+            // Else each of these is a question.
+            session.baseIsRearranged = false
             let update = try w.update(session)
             let saved = update.project.layout.panes.flatMap(\.tabs)
             // What is asked about isn't saved unasked.
@@ -1260,8 +1271,9 @@ struct RunRestoreTests {
             for _ in 0..<2 {
                 let session = try w.session
                 #expect(tabs(session).count == 4)
-                #expect(try w.changesNothing(session))
-                // With a change of the user's own: kept beside it, or asked about.
+                #expect(try w.asksOnlyAboutAddedTabs(session))
+                // Without that question, a change of the user's own is kept beside it, or asked about.
+                session.baseIsRearranged = false
                 let name = tabs(session)[2].titleOverride
                 tabs(session)[2].titleOverride = "mine"
                 let update = try w.update(session)
@@ -1270,6 +1282,7 @@ struct RunRestoreTests {
                     #expect(!update.project.layout.panes[0].tabs.contains { $0.title == "Extra" })
                 }
                 tabs(session)[2].titleOverride = name
+                session.baseIsRearranged = true
                 _ = try w.relaunch()
                 await w.answer()
             }

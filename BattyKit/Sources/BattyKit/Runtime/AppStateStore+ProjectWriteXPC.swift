@@ -326,6 +326,9 @@ extension AppStateStore {
         guard conflicts.isEmpty else {
             let loss = ProjectDraft.normalized(stored).layout.missing(from: layout)
             let would = loss.isEmpty ? "" : "; saving would remove \(loss.summary)"
+            if draft.baseIsRearranged {
+                return .failure("layout: the Panes or Tabs were changed while the Project was running, here or on another Mac, so nothing was saved\(would). \(hint)")
+            }
             return .failure("layout: the Project and this Session were both changed since it was opened, so nothing was saved\(would). \(hint)")
         }
         guard !layout.isSameDefinition(as: captured) else { return .success(nil) }

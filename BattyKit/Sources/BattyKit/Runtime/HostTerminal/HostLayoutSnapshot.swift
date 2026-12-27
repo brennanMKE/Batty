@@ -566,17 +566,20 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         /// The user's changes that its server doesn't have yet (`KeptArrangementChanges`), only while
         /// there are some. An older Batty ignores them and drops them at its next write.
         var unsent: String?
+        /// `SessionRuntime.baseIsRearranged`. Written only when true.
+        var rearranged: Bool?
         /// Only read, for a file from before `HostLayoutSnapshot.pendingImages`,
         /// which says the same of every Project Session.
         var pendingImages: [String: ProjectTabImage]?
 
-        init(serverPin: String? = nil, projectID: String? = nil, runID: String? = nil, folder: String? = nil, closed: [String]? = nil, unsent: String? = nil, pendingImages: [String: ProjectTabImage]? = nil) {
+        init(serverPin: String? = nil, projectID: String? = nil, runID: String? = nil, folder: String? = nil, closed: [String]? = nil, unsent: String? = nil, rearranged: Bool? = nil, pendingImages: [String: ProjectTabImage]? = nil) {
             self.serverPin = serverPin
             self.projectID = projectID
             self.runID = runID
             self.folder = folder
             self.closed = closed
             self.unsent = unsent
+            self.rearranged = rearranged
             self.pendingImages = pendingImages
         }
 
@@ -592,6 +595,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             closed = try? container.decodeIfPresent([String].self, forKey: .closed)
             // One that isn't text is damaged, which whoever uses it says.
             unsent = container.contains(.unsent) ? text(.unsent) ?? "" : nil
+            rearranged = try? container.decodeIfPresent(Bool.self, forKey: .rearranged)
             pendingImages = (try? container.nestedContainer(keyedBy: SessionKey.self, forKey: .pendingImages)).flatMap(HostLayoutSnapshot.readableImages)
         }
     }
@@ -1430,7 +1434,7 @@ extension HostLayoutSnapshot.ProjectRun {
         let shown = session.tree.allPanes.flatMap(\.tabs).filter { $0.remote?.server.pin == pin }.compactMap { $0.remote?.terminalID }
         self.init(
             serverPin: pin, projectID: projectID.uuidString, runID: session.run?.runID, folder: session.runPlace?.folder,
-            closed: session.runClosed.map { $0.subtracting(shown).sorted() }, unsent: unsent)
+            closed: session.runClosed.map { $0.subtracting(shown).sorted() }, unsent: unsent, rearranged: session.baseIsRearranged ? true : nil)
     }
 
     /// Without a readable run of its own Project `session` has none, and still
@@ -1442,6 +1446,7 @@ extension HostLayoutSnapshot.ProjectRun {
             return
         }
         session.runClosed = closed.map(Set.init)
+        session.baseIsRearranged = rearranged == true
         session.runPlace = folder.map { SessionRunPlace(pin: serverPin, folder: $0) }
         session.run = runID.map { SessionRun(pin: serverPin, projectID: projectID, runID: $0) }
     }

@@ -89,6 +89,9 @@ struct ProjectDraft: Equatable {
     /// Some of the captured Session's Tabs had nothing to come back to when
     /// Batty quit (`SessionRuntime.lacksUnsavedTabs`). Not part of the Project.
     var lacksUnsavedTabs = false
+    /// The Panes or Tabs of the running Project that the captured Session shows were changed, and not
+    /// in that Session (`SessionRuntime.baseIsRearranged`). Not part of the Project.
+    var baseIsRearranged = false
     /// The captured Session's Tabs without a known place in the Project, when
     /// it shows one that runs on a server. Not part of the Project.
     var unplacedRunTabs: UnplacedRunTabs?
@@ -316,6 +319,7 @@ struct ProjectDraft: Equatable {
         sessionBaseIsUnknown = captured.sessionBaseIsUnknown
         lacksHeldTabs = captured.lacksHeldTabs
         lacksUnsavedTabs = captured.lacksUnsavedTabs
+        baseIsRearranged = captured.baseIsRearranged
         unplacedRunTabs = captured.unplacedRunTabs
         guard captured.comparesWithSession, let layout = captured.base?.layout else { return }
         base?.layout = layout
@@ -334,13 +338,16 @@ struct ProjectDraft: Equatable {
         guard comparesWithSession, sessionSource != nil else { return own.rebased(from: base, onto: target) }
         let compared = own.withoutCaptureNoise(notes: Set(captureNotes.keys), isFresh: isFreshCapture, base: base, stored: target)
         var result = compared.rebased(from: base, onto: target)
-        if isFreshCapture, unplacedRunTabs?.mayMispair(compared.layout, base: base.layout, stored: target.layout) == true {
+        // What wasn't changed in the Session is in `base` too, so nothing else would find it.
+        let asksWhichLayout = baseIsRearranged && !own.layout.isSameDefinition(as: target.layout)
+        if isFreshCapture, asksWhichLayout || unplacedRunTabs?.mayMispair(compared.layout, base: base.layout, stored: target.layout) == true {
             result.conflicts = result.conflicts.filter { !$0.isInLayout }.union([.layout])
         }
         // What is kept in a conflict is what was captured, not what it was
         // compared as.
         if result.conflicts.contains(.layout) {
-            result.project.layout = own.layout.takingKnownImagePaths(from: target.layout)
+            let kept = isFreshCapture && asksWhichLayout ? own.layout.takingMissingCommands(from: target.layout) : own.layout
+            result.project.layout = kept.takingKnownImagePaths(from: target.layout)
             return result
         }
         let captured = own.layout.panes

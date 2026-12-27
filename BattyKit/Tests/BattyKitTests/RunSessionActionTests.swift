@@ -645,6 +645,9 @@ struct RunSessionActionTests {
         let session = try withAnAddedTab(w, named: name)
         let added = tabs(session)[1]
         #expect(added.isAddedToRun && !tabs(session)[0].isAddedToRun)
+        // With a name of its own it is asked about. Here it matters what happens without that.
+        #expect(session.baseIsRearranged == (name == "added"))
+        session.baseIsRearranged = false
 
         // Another Tab's new name is saved, and nothing of the saved Tab goes to the added one.
         tabs(session)[0].titleOverride = "site"

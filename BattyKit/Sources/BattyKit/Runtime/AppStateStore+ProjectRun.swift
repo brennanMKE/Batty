@@ -236,6 +236,17 @@ extension AppStateStore {
             var base = project
             base.layout = shownLayout(of: session, opened: built.opened, project: project)
             base.paneListExpanded = session.isPaneListExpanded
+            // Another Mac writes the place of a new Tab a moment after the Tab is there.
+            if start == nil, run?.wasRearranged(arrangement) == true || (run != nil && tabs.values.contains(where: \.isAddedToRun)) {
+                // One that isn't saved here can still arrive, and nobody could tell then.
+                let saved = projectStore.project(id: projectID).map { ProjectDraft.normalized($0).layout }
+                if saved.map({ !ProjectDraft.normalized(built.opened).layout.isArranged(as: $0) || base.layout.hasTabsMoved(from: $0) }) ?? true {
+                    session.baseIsRearranged = true
+                } else if let saved, base.layout.hasSameArrangement(as: saved) {
+                    // Sizes alone are never asked about, so an Update saves them.
+                    base.layout.splitFractions = saved.splitFractions
+                }
+            }
             session.setProjectBase(base)
         }
         followArrangement(of: session)

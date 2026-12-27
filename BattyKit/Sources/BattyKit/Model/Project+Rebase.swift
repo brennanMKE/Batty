@@ -357,6 +357,21 @@ extension ProjectLayout {
         }
     }
 
+    /// This layout, captured from a Session, with the startup command that `stored` has for each Tab
+    /// that is certainly the same and has none here: a running Project that was started without its
+    /// commands, or whose server doesn't name them to this Mac, doesn't say that they were removed.
+    func takingMissingCommands(from stored: ProjectLayout) -> ProjectLayout {
+        let (theirs, present) = (counterparts(in: stored), commandTexts)
+        var place = 0
+        return mappingTabs { tab in
+            defer { place += 1 }
+            guard tab.commandText == nil, let command = theirs[place]?.commandText, !present.contains(command) else { return tab }
+            var tab = tab
+            tab.startupCommand = theirs[place]?.startupCommand
+            return tab
+        }
+    }
+
     /// Sizes that differ by no more than a Window's size and the Panes' minimum
     /// widths move them. No sizes are equal ones.
     fileprivate func hasNearlySameSizes(as other: ProjectLayout) -> Bool {

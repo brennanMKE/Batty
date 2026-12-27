@@ -102,6 +102,9 @@ struct ProjectEditorConflict: Equatable {
         case tabsNotReopened
         /// An Update from a Session that lacks Tabs with nothing to reopen.
         case tabsNotSaved
+        /// An Update from a Session on a running Project whose Panes or Tabs
+        /// were changed before the attach, or on another Mac.
+        case rearranged
     }
 
     var projectName: String { saved.name }
@@ -135,6 +138,9 @@ enum ProjectEditorNotice: Equatable {
     case tabsNotReopened
     /// The Session lacks Tabs that had nothing to reopen when Batty quit.
     case tabsNotSaved
+    /// The running Project's Panes or Tabs were changed before the Session was
+    /// attached to it, or on another Mac.
+    case rearranged
 }
 
 /// What a folder panel was opened for. The Tabs can change places while it is
@@ -1057,6 +1063,7 @@ final class ProjectEditorViewModel {
         if draft.lacksRestoredTabs, openConflicts.contains(.layout), let base = draft.base, !draft.layoutLoss(from: base).isEmpty {
             return draft.lacksHeldTabs ? .tabsNotReopened : .tabsNotSaved
         }
+        if draft.baseIsRearranged, draft.comparesWithSession, openConflicts.contains(.layout) { return .rearranged }
         if draft.comparesWithSession { return .olderSession }
         return draft.sessionBaseIsUnknown && openConflicts == [.layout] ? .unknownSession : .edits
     }
@@ -1073,6 +1080,7 @@ final class ProjectEditorViewModel {
             case .unknownSession: return .unknownSession
             case .tabsNotReopened: return .tabsNotReopened
             case .tabsNotSaved: return .tabsNotSaved
+            case .rearranged: return .rearranged
             }
         }
         guard showsStoredChanges else { return nil }
@@ -2069,6 +2077,8 @@ extension ProjectEditorViewModel {
             String(localized: "Some of this Session\u{2019}s Tabs weren\u{2019}t reopened, because Remote Terminals was off when Batty started. Saving asks which layout to keep.", comment: "Project Editor: the line above the header of an Update Project")
         case .tabsNotSaved:
             String(localized: "Some of this Session\u{2019}s Tabs weren\u{2019}t reopened, because their terminals had ended or hadn\u{2019}t started when Batty quit. Saving asks which layout to keep.", comment: "Project Editor: the line above the header of an Update Project")
+        case .rearranged:
+            String(localized: "This Project\u{2019}s Panes or Tabs were changed while it was running. Saving asks which layout to keep.", comment: "Project Editor: the line above the header of an Update Project")
         }
     }
 
@@ -2078,8 +2088,8 @@ extension ProjectEditorViewModel {
             String(localized: "\u{201C}\(conflict.projectName)\u{201D} has changed since you started editing", comment: "Project Editor: title of the question Save asks when the same thing was changed in two places")
         case .olderSession:
             String(localized: "\u{201C}\(conflict.projectName)\u{201D} has changed since this Session was opened", comment: "Project Editor: title of the question Save asks for an Update Project from a Session older than the Project")
-        case .unknownSession:
-            String(localized: "\u{201C}\(conflict.projectName)\u{201D} has a different layout than this Session", comment: "Project Editor: title of the question Save asks for an Update Project from a Session that Batty can't compare")
+        case .unknownSession, .rearranged:
+            String(localized: "\u{201C}\(conflict.projectName)\u{201D} has a different layout than this Session", comment: "Project Editor: title of the question Save asks for an Update Project from a Session that Batty can't compare, or from one of a running Project that was rearranged")
         case .tabsNotReopened, .tabsNotSaved:
             String(localized: "\u{201C}\(conflict.projectName)\u{201D} has Tabs that weren\u{2019}t reopened in this Session", comment: "Project Editor: title of the question Save asks for an Update Project from a Session whose remote Tabs weren't reopened")
         }
@@ -2094,6 +2104,10 @@ extension ProjectEditorViewModel {
         }
         if conflict.source == .tabsNotSaved {
             parts.append(String(localized: "Some of this Session\u{2019}s Tabs weren\u{2019}t reopened, because their terminals had ended or hadn\u{2019}t started when Batty quit.", comment: "Project Editor conflict question for an Update Project"))
+            changed.remove(.layout)
+        }
+        if conflict.source == .rearranged {
+            parts.append(String(localized: "The Panes or Tabs were changed while the Project was running, here or on another Mac.", comment: "Project Editor conflict question for an Update Project"))
             changed.remove(.layout)
         }
         if conflict.source == .unknownSession {
