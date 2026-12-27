@@ -16,6 +16,11 @@ nonisolated enum RunText {
         text.flatMap { cleaned($0, maxBytes: TerminalDescription.maxBytes) }
     }
 
+    /// A client's name inside a sentence, as "Controlled from ...".
+    static func client(_ name: String) -> String {
+        title(name) ?? String(localized: "another client", comment: "Stands for the name of a client that controls a terminal, when it has none; follows \u{201C}Controlled from\u{201D}")
+    }
+
     /// Nil when nothing is left that can be seen.
     private static func cleaned(_ text: String, maxBytes: Int) -> String? {
         var scalars = String.UnicodeScalarView()

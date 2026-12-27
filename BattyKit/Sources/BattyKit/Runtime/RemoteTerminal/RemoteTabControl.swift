@@ -5,7 +5,7 @@ import Foundation
 
 /// Who controls a terminal a remote Tab observes, from the server's list.
 public nonisolated struct RemoteControlInfo: Sendable, Equatable {
-    /// The controller's display name; nil when no one controls it.
+    /// The controller's display name, safe to show; nil when no one controls it.
     public var controllerName: String?
     /// This Mac's device key holds control: another Tab here.
     public var heldByThisMac: Bool
@@ -51,18 +51,37 @@ public nonisolated struct RemoteControlInfo: Sendable, Equatable {
         case .unknown: false
         case nil: nil
         }
-        let holder = RemoteAttachRole.control(of: info, myKeyHash: myKeyHash, myClient: myClient)
-        return RemoteControlInfo(
-            controllerName: info.controller,
-            heldByThisMac: holder == .own || holder == .mine,
+        var control = RemoteControlInfo(
+            controllerName: nil,
+            heldByThisMac: false,
             creatorIsMine: creatorIsMine,
             creatorOnlyByOther: info.controllerPolicy.restrictsControlToCreator && creatorIsMine != true,
             agent: RemoteAgentLabels.of(info),
             isAgreed: agreed && RemoteTerminalOwnership.mayControl(info, myKeyHash: myKeyHash, myClient: myClient, agreed: true),
             isAgreedToControl: toControl,
-            runMemberMayTake: runMember?.mayTake,
-            heldByOtherProgram: holder == .otherProgram
+            runMemberMayTake: runMember?.mayTake
         )
+        control.setHolder(TerminalControl(controller: info.controller, controlledBy: info.controlledBy, controllerStream: info.controllerStream),
+                          terminalID: info.id, myKeyHash: myKeyHash, myClient: myClient)
+        return control
+    }
+
+    /// Who controls the terminal now, from a list or a `control` frame. Leaves
+    /// alone who made it and who may control it: a frame tells neither.
+    @discardableResult
+    mutating func setHolder(_ control: TerminalControl, terminalID: String, myKeyHash: String?, myClient: String) -> RemoteAttachRole.Control {
+        let holder = RemoteAttachRole.control(control, terminalID: terminalID, myKeyHash: myKeyHash, myClient: myClient)
+        controllerName = holder == .free ? nil : RunText.title(control.controller) ?? String(localized: "Another client", comment: "Stands for the name of a client that controls a remote terminal, when it has none")
+        heldByThisMac = holder == .own || holder == .mine
+        heldByOtherProgram = holder == .otherProgram
+        return holder
+    }
+
+    /// This, but controlled by whoever `other` names.
+    func withHolder(of other: RemoteControlInfo) -> RemoteControlInfo {
+        var info = self
+        (info.controllerName, info.heldByThisMac, info.heldByOtherProgram) = (other.controllerName, other.heldByThisMac, other.heldByOtherProgram)
+        return info
     }
 }
 

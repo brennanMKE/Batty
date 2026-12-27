@@ -137,13 +137,13 @@ public nonisolated struct ProjectSlotRequest: Sendable, Equatable {
 
 /// Who started a terminal that isn't this app's own.
 public nonisolated enum RemoteSlotOrigin: Sendable, Equatable {
-    /// Another paired device, by the name it paired with.
+    /// Another paired device, by the name it paired with, safe to show.
     case device(name: String)
     /// A client on the server's own Mac, or a creator the server didn't report.
     case server
 
     static func of(_ creator: TerminalCreator?) -> RemoteSlotOrigin {
-        if case .device(let name, _) = creator { return .device(name: name) }
+        if case .device(let name, _) = creator { return .device(name: RunText.client(name)) }
         return .server
     }
 }
@@ -331,11 +331,16 @@ nonisolated enum RemoteAttachRole {
     /// server older than Belfry 0082) is someone else.
     /// Without the key nobody's control is this Mac's, whatever a stream is called.
     static func control(of info: TerminalInfo, myKeyHash: String?, myClient: String) -> Control {
-        if let myKeyHash, info.isControlled(byDevice: myKeyHash) {
-            guard let name = info.controllerStream else { return .mine }
-            return name == ControllerStreamName.of(GatewayStreamName.of(terminalID: info.id, client: myClient)) ? .own : .otherProgram
+        control(TerminalControl(controller: info.controller, controlledBy: info.controlledBy, controllerStream: info.controllerStream),
+                terminalID: info.id, myKeyHash: myKeyHash, myClient: myClient)
+    }
+
+    static func control(_ control: TerminalControl, terminalID: String, myKeyHash: String?, myClient: String) -> Control {
+        if let myKeyHash, control.controlledBy?.keyHash == myKeyHash {
+            guard let name = control.controllerStream else { return .mine }
+            return name == ControllerStreamName.of(GatewayStreamName.of(terminalID: terminalID, client: myClient)) ? .own : .otherProgram
         }
-        return info.controller != nil || info.controlledBy != nil ? .held : .free
+        return control.isControlled ? .held : .free
     }
 
     static func choose(preferred: TerminalRole, info: TerminalInfo, myKeyHash: String?, myClient: String) -> TerminalRole {

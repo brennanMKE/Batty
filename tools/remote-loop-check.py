@@ -428,6 +428,15 @@ def modes_late(s):
     s.reply("terminated-child")
 
 
+def control_named(s):
+    """Another device takes control of a terminal that a Tab observes, and lets
+    go: the server tells the app each time."""
+    s.check("role", s.reply("attach").get("role", MISSING), "observer")
+    s.check("taken", s.text("holder.txt").split("\n")[0], "controls")
+    s.check("told", logged(s, "RemoteTerminalBridge", " the server says who has control: "), ["held", "free"])
+    s.reply("terminated-child")
+
+
 def ended(s):
     s.check("tabs", tabs(s.reply("after")), tabs(s.reply("before")))
     mine = [row for row in rows(s.reply("remote").get("terminals")) if row.get("openTabID")]
@@ -1472,7 +1481,7 @@ STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": att
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "requests": requests,
         "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request,
         "show-ask": show_ask, "show-unanswered": show_unanswered,
-        "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child, "modes-late": modes_late,
+        "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child, "modes-late": modes_late, "control-named": control_named,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
         "server-back": server_back, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,
         "project-relaunch-elsewhere": project_relaunch_elsewhere, "project-relaunch-closed": project_relaunch_closed,

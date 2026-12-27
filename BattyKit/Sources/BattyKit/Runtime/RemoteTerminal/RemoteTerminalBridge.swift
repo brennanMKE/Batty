@@ -377,6 +377,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var startOwnError: GatewayCallError?
     private var takeControlError: RemoteStopReason?
     private var control: RemoteControlInfo?
+    /// Counts the `control` frames taken into `control`. An answer to a
+    /// question asked before the last one can be older than it.
+    private var controlFrames = 0
     /// Set by Take Control until its stream's `replayEnd`; a stream that
     /// ends first sends the Tab back to observing, never retrying control.
     private var takingControl = false
@@ -385,7 +388,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var startedLately = false
     private static let recentStart: TimeInterval = 60
     private var demotion: RemoteDemotion?
-    /// Demoted by the server; reported once the lookup names who took control.
+    /// Demoted by the server; reported once a `control` frame or the lookup
+    /// names who took control.
     /// Take Control and Observe Only drop it, so a lookup that turned stale
     /// never reports it later.
     private var pendingDemotion = false
@@ -447,8 +451,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var streamOffset: UInt64?
     /// The current stream's `replayPosition`; nil from a server that sends none.
     private var streamPosition: ReplayPosition?
-    /// The helper passes on what a server says about modes. One from before
-    /// Belfry 0.4 drops it, and silence then means nothing.
+    /// The helper passes on what a server says about modes and typed input. One
+    /// from before Belfry 0.4 drops it, and silence then means nothing.
     private var helperPassesModes = false
     /// The current stream's `refusal` frame, read by the `ended` that follows.
     private var streamRefusal: StreamRefusal?
@@ -456,13 +460,22 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var streamDroppedBytes: UInt64?
     private var missedOutput: RemoteMissedOutput?
     /// Typed input is numbered, and the server answers each number once its
-    /// bytes are written to the terminal. Numbers are never used again.
+    /// bytes are written to the terminal. It remembers the highest number of
+    /// this Mac's key for each terminal, over all streams, so a number is the
+    /// time in microseconds: another Tab, or Batty before a relaunch, never
+    /// used it, and `belfry`, which counts from 1, never gets there.
     private var nextInputSeq: UInt64 = 1
     private var lastTypedSeq: UInt64 = 0
     private var highestAck: UInt64 = 0
-    /// Typed input was refused, or had no answer when its stream dropped;
-    /// said at the next `replayEnd`.
-    private var inputWasLost = false
+    /// Said at the next `replayEnd`, or just after it when the server first
+    /// tells how far typing got (`inputWait`).
+    private var inputLoss = RemoteInputLoss.none
+    private var inputWait: InputWait?
+    /// How long a live Tab waits for that. The server sends it at once.
+    static let inputProgressLimit = Duration.seconds(1)
+    /// The server refused a numbered frame of the current stream. A later
+    /// number that was accepted then doesn't prove that all arrived.
+    private var streamRefusedInput = false
     private var lostInput: RemoteLostInput?
     private var typedLines = RemoteTypedLines()
     private var lineGuard = LostLineGuard()
@@ -566,6 +579,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
     /// The who-controls lookup in flight, so tests can await it.
     var pendingControlLookup: Task<Void, Never>? { lock.withLock { controlLookup } }
+    /// The wait for how far typing got, so tests can await it.
+    var pendingInputWait: Task<Void, Never>? { lock.withLock { inputWait?.timer } }
     /// The fallback release of a held replay, so tests can await it.
     var pendingHeldRelease: Task<Void, Never>? { lock.withLock { heldFallback } }
     /// The forget `close()` started, nil when it sent none, so tests can await it.
@@ -634,6 +649,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         if listensUnshown { controls?.listens.leave(pin: server.pin, tabID: tabID) }
         _ = programRequests.endStream()
         controlLookup?.cancel()
+        inputWait?.timer.cancel()
         retryTask?.cancel()
         streamHandle?.close()
         showing?.history?.close()
@@ -1609,7 +1625,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// `ifUncontrolled` it only observes.
     private func probeRole(wanted: TerminalRole, restoring: Bool) async -> ProbeOutcome {
         let label = restoring ? "restore probe" : "reconnect probe"
-        lock.withLock { probeNetworkFailure = nil }
+        let framesBefore = lock.withLock { () -> Int in
+            probeNetworkFailure = nil
+            return controlFrames
+        }
         guard case .connected(let ack) = await awaitHelper() else { return .retry }
         let ackKeyHash: String? = if case .ready(let key) = ack.key { key.pin } else { nil }
         let (known, agreed, firstAttach, neverOpened) = lock.withLock { (terminalID, isAgreedLocked, !wasLive, generation == 0) }
@@ -1663,7 +1682,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         // Take Control, not Start My Own, where the user allowed it.
         let observed = mayControl ? nil : ObservedSlot.of(info, myKeyHash: myKeyHash, myClient: clientName)
         lock.withLock {
-            self.control = controlInfo
+            takeControlInfoLocked(controlInfo, askedAt: framesBefore)
             lastOutputAt = info.lastOutputAt
             startedLately = abs(clock.now.timeIntervalSince(info.createdAt)) < Self.recentStart
             // No stream is open yet and a new attach gets no metadata
@@ -2279,6 +2298,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             lostToOwnStream = false
             noteOpeningLocked(role, connected: connected)
             lastIfUncontrolled = ifUncontrolled
+            dropInputWaitLocked()
+            streamRefusedInput = false
             settleTypedInputLocked()
             if needsCleanReplay { outputOffset = nil }
             // A first attach asks from 0, so the next one has an offset to give.
@@ -2326,8 +2347,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     /// Sends at once and never again: when a stream drops, an unanswered part
-    /// may still have arrived. Batty only says so (`lostInput`), and keeps the
-    /// next Return back when a line may have lost its beginning.
+    /// may still have arrived. Batty only says so (`lostInput`), unless the
+    /// server tells that all of it did, and keeps the next Return back when a
+    /// line may have lost its beginning.
     func handleWrite(_ data: Data) {
         let typed = RemoteInputKind.isTyped(data)
         // Keeps another thread's write out of a split one.
@@ -2342,12 +2364,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 guard !closed, replayDone, role == .controller, case .live = connection, let handle = streamHandle,
                       stream == nil || stream == generation else {
                     if typed, expectsControlLocked() {
-                        inputWasLost = true
+                        inputLoss = .certain
                         typedLines.dropped(Data(rest))
                     }
                     return nil
                 }
-                if stream == nil, lineGuard.holdsBack(data, at: clock.uptime) {
+                if stream == nil, holdsBackLocked(data) {
                     lostInput = RemoteLostInput(sequence: (lostInput?.sequence ?? 0) + 1)
                     lostInput?.keptReturn = true
                     warning = snapshotLocked()
@@ -2355,8 +2377,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 }
                 stream = generation
                 guard typed else { return (handle, .input(chunk)) }
-                let seq = nextInputSeq
-                nextInputSeq += 1
+                let seq = max(nextInputSeq, UInt64(max(0, clock.now.timeIntervalSince1970 * 1_000_000)))
+                nextInputSeq = seq + 1
                 lastTypedSeq = seq
                 typedLines.sent(chunk, seq: seq)
                 return (handle, .sequencedInput(seq: seq, chunk))
@@ -2383,10 +2405,86 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
     }
 
-    /// Under the lock: nothing typed so far is waited for any more.
+    /// Under the lock: nothing typed so far is waited for any more, except
+    /// what the next stream may still say about it.
     private func settleTypedInputLocked() {
         highestAck = max(highestAck, lastTypedSeq)
+        if case .unanswered = inputLoss { return }
         typedLines.settle()
+    }
+
+    /// While a live Tab waits to hear how far typing got before its stream dropped.
+    private struct InputWait {
+        /// The last number sent on that stream.
+        var last: UInt64
+        /// `lineGuard` as it is if something was lost.
+        var lineGuard: LostLineGuard
+        var timer: Task<Void, Never>
+    }
+
+    /// Under the lock, once live: says that typing may be missing, now or once
+    /// the server has had the chance to tell that all of it arrived.
+    private func concludeLostInputLocked(generation: Int) {
+        guard inputLoss != .none else { return }
+        if role == .controller, case .unanswered(let last) = inputLoss, helperPassesModes, channel.offers(ServerCapability.streamInputProgress, pin: server.pin) {
+            var ifLost = lineGuard
+            if typedLines.mayBeMidLine { ifLost.arm(at: clock.uptime) }
+            typedLines.pasteWasClosed()
+            let clock = clock
+            inputWait = InputWait(last: last, lineGuard: ifLost, timer: Task { [weak self] in
+                await clock.sleep(for: Self.inputProgressLimit)
+                guard !Task.isCancelled else { return }
+                self?.endInputWait(generation: generation)
+            })
+            return
+        }
+        inputLoss = .none
+        lostInput = RemoteLostInput(sequence: (lostInput?.sequence ?? 0) + 1)
+        if typedLines.mayBeMidLine { lineGuard.arm(at: clock.uptime) }
+        typedLines.reported()
+    }
+
+    private func endInputWait(_ progress: InputProgress? = nil, generation: Int) {
+        let ended = lock.withLock { () -> (Bool, RemoteTerminalSnapshot?)? in
+            guard isCurrentLocked(generation), inputWait != nil else { return nil }
+            let isMissing = endInputWaitLocked(progress)
+            return (isMissing, isMissing ? snapshotLocked() : nil)
+        }
+        guard let (isMissing, snapshot) = ended else { return }
+        logger.notice("\(self.logLabel, privacy: .public) typing before the drop: \(isMissing ? "may be missing" : "all arrived", privacy: .public)")
+        if let snapshot { onStateChange(snapshot) }
+    }
+
+    /// Under the lock: true when something may be missing. Only the very number
+    /// that this Tab sent last proves that all of it arrived: a higher one is
+    /// another stream's, and says nothing about these.
+    private func endInputWaitLocked(_ progress: InputProgress? = nil) -> Bool {
+        guard let wait = inputWait else { return false }
+        let hasArrived = inputLoss == .unanswered(last: wait.last) && progress?.accepted == wait.last
+        dropInputWaitLocked()
+        inputLoss = .none
+        if hasArrived {
+            typedLines.answered(wait.last)
+            return false
+        }
+        lineGuard = wait.lineGuard
+        typedLines.settle(upTo: wait.last)
+        lostInput = RemoteLostInput(sequence: (lostInput?.sequence ?? 0) + 1)
+        return true
+    }
+
+    /// Under the lock, for a new stream or none: `inputLoss` stays.
+    private func dropInputWaitLocked() {
+        inputWait?.timer.cancel()
+        inputWait = nil
+    }
+
+    /// Under the lock. A Return typed before the server has told how far typing
+    /// got doesn't wait for it: the line may have lost its beginning.
+    private func holdsBackLocked(_ data: Data) -> Bool {
+        let holds = lineGuard.holdsBack(data, at: clock.uptime)
+        guard inputWait?.lineGuard.holdsBack(data, at: clock.uptime) == true else { return holds }
+        return endInputWaitLocked()
     }
 
     func handleResize(_ viewport: InMemoryTerminalViewport) {
@@ -2713,10 +2811,19 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         onStateChange(snapshot)
     }
 
+    /// The server tells how far typing got before any of these, or not at all.
+    private static func isPastInputProgress(_ frame: StreamFrame) -> Bool {
+        switch frame {
+        case .replayPosition, .replay, .replayEnd, .geometry, .status, .metadata, .inputProgress: false
+        default: true
+        }
+    }
+
     /// Every lock block rechecks the generation: an attach can start between
     /// the gate in `handle(_:generation:)` and here, and a stale frame must
     /// not touch the new stream's state.
     private func handle(_ frame: StreamFrame, sink: any RemoteSurfaceSink, generation: Int) {
+        if Self.isPastInputProgress(frame) { endInputWait(generation: generation) }
         switch frame {
         case .replayPosition(let position):
             // Counting on from such an offset would overflow.
@@ -2796,12 +2903,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                     missedOutput = RemoteMissedOutput(sequence: (missedOutput?.sequence ?? 0) + 1, droppedBytes: dropped)
                     streamDroppedBytes = nil
                 }
-                if inputWasLost {
-                    inputWasLost = false
-                    lostInput = RemoteLostInput(sequence: (lostInput?.sequence ?? 0) + 1)
-                    if typedLines.mayBeMidLine { lineGuard.arm(at: clock.uptime) }
-                    typedLines.reported()
-                }
+                concludeLostInputLocked(generation: generation)
                 connection = .live(role)
                 if takingControl, role == .controller { takeControlError = nil }
                 takingControl = false
@@ -2956,6 +3058,10 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             }
         case .error(let text):
             logger.notice("\(self.logLabel, privacy: .public) server error: \(text, privacy: .private)")
+            // How Belfry names a numbered frame that it refused.
+            if text.hasSuffix(")"), text.contains("(seq ") {
+                lock.withLock { if isCurrentLocked(generation) { streamRefusedInput = true } }
+            }
         case .inputAck(let seq):
             lock.withLock {
                 guard isCurrentLocked(generation) else { return }
@@ -2965,16 +3071,19 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         case .input, .resize, .sequencedInput, .closeInput, .clientReply:
             break
         case .control(let control):
-            // Belfry 0194. An observer looks up who controls the terminal itself.
+            // Belfry 0194. An older server sends none; an observer then knows
+            // only what it looked up when it connected.
             if control.isControlled {
                 noteLateOwnStream(control, generation: generation)
+                holderChanged(control, generation: generation)
                 controlWasTaken(generation: generation)
             } else {
+                holderChanged(control, generation: generation)
                 controlWasFreed(generation: generation)
             }
-        case .inputProgress:
-            // Belfry 0192. Typing is never sent twice (`handleWrite`).
-            break
+        case .inputProgress(let progress):
+            // Belfry 0192. Nothing is ever sent again for it (`handleWrite`).
+            endInputWait(progress, generation: generation)
         case .clientRequest(let request):
             receive(request, generation: generation)
         case .refusal(let refusal):
@@ -3188,7 +3297,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         if case .ended = lock.withLock({ connection }) { return }
         lock.withLock {
             guard isCurrentLocked(generation) else { return }
-            if lastTypedSeq > highestAck { inputWasLost = true }
+            dropInputWaitLocked()
+            if lastTypedSeq > highestAck { inputLoss.add(last: lastTypedSeq, isProvable: !streamRefusedInput) }
             settleTypedInputLocked()
             endProgramRequestsLocked()
             noteStreamDroppedLocked()
@@ -3523,7 +3633,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             outputOffset = nil
             tracker = nil
             savedModes = nil
-            inputWasLost = false
+            dropInputWaitLocked()
+            inputLoss = .none
             typedLines = RemoteTypedLines()
             lineGuard = LostLineGuard()
             sinceRefusals = 0
@@ -3757,12 +3868,44 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         onStateChange(snapshot)
     }
 
+    /// The server says who controls the terminal now, or that nobody does. The
+    /// client that takes control isn't told, so only an observer needs this.
+    private func holderChanged(_ frame: TerminalControl, generation: Int) {
+        let changed = lock.withLock { () -> (RemoteAttachRole.Control, RemoteTerminalSnapshot?)? in
+            guard isCurrentLocked(generation), role == .observer, let terminalID else { return nil }
+            controlFrames += 1
+            var info = control ?? RemoteControlInfo(controllerName: nil, heldByThisMac: false, creatorIsMine: nil, creatorOnlyByOther: false)
+            let holder = info.setHolder(frame, terminalID: terminalID, myKeyHash: myKeyHash, myClient: clientName)
+            let reports = pendingDemotion && holder != .free
+            if reports { reportDemotionLocked(info) }
+            guard control != info || reports else { return (holder, nil) }
+            control = info
+            return (holder, snapshotLocked())
+        }
+        guard let (holder, snapshot) = changed else { return }
+        logger.notice("\(self.logLabel, privacy: .public) the server says who has control: \(String(describing: holder), privacy: .public)")
+        if let snapshot { onStateChange(snapshot) }
+    }
+
+    /// Under the lock: once for each demotion.
+    private func reportDemotionLocked(_ holder: RemoteControlInfo?) {
+        pendingDemotion = false
+        demotion = RemoteDemotion(sequence: (demotion?.sequence ?? 0) + 1, controllerName: holder?.heldByOtherProgram == true ? String(localized: "Another program on this Mac") : holder?.controllerName)
+    }
+
+    /// Under the lock: an answer from the server. `askedAt` is `controlFrames`
+    /// when it was asked; a frame since then knows better who has control.
+    private func takeControlInfoLocked(_ found: RemoteControlInfo, askedAt frames: Int) {
+        control = if frames != controlFrames, let control { found.withHolder(of: control) } else { found }
+    }
+
     /// Under the lock: asks the server who controls the terminal, for the
-    /// status line and the Take Control rule. A failure keeps the last
-    /// known value.
+    /// status line, and who made it, for the Take Control rule. A failure keeps
+    /// the last known value.
     /// A pending demotion is reported once it answers, named or not.
     private func lookUpControlLocked(generation expected: Int) {
         controlLookup?.cancel()
+        let framesBefore = controlFrames
         let channel = channel
         let target = server.target
         let wanted = terminalID
@@ -3792,15 +3935,15 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             let snapshot = lock.withLock { () -> RemoteTerminalSnapshot? in
                 guard isCurrentLocked(expected), role == .observer else { return nil }
                 var changed = false
-                if let found, control != found {
-                    control = found
-                    changed = true
+                if let found {
+                    let before = control
+                    takeControlInfoLocked(found, askedAt: framesBefore)
+                    changed = control != before
                 }
                 // What came on this stream may be newer than the list.
                 if seedFromInfoLocked(foundInfo, folder: !heardFolder, description: !heardDescription) { changed = true }
                 if pendingDemotion {
-                    pendingDemotion = false
-                    demotion = RemoteDemotion(sequence: (demotion?.sequence ?? 0) + 1, controllerName: found?.heldByOtherProgram == true ? String(localized: "Another program on this Mac") : found?.controllerName)
+                    reportDemotionLocked(found)
                     changed = true
                 }
                 return changed ? snapshotLocked() : nil
@@ -4084,6 +4227,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 retryTask = nil
             }
             controlLookup?.cancel()
+            dropInputWaitLocked()
             descriptionTask?.cancel()
             dropHeldLocked()
             declinePendingLinkLocked()
@@ -4120,6 +4264,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             endProgramRequestsLocked()
             retryTask?.cancel()
             retryTask = nil
+            dropInputWaitLocked()
             descriptionTask?.cancel()
             dropHeldLocked()
             defer { streamHandle = nil }
@@ -4454,6 +4599,7 @@ nonisolated extension RemoteTerminalBridge: RemoteControlHolder {
             role = .observer
             ownControl = .none
             keepsRestoredControl = false
+            _ = endInputWaitLocked()
             settleTypedInputLocked()
             loseProgramRequestsLocked()
             keepsSavedController = false

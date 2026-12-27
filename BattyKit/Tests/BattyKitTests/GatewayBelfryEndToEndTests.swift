@@ -21,6 +21,7 @@ nonisolated final class ScriptedTestAttachment: TerminalAttachment, @unchecked S
     let replayEndOffset: UInt64?
     let replayRestore: Data
     let grid: TerminalGrid
+    let inputProgress: InputProgress?
     let frames: AsyncStream<StreamFrame>
     /// Each frame Belfry forwards after `StreamGate`, in order.
     let received = AsyncMailbox<StreamFrame>()
@@ -30,7 +31,8 @@ nonisolated final class ScriptedTestAttachment: TerminalAttachment, @unchecked S
     private let lock = NSLock()
     private var currentRole: TerminalRole
 
-    init(terminalID: String, role: TerminalRole, replay: Data, replayEndOffset: UInt64?, replayRestore: Data = Data(), grid: TerminalGrid) {
+    init(terminalID: String, role: TerminalRole, replay: Data, replayEndOffset: UInt64?, replayRestore: Data = Data(), grid: TerminalGrid, inputProgress: InputProgress? = nil) {
+        self.inputProgress = inputProgress
         self.terminalID = terminalID
         self.currentRole = role
         self.replay = replay
@@ -55,8 +57,13 @@ nonisolated final class ScriptedTestAttachment: TerminalAttachment, @unchecked S
     func receive(_ frame: StreamFrame) async {
         received.put(frame)
         // As the shell provider does, once the bytes are written.
-        if case .sequencedInput(let seq, _) = frame { continuation.yield(.inputAck(seq: seq)) }
+        guard case .sequencedInput(let seq, _) = frame else { return }
+        if let unanswered = lock.withLock({ keepsAnswers }) { unanswered(seq) } else { continuation.yield(.inputAck(seq: seq)) }
     }
+
+    /// From now on typed input gets no answer; `body` has each number.
+    func keepAnswers(_ body: @escaping @Sendable (UInt64) -> Void) { lock.withLock { keepsAnswers = body } }
+    private var keepsAnswers: (@Sendable (UInt64) -> Void)?
 
     /// Called once Belfry detaches.
     var onDetach: (@Sendable () -> Void)?
@@ -94,6 +101,11 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     var pastesInput: Bool { typesInput }
     /// Belfry then offers `terminals/1` (`TerminalsDataService`).
     let reportsTerminalChanges: Bool
+    /// Listed as `stream.inputProgress`: a controller's attach tells the highest number that its
+    /// device typed here, by `accept`.
+    let reportsInputProgress: Bool
+    private var accepted: [String: UInt64] = [:]
+    func accept(_ seq: UInt64, by keyHash: String) { lock.withLock { accepted[keyHash] = max(accepted[keyHash] ?? 0, seq) } }
     private var changeWatchers: [AsyncStream<Void>.Continuation] = []
 
     func terminalChanges() async -> AsyncStream<Void> {
@@ -146,10 +158,11 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
     /// `keepsRecords` those that ran are lost, and their names, labels and creators are still known. A
     /// real server does that for seven days.
     init(tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, typesInput: Bool = false, namesControllerStreams: Bool = false,
-         reportsTerminalChanges: Bool = false, after: InMemoryTestPTYProvider? = nil, keepsRecords: Bool = false) {
+         reportsTerminalChanges: Bool = false, reportsInputProgress: Bool = false, after: InMemoryTestPTYProvider? = nil, keepsRecords: Bool = false) {
         next = after.map { old in old.lock.withLock { old.next } } ?? 0
         kept = keepsRecords ? after?.recordsAfterRestart() ?? [:] : [:]
         self.reportsTerminalChanges = reportsTerminalChanges
+        self.reportsInputProgress = reportsInputProgress
         self.typesInput = typesInput
         self.namesControllerStreams = namesControllerStreams
         self.tracksOutputOffsets = tracksOutputOffsets
@@ -323,7 +336,8 @@ nonisolated final class InMemoryTestPTYProvider: LocalPTYProvider, @unchecked Se
             if list.contains(where: { $0.id == id && $0.state != .running }) { throw PTYProviderError.conflict("terminal \(id) has exited") }
             let attachment = ScriptedTestAttachment(terminalID: id, role: role, replay: script.replay,
                                                     replayEndOffset: tracksOutputOffsets ? script.outputOffset : nil,
-                                                    replayRestore: script.modes.restore, grid: script.grid)
+                                                    replayRestore: script.modes.restore, grid: script.grid,
+                                                    inputProgress: reportsInputProgress && role == .controller ? InputProgress(accepted: client.keyHash.flatMap { accepted[$0] }) : nil)
             guard role == .controller else { return (attachment, nil) }
             let demoted = controllers[id]
             controllers[id] = attachment
@@ -1157,6 +1171,60 @@ nonisolated struct GatewayBelfryEndToEndTests {
         #expect(await attachment.received.next() == .sequencedInput(seq: 7, Data("ls\r".utf8)))
         #expect(await events.next { if case .frame(.inputAck) = $0 { true } else { false } } == .frame(.inputAck(seq: 7)))
         handle.close()
+        await harness.shutdown()
+    }
+
+    /// The connection drops before any answer. Whether the last key got there is known only to the server.
+    @Test(arguments: [true, false])
+    func typingBeforeADropIsMentionedOnlyIfTheServerMissedSome(allArrived: Bool) async throws {
+        let harness = try await EndToEndHarness(provider: InMemoryTestPTYProvider(tracksOutputOffsets: true, attachesIfUncontrolled: true, namesControllerStreams: true, reportsInputProgress: true))
+        guard case .success(.info) = await harness.call(.info(harness.target)) else {
+            Issue.record("expected info")
+            await harness.shutdown()
+            return
+        }
+        #expect(harness.client.offers(ServerCapability.streamInputProgress, pin: harness.target.pin))
+        harness.provider.add("t1", creator: harness.creator, replay: Data("$ ".utf8), outputOffset: 2)
+        let tab = LiveTab(harness)
+        #expect(await tab.states.next { $0.connection == .live(.controller) } != nil)
+        let first = try #require(await harness.provider.attachments.next())
+        let (provider, keyHash) = (harness.provider, harness.gateway.pin.hex)
+        first.keepAnswers { provider.accept($0, by: keyHash) }
+        tab.bridge.handleWrite(Data("l".utf8))
+        #expect(await first.received.next { if case .sequencedInput = $0 { true } else { false } } != nil)
+        if !allArrived { first.keepAnswers { _ in } }
+        tab.bridge.handleWrite(Data("s".utf8))
+        #expect(await first.received.next { if case .sequencedInput = $0 { true } else { false } } != nil)
+        await first.detach()
+        #expect(await tab.clock.waitForSleepers(1))
+        #expect(await tab.clock.advance(by: .seconds(1)) == 1)
+        let second = try #require(await harness.provider.attachments.next())
+        #expect(await tab.states.next { $0.connection == .live(.controller) } != nil)
+        // Comes after the server's word.
+        second.emit(.metadata(TerminalMetadata(title: "after")))
+        #expect(await tab.states.next { $0.metadata?.title == "after" } != nil)
+        #expect(tab.bridge.snapshot.lostInput == (allArrived ? nil : RemoteLostInput(sequence: 1)))
+        #expect(tab.bridge.pendingInputWait == nil)
+        #expect(second.received.buffered.allSatisfy { if case .resize = $0 { true } else { false } }, "nothing is sent again")
+        tab.bridge.close()
+        await harness.shutdown()
+    }
+
+    /// Another Mac takes control and lets go, while the list would still say otherwise.
+    @Test func anObservingTabHearsWhoTakesControlOverMutualTLS() async throws {
+        let harness = try await EndToEndHarness(tracksOutputOffsets: true)
+        harness.provider.add("t1", creator: harness.creator, replay: Data("hi".utf8), outputOffset: 2)
+        let tab = ObservingTab(harness)
+        #expect(await tab.settled() == .live(.observer))
+        await tab.bridge.pendingControlLookup?.value
+        #expect(tab.bridge.snapshot.control?.controllerName == nil)
+        let attachment = try #require(await harness.provider.attachments.next())
+        attachment.emit(.control(TerminalControl(controller: "Other", controlledBy: .device(name: "Other", keyHash: "other"))))
+        #expect(await tab.states.next { $0.control?.controllerName == "Other" } != nil)
+        #expect(tab.bridge.snapshot.control?.creatorIsMine == true, "as the list said")
+        attachment.emit(.control(.uncontrolled))
+        #expect(await tab.states.next { $0.control != nil && $0.control?.controllerName == nil } != nil)
+        tab.bridge.close()
         await harness.shutdown()
     }
 

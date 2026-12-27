@@ -795,7 +795,8 @@ public final class RemoteTabModel {
         }
         if silenceChanged { updateSilence() }
         if missedOutput != nil || lostInput != nil, case .live = connection {
-            showReconnectNotice(ReconnectNotice(lostInput: lostInput, missedOutput: missedOutput != nil))
+            // Lost typing can be known a moment after missed output.
+            showReconnectNotice(ReconnectNotice(lostInput: lostInput, missedOutput: missedOutput != nil || reconnectNotice?.missedOutput == true))
         }
         if case .live = connection, stripText != liveStrip { stripText = liveStrip }
         updateObservedGrid(snapshot)

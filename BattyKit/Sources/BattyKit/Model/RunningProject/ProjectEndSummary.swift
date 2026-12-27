@@ -96,7 +96,7 @@ nonisolated struct ProjectEndSummary: Sendable, Equatable {
     private static func row(_ id: String, slot: String?, name: String, info: TerminalInfo?, controller: String?, own: Own) -> Row {
         var other: String?
         if let controller, !own.controlled.contains(id) {
-            other = RunText.name(controller) ?? String(localized: "another client", comment: "Stands for the name of a client that controls a terminal, when it has none; follows \u{201C}Controlled from\u{201D}")
+            other = RunText.client(controller)
         }
         return Row(id: id, slot: slot, name: name, isAgent: info.map(RemoteTerminalGroups.isAgent) ?? false, controller: other,
                    otherViewers: max(0, (info?.observerCount ?? 0) - own.watching[id, default: 0]), activity: activity(of: info, named: name))

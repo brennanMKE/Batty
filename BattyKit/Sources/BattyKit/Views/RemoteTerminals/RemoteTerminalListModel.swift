@@ -412,7 +412,7 @@ final class RemoteTerminalListModel {
             return String(localized: "Controlled by another program on this Mac", comment: "Remote Terminals list: a program such as belfry on this Mac controls the terminal")
         }
         guard let controller = terminal.controller, !controller.isEmpty else { return nil }
-        return String(localized: "Controlled from \(controller)", comment: "Remote Terminals list: another client controls the terminal")
+        return String(localized: "Controlled from \(RunText.client(controller))", comment: "Remote Terminals list: another client controls the terminal")
     }
 
     static func statusPhrase(_ terminal: TerminalInfo, openTab: OpenRemoteTab?, heldByOtherProgram: Bool = false, now: Date) -> String {
@@ -449,11 +449,11 @@ final class RemoteTerminalListModel {
     static func creatorLine(_ creator: TerminalCreator?, server: RemoteServerRef, myKeyHash: String?) -> String? {
         switch creator {
         case .device(let name, let keyHash) where keyHash != myKeyHash:
-            return String(localized: "Started from \(name)", comment: "Remote Terminals list: another paired device started the terminal")
+            return String(localized: "Started from \(RunText.client(name))", comment: "Remote Terminals list: another paired device started the terminal")
         case .local(let client):
-            return String(localized: "Started on \(server.name) (\(client))", comment: "Remote Terminals list: a program on the server started the terminal")
+            return String(localized: "Started on \(server.name) (\(RunText.client(client)))", comment: "Remote Terminals list: a program on the server started the terminal")
         case .unknown(let type):
-            return String(localized: "Started by a \(type) client", comment: "Remote Terminals list: a kind of creator this version doesn't know started the terminal")
+            return String(localized: "Started by a \(RunText.title(type) ?? "?") client", comment: "Remote Terminals list: a kind of creator this version doesn't know started the terminal")
         case .device, nil:
             return nil
         }

@@ -1040,6 +1040,14 @@ struct RemoteTabModelTests {
         #expect(model.stripText == "Some of what you typed may not have reached gordon. Some output was missed while disconnected.")
     }
 
+    @Test func lostInputKnownLaterJoinsMissedOutput() {
+        var (model, _, live) = reconnectedModel(lost: nil, missed: 1)
+        #expect(model.stripText == "Some output was missed while disconnected.")
+        live.lostInput = RemoteLostInput(sequence: 1)
+        model.apply(live)
+        #expect(model.stripText == "Some of what you typed may not have reached gordon. Some output was missed while disconnected.")
+    }
+
     @Test func typingWhileReconnectingShowsTheStripAtOnce() async {
         let clock = TestClock()
         let model = RemoteTabModel(server: RemoteServerRef(pin: "aa", name: "gordon"), clock: clock)

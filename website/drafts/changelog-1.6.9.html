@@ -82,6 +82,12 @@
                 the program hasn't drawn again since can still be missing until it does. It needs Belfry 0.4.0 on the
                 server. A terminal that was already running when its server was updated to that keeps the modes Batty knows,
                 so pastes into it stay marked. (#1197)</li>
+                <li><strong>No false alarm about what you typed.</strong> After a lost connection a remote Tab said that some
+                of your typing may not have arrived, and could keep back the next Return, even when the server had all of it.
+                With Belfry 0.4.0 or later on the server it now says so only when something may be missing. (#1197)</li>
+                <li><strong>A remote Tab that you only watch says who has control now.</strong> It went on naming a Mac that
+                had let go, or said that no one had control after somebody took it. It needs Belfry 0.4.0 or later on the
+                server. (#1120, #1197)</li>
                 <li><strong>A remote Tab leaves a terminal to <code>belfry control</code>.</strong> When a Tab reconnected, it
                 took control from the <code>belfry</code> command on the same Mac. Now it watches until you choose Take
                 Control, if the server and the command have Belfry 0.4.2 or later. (#1306)</li>

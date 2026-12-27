@@ -46,6 +46,13 @@ nonisolated struct RemoteAgentLabelsTests {
         #expect(RemoteAgentLabels.of(AgentTerminalFixture.info(labels: ["batty.name": "  ", "batty.agent": "claude"])) == nil)
     }
 
+    /// Any program on the server can give the label.
+    @Test func anAgentsNameIsMadeSafe() {
+        for (given, shown) in [("cla\u{202E}u\nde", "clau de"), ("\u{7}", "agent")] {
+            #expect(RemoteAgentLabels.of(AgentTerminalFixture.info(labels: ["batty.name": "a", "batty.agent": given]))?.agent == shown)
+        }
+    }
+
     @Test func createLabelsOmitsEmptyReason() {
         #expect(RemoteAgentLabels.createLabels(name: "n", reason: nil, agent: "a") == ["batty.name": "n", "batty.agent": "a"])
         #expect(RemoteAgentLabels.createLabels(name: "n", reason: "", agent: "a") == ["batty.name": "n", "batty.agent": "a"])

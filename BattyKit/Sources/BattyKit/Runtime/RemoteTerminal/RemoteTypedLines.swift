@@ -44,16 +44,21 @@ nonisolated struct RemoteTypedLines: Sendable, Equatable {
         unanswered.removeAll { $0.seq <= seq }
     }
 
-    /// No more answers come for what was sent.
-    mutating func settle() {
-        wasUnfinished = wasUnfinished || unanswered.contains(where: \.isUnfinished)
-        unanswered = []
+    /// No more answers come for what was sent, up to the number `seq`.
+    mutating func settle(upTo seq: UInt64 = .max) {
+        wasUnfinished = wasUnfinished || unanswered.contains { $0.seq <= seq && $0.isUnfinished }
+        unanswered.removeAll { $0.seq <= seq }
     }
 
     /// The user was told. A line that may be open stays so until one that
-    /// ends arrives; the server has closed a paste that was cut.
+    /// ends arrives.
     mutating func reported() {
         settle()
+        pasteWasClosed()
+    }
+
+    /// The server does that when a new stream takes control.
+    mutating func pasteWasClosed() {
         typed = TypedLine(isUnfinished: typed.isUnfinished)
     }
 }

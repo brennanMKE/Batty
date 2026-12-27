@@ -152,6 +152,18 @@ struct RemoteTerminalListModelTests {
         #expect(RemoteTerminalListModel.statusPhrase(Self.terminal("t", state: .exited(code: 3)), openTab: nil, now: Self.now) == "Ended (exit 3)")
     }
 
+    /// Another client's words can't break the line, turn it around or hide in it.
+    @Test func namesOfClientsAreMadeSafe() {
+        let name = "Mac\u{1B}[31m\nBook\u{202E}"
+        for (given, shown) in [(name, "Mac[31m Book"), ("\u{200B}\u{7}", "another client")] {
+            #expect(RemoteTerminalListModel.statusPhrase(Self.terminal("t", controller: given), openTab: nil, now: Self.now).hasPrefix("Controlled from \(shown) · "))
+            #expect(RemoteTerminalListModel.creatorLine(.device(name: given, keyHash: "dd44"), server: Self.gordon, myKeyHash: Self.me) == "Started from \(shown)")
+            #expect(RemoteTerminalListModel.creatorLine(.local(client: given), server: Self.gordon, myKeyHash: Self.me)?.hasSuffix("(\(shown))") == true)
+            #expect(RemoteSlotOrigin.of(.device(name: given, keyHash: "dd44")) == .device(name: shown))
+        }
+        #expect(RemoteTerminalListModel.creatorLine(.unknown(type: name), server: Self.gordon, myKeyHash: Self.me) == "Started by a Mac[31m Book client")
+    }
+
     /// The server knows it only by this Mac's name.
     @Test func aRowNamesAnotherProgramOfThisMac() {
         let me = TerminalCreator.device(name: "Batty", keyHash: Self.me)

@@ -1711,6 +1711,26 @@ except Exception: print("")' "$D/created.json")
       events "$child" > "$D/events.txt"
     fi
     drop_child ;;
+  control-named)
+    second_device named
+    main_terminal
+    # Whatever fails, the next scenario has a server of its own again.
+    make_child named || { real_server loop; return 0; }
+    mark
+    record attach remote attach "$child" --observe --json
+    child_tab=$(field attach tabID)
+    if [[ -n "$child_tab" ]]; then
+      opened "$child_tab"
+      wait_event 30 "the Tab observes" "$child" 'live as observer'
+      hold "$STATE/second-client" holder "$child"
+      trap "kill -TERM $holding 2>/dev/null" EXIT
+      wait_event 20 "the Tab hears who has control" "$child" 'who has control: held'
+      kill -TERM "$holding"; trap - EXIT
+      wait_event 20 "the Tab hears that nobody has control" "$child" 'who has control: free'
+      events "$child" > "$D/events.txt"
+    fi
+    drop_child
+    real_server loop ;;
   needs-you)
     main_terminal
     make_child asking || return 0
