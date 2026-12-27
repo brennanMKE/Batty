@@ -29,7 +29,7 @@ STAND_IN = "servers,list,refused,attach,observe,detach,off"
 ASKING = "requests,ask-dropped,ask-unanswered,no-client,child-request,show-ask,show-unanswered"
 UNSHOWN = "unshown,unshown-elsewhere,unshown-ended,unshown-many,unshown-question"
 RELAUNCHED = "project-relaunch-elsewhere,project-relaunch-closed,project-relaunch-ended,project-relaunch-away"
-RUNNING = f"project-start,project-again,project-relaunch,{RELAUNCHED},project-ended,project-frozen,project-dropped,project-twice,project-elsewhere,project-ended-tab,project-detach,project-reconnect-held,project-end,project-end-frozen,project-commands,server-restart,project-server-restart"
+RUNNING = f"project-start,project-again,project-relaunch,{RELAUNCHED},project-ended,project-frozen,project-dropped,project-twice,project-elsewhere,project-ended-tab,project-detach,project-arranged,project-arranged-both,project-reconnect-held,project-end,project-end-frozen,project-commands,server-restart,project-server-restart"
 REAL = f"create,drop,half-open,half-open-path,relaunch,relaunch-quick,{ASKING},{UNSHOWN},child,modes-late,control-named,needs-you,needs-you-alone,ended,server-back,{RUNNING},server-gone,view-only"
 ALL = f"{STAND_IN},{REAL}"
 D, E = "uitest-disconnected", "uitest-controlled-elsewhere"
@@ -512,6 +512,8 @@ def running():
                            "detached-run.json": ran_there(theirs)[0], **seen("server-detached", theirs),
                            "remote-detached.json": {"terminals": [{**row, "openTabID": None, "controlledHere": False} for row in in_batty(theirs)["terminals"]], "errors": []},
                            "remote-again.json": in_batty(theirs), **seen("server-again", theirs, connected=1)},
+        "project-arranged": arranged_alone(saved, seen),
+        "project-arranged-both": arranged_by_both(saved, seen),
         "project-reconnect-held": {**saved("held"), **start, "closed.json": {"sessionID": "A"}, "holder.txt": "controls\n", "held.json": {**held("mine"), "id": "t2"},
                                    "attach-held.json": reply("t2", "tab-t2", "observer"), "attach-free.json": reply("t1", "tab-t1", "controller"), "remote-reconnected.json": in_batty(three, ("t2",)),
                                    "events.txt": log("RemoteTerminalBridge", "opening as observer"), **seen("server-after", three)},
@@ -528,6 +530,72 @@ def running():
         "project-commands": {**saved("commands"), **attached, "other.json": {**other, "adopted": False}, **{f"starts-{n}.txt": "ran\n" for n in (1, 2, 3)}, "typed.json": {"typedAgain": False},
                              "remote-again.json": in_batty(theirs), **seen("server-again", theirs)},
     }
+
+
+def split(direction, *children):
+    return {direction: list(children)}
+
+
+def arrangement(shape, writes, saved=("0.0", "0.1", "1.0"), names=()):
+    """What the server has of a run's Panes. A Tab is its terminal's id here, and its place `slot-<id>`."""
+    def node(shape_):
+        if isinstance(shape_, str):
+            return {"view": {"kind": shape_}}
+        if isinstance(shape_, list):
+            return {"pane": [f"slot-{one}" for one in shape_]}
+        [(direction, children)] = shape_.items()
+        return {"split": direction, "children": [node(one) for one in children]}
+    origins = {f"slot-t{n}": place for n, place in enumerate(saved, 1)}
+    return {"arrangement": json.dumps({"v": 1, "root": node(shape), "titles": {f"slot-{one}": name for one, name in names}, "saved": origins}), "arrangementRevision": writes + 1}
+
+
+def session_of(session, shape, names, tab="tab-{}"):
+    """`list` with this Session, whose Splits have two sides each."""
+    def node(shape_):
+        if isinstance(shape_, str):
+            return {"leaf": {"pane": {"id": f"{session}-{shape_}", "kind": shape_, "tabs": []}}}
+        if isinstance(shape_, list):
+            return {"leaf": {"pane": {"id": f"{session}-{shape_[0]}", "kind": "terminal", "tabs": [{"id": tab.format(one), "title": dict(names)[one]} for one in shape_]}}}
+        [(direction, [first, *rest])] = shape_.items()
+        return {"split": {"direction": direction, "left": node(first), "right": node(rest[0] if len(rest) == 1 else {direction: rest})}}
+    window = tree(["T0"])["windows"][0]
+    return {"pid": 1, "windows": [{**window, "selectedSessionID": session, "sessions": [*window["sessions"], {"id": session, "root": node(shape)}]}]}
+
+
+NAMED = (("t1", "Server"), ("t2", "Tests"), ("t3", "Shell"))
+RENAMED = (*NAMED[:2], ("t3", "Renamed"))
+WITH_NEW = (*NAMED, ("t4", "Elsewhere"))
+START = split("horizontal", ["t1", "t2"], ["t3"])
+GIT = split("horizontal", split("vertical", ["t1", "t2"], "git-status"), ["t3"])
+VIEWS = split("horizontal", split("vertical", ["t1", "t2"], "git-status"), split("vertical", ["t3"], "system-metrics"))
+METRICS = split("horizontal", ["t1", "t2"], split("vertical", ["t3"], "system-metrics"))
+BOTH = split("horizontal", split("vertical", ["t1", "t2", "t4"], "git-status"), split("vertical", ["t3"], "system-metrics"))
+
+
+def arranged_run(found, *what, names=RENAMED, **more):
+    return {**ran_there(found)[0], **arrangement(*what, names=names, **more)}
+
+
+def arranged_alone(saved, seen):
+    first, now = terms(SHELLS), terms(("Server", "Tests", "Renamed"))
+    return {**saved("arranged"), "first.json": opened("A"), "remote.json": in_batty(first), **seen("server", first), "server-run.json": arranged_run(first, START, 0, names=NAMED),
+            **{f"{stem}.json": {"tabID": "x"} for stem in ("renamed", "tab-closed")}, **{f"{stem}.json": {"paneID": "x"} for stem in ("view-git-status", "view-system-metrics", "view-closed")},
+            "with-git-status-run.json": arranged_run(now, GIT, 1), "with-system-metrics-run.json": arranged_run(now, VIEWS, 2), "before.json": session_of("A", VIEWS, RENAMED),
+            "again.json": opened("B", True), "again-list.json": session_of("B", VIEWS, RENAMED), "remote-again.json": in_batty(now),
+            **seen("server-again", now), "server-again-run.json": arranged_run(now, VIEWS, 2), "without-git-status-run.json": arranged_run(now, METRICS, 3),
+            "third.json": opened("C", True), "third-list.json": session_of("C", METRICS, RENAMED), "remote-third.json": in_batty(now),
+            **seen("server-third", now), "server-third-run.json": arranged_run(now, METRICS, 3)}
+
+
+def arranged_by_both(saved, seen):
+    first = terms(SHELLS)
+    more = [*first, *terms(("Elsewhere",), 4, None)]
+    return {**saved("arrangedboth"), "first.json": opened("A"), "remote.json": in_batty(first), **seen("server", first),
+            **{f"{stem}.json": {"paneID": "x"} for stem in ("view-git-status", "view-system-metrics")}, "with-git-status-run.json": arranged_run(first, GIT, 1, names=NAMED),
+            "added.json": {"run": "run-1", "terminals": ["t4"]}, "added-run.json": ran_there(more)[0],
+            "again.json": opened("B", True), "with-system-metrics-run.json": arranged_run(more, BOTH, 2, names=WITH_NEW), "before.json": session_of("B", BOTH, WITH_NEW), "remote-again.json": in_batty(more),
+            "third.json": opened("C", True), "third-list.json": session_of("C", BOTH, WITH_NEW), "remote-third.json": in_batty(more),
+            **seen("server-third", more), "server-third-run.json": arranged_run(more, BOTH, 2, names=WITH_NEW), "starts-4.txt": "80\n", "stray-4.json": {"text": ""}}
 
 
 def lost_line(project, session, how="started again false, lost true"):
@@ -645,16 +713,16 @@ listed = rlc.RESTARTS - set(STAND_IN.split(","))
 assert RESTARTING == listed, f"restart the app, but not in RESTARTS: {sorted(RESTARTING - listed)}; in RESTARTS, but don't: {sorted(listed - RESTARTING)}"
 assert app_restarts(SCRIPT.replace("\n  drop)\n", "\n  drop)\n    second_device drop\n"))["drop"] and not FOUND["drop"]
 
-result = expect("a good run", good(), 0, "CHECK REMOTE: PASSED (54 scenarios; 6 not run)")
+result = expect("a good run", good(), 0, "CHECK REMOTE: PASSED (56 scenarios; 6 not run)")
 assert [s["name"] for s in result["scenarios"]] == ALL.split(",") and all(s["checks"] for s in result["scenarios"])
 assert "knownFailures" not in result
 rlc.KNOWN["half-open/answered"] = "#1"
-result = expect("a known failure", change("half-open/noticed.json", {"noticed": True, "answered": False}), 0, "CHECK REMOTE: PASSED (54 scenarios; 1 known failure, 6 not run)")
+result = expect("a known failure", change("half-open/noticed.json", {"noticed": True, "answered": False}), 0, "CHECK REMOTE: PASSED (56 scenarios; 1 known failure, 6 not run)")
 assert result["knownFailures"] == [{"check": "half-open/answered", "issue": "#1"}]
 expect("a known failure that is gone", good(), 1, "half-open/answered: expected \"a failure (#1)")
 rlc.KNOWN.clear()
 assert result["schema"] == 1 and {"name": "project", "why": "needs a click: #1251 part E, in the VM"} in result["notRun"]
-result = expect("one scenario", good(), 0, "PASSED (1 scenario; 59 not run)", scenarios="detach")
+result = expect("one scenario", good(), 0, "PASSED (1 scenario; 61 not run)", scenarios="detach")
 assert {"name": "attach", "why": "not asked for"} in result["notRun"]
 
 # Broken expectations are FAILED.
@@ -687,7 +755,7 @@ expect("the app is gone", {**good(), "attach/meta.json": {"pidBefore": "100", "p
 expect("a crash report", change("collect/crashes.txt", "Batty Beta-1.ips\n"), 1, "collect/no-crash-report")
 
 # The scenarios with a real server.
-expect("only them", {k: v for k, v in good().items() if not k.startswith("launch/")}, 0, "PASSED (47 scenarios; 13 not run)", scenarios=REAL)
+expect("only them", {k: v for k, v in good().items() if not k.startswith("launch/")}, 0, "PASSED (49 scenarios; 13 not run)", scenarios=REAL)
 expect("a first Tab that takes no requests", change("create/events.txt", log("GatewayStreamRelay", "opening as controller at 127.0.0.1")), 1, "create/takes-requests: expected true, got false")
 expect("a freeze that nobody notices", change("half-open/noticed.json", {"noticed": False, "answered": False}), 1, "half-open/noticed: expected true, got false")
 expect("a frozen server's stream given up", change("half-open/events.txt", PATH_LOST), 1, "half-open/same-stream: expected [0, 0], got [1, 1]")
@@ -734,7 +802,7 @@ expect("a closed Tab when the server went", change("server-gone/after.json", tre
 expect("a server that left its home", change("server-gone/left.json", {"home": True, "shell": False}), 1, "server-gone/server-left")
 expect("a create without permission", change("view-only/on-server.json", belfry_list("r2", "r3")), 1, "view-only/nothing-made")
 # Requests from the program in the terminal.
-result = expect("the short run", good(), 0, "CHECK REMOTE-BETA: PASSED (1 scenario; 59 not run)", "--level", "beta", scenarios="create")
+result = expect("the short run", good(), 0, "CHECK REMOTE-BETA: PASSED (1 scenario; 61 not run)", "--level", "beta", scenarios="create")
 slow = {entry["name"] for entry in result["notRun"] if entry["why"] == "not asked for: takes two minutes, --full runs it"}
 runner = (HERE / "run-remote-loop-beta.sh").read_text()
 assert slow == set(re.search(r"^SLOW=\((.*)\)$", runner, re.M).group(1).split()), slow
@@ -774,7 +842,7 @@ def beside(folder, **more):
             "requests/list.json": told(tabs=[{"id": "T1", "title": "Tab", "workingDirectory": folder}], **more)}
 
 
-expect("the user's own words and folders", beside("/Users/admin/first/work"), 0, "PASSED (54 scenarios; ")
+expect("the user's own words and folders", beside("/Users/admin/first/work"), 0, "PASSED (56 scenarios; ")
 expect("the asking Session's folder", beside("/Users/admin"), 1, f'{NOTHING}: expected [], got ["/Users/admin"]')
 expect("the user's other Session", beside("/Users/admin/first/work", other="S8 T8 /Users/admin/Batty"), 1, NOTHING)
 expect("a second Session left without a Tab", change("requests/after.json", {"windows": [{**tree(["T0", "T1"])["windows"][0], "sessions": [
@@ -926,7 +994,7 @@ expect("counted without needing you", change(f"{Y}/icon.txt", icon(ASKS, (2, 0, 
 expect("an ended one still counts", change(f"{Y}/icon.txt", icon(ASKS, CALM, ASKS)), 1, f"{Y}/ended-is-out")
 expect("an ended one listed", change(f"{Y}/icon.txt", icon(ASKS, CALM, ASKS, (2, 0, "plain"))), 1, f"{Y}/ended-is-out")
 expect("asked once more by itself", change(f"{A}/icon.txt", icon(ALONE, ALONE_ASKS, ALONE, ALONE_ASKS)), 1, f"{A}/nothing-else")
-result = expect("a line that came late", change(f"{Y}/icon.txt", icon(CALM, ASKS, CALM, ASKS, CALM)), 0, "PASSED (54 scenarios; ")
+result = expect("a line that came late", change(f"{Y}/icon.txt", icon(CALM, ASKS, CALM, ASKS, CALM)), 0, "PASSED (56 scenarios; ")
 expect("orange for an agent's terminal", change(f"{A}/icon.txt", icon(ALONE, ALONE_ASKS, (0, 0, "warning"), ALONE)), 1, f"{A}/never-orange")
 expect("orange", change(f"{Y}/icon.txt", icon(ASKS, CALM, ASKS, (1, 0, "warning"), CALM)), 1, f"{Y}/never-orange")
 for name in (Y, A):
@@ -981,6 +1049,61 @@ expect("control taken in between", change("project-elsewhere/holder.txt", "contr
 expect("an ended Tab that isn't told", change("project-ended-tab/remote-again.json", in_batty(terms(("Server", "Shell"), start=None))), 1, "project-ended-tab/ended-tab")
 expect("an ended Tab that ran again", change("project-ended-tab/server-third-all.json", on_disk(terms((*SHELLS, "Tests"), start=None))), 1, "project-ended-tab/nothing-new-on-server: expected 3, got 4")
 DETACH, HELD_ = "project-detach", "project-reconnect-held"
+ARR, TWO = "project-arranged", "project-arranged-both"
+now_, more_ = terms(("Server", "Tests", "Renamed")), [*terms(SHELLS), *terms(("Elsewhere",), 4, None)]
+expect("a start that isn't arranged as it was saved", change(f"{ARR}/server-run.json", arranged_run(terms(SHELLS), ["t1", "t2", "t3"], 0, names=NAMED)), 1, f"{ARR}/server-arranged")
+expect("a view that isn't saved", change(f"{ARR}/with-git-status-run.json", arranged_run(now_, START, 0)), 1, f"{ARR}/with-git-status-arranged")
+expect("a run without an arrangement", change(f"{ARR}/with-git-status-run.json", ran_there(now_)[0]), 1, f"{ARR}/with-git-status-arranged")
+expect("an arrangement that can't be read", change(f"{ARR}/with-git-status-run.json", {**ran_there(now_)[0], "arrangement": "{", "arrangementRevision": 2}), 1, f"{ARR}/with-git-status-arranged")
+expect("a new name that didn't go along", change(f"{ARR}/with-git-status-run.json", arranged_run(now_, GIT, 1, names=NAMED)), 1, f"{ARR}/with-git-status-arranged")
+expect("two writes for one change", change(f"{ARR}/with-system-metrics-run.json", arranged_run(now_, VIEWS, 3)), 1, f"{ARR}/with-system-metrics-writes: expected 2, got 3")
+expect("places that forgot their saved Tab", change(f"{ARR}/with-system-metrics-run.json", arranged_run(now_, VIEWS, 2, saved=())), 1, f"{ARR}/with-system-metrics-origins")
+expect("a view beside another Pane", change(f"{ARR}/before.json", session_of("A", split("horizontal", *VIEWS["horizontal"][::-1]), RENAMED)), 1, f"{ARR}/before-shows")
+expect("an attach that starts", change(f"{ARR}/again.json", opened("B")), 1, f"{ARR}/again-opened")
+expect("an attach without a view", change(f"{ARR}/again-list.json", session_of("B", GIT, RENAMED)), 1, f"{ARR}/again-list-shows")
+expect("a Split in the other direction", change(f"{ARR}/again-list.json", session_of("B", split("vertical", *VIEWS["horizontal"]), RENAMED)), 1, f"{ARR}/again-list-shows")
+expect("the old name after an attach", change(f"{ARR}/again-list.json", session_of("B", VIEWS, NAMED)), 1, f"{ARR}/again-list-shows")
+traded = in_batty(now_)
+for row, tab in zip(traded["terminals"], ("tab-t2", "tab-t1")):
+    row["openTabID"] = tab
+expect("terminals that changed places", change(f"{ARR}/remote-again.json", traded), 1, f"{ARR}/same-terminals")
+expect("an attach that writes", change(f"{ARR}/server-again-run.json", arranged_run(now_, VIEWS, 3)), 1, f"{ARR}/server-again-writes: expected 2, got 3")
+expect("a quiet write of the attach", change(f"{ARR}/without-git-status-run.json", arranged_run(now_, METRICS, 4)), 1, f"{ARR}/without-git-status-writes: expected 3, got 4")
+expect("a closed view that stays", change(f"{ARR}/without-git-status-run.json", arranged_run(now_, VIEWS, 2)), 1, f"{ARR}/without-git-status-arranged")
+expect("a closed Tab that lost its place", change(f"{ARR}/without-git-status-run.json", arranged_run(now_, split("horizontal", ["t1"], METRICS["horizontal"][1]), 3)), 1, f"{ARR}/without-git-status-arranged")
+expect("a closed Tab that doesn't come back", change(f"{ARR}/third-list.json", session_of("C", split("horizontal", ["t1"], METRICS["horizontal"][1]), RENAMED)), 1, f"{ARR}/third-list-shows")
+expect("a write after the last change", change(f"{ARR}/server-third-run.json", arranged_run(now_, METRICS, 4)), 1, f"{ARR}/server-third-writes")
+expect("a change that started terminals", change(f"{ARR}/server-third-all.json", on_disk([*now_, *terms(SHELLS, 4, "s2")])), 1, f"{ARR}/nothing-new-on-server")
+expect("a change that ended one", change(f"{ARR}/server-again-run.json", arranged_run(terms(("Server", "Tests", "Renamed"), Tests=0), VIEWS, 2)), 1, f"{ARR}/server-again-running")
+expect("a change that started another run", change(f"{ARR}/server-third-run.json", {**arranged_run(now_, METRICS, 3), "id": "run-2"}), 1, f"{ARR}/same-run")
+expect("a view that Batty refused", change(f"{ARR}/view-git-status.json", refusal("server-not-found")), 1, f"{ARR}/view-git-status-answered")
+expect("a write without the other device's Tab", change(f"{TWO}/with-system-metrics-run.json", arranged_run(more_, VIEWS, 2, names=WITH_NEW)), 1, f"{TWO}/with-system-metrics-arranged")
+expect("two writes where one is enough", change(f"{TWO}/with-system-metrics-run.json", arranged_run(more_, BOTH, 3, names=WITH_NEW)), 1, f"{TWO}/with-system-metrics-writes: expected 2, got 3")
+expect("the added Tab shown elsewhere than saved", change(f"{TWO}/before.json", session_of("B", split("horizontal", VIEWS["horizontal"][0], split("vertical", ["t3", "t4"], "system-metrics")), WITH_NEW)), 1, f"{TWO}/before-shows")
+expect("a write that forgets what was there before", change(f"{TWO}/with-system-metrics-run.json", arranged_run(more_, split("horizontal", ["t1", "t2", "t4"], BOTH["horizontal"][1]), 2, names=WITH_NEW)), 1, f"{TWO}/with-system-metrics-arranged")
+expect("the other device's Tab taken for a saved one", change(f"{TWO}/with-system-metrics-run.json", arranged_run(more_, BOTH, 2, names=WITH_NEW, saved=("0.0", "0.1", "1.0", "0.2"))), 1, f"{TWO}/with-system-metrics-origins")
+expect("a Tab that wasn't added", change(f"{TWO}/added-run.json", ran_there(terms(SHELLS))[0]), 1, f"{TWO}/one-more-place")
+expect("an add that failed", change(f"{TWO}/added.rc", "1\n"), 1, f"{TWO}/added-exit-code")
+expect("a Tab added in another run", change(f"{TWO}/added.json", {"run": "run-2", "terminals": ["t4"]}), 1, f"{TWO}/same-run")
+expect("the added Tab elsewhere after an attach", change(f"{TWO}/third-list.json", session_of("C", split("horizontal", VIEWS["horizontal"][0], split("vertical", ["t3", "t4"], "system-metrics")), WITH_NEW)), 1, f"{TWO}/third-list-shows")
+expect("the added program twice", change(f"{TWO}/starts-4.txt", "80\n81\n"), 1, f"{TWO}/added-one")
+expect("a terminal more", change(f"{TWO}/server-third-all.json", on_disk([*more_, *terms(("New",), 5, "s2")])), 1, f"{TWO}/nothing-new-on-server")
+expect("a Session that shows one twice", change(f"{TWO}/remote-third.json", in_batty([*more_, *more_[:1]])), 1, f"{TWO}/remote-third-one-tab-each")
+# Each look at the server and at the Session counts by itself.
+for name, stem, found, shape, writes, names in (
+        (ARR, "server", terms(SHELLS), START, 0, NAMED), (ARR, "with-git-status", now_, GIT, 1, RENAMED), (ARR, "with-system-metrics", now_, VIEWS, 2, RENAMED),
+        (ARR, "server-again", now_, VIEWS, 2, RENAMED), (ARR, "without-git-status", now_, METRICS, 3, RENAMED), (ARR, "server-third", now_, METRICS, 3, RENAMED),
+        (TWO, "with-git-status", terms(SHELLS), GIT, 1, NAMED), (TWO, "with-system-metrics", more_, BOTH, 2, WITH_NEW), (TWO, "server-third", more_, BOTH, 2, WITH_NEW)):
+    file = f"{name}/{stem}-run.json"
+    expect("another arrangement", change(file, arranged_run(found, split("vertical", ["t1"], ["t2", "t3"]), writes, names=names)), 1, f"{name}/{stem}-arranged")
+    expect("a write more", change(file, arranged_run(found, shape, writes + 1, names=names)), 1, f"{name}/{stem}-writes: expected {writes}, got {writes + 1}")
+    expect("no origins", change(file, arranged_run(found, shape, writes, names=names, saved=())), 1, f"{name}/{stem}-origins")
+for name, stem, session in ((ARR, "again", "B"), (ARR, "third", "C"), (TWO, "again", "B"), (TWO, "third", "C")):
+    expect("an attach that started it", change(f"{name}/{stem}.json", opened(session)), 1, f"{name}/{stem}-opened")
+for name, stem, found in ((ARR, "remote-again", now_), (ARR, "remote-third", now_), (TWO, "remote-third", more_)):
+    expect("a terminal in two Tabs", change(f"{name}/{stem}.json", in_batty([*found, found[0]])), 1, f"{name}/{stem}-one-tab-each")
+for name, stem in ((ARR, "renamed"), (ARR, "view-system-metrics"), (ARR, "tab-closed"), (ARR, "view-closed"), (TWO, "view-git-status"), (TWO, "view-system-metrics")):
+    expect("a call that Batty refused", change(f"{name}/{stem}.json", refusal("unknown")), 1, f"{name}/{stem}-answered")
 own = terms(SHELLS, start=None)
 expect("a detach that ends a terminal", change(f"{DETACH}/server-detached-run.json", ran_there(terms(SHELLS, start=None, Tests=0))[0]), 1, f"{DETACH}/server-detached-running: expected 3, got 2")
 expect("a detach that keeps control", change(f"{DETACH}/detached-run.json", ran_there(own, connected=1)[0]), 1, f"{DETACH}/control-is-free")
@@ -1064,7 +1187,7 @@ expect("a Tab lost while the server was away", change(f"{AWAY}/away-again-list.j
 expect("a Tab that watches for good", change(f"{AWAY}/remote-back.json", in_batty(terms(SHELLS), ("t1",))), 1, f"{AWAY}/control-comes-back")
 expect("a server that stood still too briefly", change(f"{AWAY}/froze.json", {"seconds": 30.0, "terminal": "t1"}), 1, f"{AWAY}/froze-long-enough")
 
-result = expect("no server", good(), 2, "ERROR (pairing failed; 53 not run)", "--step-error", "server=pairing failed")
+result = expect("no server", good(), 2, "ERROR (pairing failed; 55 not run)", "--step-error", "server=pairing failed")
 assert [s["name"] for s in result["scenarios"]] == STAND_IN.split(",") and {"name": "drop", "why": "the step before it stopped: server"} in result["notRun"]
 expect("no server, and a failure before it", {**good(), "servers/servers.json": extra}, 1, "servers/count", "--step-error", "server=pairing failed")
 
@@ -1092,7 +1215,7 @@ expect("not finished", change("observe/meta.json", {"done": False}), 2, "observe
 expect("no launch", change("launch/app.json", None), 2, "launch/app.json is missing")
 expect("no crash list", change("collect/crashes.txt", None), 2, "collect/crashes.txt is missing")
 expect("a step that stopped", good(), 2, "ERROR (attach: timeout: x has a controller", "--step-error", "attach=timeout: x has a controller")
-result = expect("a run that stopped", {}, 2, "ERROR (setup build: exit 65; 60 not run)", "--error", "setup build: exit 65")
+result = expect("a run that stopped", {}, 2, "ERROR (setup build: exit 65; 62 not run)", "--error", "setup build: exit 65")
 assert result["scenarios"] == [] and result["errors"] == ["setup build: exit 65"]
 expect("FAILED outranks ERROR", {**change("servers/servers.json", extra), "list/list.json": ""}, 1, "error in \"list: ")
 
@@ -1163,10 +1286,10 @@ def older(*names, capabilities=("testServer.handoff",), pids=("300", "300")):
     return files
 
 
-result = expect("an older Belfry", older(R), 2, f"CHECK REMOTE: ERROR (nothing was tested: {R}: this Belfry can't; 60 not run)", scenarios=R)
+result = expect("an older Belfry", older(R), 2, f"CHECK REMOTE: ERROR (nothing was tested: {R}: this Belfry can't; 62 not run)", scenarios=R)
 assert result["notRun"][0] == {"name": R, "why": "this Belfry can't", "asked": True} and not result["scenarios"]
 expect("an older Belfry, both", older(R, PR), 2, "nothing was tested", scenarios=f"{R},{PR}")
-result = expect("an older Belfry, and another scenario", older(R), 0, "PASSED (1 scenario; 59 not run)", scenarios=f"create,{R}")
+result = expect("an older Belfry, and another scenario", older(R), 0, "PASSED (1 scenario; 61 not run)", scenarios=f"create,{R}")
 assert [one["name"] for one in result["scenarios"]] == ["create"] and [one["name"] for one in result["notRun"] if one.get("asked")] == [R]
 expect("left out, though the server can do it", older(R, capabilities=("testServer.restart",)), 2, f"{R} didn't run, though the server lists what it needs", scenarios=f"create,{R}")
 expect("left out, and the app restarted", older(R, pids=("300", "301")), 2, "isn't the one from before", scenarios=f"create,{R}")

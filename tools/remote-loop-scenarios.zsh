@@ -731,6 +731,15 @@ for n, title in enumerate(("Server", "Tests", "Shell"), 1):
 json.dump({"id": project, "name": name, "folder": folder, "tabs": tabs}, open(out, "w"))' "$1" "$project_id" "$project" "$project_dir" "$HELPER" "$STATE/project.json"
 }
 other_device_starts() { save other "${BELFRY:h}/remote-loop-holder" start "$STATE/second-client" "$STATE/project.json"; return 0; }
+# As ⌘T on the other Mac: one more terminal in the run, "Elsewhere", with a program in $project_dir/4.
+other_device_adds() {
+  /usr/bin/python3 -I -c 'import json, shlex, sys
+project, folder, helper, out = sys.argv[1:]
+program = shlex.join(["/usr/bin/python3", "-I", helper, "terminal", f"{folder}/4"])
+json.dump({"id": project, "name": "", "folder": folder, "tabs": [{"title": "Elsewhere", "program": program}]}, open(out, "w"))' "$project_id" "$project_dir" "$HELPER" "$STATE/added.json"
+  save added "${BELFRY:h}/remote-loop-holder" add "$STATE/second-client" "$STATE/added.json"
+  wait_for 30 "the program in the added terminal runs" test -s "$project_dir/4/info.json"
+}
 # The Tabs of the Project in Batty have the same commands, which nobody approved. So a
 # question here, or a line in a terminal, is one too many.
 project_with_commands() {  # project_with_commands <word> <command 1> <command 2> <command 3>
@@ -749,6 +758,106 @@ project_counted() {  # project_counted <numbers...>
   local n
   for n in 1 2 3; do /bin/cp "$project_dir/$n/starts" "$D/starts-$n.txt"; done
   for n in "$@"; do tell "stray-$n" "$project_dir/$n" stray; done
+}
+
+# What the user arranges in a running Project (#1134). Only views can be added or closed here:
+# a terminal from `batty` gets no place in the run, and nothing moves a divider or swaps Panes.
+
+# project_pane <list> <kind or Tab name>: the Pane in $session that shows this view, or has this Tab.
+project_pane() {
+  /usr/bin/python3 -I -c 'import json, sys
+def panes(n):
+    if isinstance(n, dict): return [n] if "tabs" in n else [p for v in n.values() for p in panes(v)]
+    return [p for v in n for p in panes(v)] if isinstance(n, list) else []
+tree, session, what = json.load(open(sys.argv[1])), *sys.argv[2:]
+print(next((p["id"] for w in tree["windows"] for s in w["sessions"] if s["id"] == session for p in panes(s["root"])
+            if p.get("kind") == what or what in [t["title"] for t in p["tabs"]]), ""))' "$D/$1.json" "$session" "$2"
+}
+# project_saved <name> <expression>: what the server has once the change is there, as <name>-run. One
+# that doesn't come is an answer, for the checker.
+project_saved() { unshown_until 20 "$1-run" "$2" record_belfry project status "$project_id" --json || :; }
+# project_view <kind> <Tab name>: a view of the run's server below the Pane with that Tab.
+project_view() {
+  local pane folder=()
+  record "panes-$1" list --json
+  pane=$(project_pane "panes-$1" "$2")
+  [[ -n "$pane" ]] || err "no Pane of the Project has the Tab $2"
+  [[ "$1" != git-status ]] || folder=(--path "$project_dir")
+  record "view-$1" pane split --pane "$pane" --vertical --view "$1" --server "test-loop-$(state kind)" "${folder[@]}" --json
+  project_saved "with-$1" "'$1' in (d.get('arrangement') or '')"
+}
+# A Session with a view stays when its Tabs are closed, which is all that `recover` does. So a
+# scenario that stops closes it, as the EXIT trap, where $session is gone already.
+close_views() { [[ -z "${1:-}" ]] || tmo 20 "$CLI" session close --session "$1" --json < /dev/null > /dev/null 2>&1; }
+
+project_arranged() {
+  local pane
+  project_new arranged "$PROJECT_TABS"
+  project_open first
+  trap "close_views $session" EXIT
+  project_live remote 3
+  project_server server
+  # A new name goes along with the next change.
+  one=( $(project_term remote Shell) )
+  record renamed tab rename "Renamed" --tab "${one[2]}" --json
+  WANT=${one[1]} wait_json 20 "the server has the Tab's new name" named "t(want).get('description') == 'Renamed'" remote list --json
+  project_view git-status Server
+  project_view system-metrics Renamed
+  record before list --json
+  project_close closed
+  project_open again
+  trap "close_views $session" EXIT
+  project_live remote-again 3
+  project_server server-again
+  # A Tab closed as with ⌘W keeps its place, and a closed view goes. Had the attach written
+  # something by itself, this would be one write more.
+  one=( $(project_term remote-again Tests) )
+  record tab-closed tab close --tab "${one[2]}" --json
+  project_live remote-closed 2
+  pane=$(project_pane again-list git-status)
+  if [[ -n "$pane" ]]; then
+    record view-closed pane close --pane "$pane" --json
+    project_saved without-git-status "'git-status' not in (d.get('arrangement') or 'git-status')"
+  fi
+  project_close closed-again
+  project_open third
+  trap "close_views $session" EXIT
+  project_live remote-third 3
+  project_server server-third
+  project_close closed-third
+  trap - EXIT
+  project_over
+}
+
+# The other device's Tab has no place in the arrangement until this Mac, which shows it since the
+# attach, writes its next change.
+project_arranged_both() {
+  second_device arrangedboth
+  project_new arrangedboth "$PROJECT_TABS"
+  project_open first
+  trap "close_views $session" EXIT
+  project_live remote 3
+  project_server server
+  project_view git-status Server
+  other_device_adds
+  wait_run 20 "the added Tab has its place in the run" added-run "len(d['slots']) == 4"
+  project_close closed
+  project_open again
+  trap "close_views $session" EXIT
+  project_live remote-again 4
+  project_view system-metrics Shell
+  record before list --json
+  project_close closed-again
+  project_open third
+  trap "close_views $session" EXIT
+  project_live remote-third 4
+  project_server server-third
+  project_close closed-third
+  trap - EXIT
+  /bin/cp "$project_dir/4/starts" "$D/starts-4.txt"
+  tell stray-4 "$project_dir/4" stray
+  project_over
+  real_server loop
 }
 
 # What a relaunch does (#1132). Everything of it is counted on the server.
@@ -799,13 +908,7 @@ project_relaunch_elsewhere() {
   project_live remote 3 1
   project_server server
   project_quit free 1
-  # As ⌘T on the other Mac.
-  /usr/bin/python3 -I -c 'import json, shlex, sys
-project, folder, helper, out = sys.argv[1:]
-program = shlex.join(["/usr/bin/python3", "-I", helper, "terminal", f"{folder}/4"])
-json.dump({"id": project, "name": "", "folder": folder, "tabs": [{"title": "Elsewhere", "program": program}]}, open(out, "w"))' "$project_id" "$project_dir" "$HELPER" "$STATE/added.json"
-  save added "${BELFRY:h}/remote-loop-holder" add "$STATE/second-client" "$STATE/added.json"
-  wait_for 30 "the program in the added terminal runs" test -s "$project_dir/4/info.json"
+  other_device_adds
   mark
   open_real
   # The two that Batty Beta had, the one the other device has, and the new one, which it only watches.
@@ -1218,6 +1321,8 @@ print(json.dumps({"root": {"kind": "terminal", "tabs": [{"title": f"Tab {n} " + 
     project_counted 1 2 3
     project_over
     real_server loop ;;
+  project-arranged) project_arranged ;;
+  project-arranged-both) project_arranged_both ;;
   project-reconnect-held)
     project_new held "$PROJECT_TABS"
     project_open first

@@ -1287,6 +1287,114 @@ def project_detach(s):
     p.counted(1, 2, 3)
 
 
+# What the server keeps of the Panes (#1134), and what a Session shows, both as nested lists: a
+# Terminal Pane is the names of its Tabs, a view its kind, a Split {direction: [...]}.
+
+def split_of(direction, children):
+    """A Split inside one of the same direction is part of it, as in the arrangement."""
+    return {direction: [one for child in children for one in (child[direction] if isinstance(child, dict) and direction in child else [child])]}
+
+
+def arranged_node(node, name):
+    if not isinstance(node, dict):
+        return None
+    if isinstance(node.get("pane"), list):
+        return [name(slot) for slot in node["pane"]]
+    if isinstance(node.get("view"), dict):
+        return node["view"].get("kind")
+    return split_of(str(node.get("split")), [arranged_node(one, name) for one in rows(node.get("children"))])
+
+
+def shown_node(node, name):
+    if not isinstance(node, dict):
+        return None
+    if isinstance(node.get("leaf"), dict):
+        pane = node["leaf"].get("pane") or {}
+        return [name(tab) for tab in rows(pane.get("tabs"))] if pane.get("kind") == "terminal" else pane.get("kind")
+    split = node.get("split") or {}
+    return split_of(str(split.get("direction")), [shown_node(split.get(side), name) for side in ("left", "right")])
+
+
+class Arranged(ProjectRuns):
+    def arrangement(self, stem):
+        try:
+            data = json.loads(self.run(stem).get("arrangement") or "{}")
+        except (TypeError, ValueError, RecursionError):
+            data = {}
+        return data if isinstance(data, dict) else {}
+
+    def has(self, stem, wanted, writes):
+        """The server's arrangement, and how often Batty wrote it since the start: once for each change."""
+        data, revision = self.arrangement(stem), self.run(stem).get("arrangementRevision", MISSING)
+        titles = data.get("titles") or {}
+        self.s.check(f"{stem}-arranged", arranged_node(data.get("root"), lambda slot: titles.get(slot, slot)), wanted)
+        self.s.check(f"{stem}-writes", revision - 1 if isinstance(revision, int) else revision, writes)
+        # The other device's Tab comes from no saved one.
+        self.s.check(f"{stem}-origins", sorted(map(str, (data.get("saved") or {}).values())), ["0.0", "0.1", "1.0"])
+
+    def session(self, opened_, tree):
+        return next(iter(inside_session(self.s.reply(tree), self.s.load(f"{opened_}.json").get("sessionID", MISSING))), {}).get("root")
+
+    def looks(self, opened_, tree, wanted):
+        self.s.check(f"{tree}-shows", shown_node(self.session(opened_, tree), lambda tab: tab.get("title")), wanted)
+
+    def terminals_in(self, opened_, tree, remote):
+        """The same with the terminals in place of the names."""
+        by_tab = {row.get("openTabID"): row.get("id") for row in self.in_tabs(remote)}
+        return shown_node(self.session(opened_, tree), lambda tab: by_tab.get(tab.get("id")))
+
+
+def project_arranged(s):
+    p = Arranged(s, "arranged")
+    p.started_once("first", "remote", "server")
+    p.has("server", {"horizontal": [TITLES[:2], TITLES[2:]]}, writes=0)
+    for stem in ("renamed", "view-git-status", "view-system-metrics"):
+        s.reply(stem)
+    one = {"horizontal": [{"vertical": [TITLES[:2], "git-status"]}, ["Renamed"]]}
+    two = {"horizontal": [{"vertical": [TITLES[:2], "git-status"]}, {"vertical": [["Renamed"], "system-metrics"]}]}
+    p.has("with-git-status", one, writes=1)
+    p.has("with-system-metrics", two, writes=2)
+    p.looks("first", "before", two)
+    p.opened("again", attached=True)
+    p.looks("again", "again-list", two)
+    s.check("same-terminals", p.terminals_in("again", "again-list", "remote-again"), p.terminals_in("first", "before", "remote"))
+    p.shown("remote-again", "server-again")
+    p.has("server-again", two, writes=2)
+    # Only the view was closed for good.
+    s.reply("tab-closed")
+    s.reply("view-closed")
+    three = {"horizontal": [TITLES[:2], {"vertical": [["Renamed"], "system-metrics"]}]}
+    p.has("without-git-status", three, writes=3)
+    p.opened("third", attached=True)
+    p.looks("third", "third-list", three)
+    p.shown("remote-third", "server-third")
+    p.has("server-third", three, writes=3)
+    p.same_run("server", "server-again", "server-third")
+
+
+def project_arranged_both(s):
+    p = Arranged(s, "arrangedboth")
+    p.started_once("first", "remote", "server")
+    for stem in ("view-git-status", "view-system-metrics"):
+        s.reply(stem)
+    p.has("with-git-status", {"horizontal": [{"vertical": [TITLES[:2], "git-status"]}, TITLES[2:]]}, writes=1)
+    s.check("added-exit-code", s.text("added.rc").strip(), "0", needed=True)
+    added = s.load("added.json")
+    s.check("one-more-place", p.members("added"), sorted([*p.members("server"), *map(str, added.get("terminals") or [])]))
+    p.opened("again", attached=True)
+    both = {"horizontal": [{"vertical": [[*TITLES[:2], "Elsewhere"], "git-status"]}, {"vertical": [TITLES[2:], "system-metrics"]}]}
+    p.has("with-system-metrics", both, writes=2)
+    p.looks("again", "before", both)
+    p.opened("third", attached=True)
+    p.looks("third", "third-list", both)
+    s.check("same-terminals", p.terminals_in("third", "third-list", "remote-third"), p.terminals_in("again", "before", "remote-again"))
+    p.shown("remote-third", "server-third")
+    p.has("server-third", both, writes=2)
+    s.check("same-run", [p.run("server-third").get("id"), added.get("run")], [p.run("server").get("id")] * 2)
+    s.check("nothing-new-on-server", p.on_server("server", "server-third"), p.members("added"))
+    s.check("added-one", [len(s.text("starts-4.txt").split()), s.load("stray-4.json").get("text")], [1, ""])
+
+
 def project_reconnect_held(s):
     p = ProjectRuns(s, "held")
     p.started_once("first", "remote", "server")
@@ -1506,14 +1614,15 @@ REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path"
         "project-relaunch-elsewhere": project_relaunch_elsewhere, "project-relaunch-closed": project_relaunch_closed,
         "project-relaunch-ended": project_relaunch_ended, "project-relaunch-away": project_relaunch_away, "project-ended": project_ended,
         "project-frozen": project_frozen, "project-dropped": project_dropped, "project-twice": project_twice, "project-elsewhere": project_elsewhere,
-        "project-ended-tab": project_ended_tab, "project-detach": project_detach, "project-reconnect-held": project_reconnect_held, "project-end": project_end, "project-end-frozen": project_end_frozen, "project-commands": project_commands,
+        "project-ended-tab": project_ended_tab, "project-detach": project_detach, "project-arranged": project_arranged, "project-arranged-both": project_arranged_both,
+        "project-reconnect-held": project_reconnect_held, "project-end": project_end, "project-end-frozen": project_end_frozen, "project-commands": project_commands,
         "server-restart": server_restart, "project-server-restart": project_server_restart, "server-gone": server_gone, "view-only": view_only}
 SCENARIOS = {**STAND_IN, **REAL}
 SLOW = {"ask-unanswered", "show-unanswered", "unshown-many", "needs-you-alone", "server-back"}
 BY_NAME = {"server-restart"}
 TYPES = {"project-commands", "project-server-restart"}  # into a login shell, whose history keeps it
 SAVES = {name for name in REAL if name.startswith("project-")} - TYPES
-RESTARTS = {"off", "control-named", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-end", "project-commands", "server-restart", "project-server-restart", "relaunch", "relaunch-quick", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
+RESTARTS = {"off", "control-named", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-arranged-both", "project-end", "project-commands", "server-restart", "project-server-restart", "relaunch", "relaunch-quick", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
 
 
 # `only_reads` in remote-loop-scenarios.zsh: calls that may be asked again though nothing says whether they were done.

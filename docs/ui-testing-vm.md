@@ -983,6 +983,8 @@ what `pane output` reads, also after a relaunch. Anything else that arrives on i
 | `project-elsewhere` | A second device runs the Project and controls one Tab. The Project in Batty has a command in each Tab that nobody approved. Opens, closes, opens | No question; `attached`; the Tab of the other device is watched and it never loses control, the other two are controlled; each program ran once, and nothing arrived on its input |
 | `project-ended-tab` | A program of that Project exits 7 while its Session is closed; opens; its Tab is closed; opens | Three Tabs, one ended with exit code 7; then two. Each program ran once |
 | `project-detach` | A second device runs the Project. Opens, `session close` (what Detach Project does), opens | After the close nobody controls anything there and no Tab shows it. `attached` both times; the same run, terminals, places and names; each program ran once, and nothing arrived on its input |
+| `project-arranged` | Renames a Tab; `pane split --view git-status --server`, then `system-metrics` below another Pane; closes the Session, opens. Closes one Tab (`tab close`, as ⌘W) and the Git Status Pane, closes the Session, opens | The server's arrangement (`belfry-beta project status --json`) has the views where they are, the new name and where each Tab was started from; one write for each change and none for the attach. Each time the same Panes, names and terminals; the closed Tab is back at its place, the closed view isn't. Nothing started |
+| `project-arranged-both` | On a server of its own. Batty Beta adds a Git Status Pane; a second device adds a Tab to the run (`remote-loop-holder add`); closes the Session, opens, and adds a System Metrics Pane; closes, opens | The last arrangement has both views and the other device's Tab once, last in the first Terminal Pane, in two writes; the Session shows the same; the added program ran once, and nothing arrived on its input |
 | `project-reconnect-held` | Closes the Session. A client with Batty Beta's key takes one of its terminals; `remote attach` for that one and for a free one | The first Tab only watches, and the client never loses control; the second controls. The same run, no start |
 | `project-end` | A second device runs the Project and controls one Tab. `remote terminate --project` without and with `--force`; then opens the Project at once | Exit 4 and a list of all three with "Controlled from", nothing ended and control not lost. Then exit 0, one End, nothing runs, the Session is gone and the other device's stream has ended. The Open starts three new terminals; none of the old ones is in its run, by one start, in one Session |
 | `project-end-frozen` | `--force` while the server stands still (`SIGSTOP`); once more, and the server stops as soon as the End goes out | First exit 4, "Nothing was ended.", no End sent and all three run. Then one End, and exit code and list fit what runs: 0 and nothing, 4 and those listed, or 5 |
@@ -1013,6 +1015,11 @@ question. Where commands count, the second device starts the Project (`remote-lo
 `remote-loop-helper.py terminal` instead of a shell (`remote-loop-holder add` is ⌘T on that device). That notes each of its starts and what is typed into it. It is
 counted only after Batty has let the Project go, so nothing can still be on its way. In `project-commands` each shell
 first runs one more command, sent by `belfry-beta send`, for the same reason.
+
+**What `project-arranged` and `project-arranged-both` leave out** (#1134), since neither CLI has it: a new terminal of
+the Project in a Tab or a Split, a divider, swapped Panes, and an arrangement that another device writes itself, so also
+two Macs that write at once. `RunArrangementSessionTests`, `RunArrangementSenderTests` and `RunArrangementMergeTests` have those. Belfry
+0.4.1 has all that the two need, so with it they run too and expect the same.
 
 `SIGUSR2` makes the relay lose the next large request (over 4 KB) or its answer. All of it is encrypted, so size is what
 tells a start from a question; that is why those Projects have twelve Tabs with long names. **Not covered:** ⌘T
