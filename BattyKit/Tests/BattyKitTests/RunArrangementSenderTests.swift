@@ -272,6 +272,126 @@ struct RunArrangementSenderTests {
         #expect(abs(sizes[1] / sizes[2] - 1 / 3) < 0.01, "\(sizes)")
     }
 
+    // MARK: - Over a quit
+
+    /// The steps stay steps, or the closed Pane would hide the size again.
+    @Test func whatWaitedAtTheQuitIsSentAsItWas() async throws {
+        let server = Server(Fixtures.split(.horizontal, [Fixtures.terminals("a"), Fixtures.terminals("b"), Fixtures.terminals("c")], [0.2, 0.4, 0.4]), slots: ["a", "b", "c", "d"]), sender = server.sender()
+        server.isAway = true
+        var mac = Mac()
+        let all = mac.shows([["a"], ["b"], ["c"]], sizes: [0.2, 0.4, 0.4]), two = mac.shows([["b"], ["c"]], sizes: [0.6, 0.4])
+        let moved = mac.shows([["b"], ["c"]], sizes: [0.25, 0.75], named: ["b": "Tests"]), more = mac.shows([["b"], ["c", "d"]], sizes: [0.25, 0.75], named: ["b": "Tests"])
+        #expect(sender.keptText(for: Self.run) == nil)
+        await add(all, two, sender)
+        await add(two, moved, sender)
+        let text = try #require(sender.keptText(for: Self.run))
+        let changes = try #require(KeptArrangementChanges.read(text))
+        #expect(changes == sender.waiting(for: Self.run) && changes.count == 2)
+
+        let next = server.sender()
+        next.restore(changes, for: Self.run)
+        // Another Session of the same run kept the same.
+        next.restore(changes, for: Self.run)
+        #expect(next.task(for: Self.run) == nil && next.keptText(for: Self.run) == text, "nothing is asked before the server has answered")
+        // The user goes on meanwhile. That comes after it.
+        await add(moved, more, next)
+        #expect(server.puts.isEmpty && next.waiting(for: Self.run).count == 2)
+        server.isAway = false
+        await answered(next)
+        guard case .split(let split)? = server.now?.root, let sizes = split.sizes else { throw CancellationError() }
+        #expect(server.puts.count == 1 && split.children.map(\.slots) == [["a"], ["b"], ["c", "d"]])
+        #expect(abs(sizes[1] / sizes[2] - 1 / 3) < 0.01, "\(sizes)")
+        #expect(next.keptText(for: Self.run) == nil && server.now?.titles == ["b": "Tests"])
+    }
+
+    /// The answer was lost with the quit. What another Mac did since stays.
+    @Test func whatHadArrivedBeforeTheQuitChangesNothing() async throws {
+        let server = Server(Fixtures.terminals("a"), slots: ["a", "b"]), sender = server.sender()
+        server.fates = [.loseAnswer]
+        var mac = Mac()
+        await add(mac.shows([["a"]]), mac.shows([["a"], ["b"]]), sender)
+        let changes = try #require(sender.keptText(for: Self.run).flatMap(KeptArrangementChanges.read))
+        server.addElsewhere("z")
+        let after = server.arrangement
+        let next = server.sender()
+        next.restore(changes, for: Self.run)
+        await answered(next)
+        #expect(server.arrangement == after && server.puts.count == 1 && !next.isBusy(Self.key))
+    }
+
+    @Test func whatWaitedGoesOnlyToTheSameRun() async {
+        var mac = Mac()
+        let change = RunArrangementChange(from: mac.shows([["a"]]), to: mac.shows([["a"], ["b"]]))
+        for (id, state) in [("new", RunState.running), ("run", .ended), ("run", .lost)] {
+            let server = Server(Fixtures.terminals("a"), slots: ["a", "b"]), sender = server.sender()
+            (server.id, server.state) = (id, state)
+            sender.restore([change], for: Self.run)
+            await answered(sender)
+            #expect(server.kinds == ["run"] && !sender.isBusy(Self.key) && sender.keptText(for: Self.run) == nil, "\(id) \(state)")
+        }
+        // Nor to a server that lets this Mac control nothing any more.
+        let server = Server(Fixtures.terminals("a"), slots: ["a", "b"]), sender = server.sender()
+        server.rights = RunArrangementRights(permissions: [.observeOthers])
+        sender.restore([change], for: Self.run)
+        await answered(sender)
+        #expect(server.kinds.isEmpty && !sender.isBusy(Self.key))
+    }
+
+    /// Hours without the server: the file doesn't grow with each closed Pane.
+    @Test func manyStepsAreJoined() async throws {
+        let slots = (0..<50).map { "s\($0)" }
+        let server = Server(Fixtures.terminals("a"), slots: ["a"] + slots), sender = server.sender()
+        server.isAway = true
+        var mac = Mac()
+        let one = mac.shows([["a"]])
+        for slot in slots {
+            let two = mac.shows([["a"], [slot]])
+            await add(one, two, sender)
+            await add(two, one, sender)
+        }
+        #expect(sender.waiting(for: Self.run).count == RunArrangementSender.mostSteps)
+        await add(one, mac.shows([["a", "s0"]]), sender)
+        server.isAway = false
+        await answered(sender)
+        #expect(server.puts.count == 1 && panes(server).contains(["a", "s0"]) && !sender.isBusy(Self.key))
+    }
+
+    @Test func whatIsTooLargeIsNotKept() async {
+        let server = Server(Fixtures.terminals("a"), slots: ["a"]), sender = server.sender()
+        server.isAway = true
+        var mac = Mac()
+        let title = String(repeating: "x", count: KeptArrangementChanges.maxBytes)
+        await add(mac.shows([["a"]]), mac.shows([["a", "b"]], named: ["b": title]), sender)
+        #expect(sender.waiting(for: Self.run).count == 1 && sender.keptText(for: Self.run) == nil)
+    }
+
+    @Test func damagedChangesAreNotRead() throws {
+        var mac = Mac()
+        let one = mac.shows([["a"]]), two = mac.shows([["a"], ["b"]], sizes: [0.25, 0.75])
+        let good = try #require(KeptArrangementChanges.text([RunArrangementChange(from: one, to: two)]))
+        #expect(KeptArrangementChanges.read(good) == [RunArrangementChange(from: one, to: two)])
+        #expect(KeptArrangementChanges.read("[]") == [])
+        for text in ["", "7", "{}", "[7]", "[{}]", String(good.dropLast()), good + String(repeating: " ", count: KeptArrangementChanges.maxBytes)] {
+            #expect(KeptArrangementChanges.read(text) == nil, "\(text.prefix(20))")
+        }
+        for (part, other) in [("0.25", "-0.25"), ("0.25", "0"), ("0.25", "1e300"), ("[0.25,0.75]", "[0.25]"), (#""b""#, #""a""#), (#""b""#, #""no id/""#)] {
+            #expect(good.contains(part), "\(part)")
+            #expect(KeptArrangementChanges.read(good.replacing(part, with: other)) == nil, "\(other)")
+        }
+        // Nested without end.
+        let step = #"{"split":{"_0":{"children":["#, deep = String(repeating: step, count: 40_000)
+        #expect(good.contains(#""split":{"_0":{"children":["#))
+        #expect(KeptArrangementChanges.read(#"[{"from":{"titles":{}},"to":{"titles":{},"root":"# + deep) == nil)
+        // More than any server takes.
+        let many = mac.shows((0..<65).map { ["m\($0)"] })
+        #expect(KeptArrangementChanges.read(try #require(KeptArrangementChanges.text([RunArrangementChange(from: one, to: many)]))) == nil)
+        // Nothing of the Project was shown before.
+        let none = RunArrangementChange(from: ShownArrangement(), to: one)
+        #expect(KeptArrangementChanges.text([none]).flatMap(KeptArrangementChanges.read) == [none])
+    }
+
+    // MARK: - Names and places
+
     /// Nothing is written for a name alone, nor for a closed Tab. The name goes with the next change.
     @Test func aNewNameGoesWithTheNextWrite() async {
         let server = Server(Fixtures.split(.horizontal, [Fixtures.terminals("a"), Fixtures.terminals("x")]), slots: ["a", "x", "b", "c"], titles: ["a": "Old"]), sender = server.sender()

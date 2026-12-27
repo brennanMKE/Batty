@@ -2126,6 +2126,7 @@ public final class AppStateStore {
         unlinkDeletedProjects(in: restoredWindows)
         if let layoutSnapshot { restorePendingImages(in: restoredWindows, from: layoutSnapshot, checkBackground: checkBackground.callAsFunction) }
         restoreRemoteHomes(in: restoredWindows)
+        if let layoutSnapshot { restoreArrangements(in: restoredWindows, from: layoutSnapshot) }
         if restoredWindows.contains(where: { $0.sessions.contains { $0.tree.allPanes.contains { $0.tabs.contains(where: \.isRemote) || $0.content is RemoteViewRestoringPaneContent } } }) {
             startFollowingRemoteServers()
         }

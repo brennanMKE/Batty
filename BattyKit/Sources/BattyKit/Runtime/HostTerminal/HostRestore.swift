@@ -418,7 +418,7 @@ final class HostSessionPersistence {
     @discardableResult
     func persist(store: AppStateStore) -> Bool {
         guard !isFrozen, gate(), let file else { return false }
-        let snapshot = HostLayoutSnapshot.capture(windows: store.windows, frame: { store.nsWindow(for: $0)?.frame }, held: store.heldRemoteLayout)
+        let snapshot = HostLayoutSnapshot.capture(windows: store.windows, frame: { store.nsWindow(for: $0)?.frame }, held: store.heldRemoteLayout, unsent: store.unsentArrangement(of:))
         if snapshot.isEmpty {
             guard lastWritten != Data(), makeOldFileSafe(file) else { return false }
             file.remove()
@@ -462,6 +462,7 @@ final class HostSessionPersistence {
     func writeFinal(store: AppStateStore) {
         guard !isFrozen else { return }
         for tab in store.remoteTabs() { tab.remoteBridge?.noteAlertsHeard() }
+        store.takeLastArrangementsBeforeQuit()
         persist(store: store)
         if gate() { isFrozen = true }
         timer?.invalidate()

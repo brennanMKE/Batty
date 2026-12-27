@@ -348,28 +348,6 @@ struct RunArrangementSessionTests {
         }
     }
 
-    /// Not before its server has said what became of the run.
-    @Test func aRestoredSessionIsFollowedOnceItsServerAnswered() async throws {
-        let harness = try await EndToEndHarness(runs: true)
-        do {
-            let w = try RunRestoreWorld(harness)
-            defer { w.tearDown() }
-            try await w.open()
-            let session = try #require(try w.relaunch())
-            #expect(w.store.arrangementWatches.isEmpty)
-            await w.answer()
-            #expect(w.store.arrangementWatches[session.id]?.look == nil && w.store.arrangementWatches.count == 1)
-            #expect(!w.calls.kinds.contains("runPutArrangement"))
-            // It is sent what the user does then, also when the server is away for a while.
-            session.tree.allPanes[0].tabs.swapAt(0, 1)
-            #expect(w.store.arrangementWatches[session.id]?.look != nil)
-        } catch {
-            await harness.shutdown()
-            throw error
-        }
-        await harness.shutdown()
-    }
-
     // MARK: - Without the server, or without the right
 
     @Test func whatWaitsGoesOutWhenTheServerAnswers() async throws {
@@ -416,9 +394,10 @@ struct RunArrangementSessionTests {
             defer { f.w.tearDown() }
             _ = await f.w.open(answer: .run(rememberApproval: true))
             let session = try #require(f.w.sessions.first)
-            var waited: [Int] = []
+            var waited: [Int] = [], isKept = false
             f.hook.body = { [unowned f] call in
                 if case .runEnd = call { waited.append(f.store.arrangementSender.waiting(for: SessionRun(pin: f.key.pin, projectID: f.w.id, runID: session.run?.runID ?? "")).count) }
+                if case .runEnd = call { isKept = session.run.flatMap(f.store.unsentArrangement(of:)) != nil }
                 return if case .runPutArrangement = call { .failure(RunCallProxy.lost) } else { nil }
             }
             try await f.add(.split(.vertical), to: session.tree.allPanes[0], of: session)
@@ -433,7 +412,8 @@ struct RunArrangementSessionTests {
             #expect(f.store.arrangementSender.waiting(for: run).count == 1, "the question changes nothing")
             f.store.confirmProjectEnd(questionID: try await ask().id)
             await awaitTaskBounded(f.store.projectEndTask)
-            #expect(waited == [1], "an End that ends nothing leaves it")
+            #expect(waited == [1] && isKept, "an End that ends nothing leaves it")
+            #expect(f.store.unsentArrangement(of: run) == nil, "nor is it kept over a quit")
             #expect(f.w.sessions.isEmpty && !f.store.arrangementSender.isBusy(f.key) && f.store.arrangementWatches.isEmpty)
             f.hook.body = nil
             f.store.arrangementSender.serverAnswered(pin: f.key.pin)
@@ -515,6 +495,15 @@ struct RunArrangementSessionTests {
             f.store.takeArrangement(of: session)
             await f.store.waitForRunPlaces(andArrangementOf: f.key)
             f.store.dropArrangementChanges(ofRunAt: f.key)
+            // Nor is a file with a change that waits looked at.
+            let run = try #require(session.run), pane = ShownArrangement.Pane(id: UUID(), content: .terminals(slots: ["a"]))
+            let change = RunArrangementChange(from: ShownArrangement(), to: ShownArrangement(root: .leaf(pane)))
+            var layout = HostLayoutSnapshot.capture(windows: f.store.windows) { _ in nil }
+            layout.projectRuns = [session.id.uuidString: .init(unsent: KeptArrangementChanges.text([change]))]
+            f.store.restoreArrangements(in: f.store.windows, from: layout)
+            #expect(f.store.arrangementWatches.isEmpty && f.store.arrangementSender.waiting(for: run).isEmpty)
+            f.store.arrangementSender.restore([change], for: run)
+            #expect(f.store.unsentArrangement(of: run) == nil)
             #expect(f.clock.pendingCount == 0 && f.w.calls.calls.isEmpty)
         } catch {
             await harness.shutdown()

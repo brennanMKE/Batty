@@ -4,6 +4,9 @@ import BelfryProtocol
 import Foundation
 import GatewayProtocol
 import Observation
+import OSLog
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+RunArrangement")
 
 /// What is followed of a Session that shows a running Project.
 @MainActor
@@ -55,7 +58,7 @@ extension AppStateStore {
     }
 
     /// Follows `session` from what it shows now, which its user didn't change: after an attach, a
-    /// Start Again, or the first answer of the server after a relaunch.
+    /// Start Again, or a relaunch.
     func followArrangement(of session: SessionRuntime) {
         guard featureFlags.projectRuns, let run = session.run, session.runPlace != nil else { return stopFollowingArrangement(of: session) }
         if arrangementWatches[session.id]?.run == run { return noteArrangementShown(session) }
@@ -76,10 +79,10 @@ extension AppStateStore {
     }
 
     /// Hands over what the user changed in `session` since the last look, without waiting for more.
-    func takeArrangement(of session: SessionRuntime) {
-        // The Tabs that close now are the End's. `setEnding` comes back for the rest. Nothing is asked
-        // about a run that was ended from here.
-        guard let watch = followed(session), !session.isEndingRun, session.endedRunID != watch.run.runID, let now = shownArrangement(of: session, home: watch.home) else { return }
+    func takeArrangement(of session: SessionRuntime, atQuit: Bool = false) {
+        // The Tabs that close now are the End's. `setEnding` comes back for the rest, but not once
+        // Batty quits. Nothing is asked about a run that was ended from here.
+        guard let watch = followed(session), !session.isEndingRun || atQuit, session.endedRunID != watch.run.runID, let now = shownArrangement(of: session, home: watch.home) else { return }
         // Also when there turns out to be nothing to write: the room of a closed Pane would hide
         // the next change of a size.
         if now.root != watch.shown.root {
@@ -157,6 +160,37 @@ extension AppStateStore {
             watch.look = nil
             takeArrangement(of: session)
             if arrangementWatches[session.id] === watch { follow(session, watch) }
+        }
+    }
+
+    // MARK: - Quit and relaunch
+
+    /// Before the layout is written for the last time. Nothing waits for a server: what has no answer
+    /// yet is in the layout.
+    func takeLastArrangementsBeforeQuit() {
+        for session in windows.flatMap(\.sessions) where arrangementWatches[session.id] != nil { takeArrangement(of: session, atQuit: true) }
+    }
+
+    /// What waits for the server of `run`, for the layout file.
+    func unsentArrangement(of run: SessionRun) -> String? {
+        featureFlags.projectRuns ? arrangementSender.keptText(for: run) : nil
+    }
+
+    /// Right after a launch, before any server has answered: what waited at the quit waits again, and
+    /// the user's changes are measured from what came back. So a Pane that didn't isn't taken for closed.
+    func restoreArrangements(in restored: [WindowRuntime], from layout: HostLayoutSnapshot) {
+        guard featureFlags.projectRuns else { return }
+        for session in restored.flatMap(\.sessions) {
+            guard let run = session.run else { continue }
+            if let text = layout.projectRuns?[session.id.uuidString]?.unsent {
+                if let changes = KeptArrangementChanges.read(text) {
+                    arrangementSender.restore(changes, for: run)
+                } else {
+                    logger.error("arrangement: what waited for run \(run.runID, privacy: .public) can't be read; it is dropped")
+                }
+            }
+            // Its Tabs or views come back only at another launch.
+            if heldRemoteLayout?.holds(sessionID: session.id) != true { followArrangement(of: session) }
         }
     }
 

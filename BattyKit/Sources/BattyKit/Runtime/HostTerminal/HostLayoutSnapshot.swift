@@ -563,16 +563,20 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var folder: String?
         /// `SessionRuntime.runClosed`; absent when that isn't known.
         var closed: [String]?
+        /// The user's changes that its server doesn't have yet (`KeptArrangementChanges`), only while
+        /// there are some. An older Batty ignores them and drops them at its next write.
+        var unsent: String?
         /// Only read, for a file from before `HostLayoutSnapshot.pendingImages`,
         /// which says the same of every Project Session.
         var pendingImages: [String: ProjectTabImage]?
 
-        init(serverPin: String? = nil, projectID: String? = nil, runID: String? = nil, folder: String? = nil, closed: [String]? = nil, pendingImages: [String: ProjectTabImage]? = nil) {
+        init(serverPin: String? = nil, projectID: String? = nil, runID: String? = nil, folder: String? = nil, closed: [String]? = nil, unsent: String? = nil, pendingImages: [String: ProjectTabImage]? = nil) {
             self.serverPin = serverPin
             self.projectID = projectID
             self.runID = runID
             self.folder = folder
             self.closed = closed
+            self.unsent = unsent
             self.pendingImages = pendingImages
         }
 
@@ -586,6 +590,8 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             runID = text(.runID)
             folder = text(.folder)
             closed = try? container.decodeIfPresent([String].self, forKey: .closed)
+            // One that isn't text is damaged, which whoever uses it says.
+            unsent = container.contains(.unsent) ? text(.unsent) ?? "" : nil
             pendingImages = (try? container.nestedContainer(keyedBy: SessionKey.self, forKey: .pendingImages)).flatMap(HostLayoutSnapshot.readableImages)
         }
     }
@@ -1060,8 +1066,9 @@ extension HostLayoutSnapshot {
     /// `held` is the launch's remote copy when remote Tabs or remote view
     /// Panes were held back because their gate was closed; its records of
     /// those kinds are put back into the two fullest copies (`mergingHeld`).
+    /// `unsent` is what waits for the server of a run (`AppStateStore.unsentArrangement(of:)`).
     @MainActor
-    static func capture(windows: [WindowRuntime], frame: (WindowID) -> CGRect?, held: HeldRemote? = nil) -> HostLayoutSnapshot {
+    static func capture(windows: [WindowRuntime], frame: (WindowID) -> CGRect?, held: HeldRemote? = nil, unsent: (SessionRun) -> String? = { _ in nil }) -> HostLayoutSnapshot {
         let terminals = capture(windows: windows, frame: frame, include: Include(views: false, remote: false))
         let views = capture(windows: windows, frame: frame, include: Include(views: true, remote: false))
         var remote = capture(windows: windows, frame: frame, include: Include(views: true, remote: true))
@@ -1079,7 +1086,7 @@ extension HostLayoutSnapshot {
         snapshot.projectBases = projectBases(of: windows, held: held, in: snapshot)
         snapshot.unread = Unread.capture(windows: windows, held: held?.unread, in: snapshot)
         snapshot.sessionsLackingTabs = sessionsLackingTabs(windows, held: held, in: snapshot)
-        snapshot.projectRuns = projectRuns(of: windows, held: held, in: snapshot)
+        snapshot.projectRuns = projectRuns(of: windows, held: held, unsent: unsent, in: snapshot)
         snapshot.pendingImages = pendingImages(of: windows, held: held, in: snapshot)
         return snapshot
     }
@@ -1119,10 +1126,10 @@ extension HostLayoutSnapshot {
 
     /// The same for what runs.
     @MainActor
-    private static func projectRuns(of windows: [WindowRuntime], held: HeldRemote?, in snapshot: HostLayoutSnapshot) -> [String: ProjectRun]? {
+    private static func projectRuns(of windows: [WindowRuntime], held: HeldRemote?, unsent: (SessionRun) -> String?, in snapshot: HostLayoutSnapshot) -> [String: ProjectRun]? {
         var runs = held?.projectRuns ?? [:]
         for session in windows.flatMap(\.sessions) {
-            runs[session.id.uuidString] = session.showsWhatRuns ? session.projectID.map { ProjectRun(session, of: $0) } : nil
+            runs[session.id.uuidString] = session.showsWhatRuns ? session.projectID.map { ProjectRun(session, of: $0, unsent: session.run.flatMap(unsent)) } : nil
         }
         let kept = snapshot.restorable.flatMap(\.sessions).filter { $0.projectID != nil }
         runs = runs.filter { run in kept.contains { $0.id.uuidString == run.key } }
@@ -1418,12 +1425,12 @@ extension HostLayoutSnapshot.Session {
 
 extension HostLayoutSnapshot.ProjectRun {
     /// What `session`, one of Project `projectID`, shows.
-    init(_ session: SessionRuntime, of projectID: UUID) {
+    init(_ session: SessionRuntime, of projectID: UUID, unsent: String?) {
         let pin = session.runPlace?.pin ?? session.run?.pin
         let shown = session.tree.allPanes.flatMap(\.tabs).filter { $0.remote?.server.pin == pin }.compactMap { $0.remote?.terminalID }
         self.init(
             serverPin: pin, projectID: projectID.uuidString, runID: session.run?.runID, folder: session.runPlace?.folder,
-            closed: session.runClosed.map { $0.subtracting(shown).sorted() })
+            closed: session.runClosed.map { $0.subtracting(shown).sorted() }, unsent: unsent)
     }
 
     /// Without a readable run of its own Project `session` has none, and still

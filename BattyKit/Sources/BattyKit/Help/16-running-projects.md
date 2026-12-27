@@ -27,7 +27,7 @@ The server types each startup command into its terminal as soon as the shell sta
 ## In the Session
 
 - **⌘T, ⌘D, ⇧⌘D and Duplicate Tab** make a terminal that belongs to the running Project. The next time you open the Project, here or on another Mac, it is there too, without changing the saved Project.
-- **Your Panes and Tabs stay as you arrange them.** New Tabs and Panes, their sizes and two Panes that you swap are kept with the running Project a moment later. The next time you open it, here or on another Mac, they are there. The saved Project doesn't change.
+- **Your Panes and Tabs stay as you arrange them.** New Tabs and Panes, their sizes and two Panes that you swap are kept with the running Project a moment later. The next time you open it, here or on another Mac, they are there. The saved Project doesn't change. Changes that you make while the server is out of reach are kept, and sent when it is back, if the Project still runs.
 - **Which Pane has the focus, which Tab is in front and which Panes are hidden** isn't kept. Nor are Tabs and views of this Mac.
 - **⌘W** closes the Tab, and the terminal keeps running. The Tab is back at its place when you open the Project again. So does everything when you close the Session or quit Batty Beta. To see it, open the Project again. After you quit, the Session also comes back by itself, as the next part says.
 - **End Remote Terminal**, or a program that ends in the Tab in front of you, takes the Tab out of the running Project.
@@ -132,7 +132,7 @@ If **Keep terminals running when Batty quits** is on in **Settings › Advanced 
 
 These sentences are above the terminal of each of the Project's Tabs, in full also in a narrow Pane. Other text there can be cut; the Tab's context menu has all of it.
 
-If Keep terminals running is off, no Session comes back. The Project still runs on the server: open it again.
+If Keep terminals running is off, no Session comes back. The Project still runs on the server: open it again. Changes to its Panes that the server didn't have yet are gone then.
 
 ## From more than one Mac
 

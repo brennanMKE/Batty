@@ -42,6 +42,8 @@ final class RunArrangementSender {
 
     /// How often one is refused, because another Mac wrote in between, before it waits.
     static let mostConflicts = 3
+    /// While a server is away for long. More are joined, which can hide a size that was changed.
+    static let mostSteps = 32
 
     /// A write that may have arrived.
     private struct Sent {
@@ -60,6 +62,8 @@ final class RunArrangementSender {
         /// What this Mac was allowed when the server refused a write.
         var refused: RunArrangementRights?
         var task: Task<Void, Never>?
+        /// What the layout file has of `changes`; made once for each change.
+        var kept: (changes: [RunArrangementChange], text: String?)?
 
         init(run: SessionRun) { self.run = run }
     }
@@ -79,7 +83,8 @@ final class RunArrangementSender {
     func add(_ change: RunArrangementChange, for run: SessionRun) {
         let lane = lanes[run] ?? makeLane(run)
         guard mayWrite(lane) else { return }
-        if lane.changes.count > lane.inWork, let last = lane.changes.last, last.to == change.from, !last.closesAPane, !change.closesAPane {
+        let steps = lane.changes.count - lane.inWork
+        if steps > 0, let last = lane.changes.last, last.to == change.from, steps >= Self.mostSteps || (!last.closesAPane && !change.closesAPane) {
             lane.changes[lane.changes.count - 1].to = change.to
         } else {
             lane.changes.append(change)
@@ -89,6 +94,24 @@ final class RunArrangementSender {
 
     /// The changes that wait, oldest first.
     func waiting(for run: SessionRun) -> [RunArrangementChange] { lanes[run]?.changes ?? [] }
+
+    /// What waited when Batty quit, oldest first. It goes out once the server answers, before what
+    /// the user changes now. Two Sessions can have kept the same.
+    func restore(_ changes: [RunArrangementChange], for run: SessionRun) {
+        guard !changes.isEmpty, lanes[run] == nil else { return }
+        makeLane(run).changes = changes
+    }
+
+    /// `waiting(for:)` for the layout file. Also what is being written: without an answer nobody
+    /// knows whether it arrived, and to apply it twice changes nothing.
+    func keptText(for run: SessionRun) -> String? {
+        guard let lane = lanes[run], !lane.changes.isEmpty else { return nil }
+        if let kept = lane.kept, kept.changes == lane.changes { return kept.text }
+        let text = KeptArrangementChanges.text(lane.changes)
+        if text == nil { logger.notice("arrangement: what waits for run \(run.runID, privacy: .public) is too large to be kept over a quit") }
+        lane.kept = (lane.changes, text)
+        return text
+    }
 
     /// The server answers again, or said something new: what waits for it goes out.
     func serverAnswered(pin: String) {

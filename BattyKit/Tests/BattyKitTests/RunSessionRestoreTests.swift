@@ -65,7 +65,7 @@ struct RunSessionRestoreTests {
         }
 
         func file() throws -> Data {
-            try Layout.capture(windows: store.windows, frame: { _ in nil }, held: store.heldRemoteLayout).encoded()
+            try Layout.capture(windows: store.windows, frame: { _ in nil }, held: store.heldRemoteLayout, unsent: store.unsentArrangement(of:)).encoded()
         }
 
         func text() throws -> String { String(decoding: try file(), as: UTF8.self) }
@@ -774,8 +774,12 @@ struct RunSessionRestoreTests {
         let first = try w.attach()
         first.tree.allPanes[0].addTab(workingDirectory: "/tmp")
         w.store.closeTab(id: tabs(first)[1].id)
+        // With a change that waits.
+        let view = first.tree.splitPane(id: first.tree.allPanes[0].id, direction: .horizontal, kind: .logs, contentFactory: { _ in nil }, source: .server(RemoteServerRef(pin: "aa11", name: "server")), remoteViewsGateOpen: true, isSessionSelected: false)
+        #expect(view != nil)
+        w.store.takeArrangement(of: first)
         let marked = try w.file()
-        #expect(String(decoding: marked, as: UTF8.self).contains("projectRuns"))
+        #expect(["projectRuns", "unsent"].allSatisfy { String(decoding: marked, as: UTF8.self).contains($0) })
         var bare = try #require(Layout.decode(marked))
         bare.projectRuns = nil
         for (w0, window) in (bare.windowsWithRemote ?? []).enumerated() {
@@ -795,6 +799,7 @@ struct RunSessionRestoreTests {
             let session = try w.launch(data, remoteTerminals: remoteTerminals, projectRuns: false)
             #expect((session != nil) == isListed)
             #expect(w.store.windows.flatMap(\.sessions).allSatisfy { !$0.showsWhatRuns && $0.run == nil && $0.runPlace == nil })
+            #expect(w.store.arrangementWatches.isEmpty)
             written.append(try w.file())
             requests.append(w.requests)
             if let session {
@@ -807,7 +812,7 @@ struct RunSessionRestoreTests {
         }
         #expect(written[0] == written[1] && requests[0] == requests[1])
         #expect(requests[0] == (remoteTerminals ? [.restore(terminalID: "t-a", savedRole: .observer)] : []))
-        #expect(!["projectRuns", "runMember", "closed"].contains { String(decoding: written[0], as: UTF8.self).contains($0) })
+        #expect(!["projectRuns", "runMember", "closed", "unsent"].contains { String(decoding: written[0], as: UTF8.self).contains($0) })
         #expect(drafts.count == (isListed ? 2 : 0) && (drafts.count < 2 || !drafts[0].isDifferent(from: drafts[1])))
     }
 }

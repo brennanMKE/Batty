@@ -66,7 +66,7 @@ final class RunRestoreWorld {
     }
 
     func file() throws -> Data {
-        try HostLayoutSnapshot.capture(windows: store.windows, frame: { _ in nil }, held: store.heldRemoteLayout).encoded()
+        try HostLayoutSnapshot.capture(windows: store.windows, frame: { _ in nil }, held: store.heldRemoteLayout, unsent: store.unsentArrangement(of:)).encoded()
     }
 
     /// Quits and starts Batty. No server has answered yet.
