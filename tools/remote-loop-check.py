@@ -1395,6 +1395,111 @@ def project_arranged_both(s):
     s.check("added-one", [len(s.text("starts-4.txt").split()), s.load("stray-4.json").get("text")], [1, ""])
 
 
+def with_ids(p, remote, wanted):
+    """`wanted` with the Project's terminals of `remote`, by their names, in place of the names. A server
+    goes on listing those that ended, so another Project's can have the same names."""
+    s = p.s
+    ids = {row.get("description"): row.get("id") for row in p.in_tabs(remote)}
+
+    def swap(node):
+        if isinstance(node, str):
+            return node
+        if isinstance(node, dict):
+            return {direction: [swap(one) for one in children] for direction, children in node.items()}
+        if lost := [name for name in node if not ids.get(name)]:
+            raise Unreadable(f"{s.name}/{remote}.json names no terminal {lost[0]}")
+        return [ids[name] for name in node]
+    return swap(wanted)
+
+
+def focus_of(s, stem, without=MISSING):
+    """Every Window, Session, Pane and Tab in order, and which of them are in front. All but the Tab
+    `without`. What the list doesn't say can't be compared."""
+    found = []
+    for window in rows(s.reply(stem).get("windows")):
+        found.append(["window", window.get("id"), window.get("selectedSessionID")])
+        for one in rows(window.get("sessions")):
+            found.append(["session", one.get("id")])
+            for pane in panes({"windows": one.get("root")}):
+                ids = [tab.get("id") for tab in rows(pane.get("tabs"))]
+                if type(pane.get("isFocused")) is not bool or not all([pane.get("activeTabID"), *ids]):
+                    raise Unreadable(f"{s.name}/{stem}.json doesn't say which Pane or Tab is in front")
+                found.append(["pane", pane.get("id"), pane["isFocused"], pane["activeTabID"], [i for i in ids if i != without]])
+    if any(not part for entry in found for part in entry[1:2]) or not all(entry[2] for entry in found if entry[0] == "window"):
+        raise Unreadable(f"{s.name}/{stem}.json lacks an id or the Session in front")
+    return found
+
+
+def unreachable(s, stem):
+    s.check(f"{stem}-kinds", [(one.get("error") or {}).get("kind") for one in rows(s.reply(stem).get("errors"))], ["unreachable"], needed=True)
+
+
+def project_arranged_away(s):
+    p = Arranged(s, "arrangedaway")
+    p.started_once("first", "remote", "server")
+    start = {"horizontal": [TITLES[:2], TITLES[2:]]}
+    p.has("server", start, writes=0)
+    unreachable(s, "away")
+    s.reply("view-system-metrics")
+    changed = {"horizontal": [TITLES[:2], {"vertical": [TITLES[2:], "system-metrics"]}]}
+    p.looks("first", "before", changed)
+    # It had no way to the server, before the quit or after it.
+    p.has("with-system-metrics", start, writes=0)
+    unreachable(s, "away-again")
+    p.has("server-away", start, writes=0)
+    # Terminals by the ids of their Tabs, which stay the same over a relaunch.
+    ids = with_ids(p, "remote", changed)
+    p.looks("relaunched", "relaunched-list", changed)
+    s.check("tabs-stay", p.terminals_in("relaunched", "relaunched-list", "remote"), ids)
+    p.has("server-after", changed, writes=1)
+    p.looks("relaunched", "after", changed)
+    s.check("tabs-stay-after", p.terminals_in("relaunched", "after", "remote-after"), ids)
+    s.check("controls-again", [row.get("controlledHere") for row in p.shown("remote-after", "server-after")], [True] * 3)
+    # What the server has is what an attach shows, here or on another Mac.
+    p.opened("again", attached=True)
+    p.looks("again", "again-list", changed)
+    s.check("same-terminals", p.terminals_in("again", "again-list", "remote-again"), ids)
+    p.shown("remote-again", "server-again")
+    p.has("server-again", changed, writes=1)
+    stems = ("server", "server-away", "server-after", "server-again")
+    p.same_run(*stems)
+    s.check("one-start", p.starts(*stems), 1)
+
+
+def project_added(s):
+    p = Arranged(s, "added")
+    p.started_once("first", "remote", "server")
+    start = {"horizontal": [TITLES[:2], TITLES[2:]]}
+    p.has("server", start, writes=0)
+    s.check("focus-exit-code", s.text("focus.rc").strip(), "0")
+    before = focus_of(s, "before")
+    session = p.session("first", "before")
+    s.check("focus-elsewhere", [[tab.get("title") for tab in rows(pane.get("tabs"))] for pane in panes({"windows": session}) if pane["isFocused"]], [TITLES[2:]], needed=True)
+    s.check("added-exit-code", s.text("added.rc").strip(), "0", needed=True)
+    added = s.load("added.json")
+    new = [str(one) for one in added.get("terminals") or []]
+    s.check("added-to-the-run", [added.get("run"), len(new)], [p.run("server").get("id"), 1], needed=True)
+    s.check("one-more-place", p.members("added"), sorted([*p.members("server"), *new]))
+    # Nobody has given it a place, so it is last in the first terminal Pane, now and after an attach.
+    shown_ = {"horizontal": [[*TITLES[:2], "Elsewhere"], TITLES[2:]]}
+    p.looks("first", "after", shown_)
+    found = p.shown("remote-added", "server-added")
+    ids = with_ids(p, "remote-added", shown_)
+    s.check("shows-the-added-one", p.terminals_in("first", "after", "remote-added"), ids)
+    s.check("only-watches", sorted([str(row.get("description")), row.get("controlledHere")] for row in found), sorted([["Elsewhere", False], *([name, True] for name in TITLES)]))
+    s.check("all-else-as-before", focus_of(s, "after", without=rows_of(found, new[0]).get("openTabID", MISSING)), before)
+    p.has("server-added", start, writes=0)
+    p.opened("again", attached=True)
+    p.looks("again", "again-list", shown_)
+    s.check("same-terminals", p.terminals_in("again", "again-list", "remote-again"), ids)
+    p.shown("remote-again", "server-again")
+    p.has("server-again", start, writes=0)
+    s.check("same-run", [p.run(stem).get("id") for stem in ("server-added", "server-again")], [p.run("server").get("id")] * 2)
+    s.check("nothing-new-on-server", p.on_server("server", "server-added", "server-again"), p.members("added"))
+    s.check("all-run", [slot.get("state") for slot in rows(p.run("server-again").get("slots"))], ["running"] * 4)
+    s.check("added-one", [len(s.text("starts-4.txt").split()), s.load("stray-4.json").get("text")], [1, ""])
+
+
 def project_reconnect_held(s):
     p = ProjectRuns(s, "held")
     p.started_once("first", "remote", "server")
@@ -1615,6 +1720,7 @@ REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path"
         "project-relaunch-ended": project_relaunch_ended, "project-relaunch-away": project_relaunch_away, "project-ended": project_ended,
         "project-frozen": project_frozen, "project-dropped": project_dropped, "project-twice": project_twice, "project-elsewhere": project_elsewhere,
         "project-ended-tab": project_ended_tab, "project-detach": project_detach, "project-arranged": project_arranged, "project-arranged-both": project_arranged_both,
+        "project-arranged-away": project_arranged_away, "project-added": project_added,
         "project-reconnect-held": project_reconnect_held, "project-end": project_end, "project-end-frozen": project_end_frozen, "project-commands": project_commands,
         "server-restart": server_restart, "project-server-restart": project_server_restart, "server-gone": server_gone, "view-only": view_only}
 SCENARIOS = {**STAND_IN, **REAL}
@@ -1622,7 +1728,7 @@ SLOW = {"ask-unanswered", "show-unanswered", "unshown-many", "needs-you-alone", 
 BY_NAME = {"server-restart"}
 TYPES = {"project-commands", "project-server-restart"}  # into a login shell, whose history keeps it
 SAVES = {name for name in REAL if name.startswith("project-")} - TYPES
-RESTARTS = {"off", "control-named", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-arranged-both", "project-end", "project-commands", "server-restart", "project-server-restart", "relaunch", "relaunch-quick", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
+RESTARTS = {"off", "control-named", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-arranged-both", "project-arranged-away", "project-added", "project-end", "project-commands", "server-restart", "project-server-restart", "relaunch", "relaunch-quick", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
 
 
 # `only_reads` in remote-loop-scenarios.zsh: calls that may be asked again though nothing says whether they were done.

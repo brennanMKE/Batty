@@ -712,9 +712,12 @@ project_end() { local name=$1; shift; record "$name" remote terminate --project 
 ends_sent() { /usr/bin/tail -c "+$(( since + 1 ))" "$STREAM" 2>/dev/null | /usr/bin/grep -aF ":AppStateStore+ProjectEnd] end project $project_id " | /usr/bin/grep -aF ": sending, members "; }
 # Ends what runs of it, so that no later scenario meets it.
 project_over() { record_belfry "over-${1:-project}" project end "$project_id" --yes --json; }
-project_term() {  # project_term <list> <title>: the id and the Tab of the terminal with this name
+# project_term <list> <title>: the id and the Tab of the Project's terminal with this name. The server
+# still lists those of earlier Projects, which ended, with the same names.
+project_term() {
   /usr/bin/python3 -I -c 'import json, sys
-print(*next(((t["id"], t.get("openTabID") or "") for t in json.load(open(sys.argv[1]))["terminals"] if t.get("description") == sys.argv[2]), ()))' "$D/$1.json" "$2"
+print(*next(((t["id"], t.get("openTabID") or "") for t in json.load(open(sys.argv[1]))["terminals"] if t.get("description") == sys.argv[2]
+             and sys.argv[3] in ((t.get("labels") or {}).get("belfry.project"), (t.get("labels") or {}).get("batty.project"))), ()))' "$D/$1.json" "$2" "$project_id"
 }
 
 # The other device starts the Project, as another Mac's Batty would.
@@ -858,6 +861,86 @@ project_arranged_both() {
   tell stray-4 "$project_dir/4" stray
   project_over
   real_server loop
+}
+
+# The other device adds a Tab while the Session is open. Batty Beta gets no hint: `list` reads only
+# what it shows, so the Tab comes by itself. Nobody gives it a place in the arrangement: the holder
+# writes none, and Batty Beta doesn't take what it adds itself for the user's change.
+project_added() {
+  second_device added
+  project_new added "$PROJECT_TABS"
+  project_open first
+  trap "close_views $session" EXIT
+  project_live remote 3
+  project_server server
+  # The new Tab lands in the other Pane, so the focus would have to move to get there.
+  one=( $(project_term remote Shell) )
+  record focus tab focus "${one[2]}"
+  sleep 1
+  record before list --json
+  other_device_adds
+  wait_run 20 "the added Tab has its place in the run" added-run "len(d['slots']) == 4"
+  # Seconds with a server that pushes its list, and a minute with an older one.
+  unshown_until 90 arrived "any(x['title'] == 'Elsewhere' for x in tabs())" record list --json || :
+  # A second one, or a write, would come in these seconds.
+  sleep 5
+  record after list --json
+  record remote-added remote list --json
+  project_server server-added
+  project_close closed
+  project_open again
+  trap "close_views $session" EXIT
+  project_live remote-again 4
+  project_server server-again
+  project_close closed-again
+  trap - EXIT
+  /bin/cp "$project_dir/4/starts" "$D/starts-4.txt"
+  tell stray-4 "$project_dir/4" stray
+  project_over
+  real_server loop
+}
+
+# The relay is what is away, not the server: so the server can be asked what it has meanwhile.
+project_arranged_away() {
+  local found
+  project_new arrangedaway "$PROJECT_TABS"
+  project_open first
+  trap "close_views $session" EXIT
+  project_live remote 3
+  project_server server
+  relay_down
+  unshown_until 30 away "d.get('errors')" record remote list --json || :
+  # Looks for the change on the server for 20 s, in which Batty Beta tries to write it, and can't.
+  project_view system-metrics Shell
+  record before list --json
+  quit_app
+  open_real
+  unshown_until 30 away-again "d.get('errors')" record remote list --json || :
+  # Whatever starts by itself does so in these seconds.
+  sleep 10
+  record relaunched-list list --json
+  project_server server-away
+  # The Session that has the Tab now. None is an answer, for the checker.
+  one=( $(project_term remote Shell) )
+  found=$(/usr/bin/python3 -I "$HELPER" session-of "$D/relaunched-list.json" "${one[2]}")
+  print -r -- "{\"sessionID\": \"$found\"}" > "$D/relaunched.json"
+  session=${found:-$session}
+  trap "close_views $session" EXIT
+  relay_up
+  # A Tab that has stopped trying waits for the next poll of the list.
+  WANT=$project_id wait_json 150 "Batty Beta controls the three terminals again" remote-after \
+    "(len($OF_PROJECT), len([x for x in $OF_PROJECT if x.get('controlledHere')])) == (3, 3)" remote list --json
+  unshown_until 90 arrived-run "'system-metrics' in (d.get('arrangement') or '')" record_belfry project status "$project_id" --json || :
+  record after list --json
+  project_server server-after
+  project_close closed
+  project_open again
+  trap "close_views $session" EXIT
+  project_live remote-again 3
+  project_server server-again
+  project_close closed-again
+  trap - EXIT
+  project_over
 }
 
 # What a relaunch does (#1132). Everything of it is counted on the server.
@@ -1323,6 +1406,8 @@ print(json.dumps({"root": {"kind": "terminal", "tabs": [{"title": f"Tab {n} " + 
     real_server loop ;;
   project-arranged) project_arranged ;;
   project-arranged-both) project_arranged_both ;;
+  project-arranged-away) project_arranged_away ;;
+  project-added) project_added ;;
   project-reconnect-held)
     project_new held "$PROJECT_TABS"
     project_open first
