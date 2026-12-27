@@ -2288,8 +2288,19 @@ extension ProjectEditorViewModel {
         return tabIndex(slot: slot, tabID: tabID).flatMap { panes[slot].tabs[$0].image }
     }
 
-    /// Cancel put the background back, and this is the image it had, which
-    /// may have arrived meanwhile.
+    /// The image that a Tab or Pane which stops following takes over from the
+    /// level that `shown` comes from. Nil unless its file isn't on this Mac.
+    fileprivate func waitedImage(from shown: EffectiveBackground, slot: Int) -> ProjectTabImage? {
+        guard shown.value.imagePath == nil else { return nil }
+        return switch shown.source {
+        case .pane: image(slot: slot)
+        case .project: .ofProject(sharedImage: draft?.sharedImage, path: nil, identity: nil)
+        case .tab, .session, .settings: nil
+        }
+    }
+
+    /// The background was put back, or taken over from the level it followed,
+    /// and this is the image it had, which may have arrived meanwhile.
     fileprivate func putBackImage(_ image: ProjectTabImage?, slot: Int, tabID: UUID? = nil) {
         guard let image, let current = draft, panes.indices.contains(slot), panes[slot].kind == .terminal else { return }
         let index = tabID.flatMap { tabIndex(slot: slot, tabID: $0) }
@@ -2332,6 +2343,12 @@ final class ProjectTabBackgroundTarget: BackgroundOverrideHolder {
 
     func setBackgroundOverride(_ newOverride: TerminalBackgroundSettings?) {
         model?.setTabBackground(slot: slot, tabID: tabID, newOverride)
+    }
+
+    func customizeBackground(from shown: EffectiveBackground) {
+        let waited = model?.waitedImage(from: shown, slot: slot)
+        setBackgroundOverride(shown.value)
+        model?.putBackImage(waited, slot: slot, tabID: tabID)
     }
 
     var missingImageName: String? {
@@ -2390,6 +2407,13 @@ final class ProjectPaneBackgroundTarget: BackgroundOverrideHolder {
     func setBackgroundOverride(_ newOverride: TerminalBackgroundSettings?) {
         guard let model, model.takenArrangements == arrangement else { return }
         model.setPaneBackground(slot: slot, newOverride)
+    }
+
+    func customizeBackground(from shown: EffectiveBackground) {
+        guard let model, model.takenArrangements == arrangement else { return }
+        let waited = model.waitedImage(from: shown, slot: slot)
+        setBackgroundOverride(shown.value)
+        model.putBackImage(waited, slot: slot)
     }
 
     var missingImageName: String? {
@@ -2568,9 +2592,14 @@ extension ProjectEditorViewModel: BackgroundOverrideHolder {
     /// clean editor stays clean; a draft Tab still waiting for it gets it.
     func tabImageArrived(projectID: UUID, identity: ProjectTabImage, path: String) {
         guard let draft, draft.id == projectID, let baseline, baseline.id == projectID else { return }
+        giveArrivedImage(at: path) { $0 == identity }
+    }
+
+    private func giveArrivedImage(at path: String, where matches: (ProjectTabImage) -> Bool) {
+        guard let draft, let baseline else { return }
         func apply(_ layout: ProjectLayout) -> ProjectLayout {
             layout.mappingBackgroundEntries { entry in
-                guard entry.image == identity, let background = entry.background, background.imagePath == nil else { return entry }
+                guard let image = entry.image, matches(image), let background = entry.background, background.imagePath == nil else { return entry }
                 var entry = entry
                 entry.background = background.withImagePath(path)
                 return entry
@@ -2595,9 +2624,14 @@ extension ProjectEditorViewModel: BackgroundOverrideHolder {
 
     /// The store has already recorded the path, so the baseline follows it and a
     /// clean editor stays clean. A draft whose background the user has edited
-    /// keeps its image.
+    /// keeps its image. A Pane or Tab that took the wait over gets it either way.
+    /// What arrived is the stored Project's image. An Update draft in conflict
+    /// with it can wait for another one.
     func sharedImageArrived(projectID: UUID, path: String) {
+        guard let digest = store.project(id: projectID)?.sharedImage?.digest else { return }
         guard let draft, draft.id == projectID, let baseline, baseline.id == projectID else { return }
+        giveArrivedImage(at: path) { $0.digest == digest }
+        guard baseline.sharedImage?.digest == digest else { return }
         let earlier = baseline.background?.imagePath
         self.baseline?.background = baseline.background?.withImagePath(path)
         guard draft.background?.imagePath == earlier, draft.sharedImage == baseline.sharedImage,

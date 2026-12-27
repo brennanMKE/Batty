@@ -59,6 +59,12 @@ extension AppStateStore {
         of session: SessionRuntime, was: HostLayoutSnapshot.Session, known: [String: ProjectTabImage]?, stored: Project?, checkBackground: HostLayoutRestorer.CheckBackground
     ) {
         let base = session.projectID.flatMap(session.projectBase(for:))
+        if session.pendingProjectImage {
+            // An image that arrives is the stored Project's. One that is here by
+            // now isn't what this Session waits for.
+            let isStoredHere = stored?.background.map { checkBackground($0).settings.imagePath != nil } ?? false
+            if let project = isStoredHere ? base ?? stored : stored ?? base { noteWaitedImage(of: project, in: session) }
+        }
         let records = ProjectImageRecords(stored: stored?.layout, base: base?.layout)
         let identity = tabImageIdentity
         func isGone(_ background: TerminalBackgroundSettings) -> Bool {

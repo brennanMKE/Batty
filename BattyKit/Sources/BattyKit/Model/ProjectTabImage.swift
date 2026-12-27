@@ -76,6 +76,14 @@ public nonisolated enum ProjectTabImage: Codable, Sendable, Hashable {
         return nil
     }
 
+    /// The whole Project's image, for a level that takes it over: the one it is
+    /// shared with, or else the one its path stands for.
+    @MainActor
+    static func ofProject(sharedImage: ProjectSharedImage?, path: String?, identity: TabImageIdentity?) -> ProjectTabImage? {
+        if case .named(let digest, let name)? = sharedImage { return .custom(digest: digest, name: name) }
+        return identity?.identity(forPath: path, keeping: nil)
+    }
+
     /// Pure. `.hosted` when a hosted record or a cached entry with a URL has the
     /// path's digest, otherwise `.custom`. Nil when the path isn't in a folder
     /// named for a digest.

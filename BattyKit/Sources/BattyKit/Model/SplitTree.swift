@@ -202,6 +202,9 @@ public final class SplitTree {
     @ObservationIgnored
     private(set) var sessionBackgroundOverride: TerminalBackgroundSettings?
     @ObservationIgnored private(set) var isSessionPictureShown = false
+    /// The image that the Session's background waits for, asked when a Tab or
+    /// Pane stops following it. Set by `SessionRuntime.init`.
+    @ObservationIgnored var waitedSessionImage: () -> ProjectTabImage? = { nil }
 
     /// Whether this tree's Session is its window's selected Session, so a
     /// Pane created later knows whether its terminal is shown. Written only

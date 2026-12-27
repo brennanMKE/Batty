@@ -193,9 +193,16 @@ extension AppStateStore {
         sharedProjectImages?.reconcile(userInitiated: true)
     }
 
-    /// Only an open Session still waiting for the image gets it; one whose
-    /// background the user changed keeps their value. Applying it ends the
-    /// wait.
+    /// Which image `session`, whose Project is `project`, waits for. Also noted
+    /// when it doesn't wait: a sheet where None was chosen can still be cancelled,
+    /// which starts the wait again.
+    func noteWaitedImage(of project: Project, in session: SessionRuntime) {
+        session.waitedProjectImage = .ofProject(sharedImage: project.sharedImage, path: project.background?.imagePath, identity: tabImageIdentity)
+    }
+
+    /// Only an open Session still waiting for the image gets it, and its Panes
+    /// and Tabs that took the wait over; one whose background the user changed
+    /// keeps their value. Applying it ends the wait.
     func sharedImageArrived(project: Project, path: String) {
         for session in windows.flatMap(\.sessions) where session.projectID == project.id {
             session.arrivedProjectImagePath = path
@@ -203,6 +210,11 @@ extension AppStateStore {
         for session in windows.flatMap(\.sessions) where session.projectID == project.id && session.pendingProjectImage {
             guard let current = session.backgroundOverride else { continue }
             session.setBackgroundOverride(current.withImagePath(path))
+        }
+        if let digest = project.sharedImage?.digest, let image = ProjectTabImage.ofProject(sharedImage: project.sharedImage, path: nil, identity: nil) {
+            for session in windows.flatMap(\.sessions) where session.projectID == project.id {
+                giveArrivedImage(image, at: path, to: session) { $0.digest == digest }
+            }
         }
         openProjectEditorModel()?.sharedImageArrived(projectID: project.id, path: path)
     }

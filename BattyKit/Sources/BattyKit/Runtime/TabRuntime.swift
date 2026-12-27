@@ -128,6 +128,9 @@ public final class TabRuntime: Identifiable {
     @ObservationIgnored
     private(set) var sessionBackgroundOverride: TerminalBackgroundSettings?
     @ObservationIgnored private var isSessionPictureShown: Bool
+    /// The Pane this Tab is in, written only by `PaneRuntime.tabs`. The values
+    /// above don't say which image their level waits for.
+    @ObservationIgnored weak var pane: PaneRuntime?
     @ObservationIgnored private var programSetsColor = false
 
     /// This Tab's own background, the narrowest level of the chain. `nil`
@@ -750,6 +753,16 @@ public final class TabRuntime: Identifiable {
         pendingTabImage = nil
         guard winningBackground != previous else { return }
         render()
+    }
+
+    func customizeBackground(from shown: EffectiveBackground) {
+        let waited: ProjectTabImage? = switch shown.source {
+        case _ where shown.value.imagePath != nil: nil
+        case .pane: pane?.pendingImage
+        case .session: pane?.tree?.waitedSessionImage()
+        case .tab, .project, .settings: nil
+        }
+        restoreBackgroundOverride(shown.value, pendingImage: waited)
     }
 
     func adjustBackgroundOverride(_ newValue: TerminalBackgroundSettings, from shown: TerminalBackgroundSettings?) {

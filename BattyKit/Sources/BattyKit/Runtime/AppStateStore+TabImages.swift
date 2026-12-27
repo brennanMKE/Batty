@@ -179,27 +179,38 @@ extension AppStateStore {
             logger.error("could not record an arrived Tab image: \(error.localizedDescription, privacy: .public)")
         }
         for session in windows.flatMap(\.sessions) where session.projectID == projectID {
-            for pane in session.tree.allPanes {
-                pane.arrivedImages[identity] = path
-                for tab in pane.tabs { tab.arrivedImages[identity] = path }
-            }
-            for pane in session.tree.allPanes where pane.pendingImage == identity {
-                pane.pendingImage = nil
-                guard let current = pane.backgroundOverride else { continue }
-                let seeded = pane.projectBackgroundSeed?.value == current
-                pane.restoreBackgroundOverride(current.withImagePath(path))
-                if seeded { pane.projectBackgroundSeed?.value = current.withImagePath(path) }
-            }
-            for tab in session.tree.allPanes.flatMap(\.tabs) where tab.pendingTabImage == identity {
-                tab.pendingTabImage = nil
-                guard let current = tab.backgroundOverride else { continue }
-                let seeded = tab.projectBackgroundSeed?.value == current
-                tab.setBackgroundOverride(current.withImagePath(path))
-                if seeded { tab.projectBackgroundSeed?.value = current.withImagePath(path) }
-            }
-            session.clearImageProblemIfNoneIsMissing()
+            giveArrivedImage(identity, at: path, to: session) { $0 == identity }
         }
         openProjectEditorModel()?.tabImageArrived(projectID: projectID, identity: identity, path: path)
+    }
+
+    /// Gives `path` to the Panes and Tabs of `session` whose wait `matches`, with
+    /// their other settings. All of them learn that `image` arrived, for a
+    /// Cancel in an open sheet.
+    func giveArrivedImage(_ image: ProjectTabImage, at path: String, to session: SessionRuntime, where matches: (ProjectTabImage) -> Bool) {
+        for pane in session.tree.allPanes {
+            pane.arrivedImages[image] = path
+            for tab in pane.tabs { tab.arrivedImages[image] = path }
+        }
+        for pane in session.tree.allPanes {
+            guard let waited = pane.pendingImage, matches(waited) else { continue }
+            pane.arrivedImages[waited] = path
+            pane.pendingImage = nil
+            guard let current = pane.backgroundOverride else { continue }
+            let seeded = pane.projectBackgroundSeed?.value == current
+            pane.restoreBackgroundOverride(current.withImagePath(path))
+            if seeded { pane.projectBackgroundSeed?.value = current.withImagePath(path) }
+        }
+        for tab in session.tree.allPanes.flatMap(\.tabs) {
+            guard let waited = tab.pendingTabImage, matches(waited) else { continue }
+            tab.arrivedImages[waited] = path
+            tab.pendingTabImage = nil
+            guard let current = tab.backgroundOverride else { continue }
+            let seeded = tab.projectBackgroundSeed?.value == current
+            tab.setBackgroundOverride(current.withImagePath(path))
+            if seeded { tab.projectBackgroundSeed?.value = current.withImagePath(path) }
+        }
+        session.clearImageProblemIfNoneIsMissing()
     }
 
     /// The Project Editor is showing `project`: a user action, like opening it.

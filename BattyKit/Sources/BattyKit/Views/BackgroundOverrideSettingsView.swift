@@ -12,6 +12,9 @@ protocol BackgroundOverrideHolder: AnyObject {
     /// Replaces the whole value. Ends the wait for an image that isn't on
     /// this Mac.
     func setBackgroundOverride(_ newOverride: TerminalBackgroundSettings?)
+    /// Stops following with `shown`, the value in effect. An image that the
+    /// followed level waits for is then waited for here too.
+    func customizeBackground(from shown: EffectiveBackground)
     /// Changes other settings than the image: one that isn't on this Mac is
     /// still waited for, and comes with these. `shown` is the value that
     /// `newValue` was made from.
@@ -52,6 +55,7 @@ struct BackgroundPendingSnapshot: Equatable {
 }
 
 extension BackgroundOverrideHolder {
+    func customizeBackground(from shown: EffectiveBackground) { setBackgroundOverride(shown.value) }
     func adjustBackgroundOverride(_ newValue: TerminalBackgroundSettings, from shown: TerminalBackgroundSettings?) { setBackgroundOverride(newValue) }
     var isCustomized: Bool { backgroundOverride != nil }
     var missingImageName: String? { nil }
@@ -206,7 +210,7 @@ struct BackgroundOverrideEditor {
     /// Seeds from the value in effect, which then stops following.
     func selectCustom() {
         guard isFollowing else { return }
-        target.setBackgroundOverride(current)
+        target.customizeBackground(from: effective)
     }
 
     static func goneImages(of target: any BackgroundOverrideHolder) -> Set<String> {

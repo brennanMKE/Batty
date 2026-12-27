@@ -2343,6 +2343,8 @@ public final class AppStateStore {
                     if session.themeOverride != saved.theme { session.themeOverride = saved.theme }
                     applyActiveSessionTheme(for: session, isDark: isDark)
                 }
+                // Another Mac can change only the image.
+                noteWaitedImage(of: saved, in: session)
                 let own = [source, merged].compactMap { $0 }.first { $0.sessionID == session.id }
                 // Also when the user took the saved layout: that was the answer.
                 if own != nil { session.baseIsRearranged = false }
@@ -2384,6 +2386,7 @@ public final class AppStateStore {
         if project.background != nil, checked?.problem != nil || project.pendingSharedImage != nil {
             session.pendingProjectImage = true
         }
+        noteWaitedImage(of: project, in: session)
         return checked?.problem
     }
 
@@ -2521,6 +2524,7 @@ public final class AppStateStore {
         if opened.background != nil, background?.problem != nil || opened.pendingSharedImage != nil {
             session.pendingProjectImage = true
         }
+        noteWaitedImage(of: opened, in: session)
         // A CLI create brings Batty forward like `batty new` does (its
         // `open -a` activates the app). A GUI open normally starts from the
         // content window, but from Settings, Help or the Project Editor the

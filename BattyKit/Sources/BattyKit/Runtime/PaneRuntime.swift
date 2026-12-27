@@ -9,7 +9,9 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 @Observable
 public final class PaneRuntime: Identifiable {
     public let id: UUID
-    public var tabs: [TabRuntime]
+    public var tabs: [TabRuntime] {
+        didSet { tellTabsTheirPane() }
+    }
     /// The Tab this Pane shows. The observer is the one choke point that
     /// moves the terminal's shown state to the incoming Tab
     /// (`TerminalHostStore.moveShown`), synchronously, so the outgoing
@@ -237,6 +239,12 @@ public final class PaneRuntime: Identifiable {
         content?.setUp(visible: !isHidden && isSessionSelected)
         self.kind = kind
         self.source = source
+        // An initializer doesn't run the observer.
+        tellTabsTheirPane()
+    }
+
+    private func tellTabsTheirPane() {
+        for tab in tabs { tab.pane = self }
     }
 
     /// Switches a view Pane between this Mac and a server in place: same id,
@@ -314,6 +322,14 @@ public final class PaneRuntime: Identifiable {
         if newOverride != backgroundOverride { backgroundOverride = newOverride }
         pendingImage = nil
         pushOverridesToTabs(clearingOwn: true)
+    }
+
+    /// A Pane that follows can only follow its Session.
+    func customizeBackground(from shown: EffectiveBackground) {
+        guard kind == .terminal else { return }
+        let waited = shown.source == .session && shown.value.imagePath == nil ? tree?.waitedSessionImage() : nil
+        setBackgroundOverride(shown.value)
+        if pendingImage != waited { pendingImage = waited }
     }
 
     /// The sheet starts from what the active Tab shows, so the Pane then takes

@@ -52,6 +52,9 @@ public final class SessionRuntime: Identifiable {
     /// and an arriving one is applied. Device state: a background write
     /// clears it, but not one that changes only the other settings. Observed, because the background sheet shows it.
     var pendingProjectImage = false
+    /// Which image that is, as far as it is known. Read through
+    /// `SplitTree.waitedSessionImage`, which ignores it while nothing is waited for.
+    @ObservationIgnored var waitedProjectImage: ProjectTabImage?
     @ObservationIgnored var arrivedProjectImagePath: String?
     /// The startup command set this Session's open approved and ran; nil
     /// for a restored Session or an open that ran none. Not persisted.
@@ -343,6 +346,10 @@ public final class SessionRuntime: Identifiable {
         // this session's id, so BATTY_SESSION_ID/BATTY_PANE_ID are set
         // before any surface in it can spawn.
         self.tree.attachToSession(self.id)
+        self.tree.waitedSessionImage = { [weak self] in
+            guard let self, pendingProjectImage else { return nil }
+            return waitedProjectImage
+        }
     }
 
     /// The focused Pane, regardless of `kind`. Named `AnyKind` (not

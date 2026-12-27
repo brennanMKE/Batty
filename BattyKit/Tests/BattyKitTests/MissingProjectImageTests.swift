@@ -685,6 +685,347 @@ struct MissingProjectImageTests {
         }
     }
 
+    // MARK: - Custom on a level that follows (#1305)
+
+    enum Follower: CaseIterable {
+        case tabOfPane, tabOfSession, paneOfSession
+        var followed: Level { self == .tabOfPane ? .pane : .project }
+    }
+
+    private func holder(_ session: SessionRuntime, _ follower: Follower) -> any BackgroundOverrideHolder {
+        follower == .paneOfSession ? session.tree.allPanes[0] : tabs(session)[1]
+    }
+
+    private func waited(_ session: SessionRuntime, _ follower: Follower) -> ProjectTabImage? {
+        follower == .paneOfSession ? session.tree.allPanes[0].pendingImage : tabs(session)[1].pendingTabImage
+    }
+
+    private func entry(_ layout: ProjectLayout, _ follower: Follower) -> ProjectBackgroundEntry {
+        let pane = layout.panes[0]
+        return follower == .paneOfSession
+            ? ProjectBackgroundEntry(background: pane.background, image: pane.image)
+            : ProjectBackgroundEntry(background: pane.tabs[1].background, image: pane.tabs[1].image)
+    }
+
+    private func editorTarget(_ model: ProjectEditorViewModel, _ follower: Follower) -> any BackgroundOverrideHolder {
+        follower == .paneOfSession ? model.projectPaneBackgroundTarget(slot: 0) : model.projectTabBackgroundTarget(slot: 0, tabID: model.tabIDs(slot: 0)[1])
+    }
+
+    private var takenOver: TerminalBackgroundSettings { projectBackgroundValue(path: nil).withTerminalOpacity(0.3) }
+
+    @Test(arguments: Follower.allCases)
+    func customTakesOverTheImageOfTheFollowedLevel(_ follower: Follower) throws {
+        let mac = try Mac(sharesImages: true)
+        let (project, session, image) = try openWaiting(mac, follower.followed)
+        let sheet = sheet(holder(session, follower))
+        #expect(sheet.isFollowing && sheet.missingImage == nil, "test setup")
+        sheet.selectCustom()
+        #expect(waited(session, follower) == image && isWaiting(session, follower.followed))
+        #expect(holder(session, follower).backgroundOverride == projectBackgroundValue(path: nil))
+        #expect(sheet.missingImage == "Elsewhere")
+        sheet.update { $0.withTerminalOpacity(0.3) }
+        let before = try mac.stored(project.id)
+        let saved = try mac.save(session), record = try mac.published(project.id)
+        #expect(entry(saved.layout, follower) == ProjectBackgroundEntry(background: takenOver, image: image))
+        #expect(entry(record.layout, follower).image == image)
+        #expect(entry(saved, follower.followed) == entry(before, follower.followed) && saved.sharedImage == before.sharedImage)
+        if follower.followed == .project { #expect(record.background?.image == .named(digest: try #require(image.digest), name: "Elsewhere")) } else { #expect(record.layout.panes[0].image == image) }
+    }
+
+    @Test(arguments: Follower.allCases, [true, false])
+    func customAfterARelaunchTakesItOverToo(_ follower: Follower, hasBase: Bool) throws {
+        let mac = try Mac(sharesImages: true)
+        var (project, session, image) = try openWaiting(mac, follower.followed)
+        if !hasBase { session.projectBase = nil }
+        session = try mac.relaunch(session)
+        sheet(holder(session, follower)).selectCustom()
+        #expect(waited(session, follower) == image)
+        session = try mac.relaunch(session)
+        #expect(waited(session, follower) == image && isWaiting(session, follower.followed))
+        _ = project
+    }
+
+    /// Without iCloud only its path names the whole Project's image.
+    @Test(arguments: Follower.allCases, [true, false])
+    func customTakesOverAnImageWhoseFileWentBeforeARelaunch(_ follower: Follower, isHosted: Bool) async throws {
+        let mac = try Mac()
+        let path = try await mac.f.copy()
+        var image = try custom(path)
+        if isHosted {
+            let url = URL(string: "https://batty.sstools.co/backgrounds/canal.png")!
+            try FileManager.default.createDirectory(at: mac.f.hostedFolder, withIntermediateDirectories: true)
+            try JSONEncoder().encode([HostedImageRecord(url: url, digest: try digest(path), fetchedAt: Date(timeIntervalSince1970: 0))])
+                .write(to: mac.f.hostedFolder.appendingPathComponent("hosted-images.json"))
+            image = .hosted(url: url, name: image.name)
+        }
+        var session = try mac.open(project(mac.f, follower.followed, projectBackgroundValue(path: path), image: follower.followed == .pane ? image : nil, shared: false))
+        try mac.remove(path)
+        session = try mac.relaunch(session)
+        #expect(isWaiting(session, follower.followed), "test setup")
+        sheet(holder(session, follower)).update { $0.withTerminalOpacity(0.3) }
+        #expect(holder(session, follower).backgroundOverride == nil, "a slider does nothing while it follows")
+        sheet(holder(session, follower)).selectCustom()
+        #expect(waited(session, follower) == image)
+        #expect(entry(try mac.save(session).layout, follower).image == image)
+    }
+
+    @Test func aTabAddedLaterTakesItOverToo() throws {
+        for level in [Level.pane, .project] {
+            let mac = try Mac()
+            let (_, session, image) = try openWaiting(mac, level)
+            let added = session.tree.allPanes[0].addTab()
+            sheet(added).selectCustom()
+            #expect(added.pendingTabImage == image)
+            guard level == .project else { continue }
+            let split = session.tree.splitFocusedPane(direction: .horizontal)
+            sheet(split.tabs[0]).selectCustom()
+            #expect(split.tabs[0].pendingTabImage == image)
+            sheet(split.addTab()).selectCustom()
+            #expect(split.tabs[1].pendingTabImage == image)
+        }
+    }
+
+    /// Another Mac changed only the image. The relaunched Session is still compared with the older Project.
+    @Test(arguments: [Follower.tabOfSession, .paneOfSession], [true, false])
+    func customTakesTheImageThatTheProjectHasNow(_ follower: Follower, relaunches: Bool) throws {
+        let mac = try Mac()
+        var (project, session, image) = try openWaiting(mac, .project)
+        let before = try mac.stored(project.id)
+        var changed = before
+        let digest = String(repeating: "d", count: 64)
+        changed.sharedImage = .named(digest: digest, name: "Newer")
+        #expect(changed.background == before.background && image.digest != digest, "test setup")
+        try mac.store.projectStore.upsert(changed)
+        mac.store.applyProjectSave(previous: before, saved: try mac.stored(project.id))
+        if relaunches {
+            session = try mac.relaunch(session)
+            #expect(session.projectBase?.project.sharedImage == before.sharedImage, "test setup")
+        }
+        sheet(holder(session, follower)).selectCustom()
+        #expect(waited(session, follower) == .custom(digest: digest, name: "Newer"))
+    }
+
+    /// As when Save as Project links a Session.
+    @Test func customTakesOverTheImageOfABackgroundGivenLater() throws {
+        let mac = try Mac()
+        let image = ProjectTabImage.custom(digest: String(repeating: "c", count: 64), name: "Elsewhere")
+        let session = mac.store.windows[0].addSession(title: "Plain")
+        mac.store.seedProjectBackground(project(mac.f, .project, projectBackgroundValue(path: nil), image: image), on: session)
+        sheet(tabs(session)[0]).selectCustom()
+        #expect(tabs(session)[0].pendingTabImage == image)
+    }
+
+    @Test(arguments: Follower.allCases, [true, false])
+    func aTakenOverImageThatArrivesKeepsTheNewOpacity(_ follower: Follower, asSharedImage: Bool) async throws {
+        guard follower.followed == .project || !asSharedImage else { return }
+        let mac = try Mac()
+        let (project, session, image) = try openWaiting(mac, follower.followed)
+        let target = holder(session, follower)
+        sheet(target).selectCustom()
+        sheet(target).update { $0.withTerminalOpacity(0.3) }
+        let open = sheet(target)
+        open.update { $0.withTerminalOpacity(0.7) }
+        if follower != .paneOfSession {
+            // A sheet where None was chosen when it arrives.
+            tabs(session)[0].restoreBackgroundOverride(takenOver, pendingImage: image)
+        }
+        let removed = sheet(tabs(session)[0])
+        if follower != .paneOfSession { removed.removeImage() }
+        let path = try await mac.f.copy(in: mac.f.downloadedFolder)
+        if asSharedImage {
+            mac.store.sharedImageArrived(project: try mac.stored(project.id), path: path)
+        } else {
+            mac.store.tabImageArrived(projectID: project.id, identity: image, path: path)
+        }
+        #expect(target.backgroundOverride == projectBackgroundValue(path: path).withTerminalOpacity(0.7))
+        #expect(waited(session, follower) == nil)
+        open.cancel()
+        #expect(target.backgroundOverride == projectBackgroundValue(path: path).withTerminalOpacity(0.3) && waited(session, follower) == nil)
+        if follower != .paneOfSession {
+            #expect(tabs(session)[0].backgroundOverride == takenOver, "None keeps it away")
+            removed.cancel()
+            #expect(tabs(session)[0].backgroundOverride == takenOver.withImagePath(path) && tabs(session)[0].pendingTabImage == nil)
+        }
+    }
+
+    /// One image can have another name on another Mac.
+    @Test func aSharedImageArrivesUnderAnotherNameToo() async throws {
+        let mac = try Mac()
+        let (project, session, image) = try openWaiting(mac, .project)
+        let tab = tabs(session)[1], pane = session.tree.allPanes[0]
+        let renamed = ProjectTabImage.custom(digest: try #require(image.digest), name: "Renamed")
+        let other = ProjectTabImage.hosted(url: URL(string: "https://batty.sstools.co/backgrounds/canal.png")!, name: "Elsewhere")
+        tab.restoreBackgroundOverride(takenOver, pendingImage: renamed)
+        pane.restoreBackgroundOverride(takenOver)
+        pane.pendingImage = other
+        let open = sheet(tab)
+        let path = try await mac.f.copy(in: mac.f.downloadedFolder)
+        mac.store.sharedImageArrived(project: try mac.stored(project.id), path: path)
+        #expect(tab.backgroundOverride == takenOver.withImagePath(path))
+        open.cancel()
+        #expect(tab.backgroundOverride == takenOver.withImagePath(path) && tab.pendingTabImage == nil)
+        #expect(pane.backgroundOverride == takenOver && pane.pendingImage == other, "not the image it waits for")
+    }
+
+    @Test(arguments: Follower.allCases)
+    func noneAfterCustomRemovesItForThatLevelOnly(_ follower: Follower) throws {
+        let mac = try Mac(sharesImages: true)
+        var (project, session, image) = try openWaiting(mac, follower.followed)
+        let before = try mac.stored(project.id)
+        sheet(holder(session, follower)).selectCustom()
+        #expect(waited(session, follower) == image, "test setup")
+        sheet(holder(session, follower)).removeImage()
+        #expect(waited(session, follower) == nil && isWaiting(session, follower.followed))
+        let saved = try mac.save(session)
+        #expect(entry(saved.layout, follower) == ProjectBackgroundEntry(background: projectBackgroundValue(path: nil)))
+        #expect(entry(saved, follower.followed) == entry(before, follower.followed) && saved.sharedImage == before.sharedImage)
+        session = try mac.relaunch(session)
+        #expect(waited(session, follower) == nil && isWaiting(session, follower.followed))
+        // Following again and then Custom takes over what the followed level has.
+        sheet(holder(session, follower)).selectFollow()
+        sheet(holder(session, follower)).selectCustom()
+        #expect(waited(session, follower) == image)
+    }
+
+    @Test(arguments: Follower.allCases)
+    func cancelAfterCustomFollowsAgain(_ follower: Follower) throws {
+        let mac = try Mac()
+        let (project, session, image) = try openWaiting(mac, follower.followed)
+        let before = try mac.stored(project.id)
+        for leave in [{ $0.cancel() }, { $0.selectFollow() }] as [(BackgroundOverrideEditor) -> Void] {
+            let sheet = sheet(holder(session, follower))
+            sheet.selectCustom()
+            #expect(waited(session, follower) == image, "test setup")
+            leave(sheet)
+            #expect(sheet.isFollowing && waited(session, follower) == nil)
+            #expect(try mac.update(session).draft?.makeProject().isDifferent(from: before) == false)
+        }
+    }
+
+    @Test(arguments: Follower.allCases)
+    func customTakesNoImageThatNobodyWaitsFor(_ follower: Follower) async throws {
+        let none = try Mac()
+        let without = try none.open(project(none.f, follower.followed, projectBackgroundValue(path: nil)))
+        sheet(holder(without, follower)).selectCustom()
+        #expect(holder(without, follower).backgroundOverride == projectBackgroundValue(path: nil) && waited(without, follower) == nil)
+
+        let mac = try Mac()
+        let (_, session, _) = try openWaiting(mac, follower.followed)
+        sheet(holder(session, follower.followed)).removeImage()
+        sheet(holder(session, follower)).selectCustom()
+        #expect(waited(session, follower) == nil, "None was chosen there")
+
+        let here = try Mac()
+        let path = try await here.f.copy()
+        let shown = try here.open(project(here.f, follower.followed, projectBackgroundValue(path: path), image: try custom(path)))
+        sheet(holder(shown, follower)).selectCustom()
+        #expect(holder(shown, follower).backgroundOverride == projectBackgroundValue(path: path) && waited(shown, follower) == nil)
+    }
+
+    /// Only the level that the shown value comes from is asked.
+    @Test func customAsksOnlyTheLevelItFollows() throws {
+        let mac = try Mac()
+        let (_, session, _) = try openWaiting(mac, .project)
+        let pane = session.tree.allPanes[0], tab = tabs(session)[1]
+        // The Pane has its own background without an image.
+        pane.setBackgroundOverride(takenOver)
+        sheet(tab).selectCustom()
+        #expect(tab.backgroundOverride == takenOver && tab.pendingTabImage == nil)
+        sheet(tab).selectFollow()
+        pane.setBackgroundOverride(nil)
+        // The Session's value is gone, so Settings is shown.
+        session.restoreBackgroundOverride(nil, pending: true, problem: nil)
+        for target in [tab, pane] as [any BackgroundOverrideHolder] {
+            #expect(sheet(target).effective.source == .settings, "test setup")
+            sheet(target).selectCustom()
+            #expect(tab.pendingTabImage == nil && pane.pendingImage == nil)
+            sheet(target).selectFollow()
+        }
+        // A value with a path brings its image itself.
+        session.restoreBackgroundOverride(projectBackgroundValue(path: "/gone/photo.png"), pending: true, problem: nil)
+        for target in [tab, pane] as [any BackgroundOverrideHolder] {
+            sheet(target).selectCustom()
+            #expect(target.backgroundOverride?.imagePath == "/gone/photo.png" && tab.pendingTabImage == nil && pane.pendingImage == nil)
+            sheet(target).selectFollow()
+        }
+    }
+
+    @Test(arguments: Follower.allCases)
+    func customInTheEditorTakesOverTheDraftsImage(_ follower: Follower) throws {
+        let mac = try Mac(sharesImages: true)
+        let (project, _, image) = try openWaiting(mac, follower.followed)
+        let model = mac.editor(selecting: project.id)
+        let target = editorTarget(model, follower)
+        let cancelled = sheet(target)
+        cancelled.selectCustom()
+        #expect(cancelled.missingImage == "Elsewhere")
+        cancelled.cancel()
+        #expect(!model.isDirty)
+        sheet(target).selectCustom()
+        sheet(target).update { $0.withTerminalOpacity(0.3) }
+        #expect(model.save() != nil)
+        #expect(entry(try mac.stored(project.id).layout, follower) == ProjectBackgroundEntry(background: takenOver, image: image))
+        #expect(entry(try mac.published(project.id).layout, follower).image == image)
+        // None there, and the level takes nothing over.
+        sheet(target).selectFollow()
+        let followed: any BackgroundOverrideHolder = follower.followed == .project ? model : model.projectPaneBackgroundTarget(slot: 0)
+        sheet(followed).removeImage()
+        sheet(target).selectCustom()
+        #expect(sheet(target).missingImage == nil && model.draft.map { entry($0.makeProject().layout, follower).image } == .some(nil))
+    }
+
+    @Test(arguments: [Follower.tabOfSession, .paneOfSession], [true, false])
+    func anArrivedImageReachesACustomTabInTheEditor(_ follower: Follower, isRemovedInTheDraft: Bool) async throws {
+        let mac = try Mac()
+        let (project, _, _) = try openWaiting(mac, .project)
+        let model = mac.editor(selecting: project.id)
+        sheet(editorTarget(model, follower)).selectCustom()
+        sheet(editorTarget(model, follower)).update { $0.withTerminalOpacity(0.3) }
+        if isRemovedInTheDraft { sheet(model).removeImage() }
+        let path = try await mac.f.copy()
+        model.sharedImageArrived(projectID: project.id, path: path)
+        #expect(editorTarget(model, follower).backgroundOverride == takenOver.withImagePath(path))
+        #expect(model.draft?.background?.imagePath == (isRemovedInTheDraft ? nil : path))
+    }
+
+    /// The Update draft has its own background, and another Mac chose another image meanwhile.
+    @Test(arguments: [Follower.tabOfSession, .paneOfSession])
+    func anotherImageThatArrivesLeavesAnUpdateDraftWaiting(_ follower: Follower) async throws {
+        let mac = try Mac()
+        let (project, session, image) = try openWaiting(mac, .project)
+        sheet(session).update { $0.withTerminalOpacity(0.3) }
+        let model = try mac.update(session)
+        sheet(editorTarget(model, follower)).selectCustom()
+        let path = try await mac.f.copy()
+        var changed = try mac.stored(project.id)
+        changed.background = projectBackgroundValue(path: nil).withTerminalOpacity(0.7)
+        changed.sharedImage = .named(digest: try digest(path), name: "Newer")
+        try mac.store.projectStore.upsert(changed)
+        #expect(model.draft?.sharedImage?.digest == image.digest && image.digest != changed.sharedImage?.digest, "test setup")
+        model.sharedImageArrived(projectID: project.id, path: path)
+        #expect(editorTarget(model, follower).backgroundOverride == takenOver)
+        #expect(sheet(editorTarget(model, follower)).missingImage == "Elsewhere")
+        #expect(model.draft?.background == takenOver)
+    }
+
+    /// The Project is saved while the Session's sheet shows None, and then Cancel.
+    @Test(arguments: [Follower.tabOfSession, .paneOfSession])
+    func customTakesItOverAfterACancelledNoneOnTheSession(_ follower: Follower) throws {
+        let mac = try Mac()
+        let (project, session, image) = try openWaiting(mac, .project)
+        let open = sheet(session)
+        open.removeImage()
+        #expect(!session.pendingProjectImage, "test setup")
+        let before = try mac.stored(project.id)
+        var changed = before
+        changed.name = "Renamed"
+        try mac.store.projectStore.upsert(changed)
+        mac.store.applyProjectSave(previous: before, saved: try mac.stored(project.id))
+        open.cancel()
+        sheet(holder(session, follower)).selectCustom()
+        #expect(waited(session, follower) == image)
+    }
+
     // MARK: - Two Macs
 
     @Test func anUpdateOnAMacWithoutTheImageLeavesItOnTheOther() async throws {
@@ -705,6 +1046,24 @@ struct MissingProjectImageTests {
         _ = try two.save(session)
         one.receive(from: two)
         #expect(try entry(one.stored(project.id), .tab) == ProjectBackgroundEntry(background: projectBackgroundValue(path: nil)))
+    }
+
+    @Test(arguments: Follower.allCases)
+    func customOnTheOtherMacLeavesThePictureHere(_ follower: Follower) async throws {
+        let one = try Mac(sharesImages: true), two = try Mac(sharesImages: true)
+        let path = try await one.f.copy()
+        let project = project(one.f, follower.followed, projectBackgroundValue(path: path), image: try custom(path))
+        try one.store.projectStore.upsert(project)
+        two.receive(from: one)
+        let away = try two.open(project, saving: false)
+        #expect(isWaiting(away, follower.followed), "test setup")
+        sheet(holder(away, follower)).selectCustom()
+        sheet(holder(away, follower)).update { $0.withTerminalOpacity(0.3) }
+        _ = try two.save(away)
+        one.receive(from: two)
+        let session = try one.open(project, saving: false)
+        #expect(holder(session, follower).backgroundOverride == takenOver.withImagePath(path))
+        #expect(holder(session, follower.followed).backgroundOverride == projectBackgroundValue(path: path))
     }
 
     /// Remove in Background Images is for this Mac.
