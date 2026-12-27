@@ -42,6 +42,8 @@ nonisolated enum TabFolderAudit {
               "`terminal` is Belfry's description of a server's terminal"),
         .init("RemoteTerminalListModel.swift", #"?? [terminal.workingDirectory, runs].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")"#,
               "`terminal` is Belfry's description of a server's terminal"),
+        .init("RemoteTerminalFilter.swift", "let fields = [row.name, row.detail, row.terminal.workingDirectory, row.terminal.command, section.server.name].compactMap { $0 }",
+              "`terminal` is Belfry's description of a server's terminal, and only its text is searched"),
     ]
 
     /// File name to how it knows the path is on this Mac.
