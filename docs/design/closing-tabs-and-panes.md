@@ -1,6 +1,6 @@
 # Closing Tabs and Panes
 
-Design plan, 2026-12-27. Target: 1.6.x. Nothing here is built yet.
+Design plan, 2026-12-27. Target: 1.6.x. Not built yet; #1331 implements it.
 
 How to read the marks: **(V)** means verified in the code on `main`, with file and line in Appendix A. **(I)** means inferred, or taken from Help or from memory of other apps, and not traced or run. Nothing was run for this plan.
 
