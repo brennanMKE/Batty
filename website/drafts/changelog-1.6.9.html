@@ -31,6 +31,8 @@
                 Claude Code hooks in Batty's docs, the row says Busy or Idle. Observe opens it to watch,
                 Open in Background does so without leaving where you are, and Control lets you type when nobody else does.
                 It works with Belfry 0.4.1; with 0.4.5 on the server the row also says when an agent ended. (#1311, #1317)</li>
+                <li><strong>Filter the Remote Terminals list.</strong> Press ⌘F in it and type part of a name, folder, command or
+                server. (#1323)</li>
             </ul>
             <h3>Fixes</h3>
             <ul>
@@ -45,6 +47,9 @@
                 <li><strong>The same holds for the Bell Feed, Reminders, Remote Terminals and Servers.</strong> Return right
                 after their shortcut or a click on their button no longer runs what stands at your prompt. The arrow keys and
                 Return work in the Bell Feed wherever the focus is, and its shortcut closes it again. (#1320)</li>
+                <li><strong>Delete and ⌘Delete work in the Remote Terminals list.</strong> They did nothing before. Delete
+                forgets the selected terminal if it has ended, with its output and without asking. ⌘Delete ends one that runs,
+                and asks first only when another client is attached or an agent runs it. (#1323)</li>
                 <li><strong>A terminal is as wide as its Pane again after a split.</strong> When you split one of several Panes
                 side by side, its terminal could stay wider than the Pane, and long lines ran on under the new one until you
                 resized the window. Hiding and showing a Pane at once, as in a script that calls <code>batty pane hide</code>

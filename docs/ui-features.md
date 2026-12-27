@@ -809,6 +809,12 @@ button can be hidden or in the overflow menu) and because a key can delete somet
   terminal gets what was typed in it.
 - The Bell Feed and Reminders have their keys as key equivalents too, because the focus can be on a header
   button instead of the list.
+- Remote Terminals has a filter field (#1323). The list has the focus when the popover opens; ⌘F or a click
+  goes to the field, Tab back. The field and the list are siblings, each with its own `onKeyPress`: SwiftUI
+  hands a key that a focused view doesn't use to the views around it, and ⌫ and ⌘⌫ in the list forget and end
+  a terminal. `RemoteTerminalsKey` says what a key means in each; in the field Delete never means anything.
+  In the list only a fresh ⌫ or ⌘⌫ without other modifiers counts, no repeat, and none between ⌘F and the
+  moment the field has the focus, because the list still gets the keys then.
 
 **Open Quickly Project rows (#0491):**
 

@@ -1,10 +1,11 @@
 // RemoteTerminalsPopover.swift
 
+import AppKit
 import SwiftUI
 
 /// The Remote Terminals toolbar item's popover: a section per server, its
-/// terminals grouped, and New Remote Terminal, Show All and Forget All
-/// Ended below. Refreshes every paired server while open.
+/// terminals grouped, a field that filters them, and New Remote Terminal,
+/// Show All and Forget All Ended below. Refreshes every paired server while open.
 struct RemoteTerminalsPopover: View {
     let store: AppStateStore
     let windowRuntime: WindowRuntime
@@ -12,10 +13,15 @@ struct RemoteTerminalsPopover: View {
 
     @State private var model: RemoteTerminalListModel
     @State private var showAll = false
+    @State private var filter = ""
+    @State private var filterAnchor = FilterFieldAnchor()
+    /// The key of a row. One that isn't listed any more counts as none.
     @State private var selection: String?
     /// A second Return can come before the first one's Tab is there.
     @State private var isOpening = false
-    @FocusState private var isFocused: Bool
+    @FocusState private var focus: RemoteTerminalsKey.Focus?
+
+    private static let openingFocus = RemoteTerminalsKey.Focus.list
 
     /// About twelve rows before the list scrolls.
     private static let listMaxHeight: CGFloat = 12 * 50
@@ -28,44 +34,173 @@ struct RemoteTerminalsPopover: View {
     }
 
     var body: some View {
-        let sections = model.sections(showAll: showAll)
-        let rows = sections.flatMap { section in section.groups.flatMap { group in group.rows.map { (section.server, $0) } } }
+        let all = model.sections(showAll: showAll)
+        let shown = RemoteTerminalFilter.apply(filter, to: all)
         VStack(alignment: .leading, spacing: 8) {
             Text("Remote Terminals")
                 .font(.headline)
-            if sections.isEmpty {
-                Text("No remote terminals from this Mac are running.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 12)
-                    .accessibilityIdentifier("remote-terminals.empty")
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(sections) { section in
-                            sectionView(section)
-                        }
-                    }
-                }
-                .frame(maxHeight: Self.listMaxHeight)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("remote-terminals.list")
+            if offersFilter(all) {
+                filterField
             }
+            // Beside the field, not around it: SwiftUI hands a key that a focused
+            // view doesn't use to the views around it, and here Delete forgets.
+            list(shown, all: all)
+                .focusable()
+                .focusEffectDisabled()
+                .focused($focus, equals: .list)
+                .onKeyPress(phases: [.down, .repeat]) { press in
+                    // The Escape that cleared the text can still be down.
+                    guard press.phase == .down else { return press.key == .escape ? .handled : .ignored }
+                    guard let key = RemoteTerminalsKey.of(press.key, press.modifiers, in: .list) else { return .ignored }
+                    // Right after ⌘F the list still gets the keys. A Delete is then meant for the field.
+                    if filterAnchor.isAwaited, key == .forget || key == .end { return .handled }
+                    return perform(key)
+                }
             Divider()
-            footer(sections)
+            footer(all)
         }
         .padding(14)
         .frame(width: 420)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($isFocused)
-        .onKeyPress(phases: .down) { press in
-            handle(press, rows: rows)
-        }
-        .takesTypeAhead(popover: .remoteTerminals, in: { store.nsWindow(for: windowRuntime.id) }, when: isFocused)
-        .onAppear { isFocused = true }
+        .background(filterShortcut)
+        .takesTypeAhead(popover: .remoteTerminals, in: { store.nsWindow(for: windowRuntime.id) }, when: focus == Self.openingFocus)
+        .onAppear { focus = Self.openingFocus }
+        .onChange(of: focus) { filterAnchor.isAwaited = false }
         .task { await model.registry.refreshWhileOpen() }
         .task { await model.keepAgesCurrent() }
+    }
+
+    // MARK: - The filter
+
+    /// Also while it has the focus: a refresh that empties the list must not
+    /// take the keyboard away.
+    private func offersFilter(_ all: [RemoteTerminalListModel.Section]) -> Bool {
+        !filter.isEmpty || focus == .filter || all.contains { !$0.groups.isEmpty }
+    }
+
+    private var filterField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Filter terminals", text: Binding(get: { filter }, set: { setFilter($0) }))
+                .textFieldStyle(.plain)
+                .focused($focus, equals: .filter)
+                .onKeyPress(phases: [.down, .repeat]) { press in
+                    // SwiftUI asks here before the input method.
+                    guard !filterAnchor.isComposing,
+                          let key = RemoteTerminalsKey.of(press.key, press.modifiers, in: .filter) else { return .ignored }
+                    if press.phase == .down || key == .up || key == .down { _ = perform(key) }
+                    // The field would end the editing with a Return it gets.
+                    return .handled
+                }
+                .accessibilityLabel(Text("Filter terminals"))
+                .accessibilityIdentifier("remote-terminals.filter")
+                .background(FilterFieldAnchor.Tag(anchor: filterAnchor))
+            if !filter.isEmpty {
+                Button {
+                    setFilter("")
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text("Clear Filter"))
+                .accessibilityIdentifier("remote-terminals.filter.clear")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 26)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+    }
+
+    /// Enabled also without a field, so that the chord never reaches the menu bar.
+    private var filterShortcut: some View {
+        Button("Filter terminals") {
+            guard offersFilter(model.sections(showAll: showAll)) else { return }
+            filterAnchor.isAwaited = true
+            focus = .filter
+        }
+        .keyboardShortcut("f", modifiers: .command)
+        .focusable(false)
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    /// Every change of the text, all from events. Other words select the first match.
+    private func setFilter(_ text: String) {
+        guard text != filter else { return }
+        let words = RemoteTerminalFilter.words(text)
+        let isOther = words != RemoteTerminalFilter.words(filter)
+        filter = text
+        if isOther, !words.isEmpty { selection = currentRows().first.map { key($0.0, $0.1) } }
+    }
+
+    // MARK: - The list
+
+    private struct ScrollTarget: Equatable {
+        var selection: String?
+        var words: [String]
+    }
+
+    private func list(_ shown: [RemoteTerminalListModel.Section], all: [RemoteTerminalListModel.Section]) -> some View {
+        ScrollViewReader { proxy in
+            VStack(alignment: .leading, spacing: 8) {
+                if all.isEmpty {
+                    Text("No remote terminals from this Mac are running.")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 12)
+                        .accessibilityIdentifier("remote-terminals.empty")
+                } else {
+                    if !RemoteTerminalFilter.words(filter).isEmpty, !shown.contains(where: { !$0.groups.isEmpty }) {
+                        noMatches
+                    }
+                    if !shown.isEmpty {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(shown) { section in
+                                    sectionView(section)
+                                }
+                            }
+                            .background(listFocusArea)
+                        }
+                        .frame(maxHeight: Self.listMaxHeight)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("remote-terminals.list")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(listFocusArea)
+            // Only the user's keys change these, never a refresh.
+            .onChange(of: ScrollTarget(selection: selection, words: RemoteTerminalFilter.words(filter))) { _, target in
+                if let selection = target.selection { proxy.scrollTo(selection) }
+            }
+        }
+    }
+
+    /// Behind the rows, so that a click beside their buttons leaves the field.
+    private var listFocusArea: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { focus = .list }
+            .accessibilityHidden(true)
+    }
+
+    private var noMatches: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("No remote terminals match \u{201C}\(filter.trimmingCharacters(in: .whitespacesAndNewlines))\u{201D}.",
+                 comment: "Remote Terminals popover: the filter field's text matches nothing")
+            if !showAll, RemoteTerminalFilter.apply(filter, to: model.sections(showAll: true)).contains(where: { !$0.groups.isEmpty }) {
+                Text("Show All lists some that match.", comment: "Remote Terminals popover: under the text that nothing matches; Show All is the button below")
+            }
+        }
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("remote-terminals.no-matches")
     }
 
     @ViewBuilder
@@ -108,6 +243,7 @@ struct RemoteTerminalsPopover: View {
                     RemoteTerminalRow(row: row, isSelected: selection == key(section.server, row)) { action in
                         run(action, row: row, server: section.server)
                     }
+                    .id(key(section.server, row))
                 }
             }
         }
@@ -129,6 +265,7 @@ struct RemoteTerminalsPopover: View {
         }
     }
 
+    /// `sections`: all that are listed, also those the filter hides.
     @ViewBuilder
     private func footer(_ sections: [RemoteTerminalListModel.Section]) -> some View {
         let directory = store.remoteServerDirectory
@@ -157,7 +294,8 @@ struct RemoteTerminalsPopover: View {
                     .joined(separator: ", "))
                 .accessibilityIdentifier("remote-terminals.show-all")
             }
-            if RemoteTerminalListModel.offersForgetAllEnded(sections) {
+            // It would also forget those the filter hides.
+            if RemoteTerminalFilter.words(filter).isEmpty, RemoteTerminalListModel.offersForgetAllEnded(sections) {
                 Button("Forget All Ended") { Task { await model.registry.forgetAllEnded() } }
                     .accessibilityIdentifier("remote-terminals.forget-all-ended")
             }
@@ -180,36 +318,47 @@ struct RemoteTerminalsPopover: View {
         }
     }
 
+    /// Read again for each key: a Return can come right after a letter, before
+    /// the rows are drawn.
+    private func currentRows() -> [(RemoteServerRef, RemoteTerminalListModel.Row)] {
+        RemoteTerminalFilter.apply(filter, to: model.sections(showAll: showAll))
+            .flatMap { section in section.groups.flatMap { group in group.rows.map { (section.server, $0) } } }
+    }
+
     /// ↑ ↓ move; ↩ the safe action; ⌥↩ Observe; ⌘↩ Open in Split; ⌘⌫ End
-    /// Remote Terminal; ⌫ Forget. Esc closes the popover itself.
-    private func handle(_ press: KeyPress, rows: [(RemoteServerRef, RemoteTerminalListModel.Row)]) -> KeyPress.Result {
-        guard !rows.isEmpty else { return .ignored }
-        let index = rows.firstIndex { key($0.0, $0.1) == selection }
-        switch press.key {
-        case .downArrow:
-            let next = index.map { min($0 + 1, rows.count - 1) } ?? 0
-            selection = key(rows[next].0, rows[next].1)
+    /// Remote Terminal; ⌫ Forget; Esc clears the filter, then closes.
+    private func perform(_ pressed: RemoteTerminalsKey) -> KeyPress.Result {
+        switch pressed {
+        case .escape:
+            if filter.isEmpty { onDismiss() } else { setFilter("") }
             return .handled
-        case .upArrow:
-            let next = index.map { max($0 - 1, 0) } ?? rows.count - 1
-            selection = key(rows[next].0, rows[next].1)
+        case .toList:
+            focus = .list
             return .handled
         default:
             break
         }
+        let rows = currentRows()
+        guard !rows.isEmpty else { return .ignored }
+        let index = rows.firstIndex { key($0.0, $0.1) == selection }
+        func select(_ next: Int) -> KeyPress.Result {
+            selection = key(rows[next].0, rows[next].1)
+            return .handled
+        }
+        if pressed == .down { return select(index.map { min($0 + 1, rows.count - 1) } ?? 0) }
+        if pressed == .up { return select(index.map { max($0 - 1, 0) } ?? rows.count - 1) }
         guard let index else { return .ignored }
         let (server, row) = rows[index]
-        let action: RemoteTerminalListModel.Action?
-        switch press.key {
-        case .return where press.modifiers.contains(.option): action = .observe
-        case .return where press.modifiers.contains(.command): action = .openInSplit
-        case .return: action = row.actions.first
-        case .delete where press.modifiers.contains(.command): action = .endRemoteTerminal
-        case .delete: action = .forget
-        default: action = nil
+        let action: RemoteTerminalListModel.Action? = switch pressed {
+        case .open: row.actions.first
+        case .observe: .observe
+        case .openInSplit: .openInSplit
+        case .end: .endRemoteTerminal
+        case .forget: .forget
+        case .up, .down, .escape, .toList: nil
         }
         guard let action, row.actions.contains(action) else { return .ignored }
-        guard press.key == .return else {
+        guard pressed != .end, pressed != .forget else {
             run(action, row: row, server: server)
             return .handled
         }
@@ -219,5 +368,29 @@ struct RemoteTerminalsPopover: View {
             if await model.perform(action, row: row, server: server) { onDismiss() } else { isOpening = false }
         }
         return .handled
+    }
+}
+
+/// Knows the window of the filter field. Not observable: only key handlers read it.
+private final class FilterFieldAnchor {
+    private weak var view: NSView?
+    /// ⌘F was pressed, and the focus hasn't moved yet: that takes an update of the view.
+    var isAwaited = false
+
+    /// Whether an input method is composing in the field. Then every key is its own.
+    var isComposing: Bool {
+        (view?.window?.firstResponder as? NSTextView)?.hasMarkedText() == true
+    }
+
+    struct Tag: NSViewRepresentable {
+        let anchor: FilterFieldAnchor
+
+        func makeNSView(context: Context) -> NSView {
+            let view = NSView()
+            anchor.view = view
+            return view
+        }
+
+        func updateNSView(_ nsView: NSView, context: Context) {}
     }
 }

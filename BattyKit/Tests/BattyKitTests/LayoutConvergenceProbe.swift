@@ -29,6 +29,9 @@ import Testing
 @MainActor
 final class ProbeWindow: OffscreenTestWindow {
     var postBreakerLimit: Int?
+    /// For SwiftUI's focus, which leaves a window that isn't key alone.
+    var actsAsKey = false
+    override var isKeyWindow: Bool { actsAsKey || super.isKeyWindow }
 
     private(set) var updateConstraintsCalls = 0
     private(set) var postNeedsUpdateConstraintsCalls = 0
