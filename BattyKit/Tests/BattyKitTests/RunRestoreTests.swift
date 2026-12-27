@@ -95,6 +95,7 @@ final class RunRestoreWorld {
         next.isBattyActiveProvider = { false }
         // Before `runningProjects` is first used: it keeps the clock it is made with.
         next.remoteListWaitClock = limits
+        next.arrangementClock = TestClock()
         next.remoteServerDirectory = first.f.directory
         next.remoteCalls = calls
         next.remoteTabSpecFactory = { spec($0, $1) }

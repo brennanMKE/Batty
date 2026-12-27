@@ -312,6 +312,8 @@ extension AppStateStore {
     func replaceRunTab(_ tab: TabRuntime, on server: RemoteServerRef, with slot: RunSlot, watches: Bool = false) {
         guard let terminalID = slot.terminal, let window = window(holdingTab: tab.id), let place = window.locate(tabID: tab.id),
               let index = place.pane.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        takeArrangement(of: place.session)
+        defer { noteArrangementShown(place.session) }
         let isActive = place.pane.activeTabID == tab.id
         unclearRestarts[tab.id] = nil
         func closeOld() {

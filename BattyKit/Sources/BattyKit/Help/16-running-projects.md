@@ -4,7 +4,7 @@ This page is about Batty Beta. In Batty, a Project that opens on a server works 
 
 A Project that opens on a Paired Server runs there, whether Batty shows it or not. When you open it and its Session isn't open here already, Batty asks the server first:
 
-- **If it runs, Batty shows what runs.** Each running terminal gets a Tab with its name, at its place in the layout that the Project had when it started. No startup command runs, and Batty doesn't ask about any. That is so too when you changed the Project meanwhile, or started it from another Mac: the new layout and commands count the next time the Project starts.
+- **If it runs, Batty shows what runs.** Each running terminal gets a Tab with its name, at the place that it had, also when you moved Panes or added Tabs while the Project ran. No startup command runs, and Batty doesn't ask about any. That is so too when you changed the Project meanwhile, or started it from another Mac: the new layout and commands count the next time the Project starts.
 - **If the server restarted since it ran,** opening it brings back every Tab that it had, as **Start Project Again** does. A later part of this page says more.
 - **If nothing of it runs otherwise, the server starts all of it, once.** That includes the Tabs you don't see yet. If the startup commands are new or changed, Batty asks you first.
 
@@ -26,8 +26,10 @@ The server types each startup command into its terminal as soon as the shell sta
 
 ## In the Session
 
-- **⌘T, ⌘D, ⇧⌘D and Duplicate Tab** make a terminal that belongs to the running Project. The next time you open the Project, here or on another Mac, it is there too, in the first terminal Pane, without changing the saved Project.
-- **⌘W** closes the Tab, and the terminal keeps running. So does everything when you close the Session or quit Batty Beta. To see it, open the Project again. After you quit, the Session also comes back by itself, as the next part says.
+- **⌘T, ⌘D, ⇧⌘D and Duplicate Tab** make a terminal that belongs to the running Project. The next time you open the Project, here or on another Mac, it is there too, without changing the saved Project.
+- **Your Panes and Tabs stay as you arrange them.** New Tabs and Panes, their sizes and two Panes that you swap are kept with the running Project a moment later. The next time you open it, here or on another Mac, they are there. The saved Project doesn't change.
+- **Which Pane has the focus, which Tab is in front and which Panes are hidden** isn't kept. Nor are Tabs and views of this Mac.
+- **⌘W** closes the Tab, and the terminal keeps running. The Tab is back at its place when you open the Project again. So does everything when you close the Session or quit Batty Beta. To see it, open the Project again. After you quit, the Session also comes back by itself, as the next part says.
 - **End Remote Terminal**, or a program that ends in the Tab in front of you, takes the Tab out of the running Project.
 - **A program that ended while you didn't look** keeps its place. If something else of the Project still runs when you open it again, the Tab is back, says **Ended** with the exit code and shows the last output. It comes back until you close it or restart it.
 - **When everything has ended,** choose **File › Start Project Again**, or open the Project. The next part says what is different.
@@ -138,6 +140,8 @@ If Keep terminals running is off, no Session comes back. The Project still runs 
 - If the server doesn't let this Mac control another Mac's terminals, Batty says so once and lets you watch them. On the server you can change that in Belfry, under Devices.
 - Batty and Batty Beta on one Mac count as two in the same way.
 - If two Macs open the Project at the same moment, it starts once.
+- **Your Panes never move because of another Mac.** What was rearranged there shows the next time you open the Project. If you both rearrange, new Tabs and Panes of both are kept; if you both changed the Splits, those that were saved first stay.
+- A Mac that the server doesn't let control terminals can arrange Panes, but only for itself, until you close the Session.
 - **On a Mac that doesn't have the Project saved,** you can attach to it all the same. The Session has its name, color and symbol, but not its Theme and backgrounds. Nothing is saved on that Mac, so **Edit Project** and **Update Project** aren't there. **Save as Project…** makes a separate Project, and the Session stays with the running one. To start the Project, open it on a Mac that has it.
 
 ## If something goes wrong

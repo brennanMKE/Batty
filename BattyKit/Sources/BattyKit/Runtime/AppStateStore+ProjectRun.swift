@@ -8,7 +8,7 @@ import OSLog
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+ProjectRun")
 
 /// The running Project that a Session shows.
-struct SessionRun: Equatable, Sendable {
+struct SessionRun: Hashable, Sendable {
     /// The server's pin.
     var pin: String
     var projectID: UUID
@@ -238,6 +238,7 @@ extension AppStateStore {
             base.paneListExpanded = session.isPaneListExpanded
             session.setProjectBase(base)
         }
+        followArrangement(of: session)
         logger.notice("run: attached project=\(projectID, privacy: .public) tabs=\(plan.tabs.count, privacy: .public) startedHere=\(start != nil, privacy: .public)")
         return .opened(session, notShown: plan.notShown)
     }

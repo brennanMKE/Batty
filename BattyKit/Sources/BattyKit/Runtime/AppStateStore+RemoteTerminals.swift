@@ -390,6 +390,7 @@ extension AppStateStore {
     /// A server answered the registry: its Tabs that gave up on it, in every
     /// Window, try once more.
     private func remoteServerAnswered(pin: String) {
+        if featureFlags.projectRuns { arrangementSender.serverAnswered(pin: pin) }
         remoteControl.listens.serverAnswered(pin: pin)
         remoteReturns.serverAnswered(pin: pin, tabs: remoteTabs().compactMap(\.remoteBridge).filter { $0.server.pin == pin })
     }

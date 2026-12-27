@@ -403,7 +403,14 @@ extension AppStateStore {
     }
 
     private func setEnding(_ isEnding: Bool, _ key: ProjectRunKey) {
-        for session in sessions(on: key) { session.isEndingRun = isEnding }
+        for session in sessions(on: key) { setEnding(isEnding, session) }
+    }
+
+    /// An End that is over can have ended nothing. What the user arranged is then still to be saved.
+    private func setEnding(_ isEnding: Bool, _ session: SessionRuntime) {
+        let wasEnding = session.isEndingRun
+        session.isEndingRun = isEnding
+        if wasEnding, !isEnding { takeArrangement(of: session) }
     }
 
     private func sessions(on key: ProjectRunKey) -> [SessionRuntime] {
@@ -432,7 +439,7 @@ extension AppStateStore {
     private func close(_ ended: ProjectRunEnded, of key: ProjectRunKey, isAll: Bool, besides: Set<String> = []) {
         let terminals = Set(ended.terminals.keys)
         for session in sessions(on: key) {
-            defer { session.isEndingRun = false }
+            defer { setEnding(false, session) }
             let gone = Set(tabs(of: session, thatShow: terminals, ofRun: isAll ? ended.runID : nil, besides: besides).map(\.id))
             guard let window = windowOwning(sessionID: session.id) else { continue }
             // Their terminals are gone, so there is nothing to reconnect.
@@ -446,7 +453,10 @@ extension AppStateStore {
                 for tab in gone { window.closeTab(id: tab) }
             }
         }
-        if isAll { runningProjects.remove(key) }
+        if isAll {
+            runningProjects.remove(key)
+            dropArrangementChanges(ofRunAt: key)
+        }
     }
 
     /// Waits until the server lists nothing of `ended` as running, then forgets
@@ -543,7 +553,10 @@ extension AppStateStore {
         guard let pending = pendingProjectEnds[id] else { return }
         logger.notice("end project \(pending.key.projectID, privacy: .public): \(outcome.logName, privacy: .public)")
         if case .failed(let why) = outcome { noteSignIn(neededBy: why, on: pending.server) }
-        if case .notRunning = outcome { runningProjects.remove(pending.key) }
+        if case .notRunning = outcome {
+            runningProjects.remove(pending.key)
+            dropArrangementChanges(ofRunAt: pending.key)
+        }
         if outcome == .unclear || pending.state.isUnanswered && outcome == .cancelled { leftProjectEnds[pending.key] = LeftProjectEnd(terminals: pending.state.sentFor) }
         if let program = pending.program, case .ended = outcome { listedProjectEnds[pending.key]?[program.caller] = nil }
         setEnding(false, pending.key)

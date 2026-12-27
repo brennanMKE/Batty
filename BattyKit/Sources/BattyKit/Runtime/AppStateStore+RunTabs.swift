@@ -175,6 +175,7 @@ extension AppStateStore {
     /// closes, or its Project is being ended, nothing is asked or sent, and
     /// every place stays.
     func noteClosingRunTabs(_ ids: Set<UUID>, withSession: Bool) {
+        if withSession { takeLastArrangements(closing: ids) }
         for session in windows.flatMap(\.sessions) {
             if !withSession { noteClosedTerminals(ids, in: session) }
             noteClosedElsewhere(ids, for: session)

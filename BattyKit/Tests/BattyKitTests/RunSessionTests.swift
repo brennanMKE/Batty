@@ -116,6 +116,7 @@ struct RunSessionTests {
                 remoteRestoreSpec: { RemoteTabSpec(server: $0, request: $1, channel: FakeRemoteChannel(), clock: TestClock()) },
                 remoteViewData: f.data)
             next.isBattyActiveProvider = { false }
+            next.arrangementClock = TestClock()
             next.remoteServerDirectory = f.directory
             next.remoteTabSpecFactory = f.store.remoteTabSpecFactory
             next.refreshRemoteHomes()

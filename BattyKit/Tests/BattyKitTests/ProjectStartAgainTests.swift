@@ -1563,6 +1563,33 @@ struct ProjectStartAgainTests {
         }
     }
 
+    /// The Panes that the user made while it ran, also in a new Session.
+    @Test func startAgainBringsTheMovedPanesBack() async throws {
+        try await withOpen { f, session in
+            try await addTab(f, session)
+            @MainActor func panes(_ session: SessionRuntime) -> [[String?]] { session.tree.allPanes.map { $0.tabs.map(\.titleOverride) } }
+            // Nothing in Batty moves a Tab to a Pane of its own; an attach shows it like this.
+            let pane = session.tree.allPanes[0], extra = pane.tabs.removeLast()
+            _ = session.tree.splitPane(id: pane.id, direction: .vertical, tabs: [extra], isSessionSelected: false)
+            let shown = panes(session)
+            #expect(shown == [["Server", "Tests", "Shell"], ["Extra"]])
+            f.store.takeArrangement(of: session)
+            let sender = f.store.arrangementSender, key = ProjectRunKey(projectID: f.w.id, pin: f.w.pin)
+            await awaitTaskBounded(Task { await sender.settled(key) })
+            try await f.restartServer(keepsRecords: true)
+            await f.startAgain(session)
+            try await f.confirm()
+            #expect(panes(session) == shown && f.store.arrangementWatches[session.id]?.run == session.run)
+            // The new run has them too, and Start Again was no change of the user's.
+            f.store.takeArrangement(of: session)
+            #expect(!sender.isBusy(key))
+            try f.w.first.close(session)
+            await f.open()
+            let last = try f.result().session
+            #expect(panes(last) == shown)
+        }
+    }
+
     @Test func updateProjectAfterItLosesNothing() async throws {
         try await withOpen { f, session in
             #expect(try f.w.changesNothing(session))

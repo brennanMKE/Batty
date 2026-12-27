@@ -124,7 +124,7 @@ extension AppStateStore {
         showOpeningSheetSoon(openID, server: server)
         let key = ProjectRunKey(projectID: projectID, pin: server.pin)
         guard await !waitedForRunTurn(key, openID) else { return }
-        await waitForRunPlaces()
+        await waitForRunPlaces(andArrangementOf: key)
         guard pendingStartupOpens[openID] != nil else { return }
         let opener = runOpener(projectID, on: server)
         var outcome = await serverWork(openID) { await opener.look(beforeStart: true) }
@@ -141,11 +141,15 @@ extension AppStateStore {
         return true
     }
 
-    /// An ended Tab that was just closed gives up its place first.
-    func waitForRunPlaces() async {
-        guard let task = runPlaceTask else { return }
+    /// An ended Tab that was just closed gives up its place first. With `key`, what a Session of
+    /// that Project just left behind is written first too.
+    func waitForRunPlaces(andArrangementOf key: ProjectRunKey? = nil) async {
+        let (task, sender) = (runPlaceTask, featureFlags.projectRuns ? arrangementSender : nil)
+        let written = key.flatMap { key in sender?.isBusy(key) == true ? key : nil }
+        guard task != nil || written != nil else { return }
         _ = await RemoteServerDirectory.answer(within: Self.ownBelfryWaitLimit, clock: remoteListWaitClock) { () -> Bool? in
-            await task.value
+            await task?.value
+            if let written { await sender?.settled(written) }
             return true
         }
     }

@@ -105,7 +105,7 @@ extension AppStateStore {
         }
         // The open that had the turn may have made its Session.
         guard pendingProjectAttaches[id] != nil, !focusesAttached(id) else { return }
-        await waitForRunPlaces()
+        await waitForRunPlaces(andArrangementOf: key)
         guard self.server(of: id) != nil else { return }
         var outcome = await look(key.projectID, for: id, on: server)
         if isStillEnding(outcome, key) { outcome = .ending }

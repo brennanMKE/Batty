@@ -272,6 +272,12 @@ public final class AppStateStore {
     /// Removes the places of ended Tabs from their running Projects, one after
     /// another; the last one, for tests to await.
     @ObservationIgnored var runPlaceTask: Task<Void, Never>?
+    /// Session id → what is followed of its running Project (`AppStateStore+RunArrangement.swift`).
+    @ObservationIgnored var arrangementWatches: [UUID: RunArrangementWatch] = [:]
+    /// Writes arrangements to servers; built on first use, never with `FeatureFlags.projectRuns` off.
+    @ObservationIgnored lazy var arrangementSender: RunArrangementSender = makeArrangementSender()
+    /// Paces the looks at a Session that changes. Tests pass a `TestClock`.
+    @ObservationIgnored var arrangementClock: any SchedulingClock = SystemClock()
     /// Server pin → the check of the Sessions on what runs there, while it is
     /// under way.
     @ObservationIgnored var runCheckTasks: [String: Task<Void, Never>] = [:]
@@ -4097,7 +4103,10 @@ public final class AppStateStore {
             self?.confirmTakeOver(request)
         }
         window.sessionClosingHandler = { [weak self] id in
-            self?.sessionAndIndex(id: id)?.0.dropFolderRequests()
+            if let session = self?.sessionAndIndex(id: id)?.0 {
+                session.dropFolderRequests()
+                self?.stopFollowingArrangement(of: session)
+            }
             self?.cancelNameSuggestion(forSessionID: id)
             self?.cancelSymbolSuggestion(forSessionID: id)
             self?.cancelAppearanceSettle(forSessionID: id)

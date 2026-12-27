@@ -119,7 +119,7 @@ extension RunArrangement {
     }
 }
 
-extension RunArrangement {
+nonisolated extension RunArrangement {
     /// Where each slot is, as the places of a `ProjectLayout`.
     var places: [String: Place] {
         var places: [String: Place] = [:]
@@ -166,7 +166,7 @@ extension RunArrangement.View {
 
 // MARK: - Splits
 
-extension RunArrangement.Node {
+nonisolated extension RunArrangement.Node {
     /// `children` as one node: nil for none, the child itself for one. A
     /// Split inside a Split of the same direction becomes part of it, as in a
     /// `ProjectLayout`, unless it holds something unknown. Sizes are shares of
@@ -217,7 +217,7 @@ extension RunArrangement.Node {
 
 // MARK: - JSON
 
-extension RunArrangement {
+nonisolated extension RunArrangement {
     /// Nil for text that isn't an arrangement of this version. The text comes
     /// from a server, so nothing in it is taken on trust.
     init?(decoding text: String) {
@@ -278,7 +278,7 @@ extension RunArrangement {
     }
 }
 
-extension RunArrangement.Node {
+nonisolated extension RunArrangement.Node {
     var slots: [String] {
         if case .terminals(let terminals) = self { terminals.slots } else { [] }
     }

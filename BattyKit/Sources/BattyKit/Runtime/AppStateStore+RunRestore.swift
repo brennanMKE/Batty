@@ -197,7 +197,10 @@ extension AppStateStore {
     /// The terminals run, and the server has no run for them. New Tabs of the
     /// Session belong to none then.
     private func forgetRun(of session: SessionRuntime) {
-        guard let pin = session.run?.pin else { return }
+        guard let run = session.run else { return }
+        let pin = run.pin
+        stopFollowingArrangement(of: session)
+        dropArrangementChanges(ofRunAt: ProjectRunKey(projectID: run.projectID, pin: pin))
         logger.notice("session \(session.id, privacy: .public): the server has no run for its terminals")
         session.run = nil
         session.runSlots = [:]
@@ -230,6 +233,8 @@ extension AppStateStore {
     /// server named, if it was asked, and `origins` the arrangement's.
     private func show(_ slots: [RunSlot], ofRun runID: String, places: [RunSlot], origins: [String: RunArrangement.Place], folder: String?, terminals: [TerminalInfo], in session: SessionRuntime, pin: String) {
         guard let projectID = session.projectID else { return }
+        takeArrangement(of: session)
+        defer { followArrangement(of: session) }
         if session.run?.runID != runID {
             logger.notice("session \(session.id, privacy: .public) shows run \(runID, privacy: .public) now")
             session.run = SessionRun(pin: pin, projectID: projectID, runID: runID)
@@ -271,6 +276,8 @@ extension AppStateStore {
             logger.notice("place \(slot.slot, privacy: .public) of a running Project has no Pane to go to")
             return
         }
+        takeArrangement(of: session)
+        defer { noteArrangementShown(session) }
         let base = session.projectID.flatMap { session.projectBase(for: $0) }
         let isAsInBase = base.map { shows($0.layout, session: session, project: $0) } ?? false
         var spec = remoteTabSpecFactory(server, slot.terminal.map { .runMember(terminalID: $0) } ?? .runSlot(slot.slot, notStarted))

@@ -411,7 +411,7 @@ extension AppStateStore {
         while await waitedForRunTurn(pending.key, id) {
             guard pendingStartsAgain[id] != nil else { return false }
         }
-        await waitForRunPlaces()
+        await waitForRunPlaces(andArrangementOf: pending.key)
         return applying(id) != nil
     }
 
@@ -696,6 +696,7 @@ extension AppStateStore {
             }
         }
         updateRemoteHomes()
+        followArrangement(of: session)
         noteStartedAgain(new)
         logger.notice("session \(session.id, privacy: .public) shows run \(run.id, privacy: .public) now, started here \(running.startedHere, privacy: .public)")
         var notShown = RunAttachPlan.NotShown()

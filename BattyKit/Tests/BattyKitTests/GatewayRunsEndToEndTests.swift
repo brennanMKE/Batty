@@ -233,7 +233,8 @@ nonisolated struct GatewayRunsEndToEndTests {
     @Test func anArrangementRetryWithTheSameWriteIDKeepsItsRevision() async throws {
         try await withServer { harness in
             let run = try started(await harness.call(start(harness.target))).run
-            let put = GatewayCall.runPutArrangement(harness.target, projectID: Self.project.id, RunArrangementPut(arrangement: "[1]", ifRevision: 0, writeId: "w1"))
+            let text = try #require(RunArrangement(root: .terminals(.init(slots: run.slots.map(\.slot).reversed())), titles: [run.slots[0].slot: "é/\u{1F469}"], saved: [run.slots[0].slot: .init(pane: 0, tab: 0)]).encoded())
+            let put = GatewayCall.runPutArrangement(harness.target, projectID: Self.project.id, RunArrangementPut(arrangement: text, ifRevision: 0, writeId: "w1"))
             let written = GatewayReply.runArrangement(RunArrangementResult(run: run.id, arrangementRevision: 1))
             #expect(await harness.call(put) == .success(written))
             #expect(await harness.call(put) == .success(written))
@@ -243,7 +244,7 @@ nonisolated struct GatewayRunsEndToEndTests {
                 Issue.record("expected the run")
                 return
             }
-            #expect(after.arrangement == "[1]")
+            #expect(after.arrangement == text)
         }
     }
 
