@@ -117,6 +117,8 @@ import Testing
         try #require(flock(lock, LOCK_EX | LOCK_NB) == 0)
         #expect(BattyRemoveFoldersOfDeadRuns(parent.path) == [])
         #expect(FileManager.default.fileExists(atPath: folder.path))
+        // A child that another test starts can share the lock past the close.
+        try #require(flock(lock, LOCK_UN) == 0)
         close(lock)
         #expect(BattyRemoveFoldersOfDeadRuns(parent.path) == [name])
     }
@@ -145,6 +147,32 @@ import Testing
         try #require(chflags(outside, 0) == 0)
         #expect(BattyRemoveFoldersOfDeadRuns(parent.path) == [dead.lastPathComponent])
         #expect(try String(contentsOfFile: outside, encoding: .utf8) == "kept")
+    }
+
+    /// The copy shares the folder's lock, as a child that another test starts meanwhile does.
+    @Test func aSweepLeavesNoLockOnAFolderItCouldNotRemove() throws {
+        let parent = TestTemporaryDirectory.directory("sweep")
+        let outside = TestTemporaryDirectory.directory("sweep-outside").appendingPathComponent("file").path
+        try Data("kept".utf8).write(to: URL(fileURLWithPath: outside))
+        let name = BattyTestFolderName(getpid(), Self.longAgo)
+        let dead = try make(name, in: parent)
+        try #require(link(outside, dead.appendingPathComponent("link").path) == 0)
+        try #require(chflags(outside, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(outside, 0) }
+
+        let all = open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        try #require(all >= 0)
+        defer { close(all) }
+        let folder = open(dead.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        try #require(folder >= 0)
+        let copy = fcntl(folder, F_DUPFD_CLOEXEC, 0)
+        defer { close(copy) }
+        #expect(!BattyRemoveFolderOfDeadRun(all, folder, name))
+        close(folder)
+        try #require(copy >= 0)
+
+        try #require(chflags(outside, 0) == 0)
+        #expect(BattyRemoveFoldersOfDeadRuns(parent.path) == [name])
     }
 
     @Test func aFolderThatCannotBeReadRemovesNothing() {

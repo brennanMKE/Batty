@@ -144,11 +144,22 @@ static void BattyEmptyFolder(int folder, dev_t volume) {
     }
 }
 
+BOOL BattyRemoveFolderOfDeadRun(int parent, int folder, const char *name) {
+    struct stat info;
+    if (fstat(parent, &info) != 0 || !BattyIsFolderOfDeadRun(folder, name, info.st_dev)) {
+        return NO;
+    }
+    BattyEmptyFolder(folder, info.st_dev);
+    BOOL removed = unlinkat(parent, name, AT_REMOVEDIR) == 0;
+    // A child between fork and exec shares the lock, and closing the folder here doesn't end it.
+    flock(folder, LOCK_UN);
+    return removed;
+}
+
 NSArray<NSString *> *BattyRemoveFoldersOfDeadRuns(NSString *parent) {
     NSMutableArray<NSString *> *removed = [NSMutableArray array];
     int all = open(parent.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    struct stat info;
-    if (all < 0 || fstat(all, &info) != 0) {
+    if (all < 0) {
         return removed;
     }
     for (NSData *data in BattyNames(all, namePrefix.UTF8String)) {
@@ -157,11 +168,8 @@ NSArray<NSString *> *BattyRemoveFoldersOfDeadRuns(NSString *parent) {
         if (folder < 0) {
             continue;
         }
-        if (BattyIsFolderOfDeadRun(folder, name, info.st_dev)) {
-            BattyEmptyFolder(folder, info.st_dev);
-            if (unlinkat(all, name, AT_REMOVEDIR) == 0) {
-                [removed addObject:@(name)];
-            }
+        if (BattyRemoveFolderOfDeadRun(all, folder, name)) {
+            [removed addObject:@(name)];
         }
         close(folder);
     }
