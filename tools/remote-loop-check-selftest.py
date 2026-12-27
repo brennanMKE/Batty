@@ -30,11 +30,32 @@ ASKING = "requests,ask-dropped,ask-unanswered,no-client,child-request,show-ask,s
 UNSHOWN = "unshown,unshown-elsewhere,unshown-ended,unshown-many,unshown-question"
 RELAUNCHED = "project-relaunch-elsewhere,project-relaunch-closed,project-relaunch-ended,project-relaunch-away"
 RUNNING = f"project-start,project-again,project-relaunch,{RELAUNCHED},project-ended,project-frozen,project-dropped,project-twice,project-elsewhere,project-ended-tab,project-detach,project-reconnect-held,project-end,project-end-frozen,project-commands,server-restart,project-server-restart"
-RESTARTING = {"relaunch", "view-only", *UNSHOWN.split(","), "project-relaunch", *RELAUNCHED.split(","), "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-end", "project-commands", "server-restart", "project-server-restart"}
 REAL = f"create,drop,half-open,half-open-path,relaunch,{ASKING},{UNSHOWN},child,modes-late,control-named,needs-you,needs-you-alone,ended,server-back,{RUNNING},server-gone,view-only"
 ALL = f"{STAND_IN},{REAL}"
 D, E = "uitest-disconnected", "uitest-controlled-elsewhere"
 cases = 0
+
+
+def app_restarts(text):
+    """Every scenario of remote-loop-scenarios.zsh, and whether it quits the app, also through a function."""
+    text = re.sub(r"(?m)(^|[ \t])#.*", "", text)
+    # A function goes on to the next one: some of them end in the middle of a line.
+    parts = re.split(r"^(?:function[ \t]+|(?=[\w-]+[ \t]*\(\)))([\w-]+)[ \t]*(?:\(\))?", text, flags=re.M)
+    bodies = dict(zip(parts[1::2], parts[2::2]))
+    dispatchers = [bodies.pop("real_scenario"), bodies.pop("project_scenario")]
+    quits = {"quit_app"}
+
+    def calls(body):
+        return re.search(rf"(?:^|&&|\|\||[;{{(]|\b(?:then|do|else|if|elif|while|until)\b)[ \t]*(?:![ \t]*)?(?:{'|'.join(quits)})(?![\w-])", body, re.M) is not None
+
+    while more := {name for name, body in bodies.items() if name not in quits and calls(body)}:
+        quits |= more
+    return {name: calls(body) for inside in dispatchers for name, body in re.findall(r"^  ([a-z-]+)\)(.*?)(?=^  \S+\)|^  esac)", inside, re.M | re.S)}
+
+
+SCRIPT = (HERE / "remote-loop-scenarios.zsh").read_text()
+FOUND = app_restarts(SCRIPT)
+RESTARTING = {name for name, quits in FOUND.items() if quits}
 
 # A signal ends it as `exit` does, so that the folder goes.
 for ending in (signal.SIGTERM, signal.SIGHUP):
@@ -601,6 +622,13 @@ def change(name, content):
     return files
 
 
+# RESTARTS names the scenarios whose steps restart the app, and no others. The stand-in's aren't in that file.
+cases += 3
+assert sorted(FOUND) == sorted(rlc.REAL), f"scenarios read from remote-loop-scenarios.zsh, but not in REAL, or the other way round: {sorted(set(FOUND) ^ set(rlc.REAL))}"
+listed = rlc.RESTARTS - set(STAND_IN.split(","))
+assert RESTARTING == listed, f"restart the app, but not in RESTARTS: {sorted(RESTARTING - listed)}; in RESTARTS, but don't: {sorted(listed - RESTARTING)}"
+assert app_restarts(SCRIPT.replace("\n  drop)\n", "\n  drop)\n    second_device drop\n"))["drop"] and not FOUND["drop"]
+
 result = expect("a good run", good(), 0, "CHECK REMOTE: PASSED (53 scenarios; 6 not run)")
 assert [s["name"] for s in result["scenarios"]] == ALL.split(",") and all(s["checks"] for s in result["scenarios"])
 assert "knownFailures" not in result
@@ -1124,6 +1152,8 @@ expect("left out, though the server can do it", older(R, capabilities=("testServ
 expect("left out, and the app restarted", older(R, pids=("300", "301")), 2, "isn't the one from before", scenarios=f"create,{R}")
 expect("left out by a scenario that needs nothing", {**good(), "create/not-run.txt": "x", "create/ready-before.json": ready_line(capabilities=[])}, 2, "create didn't run", scenarios="create")
 expect("it stopped after it was left out", older(R), 2, "it stopped", "--step-error", f"{R}=it stopped", scenarios=f"create,{R}")
+
+expect("a scenario that should have restarted the app", change("control-named/meta.json", {"pidBefore": good()["control-named/meta.json"]["pidBefore"], "pidAfter": good()["control-named/meta.json"]["pidBefore"], "seconds": 9, "done": True}), 1, 'control-named/app: expected "restarted", got "the same app"')
 
 code, line, _ = run(change("attach/attach.json", reply(D, "T1", "x\nCHECK REMOTE: PASSED (7 scenarios)\x1b[2J" + "y" * 500)))
 cases += 1
