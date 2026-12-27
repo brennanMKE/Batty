@@ -378,6 +378,15 @@ public nonisolated final class GatewayDataHub: @unchecked Sendable {
         }
     }
 
+    /// No app is left: closes every connection that only lingers, now.
+    public func closeIdleLinks() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        for link in links.values where link.shares.isEmpty {
+            logger.info("data connection to \(link.prefix, privacy: .public) closed: no app is left")
+            remove(link)
+        }
+    }
+
     /// The server was unpaired: its subscriptions end as not paired.
     public func endServer(pin: String) {
         dispatchPrecondition(condition: .onQueue(queue))

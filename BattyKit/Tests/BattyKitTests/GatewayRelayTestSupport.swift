@@ -445,6 +445,9 @@ nonisolated final class RelayHarness: @unchecked Sendable {
     let dataClock: TestClock
     /// Runs the questions whether a server still answers.
     let livenessClock = TestClock()
+    /// Runs the time the helper stays without a client.
+    let idleClock = TestClock()
+    let idle = AsyncMailbox<Bool>()
 
     init(
         keyFailure: String? = nil,
@@ -493,7 +496,8 @@ nonisolated final class RelayHarness: @unchecked Sendable {
             maxEventBatches: maxEventBatches,
             onDataPulled: onDataPulled,
             browse: browse,
-            onIdle: {}
+            idleClock: idleClock,
+            onIdle: { [idle] in idle.put(true) }
         )
         service.addClient(fd: opener.peerFD)
         client = GatewayClient(opener: opener, clock: TestClock())

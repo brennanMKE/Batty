@@ -69,18 +69,21 @@ if launch == .selfCheck {
     exit(passed ? 0 : 1)
 }
 
+let executablePath = ExecutableReplacementWatcher.ownExecutablePath()
+let executableMark = executablePath.flatMap(ExecutableFileMark.init(path:))
+
 let service = GatewayService(
     loadKey: { clientIdentity.loadKey() },
     openStore: { clientIdentity.openStore() },
     onIdle: {
         // launchd starts it again on the next lookup.
-        logger.notice("no clients left; exiting")
+        logger.notice("no clients for \(GatewayService.idleGrace.components.seconds, privacy: .public) s; exiting")
         exit(0)
     }
 )
 
 let replacementWatcher: ExecutableReplacementWatcher? = {
-    guard let path = ExecutableReplacementWatcher.ownExecutablePath() else {
+    guard let path = executablePath else {
         logger.error("could not resolve own executable path; not watching for replacement")
         return nil
     }
@@ -100,7 +103,7 @@ let replacementWatcher: ExecutableReplacementWatcher? = {
     }
 }()
 
-let bootstrap = GatewayBootstrap(service: service)
+let bootstrap = GatewayBootstrap(service: service, executable: executableMark)
 let delegate = GatewayListenerDelegate(bootstrap: bootstrap)
 let listener = NSXPCListener(machServiceName: ServiceNames.gatewayMachService)
 
@@ -113,6 +116,7 @@ if let requirement = PeerCodeSigningRequirement.requirement(forTeamIdentifier: O
 
 listener.delegate = delegate
 listener.resume()
+service.startIdleTimer()
 logger.notice("listening on \(ServiceNames.gatewayMachService, privacy: .public) pid=\(getpid(), privacy: .public) version=\(GatewayProtocolVersion.gatewayVersion, privacy: .public)")
 
 RunLoop.main.run()

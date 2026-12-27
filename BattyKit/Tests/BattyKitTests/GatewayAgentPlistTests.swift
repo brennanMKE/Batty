@@ -38,6 +38,13 @@ nonisolated struct GatewayAgentPlistTests {
         #expect(plist["ProcessType"] as? String == "Interactive")
     }
 
+    /// `GatewayService.idleGrace` outlasts launchd's default of 10 s.
+    @Test(arguments: ServiceNames.Variant.allCases)
+    func gatewayPlistSetsNoThrottleInterval(variant: ServiceNames.Variant) throws {
+        let plist = try Self.plist(ServiceNames.gatewayAgentPlistName(for: variant))
+        #expect(plist["ThrottleInterval"] == nil)
+    }
+
     @Test func prodAndBetaGatewayPlistsDoNotShareALabelOrMachServicesKey() throws {
         let prod = try Self.plist(ServiceNames.gatewayAgentPlistName(for: .prod))
         let beta = try Self.plist(ServiceNames.gatewayAgentPlistName(for: .beta))

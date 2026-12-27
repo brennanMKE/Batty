@@ -16,6 +16,7 @@
 #   server_allowed     after the ready line is read: err unless it may be used
 #   relay_up, relay_down
 #   helpers_start      BattyGateway with BELFRY_CLIENT_HOME=$STATE/client
+#   gateway_start      the same as a new job, and nothing else
 #   opening <folder>   the name of the folder of a Session about to be opened, so that
 #                      it can be found when the run stops before its Tab is known
 #   opened <tab>       a Tab that the scenarios opened; its id goes into the file OPENED
@@ -382,6 +383,44 @@ wait_detached() { WANT=$term wait_json 20 "nobody controls the terminal" "$1" "t
 drop_terminal() {
   record terminated remote terminate "$term" --json
   wait_for 20 "the terminal's program has ended" terminal_ended "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$dir/info.json")"
+}
+
+# --- Quitting and opening again quickly (#1327) ----------------------------------
+
+# helper_log <name>: what the app and its Remote Terminals helper logged since `mark`, once the
+# app has said which helper it reached. If it doesn't, that is an answer, for the checker.
+helper_lines() { /usr/bin/tail -c "+$(( since + 1 ))" "$STREAM" | /usr/bin/grep -aE ':Gateway(Client|Main|Service)\] '; }
+helper_log() {
+  local deadline=$(( SECONDS + 10 ))
+  until helper_lines | /usr/bin/grep -qF 'connected to the Remote Terminals helper pid='; do (( SECONDS < deadline )) || break; sleep 0.5; done
+  helper_lines > "$D/$1.txt"
+}
+
+# launchd starts a job at most once in 10 s. A helper that ended with the app, a few seconds
+# after its start, would be missing for the app that is opened next.
+relaunch_quick() {
+  main_terminal
+  record before list --json
+  record_belfry server-before list --json
+  /bin/cp "$dir/info.json" "$D/info.json"
+  quit_app
+  # The next open starts it.
+  gateway_start
+  mark
+  open_real
+  wait_mine 60 first
+  helper_log helper-first
+  quit_app
+  mark
+  open_real
+  # Longer than it took without the fix, so that the checker says what went wrong.
+  WANT=$term unshown_until 75 remote "t(want).get('controlledHere') is True and t(want).get('openTabID')" record remote list --json
+  helper_log helper-again
+  say "$dir" 1
+  wait_screen screen "$tab" "$dir"
+  probe "$dir"
+  record after list --json
+  record_belfry server-after list --json
 }
 
 # --- Tabs that nobody has looked at since a relaunch (#1253) ---------------------
@@ -1469,6 +1508,7 @@ real_scenario() {
     kill -0 "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$dir/info.json")" && print -r -- '{"alive": true}' > "$D/shell.json"
     record after list --json
     record_belfry server-after list --json ;;
+  relaunch-quick) relaunch_quick ;;
   requests)
     main_terminal
     # Another Session in front, with a Tab of this Mac. `batty new` would bring the

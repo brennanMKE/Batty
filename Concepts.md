@@ -251,7 +251,7 @@ A view Pane (Git Status, Process Status, System Metrics or Logs) that reads a Pa
 
 **In Batty and Batty Beta, behind the Settings › Advanced › Remote Terminals (Preview) opt-in (#0827, #0838).** A per-user LaunchAgent, `BattyGateway`, embedded at `Contents/Resources/bin/BattyGateway` with no entitlements. It is the only process that holds this Mac's Belfry device key (`~/Library/Application Support/<bundle id>/Belfry/device.key`) and the only one that makes Belfry connections (see Belfry); the app never does Belfry TLS.
 
-- **Registered** only when the user turns the opt-in on; turning it off unregisters it. launchd starts it on the app's XPC lookup, and it exits when its last client closes.
+- **Registered** only when the user turns the opt-in on; turning it off unregisters it. launchd starts it on the app's XPC lookup, and it exits 30 seconds after its last client closed. In that time it has no connection to a server.
 - **Channel:** XPC hands the app one end of a socket pair (the BattyHost pattern, with the code-signing check on the XPC connection); GatewayProtocol frames go over the socket.
 - **Key:** a load failure never replaces the key; the gateway reports it and the file is left as it is.
 - **Errors and permissions:** Belfry errors, device permissions and sign-in state reach Batty's surfaces only through `RemoteTerminalError` (from `GatewayCallError`) and `RemoteServerAccess` (from `ServerInfo` and `DeviceInfo`) (#0829).

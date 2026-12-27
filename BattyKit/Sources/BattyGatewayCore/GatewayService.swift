@@ -29,7 +29,15 @@ public nonisolated struct GatewayLoadedKey: Sendable {
 /// has failed, each later `hello` or call tries again, so fixing the file
 /// recovers without restarting the helper. The paired-server store is opened
 /// on the first call and retried the same way while it can't be read.
+///
+/// Without a client it stays for `idleGrace`, holding no connection and no
+/// token, and then reports that it is idle.
 public nonisolated final class GatewayService: @unchecked Sendable {
+    /// Longer than the 10 s in which launchd starts a job only once. A helper
+    /// that exited sooner after its start would be missing for the rest of
+    /// them, also when its only client was a request the app had given up.
+    public static let idleGrace: Duration = .seconds(30)
+
     public let queue = DispatchQueue(label: "co.sstools.Batty.GatewayService")
     private let loadKey: @Sendable () -> GatewayLoadedKey
     private let openStore: @Sendable () -> Result<PairedServerStore, GatewayCallError>
@@ -42,7 +50,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private let onStreamPaused: (@Sendable (UInt64) -> Void)?
     private let dataClock: any GatewayClock
     private let capabilityAsks: GatewayCapabilityAsks
-    private let reachability: GatewayReachability
+    let reachability: GatewayReachability
     let liveness: GatewayLiveness
     private let dataLinger: Duration
     private let dataBudget: Int
@@ -50,7 +58,12 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     private let onDataPulled: (@Sendable (UInt64) -> Void)?
     /// Made on the first data message.
     private var dataHubStorage: GatewayDataHub?
+    private let idleClock: any GatewayClock
+    private let idleGrace: Duration
     private let onIdle: @Sendable () -> Void
+    /// Runs while there is no client; `idleToken` tells it from an earlier one.
+    private var idleTimer: Task<Void, Never>?
+    private(set) var idleToken = 0
     private let pid: Int32
     private let clientName: String
     /// Bonjour discovery, shared by every channel that asked for it.
@@ -120,6 +133,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
     /// `dataBudget` and `maxEventBatches` size each client's data outbox;
     /// `onDataPulled` reports a payload put in an outbox, with its
     /// subscription id, for tests. `clientName` is what the app calls itself on its servers.
+    /// `onIdle` is called once no client was there for `idleGrace` on `idleClock`.
     public init(
         pid: Int32 = getpid(),
         clientName: String = ServiceNames.current.cliCommandName,
@@ -141,6 +155,8 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         tokenAskClock: any GatewayClock = ContinuousGatewayClock(),
         tokenAskBound: Duration = .seconds(30),
         browse: @escaping GatewayDiscovery.Browse = { BelfryBrowser.browse() },
+        idleClock: any GatewayClock = ContinuousGatewayClock(),
+        idleGrace: Duration = GatewayService.idleGrace,
         onIdle: @escaping @Sendable () -> Void
     ) {
         let openedStore = OpenedStore()
@@ -171,11 +187,62 @@ public nonisolated final class GatewayService: @unchecked Sendable {
                                    otherAddresses: { discovery.pairingAddresses(pin: $0, pairedAt: $1) })
         self.now = now
         self.maxResponseLength = maxResponseLength
+        self.idleClock = idleClock
+        self.idleGrace = idleGrace
         self.onIdle = onIdle
         broker.setAsk { [weak self] account, serverName, need in
             guard let self else { throw TokenAskError.noProvider }
             return try await self.askForToken(account: account, serverName: serverName, need: need)
         }
+    }
+
+    deinit { idleTimer?.cancel() }
+
+    /// Starts the grace time before there is a client. The request that started
+    /// the helper may be gone before it arrives here.
+    public func startIdleTimer() {
+        queue.async { [self] in
+            guard clients.isEmpty, idleTimer == nil else { return }
+            armIdleTimer()
+        }
+    }
+
+    /// On `queue`; for tests.
+    var isWaitingToExit: Bool { idleTimer != nil }
+
+    private func becomeIdle() {
+        logger.notice("last client closed; staying for \(self.idleGrace.components.seconds, privacy: .public) s")
+        dataHubStorage?.closeIdleLinks()
+        tokenBroker.evictAll()
+        // The network may change while no app reports it.
+        reachability.forgetAll()
+        armIdleTimer()
+    }
+
+    private func armIdleTimer() {
+        idleTimer?.cancel()
+        idleToken += 1
+        let token = idleToken
+        idleTimer = Task { [weak self, idleClock, idleGrace] in
+            await idleClock.sleep(for: idleGrace)
+            guard !Task.isCancelled, let self else { return }
+            queue.async { self.idleTimerEnded(token) }
+        }
+    }
+
+    /// On `queue`. The wait can end just before a client is added, and get here after it.
+    func idleTimerEnded(_ token: Int) {
+        guard token == idleToken, clients.isEmpty else { return }
+        idleTimer = nil
+        onIdle()
+    }
+
+    private func stopIdleTimer() {
+        guard let idleTimer else { return }
+        idleTimer.cancel()
+        self.idleTimer = nil
+        idleToken += 1
+        if nextClientID > 0 { logger.notice("a client came back") }
     }
 
     /// Sends a `tokenRequest` to the providing client that greeted last and waits for its
@@ -213,6 +280,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             SIGPIPESuppression.apply(to: fd)
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
             _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+            stopIdleTimer()
             nextClientID += 1
             let id = nextClientID
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
@@ -567,10 +635,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
         client.calls.removeAll()
         client.writer.cancel()
         client.source.cancel()
-        if clients.isEmpty {
-            logger.info("last client closed")
-            onIdle()
-        }
+        if clients.isEmpty { becomeIdle() }
     }
 }
 

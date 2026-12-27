@@ -393,6 +393,25 @@ def relaunch(s):
     screen(s)
 
 
+def relaunch_quick(s):
+    """The app that was opened again at once found the helper that served the one before (#1327)."""
+    def said(stem):
+        return [line.split(":GatewayClient] ", 1)[1] for line in s.text(f"{stem}.txt").split("\n") if ":GatewayClient] " in line]
+
+    def helpers(lines):
+        return [found[1] for line in lines if (found := re.match(r"connected to the Remote Terminals helper pid=(\d+) ", line))]
+
+    first, again = helpers(said("helper-first")), said("helper-again")
+    s.check("first-helper", len(first), 1, needed=True)
+    s.check("attempts", len([line for line in again if line.startswith("connecting to the Remote Terminals helper")]), 1)
+    s.check("no-failed-attempt", [line for line in again if "didn't answer" in line or "failed; retrying" in line], [])
+    s.check("same-helper", helpers(again), first)
+    row = same_tab(s, "before", "after", "remote")
+    s.check("same-terminal", row.get("id", MISSING), s.load("info.json").get("terminal"))
+    s.check("on-server", on_server(s, "server-after"), on_server(s, "server-before"))
+    screen(s)
+
+
 def child(s):
     ids = s.load("ids.json")
     new = ids.get("child")
@@ -1478,7 +1497,7 @@ def left_out(root, name, pid):
 
 
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
-REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "requests": requests,
+REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests,
         "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request,
         "show-ask": show_ask, "show-unanswered": show_unanswered,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child, "modes-late": modes_late, "control-named": control_named,
@@ -1494,7 +1513,7 @@ SLOW = {"ask-unanswered", "show-unanswered", "unshown-many", "needs-you-alone", 
 BY_NAME = {"server-restart"}
 TYPES = {"project-commands", "project-server-restart"}  # into a login shell, whose history keeps it
 SAVES = {name for name in REAL if name.startswith("project-")} - TYPES
-RESTARTS = {"off", "control-named", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-end", "project-commands", "server-restart", "project-server-restart", "relaunch", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
+RESTARTS = {"off", "control-named", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-end", "project-commands", "server-restart", "project-server-restart", "relaunch", "relaunch-quick", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
 
 
 # `only_reads` in remote-loop-scenarios.zsh: calls that may be asked again though nothing says whether they were done.

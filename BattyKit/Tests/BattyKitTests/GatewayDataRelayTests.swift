@@ -1053,8 +1053,7 @@ nonisolated struct GatewayDataRelayTests {
         #expect(await belfry.closes.next() == 1)
         // The hub lets go of every subscription in the turn that closed this one.
         await withCheckedContinuation { continuation in harness.service.queue.async { continuation.resume() } }
-        // Only the linger is left.
-        try await runWait(harness, .seconds(30))
+        // The last app took the connection with it, without a linger.
         #expect(await link.closed.next() == true)
         #expect(link.openAttemptCount == 2)
         #expect(harness.dataClock.pendingCount == 0)

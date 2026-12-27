@@ -58,6 +58,8 @@ public nonisolated final class GatewayTokenBroker: @unchecked Sendable {
     private var ask: Ask?
     private var cache: [GatewayAccountKey: GatewayBearerToken] = [:]
     private var flights: [Flight: Task<GatewayBearerToken, any Error>] = [:]
+    /// Bumped by `evictAll`, so an ask answered before it isn't cached after it.
+    private var generation = 0
     /// Called when a request joins an ask already in flight; for tests.
     var onJoinedFlight: (@Sendable () -> Void)?
 
@@ -90,12 +92,13 @@ public nonisolated final class GatewayTokenBroker: @unchecked Sendable {
                 return (nil, running)
             }
             let ask = ask
+            let started = generation
             let running = Task { [self] in
                 do {
                     let token = try await fetch(ask, account: account, serverName: serverName, need: need)
                     lock.withLock {
                         flights[flight] = nil
-                        cache[key] = token
+                        if generation == started { cache[key] = token }
                     }
                     return token
                 } catch {
@@ -114,6 +117,14 @@ public nonisolated final class GatewayTokenBroker: @unchecked Sendable {
     public func evict(_ key: GatewayAccountKey) {
         lock.withLock { cache[key] = nil }
         logger.info("token for \(key.issuerHost, privacy: .public) evicted")
+    }
+
+    /// Drops every cached token: no app is left.
+    public func evictAll() {
+        lock.withLock {
+            generation += 1
+            cache.removeAll()
+        }
     }
 
     /// Whether a cached token serves `need` now; for tests.

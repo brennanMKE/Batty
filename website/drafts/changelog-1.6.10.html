@@ -84,6 +84,9 @@
                 keyboard, so what you typed ran in a Pane that wasn't highlighted. (#1280)</li>
                 <li><strong>A remote Tab that is still connecting follows a change of network.</strong> It starts again within
                 seconds instead of trying the old address for up to a minute. (#1279)</li>
+                <li><strong>Remote Tabs come back at once when you quit Batty and open it again quickly.</strong> They could
+                take almost a minute to reconnect, and <code>batty remote list</code> said that the helper didn't answer.
+                (#1327)</li>
                 <li><strong>Remote Tabs come back when their server does.</strong> When a server was away for more than half a
                 minute, its Tabs waited for a change of network or <strong>Try Again</strong>. Now they reconnect by themselves
                 within a minute or two of its return. (#1281)</li>

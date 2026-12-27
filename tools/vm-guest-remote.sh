@@ -198,6 +198,9 @@ opening() { :; }
 opened() { print -r -- "$1" >> "$OPENED"; }
 helpers_start() {
   batty_agent host "<key>AbandonProcessGroup</key><true/>"
+  gateway_start
+}
+gateway_start() {
   batty_agent gateway "<key>EnvironmentVariables</key><dict><key>BELFRY_CLIENT_HOME</key><string>$STATE/client</string></dict>"
 }
 

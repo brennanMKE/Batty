@@ -147,11 +147,12 @@ nonisolated struct RawGatewayPeerTests {
 
 nonisolated extension GatewayService {
     /// A service with only a key status: calls fail with `keyUnavailable`.
-    convenience init(pid: Int32 = getpid(), keyStatus: @escaping @Sendable () -> GatewayKeyStatus, onIdle: @escaping @Sendable () -> Void) {
+    convenience init(pid: Int32 = getpid(), keyStatus: @escaping @Sendable () -> GatewayKeyStatus, idleClock: any GatewayClock = TestClock(), onIdle: @escaping @Sendable () -> Void) {
         self.init(
             pid: pid,
             loadKey: { GatewayLoadedKey(status: keyStatus(), identity: nil) },
             openStore: { .failure(.storeUnreadable(reason: "no store in this test")) },
+            idleClock: idleClock,
             onIdle: onIdle
         )
     }
@@ -416,19 +417,6 @@ nonisolated struct GatewayChannelTests {
         client.stop()
         #expect(await second.closed.next() == true)
         #expect(connections.buffered.isEmpty)
-    }
-
-    @Test func lastClientClosingCallsOnIdle() async {
-        let idle = AsyncMailbox<Bool>()
-        let service = GatewayService(keyStatus: { Self.readyKey }, onIdle: { idle.put(true) })
-        let opener = GatewaySocketPairOpener()
-        service.addClient(fd: opener.peerFD)
-        let client = GatewayClient(opener: opener, clock: TestClock())
-        let box = statuses(client)
-        client.start()
-        _ = await connectedAck(box)
-        client.stop()
-        #expect(await idle.next() == true)
     }
 }
 

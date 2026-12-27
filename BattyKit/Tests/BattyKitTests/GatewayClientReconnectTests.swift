@@ -91,6 +91,29 @@ nonisolated struct GatewayClientReconnectTests {
         harness.client.stop()
     }
 
+    /// launchd may hold the helper's start back for up to 10 s: the attempt
+    /// ends after 5 s, and the next one, 1 s later, waits for that start (#1327).
+    @Test func aHelperThatStartsLateIsReachedByTheNextAttempt() async throws {
+        let harness = ReconnectHarness(.hold)
+        let subscribed = subscribe(harness)
+        #expect(await harness.attempted(1))
+        #expect(await harness.attemptClock.waitForSleepers(1))
+        #expect(await harness.attemptClock.advance(by: .seconds(5)) == 1)
+        #expect(try await subscribed.interrupted().retrying)
+        #expect(await harness.fireRetry(after: 1))
+        #expect(await harness.attempted(2))
+        #expect(await harness.attemptClock.waitForSleepers(1))
+        #expect(await harness.attemptClock.advance(by: .milliseconds(4999)) == 0)
+        // The start answers the request that was given up too, first.
+        harness.opener.releaseHeld()
+        let abandoned = RawGatewayPeer(fd: try #require(await harness.opener.peers.next()))
+        #expect(await abandoned.closed.next() == true)
+        let peer = try await harness.acceptedPeer()
+        #expect(try await peer.nextDataOpen() == expected(subscribed))
+        #expect(harness.opener.count == 2)
+        harness.client.stop()
+    }
+
     @Test func openDataWhileUnavailableConnectsThenOpens() async throws {
         let harness = ReconnectHarness()
         await harness.makeUnavailable()

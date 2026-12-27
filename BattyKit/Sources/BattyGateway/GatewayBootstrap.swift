@@ -14,12 +14,19 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// door.
 nonisolated final class GatewayBootstrap: NSObject, BattyGatewayBootstrap {
     private let service: GatewayService
+    private let executable: ExecutableFileMark?
 
-    init(service: GatewayService) {
+    init(service: GatewayService, executable: ExecutableFileMark?) {
         self.service = service
+        self.executable = executable
     }
 
     func openChannel(clientKind: String, reply: @escaping @Sendable (FileHandle?, String?) -> Void) {
+        // `ExecutableReplacementWatcher` hears nothing when the whole app is moved away.
+        if let executable, executable.isReplaced {
+            logger.notice("another file is at \(executable.path, privacy: .public); exiting so launchd starts the new gateway on demand")
+            exit(0)
+        }
         var fds: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else {
             let reason = String(cString: strerror(errno))

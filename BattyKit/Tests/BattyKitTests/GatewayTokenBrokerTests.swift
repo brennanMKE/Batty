@@ -123,6 +123,19 @@ nonisolated struct GatewayTokenBrokerTests {
         #expect(asker.needs.last == .recentSignIn(maxAge: 120))
     }
 
+    @Test func anAskAnsweredAfterTheLastAppLeftIsNotKept() async throws {
+        let issued = token()
+        let asker = FakeTokenAsker { _, _ in .token(issued) }
+        asker.holdAsks()
+        let broker = GatewayTokenBroker(now: { Self.start }, ask: asker.ask)
+        let asked = Task { try await broker.token(account: Self.account, serverName: nil, need: .signedIn) }
+        #expect(await asker.entered.next() == 1)
+        broker.evictAll()
+        asker.releaseAsks()
+        #expect(try await asked.value == "tok")
+        #expect(!broker.hasCached(GatewayAccountKey(Self.account)))
+    }
+
     @Test func concurrentAsksCoalesce() async throws {
         let clock = TokenTestNow(Self.start)
         let issued = token()
