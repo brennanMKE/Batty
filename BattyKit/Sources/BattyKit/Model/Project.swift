@@ -574,7 +574,7 @@ public struct ProjectRemote: Codable, Sendable, Hashable {
     }
 
     /// `relative` without `.` and `..` parts, or nil for the root itself.
-    static func relativeFolder(_ relative: String) -> String? {
+    nonisolated static func relativeFolder(_ relative: String) -> String? {
         var parts: [Substring] = []
         for part in relative.split(separator: "/", omittingEmptySubsequences: true) {
             switch part {

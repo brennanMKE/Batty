@@ -112,10 +112,7 @@ struct SessionProjectCapture: Equatable {
         links: FolderLinks,
         savedIn project: Project? = nil,
         base: Project? = nil,
-        gitDirectory: @MainActor (PaneRuntime) -> String? = { pane in
-            if let restoring = pane.content as? RemoteViewRestoringPaneContent, case .gitStatus(let path) = restoring.restored.spec { return path }
-            return (pane.content as? GitStatusPaneContent)?.directoryPath
-        }
+        gitDirectory: @MainActor (PaneRuntime) -> String? = { gitDirectory(of: $0) }
     ) -> SessionProjectCapture {
         let tree = session.tree
         let root: String
@@ -234,24 +231,17 @@ struct SessionProjectCapture: Equatable {
                         notes[.repository(slot: slot)] = CaptureText.resetView(from: origin, to: opensIn, isMeasured: server != nil, projectPin: remote?.serverKeyHash)
                     }
                 }
-                return ProjectPane(kind: .gitStatus, repositoryPath: repository)
+                return savedView(pane, repositoryPath: repository)
             case .processStatus, .systemMetrics:
                 origins.views[slot] = CaptureOrigins.Place(pane.source.server)
-                return ProjectPane(kind: pane.kind)
+                return savedView(pane)
             case .lmStudioDashboard:
-                return ProjectPane(kind: pane.kind)
+                return savedView(pane)
             case .logs:
                 origins.views[slot] = CaptureOrigins.Place(pane.source.server)
-                let restoring = pane.content as? RemoteViewRestoringPaneContent
-                let restoredSettings: LogsStreamSettings? = if case .logs(let settings)? = restoring?.restored.spec { settings } else { nil }
-                guard let settings = (pane.content as? LogsPaneContent)?.settings ?? restoredSettings else { return ProjectPane(kind: .logs) }
-                return ProjectPane(
-                    kind: .logs,
-                    logPredicate: settings.isPredicateBlank ? nil : settings.predicate,
-                    logLevel: settings.level == .default ? nil : settings.level.rawValue
-                )
+                return savedView(pane)
             case .unavailable:
-                return (pane.content as? UnavailableViewPaneContent)?.storedPane ?? ProjectPane(kind: .unavailable)
+                return savedView(pane)
             }
         }
 
@@ -333,6 +323,36 @@ struct SessionProjectCapture: Equatable {
             remoteTabsWithoutAServer: remoteTabsWithoutAServer,
             paneIDs: paneIDs
         )
+    }
+
+    /// What a view Pane shows, as a Project has it. `repositoryPath` is a Git
+    /// Status Pane's folder, measured by the caller.
+    @MainActor
+    static func savedView(_ pane: PaneRuntime, repositoryPath: String? = nil) -> ProjectPane {
+        switch pane.kind {
+        case .terminal, .processStatus, .systemMetrics, .lmStudioDashboard:
+            return ProjectPane(kind: pane.kind)
+        case .gitStatus:
+            return ProjectPane(kind: .gitStatus, repositoryPath: repositoryPath == "." ? nil : repositoryPath)
+        case .logs:
+            let restoring = pane.content as? RemoteViewRestoringPaneContent
+            let restoredSettings: LogsStreamSettings? = if case .logs(let settings)? = restoring?.restored.spec { settings } else { nil }
+            guard let settings = (pane.content as? LogsPaneContent)?.settings ?? restoredSettings else { return ProjectPane(kind: .logs) }
+            return ProjectPane(
+                kind: .logs,
+                logPredicate: settings.isPredicateBlank ? nil : settings.predicate,
+                logLevel: settings.level == .default ? nil : settings.level.rawValue
+            )
+        case .unavailable:
+            return (pane.content as? UnavailableViewPaneContent)?.storedPane ?? ProjectPane(kind: .unavailable)
+        }
+    }
+
+    /// The folder that a Git Status Pane reads, in full.
+    @MainActor
+    static func gitDirectory(of pane: PaneRuntime) -> String? {
+        if let restoring = pane.content as? RemoteViewRestoringPaneContent, case .gitStatus(let path) = restoring.restored.spec { return path }
+        return (pane.content as? GitStatusPaneContent)?.directoryPath
     }
 
     /// `root` without the view Panes that read a server, except those reading
