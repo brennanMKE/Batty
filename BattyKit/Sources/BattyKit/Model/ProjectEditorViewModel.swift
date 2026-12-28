@@ -26,43 +26,15 @@ enum ProjectEditorField: Hashable {
     case startupCommands
 }
 
-enum ProjectReviewEnd {
-    case saved(Project)
-    /// The draft left the editor, or was never shown, without a save.
-    case closed
-}
-
-/// Tells the feature that handed in a draft how the user ended it, once.
-@MainActor
-final class ProjectReview: Equatable {
-    private var onEnd: (@MainActor (ProjectReviewEnd) -> Void)?
-
-    init(onEnd: @escaping @MainActor (ProjectReviewEnd) -> Void) {
-        self.onEnd = onEnd
-    }
-
-    func end(_ end: ProjectReviewEnd) {
-        let onEnd = onEnd
-        self.onEnd = nil
-        onEnd?(end)
-    }
-
-    nonisolated static func == (lhs: ProjectReview, rhs: ProjectReview) -> Bool { lhs === rhs }
-}
-
 /// A move away from the current draft that the unsaved-changes question
 /// guards.
 enum ProjectEditorNavigation: Equatable {
     case select(UUID)
     case newProject
-    case newDraft(ProjectDraft, review: ProjectReview? = nil)
+    case newDraft(ProjectDraft)
     case closeWindow
     /// The app is quitting. Perform replies to the pending quit request.
     case terminate
-
-    fileprivate var review: ProjectReview? {
-        if case .newDraft(_, let review) = self { review } else { nil }
-    }
 }
 
 enum ProjectEditorPlaceholder: Equatable {
@@ -354,8 +326,6 @@ final class ProjectEditorViewModel {
     /// store, so closing or switching away from it asks first even before it
     /// is edited.
     private var isHandedInDraft = false
-    /// The loaded draft's. A waiting draft's is in `pendingNavigation`.
-    @ObservationIgnored private var review: ProjectReview?
     @ObservationIgnored private var nameIsAutoSuggested = false
 
     /// `captureSession` stands in for `copySession`, with nothing to fill in.
@@ -909,13 +879,12 @@ final class ProjectEditorViewModel {
         forgetConflicts()
         nameIsAutoSuggested = false
         saveError = nil
-        endReview()
         // Last: it may store a Tab's image path, which comes back through
         // `projectStoreDidChange()`.
         if !project.tabImages.isEmpty { projectLoaded(project) }
     }
 
-    private func load(newDraft: ProjectDraft, handedIn: Bool = false, autoSuggestedName: Bool = false, review: ProjectReview? = nil) {
+    private func load(newDraft: ProjectDraft, handedIn: Bool = false, autoSuggestedName: Bool = false) {
         draft = newDraft
         baseline = newDraft.makeProject()
         forgetConflicts()
@@ -938,22 +907,6 @@ final class ProjectEditorViewModel {
         }
         backgroundImageState = imageState(of: draft?.background)
         refreshTabImageStates(fresh: true)
-        endReview(replacingWith: review)
-    }
-
-    private func endReview(replacingWith next: ProjectReview? = nil) {
-        let ended = review
-        review = next
-        ended?.end(.closed)
-    }
-
-    /// For a window that closes: nobody will answer for the loaded draft or the waiting one.
-    func abandonReviews() {
-        let waiting = pendingNavigation?.review
-        if waiting != nil { pendingNavigation = nil }
-        endReview()
-        waiting?.end(.closed)
-        dropConflictQuestion()
     }
 
     /// Brings the draft up to date with the stored Project, which may have
@@ -1095,9 +1048,7 @@ final class ProjectEditorViewModel {
         if isDirty {
             let dropped = takeConflictQuestion()
             if pendingNavigation == .terminate || dropped == .terminate, navigation != .terminate { replyToQuit(false) }
-            let replaced = [pendingNavigation?.review, dropped?.review]
             pendingNavigation = navigation
-            for review in replaced where review != navigation.review { review?.end(.closed) }
             return false
         }
         perform(navigation)
@@ -1220,10 +1171,9 @@ final class ProjectEditorViewModel {
         }
     }
 
-    /// Tells whoever waits for `navigation` that it won't happen.
+    /// A quit that waits for `navigation` hears that it won't happen.
     private func giveUp(_ navigation: ProjectEditorNavigation) {
         if navigation == .terminate { replyToQuit(false) }
-        navigation.review?.end(.closed)
     }
 
     private func perform(_ navigation: ProjectEditorNavigation) {
@@ -1234,8 +1184,8 @@ final class ProjectEditorViewModel {
             let made = makeNewDraftReportingSuggestion()
             load(newDraft: made.draft, autoSuggestedName: made.suggested)
             askForNewProjectName()
-        case .newDraft(let draft, let review):
-            load(newDraft: draft, handedIn: true, review: review)
+        case .newDraft(let draft):
+            load(newDraft: draft, handedIn: true)
         case .closeWindow:
             closeWindow()
         case .terminate:
@@ -1828,8 +1778,6 @@ final class ProjectEditorViewModel {
         }
         let stored = store.project(id: project.id) ?? project
         let slot = selectedSlot
-        let review = review
-        self.review = nil
         load(stored)
         selectedSlot = min(slot, max(stored.layout.paneCount - 1, 0))
         if let source {
@@ -1839,7 +1787,6 @@ final class ProjectEditorViewModel {
         } else {
             projectSaved(previous, stored)
         }
-        review?.end(.saved(stored))
         return stored
     }
 
@@ -1942,7 +1889,6 @@ final class ProjectEditorViewModel {
         draft = nil
         baseline = nil
         forgetConflicts()
-        endReview()
     }
 
     func moveProjects(from source: IndexSet, to destination: Int) {

@@ -407,7 +407,7 @@ public final class TabRuntime: Identifiable {
                                        localhostResolver: remote.localhostResolver)
             let (bridge, session) = RemoteTerminalBridge.makeLive(
                 tabID: id, server: remote.server, request: remote.request, channel: remote.channel, clock: remote.clock, controls: remote.controls, network: remote.network,
-                knownDescription: remote.knownDescription, savedModes: remote.savedModes, alertsReportedTo: remote.alertsReportedTo, isAgreed: remote.isAgreed, isAgreedToControl: remote.isAgreedToControl, movesControlHere: remote.movesControlHere, watchesRunMember: remote.watchesRunMember, restoredRole: remote.restoredRole, acceptsProgramRequests: remote.acceptsProgramRequests
+                knownDescription: remote.knownDescription, savedModes: remote.savedModes, alertsReportedTo: remote.alertsReportedTo, isAgreed: remote.isAgreed, isAgreedToControl: remote.isAgreedToControl, watchesRunMember: remote.watchesRunMember, restoredRole: remote.restoredRole, acceptsProgramRequests: remote.acceptsProgramRequests
             ) { [weak model] snapshot in
                 DispatchQueue.main.async { MainActor.assumeIsolated { model?.apply(snapshot) } }
             } onLinkRequest: { [weak model] request in

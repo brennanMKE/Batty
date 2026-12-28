@@ -29,11 +29,7 @@ public final class RemoteTabModel {
     static let linkNotOpenedNoticeDuration: Duration = .seconds(10)
     static let fileNoticeDuration: Duration = .seconds(10)
     static let signInNoticeDuration: Duration = .seconds(30)
-    static let requestNoticeDuration: Duration = .seconds(8)
     static let requestFailureNoticeDuration: Duration = .seconds(10)
-    static let requestListNoticeDuration: Duration = .seconds(30)
-    /// At most one request notice in this long, so a program that asks again and again can't keep it up.
-    static let requestNoticeInterval: TimeInterval = 60
     /// How long the sentences about missed output and lost typing stay after
     /// a reconnect.
     static let reconnectNoticeDuration: Duration = .seconds(10)
@@ -123,10 +119,10 @@ public final class RemoteTabModel {
     public private(set) var dimsScreen = false
     /// A link a remote program asked to open, waiting for the user.
     private(set) var pendingLinkOffer: RemoteLinkOffer?
-    /// A Show or Change request waiting for the user.
+    /// Programs' requests to show terminals, while the server is asked about them.
     let requestOffers: RemoteRequestOffers
-    /// A short text over the Pane while this Tab is in front: what became of a link, or that a
-    /// program is asking.
+    /// A short text over the Pane while this Tab is in front: what became of a link, or why
+    /// the Tab stayed.
     private(set) var paneNotice: PaneNotice?
     var notice: String? { paneNotice?.text }
     /// Says that the server of this live Tab has stopped answering. Not in the strip: that takes
@@ -195,9 +191,8 @@ public final class RemoteTabModel {
     @ObservationIgnored private(set) var hintTask: Task<Void, Never>?
     /// Hides the notice; tests await it.
     @ObservationIgnored private(set) var noticeTask: Task<Void, Never>?
-    private enum NoticeKind { case plain, request, looking, stayed }
+    private enum NoticeKind { case plain, looking, stayed }
     @ObservationIgnored private var noticeKind = NoticeKind.plain
-    @ObservationIgnored private var lastRequestNoticeAt: Date?
     @ObservationIgnored var copyPath: @MainActor (String) -> Void = { HyperlinkOpener.copyToPasteboard($0) }
     @ObservationIgnored var announceNotice: @MainActor (String) -> Void = {
         AccessibilityNotification.Announcement($0).post()
@@ -256,7 +251,7 @@ public final class RemoteTabModel {
             return
         }
         // Behind an open question the link's 8 s would run out unseen.
-        if policy == .ask, pendingLinkOffer != nil || requestOffers.isQuestionOpen {
+        if policy == .ask, pendingLinkOffer != nil {
             answer(.declined)
             return
         }
@@ -330,8 +325,8 @@ public final class RemoteTabModel {
                 answer(model.openRequestedLink(page, loopback: link) ? .opened : .declined)
                 return
             }
-            // A question can have opened during the lookup.
-            guard model.pendingLinkOffer == nil, !model.requestOffers.isQuestionOpen else {
+            // Another link's question can have opened during the lookup.
+            guard model.pendingLinkOffer == nil else {
                 answer(.declined)
                 return
             }
@@ -399,7 +394,7 @@ public final class RemoteTabModel {
         finishLinkOffer(opened ? .opened : .declined)
     }
 
-    /// Declines a waiting offer or request and stops looking for links, for a Tab closing or a
+    /// Declines a waiting offer and stops looking for links, for a Tab closing or a
     /// stream going away.
     func cancelLinkOffer() {
         cancelLinkChecks()
@@ -462,24 +457,9 @@ public final class RemoteTabModel {
         }
     }
 
-    /// What a new request does besides showing its mark, and the only place that decides it. It
-    /// doesn't open the question: a popover takes the keyboard, so keys meant for the terminal
-    /// would go to the question. `isShowing` says that the user can see this Tab's terminal.
-    /// Event-origin only.
-    func requestArrived(isShowing: Bool) {
-        guard isShowing else { return }
-        let now = clock.now
-        if let lastRequestNoticeAt, now.timeIntervalSince(lastRequestNoticeAt) < Self.requestNoticeInterval { return }
-        lastRequestNoticeAt = now
-        showNotice(RemoteTabStatusText.requestNotice(server: server.name), for: Self.requestNoticeDuration, kind: .request)
-    }
-
-    /// The user allowed something that couldn't be done. Event-origin only.
-    /// `isList`: it names several terminals, and nothing else says what became of them, so it is
-    /// shown whole and for longer.
-    func showRequestFailure(_ text: String, isList: Bool = false) {
-        showNotice(PaneNotice(message: text, lineLimit: isList ? 12 : nil),
-                   for: isList ? Self.requestListNoticeDuration : Self.requestFailureNoticeDuration)
+    /// The user chose something that couldn't be done. Event-origin only.
+    func showRequestFailure(_ text: String) {
+        showNotice(text, for: Self.requestFailureNoticeDuration)
     }
 
     /// Why this Tab stayed when others closed. It is often not in front, so the
@@ -493,42 +473,10 @@ public final class RemoteTabModel {
         showNotice(RemoteTabStatusText.fileOnlyOnThisMac(server: server.name), for: Self.fileNoticeDuration)
     }
 
-    /// Takes the request notice down early, once the bubble it points to is gone or was clicked.
-    func hideRequestNotice() {
-        hideNotice(.request)
-    }
-
     private func hideNotice(_ kind: NoticeKind) {
         guard notice != nil, noticeKind == kind else { return }
         noticeTask?.cancel()
         paneNotice = nil
-    }
-
-    /// The user went to the question: the mark, the Tab's menu or VoiceOver. A link offer that is
-    /// up comes first. Event-origin only.
-    func openRequestQuestion() {
-        guard pendingLinkOffer == nil else { return }
-        requestOffers.openQuestion()
-        hideRequestNotice()
-    }
-
-    /// What the popover on this Tab's chip shows. A question never opens over a link offer, and a
-    /// link is declined while a question is open, so there is at most one.
-    var chipQuestion: RemoteChipQuestion? {
-        if let pendingLinkOffer { return .link(pendingLinkOffer) }
-        if requestOffers.isQuestionOpen, let offer = requestOffers.offer { return .request(offer) }
-        return nil
-    }
-
-    /// The user closed the popover that showed `question` (a click elsewhere, Escape). That is
-    /// Don't Open for a link and no answer to a request. Does nothing if something else is up by
-    /// now. Event-origin only.
-    func dismissChipQuestion(_ question: RemoteChipQuestion) {
-        guard question.id == chipQuestion?.id else { return }
-        switch question {
-        case .link(let offer): resolveLinkOffer(offer.id, open: false)
-        case .request: requestOffers.closeQuestion()
-        }
     }
 
     /// A restored Tab has its server's saved name, or none, until the paired
@@ -984,19 +932,5 @@ public final class RemoteTabModel {
         guard dims != dimsScreen else { return }
         dimsScreen = dims
         onDimsScreenChange?(dims)
-    }
-}
-
-/// The popover on a remote Tab's chip.
-enum RemoteChipQuestion: Identifiable, Equatable {
-    case link(RemoteLinkOffer)
-    case request(RemoteRequestOffer)
-
-    /// Another offer is another popover, so a question's text never changes in place.
-    var id: String {
-        switch self {
-        case .link(let offer): "link.\(offer.id)"
-        case .request(let offer): "request.\(offer.id)"
-        }
     }
 }

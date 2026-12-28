@@ -607,7 +607,7 @@ struct RemoteProgramRequestTests {
     }
 
     /// They all go through `receiveProgramRequest`.
-    @Test func aVerbThatWouldAskIsUnsupportedAndChangesNothing() throws {
+    @Test func aVerbThatChangesOrShowsIsUnsupportedHere() throws {
         let tab = remoteTab()
         let store = makeStore([session([PaneRuntime(tabs: [tab])])])
         let mine = store.windows[0].sessions[0]

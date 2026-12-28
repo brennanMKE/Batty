@@ -79,7 +79,7 @@ struct ProgramViewTests {
             let s = try setup()
             let bells = s.f.store.bellFeed.entries.count
             let pane = try open(s.f, .gitStatus, ["direction": .string(direction)])
-            #expect(s.f.question == nil && s.f.lookups == 0 && s.f.store.bellFeed.entries.count == bells)
+            #expect(s.f.tab.remote?.notice == nil && s.f.lookups == 0 && s.f.store.bellFeed.entries.count == bells)
             #expect(s.f.session.tree.allPanes.map(\.id) == [s.f.pane.id, pane.id, s.other.id])
             #expect(s.f.front.tree.allPanes.count == 1)
             #expect(axis(s.f.session.tree.root, holding: pane.id) == expected)

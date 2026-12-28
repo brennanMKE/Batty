@@ -229,14 +229,6 @@ public final class BellFeedStore {
     /// returns or marks it read, so the same text after that alerts again.
     @ObservationIgnored private var openReadIDs: Set<UUID> = []
 
-    /// Rows of a remote program's question. It ends with this launch, so these
-    /// rows aren't saved for the next one.
-    @ObservationIgnored private(set) var questionIDs: Set<UUID> = []
-
-    func noteQuestion(id: UUID) {
-        questionIDs.insert(id)
-    }
-
     public init(entries: [BellFeedEntry] = []) {
         var sorted = entries.sorted { $0.timestamp > $1.timestamp }
         _ = Self.evictOverCap(&sorted)
@@ -305,7 +297,6 @@ public final class BellFeedStore {
     private func noteRemoved(_ removed: [BellFeedEntry]) {
         let ids = Set(removed.map(\.id))
         openReadIDs.subtract(ids)
-        questionIDs.subtract(ids)
         pruneRatingState()
         onEntriesRemoved?(ids)
     }

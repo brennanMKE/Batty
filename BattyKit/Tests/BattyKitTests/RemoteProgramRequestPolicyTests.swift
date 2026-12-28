@@ -14,24 +14,16 @@ struct RemoteProgramRequestPolicyTests {
         #expect(Store.programPolicy(pin: "aa", defaults: d.defaults) == .allow)
     }
 
-    @Test func allowPerformsShowsAndEditsAndAsksForChange() {
+    @Test func allowPerformsShowsAndEdits() {
         #expect(RemoteProgramRequestPolicy.allow.decision(for: .tell) == .answer)
         #expect(RemoteProgramRequestPolicy.allow.decision(for: .edit) == .perform)
         #expect(RemoteProgramRequestPolicy.allow.decision(for: .show) == .perform)
-        #expect(RemoteProgramRequestPolicy.allow.decision(for: .change) == .ask)
     }
 
     @Test func neverRefusesEveryClass() {
         #expect(RemoteProgramRequestPolicy.never.decision(for: .tell) == .refuse)
         #expect(RemoteProgramRequestPolicy.never.decision(for: .edit) == .refuse)
         #expect(RemoteProgramRequestPolicy.never.decision(for: .show) == .refuse)
-        #expect(RemoteProgramRequestPolicy.never.decision(for: .change) == .refuse)
-    }
-
-    @Test func noValueLetsAChangeVerbThroughWithoutAsking() {
-        for policy in RemoteProgramRequestPolicy.allCases {
-            #expect(![.answer, .perform].contains(policy.decision(for: .change)), "\(policy)")
-        }
     }
 
     /// Before 1.6.11 the choice was Ask First. The other versions on this Mac read the same value.

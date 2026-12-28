@@ -819,66 +819,37 @@ struct ProjectEditorConflictTests {
         #expect(replies() == [false])
     }
 
-    // MARK: - A program's draft that waits behind the question (#1047)
+    // MARK: - A draft that waits behind the question (#1047)
 
-    /// The user edits, a program's draft waits, and Save asks about a conflict.
-    private func reviewWaiting() throws -> (w: World, waiting: ProjectDraft, ends: () -> [String]) {
-        final class Ends { var values: [String] = [] }
-        let w = try renamedTwice(), ends = Ends()
-        let waiting = ProjectDraft(name: "From a program", rootPath: w.fixture.root.path, color: .teal)
-        let review = ProjectReview { end in
-            if case .saved(let project) = end { ends.values.append("saved \(project.name)") } else { ends.values.append("closed") }
-        }
-        w.model.requestNavigation(.newDraft(waiting, review: review))
+    /// The user edits, a draft is handed in, and Save asks about a conflict.
+    private func draftWaiting() throws -> (w: World, waiting: ProjectDraft) {
+        let w = try renamedTwice()
+        let waiting = ProjectDraft(name: "Handed in", rootPath: w.fixture.root.path, color: .teal)
+        w.model.requestNavigation(.newDraft(waiting))
         w.model.resolveUnsaved(.save)
         #expect(w.model.pendingConflict != nil)
-        #expect(ends.values.isEmpty, "it waits for the answer")
-        return (w, waiting, { ends.values })
+        return (w, waiting)
     }
 
     @Test(arguments: [ProjectEditorConflictChoice.cancel, .useSaved])
-    func aWaitingReviewEndsWhenTheAnswerDoesNotGoOn(_ choice: ProjectEditorConflictChoice) throws {
-        let (w, _, ends) = try reviewWaiting()
+    func aWaitingDraftIsNotShownWhenTheAnswerDoesNotGoOn(_ choice: ProjectEditorConflictChoice) throws {
+        let (w, _) = try draftWaiting()
         w.answer(choice)
-        #expect(ends() == ["closed"])
-        #expect(w.model.selectedID == w.project.id)
-        w.model.abandonReviews()
-        #expect(ends() == ["closed"], "once")
+        #expect(w.model.selectedID == w.project.id && w.model.pendingConflict == nil)
     }
 
-    @Test func keepMineShowsTheWaitingDraftWhichThenEndsOnce() throws {
-        let (w, waiting, ends) = try reviewWaiting()
+    @Test func keepMineShowsTheWaitingDraft() throws {
+        let (w, waiting) = try draftWaiting()
         w.answer(.keepMine)
         #expect(try w.stored().name == "Mine")
-        #expect(w.model.draft?.id == waiting.id && ends().isEmpty)
-        #expect(w.model.save() != nil)
-        #expect(ends() == ["saved From a program"])
-        w.model.abandonReviews()
-        #expect(ends() == ["saved From a program"])
+        #expect(w.model.draft?.id == waiting.id)
+        #expect(w.model.save()?.name == "Handed in")
     }
 
-    /// The conflict isn't the only thing Keep Mine can fail on.
-    @Test func aWaitingReviewEndsWhenKeepMineCannotSave() throws {
-        let (w, _, ends) = try reviewWaiting()
-        w.deleteElsewhere()
-        w.answer(.keepMine)
-        #expect(ends() == ["closed"])
-    }
-
-    @Test func aWaitingReviewEndsWhenTheQuestionIsReplaced() throws {
-        let (w, _, ends) = try reviewWaiting()
+    @Test func anotherMoveReplacesTheWaitingDraft() throws {
+        let (w, _) = try draftWaiting()
         w.model.requestNavigation(.closeWindow)
-        #expect(ends() == ["closed"])
         #expect(w.model.pendingConflict == nil && w.model.pendingNavigation == .closeWindow)
-    }
-
-    @Test func aWaitingReviewEndsWithTheWindow() throws {
-        let (w, _, ends) = try reviewWaiting()
-        w.model.abandonQuit()
-        #expect(ends().isEmpty)
-        w.model.abandonReviews()
-        #expect(ends() == ["closed"])
-        #expect(w.model.pendingConflict == nil)
     }
 
     // MARK: - A change between Save's two reads of the file

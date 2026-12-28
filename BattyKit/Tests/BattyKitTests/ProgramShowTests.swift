@@ -41,7 +41,6 @@ struct ProgramShowTests {
 
     @Test func itOpensAtOnce() async throws {
         try await f.ask()
-        #expect(f.question == nil && !f.offers.isBusy)
         #expect(f.statuses == [.ok])
         #expect(f.opened.count == 1)
         // Asked when the request came, and again right before the Tab opened.
@@ -144,8 +143,6 @@ struct ProgramShowTests {
         #expect(f.statuses == [.failed], sourceLocation: sourceLocation)
         #expect(f.answers.first?.message == why, sourceLocation: sourceLocation)
         #expect(f.answers.first?.result == nil, sourceLocation: sourceLocation)
-        #expect(f.question == nil, sourceLocation: sourceLocation)
-        #expect(!f.offers.isBusy, sourceLocation: sourceLocation)
         #expect(f.store.bellFeed.entries.isEmpty, sourceLocation: sourceLocation)
         #expect(f.clock.pendingCount == 0, sourceLocation: sourceLocation)
         f.expectNothingOpened(sourceLocation: sourceLocation)
@@ -281,7 +278,6 @@ struct ProgramShowTests {
         #expect(f.answers[index].status == .ok, sourceLocation: sourceLocation)
         #expect(try f.shown(index).role == "observer", sourceLocation: sourceLocation)
         #expect(role(index) == .observer, sourceLocation: sourceLocation)
-        #expect(f.question == nil, sourceLocation: sourceLocation)
     }
 
     @Test func aTerminalOfAnotherMacOpensToWatch() async throws {
@@ -349,6 +345,26 @@ struct ProgramShowTests {
         #expect(f.store.remoteSignInTask == nil && kit.presenter.urls.isEmpty)
         // Take Control signs in, also when only the creator may control it.
         #expect(f.opened.first?.remoteBridge?.persistedRecord?.agreedToControl == true)
+    }
+
+    /// A Tab here still claims control, but the server gave it to somebody else.
+    @Test func theServersAnswerCountsBeforeATabHere() async throws {
+        try f.holdHere()
+        f.serve([Fixture.terminal(controller: "MacBook Pro")])
+        try await f.ask()
+        try expectWatches()
+        #expect(f.opened.first?.remoteBridge?.persistedRecord?.agreedToControl == false)
+    }
+
+    /// The server still counts the stream of a Tab closed here, or of before a crash.
+    @Test func thisAppsOwnLostStreamKeepsNobodyOut() async throws {
+        f.store.belfryClientName = "batty-test"
+        var terminal = Fixture.terminal(controller: "This Mac")
+        terminal.controlledBy = .device(name: "This Mac", keyHash: Fixture.myKey)
+        terminal.controllerStream = ControllerStreamName.of(GatewayStreamName.of(terminalID: terminal.id, client: "batty-test"))
+        f.serve([terminal])
+        try await f.ask()
+        #expect(role() == .controller)
     }
 
     @Test func controlTakenBetweenTheLookupsOpensToWatch() async throws {
@@ -423,7 +439,7 @@ struct ProgramShowTests {
         try await show(8..<11)
         #expect(f.answers.last?.status == .failed)
         #expect(f.answers.last?.message == "too many new Panes and Tabs from this server; try again in 30 s")
-        #expect(f.opened.count == 8 && f.question == nil)
+        #expect(f.opened.count == 8 && f.tab.remote?.notice == nil)
         // One shown already takes no room.
         try await f.ask(["ids": Fixture.ids("t0", "t8", "t9")])
         #expect(f.answers.last?.status == .ok && f.opened.count == limit)

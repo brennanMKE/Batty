@@ -91,16 +91,15 @@ final class ProgramChangeFixture {
         store.setSessionThemePair(ThemePair(dark: "Nord", light: "Nord Light"), for: session)
     }
 
-    func send(_ verb: ChannelVerb, _ args: [String: ChannelJSON], from tab: TabRuntime, to store: AppStateStore,
-              requester: String? = "claude") throws {
-        try receive(ChannelRequest(verb: verb.rawValue, args: args).encoded(), from: tab, to: store, requester: requester)
+    func send(_ verb: ChannelVerb, _ args: [String: ChannelJSON], from tab: TabRuntime, to store: AppStateStore) throws {
+        try receive(ChannelRequest(verb: verb.rawValue, args: args).encoded(), from: tab, to: store)
     }
 
     /// The bytes of a request, as they arrive on `tab`'s stream.
-    func receive(_ body: Data, from tab: TabRuntime, to store: AppStateStore, requester: String? = "claude") throws {
+    func receive(_ body: Data, from tab: TabRuntime, to store: AppStateStore) throws {
         let request = try ChannelRequest.validate(body)
         lastRequestID = request.id
-        store.receiveProgramRequest(.success(request), from: tab.id, policy: .allow, requester: requester, mac: "Test MacBook") { [weak self] data in
+        store.receiveProgramRequest(.success(request), from: tab.id, policy: .allow, mac: "Test MacBook") { [weak self] data in
             guard let answer = try? ChannelAnswer.decode(data) else {
                 Issue.record("unreadable answer")
                 return
@@ -113,37 +112,7 @@ final class ProgramChangeFixture {
 
     /// The server gives up on the request sent last: nobody can be answered any more.
     func giveUp(on tab: TabRuntime, in store: AppStateStore) throws {
-        store.cancelProgramRequest(id: try #require(lastRequestID), from: tab.id, reason: .timedOut)
-    }
-
-    /// `project.create` with a name renames the Session after Allow, for tests that need a
-    /// question. Every other verb is as in the app.
-    static func renaming(_ store: AppStateStore) -> ProgramChangePreparer {
-        { [weak store] action, location in
-            guard let store else { return .unsupported }
-            guard case .projectCreate(let draft) = action, let name = draft.name else { return store.prepareProgramChange(action, at: location) }
-            let session = location.session
-            return .change(PreparedProgramChange(
-                question: RemoteRequestQuestion(sessionID: session.id, title: "A program on cameron wants to change this Session",
-                                                rows: [.init(label: "Name", before: session.title, after: name)], action: .allow),
-                perform: { [weak store] finish in
-                    store?.renameSession(id: session.id, to: name)
-                    finish(.ok(nil, message: "Renamed."))
-                }))
-        }
-    }
-
-    /// The arguments of a `project.create` that `renaming` asks about.
-    static func asking(_ name: String = "Help Desk") -> [String: ChannelJSON] { ["from-session": .bool(true), "name": .string(name)] }
-
-    func offers(_ tab: TabRuntime) throws -> RemoteRequestOffers { try #require(tab.remote).requestOffers }
-
-    func question(_ tab: TabRuntime) throws -> RemoteRequestQuestion? { try offers(tab).offer?.question }
-
-    /// Allows the open question, which must be there.
-    func allow(_ tab: TabRuntime) throws {
-        let offers = try offers(tab)
-        offers.allow(try #require(offers.offer).id)
+        store.cancelProgramRequest(id: try #require(lastRequestID), from: tab.id)
     }
 
     /// Runs `work` and gives the first answer after it.
@@ -153,11 +122,10 @@ final class ProgramChangeFixture {
         return try #require(await arrivals.next())
     }
 
-    /// Sends one request that must be answered at once, without a question.
+    /// Sends one request that must be answered at once.
     func answer(_ verb: ChannelVerb, _ args: [String: ChannelJSON], from tab: TabRuntime, to store: AppStateStore) throws -> ChannelAnswer {
         let count = answers.count
         try send(verb, args, from: tab, to: store)
-        #expect(try offers(tab).offer == nil)
         try #require(answers.count == count + 1)
         return answers[count]
     }

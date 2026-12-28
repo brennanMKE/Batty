@@ -26,7 +26,6 @@ nonisolated final class RemoteRequestProjectTests: RemoteRequestUITestCase {
         XCTAssertEqual(ProjectFixture.names(in: storeFile), ["Remote Site"])
         XCTAssertEqual((stored["remote"] as? [String: Any])?["rootPath"] as? String, "/srv/uitest", "\(stored)")
         XCTAssertTrue(BattyUITestHarness.sessionRow(named: "Remote Site", in: app).waitForExistence(timeout: 10), "the Sidebar doesn't show the Project's name")
-        XCTAssertFalse(isMarked(app), "a save shows a bubble")
         XCTAssertFalse(editorWindow(in: app).exists, "a save opened the Project Editor")
         keepScreenshot("project")
     }

@@ -464,7 +464,7 @@ each step).
    |  attaches without a size, four Tabs at a time for each server
    |  (RemoteListenQueue), reads the output for bells and modes, and gives
    |  nothing to the surface's session. At the first size below, a Tab in
-   |  control keeps that stream, so an open question isn't withdrawn. A
+   |  control keeps that stream, so an open request isn't withdrawn. A
    |  second, observing stream fetches the history, the two are joined by
    |  output offset (RemoteShowing), and then the size is sent. Any other
    |  Tab, or a doubt about the join, opens a new stream that draws

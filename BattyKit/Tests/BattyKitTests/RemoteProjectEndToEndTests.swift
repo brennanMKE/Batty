@@ -24,7 +24,7 @@ struct RemoteProjectEndToEndTests {
         _ = try ChannelDispatch(command, channel: sending)
         try #require(sending.sent.count == 1)
         let answer = try await p.f.answer(after: { try p.f.receive(sending.sent[0].body, from: p.tab, to: p.store) })
-        #expect(try p.shownCount == 0 && !p.f.offers(p.tab).isBusy)
+        #expect(p.tab.remote?.notice == nil)
 
         let saved = try #require(p.projects.first)
         #expect(p.projects.count == 1)

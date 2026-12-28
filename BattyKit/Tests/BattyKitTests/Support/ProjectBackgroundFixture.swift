@@ -86,7 +86,8 @@ final class ProjectBackgroundFixture {
 
     func resetInspections() { inspections = 0 }
 
-    func appStore(sessions: [SessionRuntime] = [], featureFlags: FeatureFlags = .resolved()) -> AppStateStore {
+    func appStore(sessions: [SessionRuntime] = [], featureFlags: FeatureFlags = .resolved(),
+                  data: any RemoteDataSubscribing = GatewayRemoteData.shared) -> AppStateStore {
         let store = AppStateStore(
             sessions: sessions,
             nameCache: SessionNameCache(fileURL: base.appendingPathComponent("cache.json")),
@@ -94,7 +95,8 @@ final class ProjectBackgroundFixture {
             preferences: testDefaults.defaults,
             projectsFileURL: projectsFile,
             backgroundGate: .acceptingEveryImage(defaults: testDefaults.defaults),
-            featureFlags: featureFlags
+            featureFlags: featureFlags,
+            remoteViewData: data
         )
         store.projectBackgrounds = library
         store.backgroundImageImporter = TerminalBackgroundImageImporter(directory: paneFolder, cleanup: .unreferenced)

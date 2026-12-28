@@ -6,6 +6,7 @@ import Foundation
 public nonisolated struct ChannelHello: Codable, Sendable, Equatable {
     public struct Verb: Codable, Sendable, Equatable {
         public let verb: String
+        /// Whether the user is asked first. Always false; 1.6.7 to 1.6.10 asked, and read this.
         public let asks: Bool
     }
 
@@ -13,7 +14,7 @@ public nonisolated struct ChannelHello: Codable, Sendable, Equatable {
 
     /// Pass the verbs that have a handler, not `ChannelVerb.allCases`.
     public init(handled: [ChannelVerb]) {
-        verbs = handled.map { Verb(verb: $0.rawValue, asks: $0.kind == .change) }
+        verbs = handled.map { Verb(verb: $0.rawValue, asks: false) }
     }
 }
 

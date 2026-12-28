@@ -11,6 +11,6 @@ public nonisolated enum ChannelPane {
         case shell
     }
 
-    /// The longest command, in Unicode scalars: a question about the Pane shows all of it.
+    /// The longest command, in Unicode scalars.
     public static let commandLimit = 1_000
 }

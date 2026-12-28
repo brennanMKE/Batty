@@ -64,13 +64,6 @@ struct ProgramEditTests {
         try f.answer(.sessionRename, ["name": .string(name)], from: tab ?? self.tab, to: store)
     }
 
-    /// Opens a question that stays open.
-    private func openQuestion() throws -> RemoteRequestOffer {
-        store.programChangePreparer = ProgramChangeFixture.renaming(store)
-        try f.send(.projectCreate, ProgramChangeFixture.asking(), from: tab, to: store)
-        return try #require(try f.offers(tab).offer)
-    }
-
     @Test(arguments: edits)
     func eachVerbIsDoneAtOnce(_ verb: ChannelVerb) throws {
         mute(for: verb)
@@ -85,8 +78,6 @@ struct ProgramEditTests {
         #expect(fields["changed"] == .bool(true))
         #expect(State(mine) != before && State(other) == others)
         #expect(f.answers.count == 1)
-        let offers = try f.offers(tab)
-        #expect(offers.offer == nil && !offers.isBusy && !offers.isQuestionOpen)
         #expect(tab.remote?.notice == nil && store.bellFeed.entries.isEmpty)
         #expect(store.windows[0].selectedSessionID == other.id && mine.tree.focusedPaneID == focused)
     }
@@ -107,32 +98,12 @@ struct ProgramEditTests {
             let before = State(mine)
             let request = try ChannelRequest.validate(try ChannelRequest(verb: verb.rawValue, args: try args(verb)).encoded())
             var answers: [ChannelAnswer] = []
-            store.receiveProgramRequest(.success(request), from: tab.id, policy: .never, requester: nil) { data in
+            store.receiveProgramRequest(.success(request), from: tab.id, policy: .never) { data in
                 if let answer = try? ChannelAnswer.decode(data) { answers.append(answer) }
             }
             #expect(answers.map(\.status) == [.off] && answers.first?.result == nil, "\(verb)")
             #expect(State(mine) == before, "\(verb)")
         }
-    }
-
-    @Test func anOpenQuestionNeitherBlocksNorEnds() throws {
-        let offer = try openQuestion()
-        try f.send(.sessionRename, ["name": .string("Help Desk")], from: tab, to: store)
-        #expect(f.answers.map(\.status) == [.ok] && mine.title == "Help Desk")
-        #expect(try f.offers(tab).offer == offer)
-    }
-
-    @Test func aWithdrawnQuestionDelaysNoEdit() throws {
-        let offers = try f.offers(tab)
-        store.programChangePreparer = ProgramChangeFixture.renaming(store)
-        let request = try ChannelRequest.validate(
-            try ChannelRequest(verb: "project.create", args: ProgramChangeFixture.asking()).encoded())
-        store.receiveProgramRequest(.success(request), from: tab.id, policy: .allow, requester: nil) { _ in }
-        try #require(offers.offer != nil)
-        store.cancelProgramRequest(id: request.id, from: tab.id)
-        #expect(offers.offer == nil && offers.pauseSeconds == 30)
-        #expect(try rename("Help Desk").status == .ok)
-        #expect(mine.title == "Help Desk")
     }
 
     @Test func theLimitIsPerServer() async throws {
@@ -164,23 +135,5 @@ struct ProgramEditTests {
         #expect(try rename("Name 61").status == .failed)
         // Also at the limit, what is already so is answered.
         #expect(try rename("Name 60").status == .ok)
-    }
-
-    /// Whatever its verb, a preparation that says the user has to agree is asked.
-    @Test func aPreparedQuestionIsNeverSkipped() throws {
-        var performed = 0
-        store.programChangePreparer = { _, location in
-            .change(PreparedProgramChange(
-                question: RemoteRequestQuestion(sessionID: location.session.id, title: "A question", rows: [], action: .allow),
-                perform: { finish in
-                    performed += 1
-                    finish(.ok(nil, message: nil))
-                }))
-        }
-        try f.send(.sessionRename, ["name": .string("Help Desk")], from: tab, to: store)
-        #expect(try f.offers(tab).offer != nil && f.answers.isEmpty && performed == 0)
-        #expect(store.recentProgramChanges.isEmpty)
-        try f.allow(tab)
-        #expect(performed == 1 && f.answers.map(\.status) == [.ok])
     }
 }

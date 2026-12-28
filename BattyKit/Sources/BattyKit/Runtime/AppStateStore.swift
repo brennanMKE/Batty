@@ -217,10 +217,6 @@ public final class AppStateStore {
     /// `var` so tests can point its sources at their own folders, because the
     /// type isn't public and so can't be a parameter of the public `init`.
     @ObservationIgnored var projectBackgrounds: ProjectBackgroundLibrary
-    /// Shows a draft that a program in a remote terminal asked for. A `var` so that tests need no window.
-    @ObservationIgnored var showProgramDraft: @MainActor (AppStateStore, ProjectDraft, ProjectReview) -> Void = { store, draft, review in
-        if !ProjectEditorWindowController.shared.show(store: store, newDraft: draft, review: review) { review.end(.closed) }
-    }
     /// The Background Images picker's model. Building it touches
     /// no files. A `var` for the same reason as `projectBackgrounds`.
     @ObservationIgnored lazy var backgroundImages: BackgroundImagesModel = makeBackgroundImagesModel()
@@ -315,8 +311,6 @@ public final class AppStateStore {
     @ObservationIgnored var recentProgramChanges: [String: [Duration]] = [:]
     /// The ones among them that saved a Project, or tried to.
     @ObservationIgnored var recentProgramProjectSaves: [String: [Duration]] = [:]
-    /// Tests swap in changes of their own; nil in the app.
-    @ObservationIgnored var programChangePreparer: ProgramChangePreparer?
     /// The latest Project rename's tag upkeep on remote terminals; each waits for
     /// the one before it. Tests await it.
     @ObservationIgnored var remoteProjectRetagTask: Task<Void, Never>?
@@ -3396,32 +3390,6 @@ public final class AppStateStore {
         }
     }
 
-    /// A question from a program is ready on remote Tab `tabID`. Rings as any bell does, so mute,
-    /// the front Tab and the banner setting apply. `message` is Batty's own words: nothing from
-    /// the request. Returns the unread row, or nil when there is none.
-    func recordProgramQuestion(tabID: UUID, message: String) -> UUID? {
-        guard let window = windows.first(where: { $0.locate(tabID: tabID) != nil }),
-              let location = window.locate(tabID: tabID) else { return nil }
-        let battyActive = isBattyActiveProvider()
-        let entry = BellFeedEntry(
-            timestamp: Date(),
-            windowID: window.id.value,
-            sessionID: location.session.id,
-            paneID: location.pane.id,
-            tabID: location.tab.id,
-            surfaceID: location.tab.id,
-            message: message,
-            seen: location.isFocused && userIsLooking(at: window, battyActive: battyActive),
-            source: .remote
-        )
-        switch routeRealTabBell(entry, in: window, at: location, trigger: .programRequest, battyActive: battyActive) {
-        case .recorded(let row), .collapsed(let row):
-            bellFeed.noteQuestion(id: row.id)
-            return row.id
-        case .dropped: return nil
-        }
-    }
-
     private static func formatNotifyMessage(title: String, body: String?) -> String {
         guard let body, !body.isEmpty else { return title }
         return "\(title)\n\(body)"
@@ -4818,8 +4786,6 @@ public final class AppStateStore {
     ) -> BellCaptureSummarization {
         guard let summarizer = notificationSummarizer else { return .skippedNoSummarizer }
         guard SettingsPreference.resolvedSummarizeNotificationsWithAI(defaults: preferences) else { return .skippedDisabled }
-        // Batty's own sentence. The model also reads the Tab's title, which the asking program picks.
-        if trigger == .programRequest { return .skippedAuthoredText }
         if let skip = Self.summarizationSkipReason(for: entry) { return skip }
         let entryID = entry.id
         let message = entry.message

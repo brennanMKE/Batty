@@ -51,7 +51,7 @@ struct ProgramShowSeveralTests {
             #expect(tab.remoteBridge?.persistedRecord?.agreedToControl == true)
             #expect(tab.remote?.onProgramRequest != nil && !tab.openedByAgent)
         }
-        #expect(f.question == nil && f.store.bellFeed.entries.isEmpty && f.tab.remote?.notice == nil)
+        #expect(f.store.bellFeed.entries.isEmpty && f.tab.remote?.notice == nil)
     }
 
     @Test func withoutASplitTheyAreTabsInOrder() async throws {
@@ -109,7 +109,7 @@ struct ProgramShowSeveralTests {
 
     @Test func noneLeftOpensNothing() async throws {
         try await ask(["gone", "ended"], listed: [Self.agent("ended", state: .exited(code: 1))])
-        #expect(f.question == nil && f.store.bellFeed.entries.isEmpty && !f.offers.isBusy)
+        #expect(f.store.bellFeed.entries.isEmpty)
         #expect(f.statuses == [.failed])
         #expect(f.answers.first?.message == "gone: there is no such terminal, or this Mac may not see it; ended: that terminal has ended")
         f.expectNothingOpened()
@@ -140,7 +140,7 @@ struct ProgramShowSeveralTests {
         try await ask(["a", "b"])
         let lookups = f.lookups
         try f.send(["ids": Fixture.ids("b", "asking", "a")])
-        #expect(f.lookups == lookups && f.question == nil)
+        #expect(f.lookups == lookups && f.tab.remote?.notice == nil)
         #expect(f.statuses == [.ok, .ok])
         #expect(try f.results(1).map(\.state) == ["shown", "shown", "shown"])
         #expect(f.opened.count == 2)

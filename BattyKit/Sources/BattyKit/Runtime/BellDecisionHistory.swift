@@ -12,8 +12,6 @@ enum BellTriggerKind: String, Sendable, Equatable {
     case bel
     case oscNotification
     case cliNotification
-    /// A program in a remote terminal asks the user something.
-    case programRequest
 }
 
 /// One bell-triggered notification decision, in a form a unit test can

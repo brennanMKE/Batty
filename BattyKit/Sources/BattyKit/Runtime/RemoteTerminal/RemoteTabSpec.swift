@@ -34,9 +34,6 @@ public struct RemoteTabSpec {
     var isAgreed: Bool = false
     /// It may type in the terminal, not only watch it: now, or once the user takes control.
     var isAgreedToControl: Bool = false
-    /// The user agreed that control moves here from another Tab of this Mac. Only for the first
-    /// attach, and never saved, so a relaunch or a reconnect takes control from no Tab.
-    var movesControlHere: Bool = false
     /// The terminal runs one command (`pane split --command`), so the Tab keeps its last output
     /// when that ends, as a local one does.
     var holdsAfterExit: Bool = false

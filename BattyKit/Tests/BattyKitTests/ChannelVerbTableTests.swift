@@ -39,9 +39,8 @@ struct ChannelVerbTableTests {
         }
     }
 
-    @Test func onlyOtherTerminalsAsk() {
+    @Test func eachVerbHasItsKindAndNoneAsks() {
         func verbs(_ kind: ChannelVerb.Kind) -> [ChannelVerb] { ChannelVerb.allCases.filter { $0.kind == kind } }
-        #expect(verbs(.change).isEmpty)
         #expect(verbs(.tell) == [.hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .paneClose])
         #expect(verbs(.show) == [.terminalShow, .tabNew])
         #expect(verbs(.edit) == [.projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute, .paneSplit])

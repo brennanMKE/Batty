@@ -9,7 +9,6 @@ import Testing
 /// `session.rename` and `session.set` from a program in a remote terminal.
 @MainActor
 struct ProgramSessionChangeTests {
-    typealias Row = RemoteRequestQuestion.Row
 
     private struct Look: Equatable {
         var title: String

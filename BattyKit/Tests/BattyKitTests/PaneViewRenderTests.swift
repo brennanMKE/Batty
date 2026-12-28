@@ -156,7 +156,7 @@ struct PaneViewRenderTests {
         }
     }
 
-    @Test func aRequestMarkDoesNotChangeTheChipOrTerminalFrame() async throws {
+    @Test func aNoticeDoesNotChangeTheTerminalFrame() async throws {
         let spec = RemoteTabSpec(server: RemoteServerRef(pin: "aa", name: "cameron"),
                                  request: .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel(), clock: TestClock())
         let tab = TabRuntime(hostBridgeFactory: .disabled, remote: spec)
@@ -182,28 +182,14 @@ struct PaneViewRenderTests {
         let before = terminalFrame()
         #expect(before.height > 0)
 
-        let change = PreparedProgramChange(
-            question: RemoteRequestQuestion(sessionID: session.id, title: "Change", rows: [], action: .allow),
-            perform: { $0(.declined) })
-        remote.requestOffers.ask(requestID: UUID(), serverName: "cameron", requester: nil, change: change, prepare: { .change(change) }, answer: { _ in })
-        remote.requestArrived(isShowing: true)
+        remote.showRequestFailure("The terminal couldn't be ended.")
         #expect(remote.notice != nil)
-        // Going to another width and back is what reports new frames with the mark and notice up.
+        // Going to another width and back is what reports new frames with the notice up.
         hostingView.setFrameSize(CGSize(width: 700, height: 600))
         await pump(hostingView, until: { isPlaced(width: 700) })
         hostingView.setFrameSize(size)
         await pump(hostingView, until: { isPlaced(width: 900) })
         #expect(terminalFrame() == before)
-        #expect(remote.requestOffers.offer != nil)
-        remote.requestOffers.withdraw()
-
-        func chipSize(width: CGFloat, asks: Bool) -> CGSize {
-            let chip = BattyTabChip(title: "a long enough title", isActive: true, onClose: {}, remoteIndicator: remote.chipIndicator(title: "zsh"),
-                                    requestHelp: "asks", onReviewRequest: asks ? {} : nil)
-            return NSHostingController(rootView: chip.frame(width: width)).sizeThatFits(in: CGSize(width: 2000, height: 2000))
-        }
-        for width: CGFloat in [60, 220] {
-            #expect(chipSize(width: width, asks: true) == chipSize(width: width, asks: false))
-        }
+        #expect(remote.notice != nil)
     }
 }

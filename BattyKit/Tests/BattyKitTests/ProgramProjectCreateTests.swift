@@ -37,7 +37,7 @@ struct ProgramProjectCreateTests {
         let request = try ChannelRequest.validate(try ChannelRequest(
             verb: "project.create", args: Self.look.merging(["from-session": .bool(true)]) { $1 }).encoded())
         let titles = AsyncMailbox<String>()
-        p.store.receiveProgramRequest(.success(request), from: p.tab.id, policy: .allow, requester: nil, mac: "Test MacBook") { [mine = p.mine] _ in
+        p.store.receiveProgramRequest(.success(request), from: p.tab.id, policy: .allow, mac: "Test MacBook") { [mine = p.mine] _ in
             titles.put(mine.title)
         }
         #expect(await titles.next() == "FamilyHelpDesk")
@@ -101,7 +101,7 @@ struct ProgramProjectCreateTests {
         let p = try ProgramProjectFixture()
         let request = try ChannelRequest.validate(try ChannelRequest(verb: "project.create", args: ["from-session": .bool(true)]).encoded())
         var answers: [ChannelStatus] = []
-        p.store.receiveProgramRequest(.success(request), from: p.tab.id, policy: .never, requester: nil) { data in
+        p.store.receiveProgramRequest(.success(request), from: p.tab.id, policy: .never) { data in
             if let answer = try? ChannelAnswer.decode(data) { answers.append(answer.status) }
         }
         #expect(answers == [.off] && p.projects.isEmpty)

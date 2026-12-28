@@ -61,7 +61,6 @@ nonisolated struct RemoteChannelWaitNotice {
         switch kind {
         case .tell: "batty: waiting for the Batty showing this terminal…"
         case .edit, .show: "batty: waiting for the Batty showing this terminal. An older version asks the user first, for up to 100 seconds. Ctrl-C withdraws the request."
-        case .change: "batty: waiting for the user in Batty on the Mac showing this terminal, for up to 100 seconds. Ctrl-C withdraws the request."
         }
     }
 

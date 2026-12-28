@@ -34,8 +34,6 @@ struct ProgramShowEndingTests {
 
     private func expectOver(_ statuses: [ChannelStatus], sourceLocation: SourceLocation = #_sourceLocation) {
         #expect(f.statuses == statuses, sourceLocation: sourceLocation)
-        #expect(f.offers.offer == nil, sourceLocation: sourceLocation)
-        #expect(!f.offers.isBusy, sourceLocation: sourceLocation)
         #expect(f.store.bellFeed.entries.isEmpty, sourceLocation: sourceLocation)
         #expect(f.openedAnywhere <= 0, sourceLocation: sourceLocation)
     }
@@ -67,7 +65,7 @@ struct ProgramShowEndingTests {
     }
 
     /// Between the two lookups, when it was found and would open next.
-    @Test(arguments: 0..<4)
+    @Test(arguments: 0..<5)
     func whatEndsItBeforeTheSecondAnswerOpensNothing(how: Int) async throws {
         let gate = f.calls.gate("terminals")
         let request = try f.send()
@@ -79,11 +77,12 @@ struct ProgramShowEndingTests {
         case 0: f.store.cancelProgramRequest(id: request, from: f.tab.id)
         case 1: f.store.programPolicyChanged(pin: Fixture.server.pin, policy: .never)
         case 2: f.store.isQuitting = { true }
+        case 3: f.testDefaults.defaults.set(false, forKey: SettingsPreference.remoteTerminalsEnabledKey)
         default: f.tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "asking", connection: .live(.observer)))
         }
         gate.put(.success(.terminals([Fixture.terminal()])))
         await f.lookedUp()
-        expectOver(how == 1 ? [.off] : [])
+        expectOver(how == 1 ? [.off] : how == 3 ? [.failed] : [])
     }
 
     @Test(arguments: [RemoteConnectionState.reconnecting(attempt: 1), .live(.observer)])
@@ -170,10 +169,38 @@ struct ProgramShowEndingTests {
         try await ask("a", on: stream)
         stream.events(.frame(Frames.cancelled("a", reason)))
         await mainTurn()
-        #expect(f.offers.pauseSeconds == nil)
         await open(gate)
         expectOver([])
         #expect(try answer("a", on: stream) == nil)
+    }
+
+    /// Two requests with one envelope id: ending the second leaves the first one alone.
+    @Test func aRepeatedEnvelopeIDEndsOnlyItsOwnRequest() async throws {
+        let stream = try await live()
+        let body = String(decoding: try ChannelRequest(verb: ChannelVerb.terminalShow.rawValue, args: ["ids": Fixture.ids("theirs")]).encoded(), as: UTF8.self)
+        // A gate has room for one that waits, so each request gets its own.
+        var gates: [AsyncMailbox<Result<GatewayReply, GatewayCallError>>] = []
+        for id in ["a", "b"] {
+            gates.append(f.calls.gate("terminals"))
+            stream.events(.frame(Frames.request(id, body)))
+            stream.events(.frame(Frames.proceed(id)))
+            #expect(await f.calls.received.next { $0.kind == "terminals" } != nil)
+        }
+        let second = f.offers.latestLookup
+        stream.events(.frame(Frames.cancelled("b")))
+        await mainTurn()
+        // Ends only when the lookup is cancelled: this clock stands still.
+        await second?.timer?.value
+        let list: Result<GatewayReply, GatewayCallError> = .success(.terminals([Fixture.terminal()]))
+        gates[1].put(list)
+        await second?.work?.value
+        #expect(f.opened.isEmpty)
+        // The second lookup of "a" takes the newest gate.
+        gates[1].put(list)
+        gates[0].put(list)
+        #expect(await stream.handle.sent.next { if case .clientReply(let reply) = $0 { reply.id == "a" && reply.answer == .done } else { false } } != nil)
+        #expect(f.opened.count == 1)
+        #expect(try answer("b", on: stream) == nil)
     }
 
     /// The answer about the first request comes while the second one is looked up.
@@ -217,6 +244,31 @@ struct ProgramShowEndingTests {
         f.store.programRequestChanged(try #require(await held.next()), on: f.tab)
         #expect(f.lookups == lookups)
         expectOver([])
+        #expect(try answer("a", on: stream) == nil)
+    }
+
+    /// 100 s after `received` the bridge says so, with the names that every answer has. Belfry has its
+    /// answer then, so what the lookup leads to is sent to nobody.
+    @Test func aLookupThatTakesTooLongIsAnsweredWaiting() async throws {
+        let stream = try await live()
+        let id = try ChannelRequest(verb: ChannelVerb.id.rawValue).encoded()
+        stream.events(.frame(Frames.request("n", String(decoding: id, as: UTF8.self))))
+        stream.events(.frame(Frames.proceed("n")))
+        await mainTurn()
+        let told = try #require(try answer("n", on: stream))
+        let gate = f.calls.gate("terminals")
+        try await ask("a", on: stream)
+        #expect(await f.clock.waitForSleepers(2))
+        // The lookup's own limit is shorter, so that one is switched off.
+        f.offers.latestLookup?.timer?.cancel()
+        await f.clock.advance(by: RemoteProgramRequestInbox.answerLimit)
+        let reply = await stream.handle.sent.next { if case .clientReply(let reply) = $0 { reply.id == "a" && reply.answer == .done } else { false } }
+        guard case .clientReply(let reply)? = reply else { throw CancellationError() }
+        let waiting = try ChannelAnswer.decode(Data(try #require(reply.body).utf8))
+        #expect(waiting.status == .waiting)
+        #expect(waiting.mac == told.mac && waiting.mac != nil && waiting.app == told.app)
+        await open(gate)
+        #expect(f.opened.count == 1)
         #expect(try answer("a", on: stream) == nil)
     }
 }

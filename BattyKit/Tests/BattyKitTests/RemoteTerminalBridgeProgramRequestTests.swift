@@ -10,9 +10,9 @@ import Testing
 nonisolated struct RemoteTerminalBridgeProgramRequestTests {
     /// The frames of Belfry 0187.
     enum Frames {
-        static func request(_ id: String, _ body: String = #"{"v":1,"id":"5F0C2D61-7A3B-4C55-9E0B-1B2D3C4E5F60","verb":"id"}"#, requester: String = "claude", wait: Int? = 120) -> StreamFrame {
+        static func request(_ id: String, _ body: String = #"{"v":1,"id":"5F0C2D61-7A3B-4C55-9E0B-1B2D3C4E5F60","verb":"id"}"#, wait: Int? = 120) -> StreamFrame {
             .clientRequest(ClientRequest(id: id, token: ChannelLimits.token, body: body,
-                                         requester: ClientRequester(pid: 4242, name: requester, secret: .status), wait: wait))
+                                         requester: ClientRequester(pid: 4242, name: "claude", secret: .status), wait: wait))
         }
 
         static func proceed(_ id: String) -> StreamFrame {
@@ -25,7 +25,7 @@ nonisolated struct RemoteTerminalBridgeProgramRequestTests {
     }
 
     private enum Heard: Equatable {
-        case ready, cancelled(RemoteProgramRequestWithdrawal), withdrawn
+        case ready, cancelled, withdrawn
     }
 
     private final class Harness: @unchecked Sendable {
@@ -61,7 +61,7 @@ nonisolated struct RemoteTerminalBridgeProgramRequestTests {
             events.buffered.map { event in
                 switch event {
                 case .ready: .ready
-                case .cancelled(_, let reason): .cancelled(reason)
+                case .cancelled: .cancelled
                 case .withdrawn: .withdrawn
                 }
             }
@@ -95,7 +95,6 @@ nonisolated struct RemoteTerminalBridgeProgramRequestTests {
             Issue.record("expected the request")
             return
         }
-        #expect(request.requester == "claude")
         #expect(try request.message.get().action.verb == .id)
         #expect(harness.bridge.claimProgramRequest(request.key))
         #expect(!harness.bridge.claimProgramRequest(request.key))
@@ -192,7 +191,7 @@ nonisolated struct RemoteTerminalBridgeProgramRequestTests {
         open.events(.frame(.role(.observer)))
         open.events(.frame(Frames.proceed("r2")))
         harness.bridge.answerProgramRequest(key, Data("{}".utf8))
-        #expect(harness.heard == [.ready, .cancelled(.controlMoved), .withdrawn])
+        #expect(harness.heard == [.ready, .cancelled, .withdrawn])
         #expect(replies(open).map(\.answer) == [.received, .received])
     }
 
@@ -214,15 +213,14 @@ nonisolated struct RemoteTerminalBridgeProgramRequestTests {
         #expect(harness.heard == [.ready, .withdrawn])
     }
 
-    @Test(arguments: [(ClientRequestCancelReason.callerGone, RemoteProgramRequestWithdrawal.byProgram), (.timedOut, .timedOut),
-                      (.unknown("later"), .byProgram), (nil, .byProgram)] as [(ClientRequestCancelReason?, RemoteProgramRequestWithdrawal)])
-    func eachCancelSaysWhoseItIs(reason: ClientRequestCancelReason?, heard: RemoteProgramRequestWithdrawal) async throws {
+    @Test(arguments: [ClientRequestCancelReason.callerGone, .timedOut, .unknown("later"), nil])
+    func aCancelWithdrawsWhateverItsReason(reason: ClientRequestCancelReason?) async throws {
         let harness = Harness()
         let open = try await harness.live()
         let key = try harness.claimed("r1", on: open)
         open.events(.frame(Frames.cancelled("r1", reason)))
         harness.bridge.answerProgramRequest(key, Data("{}".utf8))
-        #expect(harness.heard == [.ready, .cancelled(heard)])
+        #expect(harness.heard == [.ready, .cancelled])
         #expect(replies(open).map(\.answer) == [.received])
     }
 

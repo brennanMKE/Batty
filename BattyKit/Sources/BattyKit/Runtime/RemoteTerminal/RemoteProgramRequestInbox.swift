@@ -9,24 +9,14 @@ nonisolated struct RemoteProgramRequest: Sendable {
     /// Made here, never the server's: a server can repeat an id.
     let key: UUID
     let message: Result<ValidatedChannelRequest, ChannelRefusal>
-    /// The program's name as the server gives it: a claim.
-    let requester: String?
 }
 
 nonisolated enum RemoteProgramRequestEvent: Sendable {
     case ready(RemoteProgramRequest)
     /// Belfry withdrew a claimed request that has no answer yet.
-    case cancelled(key: UUID, reason: RemoteProgramRequestWithdrawal)
+    case cancelled(key: UUID)
     /// The stream ended or lost control: whatever came on it can't be answered any more.
     case withdrawn
-}
-
-nonisolated enum RemoteProgramRequestWithdrawal: Sendable {
-    /// Its caller went away. Also every reason that this Batty doesn't know.
-    case byProgram
-    case controlMoved
-    /// The server gave up waiting. The program was told that it may have been done.
-    case timedOut
 }
 
 /// The `batty/1` requests of one remote Tab's current stream, by Belfry's id. The bridge keeps it
@@ -56,7 +46,6 @@ nonisolated struct RemoteProgramRequestInbox {
     private struct Entry {
         let id: String
         let key: UUID
-        let requester: String?
         /// Uptimes. Counted from `received`, because the server counts from there too.
         let received: Duration
         let answerBy: Duration?
@@ -65,7 +54,7 @@ nonisolated struct RemoteProgramRequestInbox {
     }
 
     enum Expired: Equatable {
-        /// The main actor has the request, so it is being asked about, looked up or performed.
+        /// The main actor has the request, so it is being looked up or performed.
         case waiting(id: String)
         /// The main actor never got to it, and now can't claim it any more.
         case unclaimed(id: String)
@@ -77,7 +66,7 @@ nonisolated struct RemoteProgramRequestInbox {
     /// Kept across streams, so that a reconnect doesn't start the limit over.
     private var recent: [Duration] = []
     /// A request of this stream reached the main actor. One answered `waiting` is gone from here,
-    /// but its question is still open there.
+    /// but may still be looked up there.
     private var reachedMain = false
 
     /// The server's `wait` can only make the time shorter.
@@ -88,25 +77,25 @@ nonisolated struct RemoteProgramRequestInbox {
     }
 
     /// Whether the request is kept. Only then may `received` be sent.
-    mutating func add(id: String, body: String, requester: String?, wait: Int?, uptime: Duration) -> Bool {
+    mutating func add(id: String, body: String, wait: Int?, uptime: Duration) -> Bool {
         guard !id.isEmpty, id.utf8.count <= Self.maxIDBytes, body.utf8.count <= ChannelLimits.maxBytes,
               entries.count < Self.maxOpen, !entries.contains(where: { $0.id == id }), !ended.contains(id)
         else { return false }
         recent.removeAll { uptime - $0 >= Self.rateWindow }
         guard recent.count < Self.rateLimit else { return false }
         recent.append(uptime)
-        entries.append(Entry(id: id, key: UUID(), requester: requester, received: uptime,
+        entries.append(Entry(id: id, key: UUID(), received: uptime,
                              answerBy: Self.answerTime(wait: wait).map { uptime + $0 }, stage: .awaitingProceed(body: body)))
         return true
     }
 
     /// The body, once, for a request that was received and not cancelled. `answerBy` is the uptime
     /// at which `expire` is due, if ever.
-    mutating func proceed(id: String) -> (key: UUID, body: String, requester: String?, answerBy: Duration?)? {
+    mutating func proceed(id: String) -> (key: UUID, body: String, answerBy: Duration?)? {
         guard let index = entries.firstIndex(where: { $0.id == id }),
               case .awaitingProceed(let body) = entries[index].stage else { return nil }
         entries[index].stage = .ready
-        return (entries[index].key, body, entries[index].requester, entries[index].answerBy)
+        return (entries[index].key, body, entries[index].answerBy)
     }
 
     /// True once, for a request that is ready.

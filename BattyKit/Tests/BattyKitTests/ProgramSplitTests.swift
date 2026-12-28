@@ -38,7 +38,7 @@ struct ProgramSplitTests {
         let bells = f.store.bellFeed.entries.count
         try await f.ask(["placement": .string(placement)])
 
-        #expect(f.question == nil)
+        #expect(f.tab.remote?.notice == nil)
         #expect(f.statuses == [.ok])
         let opened = try #require(f.opened.first)
         #expect(f.opened.count == 1)
@@ -171,7 +171,7 @@ struct ProgramSplitTests {
         f.session.tree.focusedPaneID = f.pane.id
         let active = f.pane.activeTabID
         try await f.ask(args)
-        #expect(f.question == nil && f.statuses == [.ok])
+        #expect(f.tab.remote?.notice == nil && f.statuses == [.ok])
         #expect(f.opened.count == 1 && f.lookups == 2)
         #expect(f.session.tree.focusedPaneID == f.pane.id && f.pane.activeTabID == active)
         let role: TerminalRole = lack.isOnlyWatched ? .observer : .controller
@@ -203,7 +203,7 @@ struct ProgramSplitTests {
             #expect(f.answers.last?.message == why)
         }
         #expect(f.statuses == [.failed, .failed])
-        #expect(f.question == nil)
+        #expect(f.tab.remote?.notice == nil)
         f.expectNothingOpened()
     }
 
@@ -224,7 +224,7 @@ struct ProgramSplitTests {
         f.requireSignIn()
         f.session.tree.focusedPaneID = f.pane.id
         try await f.ask(Self.right)
-        #expect(f.question == nil && f.store.remoteSignInTask == nil)
+        #expect(f.tab.remote?.notice == nil && f.store.remoteSignInTask == nil)
         #expect(try f.shown().role == "observer")
         let record = try #require(f.opened.first?.remoteBridge?.persistedRecord)
         #expect(record.role == .observer && record.agreedToControl)
@@ -240,7 +240,7 @@ struct ProgramSplitTests {
         let missing = fixture()
         try await missing.ask(Self.right)
         for f in [ended, local, missing] {
-            #expect(f.question == nil && f.answers.count == 1)
+            #expect(f.tab.remote?.notice == nil && f.answers.count == 1)
             #expect(f.answers.first?.status == .failed)
             f.expectNothingOpened()
         }
@@ -261,7 +261,7 @@ struct ProgramSplitTests {
         f.tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "asking", connection: .live(.observer)))
         await f.lookedUp()
         f.expectNothingOpened()
-        #expect(f.answers.isEmpty && f.question == nil)
+        #expect(f.answers.isEmpty && f.tab.remote?.notice == nil)
     }
 
     // MARK: - Beside other requests
@@ -288,7 +288,7 @@ struct ProgramSplitTests {
         #expect(f.answers.isEmpty)
         try f.send(Self.right)
         #expect(f.statuses == [.busy])
-        #expect(f.question == nil)
+        #expect(f.tab.remote?.notice == nil)
         f.offers.withdraw()
         await f.lookedUp()
         f.expectNothingOpened()
@@ -308,7 +308,7 @@ struct ProgramSplitTests {
         try await f.ask(Self.right.merging(["ids": F.ids("p\(limit)")]) { $1 })
         #expect(f.answers.last?.status == .failed)
         #expect(f.answers.last?.message == "too many new Panes and Tabs from this server; try again in 45 s")
-        #expect(f.opened.count == limit && f.question == nil)
+        #expect(f.opened.count == limit && f.tab.remote?.notice == nil)
         _ = await f.clock.advance(by: .seconds(45))
         try await f.ask(Self.right.merging(["ids": F.ids("p\(limit + 1)")]) { $1 })
         #expect(f.answers.last?.status == .ok)

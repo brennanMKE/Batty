@@ -9,8 +9,8 @@ nonisolated struct RemoteProgramRequestInboxTests {
     /// `#expect` can't call a mutating method on a property.
     private final class Box {
         private var inbox = RemoteProgramRequestInbox()
-        func add(id: String, body: String, requester: String?, wait: Int?, uptime: Duration) -> Bool { inbox.add(id: id, body: body, requester: requester, wait: wait, uptime: uptime) }
-        func proceed(id: String) -> (key: UUID, body: String, requester: String?, answerBy: Duration?)? { inbox.proceed(id: id) }
+        func add(id: String, body: String, wait: Int?, uptime: Duration) -> Bool { inbox.add(id: id, body: body, wait: wait, uptime: uptime) }
+        func proceed(id: String) -> (key: UUID, body: String, answerBy: Duration?)? { inbox.proceed(id: id) }
         func claim(_ key: UUID) -> Bool { inbox.claim(key) }
         func cancel(id: String) -> UUID? { inbox.cancel(id: id) }
         func answer(_ key: UUID) -> String? { inbox.answer(key) }
@@ -22,7 +22,7 @@ nonisolated struct RemoteProgramRequestInboxTests {
     private let inbox = Box()
 
     private func add(_ id: String, body: String = "{}", wait: Int? = 120, at seconds: Int = 0) -> Bool {
-        inbox.add(id: id, body: body, requester: "claude", wait: wait, uptime: .seconds(seconds))
+        inbox.add(id: id, body: body, wait: wait, uptime: .seconds(seconds))
     }
 
     /// Received, told to proceed and claimed.
@@ -39,7 +39,6 @@ nonisolated struct RemoteProgramRequestInboxTests {
         #expect(!inbox.claim(UUID()))
         let ready = try #require(inbox.proceed(id: "a"))
         #expect(ready.body == "first")
-        #expect(ready.requester == "claude")
         #expect(inbox.answer(ready.key) == nil)
         #expect(inbox.claim(ready.key))
     }

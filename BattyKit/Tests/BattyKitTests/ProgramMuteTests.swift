@@ -49,16 +49,6 @@ struct ProgramMuteTests {
         #expect(!mine.notificationsMuted && other.notificationsMuted)
     }
 
-    @Test func aMutedSessionStillShowsRequests() throws {
-        store.windows[0].selectedSessionID = mine.id
-        mine.tree.allPanes[0].activeTabID = tab.id
-        mine.notificationsMuted = true
-        store.programChangePreparer = ProgramChangeFixture.renaming(store)
-        try f.send(.projectCreate, ProgramChangeFixture.asking(), from: tab, to: store)
-        #expect(try f.offers(tab).offer != nil)
-        #expect(tab.remote?.notice != nil)
-    }
-
     @Test func aMutedSessionStillFiresReminders() throws {
         mine.notificationsMuted = true
         _ = try f.answer(.sessionRemind, ["text": .string("check the build"), "in": .string("30m")], from: tab, to: store)

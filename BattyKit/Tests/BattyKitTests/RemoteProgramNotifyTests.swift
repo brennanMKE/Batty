@@ -247,23 +247,4 @@ struct RemoteProgramNotifyTests {
         clock.now = start.addingTimeInterval(-86_400)
         #expect(model.admitNotification() == nil)
     }
-
-    @Test func anOpenQuestionDoesNotBlockIt() throws {
-        let tab = remoteTab()
-        defer { TerminalHostStore.shared.releaseTerminalView(forTabID: tab.id) }
-        let mine = session([localTab(), tab])
-        let store = makeStore([mine])
-        func receive(_ verb: ChannelVerb, _ args: [String: ChannelJSON]) throws -> ChannelAnswer? {
-            let request = try ChannelRequest.validate(try ChannelRequest(verb: verb.rawValue, args: args).encoded())
-            var sent: Data?
-            store.receiveProgramRequest(.success(request), from: tab.id, policy: .allow, requester: nil, mac: "Test MacBook") { sent = $0 }
-            return try sent.map { try ChannelAnswer.decode($0) }
-        }
-        store.programChangePreparer = ProgramChangeFixture.renaming(store)
-        #expect(try receive(.projectCreate, ProgramChangeFixture.asking()) == nil)
-        #expect(tab.remote?.requestOffers.isBusy == true)
-        #expect(try reply(receive(.notify, ["title": .string("Done")])).result == .recorded)
-        #expect(tab.remote?.requestOffers.isBusy == true)
-        #expect(mine.title == "Mine")
-    }
 }

@@ -106,7 +106,6 @@ struct GatewayBelfryRequestEndToEndTests {
             let other = fixture.session([fixture.localTab()], title: "Other")
             let store = fixture.store([other, session])
             store.windows[0].selectedSessionID = other.id
-            store.programChangePreparer = ProgramChangeFixture.renaming(store)
             store.wireProgramRequests(tab)
             stores.append(store)
             tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
@@ -121,7 +120,6 @@ struct GatewayBelfryRequestEndToEndTests {
             let tab = fixture.restoredTab(RemoteServerRef(pin: harness.target.pin, name: "loopback"), channel: harness.client, controls: controls)
             let session = fixture.session([fixture.localTab(), tab])
             let store = fixture.store([fixture.session([fixture.localTab()], title: "Other"), session])
-            store.programChangePreparer = ProgramChangeFixture.renaming(store)
             store.wireProgramRequests(tab)
             stores.append(store)
             controls.listens.open(pins: [harness.target.pin])
@@ -270,10 +268,16 @@ struct GatewayBelfryRequestEndToEndTests {
             return outcomes
         }
 
-        func offer(on tab: TabRuntime) async throws -> RemoteRequestOffer {
-            let offers = try #require(tab.remote).requestOffers
-            try #require(await Self.becomes { offers.offer != nil })
-            return try #require(offers.offer)
+        /// Sends a `terminal.show` that has no answer yet: the lookup it starts waits for `gate`.
+        func sendHeld(from tab: TabRuntime, in store: AppStateStore, connection: ClosableConnection? = nil) async throws
+            -> (outcomes: AsyncMailbox<RemoteChannelOutcome>, lookup: RemoteTerminalLookup, gate: AsyncMailbox<Result<GatewayReply, GatewayCallError>>) {
+            let calls = GatedGatewayCalls()
+            calls.answer("device", with: .success(.device(DeviceInfo(deviceName: "This Mac", keyHash: "cc33", permissions: ["controlOwn"]))))
+            store.remoteCalls = calls
+            let gate = calls.gate("terminals")
+            let outcomes = try send(.terminalShow, ["ids": .array([.string("t9")])], connection: connection)
+            try #require(await calls.received.next { $0.kind == "terminals" } != nil)
+            return (outcomes, try #require(tab.remote?.requestOffers.latestLookup), gate)
         }
     }
 
@@ -326,7 +330,6 @@ struct GatewayBelfryRequestEndToEndTests {
             })
         let file = { world.folder + "/" + $0 }
         let (tab, session, _) = try await world.showingTab()
-        let offers = try #require(tab.remote).requestOffers
         let donePath = file("done")
         let done = Task { await ChildProcessReadiness.waitForFIFOReady(at: donePath) }
 
@@ -334,7 +337,7 @@ struct GatewayBelfryRequestEndToEndTests {
         let handle = try FileHandle(forUpdating: URL(fileURLWithPath: file("go")))
         try handle.write(contentsOf: Data("go\n".utf8))
         #expect(await World.becomes { session.tree.allPanes.count == 2 }, "\(read("codes"))\(read("errors"))")
-        #expect(offers.offer == nil)
+        #expect(tab.remote?.notice == nil)
         let opened = try #require(session.tree.allPanes.flatMap(\.tabs).first { $0.remote != nil && $0.id != tab.id })
         opened.remoteBridge?.handleResize(TerminalGrid(columns: 101, rows: 33))
         #expect(await done.value)
@@ -360,7 +363,7 @@ struct GatewayBelfryRequestEndToEndTests {
         try handle.close()
         #expect(read("closed") == "close 0\n")
         #expect(session.tree.allPanes.flatMap(\.tabs).allSatisfy { $0.id != opened.id } && session.tree.allPanes.count == 1)
-        #expect(offers.offer == nil && tab.remote?.connection == .live(.controller))
+        #expect(tab.remote?.notice == nil && tab.remote?.connection == .live(.controller))
         opened.remoteBridge?.close()
         tab.remoteBridge?.close()
         await world.shutdown()
@@ -382,7 +385,6 @@ struct GatewayBelfryRequestEndToEndTests {
             })
         let file = { world.folder + "/" + $0 }
         let (tab, session, store) = try await world.showingTab()
-        let offers = try #require(tab.remote).requestOffers
         let donePath = file("done")
         let done = Task { await ChildProcessReadiness.waitForFIFOReady(at: donePath) }
         func read(_ name: String) -> String { (try? String(contentsOfFile: file(name), encoding: .utf8)) ?? "" }
@@ -402,7 +404,7 @@ struct GatewayBelfryRequestEndToEndTests {
         #expect(read("id") == "\(try #require(opened.remote?.terminalID))\n")
         #expect(store.bellFeed.entries.map(\.message) == ["test exited 3"])
         #expect(store.bellFeed.entries.first?.tabID == opened.id)
-        #expect(offers.offer == nil && session.tree.allPanes.count == 2)
+        #expect(tab.remote?.notice == nil && session.tree.allPanes.count == 2)
         opened.remoteBridge?.close()
         tab.remoteBridge?.close()
         await world.shutdown()
@@ -426,7 +428,6 @@ struct GatewayBelfryRequestEndToEndTests {
             })
         let file = { world.folder + "/" + $0 }
         let (tab, session, _) = try await world.showingTab()
-        let offers = try #require(tab.remote).requestOffers
         let donePath = file("done")
         let done = Task { await ChildProcessReadiness.waitForFIFOReady(at: donePath) }
         func read(_ name: String) -> String { (try? String(contentsOfFile: file(name), encoding: .utf8)) ?? "" }
@@ -445,7 +446,7 @@ struct GatewayBelfryRequestEndToEndTests {
         #expect(read("errors") == "batty: command exited 7\n")
         #expect(read("id") == "\(try #require(opened.remote?.terminalID))\n")
         #expect(pane.activeTabID == active)
-        #expect(offers.offer == nil && session.tree.allPanes.count == 1 && pane.tabs.count == count + 1)
+        #expect(tab.remote?.notice == nil && session.tree.allPanes.count == 1 && pane.tabs.count == count + 1)
         opened.remoteBridge?.close()
         tab.remoteBridge?.close()
         await world.shutdown()
@@ -480,42 +481,25 @@ struct GatewayBelfryRequestEndToEndTests {
         await world.shutdown()
     }
 
-    /// The first showing after a relaunch, with a question open. Belfry withdraws it when another
+    /// The first showing after a relaunch, with a request open. Belfry withdraws it when another
     /// stream takes control, also one of the same Tab.
     @Test func showingATabKeepsItsRequest() async throws {
         let world = try await World(attachesIfUncontrolled: true, tracksOutputOffsets: true)
         guard case .success = await world.harness.call(.info(world.harness.target)) else { throw EndToEndHarness.SetupError.notConnected }
-        let (tab, session, _) = try world.restoredTab()
+        let (tab, _, store) = try world.restoredTab()
         let remote = try #require(tab.remote)
         try #require(await World.becomes { remote.connection == .live(.controller) })
         let own = try #require(await world.harness.provider.attachments.next())
-        let outcomes = try world.send(.projectCreate, ProgramChangeFixture.asking())
-        let offer = try await world.offer(on: tab)
+        let (outcomes, _, gate) = try await world.sendHeld(from: tab, in: store)
         tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
         #expect(await world.harness.provider.attachments.next()?.role == .observer)
         // Sent once the history is drawn.
         #expect(await own.received.next { $0 == .resize(RemoteTerminalBridgeTests.grid) } != nil)
         #expect(own.role == .controller)
-        #expect(remote.requestOffers.offer?.id == offer.id)
         #expect(outcomes.buffered.isEmpty)
-        remote.requestOffers.allow(offer.id)
-        #expect(try answer(await outcomes.next()).status == .ok)
-        #expect(session.title == "Help Desk")
-        tab.remoteBridge?.close()
-        await world.shutdown()
-    }
-
-    @Test func aQuestionIsAnsweredOnAllow() async throws {
-        let world = try await World()
-        let (tab, session, store) = try await world.tab()
-        let outcomes = try world.send(.projectCreate, ProgramChangeFixture.asking())
-        let offer = try await world.offer(on: tab)
-        #expect(offer.requester != nil)
-        #expect(session.title == "Client work")
-        tab.remote?.requestOffers.allow(offer.id)
-        #expect(try answer(await outcomes.next()).status == .ok)
-        #expect(session.title == "Help Desk")
-        #expect(store.windows[0].selectedSession?.title == "Other")
+        gate.put(.success(.terminals([])))
+        let answer = try answer(await outcomes.next())
+        #expect(answer.status == .failed && answer.message == ChannelTerminalShow.notListedMessage)
         tab.remoteBridge?.close()
         await world.shutdown()
     }
@@ -528,7 +512,7 @@ struct GatewayBelfryRequestEndToEndTests {
         guard case .object(let fields) = try run.json else { throw CancellationError() }
         #expect(fields["changed"] == .bool(true) && fields["title"] == .string("Help Desk"), "\(run.output)")
         #expect(session.title == "Help Desk")
-        #expect(tab.remote?.requestOffers.offer == nil && tab.remote?.requestOffers.isBusy == false)
+        #expect(tab.remote?.notice == nil)
         #expect(store.windows[0].selectedSession?.title == "Other")
         tab.remoteBridge?.close()
         await world.shutdown()
@@ -562,44 +546,38 @@ struct GatewayBelfryRequestEndToEndTests {
         await world.shutdown()
     }
 
-    @Test func closingTheCallerWithdrawsTheQuestion() async throws {
+    @Test func closingTheCallerEndsTheLookup() async throws {
         let world = try await World()
-        let (tab, session, _) = try await world.tab()
+        let (tab, _, store) = try await world.tab()
         let connection = ClosableConnection()
-        let outcomes = try world.send(.projectCreate, ProgramChangeFixture.asking(), connection: connection)
-        _ = try await world.offer(on: tab)
+        let (outcomes, lookup, gate) = try await world.sendHeld(from: tab, in: store, connection: connection)
         connection.die()
-        let offers = try #require(tab.remote).requestOffers
-        #expect(await World.becomes { offers.offer == nil })
-        #expect(offers.pauseSeconds == 30)
-        #expect(session.title == "Client work")
+        // Ends only when the lookup is cancelled: the test's clock stands still.
+        await lookup.timer?.value
         #expect(await outcomes.next() == .unknown)
+        gate.put(.success(.terminals([])))
         tab.remoteBridge?.close()
         await world.shutdown()
     }
 
     @Test func aDroppedStreamAfterReceivedIsPending() async throws {
         let world = try await World()
-        let (tab, session, _) = try await world.tab()
-        let outcomes = try world.send(.projectCreate, ProgramChangeFixture.asking())
-        _ = try await world.offer(on: tab)
+        let (tab, _, store) = try await world.tab()
+        let (outcomes, _, gate) = try await world.sendHeld(from: tab, in: store)
         tab.remoteBridge?.close()
         #expect(await outcomes.next() == .pending)
-        #expect(session.title == "Client work")
+        gate.put(.success(.terminals([])))
         await world.shutdown()
     }
 
     @Test func losingControlIsPendingForTheCaller() async throws {
         let world = try await World()
-        let (tab, session, _) = try await world.tab()
-        let outcomes = try world.send(.projectCreate, ProgramChangeFixture.asking())
-        _ = try await world.offer(on: tab)
+        let (tab, _, store) = try await world.tab()
+        let (outcomes, lookup, gate) = try await world.sendHeld(from: tab, in: store)
         let handle = world.harness.client.openStream(target: world.harness.target, terminalID: "t1", role: .controller) { _ in }
         #expect(await outcomes.next() == .pending)
-        let offers = try #require(tab.remote).requestOffers
-        #expect(await World.becomes { offers.offer == nil })
-        #expect(offers.pauseSeconds == nil)
-        #expect(session.title == "Client work")
+        await lookup.timer?.value
+        gate.put(.success(.terminals([])))
         handle.close()
         tab.remoteBridge?.close()
         await world.shutdown()
@@ -659,7 +637,7 @@ struct GatewayBelfryRequestEndToEndTests {
         let again = try #require(try await world.command(["project", "create", "--from-session", "--name", "FamilyHelpDesk"]).next())
         #expect(again.exitCode == 4 && p.projects.count == 1)
         #expect(again.reports.contains { $0.contains("a Project with that name exists; nothing was saved") })
-        #expect(try p.shownCount == 0 && !#require(p.tab.remote).requestOffers.isBusy)
+        #expect(p.tab.remote?.notice == nil)
         p.tab.remoteBridge?.close()
         await world.shutdown()
     }
@@ -687,7 +665,7 @@ struct GatewayBelfryRequestEndToEndTests {
 
     private func remoteTabs(_ session: SessionRuntime) -> [TabRuntime] { session.tree.allPanes.flatMap(\.tabs).filter { $0.remote != nil } }
 
-    /// A command that ended without a question, and why.
+    /// A command that was refused, and why.
     private func expectRefused(_ run: World.Run?, _ why: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
         let run = try #require(run, sourceLocation: sourceLocation)
         #expect(run.exitCode == 4, sourceLocation: sourceLocation)
@@ -728,7 +706,7 @@ struct GatewayBelfryRequestEndToEndTests {
         #expect(again.exitCode == 0)
         #expect(try JSONDecoder().decode(ChannelTerminalsShown.self, from: Data(again.output.joined(separator: "\n").utf8))
             == ChannelTerminalsShown(terminals: [.init(terminalID: child.id, tabID: new.id, paneID: pane.id, role: "controller", isNew: false)]))
-        #expect(tab.remote?.requestOffers.offer == nil)
+        #expect(tab.remote?.notice == nil)
         new.remoteBridge?.close()
         tab.remoteBridge?.close()
         await world.shutdown()
@@ -740,7 +718,7 @@ struct GatewayBelfryRequestEndToEndTests {
         let child = try await world.create()
         try await world.harness.provider.terminate(child.id, by: ClientIdentity(deviceName: "Batty", keyHash: world.harness.gateway.pin.hex))
         try expectRefused(try await world.command(["terminal", "show", child.id]).next(), "that terminal has ended.")
-        #expect(tab.remote?.requestOffers.offer == nil && tab.remote?.notice == nil)
+        #expect(tab.remote?.notice == nil)
         #expect(remoteTabs(session).map(\.id) == [tab.id])
         tab.remoteBridge?.close()
         await world.shutdown()
@@ -759,7 +737,7 @@ struct GatewayBelfryRequestEndToEndTests {
         let runs = try world.command(["terminal", "show", child.id])
         guard permissions.contains(.observeOthers) else {
             try expectRefused(await runs.next(), "\(ChannelTerminalShow.notListedMessage). \(RemoteChannelTerminal.notListedHint)")
-            #expect(tab.remote?.requestOffers.offer == nil)
+            #expect(tab.remote?.notice == nil)
             tab.remoteBridge?.close()
             await world.shutdown()
             return

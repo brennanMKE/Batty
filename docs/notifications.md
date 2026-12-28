@@ -677,8 +677,7 @@ no banner, sound, decision record or AI summary.
 - Reading a restored row withdraws its banner from before the quit.
 - A row whose Tab didn't come back is dropped, except those of remote Tabs
   that a closed gate holds back (`HeldRemote.unread`), which are written again.
-- System rows (`BellFeedEntry.systemID`) aren't saved, and neither are the rows of
-  a remote program's question, which ends when Batty quits.
+- System rows (`BellFeedEntry.systemID`) aren't saved.
 - A text is cut to 1,000 characters in the file, which only the user can read
   (mode 0600), and leaves it with the next write (every 2 s) after it is read.
   Turning Keep terminals running off takes the unread rows out of the file, which is

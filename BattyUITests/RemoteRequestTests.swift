@@ -18,7 +18,6 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
         assertStatus("ok", of: try requests.waitForAnswer(to: requests.ask("session.rename", ["name": "Deploys"], requester: "deploy-bot")))
         XCTAssertTrue(BattyUITestHarness.sessionRow(named: "Deploys", in: app).waitForExistence(timeout: 10), "the Sidebar doesn't show the new name")
         XCTAssertEqual(BattyCLI.topology()?.session(before.id)?.name, "Deploys")
-        XCTAssertFalse(isMarked(app), "a rename shows a bubble")
         XCTAssertFalse(paneNotice(in: app).exists, "a rename shows a notice")
         keepScreenshot("renamed")
 
@@ -28,7 +27,7 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
         for (verb, arguments) in [("session.rename", ["name": "Later"]), ("id", [:]), ("terminal.show", Self.show)] as [(String, [String: any Sendable])] {
             assertStatus("off", of: try requests.waitForAnswer(to: requests.ask(verb, arguments)))
         }
-        XCTAssertFalse(isMarked(app), "a request is shown although the setting is Never")
+        XCTAssertFalse(paneNotice(in: app).exists, "a request is shown although the setting is Never")
         XCTAssertFalse(workerChip(in: app).exists, "a terminal opened although the setting is Never")
         XCTAssertEqual(BattyCLI.topology()?.session(before.id)?.name, "Deploys")
         choose("Allow", in: picker, app: app)
@@ -38,56 +37,6 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
     @MainActor
     private func paneNotice(in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'pane-notice.'")).firstMatch
-    }
-
-    // MARK: - Keys and typing
-
-    /// Text typed as the request arrives, a Return in the question, and text typed after a click
-    /// back into the terminal.
-    @MainActor
-    func testKeysAnswerNothingAndTypingReachesTheTerminal() throws {
-        throw XCTSkip("Nothing asks this question since #1339 phase C; phase D removes it and this test.")
-    }
-
-    @MainActor
-    private func keysAnswerNothing() throws {
-        let app = try launchWithAskingTab()
-        defer { app.terminate() }
-
-        app.typeText("before-")
-        let id = try requests.ask("terminal.show", Self.show)
-        app.typeText("while-it-arrives-")
-        waitForMark(in: app)
-        app.typeText("with-the-mark-up")
-        assertTyped("before-while-it-arrives-with-the-mark-up")
-
-        clickTerminal(in: app)
-        app.typeText("-after-a-click")
-        assertTyped("with-the-mark-up-after-a-click")
-        XCTAssertTrue(isMarked(app))
-
-        clickBubble(in: app)
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
-        try requests.settle()
-        XCTAssertTrue(allow(in: app).exists, "Return closed the question")
-        XCTAssertNil(requests.answer(to: id), "Return answered the question")
-
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-        waitForNoQuestion(in: app)
-        XCTAssertTrue(isMarked(app), "Escape took the request away")
-        XCTAssertNil(requests.answer(to: id), "Escape answered the question")
-
-        clickTerminal(in: app)
-        app.typeText("closed-again")
-        assertTyped("closed-again")
-
-        // The other way to the question.
-        reviewFromTheTabsMenu(in: app)
-        decline(in: app).click()
-        assertStatus("declined", of: try requests.waitForAnswer(to: id))
-        waitForNoQuestion(in: app)
-        waitForMark(false, in: app)
-        XCTAssertFalse(workerChip(in: app).exists, "Don't Allow opened the terminal")
     }
 
     // MARK: - Another terminal
@@ -116,7 +65,6 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
         XCTAssertEqual(after.firstIndex { !tabs.contains($0) }, index + 1, "the new Tab isn't next to the asking one")
         XCTAssertGreaterThan(workerChip(in: app).frame.minX, askingChip(in: app).frame.minX)
         XCTAssertEqual(try front(), before, "the new Tab took the front")
-        XCTAssertFalse(isMarked(app), "a shown terminal leaves a bubble")
         XCTAssertFalse(paneNotice(in: app).exists, "a shown terminal leaves a notice")
         keepScreenshot("shown")
 

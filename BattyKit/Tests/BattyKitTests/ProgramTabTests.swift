@@ -28,7 +28,7 @@ struct ProgramTabTests {
         let f = fixture(Self.pane())
         let bells = f.store.bellFeed.entries.count
         try await f.askForTab()
-        #expect(f.question == nil)
+        #expect(f.tab.remote?.notice == nil)
         #expect(f.statuses == [.ok])
         let opened = try #require(f.opened.first)
         #expect(f.opened.count == 1 && f.session.tree.allPanes.count == 1)
@@ -129,7 +129,7 @@ struct ProgramTabTests {
         })
         f.pane.activeTabID = f.before.id
         try await f.askForTab()
-        #expect(f.question == nil && f.statuses == [.ok])
+        #expect(f.tab.remote?.notice == nil && f.statuses == [.ok])
         #expect(f.pane.activeTabID == f.before.id)
         #expect(f.pane.tabs.map { $0.remote?.terminalID } == [nil, "asking", "theirs", nil])
         #expect(f.opened.first?.remoteBridge?.persistedRecord?.role == (lack.isOnlyWatched ? .observer : .controller))
@@ -139,7 +139,7 @@ struct ProgramTabTests {
         let f = fixture(Self.pane())
         f.requireSignIn()
         try await f.askForTab()
-        #expect(f.question == nil && f.store.remoteSignInTask == nil)
+        #expect(f.tab.remote?.notice == nil && f.store.remoteSignInTask == nil)
         #expect(try f.shown().role == "observer")
         #expect(f.pane.activeTabID == f.opened.first?.id)
     }
@@ -164,7 +164,7 @@ struct ProgramTabTests {
         try await f.askForTab("p\(limit)")
         #expect(f.answers.last?.status == .failed)
         #expect(f.answers.last?.message == "too many new Panes and Tabs from this server; try again in 60 s")
-        #expect(f.opened.count == limit && f.question == nil)
+        #expect(f.opened.count == limit && f.tab.remote?.notice == nil)
 
         let g = fixture(Self.pane())
         for index in 0..<RemoteRequestOffers.splitLimit {
@@ -183,7 +183,7 @@ struct ProgramTabTests {
             let f = fixture(Self.pane())
             f.pane.activeTabID = f.before.id
             try await f.ask(args)
-            #expect(f.question == nil && f.statuses == [.ok])
+            #expect(f.tab.remote?.notice == nil && f.statuses == [.ok])
             #expect(f.opened.count == 1 && f.pane.activeTabID == f.before.id)
         }
     }

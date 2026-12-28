@@ -9,7 +9,7 @@ nonisolated enum RemoteProgramRequestPolicy: String, CaseIterable, Sendable {
     case never
 
     enum Decision: Sendable, Equatable {
-        case answer, perform, ask, refuse
+        case answer, perform, refuse
     }
 
     static let `default`: RemoteProgramRequestPolicy = .allow
@@ -18,8 +18,7 @@ nonisolated enum RemoteProgramRequestPolicy: String, CaseIterable, Sendable {
         switch (self, kind) {
         case (.allow, .tell): .answer
         case (.allow, .edit), (.allow, .show): .perform
-        case (.allow, .change): .ask
-        case (.never, .tell), (.never, .edit), (.never, .show), (.never, .change): .refuse
+        case (.never, .tell), (.never, .edit), (.never, .show): .refuse
         }
     }
 }

@@ -17,8 +17,6 @@ final class ProgramProjectFixture {
     let mine: SessionRuntime
     let other: SessionRuntime
     let store: AppStateStore
-    /// Drafts handed to the Project Editor, which must never happen.
-    private(set) var shownCount = 0
 
     var projects: [Project] { store.projectStore.projects }
 
@@ -33,7 +31,8 @@ final class ProgramProjectFixture {
         other = world.session()
         world.testDefaults.defaults.set(true, forKey: SettingsPreference.remoteTerminalsEnabledKey)
         world.testDefaults.defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
-        store = world.appStore(sessions: [other, mine], featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: true))
+        store = world.appStore(sessions: [other, mine], featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: true),
+                               data: FakeRemoteData())
         store.isBattyActiveProvider = { false }
         store.nameSuggester = nil
         let directory = RemoteServerDirectory(
@@ -45,10 +44,6 @@ final class ProgramProjectFixture {
         store.remoteServerDirectory = directory
         store.windows[0].selectedSessionID = other.id
         f.dress(mine, in: store)
-        store.showProgramDraft = { [unowned self] _, _, review in
-            shownCount += 1
-            review.end(.closed)
-        }
         if live != nil { store.wireProgramRequests(tab) }
     }
 
@@ -75,14 +70,12 @@ final class ProgramProjectFixture {
     func send(_ verb: ChannelVerb, _ args: [String: ChannelJSON]) throws {
         let args = verb == .projectCreate ? args.merging(["from-session": .bool(true)]) { $1 } : args
         try f.send(verb, args, from: tab, to: store)
-        #expect(try f.offers(tab).offer == nil && !f.offers(tab).isBusy)
     }
 
-    /// Sends a request and gives its answer, which comes without a question and without the editor.
+    /// Sends a request and gives its answer, which comes without a click and without a notice.
     @discardableResult
     func answer(_ verb: ChannelVerb, _ args: [String: ChannelJSON]) async throws -> (status: ChannelStatus, project: ChannelProject?, answer: ChannelAnswer) {
         let answer = try await f.answer(after: { try send(verb, args) })
-        #expect(shownCount == 0)
         #expect(tab.remote?.notice == nil && store.bellFeed.entries.isEmpty)
         return (answer.status, answer.result(as: ChannelProject.self), answer)
     }

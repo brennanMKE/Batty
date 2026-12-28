@@ -133,67 +133,6 @@ struct RemoteTabModelLinkRequestTests {
         #expect(model.pendingLinkOffer == nil)
     }
 
-    // MARK: Beside a Show or Change request
-
-    private func ask(_ model: RemoteTabModel) {
-        let change = PreparedProgramChange(
-            question: RemoteRequestQuestion(sessionID: UUID(), title: "Change", rows: [], action: .allow),
-            perform: { $0(.ok(nil, message: nil)) })
-        model.requestOffers.ask(requestID: UUID(), serverName: "gordon", requester: nil, change: change, prepare: { .change(change) }, answer: { _ in })
-    }
-
-    @Test func aLinkIsDeclinedWhileAQuestionIsOpen() throws {
-        let model = model(policy: .ask)
-        ask(model)
-        model.openRequestQuestion()
-        let question = try #require(model.chipQuestion)
-        var answers: [RemoteLinkAnswer] = []
-        model.receiveLinkRequest(request()) { answers.append($0) }
-        #expect(answers == [.declined])
-        #expect(model.pendingLinkOffer == nil)
-        #expect(model.chipQuestion == question)
-    }
-
-    @Test func aLinkIsOfferedBesideAMark() throws {
-        let model = model(policy: .ask)
-        ask(model)
-        var answers: [RemoteLinkAnswer] = []
-        model.receiveLinkRequest(request()) { answers.append($0) }
-        #expect(model.chipQuestion == .link(try #require(model.pendingLinkOffer)))
-        #expect(model.requestOffers.offer != nil)
-        model.dismissChipQuestion(try #require(model.chipQuestion))
-        #expect(answers == [.declined])
-        #expect(model.requestOffers.offer != nil)
-        #expect(model.chipQuestion == nil)
-    }
-
-    @Test func aRequestDoesNotReplaceALinkOffer() {
-        let model = model(policy: .ask)
-        var answers: [RemoteLinkAnswer] = []
-        model.receiveLinkRequest(request()) { answers.append($0) }
-        let question = model.chipQuestion
-        ask(model)
-        #expect(model.requestOffers.offer != nil)
-        #expect(model.chipQuestion == question)
-        #expect(question != nil)
-        #expect(answers.isEmpty)
-    }
-
-    @Test func aQuestionCannotOpenOverALinkOffer() throws {
-        let model = model(policy: .ask)
-        model.receiveLinkRequest(request()) { _ in }
-        ask(model)
-        model.openRequestQuestion()
-        #expect(!model.requestOffers.isQuestionOpen)
-        resolve(model, open: false)
-        #expect(model.chipQuestion == nil)
-        model.openRequestQuestion()
-        #expect(model.chipQuestion == .request(try #require(model.requestOffers.offer)))
-        model.dismissChipQuestion(try #require(model.chipQuestion))
-        #expect(model.chipQuestion == nil)
-        #expect(model.requestOffers.offer != nil)
-    }
-
     @Test func resolvingTwiceAnswersOnce() throws {
         let model = model(policy: .ask)
         var answers: [RemoteLinkAnswer] = []
@@ -216,11 +155,9 @@ struct RemoteTabModelLinkRequestTests {
         model.receiveLinkRequest(request("same", "https://example.com/second")) { answers.append("second \($0)") }
         let second = try #require(model.pendingLinkOffer)
         #expect(first.id != second.id)
-        #expect(RemoteChipQuestion.link(first).id != RemoteChipQuestion.link(second).id)
 
         model.resolveLinkOffer(first.id, open: true)
         model.resolveLinkOffer(first.id, open: false)
-        model.dismissChipQuestion(.link(first))
         #expect(answers == ["first declined"])
         #expect(opener.opened.isEmpty)
         #expect(model.pendingLinkOffer == second)
@@ -228,18 +165,6 @@ struct RemoteTabModelLinkRequestTests {
         model.resolveLinkOffer(second.id, open: true)
         #expect(answers == ["first declined", "second opened"])
         #expect(opener.opened == [URL(string: "https://example.com/second")!])
-    }
-
-    @Test func aLinkPopoverClosingLateLeavesAnOpenQuestionAlone() throws {
-        let model = model(policy: .ask)
-        model.receiveLinkRequest(request()) { _ in }
-        let link = try #require(model.chipQuestion)
-        ask(model)
-        resolve(model, open: false)
-        model.openRequestQuestion()
-        let question = try #require(model.chipQuestion)
-        model.dismissChipQuestion(link)
-        #expect(model.chipQuestion == question)
     }
 
     @Test func closingTheTabWhileAskingDeclines() async {

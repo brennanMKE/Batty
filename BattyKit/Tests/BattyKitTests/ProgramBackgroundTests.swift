@@ -45,7 +45,7 @@ struct ProgramBackgroundTests {
         let count = f.answers.count
         let answer = try await f.answer(after: { try f.send(.backgroundApply, args, from: tab, to: store) })
         #expect(f.answers.count == count + 1)
-        #expect(try f.question(tab) == nil)
+        #expect(tab.remote?.notice == nil)
         return answer
     }
 
@@ -305,7 +305,7 @@ struct ProgramBackgroundTests {
         let fetches = world.catalogFetcher.requests.count
         try f.send(.backgroundApply, Self.red.merging(more) { $1 }, from: tab, to: store)
         #expect(await world.catalogFetcher.waitForRequests(fetches + 1))
-        #expect(try !f.offers(tab).isBusy && f.answers.isEmpty)
+        #expect(f.answers.isEmpty)
     }
 
     /// The next change of `session`'s background, as an event.

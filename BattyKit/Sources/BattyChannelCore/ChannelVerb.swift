@@ -37,8 +37,6 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
         /// Shows terminals of the server beside the asking one, and takes control from nobody; done
         /// without asking.
         case show
-        /// Asks. No verb does this any more.
-        case change
     }
 
     public var kind: Kind {

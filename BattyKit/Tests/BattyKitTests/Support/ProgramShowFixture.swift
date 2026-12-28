@@ -26,14 +26,10 @@ final class ProgramShowFixture {
     let session: SessionRuntime
     let front: SessionRuntime
     let store: AppStateStore
-    /// Sends `terminal.show` to the question, where no request leads any more. Goes with its code.
-    let asksTheUser: Bool
     private(set) var answers: [ChannelAnswer] = []
     private(set) var bytes: [Data] = []
 
-    init(server: RemoteServerRef = server, data: any RemoteDataSubscribing = GatewayRemoteData.shared, asksTheUser: Bool = false,
-         remoteViews: Bool = false) {
-        self.asksTheUser = asksTheUser
+    init(server: RemoteServerRef = server, data: any RemoteDataSubscribing = GatewayRemoteData.shared, remoteViews: Bool = false) {
         func local() -> TabRuntime { TabRuntime(workingDirectory: "/Users/me", hostBridgeFactory: .disabled) }
         var spec = RemoteTabSpec(server: server, request: .attach(terminalID: "asking", role: .controller), channel: channel, clock: clock)
         spec.acceptsProgramRequests = true
@@ -105,7 +101,6 @@ final class ProgramShowFixture {
     // MARK: - Asking
 
     var offers: RemoteRequestOffers { tab.remote!.requestOffers }
-    var question: RemoteRequestQuestion? { offers.offer?.question }
     var statuses: [ChannelStatus] { answers.map(\.status) }
     var pane: PaneRuntime { session.tree.allPanes[0] }
     /// The Tabs of this Session that weren't there at first.
@@ -131,21 +126,7 @@ final class ProgramShowFixture {
 
     @discardableResult
     func send(_ request: ValidatedChannelRequest, policy: RemoteProgramRequestPolicy = .allow) throws -> UUID {
-        if asksTheUser, case .terminalShow(let show) = request.action {
-            store.askTheUser(show, requestID: request.id, requester: "claude", at: try #require(store.controllingLocation(ofTab: tab.id))) { [weak self] reply in
-                let answer: ChannelAnswer = switch reply {
-                case .outcome(.ok(let result, let message)): .init(id: request.id, status: .ok, result: result, message: message)
-                case .outcome(.failed(let why)): .init(id: request.id, status: .failed, message: why)
-                case .outcome(.declined): .init(id: request.id, status: .declined)
-                case .busy: .init(id: request.id, status: .busy)
-                case .off: .init(id: request.id, status: .off)
-                }
-                self?.bytes.append((try? answer.encoded()) ?? Data())
-                self?.answers.append(answer)
-            }
-            return request.id
-        }
-        store.receiveProgramRequest(.success(request), from: tab.id, policy: policy, requester: "claude", mac: "Test MacBook") { [weak self] data in
+        store.receiveProgramRequest(.success(request), from: tab.id, policy: policy, mac: "Test MacBook") { [weak self] data in
             guard let answer = try? ChannelAnswer.decode(data) else {
                 Issue.record("unreadable answer")
                 return
@@ -165,7 +146,7 @@ final class ProgramShowFixture {
         }
     }
 
-    /// Up to the answer, or the question.
+    /// Up to the answer.
     func ask(_ args: [String: ChannelJSON] = [:]) async throws {
         try send(args)
         await lookedUp()
@@ -176,13 +157,6 @@ final class ProgramShowFixture {
         try send(Self.tabRequest(id, background: background))
         await lookedUp()
     }
-
-    func allow() async throws {
-        offers.allow(try #require(offers.offer).id)
-        await lookedUp()
-    }
-
-    func decline() throws { offers.decline(try #require(offers.offer).id) }
 
     static func ids(_ ids: String...) -> ChannelJSON { .array(ids.map { .string($0) }) }
 
@@ -200,14 +174,6 @@ final class ProgramShowFixture {
         #expect(result.changed == result.terminals.contains { $0.state == "opened" })
         return result.terminals
     }
-
-    /// The rows of the block at `index`, by label.
-    func block(_ index: Int) -> [String: String] {
-        guard let groups = question?.groups, groups.indices.contains(index) else { return [:] }
-        return Dictionary(groups[index].rows.map { ($0.label, $0.after) }, uniquingKeysWith: { $0 + $1 })
-    }
-
-    func row(_ label: String) -> String? { question?.rows.first { $0.label == label }?.after }
 
     /// A Tab in the other Session that controls the terminal.
     @discardableResult

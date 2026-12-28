@@ -165,7 +165,7 @@ struct ProgramCloseTests {
         opened.remote?.apply(RemoteTerminalSnapshot(terminalID: "theirs", connection: .live(.controller)))
         let bells = f.store.bellFeed.entries.count, lookups = f.lookups
         #expect(try close(f))
-        #expect(f.question == nil && f.store.windows[0].pendingCloseRequest == nil)
+        #expect(f.tab.remote?.notice == nil && f.store.windows[0].pendingCloseRequest == nil)
         #expect(f.store.bellFeed.entries.count == bells && f.lookups == lookups)
     }
 }

@@ -199,16 +199,6 @@ final class HostLayoutUnreadTests {
         #expect(try saved(b.store).unread == nil)
     }
 
-    /// Nobody waits for the answer after a relaunch.
-    @Test func aProgramsQuestionIsNotSaved() throws {
-        let b = try before()
-        #expect(b.store.recordProgramQuestion(tabID: b.tab.id, message: "A program asks") != nil)
-        #expect(b.store.bellFeed.unseenCount == 1)
-        #expect(try saved(b.store).unread == nil)
-        b.store.recordCLINotification(tabID: b.tab.id, title: "done", body: nil, playSound: false)
-        #expect(try relaunched(b.store).bellFeed.entries.map(\.message) == ["done"])
-    }
-
     @Test func aMutedSessionsOldRowComesBack() throws {
         let b = try before()
         b.store.recordCLINotification(tabID: b.tab.id, title: "old", body: nil, playSound: false)

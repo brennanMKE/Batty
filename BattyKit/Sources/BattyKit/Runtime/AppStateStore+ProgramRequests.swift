@@ -15,16 +15,11 @@ enum ProgramChangePreparation {
     case unchanged(ChannelJSON?)
     /// It can't be done now. Why, in Batty's words: never anything the program didn't send.
     case failed(String)
-    /// Done at once, without a question.
     case perform(ProgramChangePerformer)
-    /// Done after the user agrees.
-    case change(PreparedProgramChange)
 }
 
 /// Calls back once: at once, or when a picture has been downloaded.
 typealias ProgramChangePerformer = @MainActor (@escaping @MainActor (RemoteRequestOutcome) -> Void) -> Void
-
-typealias ProgramChangePreparer = @MainActor (ChannelAction, WindowRuntime.BellLocation) -> ProgramChangePreparation
 
 /// Answers requests from programs in remote terminals. The server is untrusted: an answer covers
 /// only the Session of the Tab the request arrived on, and is built field by field, so nothing
@@ -85,19 +80,17 @@ extension AppStateStore {
             }
             receiveProgramRequest(
                 request.message, from: tab.id, key: request.key,
-                policy: RemoteHostRequestPolicyStore.programPolicy(pin: pin, defaults: preferences),
-                requester: request.requester
+                policy: RemoteHostRequestPolicyStore.programPolicy(pin: pin, defaults: preferences)
             ) { [weak bridge] data in bridge?.answerProgramRequest(request.key, data) }
-        case .cancelled(let key, let reason):
-            cancelProgramRequest(id: key, from: tab.id, reason: reason)
+        case .cancelled(let key):
+            cancelProgramRequest(id: key, from: tab.id)
         case .withdrawn:
             tab.remote?.requestOffers.withdraw()
         }
     }
 
-    /// Takes a request that arrived on `tabID`'s stream. A Show verb is done at once, and so is an
-    /// Edit verb, unless its preparation says that the user has to agree, which none does. Then it is
-    /// offered on that Tab. Everything else is answered at once.
+    /// Takes a request that arrived on `tabID`'s stream. Every verb is done or answered without a
+    /// question.
     /// `answer` runs at most once, and never when nothing may be sent; the bridge may have answered
     /// by then. `key` is what `cancelProgramRequest` names it by; without one, the request's own
     /// id. Event-origin only.
@@ -106,14 +99,11 @@ extension AppStateStore {
         from tabID: UUID,
         key: UUID? = nil,
         policy: RemoteProgramRequestPolicy,
-        requester: String?,
         mac: String = ServerShortName.thisMacName(),
-        prepare: ProgramChangePreparer? = nil,
         answer: @escaping @MainActor (Data) -> Void
     ) {
         guard case .success(let validated) = request,
-              case let decision = policy.decision(for: validated.action.verb.kind),
-              decision == .ask || decision == .perform,
+              policy.decision(for: validated.action.verb.kind) == .perform,
               let location = controllingLocation(ofTab: tabID),
               let remote = location.tab.remote
         else {
@@ -152,57 +142,18 @@ extension AppStateStore {
         default: break
         }
 
-        let prepare = prepare ?? programChangePreparer ?? { [weak self] action, location in
-            self?.prepareProgramChange(action, at: location) ?? .unsupported
-        }
-        let change: PreparedProgramChange
-        switch Self.preparation(of: validated, at: location, pin: remote.server.pin, prepare) {
-        case .unsupported: return send(.unsupported)
-        case .invalid(let field): return send(.invalid, field: field)
-        case .unchanged(let result): return send(.ok, result: result)
-        case .failed(let why): return send(.failed, message: why)
-        case .perform(let perform) where decision == .perform:
+        switch preparation(of: validated, at: location, pin: remote.server.pin) {
+        case .unsupported: send(.unsupported)
+        case .invalid(let field): send(.invalid, field: field)
+        case .unchanged(let result): send(.ok, result: result)
+        case .failed(let why): send(.failed, message: why)
+        case .perform(let perform):
             if let seconds = admitProgramChange(verb, pin: remote.server.pin, clock: remote.requestOffers.clock) {
                 let what = verb.savesProject ? "Projects saved" : "changes"
                 return send(.failed, message: "too many \(what) from this server; try again in \(seconds) s")
             }
-            return perform { pass(.outcome($0)) }
-        case .change(let prepared):
-            if let reply = remote.requestOffers.refusalToAsk { return pass(reply) }
-            change = prepared
-        // So that no verb that asks is done without a question by mistake.
-        case .perform: return send(.unsupported)
+            perform { pass(.outcome($0)) }
         }
-
-        // Every way of closing a Tab releases its terminal view, so no answer outlives it.
-        let offers = remote.requestOffers
-        let release = TerminalHostStore.shared.addReleaseObserver(forTabID: tabID) { [weak offers] in
-            offers?.withdraw()
-        }
-        let isOffered = offers.ask(
-            requestID: key ?? validated.id, serverName: remote.server.name, requester: requester, change: change,
-            prepare: { [weak self] in
-                // Finds the Tab again, since it may be in another Session by now.
-                guard let location = self?.controllingLocation(ofTab: tabID), let pin = location.tab.remote?.server.pin
-                else { return .gone(nil) }
-                return switch Self.preparation(of: validated, at: location, pin: pin, prepare) {
-                case .change(let change): .change(change)
-                case .unchanged(let result): .done(result)
-                case .failed(let why): .gone(why)
-                case .invalid, .unsupported, .perform: .gone(nil)
-                }
-            },
-            onEnd: { [weak remote] in
-                TerminalHostStore.shared.removeReleaseObserver(release)
-                remote?.hideRequestNotice()
-            },
-            answer: { pass($0) })
-        guard isOffered else {
-            TerminalHostStore.shared.removeReleaseObserver(release)
-            return
-        }
-        logger.info("program request: verb=\(verb.rawValue, privacy: .public) tab=\(tabID, privacy: .public) offered")
-        remote.requestArrived(isShowing: isShowing(location))
     }
 
     /// Belfry lets a terminal's programs send 20 requests a minute. This holds also for a server
@@ -213,7 +164,7 @@ extension AppStateStore {
     /// Inside the limit above: each one writes the Projects file, and can sync.
     static let programProjectSaveLimit = 10
 
-    /// Counts a change without a question, or returns the seconds until the server may make one.
+    /// Counts a change, or returns the seconds until the server may make one.
     private func admitProgramChange(_ verb: ChannelVerb, pin: String, clock: any SchedulingClock) -> Int? {
         let now = clock.uptime
         func recent(_ times: [Duration]?) -> [Duration] { (times ?? []).filter { now - $0 < Self.programChangeWindow } }
@@ -231,27 +182,21 @@ extension AppStateStore {
     }
 
     /// The request was withdrawn before it had an answer.
-    func cancelProgramRequest(id: UUID, from tabID: UUID, reason: RemoteProgramRequestWithdrawal = .byProgram) {
-        let offers = windows.lazy.compactMap { $0.locate(tabID: tabID) }.first?.tab.remote?.requestOffers
-        switch reason {
-        case .byProgram: offers?.cancel(requestID: id)
-        case .controlMoved: offers?.cancel(requestID: id, byProgram: false)
-        case .timedOut: offers?.forgetProgram(requestID: id)
-        }
+    func cancelProgramRequest(id: UUID, from tabID: UUID) {
+        windows.lazy.compactMap { $0.locate(tabID: tabID) }.first?.tab.remote?.requestOffers.cancel(requestID: id)
     }
 
-    /// Call when the setting changes. An offer already on screen ends when it becomes Never.
+    /// Call when the setting changes. A request still being looked up ends when it becomes Never.
     func programPolicyChanged(pin: String, policy: RemoteProgramRequestPolicy) {
         guard policy == .never else { return }
         for tab in remoteTabs() where tab.remote?.server.pin == pin { tab.remote?.requestOffers.turnOff() }
     }
 
-    private static func preparation(
-        of request: ValidatedChannelRequest, at location: WindowRuntime.BellLocation, pin: String,
-        _ prepare: ProgramChangePreparer
+    private func preparation(
+        of request: ValidatedChannelRequest, at location: WindowRuntime.BellLocation, pin: String
     ) -> ProgramChangePreparation {
-        if let field = foreignField(of: request, at: location, pin: pin) { return .invalid(field) }
-        return prepare(request.action, location)
+        if let field = Self.foreignField(of: request, at: location, pin: pin) { return .invalid(field) }
+        return prepareProgramChange(request.action, at: location)
     }
 
     private static func foreignField(
@@ -267,11 +212,6 @@ extension AppStateStore {
               location.tab.remote?.connection == .live(.controller)
         else { return nil }
         return location
-    }
-
-    func isShowing(_ location: WindowRuntime.BellLocation) -> Bool {
-        location.pane.activeTabID == location.tab.id && !location.pane.isHidden
-            && windows.contains { $0.selectedSessionID == location.session.id }
     }
 
     private func programAnswer(

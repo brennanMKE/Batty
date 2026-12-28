@@ -79,7 +79,7 @@ extension HostLayoutSnapshot.Unread {
         var unread = Self()
         if let window = windows.first {
             let feed = window.bellFeed
-            unread.bells = feed.entries.filter { !$0.seen && $0.tabID != BellFeedEntry.systemID && !feed.questionIDs.contains($0.id) }
+            unread.bells = feed.entries.filter { !$0.seen && $0.tabID != BellFeedEntry.systemID }
                 .map(HostLayoutSnapshot.Bell.init)
             unread.reminders = window.firedReminders.items.filter { !$0.seen }.map(HostLayoutSnapshot.DueReminder.init)
         }

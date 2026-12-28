@@ -49,7 +49,7 @@ nonisolated struct RemoteRequestFolder {
         return try XCTUnwrap(answer(to: id), "no answer to the program", file: file, line: line)
     }
 
-    /// Sends one more request, which Batty answers without asking, and waits for the answer: by
+    /// Sends one more request and waits for the answer: by
     /// then it has dealt with everything sent before.
     func settle(file: StaticString = #filePath, line: UInt = #line) throws {
         let answer = try waitForAnswer(to: ask("id"), file: file, line: line)
@@ -69,7 +69,6 @@ nonisolated class RemoteRequestUITestCase: ProjectsUITestCase {
     static let worker = "uitest-worker"
     /// `UITestGatewayFixture.pin(for: .requests)`.
     static let pin = String(repeating: "5", count: 64)
-    static let mark = "A program on UITest Server is asking for permission"
 
     var requests: RemoteRequestFolder!
 
@@ -113,56 +112,17 @@ nonisolated class RemoteRequestUITestCase: ProjectsUITestCase {
     }
 
     @MainActor
-    func isMarked(_ app: XCUIApplication) -> Bool {
-        askingChip(in: app).label.contains(Self.mark)
-    }
-
-    @MainActor
-    func waitForMark(_ expected: Bool = true, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(waitFor({ self.isMarked(app) == expected }, timeout: 10),
-                      expected ? "the Tab doesn't say that a program asks" : "the Tab still says that a program asks", file: file, line: line)
-    }
-
-    /// Where the bubble is: a chip is one accessibility element, so it has no element of its own.
-    /// Its leading inset, the unread dot's place and the space after it, then half of 14 points.
-    @MainActor
-    func clickBubble(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let chip = askingChip(in: app)
-        chip.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 29, dy: 0)).click()
-        XCTAssertTrue(allow(in: app).waitForExistence(timeout: 10), "a click on the bubble didn't open the question", file: file, line: line)
-    }
-
-    @MainActor
-    func reviewFromTheTabsMenu(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        askingChip(in: app).rightClick()
-        let item = app.menuItems["tab-context.review-request"].firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "no Review Request… in the Tab's menu", file: file, line: line)
-        item.click()
-        XCTAssertTrue(allow(in: app).waitForExistence(timeout: 10), "Review Request… didn't open the question", file: file, line: line)
-    }
-
-    /// Clicks into the terminal that shows and returns it.
-    @MainActor
-    func clickTerminal(in app: XCUIApplication) {
-        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'pane-terminal.'")).firstMatch.click()
-    }
-
-    @MainActor
     func assertTyped(_ text: String, in terminal: String = asking, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(waitFor({ self.requests.typed(in: terminal).contains(text) }, timeout: 10),
                       "\(terminal) got \(requests.typed(in: terminal).debugDescription), not \(text)", file: file, line: line)
     }
 
-    // MARK: - The question
+    // MARK: - The question about a link
 
     @MainActor
-    private func button(_ name: String, prefix: String = "remote-request.", in app: XCUIApplication) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", prefix, ".\(name)")).firstMatch
+    func openLink(in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'remote-link-offer.' AND identifier ENDSWITH '.open'")).firstMatch
     }
-
-    @MainActor func allow(in app: XCUIApplication) -> XCUIElement { button("allow", in: app) }
-    @MainActor func decline(in app: XCUIApplication) -> XCUIElement { button("decline", in: app) }
-    @MainActor func openLink(in app: XCUIApplication) -> XCUIElement { button("open", prefix: "remote-link-offer.", in: app) }
 
     /// Every text of the open question, rows included.
     @MainActor
@@ -171,19 +131,6 @@ nonisolated class RemoteRequestUITestCase: ProjectsUITestCase {
             [element.label, element.value as? String ?? ""].filter { !$0.isEmpty } + element.children.flatMap(texts)
         }
         return (try? app.popovers.firstMatch.snapshot()).map(texts) ?? []
-    }
-
-    @MainActor
-    func assertQuestion(shows expected: [String], in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let texts = questionTexts(in: app)
-        for text in expected {
-            XCTAssertTrue(texts.contains(text), "the question doesn't show \(text): \(texts)", file: file, line: line)
-        }
-    }
-
-    @MainActor
-    func waitForNoQuestion(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(waitFor({ !self.allow(in: app).exists }, timeout: 10), "the question is still open", file: file, line: line)
     }
 
     func assertStatus(_ status: String, of answer: [String: Any], file: StaticString = #filePath, line: UInt = #line) {
