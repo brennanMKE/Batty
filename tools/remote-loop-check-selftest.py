@@ -1289,6 +1289,16 @@ expect("asked again without its first answer", {k: v for k, v in again.items() i
 unanswered = {**good(), "unshown-ended/display-waits.txt": "answer-1: batty list --json\n", "unshown-ended/answer-1-first.rc": "5\n"}
 result = expect("a list that got no answer", unanswered, 0, "PASSED")
 assert "asked twice, macOS waited for the display: answer-1: batty list --json" in next(s for s in result["scenarios"] if s["name"] == "unshown-ended")["notes"]
+unread = {**good(), "view-only/display-waits.txt": "screen: batty pane output\n", "view-only/screen-first.rc": "5\n"}
+result = expect("a screen that got no answer", unread, 0, "PASSED")
+assert "asked twice, macOS waited for the display: screen: batty pane output" in next(s for s in result["scenarios"] if s["name"] == "view-only")["notes"]
+unclosed = {**good(), "project-commands/display-waits.txt": "view-closed: batty pane close\n", "project-commands/view-closed-first.rc": "5\n"}
+expect("a Pane whose closing got no answer", unclosed, 2, "names a call that wasn't refused")
+twice = {**again, "project-ended-tab/display-waits.txt": "first-tab: batty tab focus\n" * 2, "project-ended-tab/first-tab-first.rc": "13\n", "project-ended-tab/first-tab-first-2.rc": "13\n"}
+expect("two second tries under one name", twice, 0, "PASSED")
+expect("two under one name, with one first answer", {k: v for k, v in twice.items() if not k.endswith("-first-2.rc")}, 2, "first-tab-first-2.rc is missing")
+often = {**again, "project-ended-tab/display-waits.txt": "".join(f"call-{i}: batty list --json\n" for i in range(4)), **{f"project-ended-tab/call-{i}-first.rc": "13\n" for i in range(4)}}
+expect("four second tries in one scenario", often, 2, "4 calls were asked again")
 expect("a change that got no answer", {**again, "project-ended-tab/tab-closed-first.rc": "5\n"}, 2, "names a call that wasn't refused")
 expect("asked again on this Mac", {**good(), **BY_ITSELF, "unshown-ended/display-waits.txt": "closed: batty tab close\n", "unshown-ended/closed-first.rc": "13\n"}, 2,
        "only the VM has no display", "--level", "beta", **BETA)

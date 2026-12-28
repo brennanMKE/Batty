@@ -275,11 +275,23 @@ assert sampled(WAIT.format(40) + "    + 5 start  (in dyld)\n" + WAIT.format(12))
 assert not sampled(WAIT.format(49)), "it did something else for longer"
 assert not sampled("    + 100 mach_msg  (in libsystem_kernel.dylib) + 24\n"), "only another thread waits for a frame"
 assert not helper.display_wait("/nonexistent")
+OWN = "    + ! : | {} layout  (in SwiftUI) + 80  [0x1]\n"
+IDLE = "    + ! {0} __CFRunLoopRun  (in CoreFoundation) + 1188  [0x1]\n    + ! : {0} __CFRunLoopServiceMachPort  (in CoreFoundation) + 160  [0x1]\n"
+NESTED = "    + ! {0} __CFRunLoopRun  (in CoreFoundation) + 820  [0x1]\n    + ! : {0} runModal  (in AppKit) + 8  [0x1]\n    + ! :   {0} __CFRunLoopRun  (in CoreFoundation) + 1188  [0x1]\n    + ! :     {0} __CFRunLoopServiceMachPort  (in CoreFoundation) + 160  [0x1]\n"
+FIXTURES = Path(__file__).with_name("fixtures")
+assert helper.display_wait(FIXTURES / "display-wait-first-list.txt"), "the kept sample of `first-list` counts"
+assert helper.display_wait(FIXTURES / "display-wait-screen.txt"), "the kept sample of `screen` counts"
+assert sampled(WAIT.format(40) + OWN.format(30) + IDLE.format(30)), "waiting for work isn't doing something"
+assert not sampled(WAIT.format(30) + OWN.format(5) + IDLE.format(65)), "30 waits, 5 of its own work, 65 idle"
+assert not sampled(WAIT.format(40) + OWN.format(45) + IDLE.format(15)), "40 waits, 45 of its own work, 15 idle"
+assert not sampled(WAIT.format(40) + NESTED.format(60)), "40 waits, 60 idle in a nested run loop"
 
 
 # `record` in the scenarios: what the VM asks twice. The stand-in for `batty` leaves its sample itself,
-# since the real one is taken 2 s into the wait.
-def recorded(call, codes, waits=True, watched=True):
+# since the real one is taken 1 s into the wait.
+# `there` has the numbers of the calls whose answer shows what a poll waits for. A call too many ends as
+# one that never returned. `more` gives how many calls were made and asked again, why it stopped, and the first answers.
+def recorded(call, codes, waits=True, watched=True, steps="record one {call}", there=(), more=False):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         (root / "codes").write_text("\n".join(map(str, codes)) + "\n")
@@ -288,16 +300,21 @@ def recorded(call, codes, waits=True, watched=True):
         (root / "batty").write_text(f"""#!/bin/zsh -f
             print x >> '{root}/calls'
             /bin/cp '{root}/waiting' '{root}/app-sample-waiting-one.txt'
-            exit $(/usr/bin/sed -n "$(/usr/bin/grep -c x '{root}/calls')p" '{root}/codes')""")
+            n=$(/usr/bin/grep -c x '{root}/calls')
+            [[ " {' '.join(map(str, there))} " == *" $n "* ]] && print '{{"there": true}}' || print '{{}}'
+            code=$(/usr/bin/sed -n "${{n}}p" '{root}/codes')
+            exit ${{code:-142}}""")
         (root / "batty").chmod(0o755)
         script = f"""
             source '{Path(__file__).with_name("remote-loop-scenarios.zsh")}'
             D='{root}' HELPER='{Path(__file__).with_name("remote-loop-helper.py")}' CLI='{root}/batty' WATCH_APP={1 if watched else "''"}
             err() {{ print -r -- "$*" > "$D/stopped"; exit 3; }}
-            app_sample() {{ :; }}; app_said() {{ :; }}
-            record one {call}"""
+            app_sample() {{ :; }}; app_said() {{ :; }}; sleep() {{ :; }}
+            {steps.format(call=call)}"""
         subprocess.run(["/bin/zsh", "-f", "-c", script], timeout=60)
         text = lambda name: (root / name).read_text().strip() if (root / name).exists() else None
+        if more:
+            return text("calls").count("x"), len((text("display-waits.txt") or "").splitlines()), text("stopped"), sorted(p.name for p in root.glob("one-first*.rc"))
         return text("calls").count("x"), text("one.rc"), text("display-waits.txt"), text("one-first.rc"), text("stopped") is not None
 
 
@@ -311,6 +328,22 @@ assert recorded("list --json", [5, 0], watched=False) == (1, "5", None, None, Fa
 for second in (5, 13):
     assert recorded("list --json", [5, second]) == (2, str(second), "one: batty list --json", "5", True), "asked only once more"
 assert recorded("tab close --tab T", [13, 13])[4] and recorded("tab close --tab T", [13, 5])[4]
+for first in (13, 5):
+    assert recorded("pane output --tab T --json", [first, 0]) == (2, "0", "one: batty pane output", str(first), False), "`pane output` is asked twice"
+for change in ("pane split", "pane close"):
+    assert recorded(f"{change} --pane P", [13, 0]) == (2, "0", f"one: batty {change}", "13", False), "nothing was done"
+    assert recorded(f"{change} --pane P", [5, 0]) == (1, "5", None, None, False), f"{change} may have been done"
+
+READ, NOT_IN_TIME = "pane output --tab T --json", "Batty Beta didn't get to `batty pane output` in time (one)"
+for poll in ("wait_json 60 'it is there' one \"d.get('there')\" {call}", "unshown_until 60 one \"d.get('there')\" record {call}"):
+    assert recorded(READ, [13, 0, 13], steps=poll, more=True) == (3, 1, NOT_IN_TIME, ["one-first.rc"]), "one second try for a poll"
+    assert recorded(READ, [13, 0, 5], steps=poll, more=True)[:2] == (3, 1), "exit 5 after the second try stops it too"
+    assert recorded(READ, [13, 0], steps=poll, there=[2], more=True) == (2, 1, None, ["one-first.rc"]), "a poll goes on after its second try"
+    assert recorded(READ, [13, 0, 0], steps=poll, there=[3], more=True) == (3, 1, None, ["one-first.rc"]), "and asks until the state comes"
+    assert recorded(READ, [13] * 9, steps=poll, more=True) == (2, 1, NOT_IN_TIME, ["one-first.rc"]), "a real hang stops a poll"
+    assert recorded(READ, [13] * 9, waits=False, steps=poll, more=True) == (1, 0, NOT_IN_TIME, []), "a hang in the app's own work stops it at once"
+assert recorded(READ, [13, 0] * 2, steps="record one {call}; record one {call}", more=True) == (4, 2, None, ["one-first-2.rc", "one-first.rc"]), "both first answers are kept"
+assert recorded(READ, [13, 0] * 4, steps="; ".join(["record one {call}"] * 4), more=True)[:3] == (7, 3, NOT_IN_TIME), "three for a scenario"
 
 
 # The folder of a test server that was killed (#1310): removed only when it is one and nobody serves it.

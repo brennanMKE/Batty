@@ -36,15 +36,21 @@ err() {
 # answer, not an error; only a call that never returns stops the step, and one that Batty
 # didn't get to (exit 13): its main thread took no turn for seconds.
 record() {
-  local name=$1 rc end waited=0; shift
-  if [[ -n "${WATCH_APP:-}" && "$1" == (list|tab|session) ]]; then
+  local name=$1 rc end first n waited=0; shift
+  if [[ -n "${WATCH_APP:-}" && "$1" == (list|tab|session|pane) ]]; then
     save_watched "$name" "$CLI" "$@"; rc=$?
     # The VM has no display, and macOS can wait for one before it draws (#1023). Only that is
     # asked again, once, and noted: exit 13 says that nothing was done. Exit 5 (no answer came
     # back) doesn't, so there only a call that changes nothing is asked again.
-    if { (( rc == 13 )) || { (( rc == 5 )) && only_reads "$@"; } } && /usr/bin/python3 -I "$HELPER" display-wait "$D/app-sample-waiting-$name.txt"; then
-      for end in json err rc; do /bin/mv -f "$D/$name.$end" "$D/$name-first.$end"; done
-      /bin/mv -f "$D/app-sample-waiting-$name.txt" "$D/app-sample-waiting-$name-first.txt"
+    # A poll has one second try for all its calls (`again_left`), and a scenario three, so that
+    # an app that is held up over and over still stops the run.
+    if (( ${again_left:-1} && $(display_waits) < 3 )) && { (( rc == 13 )) || { (( rc == 5 )) && only_reads "$@"; } } && /usr/bin/python3 -I "$HELPER" display-wait "$D/app-sample-waiting-$name.txt"; then
+      (( ! ${+again_left} )) || again_left=0
+      first=$name-first
+      n=$(display_waits "$name")
+      (( ! n )) || first+=-$(( n + 1 ))
+      for end in json err rc; do /bin/mv -f "$D/$name.$end" "$D/$first.$end"; done
+      /bin/mv -f "$D/app-sample-waiting-$name.txt" "$D/app-sample-waiting-$first.txt"
       print -r -- "$name: batty ${*[1,2]}" >> "$D/display-waits.txt"
       waited=1
       save_watched "$name" "$CLI" "$@"; rc=$?
@@ -54,21 +60,24 @@ record() {
   fi
   (( rc != 142 )) || err "timeout: batty ${*[1,2]} gave no answer in 45 s ($name)"
   (( rc != 13 )) || { app_sample app-sample; app_said; err "Batty Beta didn't get to \`batty ${*[1,2]}\` in time ($name)"; }
-  (( rc != 5 || ! waited )) || { app_sample app-sample; app_said; err "no answer came back to \`batty ${*[1,2]}\`, asked twice ($name)"; }
+  (( rc != 5 || ! (waited || ${again_left:-1} == 0) )) || { app_sample app-sample; app_said; err "no answer came back to \`batty ${*[1,2]}\`, asked twice ($name)"; }
   return 0
 }
 
+# display_waits [<name>]: how many calls, or calls of that name, this scenario asked again.
+display_waits() { /bin/cat "$D/display-waits.txt" 2>/dev/null | /usr/bin/grep -c "^${1:-.*}: "; }
+
 # only_reads <batty args...>: whether the call changes nothing. remote-loop-check.py has the same list.
-only_reads() { [[ "$1" == list || "${*[1,2]}" == "session info" ]]; }
+only_reads() { [[ "$1" == list || "${*[1,2]}" == ("session info"|"pane output") ]]; }
 
 # save_watched <name> <command...>: `save` for a call that Batty answers at once. When it
-# hasn't after 2 s, app-sample-waiting-<name>.txt says what the app does while the call waits:
+# hasn't after 1 s, app-sample-waiting-<name>.txt says what the app does while the call waits:
 # a sample after exit 13 can come too late (#1023).
 save_watched() {
   local name=$1 rc watcher
   zmodload zsh/zselect
   /bin/rm -f "$D/sampling" "$D/app-sample-waiting-$name.txt"
-  ( zselect -t 200; : > "$D/sampling"; app_sample "app-sample-waiting-$name" ) > /dev/null 2>&1 < /dev/null &
+  ( zselect -t 100; : > "$D/sampling"; app_sample "app-sample-waiting-$name" ) > /dev/null 2>&1 < /dev/null &
   watcher=$!
   save "$@"; rc=$?
   [[ -e "$D/sampling" ]] || kill "$watcher" 2>/dev/null
@@ -118,7 +127,7 @@ sys.exit(0 if ok else 1)' "$D/$1.json" "$2" "${WANT:-}"
 # wait_json <secs> <state in words> <name> <expression> <batty args...>:
 # repeat the call until the expression holds. The last answer stays saved.
 wait_json() {
-  local deadline=$(( SECONDS + $1 )) state=$2 name=$3 expr=$4; shift 4
+  local deadline=$(( SECONDS + $1 )) state=$2 name=$3 expr=$4 again_left=1; shift 4
   while :; do
     record "$name" "$@"
     test_json "$name" "$expr" && return 0
@@ -409,7 +418,7 @@ relaunch_quick() {
 # that doesn't come is the result here, so these waits end quietly.
 
 unshown_until() {  # unshown_until <secs> <name> <expression> <record function> <args...>
-  local deadline=$(( SECONDS + $1 )) name=$2 expr=$3 how=$4; shift 4
+  local deadline=$(( SECONDS + $1 )) name=$2 expr=$3 how=$4 again_left=1; shift 4
   while :; do
     "$how" "$name" "$@"
     test_json "$name" "$expr" && return 0

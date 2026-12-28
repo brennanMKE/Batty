@@ -1945,7 +1945,7 @@ RESTARTS = {"off", "control-named", "project-relaunch", "project-relaunch-elsewh
 
 
 # `only_reads` in remote-loop-scenarios.zsh: calls that may be asked again though nothing says whether they were done.
-READS = re.compile(r"[\w-]+: batty (list|session info)( .*)?")
+READS = re.compile(r"[\w-]+: batty (list|session info|pane output)( .*)?")
 
 
 def display_waits(s):
@@ -1954,9 +1954,14 @@ def display_waits(s):
         return
     if s.level != "vm":
         raise Unreadable(f"{s.name}/display-waits.txt: only the VM has no display")
-    for line in s.text("display-waits.txt").splitlines():
+    lines, seen = s.text("display-waits.txt").splitlines(), {}
+    if len(lines) > 3:
+        raise Unreadable(f"{s.name}/display-waits.txt: {len(lines)} calls were asked again, and three is the most")
+    for line in lines:
         call = line.partition(":")[0]
-        first = s.text(f"{call}-first.rc").strip() if re.fullmatch(r"[\w-]+", call) else None
+        seen[call] = seen.get(call, 0) + 1
+        again = f"-{seen[call]}" if seen[call] > 1 else ""
+        first = s.text(f"{call}-first{again}.rc").strip() if re.fullmatch(r"[\w-]+", call) else None
         if first != "13" and not (first == "5" and READS.fullmatch(line)):
             raise Unreadable(f"{s.name}/display-waits.txt names a call that wasn't refused: {quoted(line)}")
         s.notes.append(f"asked twice, macOS waited for the display: {line}")

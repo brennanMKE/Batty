@@ -1084,16 +1084,21 @@ all of them can need more than that. Then run the `project-…` ones by name, in
 
 **An app that doesn't answer.** When Batty doesn't get to a `batty` call in time (exit 13), its main thread took no turn
 for about 5 s, and the scenario stops. In the VM its results then have `app-sample-waiting-<call>.txt` (what each thread of the
-app did from 2 s into the wait, for `list`, `tab` and `session`), `app-sample.txt` (the same after the exit, which can be
+app did from 1 s into the wait, for `list`, `tab`, `session` and `pane`), `app-sample.txt` (the same after the exit, which can be
 too late) and `app-system.log` (the app's last minute, with macOS's own messages). On this Mac there are none, because
 macOS would ask for a password.
 
 **One exception, only in the VM.** It has no display, and macOS can make an app wait until a frame has been shown
-(#1023). When the sample from inside the wait shows the main thread in `waitForCommitId` for at least half of its time,
-the call is asked once more, and the scenario's entry says so (`note:`, and `notes` in `result.json`). Anything else, no
-sample, or a second exit 13 stops the scenario. The same goes for exit 5 ("No answer came back"), but only for a call that
-changes nothing (`batty list`, `batty session info`), because exit 5 doesn't say whether the action happened. If that call
-gets no answer twice, the scenario stops.
+(#1023). When the sample from inside the wait shows the main thread in `waitForCommitId` for at least half of the time in
+which it did something, and for at least a third of the whole sample, the call is asked once more, and the scenario's entry
+says so (`note:`, and `notes` in `result.json`). Time in which the main run loop only waited for work isn't counted as doing
+something, because the sample can go on after the hold-up (#1340). Anything else, no sample, or a second exit 13 stops the
+scenario. The same goes for exit 5 ("No answer came back"), but only for a call that changes nothing (`batty list`,
+`batty session info`, `batty pane output`), because exit 5 doesn't say whether the action happened. If that call gets no
+answer twice, the scenario stops.
+
+Two limits keep a real hang from passing: a poll, which repeats its call until a state comes, has one second try for all its
+calls, and a scenario has three. The first answers are kept as `<call>-first.*`, then `<call>-first-2.*` and so on.
 
 **Screenshots.** Taking the first one makes the guest ask whether `tart-guest-agent` may record the screen.
 Nobody answers, so that dialog covers part of the later ones. It takes no input from the CLI, but clicks

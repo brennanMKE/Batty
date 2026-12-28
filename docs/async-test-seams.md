@@ -537,6 +537,7 @@ XNU raises `NOTE_EXIT` before the child becomes a zombie, so `waitpid(pid, &stat
 The test process, like the app, keeps SIGPIPE at its default, so one write to a pipe or socket whose reader is gone kills the whole run (every unfinished test then reports as failed). Only BattyHost and BattyGateway ignore SIGPIPE process-wide.
 
 - Any fd that test or production code writes in-process gets `SIGPIPESuppression.apply(to:)` (`HostProtocol`). It sets `F_SETNOSIGPIPE`, which covers pipes and sockets, is harmless on a PTY master, and stays with the open file description across `dup` and fd passing. The write then fails with `EPIPE`.
+- After closing a peer, wait for `EV_EOF` from `EVFILT_WRITE` before a write that has to fail (`peerIsGone` in `SIGPIPESuppressionTests.swift`): a shell that another test just forked can still hold a copy of the closed end (#1342).
 - Never change the process's SIGPIPE disposition in a test. A test that needs a non-default disposition to prove something uses another signal (`PTYShimTests/childSignalDispositionsAreDefault()` uses SIGVTALRM).
 - `SIGPIPEAuditTests` scans `Sources/` and `Tests/BattyKitTests/` and requires `SIGPIPESuppression.apply` within 8 lines of every `socketpair(` and `pipe(&`. Its allowlist names each exempt file with the reason. `FakePTYSpawner.suppressesSIGPIPE = false` leaves a fake master unprotected, to prove the code under test protects it.
 

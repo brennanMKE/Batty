@@ -514,8 +514,10 @@ def remove_home(home, sock, seconds=20):
 
 
 def display_wait(path):
-    """Whether a `sample` of the app shows a main thread that spent at least half of its time
-    waiting for the window server to show a frame, as in a VM without a display."""
+    """Whether a `sample` of the app shows a main thread that was held up until the window server
+    showed a frame, as in a VM without a display: for at least half of the time in which it did
+    something, and for a third of the whole. The sample can go on after the hold-up, when the
+    main run loop only waits for work."""
     try:
         text = Path(path).read_text(errors="replace")
     except OSError:
@@ -523,8 +525,18 @@ def display_wait(path):
     main = re.search(r"^ {4}(\d+) Thread_\S+(?:: Main Thread| +DispatchQueue_1: com\.apple\.main-thread)[^\n]*\n((?: {4}\+[^\n]*\n)*)", text, re.M)
     if not main:
         return False
-    waits = re.findall(r"^[ +!:|]*(\d+) -\[CAContext waitForCommitId:timeout:\]", main[2], re.M)
-    return 2 * sum(map(int, waits)) >= int(main[1]) > 0
+    total, waits, idle, above = int(main[1]), 0, 0, []
+    for line in re.finditer(r"^([ +!:|]*)(\d+) (.*?)(?:  \(in |$)", main[2], re.M):
+        depth, count, name = len(line[1]), int(line[2]), line[3]
+        while above and above[-1][0] >= depth:
+            above.pop()
+        callers = [caller for _, caller in above]
+        if name == "-[CAContext waitForCommitId:timeout:]":
+            waits += count
+        elif name == "__CFRunLoopServiceMachPort" and callers[-1:] == ["__CFRunLoopRun"] and callers.count("__CFRunLoopRun") == 1:
+            idle += count
+        above.append((depth, name))
+    return waits > 0 and 2 * waits >= total - idle and 3 * waits >= total
 
 
 if __name__ == "__main__":

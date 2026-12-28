@@ -1,10 +1,12 @@
 // GatewayKeyLoaderTests.swift
 
-import BattyGatewayCore
+@testable import BattyGatewayCore
 import BattyXPCCore
 import BelfryIdentity
+import Darwin
 import Foundation
 import GatewayProtocol
+import Synchronization
 import Testing
 
 /// Records calls; throws or returns what it's given.
@@ -243,16 +245,46 @@ nonisolated struct GatewayKeyLoaderTests {
 nonisolated struct GatewayTLSSelfCheckTests {
     @Test func softwareKeyCompletesMutualTLSAsClientAndServer() async throws {
         let identity = try DeviceIdentity.ephemeral(name: "self-check")
-        let result = await GatewayTLSSelfCheck.run(identity: identity, bound: TestBounds.hangGuard)
+        let answers = Mutex<[Int32]>([])
+        let result = await GatewayTLSSelfCheck.run(identity: identity, bound: TestBounds.hangGuard) { port in
+            let answer = errorBindingLoopback(port: port)
+            answers.withLock { $0.append(answer) }
+        }
         #expect(result.sign)
         #expect(result.tlsAsClient == "ok")
         #expect(result.tlsAsServer == "ok")
         #expect(result.passed)
+        #expect(answers.withLock { $0 } == [EADDRINUSE, EADDRINUSE])
     }
 
     @Test func selfCheckReportsThePinOfTheKey() async throws {
         let identity = try DeviceIdentity.ephemeral(name: "self-check")
-        let result = await GatewayTLSSelfCheck.run(identity: identity, bound: TestBounds.hangGuard)
+        let answers = Mutex<[Int32]>([])
+        let result = await GatewayTLSSelfCheck.run(identity: identity, bound: TestBounds.hangGuard) { port in
+            let answer = errorBindingLoopback(port: port)
+            answers.withLock { $0.append(answer) }
+        }
         #expect(result.pin == identity.pin.hex)
+        #expect(result.passed)
+        #expect(answers.withLock { $0 } == [EADDRINUSE, EADDRINUSE])
+    }
+
+    /// 0 when another program could take 127.0.0.1 with this port. It can while
+    /// something listens on every address, not while it listens on 127.0.0.1.
+    private func errorBindingLoopback(port: UInt16) -> Int32 {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return errno }
+        defer { close(fd) }
+        var reuse: Int32 = 1
+        guard setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size)) == 0 else { return errno }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.s_addr = UInt32(INADDR_LOOPBACK).bigEndian
+        let bound = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        return bound == 0 ? 0 : errno
     }
 }

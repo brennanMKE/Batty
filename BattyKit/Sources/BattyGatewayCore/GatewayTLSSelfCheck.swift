@@ -36,19 +36,24 @@ public nonisolated enum GatewayTLSSelfCheck {
     }
 
     public static func run(identity: DeviceIdentity, bound: TimeInterval = 10) async -> Result {
+        await run(identity: identity, bound: bound, onListening: { _ in })
+    }
+
+    /// `onListening` gets each handshake's port while its listener is up, before the client connects.
+    static func run(identity: DeviceIdentity, bound: TimeInterval, onListening: @escaping @Sendable (UInt16) -> Void) async -> Result {
         let sign = signAndVerify(identity.privateKey)
         let asClient: String
         let asServer: String
         do {
             let server = try DeviceIdentity.ephemeral(name: "Batty self-check server")
-            try await handshake(server: server, client: identity, bound: bound)
+            try await handshake(server: server, client: identity, bound: bound, onListening: onListening)
             asClient = "ok"
         } catch {
             asClient = "\(error)"
         }
         do {
             let client = try DeviceIdentity.ephemeral(name: "Batty self-check client")
-            try await handshake(server: identity, client: client, bound: bound)
+            try await handshake(server: identity, client: client, bound: bound, onListening: onListening)
             asServer = "ok"
         } catch {
             asServer = "\(error)"
@@ -64,13 +69,17 @@ public nonisolated enum GatewayTLSSelfCheck {
         return SecKeyVerifySignature(publicKey, algorithm, message as CFData, signature, nil)
     }
 
-    /// Passes when both ends reach `.ready` and each saw the other's pin.
-    static func handshake(server: DeviceIdentity, client: DeviceIdentity, bound: TimeInterval) async throws {
+    /// Passes when both ends reach `.ready` and each saw the other's pin. The
+    /// listener is on 127.0.0.1 itself: on every address (`::`), macOS can pick a
+    /// port that another program holds on 127.0.0.1, and that one gets the client.
+    static func handshake(server: DeviceIdentity, client: DeviceIdentity, bound: TimeInterval, onListening: @escaping @Sendable (UInt16) -> Void) async throws {
         let queue = DispatchQueue(label: "co.sstools.Batty.GatewayTLSSelfCheck")
         let state = HandshakeState()
         let listener: NWListener
         do {
-            listener = try NWListener(using: parameters(identity: server, expectedPeer: client.pin, state: state, side: .server), on: .any)
+            let local = parameters(identity: server, expectedPeer: client.pin, state: state, side: .server)
+            local.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+            listener = try NWListener(using: local)
         } catch {
             throw Failure.listener("\(error)")
         }
@@ -99,6 +108,7 @@ public nonisolated enum GatewayTLSSelfCheck {
                         state.finish(.failure(Failure.listener("no port")))
                         return
                     }
+                    onListening(port.rawValue)
                     let connection = NWConnection(host: "127.0.0.1", port: port, using: parameters(identity: client, expectedPeer: server.pin, state: state, side: .client))
                     state.track(connection)
                     connection.stateUpdateHandler = { update in
@@ -109,7 +119,7 @@ public nonisolated enum GatewayTLSSelfCheck {
                         }
                     }
                     connection.start(queue: queue)
-                case .failed(let error):
+                case .failed(let error), .waiting(let error):
                     state.finish(.failure(Failure.listener("\(error)")))
                 default:
                     break
