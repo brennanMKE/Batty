@@ -34,7 +34,7 @@ extension AppStateStore {
     nonisolated static let programRequestVerbs: [ChannelVerb] = [
         .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename,
         .backgroundApply, .backgroundList, .sessionRemind, .reminderList, .reminderCancel,
-        .sessionMute, .sessionUnmute, .terminalShow,
+        .sessionMute, .sessionUnmute, .terminalShow, .tabNew,
     ]
 
     /// Given for every Session name that the user or a Project didn't set.
@@ -142,9 +142,15 @@ extension AppStateStore {
             }
         }
 
-        // It looks at the same pauses, but a new Pane needs no question and so doesn't wait for one.
-        if case .terminalShow(let show) = validated.action {
-            return askToShow(show, requestID: key ?? validated.id, requester: requester, at: location, answer: { pass($0) })
+        // It looks at the same pauses, but a new Pane or Tab needs no question and so doesn't wait for one.
+        switch validated.action {
+        case .terminalShow(let show):
+            return askToShow(show, opening: show.placement == .tab ? nil : .pane(show.placement == .down ? .vertical : .horizontal),
+                             requestID: key ?? validated.id, requester: requester, at: location, answer: { pass($0) })
+        case .tabNew(let new):
+            return askToShow(new.show, opening: .tab(isBackground: new.isBackground),
+                             requestID: key ?? validated.id, requester: requester, at: location, answer: { pass($0) })
+        default: break
         }
 
         let prepare = prepare ?? programChangePreparer ?? { [weak self] action, location in
@@ -320,7 +326,7 @@ extension AppStateStore {
             else { return answer(.failed) }
             result = try? ChannelJSON(encoding: reply)
         case .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
-             .sessionMute, .terminalShow:
+             .sessionMute, .terminalShow, .tabNew:
             return answer(.unsupported)
         }
         guard let result else { return answer(.failed) }

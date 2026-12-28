@@ -101,7 +101,7 @@ struct RemotePaneReadTests {
         #expect(refused.exitCode == 4 && refused.belfry.ended.isEmpty)
         let forced = try run(["close", "--pane", Self.id, "--force"], RemotePaneFixture.pane())
         #expect(forced.exitCode == 0 && forced.belfry.ended == [Self.id])
-        #expect(forced.reports.first?.contains("its Pane stays in the user's window") == true)
+        #expect(forced.reports.first?.contains("its Pane or Tab stays in the user's window") == true)
     }
 
     @Test func closeEndsAWaitingGateAndAShell() throws {

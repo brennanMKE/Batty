@@ -391,6 +391,49 @@ struct GatewayBelfryRequestEndToEndTests {
         await world.shutdown()
     }
 
+    /// `tab new --background`: the command runs in a Tab that nobody looked at. Its size comes from the
+    /// test here; `ProgramTabTests/aBackgroundTabThatNobodySeesConnects` has the real one.
+    @Test func aBackgroundTabRunsItsCommand() async throws {
+        let world = try await World(shellScript: #"""
+            read go <"$2/go"
+            id=$("$1" tab new --background --command "test -d /nowhere || exit 7" 2>"$2/errors")
+            echo "tab $?" >"$2/codes"
+            echo "$id" >"$2/id"
+            "$1" pane wait --tab "$id" 2>>"$2/errors"
+            echo "wait $?" >>"$2/codes"
+            echo done >"$2/done"
+            read end
+            """#, prepare: { folder in
+                ChildProcessReadiness.makeFIFO(at: folder + "/go")
+                ChildProcessReadiness.makeFIFO(at: folder + "/done")
+            })
+        let file = { world.folder + "/" + $0 }
+        let (tab, session, _) = try await world.showingTab()
+        let offers = try #require(tab.remote).requestOffers
+        let donePath = file("done")
+        let done = Task { await ChildProcessReadiness.waitForFIFOReady(at: donePath) }
+        func read(_ name: String) -> String { (try? String(contentsOfFile: file(name), encoding: .utf8)) ?? "" }
+        let pane = try #require(session.tree.allPanes.first)
+        let active = pane.activeTabID, count = pane.tabs.count
+        let handle = try FileHandle(forUpdating: URL(fileURLWithPath: file("go")))
+        try handle.write(contentsOf: Data("go\n".utf8))
+        #expect(await World.becomes { pane.tabs.count == count + 1 }, "\(read("codes"))\(read("errors"))")
+        let opened = try #require(pane.tabs.last)
+        #expect(opened.id != tab.id && opened.remote != nil)
+        opened.remoteBridge?.handleResize(TerminalGrid(columns: 101, rows: 33))
+        #expect(await done.value)
+        try handle.close()
+
+        #expect(read("codes") == "tab 0\nwait 9\n")
+        #expect(read("errors") == "batty: command exited 7\n")
+        #expect(read("id") == "\(try #require(opened.remote?.terminalID))\n")
+        #expect(pane.activeTabID == active)
+        #expect(offers.offer == nil && session.tree.allPanes.count == 1 && pane.tabs.count == count + 1)
+        opened.remoteBridge?.close()
+        tab.remoteBridge?.close()
+        await world.shutdown()
+    }
+
     @Test func idReturnsTheTabsIDs() async throws {
         let world = try await World()
         let (tab, session, _) = try await world.tab()

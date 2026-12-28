@@ -24,6 +24,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     case sessionMute = "session.mute"
     case sessionUnmute = "session.unmute"
     case terminalShow = "terminal.show"
+    case tabNew = "tab.new"
 
     public enum Kind: Sendable, Equatable {
         /// Tells or notifies; done without asking.
@@ -42,7 +43,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
         case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList: .tell
         case .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
              .sessionMute, .sessionUnmute, .projectCreate, .projectEdit: .edit
-        case .terminalShow: .show
+        case .terminalShow, .tabNew: .show
         }
     }
 
@@ -128,6 +129,12 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
                 ChannelField("ids", .terminalIDs(max: ChannelLimits.shownTerminals), required: true),
                 ChannelField("mode", .oneOf(ChannelTerminalShow.Mode.allCases.map(\.rawValue))),
                 ChannelField("placement", .oneOf(ChannelTerminalShow.Placement.allCases.map(\.rawValue))),
+                ChannelField("reason", .text(ChannelLimits.showReason)),
+            ]
+        case .tabNew:
+            [
+                ChannelField("ids", .terminalIDs(max: 1), required: true),
+                ChannelField("background", .flag),
                 ChannelField("reason", .text(ChannelLimits.showReason)),
             ]
         }

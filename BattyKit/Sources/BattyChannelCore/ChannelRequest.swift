@@ -213,6 +213,10 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
                 mode: values["mode"]?.text.flatMap(ChannelTerminalShow.Mode.init) ?? .control,
                 placement: placement,
                 reason: values["reason"]?.text))
+        case .tabNew:
+            guard let terminalID = values["ids"]?.texts?.first else { throw .invalid("ids", id: id) }
+            return .tabNew(ChannelTabNew(
+                terminalID: terminalID, isBackground: values["background"]?.flag ?? false, reason: values["reason"]?.text))
         }
     }
 
@@ -375,6 +379,7 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
     /// Also `session.unmute`.
     case sessionMute(ChannelSessionMute)
     case terminalShow(ChannelTerminalShow)
+    case tabNew(ChannelTabNew)
 
     public var verb: ChannelVerb {
         switch self {
@@ -395,6 +400,7 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
         case .reminderCancel: .reminderCancel
         case .sessionMute(let mute): mute.muted ? .sessionMute : .sessionUnmute
         case .terminalShow: .terminalShow
+        case .tabNew: .tabNew
         }
     }
 }
@@ -524,6 +530,21 @@ public nonisolated struct ChannelTerminalShow: Sendable, Equatable {
     public static let notListedMessage = "there is no such terminal, or this Mac may not see it"
 }
 
+/// A new terminal of the server, for a Tab at the end of the requesting Tab's Pane. A verb of its
+/// own, so that a Batty without it refuses instead of asking the user.
+public nonisolated struct ChannelTabNew: Sendable, Equatable {
+    public let terminalID: String
+    /// Leaves the Pane's Tab in front as it is.
+    public let isBackground: Bool
+    /// As `ChannelTerminalShow.reason`.
+    public let reason: String?
+
+    /// What the user is asked when it isn't the requesting terminal's own new one.
+    public var show: ChannelTerminalShow {
+        ChannelTerminalShow(terminalIDs: [terminalID], mode: .control, placement: .tab, reason: reason)
+    }
+}
+
 /// A request that passed every check. Outside this module, `ChannelRequest.validate` is the only
 /// way to get one.
 public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
@@ -548,7 +569,7 @@ public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
         func foreign(session given: UUID?) -> String? { given == nil || given == session ? nil : "session" }
         func foreign(tab given: UUID?) -> String? { given.map(tabs.contains) ?? true ? nil : "tab" }
         switch action {
-        case .hello, .id, .backgroundList, .reminderCancel, .terminalShow:
+        case .hello, .id, .backgroundList, .reminderCancel, .terminalShow, .tabNew:
             return nil
         case .list(let target), .sessionInfo(let target), .reminderList(let target):
             return foreign(session: target.session)

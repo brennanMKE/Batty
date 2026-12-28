@@ -98,7 +98,7 @@ struct RemotePaneSplitTests {
     @Test func everyRefusalEndsTheTerminal() throws {
         let refusals: [(ScriptedChannelTransport, Int32)] = [
             (.init(status: .declined), 4), (.init(status: .off), 4), (.init(status: .busy), 4), (.init(status: .unsupported), 1),
-            (.init(status: .failed, message: "too many new Panes from this server; try again in 9 s"), 4),
+            (.init(status: .failed, message: "too many new Panes and Tabs from this server; try again in 9 s"), 4),
             (.init(.noClient), 3), (.init(.clientLacksChannel(app: "Batty/1.6.4")), 1), (.init(.hostLacksChannel), 1),
             (.init(.noAnswer), 5), (.init(.declined), 4), (.init(.limited(anotherIsPending: false, retryAfterSeconds: 3)), 11),
             (.init(.notPermitted), 1), (.init(.refused(.wrongSecret)), 1), (.init(.unreachable), 3), (.init(.unsafeSocket), 1),
@@ -112,7 +112,7 @@ struct RemotePaneSplitTests {
             #expect(f.reports.count == 1 && f.reports[0].hasSuffix(" The command wasn't run."), "\(f.reports)")
         }
         let limited = try split(channel: refusals[4].0)
-        #expect(limited.reports[0].contains("too many new Panes from this server; try again in 9 s."))
+        #expect(limited.reports[0].contains("too many new Panes and Tabs from this server; try again in 9 s."))
     }
 
     @Test func waitingKeepsItAndPrintsTheID() throws {

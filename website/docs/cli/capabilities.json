@@ -1,5 +1,5 @@
 {
-  "cliVersion" : "1.6.10",
+  "cliVersion" : "1.6.11",
   "exitCodes" : [
     {
       "code" : 0,
@@ -1788,7 +1788,7 @@
         "type" : "object"
       },
       "name" : "tab new",
-      "remoteTerminal" : "refused"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "Rename a tab, or reset it to its automatic name.",

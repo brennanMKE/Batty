@@ -55,7 +55,7 @@ and `session-of` the Session that has a Tab.
 `display-wait` exits 0 when a `sample` of the app shows its main thread waiting for the
 window server to show a frame, and 1 for anything else.
 
-`retry-after` prints the seconds to wait when a saved `belfry create` or `batty pane split` was refused by the
+`retry-after` prints the seconds to wait when a saved `belfry create`, `batty pane split` or `tab new` was refused by the
 server's create rate limit, and nothing for any other answer.
 
 `settings` and `files` keep what Batty Beta and its gateway write about remote

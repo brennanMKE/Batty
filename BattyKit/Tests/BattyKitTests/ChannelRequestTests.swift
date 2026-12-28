@@ -45,7 +45,7 @@ nonisolated enum ChannelFixture {
             ]
             if verb == .projectEdit { sets.append(with(["no-shared": .bool(true)], without: "shared")) }
             return sets
-        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute, .terminalShow:
+        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute, .terminalShow, .tabNew:
             return [full]
         case .sessionRemind:
             return [
@@ -102,6 +102,8 @@ nonisolated enum ChannelFixture {
             ["id": .string(tab.uuidString)]
         case .terminalShow:
             ["ids": .array([.string("Ab9._-")]), "mode": .string("observe"), "placement": .string("down"), "reason": .string("wants to edit files")]
+        case .tabNew:
+            ["ids": .array([.string("Ab9._-")]), "background": .bool(true), "reason": .string("wants to edit files")]
         }
     }
 
@@ -132,6 +134,7 @@ nonisolated enum ChannelFixture {
         case .reminderCancel: .reminderCancel(id: tab)
         case .sessionMute, .sessionUnmute: .sessionMute(ChannelSessionMute(muted: verb == .sessionMute, session: session))
         case .terminalShow: .terminalShow(ChannelTerminalShow(terminalIDs: ["Ab9._-"], mode: .observe, placement: .down, reason: "wants to edit files"))
+        case .tabNew: .tabNew(ChannelTabNew(terminalID: "Ab9._-", isBackground: true, reason: "wants to edit files"))
         }
     }
 
@@ -451,6 +454,27 @@ nonisolated struct ChannelRequestTests {
         for data in [missing, ChannelFixture.body(verb: "list", args: "null")] {
             #expect(try ChannelRequest.validate(data).action == .list(ChannelTarget(session: nil)))
         }
+    }
+
+    // MARK: - tab.new
+
+    @Test func tabNewTakesOneTerminal() throws {
+        #expect(ChannelVerb.tabNew.fields.map(\.name) == ["ids", "background", "reason"])
+        #expect(try ChannelRequest.validate(ChannelFixture.body(verb: "tab.new", args: #"{"ids":["a"]}"#)).action
+            == .tabNew(ChannelTabNew(terminalID: "a", isBackground: false, reason: nil)))
+        for args in ["{}", #"{"ids":[]}"#, #"{"ids":["a","b"]}"#, #"{"ids":"a"}"#, #"{"ids":["a b"]}"#] {
+            #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "tab.new", args: args)) == ChannelFixture.invalid("ids"), "\(args)")
+        }
+    }
+
+    /// Nor anything else that names a place or a command.
+    @Test func tabNewRefusesAPlacement() {
+        for name in ["pane", "tab", "session", "command", "cwd", "server"] {
+            #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "tab.new", args: #"{"ids":["a"],"\#(name)":"x"}"#)) == ChannelFixture.invalid(name))
+        }
+        let odd = try? ChannelRequest.validate(ChannelFixture.body(verb: "tab.new", args: #"{"ids":["a"],"placement":"right","mode":"observe"}"#))
+        #expect(odd?.ignored == ["mode", "placement"])
+        #expect(odd?.action == .tabNew(ChannelTabNew(terminalID: "a", isBackground: false, reason: nil)))
     }
 
     // MARK: - terminal.show

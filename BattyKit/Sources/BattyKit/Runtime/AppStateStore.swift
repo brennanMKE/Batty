@@ -309,7 +309,7 @@ public final class AppStateStore {
     @ObservationIgnored var isQuitting: () -> Bool = { HostTerminalLifecycle.isTerminating }
     /// The gateway the `batty remote` verbs call; tests pass a fake.
     @ObservationIgnored var remoteCalls: any GatewayCalling = GatewayClient.shared
-    /// When programs of each server, by pin, opened a Pane without a question. On the clock's uptime.
+    /// When programs of each server, by pin, opened a Pane or Tab without a question. On the clock's uptime.
     @ObservationIgnored var recentProgramSplits: [String: [Duration]] = [:]
     /// When programs of each server, by pin, changed something without a question. On the clock's uptime.
     @ObservationIgnored var recentProgramChanges: [String: [Duration]] = [:]

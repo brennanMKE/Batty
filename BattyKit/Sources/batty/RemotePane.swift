@@ -96,7 +96,7 @@ nonisolated struct RemotePane {
         return ExitCode(failure.exitCode)
     }
 
-    private func failure(_ failure: BelfryCallFailure) -> RemoteChannelClient.Failure {
+    private func failure(_ failure: BelfryCallFailure, opening noun: String = "Pane") -> RemoteChannelClient.Failure {
         switch failure {
         case .unreachable, .noReply:
             return RemoteChannelClient.failure(for: .unreachable, verb: .terminalShow, host: context.hostLabel, without: nil)
@@ -114,24 +114,48 @@ nonisolated struct RemotePane {
                 return RemoteChannelClient.failure(for: .notPermitted, verb: .terminalShow, host: host, without: nil)
             }
             let message = status == 409
-                ? "Belfry on \(host) can't open a Pane from this terminal, because no paired Mac opened it."
+                ? "Belfry on \(host) can't open a \(noun) from this terminal, because no paired Mac opened it."
                 : "Belfry on \(host) refused the request (\(status))."
             return .init(status: "refused", exitCode: ExitCode.failure.rawValue, message: message)
         }
     }
 
-    // MARK: - Split
+    // MARK: - Split and new Tab
 
+    /// Where the new terminal is shown.
+    enum Place: Equatable {
+        case right, down
+        /// The last Tab of this terminal's Pane.
+        case tab(isBackground: Bool)
+    }
+
+    /// `pane split`, or `tab new`: the two differ only in the place.
     struct Split {
         var command: String?
         var cwd: String?
-        var isVertical: Bool
+        var place: Place
         /// Nil without `--wait`.
         var waitSeconds: Double?
         var notify = false
         var json: Bool
         /// Why the options can't be used here.
         var problem: String?
+
+        var isTab: Bool { if case .tab = place { true } else { false } }
+        /// What opens, in texts.
+        var noun: String { isTab ? "Tab" : "Pane" }
+        /// How `pane wait`, `pane state` name it.
+        var idFlag: String { isTab ? "--tab" : "--pane" }
+
+        func request(for id: String) -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
+            let reason = ChannelJSON.string(command == nil ? "A new shell for you." : "The command starts when you can type in the \(noun).")
+            let ids = ChannelJSON.array([.string(id)])
+            return switch place {
+            case .right: (.terminalShow, ["ids": ids, "placement": .string("right"), "reason": reason])
+            case .down: (.terminalShow, ["ids": ids, "placement": .string("down"), "reason": reason])
+            case .tab(let isBackground): (.tabNew, ["ids": ids, "background": .bool(isBackground), "reason": reason])
+            }
+        }
     }
 
     static func commandProblem(_ command: String?) -> String? {
@@ -171,40 +195,37 @@ nonisolated struct RemotePane {
         if case .failure(let problem) = created {
             guard problem == .noReply else {
                 try withdrawal.finish()
-                var failure = failure(problem)
+                var failure = failure(problem, opening: split.noun)
                 failure.message += " Nothing was opened."
                 throw fail(failure, json: split.json)
             }
             try withdrawal.created()
             throw try giveUp(
                 .init(status: "unknown", exitCode: XPCExitCode.sessionTerminated,
-                      message: "Belfry on \(context.hostLabel) didn't say whether it started the Pane's terminal."),
+                      message: "Belfry on \(context.hostLabel) didn't say whether it started the \(split.noun)'s terminal."),
                 id: id, withdrawal: withdrawal, split: split)
         }
         try withdrawal.created()
 
+        let request = split.request(for: id)
         let answer = RemoteChannelClient.exchange(
-            verb: .terminalShow,
-            args: [
-                "ids": .array([.string(id)]),
-                "placement": .string(split.isVertical ? "down" : "right"),
-                "reason": .string(split.command == nil ? "A new shell for you." : "The command starts when you can type in the Pane."),
-            ],
+            verb: request.verb, args: request.args,
             without: Self.without, context: context, transport: channel, wait: wait,
-            waitingText: "batty: waiting for the Batty showing this terminal. Ctrl-C withdraws the Pane.")
+            waitingText: "batty: waiting for the Batty showing this terminal. Ctrl-C withdraws the \(split.noun).")
         switch answer {
         case .success(let answer):
             try finish(answer, id: id, withdrawal: withdrawal, split: split)
-            if let seconds = split.waitSeconds { try follow(split: uuid, seconds: seconds, answer: answer, json: split.json) }
+            if let seconds = split.waitSeconds { try follow(split: split, id: uuid, seconds: seconds, answer: answer) }
         case .failure(let failure) where failure.status == ChannelStatus.waiting.rawValue:
             try withdrawal.finish()
             printID(id, split: split, status: failure.status)
-            report("batty: The user hasn't decided yet. If they allow it in the next \(PaneGate.limitMinutes) minutes, it starts then. `\(cli) pane wait --pane \(id)` waits for it; `\(cli) pane close --pane \(id)` withdraws it.")
+            report("batty: The user hasn't decided yet. If they allow it in the next \(PaneGate.limitMinutes) minutes, it starts then. `\(cli) pane wait \(split.idFlag) \(id)` waits for it; `\(cli) pane close --pane \(id)` withdraws it.")
             throw ExitCode(XPCExitCode.awaitingUser)
         case .failure(let failure) where ["pending", "unknown", "unreadable"].contains(failure.status):
             try withdrawal.finish()
             throw unknownOutcome(id, split: split)
-        case .failure(let failure):
+        case .failure(var failure):
+            if split.isTab, failure.status == ChannelStatus.unsupported.rawValue { failure.message += " Update it there, or use `pane split`." }
             throw try giveUp(failure, id: id, withdrawal: withdrawal, split: split)
         }
     }
@@ -249,7 +270,7 @@ nonisolated struct RemotePane {
         guard shown.tabID != nil else {
             throw try giveUp(
                 .init(status: shown.reason ?? "notShown", exitCode: XPCExitCode.requestFailed,
-                      message: "The Pane wasn't opened: \(shown.message ?? "Batty didn't say why")", mac: answer.mac, app: answer.app),
+                      message: "The \(split.noun) wasn't opened: \(shown.message ?? "Batty didn't say why")", mac: answer.mac, app: answer.app),
                 id: id, withdrawal: withdrawal, split: split)
         }
         try withdrawal.finish()
@@ -257,7 +278,7 @@ nonisolated struct RemotePane {
         if split.waitSeconds == nil || !split.json { printID(id, split: split, answer: answer) }
         if shown.role != "controller" {
             let what = split.command == nil ? "the shell" : "the command"
-            report("batty: the Pane can only watch for now; \(what) starts when the user clicks Take Control there")
+            report("batty: the \(split.noun) can only watch for now; \(what) starts when the user clicks Take Control there")
         }
     }
 
@@ -276,17 +297,19 @@ nonisolated struct RemotePane {
         return fields
     }
 
-    static let notStarted = "not started after \(Int(CommandWaitDefaults.startTimeoutSeconds)) seconds: the user can't type in the Pane yet; it starts when they click Take Control"
+    private static func notStarted(in noun: String) -> String {
+        "not started after \(Int(CommandWaitDefaults.startTimeoutSeconds)) seconds: the user can't type in the \(noun) yet; it starts when they click Take Control"
+    }
 
-    /// `--wait`. The user has the Pane by now, so nothing that happens here ends the command.
-    private func follow(split id: UUID, seconds: Double, answer: ChannelAnswer, json: Bool) throws {
+    /// `--wait`. The user has the Pane or Tab by now, so nothing that happens here ends the command.
+    private func follow(split: Split, id: UUID, seconds: Double, answer: ChannelAnswer) throws {
         var fields = createdFields(id.uuidString, answer: answer)
         var result: CommandWaitResult?
         let outcome: (status: Int32, message: String?)
         switch follow(id, seconds: seconds, startSeconds: CommandWaitDefaults.startTimeoutSeconds) {
         case .ended(.shellNotReady, _, _):
             result = .shellNotReady
-            outcome = (XPCExitCode.waitIncomplete, Self.notStarted)
+            outcome = (XPCExitCode.waitIncomplete, Self.notStarted(in: split.noun))
         case .ended(let ended, let code, _):
             result = ended
             fields["exitCode"] = code.map { .int($0) }
@@ -299,14 +322,14 @@ nonisolated struct RemotePane {
             outcome = (XPCExitCode.waitIncomplete, "Belfry on \(context.hostLabel) doesn't answer, so it isn't known whether the command has ended")
         }
         fields["waitResult"] = result.map { .string($0.rawValue) }
-        if json { output(RemoteChannelClient.jsonText(.object(fields))) }
+        if split.json { output(RemoteChannelClient.jsonText(.object(fields))) }
         if let message = outcome.message { report("batty: \(message)") }
         if outcome.status != 0 { throw ExitCode(outcome.status) }
     }
 
     private func unknownOutcome(_ id: String, split: Split) -> ExitCode {
         printID(id, split: split, status: "unknown")
-        report("batty: It isn't known whether the Pane opened. \(split.command == nil ? "The shell" : "The command") starts only if the user can type in it. `\(cli) pane state --pane \(id)` says whether it did.")
+        report("batty: It isn't known whether the \(split.noun) opened. \(split.command == nil ? "The shell" : "The command") starts only if the user can type in it. `\(cli) pane state \(split.idFlag) \(id)` says whether it did.")
         return ExitCode(XPCExitCode.sessionTerminated)
     }
 
@@ -377,9 +400,9 @@ nonisolated struct RemotePane {
 
     // MARK: - Wait, state and close
 
-    static let notOurs = "no Pane with that id was opened from this terminal"
+    static let notOurs = "no Pane or Tab with that id was opened from this terminal"
 
-    /// Only a Pane that this terminal opened. A program could otherwise read or end any terminal here.
+    /// Only a Pane or Tab that this terminal opened. A program could otherwise read or end any terminal here.
     private func find(_ id: UUID, in terminals: [BelfryTerminal]) -> BelfryTerminal? {
         terminals.first { $0.id == id.uuidString && $0.parent == context.terminalID && $0.labels[ChannelPane.label] != nil }
     }
@@ -456,7 +479,7 @@ nonisolated struct RemotePane {
         case .failed(let problem): throw fail(failure(problem), json: json)
         case .notFound: throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
         case .isShell:
-            throw fail("that Pane runs a shell, not a command, so there is nothing to wait for", status: "noCommand",
+            throw fail("it runs a shell, not a command, so there is nothing to wait for", status: "noCommand",
                        exitCode: XPCExitCode.requestFailed, json: json)
         case .ended(let result, let code, let terminal):
             try end(result, code, id: id, terminal: terminal, seconds: seconds, json: json)
@@ -520,14 +543,14 @@ nonisolated struct RemotePane {
 
     func close(pane: String?, isSelf: Bool, force: Bool, json: Bool) throws {
         guard !isSelf else {
-            throw fail("`--self` can't be used in a remote terminal; pass the id that `pane split` printed", json: json)
+            throw fail("`--self` can't be used in a remote terminal; pass the id that `pane split` or `tab new` printed", json: json)
         }
         let id = try target(pane: pane, tab: nil, verb: "pane close", json: json)
         let terminal = try read(id, json: json)
         let isRunning = if case .exited = terminal.state { false } else { true }
         let runsCommand = isRunning && isCommand(terminal) && terminal.wasControlled
         guard force || !runsCommand else {
-            throw fail("the Pane's command is still running; use --force to end it", status: "running", exitCode: XPCExitCode.requestFailed, json: json)
+            throw fail("its command is still running; use --force to end it", status: "running", exitCode: XPCExitCode.requestFailed, json: json)
         }
         if isRunning, case .failure(let problem) = client.end(id.uuidString) { throw fail(failure(problem), json: json) }
         if json {
@@ -536,7 +559,7 @@ nonisolated struct RemotePane {
             output(RemoteChannelClient.jsonText(.object(fields)))
         }
         if isCommand(terminal), terminal.wasControlled {
-            report("batty: the command has ended; its Pane stays in the user's window until they close it")
+            report("batty: the command has ended; its Pane or Tab stays in the user's window until they close it")
         }
     }
 }

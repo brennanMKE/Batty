@@ -8,7 +8,7 @@ import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+ProgramShow")
 
-/// `terminal.show`: a program in a remote terminal asks to show other terminals of the same server.
+/// `terminal.show` and `tab.new`: a program in a remote terminal asks to show other terminals of the same server.
 /// The program names only ids; what the question says about each terminal comes from the server,
 /// asked once for all of them when the request arrives and again on Allow.
 extension AppStateStore {
@@ -22,16 +22,22 @@ extension AppStateStore {
         var bellID: UUID?
     }
 
-    /// A new Pane for the requesting terminal opens at once, as `pane split` does in a local Tab;
-    /// for everything else the user is asked. Event-origin only.
+    /// Where a program's own new terminal opens without a question.
+    enum ProgramTerminalPlace: Equatable {
+        case pane(SplitDirection)
+        case tab(isBackground: Bool)
+    }
+
+    /// A new Pane or Tab for the requesting terminal opens at once, as `pane split` and `tab new` do
+    /// in a local Tab; for everything else the user is asked, also when `place` is nil. Event-origin only.
     func askToShow(
-        _ show: ChannelTerminalShow, requestID: UUID, requester: String?, at location: WindowRuntime.BellLocation,
+        _ show: ChannelTerminalShow, opening place: ProgramTerminalPlace?, requestID: UUID, requester: String?, at location: WindowRuntime.BellLocation,
         answer: @escaping @MainActor (RemoteRequestReply) -> Void
     ) {
         guard let remote = location.tab.remote else { return }
         let offers = remote.requestOffers
         let (tabID, server) = (location.tab.id, remote.server)
-        guard let terminalID = show.terminalIDs.first, show.terminalIDs.count == 1, show.mode == .control, show.placement != .tab,
+        guard let terminalID = show.terminalIDs.first, show.terminalIDs.count == 1, show.mode == .control, let place,
               !offers.wasShowDeclined(terminalID), shownAlready(terminalID, at: location) == nil
         else { return askTheUser(show, requestID: requestID, requester: requester, at: location, answer: answer) }
 
@@ -40,8 +46,8 @@ extension AppStateStore {
                 guard let self, let offers, offers.endSplit(requestID), !isQuitting(),
                       let location = controllingLocation(ofTab: tabID), location.tab.remote?.server.pin == server.pin else { return }
                 if case .found(let listing) = found, let terminal = listing.found(terminalID),
-                   isOwnNewPane(terminal, asking: location.tab, access: shownAccess(show.mode, terminal, on: server)) {
-                    return answer(.outcome(openProgramSplit(terminal, show.placement, beside: location, clock: offers.clock)))
+                   isOwnNewTerminal(terminal, asking: location.tab, access: shownAccess(show.mode, terminal, on: server)) {
+                    return answer(.outcome(openProgramTerminal(terminal, place, beside: location, clock: offers.clock)))
                 }
                 askTheUser(show, requestID: requestID, requester: requester, at: location, found: found, answer: answer)
             }
@@ -49,11 +55,11 @@ extension AppStateStore {
         if !isStarted { answer(.busy) }
     }
 
-    /// Whether the terminal is a Pane that the requesting terminal started for itself, as `pane
-    /// split` does: made there in this Mac's name, and never controlled by anyone. All of it comes
+    /// Whether the terminal is one that the requesting terminal started for itself, as `pane split`
+    /// and `tab new` do: made there in this Mac's name, and never controlled by anyone. All of it comes
     /// from the server's list, nothing from the request. Then showing it takes nothing from
     /// anybody, and lets the requesting terminal do no more than it can already.
-    private func isOwnNewPane(_ found: RemoteTerminalLookup.Found, asking: TabRuntime, access: ShownAccess) -> Bool {
+    private func isOwnNewTerminal(_ found: RemoteTerminalLookup.Found, asking: TabRuntime, access: ShownAccess) -> Bool {
         let terminal = found.terminal
         guard let askingID = asking.remote?.terminalID, let pin = asking.remote?.server.pin else { return false }
         return terminal.parent == askingID
@@ -67,12 +73,12 @@ extension AppStateStore {
     }
 
     /// Belfry lets a terminal's programs start fewer (3 at once, 6 a minute). This holds also for
-    /// a server that doesn't.
+    /// a server that doesn't. Panes and Tabs count together.
     static let programSplitLimit = 10
     static let programSplitWindow = Duration.seconds(60)
 
-    private func openProgramSplit(
-        _ found: RemoteTerminalLookup.Found, _ placement: ChannelTerminalShow.Placement, beside location: WindowRuntime.BellLocation,
+    private func openProgramTerminal(
+        _ found: RemoteTerminalLookup.Found, _ place: ProgramTerminalPlace, beside location: WindowRuntime.BellLocation,
         clock: any SchedulingClock
     ) -> RemoteRequestOutcome {
         guard remoteTerminalsEnabled, let server = location.tab.remote?.server,
@@ -81,7 +87,7 @@ extension AppStateStore {
         let recent = recentProgramSplits[server.pin, default: []].filter { now - $0 < Self.programSplitWindow }
         guard recent.count < Self.programSplitLimit else {
             let seconds = Int(((Self.programSplitWindow - (now - recent[0])) / .seconds(1)).rounded(.up))
-            return .failed("too many new Panes from this server; try again in \(seconds) s")
+            return .failed("too many new Panes and Tabs from this server; try again in \(seconds) s")
         }
         let terminal = found.terminal
         var spec = remoteTabSpecFactory(server, .attach(terminalID: terminal.id, role: .controller))
@@ -90,13 +96,23 @@ extension AppStateStore {
         spec.knownFolder = terminal.workingDirectory
         spec.holdsAfterExit = terminal.labels[ChannelPane.label] == ChannelPane.Kind.command.rawValue
         spec = stampingRemoteControl(spec)
-        let tab = TabRuntime(remote: spec)
-        guard let pane = location.session.tree.splitPane(
-            id: location.pane.id, direction: placement == .down ? .vertical : .horizontal, tabs: [tab],
-            isSessionSelected: window.selectedSessionID == location.session.id && window.isWindowVisible) else { return .failed(nil) }
+        let (pane, tab): (PaneRuntime, TabRuntime)
+        switch place {
+        case .pane(let direction):
+            tab = TabRuntime(remote: spec)
+            guard let new = location.session.tree.splitPane(
+                id: location.pane.id, direction: direction, tabs: [tab],
+                isSessionSelected: window.selectedSessionID == location.session.id && window.isWindowVisible) else { return .failed(nil) }
+            pane = new
+        // As `newTabForXPC`: the focused Pane, the Session in front and the key window stay.
+        case .tab(let isBackground):
+            pane = location.pane
+            guard let new = pane.addRemoteTab(spec, select: !isBackground) else { return .failed(nil) }
+            tab = new
+        }
         wireRemoteTab(tab, spec: spec)
         recentProgramSplits[server.pin] = recent + [now]
-        logger.notice("program split: tab=\(location.tab.id, privacy: .public) opened tab=\(tab.id, privacy: .public)")
+        logger.notice("program terminal: tab=\(location.tab.id, privacy: .public) opened tab=\(tab.id, privacy: .public)")
         return ProgramShowPlan.outcome([.init(terminalID: terminal.id, item: .shown(
             .init(tabID: tab.id, paneID: pane.id, role: .controller, isNew: true)))])
     }

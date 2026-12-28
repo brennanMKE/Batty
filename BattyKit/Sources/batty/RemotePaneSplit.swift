@@ -19,7 +19,7 @@ extension PaneSplitCommand: RemotePaneCommand {
 
     nonisolated func run(in remote: RemotePane) throws {
         try remote.split(.init(
-            command: command, cwd: cwd, isVertical: direction == .vertical, waitSeconds: wait ? timeout ?? CommandWaitDefaults.timeoutSeconds : nil,
+            command: command, cwd: cwd, place: direction == .vertical ? .down : .right, waitSeconds: wait ? timeout ?? CommandWaitDefaults.timeoutSeconds : nil,
             notify: notify, json: json, problem: remoteProblem))
     }
 }

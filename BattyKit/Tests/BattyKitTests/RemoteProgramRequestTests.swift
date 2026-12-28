@@ -578,9 +578,9 @@ struct RemoteProgramRequestTests {
         let hello = try #require(try ask(.hello, store, tab).result(as: ChannelHello.self))
         #expect(hello.verbs.map(\.verb) == [
             "hello", "id", "list", "session.info", "notify", "project.create", "project.edit", "session.rename", "session.set", "tab.rename", "background.apply", "background.list",
-            "session.remind", "reminder.list", "reminder.cancel", "session.mute", "session.unmute", "terminal.show",
+            "session.remind", "reminder.list", "reminder.cancel", "session.mute", "session.unmute", "terminal.show", "tab.new",
         ])
-        #expect(hello.verbs.filter(\.asks).map(\.verb) == ["terminal.show"])
+        #expect(hello.verbs.filter(\.asks).map(\.verb) == ["terminal.show", "tab.new"])
         for verb in ChannelVerb.allCases {
             var args = ChannelFixture.fullArgs(verb)
             args["session"] = nil

@@ -1018,6 +1018,34 @@ def split_wait(s):
         s.reply(stem)
 
 
+def tab_new(s):
+    front = inside(s, "front")
+    back = inside(s, "back")
+    ids = s.load("ids.json")
+    for made, name in ((front, "front"), (back, "back")):
+        s.check(f"{name}-one-id", [made.get(k) for k in ("paneID", "tabID", "terminalID", "created")], [ids.get(name)] * 3 + [True])
+    s.check("background-ran-unseen", s.load("ran.json"), {"back": True})
+    rows_ = terminals(s.reply("during-remote"))
+    s.check("controlled-here", [rows_.get(ids.get(name), {}).get("controlledHere") for name in ("front", "back")], [True, True])
+    before, selected, during, after = (s.reply(stem) for stem in ("before", "selected", "during", "after"))
+    new = [ids.get("frontTab"), ids.get("backTab")]
+    s.check("two-new-tabs", tab_ids(during), sorted([*tab_ids(before), *new]))
+    s.check("no-new-pane", [pane.get("id") for pane in panes(during)], [pane.get("id") for pane in panes(before)])
+    home = pane_of(during, ids.get("tab"))
+    mine = next((pane for pane in panes(during) if pane.get("id") == home), {})
+    s.check("last-in-the-asking-pane", [t.get("id") for t in rows(mine.get("tabs"))][-2:], new, needed=True)
+    first = next((pane for pane in panes(selected) if pane.get("id") == home), {})
+    s.check("first-selected", first.get("activeTabID"), new[0])
+    s.check("background-not-selected", mine.get("activeTabID"), new[0])
+    s.check("asked-nobody", [b for tab in (ids.get("tab"), *new) for b in bells_of(s, "bells", tab)], [])
+    for stem, code in (("front-waited", 5), ("back-waited", 6)):
+        waited = inside(s, stem, 9)
+        s.check(f"{stem}-for", [waited.get("waitResult"), waited.get("exitCode")], ["exited", code])
+    s.check("tabs-stay", tab_ids(after), tab_ids(during))
+    for stem in ("close-front", "close-back", "terminated-front", "terminated-back", "terminated"):
+        s.reply(stem)
+
+
 def show_unanswered(s):
     s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
     ids = s.load("ids.json")
@@ -1949,7 +1977,7 @@ def left_out(root, name, pid):
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests, "changes": changes,
         "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "close-keeps": close_keeps, "child-request": child_request,
-        "show-ask": show_ask, "split": split, "split-wait": split_wait, "show-unanswered": show_unanswered,
+        "show-ask": show_ask, "split": split, "split-wait": split_wait, "tab-new": tab_new, "show-unanswered": show_unanswered,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child, "modes-late": modes_late, "control-named": control_named,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
         "server-back": server_back, "project-save": project_save, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,

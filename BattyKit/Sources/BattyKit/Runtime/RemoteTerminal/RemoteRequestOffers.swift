@@ -265,7 +265,7 @@ final class RemoteRequestOffers {
         var lookup: RemoteTerminalLookup?
     }
 
-    /// Starts looking up a request for a new Pane, or returns false when there are too many.
+    /// Starts looking up a request for a new Pane or Tab, or returns false when there are too many.
     /// Whatever ends the request ends the lookup.
     func beginSplit(_ requestID: UUID, answer: @escaping @MainActor (RemoteRequestReply) -> Void, lookUp: () -> RemoteTerminalLookup) -> Bool {
         guard splits.count < Self.splitLimit, splits[requestID] == nil else { return false }

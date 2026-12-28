@@ -115,10 +115,18 @@ final class ProgramShowFixture {
         return try ChannelRequest.validate(try ChannelRequest(verb: ChannelVerb.terminalShow.rawValue, args: args).encoded())
     }
 
+    static func tabRequest(_ id: String = "theirs", background: Bool = false) throws -> ValidatedChannelRequest {
+        try ChannelRequest.validate(try ChannelRequest(verb: ChannelVerb.tabNew.rawValue, args: ["ids": ids(id), "background": .bool(background)]).encoded())
+    }
+
     /// Up to the lookup.
     @discardableResult
     func send(_ args: [String: ChannelJSON] = [:], policy: RemoteProgramRequestPolicy = .allow) throws -> UUID {
-        let request = try Self.request(args)
+        try send(Self.request(args), policy: policy)
+    }
+
+    @discardableResult
+    func send(_ request: ValidatedChannelRequest, policy: RemoteProgramRequestPolicy = .allow) throws -> UUID {
         store.receiveProgramRequest(.success(request), from: tab.id, policy: policy, requester: "claude", mac: "Test MacBook") { [weak self] data in
             guard let answer = try? ChannelAnswer.decode(data) else {
                 Issue.record("unreadable answer")
@@ -136,6 +144,12 @@ final class ProgramShowFixture {
     /// Up to the question, or the answer without one.
     func ask(_ args: [String: ChannelJSON] = [:]) async throws {
         try send(args)
+        await lookedUp()
+    }
+
+    /// A new Tab for `tab new`, up to the question or the answer.
+    func askForTab(_ id: String = "theirs", background: Bool = false) async throws {
+        try send(Self.tabRequest(id, background: background))
         await lookedUp()
     }
 

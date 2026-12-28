@@ -529,7 +529,53 @@ print(*(new[0], tabs[new[0]]) if len(new) == 1 else ("-", "-"), tabs.get(late, "
   record terminated-late remote terminate "$late" --json
   drop_terminal
 }
-split_id() {  # split_id <name>: the id in the answer of `pane split --json`
+# Two Tabs in the asking Tab's Pane, the second in the background: its command has to run although
+# nobody looks at it.
+tab_new() {
+  local tabs_dir front back front_tab back_tab one deadline
+  new_terminal "tab-new-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  wait_mine 20 mine
+  tabs_dir="$STATE/terminals/tab-new-in-$EPOCHSECONDS"
+  /bin/mkdir -p "$tabs_dir"
+  # It says that it runs, then waits for the scenario, two minutes at most.
+  print -r -- '#!/bin/sh
+: > "$1.ran"
+n=0; until test -e go || test $n -ge 600; do sleep 0.2; n=$((n + 1)); done
+exit "$2"' > "$tabs_dir/run.sh"
+  /bin/chmod 700 "$tabs_dir/run.sh"
+  record before list --json
+  creating tell created "$dir" run "$CLI" tab new --cwd "$tabs_dir" --command "./run.sh front 5" --json
+  /bin/cp "$D/created.json" "$D/front.json"
+  front=$(split_id front)
+  [[ -n "$front" ]] || return 0
+  wait_for 30 "the command in the new Tab runs" test -e "$tabs_dir/front.ran"
+  record selected list --json
+  creating tell created "$dir" run "$CLI" tab new --background --cwd "$tabs_dir" --command "./run.sh back 6" --json
+  /bin/mv "$D/created.json" "$D/back.json"
+  back=$(split_id back)
+  # Whether it runs is a result here, so this wait ends quietly.
+  deadline=$(( SECONDS + 30 ))
+  until [[ -z "$back" || -e "$tabs_dir/back.ran" ]] || (( SECONDS >= deadline )); do sleep 0.5; done
+  print -r -- "{\"back\": $([[ -e "$tabs_dir/back.ran" ]] && print true || print false)}" > "$D/ran.json"
+  record during list --json
+  record during-remote remote list --json
+  read -r front_tab back_tab <<< "$(FRONT=$front BACK=$back /usr/bin/python3 -I -c 'import json,os,sys
+tabs = {t["id"]: t.get("openTabID") for t in json.load(open(sys.argv[1]))["terminals"]}
+print(*(tabs.get(os.environ[one]) or "-" for one in ("FRONT", "BACK")))' "$D/during-remote.json")"
+  for one in "$front_tab" "$back_tab"; do [[ "$one" == - ]] || opened "$one"; done
+  print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"front\": \"$front\", \"frontTab\": \"$front_tab\", \"back\": \"$back\", \"backTab\": \"$back_tab\"}" > "$D/ids.json"
+  record bells bell list --json
+  : > "$tabs_dir/go"
+  inside front-waited "$dir" pane wait --tab "$front" --timeout 60 --json
+  [[ -z "$back" ]] || inside back-waited "$dir" pane wait --tab "$back" --timeout 60 --json
+  record after list --json
+  [[ "$front_tab" == - ]] || record close-front tab close --tab "$front_tab" --json
+  [[ "$back_tab" == - ]] || record close-back tab close --tab "$back_tab" --json
+  record terminated-front remote terminate "$front" --json
+  [[ -z "$back" ]] || record terminated-back remote terminate "$back" --json
+  drop_terminal
+}
+split_id() {  # split_id <name>: the id in the answer of `pane split --json` or `tab new --json`
   /usr/bin/python3 -I -c 'import json,sys
 try: print(json.loads(json.load(open(sys.argv[1]))["stdout"])["paneID"])
 except Exception: print("")' "$D/$1.json"
@@ -2139,6 +2185,7 @@ print(next((t.get("openTabID") or "" for t in json.load(open(sys.argv[1]))["term
     record terminated-split remote terminate "$split" --json
     drop_terminal ;;
   split-wait) split_wait ;;
+  tab-new) tab_new ;;
   show-unanswered)
     new_terminal "waiting-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
     wait_mine 20 mine

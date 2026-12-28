@@ -108,7 +108,7 @@ nonisolated struct ChannelAnswerTests {
         case .reminderList: #expect(try roundTrip(ChannelReminderList(reminders: [Self.reminder])))
         case .sessionMute, .sessionUnmute:
             #expect(try roundTrip(ChannelMuteEdit(sessionID: ChannelFixture.session, muted: true, changed: true)))
-        case .terminalShow:
+        case .terminalShow, .tabNew:
             #expect(try roundTrip(ChannelTerminalsShown(terminals: [
                 .init(terminalID: "t1", tabID: ChannelFixture.tab, paneID: ChannelFixture.session, role: "observer", isNew: true),
                 .init(terminalID: "t2", notShown: .ended, message: "that terminal has ended"),

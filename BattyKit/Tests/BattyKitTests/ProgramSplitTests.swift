@@ -14,7 +14,7 @@ import Testing
 struct ProgramSplitTests {
     private typealias F = ProgramShowFixture
 
-    private static func pane(_ id: String = "theirs", kind: String? = "command", _ change: (inout TerminalInfo) -> Void = { _ in }) -> TerminalInfo {
+    static func pane(_ id: String = "theirs", kind: String? = "command", _ change: (inout TerminalInfo) -> Void = { _ in }) -> TerminalInfo {
         var info = F.terminal(id, command: "make", parent: "asking")
         info.labels = kind.map { ["batty.pane": $0] } ?? [:]
         change(&info)
@@ -292,7 +292,7 @@ struct ProgramSplitTests {
         _ = await f.clock.advance(by: .seconds(15))
         try await f.ask(Self.right.merging(["ids": F.ids("p\(limit)")]) { $1 })
         #expect(f.answers.last?.status == .failed)
-        #expect(f.answers.last?.message == "too many new Panes from this server; try again in 45 s")
+        #expect(f.answers.last?.message == "too many new Panes and Tabs from this server; try again in 45 s")
         #expect(f.opened.count == limit && f.question == nil)
         _ = await f.clock.advance(by: .seconds(45))
         try await f.ask(Self.right.merging(["ids": F.ids("p\(limit + 1)")]) { $1 })

@@ -239,7 +239,7 @@ public nonisolated struct ChannelMuteEdit: Codable, Sendable, Equatable {
     }
 }
 
-/// `terminal.show`: what became of each terminal, in the order of the request.
+/// `terminal.show` and `tab.new`: what became of each terminal, in the order of the request.
 public nonisolated struct ChannelTerminalsShown: Codable, Sendable, Equatable {
     public struct Terminal: Codable, Sendable, Equatable {
         public enum State: String, Sendable {

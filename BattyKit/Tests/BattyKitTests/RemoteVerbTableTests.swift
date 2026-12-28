@@ -13,9 +13,9 @@ nonisolated struct RemoteVerbTableTests {
     static let channelClient: Set<String> = ["id", "list", "session info", "session rename", "session set", "tab rename", "background list", "background apply",
                                              "project create", "project edit",
                                              "session remind", "reminder list", "reminder cancel", "session mute", "session unmute", "terminal show"]
-    static let unbuiltClient: Set<String> = ["tab new"]
+    static let unbuiltClient: Set<String> = []
     /// Done with the server's Belfry, and shown by the Batty that controls the terminal.
-    static let paneClient: Set<String> = ["pane split", "pane close", "pane wait", "pane state"]
+    static let paneClient: Set<String> = ["pane split", "tab new", "pane close", "pane wait", "pane state"]
     static let host: Set<String> = [
         "status", "ping", "server start", "server share", "server serve", "server list", "server stop",
         "server restart", "server unshare", "server tailnet", "server wait",
@@ -103,7 +103,7 @@ nonisolated struct RemoteVerbTableTests {
         }
         let newTerminal = "Ask the user to select this terminal in Batty on their Mac and choose File > New Remote Terminal (then this server, if it lists several)."
         let opens = "it would open in \(app) on cameron, where the user isn't looking. \(newTerminal)"
-        let paneInstead = "`\(cli) pane split` opens a Pane beside this terminal instead. Or: \(newTerminal)"
+        let paneInstead = "`\(cli) pane split` opens a Pane beside this terminal instead, and `\(cli) tab new` a Tab in its Pane. Or: \(newTerminal)"
         let backgrounds = "backgrounds belong to the Batty the user is looking at on another Mac."
         let notify = "To get the user's attention, use `\(cli) notify --title <text>`."
         let acts = "it would act on \(app) on cameron, not on what the user is looking at. \(notify)"
@@ -123,7 +123,7 @@ nonisolated struct RemoteVerbTableTests {
             "reminder list": reminder("Ask the user to choose Window > Show Reminders in Batty on their Mac."),
             "reminder cancel": reminder("Ask the user to choose Window > Show Reminders in Batty on their Mac, right-click the Reminder and choose Cancel Reminder (Done if it is due)."),
             "tab rename": "it would rename a Tab of \(app) on cameron, not the one the user is looking at. Ask the user to right-click this Tab in Batty on their Mac and choose Rename….",
-            "tab new": "it would open in \(app) on cameron, where the user isn't looking. \(paneInstead)",
+            "tab new": opens,
             "pane split": opens,
             "background list": "\(backgrounds) Ask the user to select this terminal in Batty on their Mac and choose Pane > Background Images…, which lists them.",
             "background apply": "\(backgrounds) Ask the user to set it there: right-click this terminal's Session in the Sidebar (View > Toggle Sidebar if it is hidden) and choose Set Session Background…, right-click its Tab and choose Background…, or select it and choose Pane > Background Images… for its Pane.",
