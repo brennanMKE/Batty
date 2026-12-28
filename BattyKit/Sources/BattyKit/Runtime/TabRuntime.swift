@@ -1229,12 +1229,7 @@ public enum BellIntakeEvent: Equatable, Sendable {
 
 extension TabRuntime: BackgroundOverrideHolder {
     func effectiveBackground(appWide: TerminalBackgroundSettings) -> EffectiveBackground {
-        effectiveBackground(own: backgroundOverride, appWide: appWide)
-    }
-
-    /// What this Tab would show with `own` as its own value.
-    func effectiveBackground(own: TerminalBackgroundSettings?, appWide: TerminalBackgroundSettings) -> EffectiveBackground {
-        .first([(own, .tab), (paneBackgroundOverride, .pane), (sessionBackgroundOverride, .session)], appWide: appWide)
+        .first([(backgroundOverride, .tab), (paneBackgroundOverride, .pane), (sessionBackgroundOverride, .session)], appWide: appWide)
     }
 
     func pendingSnapshot() -> BackgroundPendingSnapshot {

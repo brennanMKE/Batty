@@ -70,7 +70,7 @@ struct RemoteProgramRequestTests {
     }
 
     private func answerData(
-        _ body: Data, _ store: AppStateStore, _ tab: TabRuntime, policy: RemoteProgramRequestPolicy = .ask
+        _ body: Data, _ store: AppStateStore, _ tab: TabRuntime, policy: RemoteProgramRequestPolicy = .allow
     ) -> Data? {
         let request = Result { () throws(ChannelRefusal) in try ChannelRequest.validate(body) }
         return store.answerProgramRequest(request, from: tab.id, policy: policy, mac: Self.mac)
@@ -78,14 +78,14 @@ struct RemoteProgramRequestTests {
 
     private func ask(
         _ verb: ChannelVerb, _ store: AppStateStore, _ tab: TabRuntime,
-        args: [String: ChannelJSON] = [:], policy: RemoteProgramRequestPolicy = .ask
+        args: [String: ChannelJSON] = [:], policy: RemoteProgramRequestPolicy = .allow
     ) throws -> ChannelAnswer {
         try ChannelAnswer.decode(bytes(verb, store, tab, args: args, policy: policy))
     }
 
     private func bytes(
         _ verb: ChannelVerb, _ store: AppStateStore, _ tab: TabRuntime,
-        args: [String: ChannelJSON] = [:], policy: RemoteProgramRequestPolicy = .ask
+        args: [String: ChannelJSON] = [:], policy: RemoteProgramRequestPolicy = .allow
     ) throws -> Data {
         try #require(answerData(try ChannelFixture.body(verb, args: args), store, tab, policy: policy))
     }
@@ -364,31 +364,24 @@ struct RemoteProgramRequestTests {
         #expect(try listed(store, tab).symbol == "sailboat")
     }
 
-    /// An answer without a question would tell the program that it guessed right.
-    @Test func aWithheldNameIsAskedAlthoughItIsEqual() throws {
+    /// `changed` false would tell the program that it guessed right.
+    @Test func aWithheldNameTellsNothingAlthoughItIsEqual() throws {
         let fixture = ProgramChangeFixture()
         let tab = fixture.remoteTab()
         let mine = fixture.session([fixture.localTab(), tab], title: "Family Help Desk")
         let store = fixture.store([mine])
         var project = try project(in: store, linkedTo: mine, on: nil)
-        for args in [["name": ChannelJSON.string("Family Help Desk")], ["name": .string("Another")]] {
-            try fixture.send(.sessionRename, args, from: tab, to: store)
-            let question = try #require(try fixture.question(tab))
-            #expect(question.rows.map(\.before) == ["Family Help Desk"])
-            try fixture.offers(tab).decline(try #require(try fixture.offers(tab).offer).id)
+        for (verb, args) in [(ChannelVerb.sessionRename, ["name": ChannelJSON.string("Family Help Desk")]),
+                             (.sessionRename, ["name": .string("Another")]), (.sessionSet, ["color": .string("teal")])] {
+            #expect(try fixture.answer(verb, args, from: tab, to: store).result(as: ChannelSessionEdit.self)?.changed == true, "\(args)")
         }
-        try fixture.send(.sessionSet, ["color": .string("teal")], from: tab, to: store)
-        #expect(try fixture.question(tab)?.rows.map(\.label) == ["Color"])
-        try fixture.allow(tab)
-        #expect(fixture.answers.map(\.status) == [.declined, .declined, .ok])
-        #expect(fixture.answers.last?.result(as: ChannelSessionEdit.self)?.changed == true)
 
-        // On the Project's own server the same name needs no question.
+        // The Project's own server knows the name.
         let server = ProgramChangeFixture.server
         project.remote = ProjectRemote(serverKeyHash: server.pin, serverName: server.name, rootPath: "~")
         project.opensOn = .remote
         try store.projectStore.upsert(project)
-        #expect(try fixture.answer(.sessionRename, ["name": .string("Family Help Desk")], from: tab, to: store)
+        #expect(try fixture.answer(.sessionRename, ["name": .string("Another")], from: tab, to: store)
             .result(as: ChannelSessionEdit.self)?.changed == false)
     }
 
@@ -587,14 +580,13 @@ struct RemoteProgramRequestTests {
             "hello", "id", "list", "session.info", "notify", "project.create", "project.edit", "session.rename", "session.set", "tab.rename", "background.apply", "background.list",
             "session.remind", "reminder.list", "reminder.cancel", "session.mute", "session.unmute", "terminal.show",
         ])
-        #expect(hello.verbs.filter(\.asks).map(\.verb) == ["project.create", "project.edit", "session.rename", "session.set", "tab.rename", "background.apply", "session.remind", "reminder.cancel",
-                                                                 "session.mute", "session.unmute", "terminal.show"])
+        #expect(hello.verbs.filter(\.asks).map(\.verb) == ["project.create", "project.edit", "terminal.show"])
         for verb in ChannelVerb.allCases {
             var args = ChannelFixture.fullArgs(verb)
             args["session"] = nil
             args["tab"] = nil
             let status = try ask(verb, store, tab, args: args).status
-            #expect(status == (hello.verbs.contains { $0.verb == verb.rawValue && !$0.asks } ? .ok : .unsupported), "\(verb)")
+            #expect(status == (hello.verbs.contains { $0.verb == verb.rawValue } && verb.kind == .tell ? .ok : .unsupported), "\(verb)")
         }
     }
 
@@ -614,6 +606,7 @@ struct RemoteProgramRequestTests {
         }
     }
 
+    /// They all go through `receiveProgramRequest`.
     @Test func aVerbThatWouldAskIsUnsupportedAndChangesNothing() throws {
         let tab = remoteTab()
         let store = makeStore([session([PaneRuntime(tabs: [tab])])])

@@ -9,10 +9,6 @@ import Testing
 /// `session.remind` and `reminder.cancel` from a program in a remote terminal.
 @MainActor
 struct ProgramReminderTests {
-    typealias Row = RemoteRequestQuestion.Row
-
-    private static let note = "It notifies you even if this Session is muted."
-
     private let f = ProgramChangeFixture()
     private let tab: TabRuntime
     private let mine: SessionRuntime
@@ -31,11 +27,8 @@ struct ProgramReminderTests {
 
     private func date(_ day: Int, _ hour: Int, _ minute: Int) -> Date { ReminderFixture.date(2026, 10, day, hour, minute) }
 
-    private func shown(_ day: Int, _ hour: Int, _ minute: Int) -> String {
-        ReminderFormat.absolute(date(day, hour, minute), calendar: ReminderFixture.calendar())
-    }
-
-    private func remind(_ args: [String: ChannelJSON]) throws { try f.send(.sessionRemind, args, from: tab, to: store) }
+    @discardableResult
+    private func remind(_ args: [String: ChannelJSON]) throws -> ChannelAnswer { try f.answer(.sessionRemind, args, from: tab, to: store) }
 
     /// One of the user's own, with nothing in it that a program's would have.
     private func setMine(_ note: String? = "call the bank") throws -> SessionReminder {
@@ -53,12 +46,6 @@ struct ProgramReminderTests {
     @Test func setsItOnTheRequestingSessionOnly() throws {
         let theirs = store.setReminder(.after(minutes: 50), note: "theirs", forSessionID: other.id)
         try remind(["text": .string("check the build"), "tomorrow": .bool(true), "at": .string("17:30")])
-        let question = try #require(try f.question(tab))
-        #expect(question.title == "A program on cameron wants to set a Reminder for this Session")
-        #expect(question.rows == [Row(label: "Reminder", before: nil, after: "check the build"),
-                                  Row(label: "When", before: nil, after: shown(15, 17, 30))])
-        #expect(question.note == Self.note)
-        try f.allow(tab)
         let reminder = try #require(mine.reminder)
         #expect(reminder.note == "check the build")
         #expect(reminder.fireDate(calendar: ReminderFixture.calendar()) == date(15, 17, 30))
@@ -74,66 +61,34 @@ struct ProgramReminderTests {
         ])])
     }
 
-    @Test func nothingIsSetBeforeAllow() throws {
-        try remind(["text": .string("check the build"), "in": .string("30m")])
-        #expect(mine.reminder == nil && store.reminderScheduler.pendingCount == 0 && f.notifier.scheduled.isEmpty)
-        #expect(f.answers.isEmpty)
-    }
-
-    @Test func dontAllowKeepsTheUsersReminder() throws {
-        let own = try setMine()
-        let scheduled = f.notifier.scheduled
-        for args in [["text": .string("check the build"), "in": .string("30m")], ["cancel": .bool(true)]] as [[String: ChannelJSON]] {
-            try remind(args)
-            let offers = try f.offers(tab)
-            offers.decline(try #require(offers.offer).id)
-            #expect(f.answers.last?.status == .declined && f.answers.last?.result == nil)
-            #expect(mine.reminder == own && f.notifier.scheduled == scheduled)
-        }
-    }
-
-    @Test func replacingShowsTheOldTextAndTime() throws {
+    /// As a local `batty` does. Nothing tells the program what it replaced.
+    @Test func aReminderReplacesTheUsersAndTellsNothingOfIt() throws {
         let own = try setMine()
         try remind(["text": .string("check the build"), "at": .string("18:15")])
-        let question = try #require(try f.question(tab))
-        #expect(question.title == "A program on cameron wants to replace this Session's Reminder")
-        #expect(question.rows == [Row(label: "Reminder", before: "call the bank", after: "check the build"),
-                                  Row(label: "When", before: shown(15, 17, 30), after: shown(14, 18, 15))])
-        #expect(question.note == Self.note)
-        try f.allow(tab)
-        #expect(mine.reminder?.target == .instant(date(14, 18, 15)))
+        let reminder = try #require(mine.reminder)
+        #expect(reminder.id != own.id && reminder.note == "check the build" && reminder.requestedBy != nil)
+        #expect(reminder.target == .instant(date(14, 18, 15)))
         #expect(f.notifier.scheduled.count == 1 && f.notifier.scheduled[ScheduledReminderNotification.identifier(for: own.id)] == nil)
         #expect(try edit().reminder?.kind == "instant")
-        #expect(!f.bytes.contains { String(decoding: $0, as: UTF8.self).contains("bank") })
+        let bytes = String(decoding: try #require(f.bytes.last), as: UTF8.self)
+        #expect(!bytes.contains("bank") && !bytes.contains(own.id.uuidString))
     }
 
-    @Test func aReminderWithoutTextShowsWhatItWillSay() throws {
+    @Test func aReminderWithoutTextNamesTheSession() throws {
         try remind(["in": .string("30m")])
-        #expect(try f.question(tab)?.rows.first == Row(label: "Reminder", before: nil, after: "Come back to Client work"))
-        try f.allow(tab)
         let reminder = try #require(mine.reminder)
         #expect(reminder.note == nil && reminder.requestedBy != nil)
         #expect(f.notifier.scheduled.values.first?.body == "Come back to Client work")
         #expect(try edit().reminder?.note == nil)
     }
 
-    @Test func aDurationCountsFromAllow() async throws {
-        try remind(["text": .string("check the build"), "in": .string("30m")])
-        #expect(try f.question(tab)?.rows.last == Row(label: "When", before: nil, after: "30 min after you click Allow"))
+    @Test func aDurationCountsFromTheRequest() async throws {
         await pass(40)
-        try f.allow(tab)
+        try remind(["text": .string("check the build"), "in": .string("30m")])
+        await pass(5)
         #expect(mine.reminder?.target == .instant(date(14, 16, 10)))
         #expect(mine.reminder?.createdAt == date(14, 15, 40))
         #expect(try edit().reminder?.dueAt == "2026-10-14T23:10:00Z")
-    }
-
-    @Test func aLongDurationIsInDaysAndHours() throws {
-        for (given, expected) in [("90m", ["1 hr", "30 min"]), ("48h", ["2 days"]), ("168h", ["7 days"])] {
-            try remind(["in": .string(given)])
-            let when = try #require(try f.question(tab)?.rows.last?.after)
-            #expect(expected.allSatisfy(when.contains) && when.hasSuffix(" after you click Allow"), "\(when)")
-            try f.offers(tab).withdraw()
-        }
     }
 
     /// The server's clock and zone play no part.
@@ -143,10 +98,8 @@ struct ProgramReminderTests {
         let session = f.session([there])
         // Thursday, October 15, 07:00 there.
         let store = f.store([session], zone: tokyo)
-        try f.send(.sessionRemind, ["at": .string("17:30")], from: there, to: store)
+        _ = try f.answer(.sessionRemind, ["at": .string("17:30")], from: there, to: store)
         let due = ReminderFixture.date(2026, 10, 15, 17, 30, in: tokyo)
-        #expect(try f.question(there)?.rows.last?.after == ReminderFormat.absolute(due, calendar: ReminderFixture.calendar(in: tokyo)))
-        try f.allow(there)
         #expect(session.reminder?.target == .instant(due))
     }
 
@@ -159,112 +112,51 @@ struct ProgramReminderTests {
         #expect(mine.reminder == own)
     }
 
-    @Test func aTimeThatPassesWhileAskingFails() async throws {
-        let own = try setMine()
-        try remind(["at": .string("15:30")])
-        await pass(31)
-        try f.allow(tab)
-        #expect(f.answers.map(\.status) == [.failed])
-        #expect(f.answers.last?.message == "that time has already passed")
-        #expect(mine.reminder == own)
-        #expect(try f.offers(tab).offer == nil)
-    }
-
-    /// The question named the day, so it doesn't move to the next one by itself.
-    @Test func aQuestionLeftOvernightAsksAgain() async throws {
-        try remind(["tomorrow": .bool(true), "at": .string("17:30")])
-        #expect(try f.question(tab)?.rows.last?.after == shown(15, 17, 30))
-        await pass(10 * 60)
-        try f.allow(tab)
-        #expect(mine.reminder == nil && f.answers.isEmpty)
-        #expect(try f.question(tab)?.rows.last?.after == shown(16, 17, 30))
-        try f.allow(tab)
-        #expect(mine.reminder?.fireDate(calendar: ReminderFixture.calendar()) == date(16, 17, 30))
-        #expect(f.answers.map(\.status) == [.ok])
-    }
-
-    @Test func aReminderThatFiresMeanwhileAsksAgain() throws {
-        let own = try setMine()
-        try remind(["text": .string("check the build"), "in": .string("30m")])
-        store.fireReminder(ReminderFiring(sessionID: mine.id, reminder: own, dueDate: date(15, 17, 30)))
-        try f.allow(tab)
-        #expect(mine.reminder == nil && f.answers.isEmpty)
-        #expect(try f.question(tab)?.title == "A program on cameron wants to set a Reminder for this Session")
-        try f.allow(tab)
-        #expect(mine.reminder?.note == "check the build")
-        #expect(store.firedReminders.item(forSessionID: mine.id)?.note == "call the bank")
-    }
-
-    @Test func aReminderEditedMeanwhileAsksAgain() throws {
-        let own = try setMine()
-        try remind(["text": .string("check the build"), "in": .string("30m")])
-        _ = store.updateReminderNote("call the bank today", reminderID: own.id, forSessionID: mine.id)
-        try f.allow(tab)
-        #expect(mine.reminder?.note == "call the bank today" && f.answers.isEmpty)
-        #expect(try f.question(tab)?.rows.first?.before == "call the bank today")
-    }
-
-    @Test func theSameReminderAgainIsNotAsked() throws {
+    @Test func theSameReminderAgainChangesNothing() throws {
         for args in [["text": .string("check the build"), "at": .string("17:30")],
                      ["note": .string("check the build"), "tomorrow": .bool(true), "at": .string("6:45")]] as [[String: ChannelJSON]] {
             try remind(args)
-            try f.allow(tab)
+            #expect(try edit().changed)
             let set = try #require(mine.reminder)
-            let again = try f.answer(.sessionRemind, args, from: tab, to: store)
-            #expect(again.result(as: ChannelReminderEdit.self)?.changed == false)
-            #expect(again.result(as: ChannelReminderEdit.self)?.reminder?.id == set.id)
+            try remind(args)
+            #expect(try edit().changed == false)
+            #expect(try edit().reminder?.id == set.id)
             #expect(mine.reminder == set)
         }
-        // A duration is another time each time.
-        try remind(["text": .string("check the build"), "in": .string("30m")])
-        #expect(try f.question(tab) != nil)
     }
 
-    /// Otherwise a program could try texts until one is answered without a question.
-    @Test func anEqualReminderOfTheUsersIsAsked() throws {
+    /// `changed` false would tell a program that it guessed the text.
+    @Test func anEqualReminderOfSomebodyElseIsReplaced() throws {
+        let args: [String: ChannelJSON] = ["text": .string("call the bank"), "tomorrow": .bool(true), "at": .string("17:30")]
         let own = try setMine()
-        try remind(["text": .string("call the bank"), "tomorrow": .bool(true), "at": .string("17:30")])
-        #expect(try f.question(tab)?.rows.first == Row(label: "Reminder", before: "call the bank", after: "call the bank"))
-        #expect(mine.reminder == own && f.answers.isEmpty)
-        try f.offers(tab).withdraw()
+        try remind(args)
+        #expect(try edit().changed)
+        #expect(mine.reminder?.id != own.id && mine.reminder?.requestedBy?.pin == "PIN-THIS")
 
         // Nor is one that a program on another server set.
         let elsewhere = ReminderRequester(serverName: "gordon", pin: "PIN-OTHER")
         _ = store.setReminder(.tomorrow(hour: 17, minute: 30), note: "call the bank", requestedBy: elsewhere, forSessionID: mine.id)
-        try remind(["text": .string("call the bank"), "tomorrow": .bool(true), "at": .string("17:30")])
-        #expect(try f.question(tab) != nil && f.answers.isEmpty)
+        try remind(args)
+        #expect(try edit().changed)
+        #expect(mine.reminder?.requestedBy?.pin == "PIN-THIS")
     }
 
     @Test func theUsersTomorrowTimeIsNotTold() throws {
         try remind(["text": .string("check the build"), "tomorrow": .bool(true)])
-        #expect(try f.question(tab)?.rows.last?.after == shown(15, 8, 5))
-        try f.allow(tab)
         #expect(mine.reminder?.fireDate(calendar: ReminderFixture.calendar()) == date(15, 8, 5))
         let told = try #require(try edit().reminder)
         #expect(told.dueAt == nil && told.kind == "tomorrow" && told.note == "check the build")
         #expect(store.tomorrowReminderTime == ReminderTime(hour: 8, minute: 5))
     }
 
-    /// The Tab went to another Session while the question was open.
-    @Test func aTabThatMovedAsksAgain() throws {
-        try remind(["text": .string("check the build"), "in": .string("30m")])
-        mine.tree.allPanes[0].tabs.removeAll { $0.id == tab.id }
-        other.tree.allPanes[0].tabs.append(tab)
-        try f.allow(tab)
-        #expect(mine.reminder == nil && other.reminder == nil && f.answers.isEmpty)
-        #expect(try f.question(tab)?.sessionID == other.id)
-    }
-
     @Test func aHostileTextIsOneCleanLine() throws {
         try remind(["text": .string("check\n\u{1B}[31mthe\u{202E} build\u{200B}"), "in": .string("30m")])
-        #expect(try f.question(tab)?.rows.first?.after == "check [31mthe build")
-        try f.allow(tab)
         #expect(mine.reminder?.note == "check [31mthe build")
     }
 
     // MARK: - Cancelling
 
-    @Test func cancelWithNothingPendingIsNotAsked() throws {
+    @Test func cancelWithNothingPendingChangesNothing() throws {
         _ = store.setReminder(.after(minutes: 50), note: "theirs", forSessionID: other.id)
         let answer = try f.answer(.sessionRemind, ["cancel": .bool(true)], from: tab, to: store)
         #expect(answer.result == .object(["sessionID": .string(mine.id.uuidString), "changed": .bool(false), "cancelled": .bool(false)]))
@@ -274,34 +166,21 @@ struct ProgramReminderTests {
     @Test func cancelNeverTellsTheText() throws {
         _ = try setMine()
         try remind(["cancel": .bool(true)])
-        let question = try #require(try f.question(tab))
-        #expect(question.title == "A program on cameron wants to cancel this Session's Reminder")
-        #expect(question.rows == [Row(label: "Reminder", before: "call the bank", after: ""),
-                                  Row(label: "When", before: shown(15, 17, 30), after: "")])
-        #expect(question.note == nil)
-        try f.allow(tab)
         #expect(mine.reminder == nil && f.notifier.scheduled.isEmpty)
         #expect(f.answers.last?.result == .object(["sessionID": .string(mine.id.uuidString), "changed": .bool(true), "cancelled": .bool(true)]))
     }
 
     @Test func cancelByIDTakesPendingAndDue() throws {
         let own = try setMine()
-        try f.send(.reminderCancel, ["id": .string(own.id.uuidString)], from: tab, to: store)
-        #expect(try f.question(tab)?.title == "A program on cameron wants to cancel this Session's Reminder")
-        try f.allow(tab)
+        _ = try f.answer(.reminderCancel, ["id": .string(own.id.uuidString)], from: tab, to: store)
         #expect(mine.reminder == nil)
         #expect(f.answers.last?.result == .object(["sessionID": .string(mine.id.uuidString), "changed": .bool(true),
                                                    "id": .string(own.id.uuidString), "result": .string("cancelled")]))
 
         let due = try setMine("water the plants")
         store.fireReminder(ReminderFiring(sessionID: mine.id, reminder: due, dueDate: date(15, 17, 30)))
-        try f.send(.reminderCancel, ["id": .string(due.id.uuidString)], from: tab, to: store)
-        let question = try #require(try f.question(tab))
-        #expect(question.title == "A program on cameron wants to remove this Session's due Reminder")
-        #expect(question.rows == [Row(label: "Reminder", before: "water the plants", after: ""),
-                                  Row(label: "When", before: shown(15, 17, 30), after: "")])
         #expect(store.firedReminders.item(forSessionID: mine.id) != nil)
-        try f.allow(tab)
+        _ = try f.answer(.reminderCancel, ["id": .string(due.id.uuidString)], from: tab, to: store)
         #expect(store.firedReminders.item(forSessionID: mine.id) == nil)
         #expect(try edit().result == "removed")
         #expect(!f.bytes.contains { String(decoding: $0, as: UTF8.self).contains("plants") })
@@ -321,15 +200,6 @@ struct ProgramReminderTests {
             #expect(answer.status == .invalid && answer.field == "session")
         }
         #expect(other.reminder == theirs && store.firedReminders.items.count == 1 && mine.reminder != nil)
-    }
-
-    @Test func aReminderGoneByAllowFails() throws {
-        let own = try setMine()
-        try f.send(.reminderCancel, ["id": .string(own.id.uuidString)], from: tab, to: store)
-        let replacement = try setMine("something else")
-        try f.allow(tab)
-        #expect(f.answers.map(\.status) == [.failed])
-        #expect(mine.reminder == replacement)
     }
 }
 

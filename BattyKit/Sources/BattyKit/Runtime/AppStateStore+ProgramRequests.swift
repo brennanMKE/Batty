@@ -11,12 +11,18 @@ enum ProgramChangePreparation {
     /// This Batty can't perform the verb.
     case unsupported
     case invalid(String)
-    /// Everything is already as asked, so there is nothing to ask about.
+    /// Everything is already as asked, so there is nothing to do.
     case unchanged(ChannelJSON?)
     /// It can't be done now. Why, in Batty's words: never anything the program didn't send.
     case failed(String)
+    /// Done at once, without a question.
+    case perform(ProgramChangePerformer)
+    /// Done after the user agrees.
     case change(PreparedProgramChange)
 }
+
+/// Calls back once: at once, or when a picture has been downloaded.
+typealias ProgramChangePerformer = @MainActor (@escaping @MainActor (RemoteRequestOutcome) -> Void) -> Void
 
 typealias ProgramChangePreparer = @MainActor (ChannelAction, WindowRuntime.BellLocation) -> ProgramChangePreparation
 
@@ -35,7 +41,8 @@ extension AppStateStore {
     static let withheldSessionName = "Session"
 
     /// The encoded answer to a request that arrived on `tabID`'s stream, or nil when nothing may
-    /// be sent. Only `notify` writes observed state, so call it from an event. The target never
+    /// be sent. A verb that changes or shows something is `unsupported` here; those go through
+    /// `receiveProgramRequest`. Only `notify` writes observed state, so call it from an event. The target never
     /// comes from the selection or focus.
     func answerProgramRequest(
         _ request: Result<ValidatedChannelRequest, ChannelRefusal>,
@@ -88,11 +95,11 @@ extension AppStateStore {
         }
     }
 
-    /// Takes a request that arrived on `tabID`'s stream. A verb that this Batty can perform but
-    /// only with the user's agreement is offered on that Tab; everything else is answered at once.
+    /// Takes a request that arrived on `tabID`'s stream. An Edit verb is done at once. One that
+    /// needs the user's agreement is offered on that Tab, and everything else is answered at once.
     /// `answer` runs at most once, and never when nothing may be sent; the bridge may have answered
-    /// by then. `key` is what
-    /// `cancelProgramRequest` names it by; without one, the request's own id. Event-origin only.
+    /// by then. `key` is what `cancelProgramRequest` names it by; without one, the request's own
+    /// id. Event-origin only.
     func receiveProgramRequest(
         _ request: Result<ValidatedChannelRequest, ChannelRefusal>,
         from tabID: UUID,
@@ -104,7 +111,8 @@ extension AppStateStore {
         answer: @escaping @MainActor (Data) -> Void
     ) {
         guard case .success(let validated) = request,
-              policy.decision(for: validated.action.verb.kind) == .ask,
+              case let decision = policy.decision(for: validated.action.verb.kind),
+              decision == .ask || decision == .perform,
               let location = controllingLocation(ofTab: tabID),
               let remote = location.tab.remote
         else {
@@ -139,10 +147,11 @@ extension AppStateStore {
         }
 
         // Before anything else is looked at. Otherwise a program could try values while a question
-        // is open, and learn from the answers which one is set.
-        if let reply = remote.requestOffers.refusalToAsk { return pass(reply) }
+        // is open, and learn from the answers which one is set. Without a question, a wrong guess
+        // changes the value.
+        if decision == .ask, let reply = remote.requestOffers.refusalToAsk { return pass(reply) }
 
-        let prepare = prepare ?? { [weak self] action, location in
+        let prepare = prepare ?? programChangePreparer ?? { [weak self] action, location in
             self?.prepareProgramChange(action, at: location) ?? .unsupported
         }
         let change: PreparedProgramChange
@@ -151,7 +160,14 @@ extension AppStateStore {
         case .invalid(let field): return send(.invalid, field: field)
         case .unchanged(let result): return send(.ok, result: result)
         case .failed(let why): return send(.failed, message: why)
-        case .change(let prepared): change = prepared
+        case .perform(let perform) where decision == .perform:
+            if let seconds = admitProgramChange(pin: remote.server.pin, clock: remote.requestOffers.clock) {
+                return send(.failed, message: "too many changes from this server; try again in \(seconds) s")
+            }
+            return perform { pass(.outcome($0)) }
+        case .change(let prepared) where decision == .ask: change = prepared
+        // So that no verb loses its question by mistake.
+        case .perform, .change: return send(.unsupported)
         }
 
         // Every way of closing a Tab releases its terminal view, so no answer outlives it.
@@ -169,7 +185,7 @@ extension AppStateStore {
                 case .change(let change): .change(change)
                 case .unchanged(let result): .done(result)
                 case .failed(let why): .gone(why)
-                case .invalid, .unsupported: .gone(nil)
+                case .invalid, .unsupported, .perform: .gone(nil)
                 }
             },
             onEnd: { [weak remote] in
@@ -183,6 +199,22 @@ extension AppStateStore {
         }
         logger.info("program request: verb=\(verb.rawValue, privacy: .public) tab=\(tabID, privacy: .public) offered")
         remote.requestArrived(isShowing: isShowing(location))
+    }
+
+    /// Belfry lets a terminal's programs send 20 requests a minute. This holds also for a server
+    /// that doesn't, and for all of its terminals together.
+    static let programChangeLimit = 60
+    static let programChangeWindow = Duration.seconds(60)
+
+    /// Counts a change without a question, or returns the seconds until the server may make one.
+    private func admitProgramChange(pin: String, clock: any SchedulingClock) -> Int? {
+        let now = clock.uptime
+        let recent = recentProgramChanges[pin, default: []].filter { now - $0 < Self.programChangeWindow }
+        guard recent.count < Self.programChangeLimit else {
+            return Int(((Self.programChangeWindow - (now - recent[0])) / .seconds(1)).rounded(.up))
+        }
+        recentProgramChanges[pin] = recent + [now]
+        return nil
     }
 
     /// The request was withdrawn before it had an answer.

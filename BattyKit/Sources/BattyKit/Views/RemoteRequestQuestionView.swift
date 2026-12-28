@@ -316,41 +316,14 @@ private func previewOffer(
                        question: RemoteRequestQuestion(sessionID: UUID(), title: title, rows: rows, note: note, action: action))
 }
 
-#Preview("Rename") {
+#Preview("Changes to a Project") {
     RemoteRequestQuestionView(
-        offer: previewOffer("A program on cameron wants to change this Session",
-                            [.init(label: "Name", before: "Client work", after: "Help Desk")]),
-        paneID: UUID()) { _ in }
-}
-
-#Preview("Color, symbol and two Themes") {
-    RemoteRequestQuestionView(
-        offer: previewOffer("A program on cameron wants to change this Session",
-                            [.init(label: "Color", before: "Teal", after: "", isAutomatic: true),
+        offer: previewOffer("A program on cameron wants to change this Session's Project",
+                            [.init(label: "Name", before: "Client work", after: "Help Desk"),
+                             .init(label: "Color", before: "Teal", after: "", isAutomatic: true),
                              .init(label: "Symbol", before: "", after: "Server Rack"),
                              .init(label: "Dark Theme", before: "Nord", after: "TokyoNight"),
-                             .init(label: "Light Theme", before: "", after: "TokyoNight Day")]),
-        paneID: UUID()) { _ in }
-}
-
-#Preview("Picture over the one from Settings") {
-    RemoteRequestQuestionView(
-        offer: previewOffer("A program on cameron wants to change this Session",
-                            [.init(label: "Background", before: "Holiday (automatic)", after: "Blue Waves (Abstract)"),
-                             .init(label: "Image Opacity", before: "55% (automatic)", after: "30%"),
-                             .init(label: "Image Size", before: "Fit (automatic)", after: "Fill"),
-                             .init(label: "Image Position", before: "Top Right (automatic)", after: "Center"),
-                             .init(label: "Terminal Opacity", before: "60% (automatic)", after: "50%"),
-                             .init(label: "Fade Programs\u{2019} Backgrounds", before: "On (automatic)", after: "Off")]),
-        paneID: UUID()) { _ in }
-}
-
-#Preview("Picture that isn't on this Mac") {
-    RemoteRequestQuestionView(
-        offer: previewOffer("A program on cameron wants to change this Session",
-                            [.init(label: "Background", before: "", after: "Blue Waves (Abstract)"),
-                             .init(label: "Image Opacity", before: "", after: "30%")],
-                            note: "Batty doesn't have this background image on this Mac yet. If you click Allow, it downloads the image from batty.sstools.co and then sets it."),
+                             .init(label: "Light Theme", before: "", after: "TokyoNight Day")], .review),
         paneID: UUID()) { _ in }
 }
 
@@ -364,33 +337,17 @@ private func previewOffer(
 
 #Preview("Changes that don't fit") {
     RemoteRequestQuestionView(
-        offer: previewOffer("A program on cameron wants to change this Session",
+        offer: previewOffer("A program on cameron wants to change this Session's Project",
                             ["Name", "Picture set", "Picture"].map {
                                 .init(label: $0, before: String(repeating: "M", count: 128), after: String(repeating: "W", count: 128))
-                            } + [.init(label: "Theme", before: "Nord", after: "")]),
-        paneID: UUID()) { _ in }
-}
-
-#Preview("Replacing the longest Reminder") {
-    RemoteRequestQuestionView(
-        offer: previewOffer("A program on cameron wants to replace this Session's Reminder",
-                            [.init(label: "Reminder", before: String(repeating: "Call the client back. ", count: 22), after: String(repeating: "Check the build. ", count: 29)),
-                             .init(label: "When", before: "Thu, Oct 15 at 9:00 AM", after: "30 min after you click Allow")],
-                            note: "It notifies you even if this Session is muted."),
-        paneID: UUID()) { _ in }
-}
-
-#Preview("Mute") {
-    RemoteRequestQuestionView(
-        offer: previewOffer("A program on cameron wants to mute this Session", [.init(label: "Notifications", before: "On", after: "Muted")],
-                            note: "Bells and notifications from every Tab in this Session will stop, including agents that need you. Batty doesn't show that a Session is muted. To undo this, right-click the Session and choose Unmute Notifications."),
+                            } + [.init(label: "Theme", before: "Nord", after: "")], .review),
         paneID: UUID()) { _ in }
 }
 
 #Preview("Longest names") {
     RemoteRequestQuestionView(
-        offer: previewOffer("A program on cameron wants to change this Session",
-                            [.init(label: "Name", before: String(repeating: "Client work ", count: 8), after: String(repeating: "W", count: 100))]),
+        offer: previewOffer("A program on cameron wants to change this Session's Project",
+                            [.init(label: "Name", before: String(repeating: "Client work ", count: 8), after: String(repeating: "W", count: 100))], .review),
         paneID: UUID()) { _ in }
 }
 

@@ -668,11 +668,71 @@ def requests(s):
             sorted(str(x.get("id")) for w in rows(here.get("windows")) for x in rows(w.get("sessions")) if Path(str(x.get("path"))).name != ids.get("folder")))
 
 
+# What the scenario asked for, as `list --json` has it: name, muted, a Reminder, terminal opacity.
+CHANGED = ["Loop Session", True, True, 80]
+EDITS = ("renamed", "look", "titled", "background", "muted", "reminded", "cancelled", "unmuted", "background-reset", "title-reset", "look-reset", "name-reset")
+
+
+def session_state(session):
+    background = session.get("background") or {}
+    return [session.get("name"), session.get("muted", False), bool(session.get("reminder")), background.get("ownTerminalOpacity")]
+
+
+def session_states(tree, but):
+    return {str(one.get("id")): session_state(one) for w in rows(tree.get("windows")) for one in rows(w.get("sessions")) if one.get("id") != but}
+
+
+def tab_title(tree, tab):
+    return next((t.get("title") for p in panes(tree) for t in rows(p.get("tabs")) if t.get("id") == tab), MISSING)
+
+
+def changes(s):
+    ids = s.load("ids.json")
+    session, tab = ids.get("session"), ids.get("tab")
+    before = s.reply("before")
+    own = next(iter(inside_session(before, session)), {})
+    s.check("plain-before", [session_state(own)[1:], own.get("name") == CHANGED[0]], [[False, False, None], False], needed=True)
+
+    def edited(stem, changed=True):
+        # An app that still asks answers `waiting`, and the scenario stopped there.
+        answer = inside(s, stem)
+        s.check(f"{stem}-changed", answer.get("changed", MISSING), changed, needed=True)
+        return answer
+    for stem in EDITS[:6]:
+        answer = edited(stem)
+        if stem == "look":
+            s.check("look-says", [answer.get(key) for key in ("color", "symbol", "themeDark", "themeLight")], ["teal", "music", "Nord", "Nord"])
+            edited("look-again", False)
+    during = s.reply("during")
+    s.check("session", session_state(next(iter(inside_session(during, session)), {})), CHANGED)
+    s.check("tab-title", tab_title(during, tab), "Loop Tab")
+    s.check("other-sessions", session_states(during, session), session_states(before, session))
+    reminder = (inside(s, "reminded").get("reminder") or {}).get("id")
+    s.check("reminder-listed", [[r.get("id"), r.get("note")] for r in rows(inside(s, "reminders").get("reminders"))], [[reminder, "Loop Reminder"]])
+    for stem in EDITS[6:]:
+        edited(stem)
+        if stem == "look-reset":
+            edited("look-reset-again", False)
+
+    # Belfry lists the last eight: seven when half of them were made, then the other eight.
+    for stem, count in (("server-half", 7), ("server", 8)):
+        s.check(f"{stem}-saw", [outcome(r) for r in rows(requests_on_server(s, stem).get("requests"))], [["answered", "done", None]] * count)
+    after = s.reply("after")
+    s.check("session-after", session_state(next(iter(inside_session(after, session)), {})), session_state(own))
+    s.check("tab-title-after", tab_title(after, tab), tab_title(before, tab))
+    s.check("other-sessions-after", session_states(after, session), session_states(before, session))
+    nothing_opened(s, "during", "after")
+    seen = [b.get("id") for b in rows(s.reply("bells-before").get("entries"))]
+    s.check("no-bell", [b.get("id") for b in rows(s.reply("bells").get("entries")) if b.get("sessionID") == session and b.get("id") not in seen], [])
+    for stem in ("close", "terminated", "close-front"):
+        s.reply(stem)
+
+
 def nothing_saved(s):
-    """No Project and no rename without the user."""
+    """No Project without the user, and nothing done by asking whether a question is open."""
     before, after = s.reply("projects-before"), s.reply("projects-after")
     s.check("projects", [p.get("id") for p in rows(after.get("projects"))], [p.get("id") for p in rows(before.get("projects"))])
-    s.check("not-renamed", "Hijacked" in s.text("after.json") + s.text("projects-after.json"), False)
+    s.check("not-renamed", LOOP_PROJECT in s.text("after.json") + s.text("projects-after.json"), False)
 
 
 def detached(s, stem):
@@ -744,6 +804,7 @@ def child_request(s):
 
 
 LOOP_REASON = "Remote loop reason"
+LOOP_PROJECT = "Remote Loop Project"
 SHOW_BELL = "asks to show another terminal"
 
 
@@ -811,7 +872,7 @@ def show_ask(s):
     s.check("asked-nobody-yet", bells_of(s, "quiet-bells", ids.get("tab")), [])
 
     refused_inside(s, "second", "busy", 4)
-    refused_inside(s, "second-change", "busy", 4)
+    s.check("changed-meanwhile", inside(s, "second-change").get("changed", MISSING), True)
     s.check("asked-is-open", s.load("asked-open.json").get("open", MISSING), True)
     nothing_opened(s, "during")
     still_hidden(s, "child", ids.get("child"), "during-remote", "child-server")
@@ -820,7 +881,7 @@ def show_ask(s):
     s.reply("close")
     detached(s, "asked")
     s.check("after-tabs", tab_ids(s.reply("after")), [t for t in tab_ids(s.reply("before")) if t != ids.get("tab")])
-    s.check("not-renamed", "Hijacked" in s.text("after.json"), False)
+    s.check("renamed", ["Loop renamed" in s.text(f"{stem}.json") for stem in ("before", "during")], [False, True])
 
     again = ident(s.reply("attach"), "tabID")
     s.check("again-has-tab-id", again is not MISSING, True, needed=True)
@@ -1087,7 +1148,7 @@ def unshown_question(s):
     screen(s)
     s.reply("close")
     detached(s, "question")
-    s.check("not-renamed", "Hijacked" in s.text("end.json"), False)
+    s.check("not-renamed", LOOP_PROJECT in s.text("end.json"), False)
     s.reply("terminated")
 
 
@@ -1819,7 +1880,7 @@ def left_out(root, name, pid):
 
 
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
-REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests,
+REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests, "changes": changes,
         "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request,
         "show-ask": show_ask, "split": split, "split-wait": split_wait, "show-unanswered": show_unanswered,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child, "modes-late": modes_late, "control-named": control_named,

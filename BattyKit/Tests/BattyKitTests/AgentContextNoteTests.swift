@@ -301,13 +301,13 @@ extension AgentContextNoteTests {
         #expect(note.contains("To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Server and Open on set to cameron."))
     }
 
-    @Test func remoteNoteWithAChannelSaysWhatTheUserAllows() throws {
+    @Test func remoteNoteWithAChannelSaysWhatWorksAtOnce() throws {
         var environment = NoteBelfryFixture.env
         environment["BELFRY_SOCKET"] = "/nowhere/s"
         environment["BELFRY_STATUS_SECRET"] = "s3cret"
         let note = try #require(AgentContextNote.render(environment: environment, cliName: "batty", json: false, own: .prod).stdout)
         #expect(note.contains("`batty` can ask the user's Batty about this terminal's own Session"))
-        #expect(note.contains("which the user allows or not"))
+        #expect(note.contains("change its names, look, background, Reminder and mute, at once and without a question"))
         #expect(note.contains("`batty pane split --command <cmd>` runs a command that the user should see or type in"))
         #expect(!note.contains("can't reach the user's Batty"))
         #expect(note.contains("To save this Session as a Project, use `batty project create --from-session`; the user saves it in the Project Editor."))
@@ -328,6 +328,7 @@ extension AgentContextNoteTests {
         for needle in ["`batty`", "`batty-beta`", "`batty notify --title", "`batty pane split --command", "`batty capabilities`", "`belfry context`", "`belfry-beta context`"] {
             #expect(guidance.contains(needle), "missing \(needle)")
         }
+        #expect(guidance.contains("without a question") && !guidance.contains("the user allows"))
         #expect(!guidance.contains("drive that Mac"))
         // The docs checks read this span as a command, and it isn't one.
         #expect(!guidance.contains("`batty server`"))

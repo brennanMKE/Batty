@@ -64,20 +64,6 @@ struct RemoteProgramRequestOfferTests {
         return store
     }
 
-    private func renaming(_ store: AppStateStore) -> ProgramChangePreparer {
-        { [weak store] action, location in
-            guard case .projectCreate(let draft) = action, let name = draft.name else { return .unsupported }
-            let session = location.session
-            return .change(PreparedProgramChange(
-                question: RemoteRequestQuestion(sessionID: session.id, title: "A program on cameron wants to change this Session",
-                                                rows: [.init(label: "Name", before: session.title, after: name)], action: .allow),
-                perform: { finish in
-                    store?.renameSession(id: session.id, to: name)
-                    finish(.ok(nil, message: "Renamed."))
-                }))
-        }
-    }
-
     private func request(_ verb: ChannelVerb = .projectCreate, id: UUID = UUID(), name: String = "Help Desk",
                          args: [String: ChannelJSON]? = nil) throws -> ValidatedChannelRequest {
         let args = args ?? (verb == .projectCreate ? ["from-session": .bool(true), "name": .string(name)] : [:])
@@ -86,11 +72,11 @@ struct RemoteProgramRequestOfferTests {
 
     private func receive(
         _ request: ValidatedChannelRequest, _ store: AppStateStore, _ tab: TabRuntime,
-        policy: RemoteProgramRequestPolicy = .ask, requester: String? = "claude", prepare: ProgramChangePreparer? = nil
+        policy: RemoteProgramRequestPolicy = .allow, requester: String? = "claude", prepare: ProgramChangePreparer? = nil
     ) {
         let sent = sent
         store.receiveProgramRequest(.success(request), from: tab.id, policy: policy, requester: requester, mac: "Test MacBook",
-                                    prepare: prepare ?? renaming(store)) { data in
+                                    prepare: prepare ?? ProgramChangeFixture.renaming(store)) { data in
             guard let answer = try? ChannelAnswer.decode(data) else {
                 Issue.record("unreadable answer")
                 return
@@ -268,7 +254,7 @@ struct RemoteProgramRequestOfferTests {
         let store = makeStore([session([tab], title: "Client work"), session([elsewhere], title: "Second")])
         receive(try request(), store, tab)
         receive(try request(), store, elsewhere)
-        store.programPolicyChanged(pin: Self.server.pin, policy: .ask)
+        store.programPolicyChanged(pin: Self.server.pin, policy: .allow)
         #expect(try offers(tab).offer != nil)
         store.programPolicyChanged(pin: Self.server.pin, policy: .never)
         #expect(try offers(tab).offer == nil)

@@ -301,6 +301,11 @@ struct RemoteChannelClientTests {
         _ = try ask(asking)
         #expect(asking.sent.map(\.limit) == [.seconds(120)])
         #expect(asking.sent.map(\.total) == [.seconds(135)])
+        // A Batty from before 1.6.11 still asks.
+        let edit = ScriptedChannelTransport(.noClient)
+        _ = try ChannelDispatch(["session", "mute"], channel: edit)
+        #expect(edit.sent.map(\.limit) == [.seconds(120)])
+        #expect(edit.sent.map(\.total) == [.seconds(135)])
     }
 
     /// A timer fired by hand, and the lines it wrote.
@@ -340,13 +345,21 @@ struct RemoteChannelClientTests {
             }
             _ = try ask(slow, wait: timer.notice(isTerminal: isTerminal))
             _ = try ChannelDispatch(["list"], channel: slow, wait: timer.notice(isTerminal: isTerminal))
+            _ = try ChannelDispatch(["session", "mute"], channel: slow, wait: timer.notice(isTerminal: isTerminal))
             timer.fire()
-            #expect(timer.delays == (isTerminal ? [.seconds(1), .seconds(1)] : []))
+            #expect(timer.delays == (isTerminal ? [.seconds(1), .seconds(1), .seconds(1)] : []))
             #expect(timer.lines == (isTerminal ? [
                 "batty: waiting for the user in Batty on the Mac showing this terminal, for up to 100 seconds. Ctrl-C withdraws the request.",
                 "batty: waiting for the Batty showing this terminal…",
+                "batty: waiting for the Batty showing this terminal. An older version asks the user first, for up to 100 seconds. Ctrl-C withdraws the request.",
             ] : []))
         }
+    }
+
+    @Test func aWaitingEditSaysWhy() throws {
+        let run = try ChannelDispatch(["session", "rename", "Help Desk"], channel: ScriptedChannelTransport(status: .waiting))
+        #expect(run.reports == ["batty: Batty on MacBook hasn't done it yet. It may be waiting for the user."])
+        #expect(run.exitCode == 12 && run.output.isEmpty)
     }
 
     @Test func aFastAnswerPrintsNoWaitingLine() throws {

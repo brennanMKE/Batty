@@ -8,57 +8,67 @@ import Testing
 struct RemoteProgramRequestPolicyTests {
     private typealias Store = RemoteHostRequestPolicyStore
 
-    @Test func defaultsToAskFirst() {
+    @Test func defaultsToAllow() {
         let d = TestDefaults()
-        #expect(RemoteProgramRequestPolicy.default == .ask)
-        #expect(Store.programPolicy(pin: "aa", defaults: d.defaults) == .ask)
+        #expect(RemoteProgramRequestPolicy.default == .allow)
+        #expect(Store.programPolicy(pin: "aa", defaults: d.defaults) == .allow)
     }
 
-    @Test func askAnswersTellAndAsksForShowAndChange() {
-        #expect(RemoteProgramRequestPolicy.ask.decision(for: .tell) == .answer)
-        #expect(RemoteProgramRequestPolicy.ask.decision(for: .show) == .ask)
-        #expect(RemoteProgramRequestPolicy.ask.decision(for: .change) == .ask)
+    @Test func allowPerformsEditsAndAsksForShowAndChange() {
+        #expect(RemoteProgramRequestPolicy.allow.decision(for: .tell) == .answer)
+        #expect(RemoteProgramRequestPolicy.allow.decision(for: .edit) == .perform)
+        #expect(RemoteProgramRequestPolicy.allow.decision(for: .show) == .ask)
+        #expect(RemoteProgramRequestPolicy.allow.decision(for: .change) == .ask)
     }
 
     @Test func neverRefusesEveryClass() {
         #expect(RemoteProgramRequestPolicy.never.decision(for: .tell) == .refuse)
+        #expect(RemoteProgramRequestPolicy.never.decision(for: .edit) == .refuse)
         #expect(RemoteProgramRequestPolicy.never.decision(for: .show) == .refuse)
         #expect(RemoteProgramRequestPolicy.never.decision(for: .change) == .refuse)
     }
 
     @Test func noValueLetsAShowOrChangeVerbThroughWithoutAsking() {
         for policy in RemoteProgramRequestPolicy.allCases {
-            for verb in ChannelVerb.allCases where verb.kind != .tell {
-                #expect(policy.decision(for: verb.kind) != .answer, "\(policy) \(verb)")
+            for kind in [ChannelVerb.Kind.show, .change] {
+                #expect(![.answer, .perform].contains(policy.decision(for: kind)), "\(policy) \(kind)")
             }
-            #expect(policy.decision(for: .show) != .answer)
-            #expect(policy.decision(for: .change) != .answer)
         }
+    }
+
+    /// Before 1.6.11 the choice was Ask First. The other versions on this Mac read the same value.
+    @Test func theOldStoredValueIsAllow() {
+        let d = TestDefaults()
+        d.defaults.set(["aa": ["programRequests": "ask"], "bb": ["programRequests": "never"]], forKey: Store.key)
+        #expect(Store.programPolicy(pin: "aa", defaults: d.defaults) == .allow)
+        #expect(Store.programPolicy(pin: "bb", defaults: d.defaults) == .never)
+        Store.setProgramPolicy(.allow, pin: "bb", defaults: d.defaults)
+        #expect((d.defaults.dictionary(forKey: Store.key) as? [String: [String: String]])?["bb"] == ["programRequests": "ask"])
     }
 
     @Test func storesPerPin() {
         let d = TestDefaults()
         Store.setProgramPolicy(.never, pin: "aa", defaults: d.defaults)
         #expect(Store.programPolicy(pin: "aa", defaults: d.defaults) == .never)
-        #expect(Store.programPolicy(pin: "bb", defaults: d.defaults) == .ask)
-        Store.setProgramPolicy(.ask, pin: "aa", defaults: d.defaults)
-        #expect(Store.programPolicy(pin: "aa", defaults: d.defaults) == .ask)
+        #expect(Store.programPolicy(pin: "bb", defaults: d.defaults) == .allow)
+        Store.setProgramPolicy(.allow, pin: "aa", defaults: d.defaults)
+        #expect(Store.programPolicy(pin: "aa", defaults: d.defaults) == .allow)
     }
 
-    @Test func unknownStoredValueReadsAsAskFirst() {
+    @Test func unknownStoredValueReadsAsAllow() {
         let d = TestDefaults()
         Store.setProgramPolicy(.never, pin: "aa", defaults: d.defaults)
         d.defaults.set(["aa": ["programRequests": "sometimes"]], forKey: Store.key)
-        #expect(Store.programPolicy(pin: "aa", defaults: d.defaults) == .ask)
+        #expect(Store.programPolicy(pin: "aa", defaults: d.defaults) == .allow)
         d.defaults.set(["aa": ["programRequests": "never"]], forKey: Store.key)
         #expect(Store.programPolicy(pin: "aa", defaults: d.defaults) == .never)
     }
 
     @Test(arguments: [RemoteHostRequestPolicy.open, .never])
-    func aServerWithOnlyALinksPolicyReadsAsAskFirst(links: RemoteHostRequestPolicy) {
+    func aServerWithOnlyALinksPolicyReadsAsAllow(links: RemoteHostRequestPolicy) {
         let d = TestDefaults()
         Store.setPolicy(links, kind: .openLink, pin: "aa", defaults: d.defaults)
-        #expect(Store.programPolicy(pin: "aa", defaults: d.defaults) == .ask)
+        #expect(Store.programPolicy(pin: "aa", defaults: d.defaults) == .allow)
     }
 
     @Test(arguments: [true, false])

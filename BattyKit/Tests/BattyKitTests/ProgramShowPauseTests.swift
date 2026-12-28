@@ -70,8 +70,9 @@ struct ProgramShowPauseTests {
     @Test func otherRequestsAreStillAsked() async throws {
         try await f.ask()
         try f.decline()
-        let request = try ChannelRequest.validate(try ChannelRequest(verb: "session.rename", args: ["name": .string("Help Desk")]).encoded())
-        f.store.receiveProgramRequest(.success(request), from: f.tab.id, policy: .ask, requester: nil) { _ in }
+        f.store.programChangePreparer = ProgramChangeFixture.renaming(f.store)
+        let request = try ChannelRequest.validate(try ChannelRequest(verb: "project.create", args: ProgramChangeFixture.asking()).encoded())
+        f.store.receiveProgramRequest(.success(request), from: f.tab.id, policy: .allow, requester: nil) { _ in }
         #expect(f.question?.title == "A program on cameron wants to change this Session")
         try f.decline()
         await f.clock.advance(by: .seconds(60))

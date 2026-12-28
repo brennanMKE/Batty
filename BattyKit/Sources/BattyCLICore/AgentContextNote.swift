@@ -93,7 +93,7 @@ public nonisolated enum AgentContextNote {
         return [
             "You are running in a remote terminal on \(host) (Belfry terminal \(context.terminalID)), not in a Batty Pane. The user sees it in Batty on another Mac.",
             (hasChannel
-                ? "`\(cliName)` can ask the user's Batty about this terminal's own Session: read it, or change its names, look, background, Reminder and mute, which the user allows or not. Other commands are refused; `\(cliName) capabilities` says which."
+                ? "`\(cliName)` can ask the user's Batty about this terminal's own Session: read it, or change its names, look, background, Reminder and mute, at once and without a question. Other commands are refused; `\(cliName) capabilities` says which."
                 : "`\(cliName)` can't reach the user's Batty from here, so most of its commands are refused; `\(cliName) capabilities` says which.")
                 + " `\(cliName) server` uses \(app) on \(host), if it runs there: only when the user asks for that.",
             hasChannel
@@ -108,7 +108,7 @@ public nonisolated enum AgentContextNote {
     }
 
     /// Shared by the global instructions note and the project snippet; names both CLIs because neither text knows the variant.
-    public static let remoteTerminalGuidance = "In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac. `batty pane split --command <cmd>` opens a Pane beside it at once and runs the command on this computer; then `batty pane wait --pane <id>`. Don't use the other commands in these rules there: `batty capabilities` says which `batty` and `batty-beta` commands are refused. Those it marks `client` go to that Mac's Batty, about this terminal's own Session only, and the user allows each change of it. `batty notify --title <text>` reaches the user's Mac. The `server` commands, only when the user asks for them, use the Batty on the terminal's computer. `belfry context` (`belfry-beta context`) says what you can do there."
+    public static let remoteTerminalGuidance = "In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac. `batty pane split --command <cmd>` opens a Pane beside it at once and runs the command on this computer; then `batty pane wait --pane <id>`. Don't use the other commands in these rules there: `batty capabilities` says which `batty` and `batty-beta` commands are refused. Those it marks `client` go to that Mac's Batty, about this terminal's own Session only, which they change at once, without a question. `batty notify --title <text>` reaches the user's Mac. The `server` commands, only when the user asks for them, use the Batty on the terminal's computer. `belfry context` (`belfry-beta context`) says what you can do there."
 
     public static let remoteCommandWarningPrefix = "batty: remote terminal on "
 

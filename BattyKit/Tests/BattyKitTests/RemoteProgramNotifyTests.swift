@@ -50,7 +50,7 @@ struct RemoteProgramNotifyTests {
 
     private func notify(
         _ store: AppStateStore, _ tab: TabRuntime, title: String = "Tests passed", body: String? = nil, sound: Bool? = nil,
-        target: UUID? = nil, policy: RemoteProgramRequestPolicy = .ask
+        target: UUID? = nil, policy: RemoteProgramRequestPolicy = .allow
     ) throws -> ChannelAnswer? {
         var args: [String: ChannelJSON] = ["title": .string(title)]
         args["body"] = body.map { .string($0) }
@@ -256,10 +256,10 @@ struct RemoteProgramNotifyTests {
         func receive(_ verb: ChannelVerb, _ args: [String: ChannelJSON]) throws -> ChannelAnswer? {
             let request = try ChannelRequest.validate(try ChannelRequest(verb: verb.rawValue, args: args).encoded())
             var sent: Data?
-            store.receiveProgramRequest(.success(request), from: tab.id, policy: .ask, requester: nil, mac: "Test MacBook") { sent = $0 }
+            store.receiveProgramRequest(.success(request), from: tab.id, policy: .allow, requester: nil, mac: "Test MacBook") { sent = $0 }
             return try sent.map { try ChannelAnswer.decode($0) }
         }
-        #expect(try receive(.sessionRename, ["name": .string("Help Desk")]) == nil)
+        #expect(try receive(.projectCreate, ProgramChangeFixture.asking()) == nil)
         #expect(tab.remote?.requestOffers.isBusy == true)
         #expect(try reply(receive(.notify, ["title": .string("Done")])).result == .recorded)
         #expect(tab.remote?.requestOffers.isBusy == true)

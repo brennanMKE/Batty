@@ -35,6 +35,7 @@ struct RemoteProgramRequestDeliveryTests {
             let other = fixture.session([fixture.localTab()], title: "Other")
             store = fixture.store([other, session])
             store.windows[0].selectedSessionID = other.id
+            store.programChangePreparer = ProgramChangeFixture.renaming(store)
             store.wireProgramRequests(tab)
             tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
             open = try #require(await channel.opens.next())
@@ -92,7 +93,7 @@ struct RemoteProgramRequestDeliveryTests {
 
     @Test func noOfferBeforeProceed() async throws {
         let live = try await live()
-        live.frame(try live.request("a", .sessionRename, ["name": .string("Help Desk")]))
+        live.frame(try live.request("a", .projectCreate, ProgramChangeFixture.asking()))
         await mainTurn()
         #expect(live.offers.offer == nil)
         live.frame(Frames.proceed("a"))
@@ -105,10 +106,29 @@ struct RemoteProgramRequestDeliveryTests {
         #expect(try live.answer("a")?.status == .ok)
     }
 
+    @Test func anEditIsDoneOnceAndOnlyAfterProceed() async throws {
+        let live = try await live()
+        live.frame(try live.request("a", .sessionRename, ["name": .string("Help Desk")]))
+        await mainTurn()
+        #expect(live.session.title == "Client work")
+        live.frame(Frames.proceed("a"))
+        await mainTurn()
+        #expect(live.session.title == "Help Desk" && live.offers.offer == nil)
+        #expect(try live.answer("a")?.status == .ok)
+        live.store.renameSession(id: live.session.id, to: "My own name")
+        live.frame(Frames.proceed("a"))
+        await mainTurn()
+        #expect(live.session.title == "My own name")
+        // Withdrawn before Batty looked at it.
+        live.frame(try live.request("b", .sessionRename, ["name": .string("Help Desk")]), Frames.proceed("b"), Frames.cancelled("b"))
+        await mainTurn()
+        #expect(live.session.title == "My own name")
+    }
+
     @Test func aCancelBetweenTheHopsDoesNothing() async throws {
         let live = try await live()
         live.frame(try live.request("n1", .notify, ["title": .string("Tests passed")]), Frames.proceed("n1"), Frames.cancelled("n1"),
-                   try live.request("a", .sessionRename, ["name": .string("Help Desk")]), Frames.proceed("a"), Frames.cancelled("a"))
+                   try live.request("a", .projectCreate, ProgramChangeFixture.asking()), Frames.proceed("a"), Frames.cancelled("a"))
         await mainTurn()
         #expect(live.store.bellFeed.entries.isEmpty)
         #expect(live.offers.offer == nil)
@@ -119,7 +139,7 @@ struct RemoteProgramRequestDeliveryTests {
 
     @Test func aDropAndReconnectInOneSnapshotWithdraws() async throws {
         let live = try await live()
-        live.frame(try live.request("a", .sessionRename, ["name": .string("Help Desk")]), Frames.proceed("a"))
+        live.frame(try live.request("a", .projectCreate, ProgramChangeFixture.asking()), Frames.proceed("a"))
         await mainTurn()
         #expect(live.offers.offer != nil)
         try await live.reconnect()
@@ -128,7 +148,7 @@ struct RemoteProgramRequestDeliveryTests {
         #expect(live.offers.offer == nil)
         #expect(live.session.title == "Client work")
         #expect(live.offers.pauseSeconds == nil)
-        live.frame(try live.request("b", .sessionRename, ["name": .string("Help Desk")]), Frames.proceed("b"))
+        live.frame(try live.request("b", .projectCreate, ProgramChangeFixture.asking()), Frames.proceed("b"))
         await mainTurn()
         #expect(live.offers.offer != nil)
     }
@@ -136,7 +156,7 @@ struct RemoteProgramRequestDeliveryTests {
     /// Belfry has its answer then, so only the lost stream can end the question.
     @Test func aQuestionAnsweredWaitingEndsWithItsStreamToo() async throws {
         let live = try await live()
-        live.frame(try live.request("a", .sessionRename, ["name": .string("Help Desk")]), Frames.proceed("a"))
+        live.frame(try live.request("a", .projectCreate, ProgramChangeFixture.asking()), Frames.proceed("a"))
         await mainTurn()
         #expect(try await timeUp(live).status == .waiting)
         #expect(live.offers.offer != nil)
@@ -159,14 +179,14 @@ struct RemoteProgramRequestDeliveryTests {
         throw NoAnswer()
     }
 
-    private func rename(_ id: String, to name: String = "Help Desk", on live: Live) async throws {
-        live.frame(try live.request(id, .sessionRename, ["name": .string(name)]), Frames.proceed(id))
+    private func askToRename(_ id: String, to name: String = "Help Desk", on live: Live) async throws {
+        live.frame(try live.request(id, .projectCreate, ProgramChangeFixture.asking(name)), Frames.proceed(id))
         await mainTurn()
     }
 
     @Test func allowAfterWaitingPerformsOnceAndSendsNothing() async throws {
         let live = try await live()
-        try await rename("a", on: live)
+        try await askToRename("a", on: live)
         #expect(try await timeUp(live).status == .waiting)
         let id = try #require(live.offers.offer).id
         live.frame(Frames.cancelled("a", .timedOut))
@@ -183,7 +203,7 @@ struct RemoteProgramRequestDeliveryTests {
         let live = try await live()
         let held = AsyncMailbox<RemoteProgramRequestEvent>()
         live.tab.remote?.onProgramRequest = { held.put($0) }
-        try await rename("a", on: live)
+        try await askToRename("a", on: live)
         let event = try #require(await held.next())
         #expect(try await timeUp(live).status == .failed)
         live.store.programRequestChanged(event, on: live.tab)
@@ -198,7 +218,7 @@ struct RemoteProgramRequestDeliveryTests {
         await mainTurn()
         let told = try #require(try live.answer("n"))
         _ = await live.open.handle.sent.next { if case .clientReply(let reply) = $0 { reply.answer == .done } else { false } }
-        try await rename("a", on: live)
+        try await askToRename("a", on: live)
         let waiting = try await timeUp(live)
         #expect(waiting.status == .waiting)
         #expect(waiting.mac == told.mac && waiting.mac != nil)
@@ -209,20 +229,20 @@ struct RemoteProgramRequestDeliveryTests {
 
     @Test func aTimedOutRequestLeavesTheQuestion() async throws {
         let live = try await live()
-        try await rename("a", on: live)
+        try await askToRename("a", on: live)
         let offer = try #require(live.offers.offer)
         live.offers.openQuestion()
         live.frame(Frames.cancelled("a", .timedOut))
         await mainTurn()
         #expect(live.offers.offer == offer && live.offers.isQuestionOpen)
-        try await rename("b", to: "Other name", on: live)
+        try await askToRename("b", to: "Other name", on: live)
         #expect(try live.answer("b")?.status == .busy)
         #expect(live.offers.offer == offer)
     }
 
     @Test func allowAfterATimeoutPerformsOnceAndSendsNothing() async throws {
         let live = try await live()
-        try await rename("a", on: live)
+        try await askToRename("a", on: live)
         live.frame(Frames.cancelled("a", .timedOut))
         await mainTurn()
         let id = try #require(live.offers.offer).id
@@ -234,18 +254,18 @@ struct RemoteProgramRequestDeliveryTests {
 
     @Test func aTimeoutCostsNoPause() async throws {
         let live = try await live()
-        try await rename("a", on: live)
+        try await askToRename("a", on: live)
         live.frame(Frames.cancelled("a", .timedOut))
         await mainTurn()
         #expect(live.offers.pauseSeconds == nil)
         live.offers.decline(try #require(live.offers.offer).id)
-        try await rename("b", on: live)
+        try await askToRename("b", on: live)
         #expect(live.offers.offer != nil)
     }
 
     @Test func aTimeoutBeforeTheClaimShowsNothing() async throws {
         let live = try await live()
-        live.frame(try live.request("a", .sessionRename, ["name": .string("Help Desk")]), Frames.proceed("a"), Frames.cancelled("a", .timedOut))
+        live.frame(try live.request("a", .projectCreate, ProgramChangeFixture.asking()), Frames.proceed("a"), Frames.cancelled("a", .timedOut))
         await mainTurn()
         #expect(live.offers.offer == nil && !live.offers.isBusy)
         #expect(try live.answer("a") == nil)
@@ -254,7 +274,7 @@ struct RemoteProgramRequestDeliveryTests {
     @Test(arguments: [ClientRequestCancelReason.callerGone, .unknown("later"), nil])
     func aProgramThatWithdrawsTakesItsQuestionAway(reason: ClientRequestCancelReason?) async throws {
         let live = try await live()
-        try await rename("a", on: live)
+        try await askToRename("a", on: live)
         live.frame(Frames.cancelled("a", reason))
         await mainTurn()
         #expect(live.offers.offer == nil)
@@ -269,7 +289,7 @@ struct RemoteProgramRequestDeliveryTests {
         RemoteHostRequestPolicyStore.setProgramPolicy(.never, pin: ProgramChangeFixture.server.pin, defaults: defaults)
         live.frame(try live.request("b", .id), Frames.proceed("b"))
         await mainTurn()
-        RemoteHostRequestPolicyStore.setProgramPolicy(.ask, pin: ProgramChangeFixture.server.pin, defaults: defaults)
+        RemoteHostRequestPolicyStore.setProgramPolicy(.allow, pin: ProgramChangeFixture.server.pin, defaults: defaults)
         live.frame(try live.request("c", .id), Frames.proceed("c"))
         await mainTurn()
         #expect(try ["a", "b", "c"].map { try live.answer($0)?.status } == [.ok, .off, .ok])
@@ -277,7 +297,7 @@ struct RemoteProgramRequestDeliveryTests {
 
     @Test func controlMovedCostsTheProgramNothing() async throws {
         let live = try await live()
-        live.frame(try live.request("a", .sessionRename, ["name": .string("Help Desk")]), Frames.proceed("a"))
+        live.frame(try live.request("a", .projectCreate, ProgramChangeFixture.asking()), Frames.proceed("a"))
         await mainTurn()
         live.frame(Frames.cancelled("a", .controlMoved))
         await mainTurn()
@@ -288,13 +308,13 @@ struct RemoteProgramRequestDeliveryTests {
 
     @Test func aWithdrawnQuestionCostsThirtySeconds() async throws {
         let live = try await live()
-        live.frame(try live.request("a", .sessionRename, ["name": .string("Help Desk")]), Frames.proceed("a"))
+        live.frame(try live.request("a", .projectCreate, ProgramChangeFixture.asking()), Frames.proceed("a"))
         await mainTurn()
         live.frame(Frames.cancelled("a"))
         await mainTurn()
         #expect(live.offers.offer == nil)
         // Its present name: without the pause the answer would tell that it is right.
-        live.frame(try live.request("b", .sessionRename, ["name": .string("Client work")]), Frames.proceed("b"))
+        live.frame(try live.request("b", .projectCreate, ProgramChangeFixture.asking("Client work")), Frames.proceed("b"))
         await mainTurn()
         let answer = try #require(try live.answer("b"))
         #expect(answer.status == .failed)
@@ -305,14 +325,14 @@ struct RemoteProgramRequestDeliveryTests {
         await fixture.clock.advance(by: .seconds(29))
         #expect(live.offers.pauseSeconds == 1)
         await fixture.clock.advance(by: .seconds(1))
-        live.frame(try live.request("c", .sessionRename, ["name": .string("Help Desk")]), Frames.proceed("c"))
+        live.frame(try live.request("c", .projectCreate, ProgramChangeFixture.asking()), Frames.proceed("c"))
         await mainTurn()
         #expect(live.offers.offer != nil)
     }
 
     @Test func anAnsweredQuestionCostsNothing() async throws {
         let live = try await live()
-        live.frame(try live.request("a", .sessionRename, ["name": .string("Help Desk")]), Frames.proceed("a"))
+        live.frame(try live.request("a", .projectCreate, ProgramChangeFixture.asking()), Frames.proceed("a"))
         await mainTurn()
         live.offers.decline(try #require(live.offers.offer).id)
         live.frame(Frames.cancelled("a"))
@@ -323,7 +343,7 @@ struct RemoteProgramRequestDeliveryTests {
 
     @Test func tellVerbsAreNotDelayed() async throws {
         let live = try await live()
-        live.frame(try live.request("a", .sessionRename, ["name": .string("Help Desk")]), Frames.proceed("a"))
+        live.frame(try live.request("a", .projectCreate, ProgramChangeFixture.asking()), Frames.proceed("a"))
         await mainTurn()
         live.frame(Frames.cancelled("a"), try live.request("b", .id), Frames.proceed("b"))
         await mainTurn()
@@ -334,7 +354,7 @@ struct RemoteProgramRequestDeliveryTests {
     /// Two requests with one envelope id: ending the second leaves the first one's question alone.
     @Test func aRepeatedEnvelopeIDEndsOnlyItsOwnRequest() async throws {
         let live = try await live()
-        let body = String(decoding: try ChannelRequest(verb: "session.rename", args: ["name": .string("Help Desk")]).encoded(), as: UTF8.self)
+        let body = String(decoding: try ChannelRequest(verb: "project.create", args: ProgramChangeFixture.asking()).encoded(), as: UTF8.self)
         live.frame(Frames.request("a", body), Frames.proceed("a"), Frames.request("b", body), Frames.proceed("b"))
         await mainTurn()
         #expect(try live.answer("b")?.status == .busy)
@@ -346,7 +366,7 @@ struct RemoteProgramRequestDeliveryTests {
     @Test(arguments: ["batty", "batty-beta"])
     func battysOwnNameIsNotShown(_ name: String) async throws {
         let live = try await live()
-        live.frame(try live.request("a", .sessionRename, ["name": .string("Help Desk")], requester: name), Frames.proceed("a"))
+        live.frame(try live.request("a", .projectCreate, ProgramChangeFixture.asking(), requester: name), Frames.proceed("a"))
         await mainTurn()
         let offer = try #require(live.offers.offer)
         #expect(offer.requester == nil)

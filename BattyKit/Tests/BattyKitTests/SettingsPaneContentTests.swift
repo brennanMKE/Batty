@@ -169,7 +169,7 @@ struct SettingsPaneContentTests {
                     #expect(snapshot.frames(of: title).isEmpty, "\(snapshot.texts)")
                     return
                 }
-                #expect(value() == "Ask First".count, "\(snapshot.texts)")
+                #expect(value() == "Allow".count, "\(snapshot.texts)")
                 servers.setProgramPolicy(.never, pin: server.pin)
                 await snapshot.probe.pump { value() == "Never".count }
             }

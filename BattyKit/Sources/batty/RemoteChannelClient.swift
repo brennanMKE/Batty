@@ -57,11 +57,17 @@ nonisolated struct RemoteChannelWaitNotice {
         },
         write: { fputs($0 + "\n", stderr) }) }
 
+    private static func text(for kind: ChannelVerb.Kind) -> String {
+        switch kind {
+        case .tell: "batty: waiting for the Batty showing this terminal…"
+        case .edit: "batty: waiting for the Batty showing this terminal. An older version asks the user first, for up to 100 seconds. Ctrl-C withdraws the request."
+        case .show, .change: "batty: waiting for the user in Batty on the Mac showing this terminal, for up to 100 seconds. Ctrl-C withdraws the request."
+        }
+    }
+
     func whileWaiting(for verb: ChannelVerb, saying text: String? = nil, _ work: () -> Result<ChannelAnswer, RemoteChannelClient.Failure>) -> Result<ChannelAnswer, RemoteChannelClient.Failure> {
         guard isTerminal else { return work() }
-        let text = text ?? (verb.kind == .tell
-            ? "batty: waiting for the Batty showing this terminal…"
-            : "batty: waiting for the user in Batty on the Mac showing this terminal, for up to 100 seconds. Ctrl-C withdraws the request.")
+        let text = text ?? Self.text(for: verb.kind)
         let write = write
         let cancel = after(Self.delay) { write(text) }
         defer { cancel() }

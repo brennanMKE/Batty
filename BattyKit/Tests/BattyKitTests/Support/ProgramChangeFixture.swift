@@ -100,7 +100,7 @@ final class ProgramChangeFixture {
     func receive(_ body: Data, from tab: TabRuntime, to store: AppStateStore, requester: String? = "claude") throws {
         let request = try ChannelRequest.validate(body)
         lastRequestID = request.id
-        store.receiveProgramRequest(.success(request), from: tab.id, policy: .ask, requester: requester, mac: "Test MacBook") { [weak self] data in
+        store.receiveProgramRequest(.success(request), from: tab.id, policy: .allow, requester: requester, mac: "Test MacBook") { [weak self] data in
             guard let answer = try? ChannelAnswer.decode(data) else {
                 Issue.record("unreadable answer")
                 return
@@ -115,6 +115,26 @@ final class ProgramChangeFixture {
     func giveUp(on tab: TabRuntime, in store: AppStateStore) throws {
         store.cancelProgramRequest(id: try #require(lastRequestID), from: tab.id, reason: .timedOut)
     }
+
+    /// `project.create` with a name renames the Session after Allow, for tests that need a
+    /// question. Every other verb is as in the app.
+    static func renaming(_ store: AppStateStore) -> ProgramChangePreparer {
+        { [weak store] action, location in
+            guard let store else { return .unsupported }
+            guard case .projectCreate(let draft) = action, let name = draft.name else { return store.prepareProgramChange(action, at: location) }
+            let session = location.session
+            return .change(PreparedProgramChange(
+                question: RemoteRequestQuestion(sessionID: session.id, title: "A program on cameron wants to change this Session",
+                                                rows: [.init(label: "Name", before: session.title, after: name)], action: .allow),
+                perform: { [weak store] finish in
+                    store?.renameSession(id: session.id, to: name)
+                    finish(.ok(nil, message: "Renamed."))
+                }))
+        }
+    }
+
+    /// The arguments of a `project.create` that `renaming` asks about.
+    static func asking(_ name: String = "Help Desk") -> [String: ChannelJSON] { ["from-session": .bool(true), "name": .string(name)] }
 
     func offers(_ tab: TabRuntime) throws -> RemoteRequestOffers { try #require(tab.remote).requestOffers }
 

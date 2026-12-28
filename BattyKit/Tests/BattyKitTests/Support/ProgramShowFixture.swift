@@ -116,7 +116,7 @@ final class ProgramShowFixture {
 
     /// Up to the lookup.
     @discardableResult
-    func send(_ args: [String: ChannelJSON] = [:], policy: RemoteProgramRequestPolicy = .ask) throws -> UUID {
+    func send(_ args: [String: ChannelJSON] = [:], policy: RemoteProgramRequestPolicy = .allow) throws -> UUID {
         let request = try Self.request(args)
         store.receiveProgramRequest(.success(request), from: tab.id, policy: policy, requester: "claude", mac: "Test MacBook") { [weak self] data in
             guard let answer = try? ChannelAnswer.decode(data) else {

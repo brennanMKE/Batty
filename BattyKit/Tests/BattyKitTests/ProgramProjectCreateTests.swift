@@ -60,7 +60,7 @@ struct ProgramProjectCreateTests {
         var titleAtAnswer: String?
         let request = try ChannelRequest.validate(try ChannelRequest(
             verb: "project.create", args: Self.look.merging(["from-session": .bool(true)]) { $1 }).encoded())
-        p.store.receiveProgramRequest(.success(request), from: p.tab.id, policy: .ask, requester: nil, mac: "Test MacBook") { [mine = p.mine] _ in
+        p.store.receiveProgramRequest(.success(request), from: p.tab.id, policy: .allow, requester: nil, mac: "Test MacBook") { [mine = p.mine] _ in
             titleAtAnswer = mine.title
         }
         try await p.review()

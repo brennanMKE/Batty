@@ -307,6 +307,10 @@ public final class AppStateStore {
     @ObservationIgnored var remoteCalls: any GatewayCalling = GatewayClient.shared
     /// When programs of each server, by pin, opened a Pane without a question. On the clock's uptime.
     @ObservationIgnored var recentProgramSplits: [String: [Duration]] = [:]
+    /// When programs of each server, by pin, changed something without a question. On the clock's uptime.
+    @ObservationIgnored var recentProgramChanges: [String: [Duration]] = [:]
+    /// Tests swap in changes of their own; nil in the app.
+    @ObservationIgnored var programChangePreparer: ProgramChangePreparer?
     /// The latest Project rename's tag upkeep on remote terminals; each waits for
     /// the one before it. Tests await it.
     @ObservationIgnored var remoteProjectRetagTask: Task<Void, Never>?

@@ -222,9 +222,9 @@ nonisolated struct ChannelAnswerTests {
     // MARK: - Text for people
 
     private func problem(
-        _ status: ChannelStatus, field: String? = nil, message: String? = nil, mac: String? = "MacBook"
+        _ status: ChannelStatus, field: String? = nil, message: String? = nil, mac: String? = "MacBook", verb: ChannelVerb = .projectCreate
     ) -> String? {
-        ChannelAnswer(id: nil, status: status, field: field, message: message, mac: mac).problem(verb: .projectCreate)
+        ChannelAnswer(id: nil, status: status, field: field, message: message, mac: mac).problem(verb: verb)
     }
 
     @Test func problemTextForEachStatus() {
@@ -235,6 +235,7 @@ nonisolated struct ChannelAnswerTests {
         #expect(problem(.waiting) == "Waiting for the user in Batty on MacBook. It isn't done yet.")
         #expect(problem(.waiting, mac: nil)
             == "Waiting for the user in Batty on the Mac showing this terminal. It isn't done yet.")
+        #expect(problem(.waiting, verb: .sessionRename) == "Batty on MacBook hasn't done it yet. It may be waiting for the user.")
         #expect(problem(.busy)
             == "Another request from this terminal is waiting for the user. This one wasn't shown.")
         #expect(problem(.unsupported)

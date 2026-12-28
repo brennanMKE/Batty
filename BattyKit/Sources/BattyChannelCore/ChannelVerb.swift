@@ -26,19 +26,23 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     case terminalShow = "terminal.show"
 
     public enum Kind: Sendable, Equatable {
-        /// Done without asking.
+        /// Tells or notifies; done without asking.
         case tell
-        /// Shows something of the server's; asks.
+        /// Changes the asking terminal's own Session on this Mac, as a local `batty` does; done
+        /// without asking.
+        case edit
+        /// Shows something of the server's; can ask.
         case show
-        /// Changes something on this Mac; asks.
+        /// Saves something on this Mac beyond the Session; asks.
         case change
     }
 
     public var kind: Kind {
         switch self {
         case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList: .tell
-        case .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
-             .sessionMute, .sessionUnmute: .change
+        case .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
+             .sessionMute, .sessionUnmute: .edit
+        case .projectCreate, .projectEdit: .change
         case .terminalShow: .show
         }
     }

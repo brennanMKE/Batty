@@ -433,7 +433,7 @@ struct RemoteNotifyRouteTests {
         store.nameSuggester = nil
         let transport = HandlerTransport { body in
             let request = Result { () throws(ChannelRefusal) in try ChannelRequest.validate(body) }
-            return store.answerProgramRequest(request, from: tab.id, policy: .ask, mac: "MacBook")
+            return store.answerProgramRequest(request, from: tab.id, policy: .allow, mac: "MacBook")
         }
 
         let run = try notify(["--title", "Tests passed", "--body", "12 of 12"], channel: transport)

@@ -19,7 +19,7 @@ struct ProgramShowTests {
 
     @Test func helloNamesIt() throws {
         let request = try ChannelRequest.validate(try ChannelRequest(verb: ChannelVerb.hello.rawValue).encoded())
-        let data = try #require(f.store.answerProgramRequest(.success(request), from: f.tab.id, policy: .ask, mac: "Test MacBook"))
+        let data = try #require(f.store.answerProgramRequest(.success(request), from: f.tab.id, policy: .allow, mac: "Test MacBook"))
         let hello = try #require(try ChannelAnswer.decode(data).result(as: ChannelHello.self))
         #expect(hello.verbs.contains { $0.verb == "terminal.show" })
     }

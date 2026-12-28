@@ -106,6 +106,7 @@ struct GatewayBelfryRequestEndToEndTests {
             let other = fixture.session([fixture.localTab()], title: "Other")
             let store = fixture.store([other, session])
             store.windows[0].selectedSessionID = other.id
+            store.programChangePreparer = ProgramChangeFixture.renaming(store)
             store.wireProgramRequests(tab)
             stores.append(store)
             tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
@@ -120,6 +121,7 @@ struct GatewayBelfryRequestEndToEndTests {
             let tab = fixture.restoredTab(RemoteServerRef(pin: harness.target.pin, name: "loopback"), channel: harness.client, controls: controls)
             let session = fixture.session([fixture.localTab(), tab])
             let store = fixture.store([fixture.session([fixture.localTab()], title: "Other"), session])
+            store.programChangePreparer = ProgramChangeFixture.renaming(store)
             store.wireProgramRequests(tab)
             stores.append(store)
             controls.listens.open(pins: [harness.target.pin])
@@ -427,7 +429,7 @@ struct GatewayBelfryRequestEndToEndTests {
         let remote = try #require(tab.remote)
         try #require(await World.becomes { remote.connection == .live(.controller) })
         let own = try #require(await world.harness.provider.attachments.next())
-        let outcomes = try world.send(.sessionRename, ["name": .string("Help Desk")])
+        let outcomes = try world.send(.projectCreate, ProgramChangeFixture.asking())
         let offer = try await world.offer(on: tab)
         tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
         #expect(await world.harness.provider.attachments.next()?.role == .observer)
@@ -446,13 +448,27 @@ struct GatewayBelfryRequestEndToEndTests {
     @Test func aQuestionIsAnsweredOnAllow() async throws {
         let world = try await World()
         let (tab, session, store) = try await world.tab()
-        let outcomes = try world.send(.sessionRename, ["name": .string("Help Desk")])
+        let outcomes = try world.send(.projectCreate, ProgramChangeFixture.asking())
         let offer = try await world.offer(on: tab)
         #expect(offer.requester != nil)
         #expect(session.title == "Client work")
         tab.remote?.requestOffers.allow(offer.id)
         #expect(try answer(await outcomes.next()).status == .ok)
         #expect(session.title == "Help Desk")
+        #expect(store.windows[0].selectedSession?.title == "Other")
+        tab.remoteBridge?.close()
+        await world.shutdown()
+    }
+
+    @Test func aRenameIsDoneAtOnce() async throws {
+        let world = try await World()
+        let (tab, session, store) = try await world.tab()
+        let run = try #require(await world.command(["session", "rename", "Help Desk", "--json"]).next())
+        #expect(run.exitCode == 0, "\(run.reports)")
+        guard case .object(let fields) = try run.json else { throw CancellationError() }
+        #expect(fields["changed"] == .bool(true) && fields["title"] == .string("Help Desk"), "\(run.output)")
+        #expect(session.title == "Help Desk")
+        #expect(tab.remote?.requestOffers.offer == nil && tab.remote?.requestOffers.isBusy == false)
         #expect(store.windows[0].selectedSession?.title == "Other")
         tab.remoteBridge?.close()
         await world.shutdown()
@@ -490,7 +506,7 @@ struct GatewayBelfryRequestEndToEndTests {
         let world = try await World()
         let (tab, session, _) = try await world.tab()
         let connection = ClosableConnection()
-        let outcomes = try world.send(.sessionRename, ["name": .string("Help Desk")], connection: connection)
+        let outcomes = try world.send(.projectCreate, ProgramChangeFixture.asking(), connection: connection)
         _ = try await world.offer(on: tab)
         connection.die()
         let offers = try #require(tab.remote).requestOffers
@@ -505,7 +521,7 @@ struct GatewayBelfryRequestEndToEndTests {
     @Test func aDroppedStreamAfterReceivedIsPending() async throws {
         let world = try await World()
         let (tab, session, _) = try await world.tab()
-        let outcomes = try world.send(.sessionRename, ["name": .string("Help Desk")])
+        let outcomes = try world.send(.projectCreate, ProgramChangeFixture.asking())
         _ = try await world.offer(on: tab)
         tab.remoteBridge?.close()
         #expect(await outcomes.next() == .pending)
@@ -516,7 +532,7 @@ struct GatewayBelfryRequestEndToEndTests {
     @Test func losingControlIsPendingForTheCaller() async throws {
         let world = try await World()
         let (tab, session, _) = try await world.tab()
-        let outcomes = try world.send(.sessionRename, ["name": .string("Help Desk")])
+        let outcomes = try world.send(.projectCreate, ProgramChangeFixture.asking())
         _ = try await world.offer(on: tab)
         let handle = world.harness.client.openStream(target: world.harness.target, terminalID: "t1", role: .controller) { _ in }
         #expect(await outcomes.next() == .pending)

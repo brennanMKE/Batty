@@ -5,14 +5,10 @@ import BattyXPCCore
 import Foundation
 
 /// The Reminder of a remote terminal's Session, for a program in that terminal. A Session has one
-/// Reminder, which may be the user's own: the question shows its text, and no answer does.
+/// Reminder, which may be the user's own: a program can replace or cancel it, as a local `batty`
+/// can, and no answer tells its text.
 extension AppStateStore {
     private static let timePassed = "that time has already passed"
-
-    private struct ShownReminder {
-        let text: String
-        let when: String
-    }
 
     // MARK: - Setting and cancelling
 
@@ -57,28 +53,11 @@ extension AppStateStore {
             return .unchanged(answer(pending, changed: false))
         }
 
-        let when = if case .after(let minutes) = spec {
-            // The time itself would be another one at every Allow.
-            String(localized: "\(Self.shownDuration(minutes: minutes)) after you click Allow")
-        } else {
-            ReminderFormat.absolute(due, calendar: calendar)
+        return .perform { [weak self] finish in
+            guard let self, let session = self.session(id: sessionID) else { return finish(.failed(nil)) }
+            setReminder(reminder, on: session)
+            finish(.ok(answer(reminder, changed: true), message: nil))
         }
-        let new = ShownReminder(text: reminder.displayText(sessionTitle: session.title), when: when)
-        return .change(PreparedProgramChange(
-            question: RemoteRequestQuestion(
-                sessionID: sessionID,
-                title: pending == nil
-                    ? String(localized: "A program on \(server.name) wants to set a Reminder for this Session")
-                    : String(localized: "A program on \(server.name) wants to replace this Session's Reminder"),
-                rows: Self.reminderRows(from: pending.map { shown($0, in: session) }, to: new),
-                note: String(localized: "It notifies you even if this Session is muted."),
-                action: .allow),
-            // Allow prepares the change again right before this, so a duration counts from the click.
-            perform: { [weak self] finish in
-                guard let self, let session = self.session(id: sessionID) else { return finish(.failed(nil)) }
-                setReminder(reminder, on: session)
-                finish(.ok(answer(reminder, changed: true), message: nil))
-            }))
     }
 
     /// `session remind --cancel`.
@@ -90,7 +69,7 @@ extension AppStateStore {
             return try? ChannelJSON(encoding: edit)
         }
         guard let pending = location.session.reminder else { return .unchanged(answer(cancelled: false)) }
-        return cancelChange(pending, at: location, answer: answer(cancelled: true))
+        return cancelChange(pending, sessionID: sessionID, answer: answer(cancelled: true))
     }
 
     /// `reminder cancel`: the Session's pending or due Reminder.
@@ -104,56 +83,21 @@ extension AppStateStore {
             return try? ChannelJSON(encoding: edit)
         }
         if let pending = session.reminder, pending.id == id {
-            return cancelChange(pending, at: location, answer: answer(.cancelled))
+            return cancelChange(pending, sessionID: sessionID, answer: answer(.cancelled))
         }
         guard let fired = firedReminders.item(forSessionID: sessionID), fired.id == id else { return .invalid("id") }
-        let old = ShownReminder(text: fired.displayText(sessionTitle: session.title),
-                                when: ReminderFormat.absolute(fired.dueAt, calendar: reminderScheduler.calendar))
-        return .change(PreparedProgramChange(
-            question: RemoteRequestQuestion(
-                sessionID: sessionID,
-                title: String(localized: "A program on \(location.tab.remote?.server.name ?? "") wants to remove this Session's due Reminder"),
-                rows: Self.reminderRows(from: old, to: nil), action: .allow),
-            perform: { [weak self] finish in
-                guard let self, firedReminders.items.contains(where: { $0.id == id }) else { return finish(.failed(nil)) }
-                markFiredReminderDone(id: id)
-                finish(.ok(answer(.removed), message: nil))
-            }))
+        return .perform { [weak self] finish in
+            guard let self, firedReminders.items.contains(where: { $0.id == id }) else { return finish(.failed(nil)) }
+            markFiredReminderDone(id: id)
+            finish(.ok(answer(.removed), message: nil))
+        }
     }
 
-    private func cancelChange(
-        _ pending: SessionReminder, at location: WindowRuntime.BellLocation, answer: ChannelJSON?
-    ) -> ProgramChangePreparation {
-        let session = location.session
-        let sessionID = session.id
-        return .change(PreparedProgramChange(
-            question: RemoteRequestQuestion(
-                sessionID: sessionID,
-                title: String(localized: "A program on \(location.tab.remote?.server.name ?? "") wants to cancel this Session's Reminder"),
-                rows: Self.reminderRows(from: shown(pending, in: session), to: nil), action: .allow),
-            perform: { [weak self] finish in
-                guard let self, cancelReminder(id: pending.id, forSessionID: sessionID) else { return finish(.failed(nil)) }
-                finish(.ok(answer, message: nil))
-            }))
-    }
-
-    private func shown(_ reminder: SessionReminder, in session: SessionRuntime) -> ShownReminder {
-        let calendar = reminderScheduler.calendar
-        return ShownReminder(
-            text: reminder.displayText(sessionTitle: session.title),
-            when: reminder.fireDate(calendar: calendar).map { ReminderFormat.absolute($0, calendar: calendar) } ?? "")
-    }
-
-    /// Both rows always, also when only one of the two values changes.
-    private static func reminderRows(from old: ShownReminder?, to new: ShownReminder?) -> [RemoteRequestQuestion.Row] {
-        [
-            .init(label: String(localized: "Reminder"), before: old?.text, after: new?.text ?? ""),
-            .init(label: String(localized: "When", comment: "When a Reminder comes due"), before: old?.when, after: new?.when ?? ""),
-        ]
-    }
-
-    private static func shownDuration(minutes: Int) -> String {
-        Duration.seconds(minutes * 60).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated))
+    private func cancelChange(_ pending: SessionReminder, sessionID: UUID, answer: ChannelJSON?) -> ProgramChangePreparation {
+        .perform { [weak self] finish in
+            guard let self, cancelReminder(id: pending.id, forSessionID: sessionID) else { return finish(.failed(nil)) }
+            finish(.ok(answer, message: nil))
+        }
     }
 
     // MARK: - Listing

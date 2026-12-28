@@ -4,9 +4,10 @@ import BattyChannelCore
 import BattyXPCCore
 import Foundation
 
-/// What programs in remote terminals may ask to change. Each preparer works out one value, makes
-/// the question's rows from it, and `perform` applies that same value to the target it names by
-/// id, never to the selection. Nothing is changed before `perform`.
+/// What programs in remote terminals may change in their own Session, without a question. Each
+/// preparer works out one value, and `perform` applies that same value to the target it names by
+/// id, never to the selection. Nothing is changed before `perform`, and nothing shows that a
+/// program did it, as for a local `batty`.
 ///
 /// Every mutator here is called with `remembering: false`: a program's choice is never kept for a
 /// folder on this Mac, and a reset forgets nothing the user chose.
@@ -128,20 +129,15 @@ extension AppStateStore {
         guard change != SessionChange() else {
             return .unchanged(Self.answer(for: requested, namedThemes: namedThemes, sessionID: sessionID, changed: false))
         }
-        let server = location.tab.remote?.server.name ?? ""
-        return .change(PreparedProgramChange(
-            question: RemoteRequestQuestion(
-                sessionID: sessionID, title: String(localized: "A program on \(server) wants to change this Session"),
-                rows: rows(for: change, on: session), action: .allow),
-            perform: { [weak self] finish in
-                guard let self, apply(change, toSessionID: sessionID) else { return finish(.failed(nil)) }
-                finish(.ok(Self.answer(for: requested, namedThemes: namedThemes, sessionID: sessionID, changed: true), message: nil))
-            }))
+        return .perform { [weak self] finish in
+            guard let self, apply(change, toSessionID: sessionID) else { return finish(.failed(nil)) }
+            finish(.ok(Self.answer(for: requested, namedThemes: namedThemes, sessionID: sessionID, changed: true), message: nil))
+        }
     }
 
     /// What `session` doesn't have yet. A name, color or symbol that Batty chose itself doesn't
     /// count, even when it is equal, because the request would pin it. Neither does one that the
-    /// server with `pin` may not learn: an answer without a question would give it away.
+    /// server with `pin` may not learn: `changed` false would give it away.
     private func remaining(of requested: SessionChange, on session: SessionRuntime, pin: String) -> SessionChange {
         var change = requested
         let name: Setting<String> = session.titleOverride ? .set(session.title) : .cleared
@@ -159,35 +155,8 @@ extension AppStateStore {
         return change
     }
 
-    private func rows(for change: SessionChange, on session: SessionRuntime) -> [RemoteRequestQuestion.Row] {
-        var rows: [RemoteRequestQuestion.Row] = []
-        if let name = change.name {
-            rows.append(.init(
-                label: String(localized: "Name"),
-                before: session.titleOverride ? session.title : Self.automatic(session.title),
-                after: name.value ?? "", isAutomatic: name == .cleared))
-        }
-        if let color = change.color {
-            let shown = session.sessionColor.displayName
-            rows.append(.init(
-                label: String(localized: "Color"), before: session.colorOverride ? shown : Self.automatic(shown),
-                after: color.value?.displayName ?? "", isAutomatic: color == .cleared))
-        }
-        if let symbol = change.symbol {
-            let shown = Self.drawnSymbolName(of: session).map(Self.symbolLabel) ?? ""
-            rows.append(.init(
-                label: String(localized: "Symbol"),
-                before: shown.isEmpty || session.symbolOverride ? shown : Self.automatic(shown),
-                after: symbol.value.map(Self.symbolLabel) ?? ""))
-        }
-        if let theme = change.theme {
-            rows += themeRows(from: session.themeOverride, to: theme.value)
-        }
-        return rows
-    }
-
-    /// One row when both appearances change in the same way. An unset slot shows the Theme from
-    /// Settings that it follows.
+    /// For the question of `project edit`. One row when both appearances change in the same way. An
+    /// unset slot shows the Theme from Settings that it follows.
     func themeRows(from current: ThemePair?, to planned: ThemePair?) -> [RemoteRequestQuestion.Row] {
         func row(_ label: String, isDark: Bool) -> RemoteRequestQuestion.Row? {
             let own = current?.name(isDark: isDark)
@@ -208,10 +177,6 @@ extension AppStateStore {
         if let own = ThemePreference.overrideTheme(pair, isDark: isDark) { return own.name }
         let followed = ThemePreference.storedTheme(isDark: isDark, defaults: preferences)?.name
         return Self.automatic(followed ?? String(localized: "Default", comment: "The Theme when none is chosen in Settings"))
-    }
-
-    private static func symbolLabel(_ systemName: String) -> String {
-        ProjectSymbol.curated(systemName: systemName)?.displayName ?? systemName
     }
 
     private func apply(_ change: SessionChange, toSessionID id: UUID) -> Bool {
@@ -254,75 +219,35 @@ extension AppStateStore {
 
     // MARK: - Mute
 
-    /// Nothing on screen shows that a Session is muted, so the question says how to undo it.
     private func prepareMute(_ muted: Bool, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
         let sessionID = location.session.id
         func answer(changed: Bool) -> ChannelJSON? {
             try? ChannelJSON(encoding: ChannelMuteEdit(sessionID: sessionID, muted: muted, changed: changed))
         }
         guard location.session.notificationsMuted != muted else { return .unchanged(answer(changed: false)) }
-        func shown(_ isMuted: Bool) -> String { isMuted ? String(localized: "Muted") : String(localized: "On") }
-        let server = location.tab.remote?.server.name ?? ""
-        return .change(PreparedProgramChange(
-            question: RemoteRequestQuestion(
-                sessionID: sessionID,
-                title: muted
-                    ? String(localized: "A program on \(server) wants to mute this Session")
-                    : String(localized: "A program on \(server) wants to unmute this Session"),
-                rows: [.init(label: String(localized: "Notifications"), before: shown(!muted), after: shown(muted))],
-                note: muted
-                    ? String(localized: "Bells and notifications from every Tab in this Session will stop, including agents that need you. Batty doesn't show that a Session is muted. To undo this, right-click the Session and choose Unmute Notifications.")
-                    : nil,
-                action: .allow),
-            perform: { [weak self] finish in
-                guard let self, case .success = setSessionMutedForXPC(sessionID: sessionID, muted: muted) else { return finish(.failed(nil)) }
-                finish(.ok(answer(changed: true), message: nil))
-            }))
+        return .perform { [weak self] finish in
+            guard let self, case .success = setSessionMutedForXPC(sessionID: sessionID, muted: muted) else { return finish(.failed(nil)) }
+            finish(.ok(answer(changed: true), message: nil))
+        }
     }
 
     // MARK: - Tab
 
     private func prepareTabRename(_ rename: ChannelTabRename, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
-        let requesting = location.tab
-        guard let tab = rename.tab.map({ tabRuntime(id: $0) }) ?? requesting else { return .invalid("tab") }
+        guard let tab = rename.tab.map({ tabRuntime(id: $0) }) ?? location.tab else { return .invalid("tab") }
         let tabID = tab.id
         func answer(changed: Bool) -> ChannelJSON? {
             try? ChannelJSON(encoding: ChannelTabEdit(tabID: tabID, changed: changed, title: rename.title))
         }
-        let description = tab.remote?.terminalDescription
         // A reset also clears the terminal's description on the server.
-        let isSo = tab.titleOverride == rename.title && (rename.title != nil || description == nil)
+        let isSo = tab.titleOverride == rename.title && (rename.title != nil || tab.remote?.terminalDescription == nil)
         guard !isSo else { return .unchanged(answer(changed: false)) }
 
-        let shown = TabTitleFormatter.chipTitle(for: tab)
-        let agentName = tab.remote?.agent?.name
-        let isChosen = tab.titleOverride != nil || agentName != nil || description != nil
-        var rows: [RemoteRequestQuestion.Row] = []
-        // Without a title of its own the Tab already shows its agent's name, and still will after a reset.
-        if tab.titleOverride != rename.title || agentName == nil {
-            rows.append(.init(
-                label: String(localized: "Name"),
-                before: isChosen ? shown : Self.automatic(ChannelText.clip(shown, to: ChannelLimits.tabTitle)),
-                after: rename.title ?? agentName ?? "", isAutomatic: rename.title == nil && agentName == nil, isLive: !isChosen))
+        return .perform { [weak self] finish in
+            guard let self, let tab = tabRuntime(id: tabID) else { return finish(.failed(nil)) }
+            renameTab(tab, to: rename.title)
+            finish(.ok(answer(changed: true), message: nil))
         }
-        // The terminal's description on the server follows. The Tab doesn't show it under an agent's name.
-        if let description, description != shown || rows.isEmpty {
-            rows.append(.init(label: String(localized: "Description"), before: description, after: rename.title ?? ""))
-        }
-        let server = requesting.remote?.server.name ?? ""
-        return .change(PreparedProgramChange(
-            question: RemoteRequestQuestion(
-                sessionID: location.session.id, tabID: tabID,
-                title: tabID == requesting.id
-                    ? String(localized: "A program on \(server) wants to rename this Tab")
-                    : String(localized: "A program on \(server) wants to rename another Tab in this Session"),
-                rows: rows,
-                action: .allow),
-            perform: { [weak self] finish in
-                guard let self, let tab = tabRuntime(id: tabID) else { return finish(.failed(nil)) }
-                renameTab(tab, to: rename.title)
-                finish(.ok(answer(changed: true), message: nil))
-            }))
     }
 
     // MARK: - Background
@@ -344,10 +269,8 @@ extension AppStateStore {
         ).fitted()
     }
 
-    private static var downloadsPictureNote: String {
-        String(localized: "Batty doesn't have this background image on this Mac yet. If you click Allow, it downloads the image from batty.sstools.co and then sets it.")
-    }
-
+    private static let backgroundChanged = "the background was changed meanwhile"
+    private static let controlLost = "Batty stopped controlling this terminal meanwhile, so the background is unchanged"
     static let pictureNotSet = "The image couldn't be downloaded or copied on the user's Mac, so the background is unchanged."
 
     /// The picture a program asked for. `digest` is nil when it has no copy on this Mac.
@@ -357,9 +280,9 @@ extension AppStateStore {
         let digest: String?
     }
 
-    private enum PictureResult { case set, notLoaded, changedMeanwhile }
+    private enum PictureResult { case set, notLoaded, changedMeanwhile, controlLost, turnedOff }
 
-    private func backgroundHolder(session: UUID?, tab: UUID?) -> (any ProgramBackgroundTarget)? {
+    private func backgroundHolder(session: UUID?, tab: UUID?) -> (any BackgroundOverrideHolder)? {
         if let tab { return tabRuntime(id: tab) }
         return session.flatMap { self.session(id: $0) }
     }
@@ -402,12 +325,12 @@ extension AppStateStore {
         let imagePath: String?? = if apply.picture == .following {
             .some(nil)
         } else if let newPicture {
-            // Stands in for the copy, which is made on Allow.
+            // Stands in for the copy, which `perform` makes.
             .some(backgroundImages.hosted.imageDirectory.appendingPathComponent(newPicture.digest ?? "new").path)
         } else {
             nil
         }
-        // Percents are compared, because that is what is shown.
+        // Percents are compared, because that is what a request names.
         let opacity = newPicture == nil && current.map({ TerminalBackgroundSettings.percent($0.imageOpacity) }) == apply.opacity
             ? nil : apply.opacity
         let terminalOpacity = current.map { TerminalBackgroundSettings.percent($0.terminalOpacity) } == apply.terminalOpacity
@@ -421,118 +344,47 @@ extension AppStateStore {
         }
         guard planned != current else { return .unchanged(answer(changed: false)) }
 
-        let server = location.tab.remote?.server.name ?? ""
-        let isRequestingTab = apply.tab == location.tab.id
-        let title = if apply.tab == nil {
-            String(localized: "A program on \(server) wants to change this Session")
-        } else if isRequestingTab {
-            String(localized: "A program on \(server) wants to change this Tab's background")
-        } else {
-            String(localized: "A program on \(server) wants to change the background of another Tab in this Session")
-        }
-        var question = RemoteRequestQuestion(
-            sessionID: location.session.id, tabID: apply.tab, title: title,
-            rows: backgroundRows(from: current, to: planned, picture: newPicture,
-                                 namesImageOpacity: opacity != nil, namesTerminalOpacity: terminalOpacity != nil, on: holder),
-            note: newPicture.flatMap { $0.digest == nil ? Self.downloadsPictureNote : nil },
-            action: .allow)
-        if !isRequestingTab, let tab = apply.tab.flatMap({ tabRuntime(id: $0) }) {
-            question.tabTitle = ChannelText.clip(TabTitleFormatter.chipTitle(for: tab), to: ChannelLimits.tabTitle)
-        }
-
-        return .change(PreparedProgramChange(question: question, perform: { [weak self] finish in
+        let (askingTab, pin) = (location.tab.id, location.tab.remote?.server.pin ?? "")
+        return .perform { [weak self] finish in
             guard let self, let holder = backgroundHolder(session: sessionID, tab: apply.tab) else { return finish(.failed(nil)) }
             guard let newPicture else {
                 if let planned {
-                    // The image may have arrived, or been changed, since the question was made.
-                    let now = holder.backgroundOverride
-                    holder.adjustBackgroundOverride(now.map { planned.withImagePath($0.imagePath) } ?? planned, from: now)
+                    holder.adjustBackgroundOverride(planned, from: current)
                 } else {
                     holder.setBackgroundOverride(nil)
                 }
                 return finish(.ok(answer(changed: true), message: nil))
             }
             Task {
-                switch await self.setProgramPicture(newPicture, planned: planned, shown: current, session: sessionID, tab: apply.tab) {
+                switch await self.setProgramPicture(newPicture, planned: planned, before: current, session: sessionID, tab: apply.tab, askingTab: askingTab, pin: pin) {
                 case .set: finish(.ok(answer(changed: true), message: nil))
                 case .notLoaded: finish(.failed(Self.pictureNotSet))
-                case .changedMeanwhile: finish(.failed(nil))
+                case .changedMeanwhile: finish(.failed(Self.backgroundChanged))
+                case .controlLost: finish(.failed(Self.controlLost))
+                case .turnedOff: finish(.declined)
                 }
             }
-        }))
+        }
     }
 
-    /// After the user's Allow. Downloads the picture if it isn't here, copies it as the picker does,
-    /// then sets it if the level still has the background that the question showed.
+    /// Downloads the picture if it isn't here, copies it as the picker does, then sets it if the
+    /// level still has the background it had `before`. What let the request through must still hold
+    /// by then: the setting isn't Never, and the asking Tab controls its terminal, in the Session
+    /// that is to change.
     private func setProgramPicture(
-        _ picture: ProgramPicture, planned: TerminalBackgroundSettings?, shown: TerminalBackgroundSettings?,
-        session: UUID?, tab: UUID?
+        _ picture: ProgramPicture, planned: TerminalBackgroundSettings?, before: TerminalBackgroundSettings?,
+        session: UUID?, tab: UUID?, askingTab: UUID, pin: String
     ) async -> PictureResult {
         let images = backgroundImages
         guard let path = await images.hosted.select(picture.image).value,
               let copy = await backgroundImageImporter.adoptImage(path: path, from: images.pickSources)
         else { return .notLoaded }
-        guard let holder = backgroundHolder(session: session, tab: tab), holder.backgroundOverride == shown else { return .changedMeanwhile }
+        guard RemoteHostRequestPolicyStore.programPolicy(pin: pin, defaults: preferences) != .never else { return .turnedOff }
+        guard let own = controllingLocation(ofTab: askingTab)?.session,
+              session.map({ $0 == own.id }) ?? own.tree.allPanes.contains(where: { $0.tabs.contains { $0.id == tab } })
+        else { return .controlLost }
+        guard let holder = backgroundHolder(session: session, tab: tab), holder.backgroundOverride == before else { return .changedMeanwhile }
         holder.setBackgroundOverride(planned?.withImagePath(copy))
         return .set
     }
-
-    /// What the target shows now against what it will show, whichever level that comes from. A
-    /// background of its own is complete, so setting one field can take an inherited picture away,
-    /// and clearing it can bring one back. A field the program named has a row even when only its
-    /// source changes.
-    private func backgroundRows(
-        from current: TerminalBackgroundSettings?, to planned: TerminalBackgroundSettings?, picture: ProgramPicture?,
-        namesImageOpacity: Bool, namesTerminalOpacity: Bool, on target: any ProgramBackgroundTarget
-    ) -> [RemoteRequestQuestion.Row] {
-        let appWide = backgroundGate.settings()
-        let before = target.effectiveBackground(own: current, appWide: appWide).value
-        let after = target.effectiveBackground(own: planned, appWide: appWide).value
-        let clears = planned == nil
-        var rows: [RemoteRequestQuestion.Row] = []
-        func add(_ label: String, _ old: String, _ new: String, isDifferent: Bool, isNamed: Bool = false) {
-            let old = current == nil && !old.isEmpty ? Self.automatic(old) : old
-            let new = clears && !new.isEmpty ? Self.automatic(new) : new
-            guard isDifferent || (isNamed && old != new) else { return }
-            rows.append(.init(label: label, before: old, after: new))
-        }
-        func percent(_ value: Double) -> String { "\(TerminalBackgroundSettings.percent(value))%" }
-        func imageOpacity(_ value: TerminalBackgroundSettings) -> String { value.imagePath == nil ? "" : percent(value.imageOpacity) }
-        // Two levels can each have their own copy of one picture.
-        func identity(_ value: TerminalBackgroundSettings) -> String? {
-            value.imagePath.map { TerminalBackgroundImageImporter.digest(ofPath: $0) ?? $0 }
-        }
-        let isOtherPicture = if let picture { picture.digest == nil || identity(before) != picture.digest } else { identity(before) != identity(after) }
-        if isOtherPicture || picture != nil || clears {
-            add(String(localized: "Background"), before.imagePath.map(pictureName(path:)) ?? "",
-                picture.map { "\($0.image.title) (\($0.set))" } ?? after.imagePath.map(pictureName(path:)) ?? "",
-                isDifferent: isOtherPicture, isNamed: true)
-        }
-        add(String(localized: "Image Opacity"), imageOpacity(before), imageOpacity(after),
-            isDifferent: imageOpacity(before) != imageOpacity(after), isNamed: namesImageOpacity || clears)
-        // How a picture is laid out is part of its coming or going.
-        if before.imagePath != nil, after.imagePath != nil {
-            add(String(localized: "Image Size"), before.fit.displayName, after.fit.displayName, isDifferent: before.fit != after.fit)
-            add(String(localized: "Image Position"), before.position.displayName, after.position.displayName,
-                isDifferent: before.position != after.position)
-        }
-        add(String(localized: "Terminal Opacity"), percent(before.terminalOpacity), percent(after.terminalOpacity),
-            isDifferent: percent(before.terminalOpacity) != percent(after.terminalOpacity), isNamed: namesTerminalOpacity || clears)
-        func fadesPrograms(_ value: TerminalBackgroundSettings) -> Bool { value.opacityAffectsCells && value.terminalOpacity < 1 }
-        func onOff(_ value: Bool) -> String { value ? String(localized: "On") : String(localized: "Off") }
-        // At 100% nothing fades, which the row above says.
-        if after.terminalOpacity < 1 {
-            add(String(localized: "Fade Programs\u{2019} Backgrounds"), onOff(fadesPrograms(before)), onOff(fadesPrograms(after)),
-                isDifferent: fadesPrograms(before) != fadesPrograms(after))
-        }
-        return rows
-    }
 }
-
-/// A level whose background a program can ask to change.
-private protocol ProgramBackgroundTarget: BackgroundOverrideHolder {
-    func effectiveBackground(own: TerminalBackgroundSettings?, appWide: TerminalBackgroundSettings) -> EffectiveBackground
-}
-
-extension SessionRuntime: ProgramBackgroundTarget {}
-extension TabRuntime: ProgramBackgroundTarget {}

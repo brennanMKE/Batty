@@ -56,14 +56,12 @@ struct ProgramChangeMemoryTests {
     }
 
     /// The mixed Session: its first Tab is local, so its folder remembers, and a program in a
-    /// remote Tab beside it asks.
-    private func ask(_ f: ProgramChangeFixture, _ requests: [(ChannelVerb, [String: ChannelJSON])], _ session: SessionRuntime,
+    /// remote Tab beside it changes it.
+    private func change(_ f: ProgramChangeFixture, _ requests: [(ChannelVerb, [String: ChannelJSON])], _ session: SessionRuntime,
                      _ tab: TabRuntime, _ store: AppStateStore) throws {
         try #require(session.anchorLocalFolder?.path == ProgramChangeFixture.folder)
         for (verb, args) in requests {
-            try f.send(verb, args, from: tab, to: store)
-            try f.allow(tab)
-            #expect(f.answers.last?.status == .ok, "\(args)")
+            #expect(try f.answer(verb, args, from: tab, to: store).status == .ok, "\(args)")
         }
     }
 
@@ -72,7 +70,7 @@ struct ProgramChangeMemoryTests {
         let tab = f.remoteTab()
         let session = f.session([f.localTab(), tab])
         let store = f.store([session])
-        try ask(f, [(.sessionRename, ["name": .string("Deploy")]), (.sessionSet, ["color": .string("orange"), "symbol": .string("server")])],
+        try change(f, [(.sessionRename, ["name": .string("Deploy")]), (.sessionSet, ["color": .string("orange"), "symbol": .string("server")])],
                 session, tab, store)
         #expect(session.title == "Deploy" && session.sessionColor == .orange && session.sessionSymbolName == "server.rack")
         #expect(f.nameCache.snapshot().isEmpty)
@@ -88,7 +86,7 @@ struct ProgramChangeMemoryTests {
         let session = f.session([f.localTab(), tab])
         let store = f.store([session])
         f.dress(session, in: store)
-        try ask(f, [(.sessionRename, ["reset": .bool(true)]), (.sessionSet, ["reset-color": .bool(true), "reset-symbol": .bool(true)])],
+        try change(f, [(.sessionRename, ["reset": .bool(true)]), (.sessionSet, ["reset-color": .bool(true), "reset-symbol": .bool(true)])],
                 session, tab, store)
         #expect(!session.titleOverride && !session.colorOverride && !session.symbolOverride)
         #expect(f.nameCache.snapshot() == before)

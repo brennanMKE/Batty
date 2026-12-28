@@ -13,7 +13,7 @@ public nonisolated struct ChannelHello: Codable, Sendable, Equatable {
 
     /// Pass the verbs that have a handler, not `ChannelVerb.allCases`.
     public init(handled: [ChannelVerb]) {
-        verbs = handled.map { Verb(verb: $0.rawValue, asks: $0.kind != .tell) }
+        verbs = handled.map { Verb(verb: $0.rawValue, asks: $0.kind == .show || $0.kind == .change) }
     }
 }
 

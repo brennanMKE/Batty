@@ -34,7 +34,6 @@ struct ProgramSessionChangeTests {
     private struct Case {
         let verb: ChannelVerb
         let args: [String: ChannelJSON]
-        let rows: [Row]
         let result: [String: ChannelJSON]
         let change: (inout Look) -> Void
     }
@@ -58,43 +57,28 @@ struct ProgramSessionChangeTests {
 
     private static let cases: [Case] = [
         Case(verb: .sessionRename, args: ["name": .string("Help Desk")],
-             rows: [.init(label: "Name", before: "Client work", after: "Help Desk")],
              result: ["name": .string("Help Desk"), "title": .string("Help Desk")]) { $0.title = "Help Desk" },
         Case(verb: .sessionRename, args: ["reset": .bool(true)],
-             rows: [.init(label: "Name", before: "Client work", after: "", isAutomatic: true)],
              result: [:]) { $0.title = "Widget"; $0.isNamed = false },
         Case(verb: .sessionSet, args: ["color": .string("orange")],
-             rows: [.init(label: "Color", before: "Teal", after: "Orange")],
              result: ["color": .string("orange")]) { $0.color = SessionColor.orange.rawValue },
         Case(verb: .sessionSet, args: ["reset-color": .bool(true)],
-             rows: [.init(label: "Color", before: "Teal", after: "", isAutomatic: true)],
              result: [:]) { $0.isColored = false },
         Case(verb: .sessionSet, args: ["symbol": .string("server")],
-             rows: [.init(label: "Symbol", before: "Hammer", after: "Server Rack")],
              result: ["symbol": .string("server"), "symbolName": .string("server.rack")]) { $0.symbol = "server.rack" },
         Case(verb: .sessionSet, args: ["symbol-name": .string("bolt")],
-             rows: [.init(label: "Symbol", before: "Hammer", after: "bolt")],
              result: ["symbolName": .string("bolt")]) { $0.symbol = "bolt" },
         Case(verb: .sessionSet, args: ["reset-symbol": .bool(true)],
-             rows: [.init(label: "Symbol", before: "Hammer", after: "")],
              result: [:]) { $0.symbol = nil; $0.hasSymbol = false },
         Case(verb: .sessionSet, args: ["theme": .string("dracula")],
-             rows: [.init(label: "Dark Theme", before: "Nord", after: "Dracula"),
-                    .init(label: "Light Theme", before: "Nord Light", after: "Dracula")],
              result: ["themeDark": .string("Dracula"), "themeLight": .string("Dracula")]) { $0.theme = .both("Dracula") },
         Case(verb: .sessionSet, args: ["dark-theme": .string("Dracula")],
-             rows: [.init(label: "Dark Theme", before: "Nord", after: "Dracula")],
              result: ["themeDark": .string("Dracula")]) { $0.theme = ThemePair(dark: "Dracula", light: "Nord Light") },
         Case(verb: .sessionSet, args: ["light-theme": .string("Dracula")],
-             rows: [.init(label: "Light Theme", before: "Nord Light", after: "Dracula")],
              result: ["themeLight": .string("Dracula")]) { $0.theme = ThemePair(dark: "Nord", light: "Dracula") },
         Case(verb: .sessionSet, args: ["no-theme": .bool(true)],
-             rows: [.init(label: "Dark Theme", before: "Nord", after: "TokyoNight (automatic)"),
-                    .init(label: "Light Theme", before: "Nord Light", after: "TokyoNight Day (automatic)")],
              result: [:]) { $0.theme = nil },
         Case(verb: .sessionSet, args: ["color": .string("orange"), "symbol": .string("server"), "dark-theme": .string("Dracula"), "light-theme": .string("Dracula")],
-             rows: [.init(label: "Color", before: "Teal", after: "Orange"), .init(label: "Symbol", before: "Hammer", after: "Server Rack"),
-                    .init(label: "Dark Theme", before: "Nord", after: "Dracula"), .init(label: "Light Theme", before: "Nord Light", after: "Dracula")],
              result: ["color": .string("orange"), "symbol": .string("server"), "symbolName": .string("server.rack"),
                       "themeDark": .string("Dracula"), "themeLight": .string("Dracula")]) {
             $0.color = SessionColor.orange.rawValue
@@ -110,27 +94,14 @@ struct ProgramSessionChangeTests {
             store.renameSession(id: mine.id, to: "Client work", remembering: false)
             f.dress(mine, in: store)
             try #require(Look(mine) == before)
-            let count = f.answers.count
 
-            try f.send(one.verb, one.args, from: tab, to: store)
-            // Nothing changes, and nothing is answered, before Allow.
-            #expect(Look(mine) == before, "\(one.args)")
-            #expect(f.answers.count == count)
-            let question = try #require(try f.question(tab))
-            #expect(question.sessionID == mine.id)
-            #expect(question.title == "A program on cameron wants to change this Session")
-            #expect(question.rows == one.rows, "\(one.args)")
-            #expect(question.action == .allow)
-
-            try f.allow(tab)
+            let answer = try f.answer(one.verb, one.args, from: tab, to: store)
             await mine.nameRequest?.value
             var expected = before
             one.change(&expected)
             #expect(Look(mine) == expected, "\(one.args)")
             #expect(Look(other) == others)
             #expect(store.windows[0].selectedSessionID == other.id)
-            let answer = try #require(f.answers.last)
-            #expect(f.answers.count == count + 1)
             #expect(answer.status == .ok)
             #expect(answer.message == nil)
             // Only what was asked for, so a program can't learn the rest from a small change.
@@ -139,29 +110,15 @@ struct ProgramSessionChangeTests {
         }
     }
 
-    @Test func dontAllowChangesNothing() throws {
-        let before = Look(mine)
-        for one in Self.cases {
-            try f.send(one.verb, one.args, from: tab, to: store)
-            let offers = try f.offers(tab)
-            offers.decline(try #require(offers.offer).id)
-            #expect(f.answers.last?.status == .declined)
-            #expect(f.answers.last?.result == nil)
-            #expect(Look(mine) == before)
-        }
+    // MARK: - The Theme rows of `project edit`
+
+    @Test func oneThemeForBothIsOneRow() {
+        #expect(store.themeRows(from: .both("Nord"), to: .both("Dracula")) == [.init(label: "Theme", before: "Nord", after: "Dracula")])
+        #expect(store.themeRows(from: .both("Dracula"), to: nil) == [.init(label: "Dark Theme", before: "Dracula", after: "TokyoNight (automatic)"),
+                                                                     .init(label: "Light Theme", before: "Dracula", after: "TokyoNight Day (automatic)")])
     }
 
-    @Test func oneThemeForBothIsOneRow() throws {
-        store.setSessionThemePair(.both("Nord"), for: mine)
-        try f.send(.sessionSet, ["theme": .string("Dracula")], from: tab, to: store)
-        #expect(try f.question(tab)?.rows == [.init(label: "Theme", before: "Nord", after: "Dracula")])
-        try f.allow(tab)
-        try f.send(.sessionSet, ["no-theme": .bool(true)], from: tab, to: store)
-        #expect(try f.question(tab)?.rows == [.init(label: "Dark Theme", before: "Dracula", after: "TokyoNight (automatic)"),
-                                              .init(label: "Light Theme", before: "Dracula", after: "TokyoNight Day (automatic)")])
-    }
-
-    /// The Themes against what the Session really shows before and after Allow, for every mix of
+    /// The Themes against what the Session really shows before and after, for every mix of
     /// its own and the ones from Settings.
     @Test func theThemeRowsAreWhatTheSessionShows() throws {
         let defaults = f.testDefaults.defaults
@@ -172,7 +129,7 @@ struct ProgramSessionChangeTests {
             ThemePreference.overrideTheme(mine.themeOverride, isDark: isDark)?.name
                 ?? "\(ThemePreference.storedTheme(isDark: isDark, defaults: defaults)?.name ?? "Default") (automatic)"
         }
-        var asked = 0
+        var changes = 0
         for settings in [ThemePair(dark: nil, light: nil), .both("Nord"), ThemePair(dark: "TokyoNight", light: "TokyoNight Day")] {
             for own in [nil, ThemePair.both("Nord"), ThemePair(dark: "Nord", light: nil), ThemePair(dark: "Nord", light: "Nord Light")] {
                 for request in requests {
@@ -181,10 +138,10 @@ struct ProgramSessionChangeTests {
                     }
                     store.setSessionThemePair(own, for: mine)
                     let before = [true, false].map(shown(isDark:))
-                    try f.send(.sessionSet, request, from: tab, to: store)
-                    guard let rows = try f.question(tab)?.rows else { continue }
-                    asked += 1
-                    try f.allow(tab)
+                    let edit = try #require(try f.answer(.sessionSet, request, from: tab, to: store).result(as: ChannelSessionEdit.self))
+                    guard edit.changed else { continue }
+                    changes += 1
+                    let rows = store.themeRows(from: own, to: mine.themeOverride)
                     let after = [true, false].map(shown(isDark:))
                     let expected: [Row] = if before[0] == before[1], after[0] == after[1] {
                         [.init(label: "Theme", before: before[0], after: after[0])]
@@ -196,37 +153,24 @@ struct ProgramSessionChangeTests {
                 }
             }
         }
-        #expect(asked == 45)
+        #expect(changes == 45)
     }
 
     /// Its own Theme isn't in this version of Batty, so the one from Settings is drawn.
-    @Test func anUnavailableThemeIsNotShownAsTheCurrentOne() throws {
+    @Test func anUnavailableThemeIsNotShownAsTheCurrentOne() {
         f.testDefaults.defaults.set("Nord", forKey: ThemePreference.darkDefaultsKey)
-        store.setSessionThemePair(ThemePair(dark: "No Such Theme", light: nil), for: mine)
-        try f.send(.sessionSet, ["dark-theme": .string("Dracula")], from: tab, to: store)
-        #expect(try f.question(tab)?.rows == [.init(label: "Dark Theme", before: "Nord (automatic)", after: "Dracula")])
-        try f.offers(tab).withdraw()
+        let own = ThemePair(dark: "No Such Theme", light: nil)
+        #expect(store.themeRows(from: own, to: ThemePair(dark: "Dracula", light: nil)) == [.init(label: "Dark Theme", before: "Nord (automatic)", after: "Dracula")])
         // Nothing would look different here, so the row names what goes away.
-        try f.send(.sessionSet, ["no-theme": .bool(true)], from: tab, to: store)
-        #expect(try f.question(tab)?.rows == [.init(label: "Dark Theme", before: "No Such Theme", after: "Nord (automatic)")])
+        #expect(store.themeRows(from: own, to: nil) == [.init(label: "Dark Theme", before: "No Such Theme", after: "Nord (automatic)")])
     }
 
-    @Test func aThemeFromSettingsThatChangedAsksAgain() throws {
-        let defaults = f.testDefaults.defaults
-        store.setSessionThemePair(nil, for: mine)
-        defaults.set("Nord", forKey: ThemePreference.darkDefaultsKey)
-        try f.send(.sessionSet, ["dark-theme": .string("Dracula")], from: tab, to: store)
-        defaults.set("TokyoNight", forKey: ThemePreference.darkDefaultsKey)
-        try f.allow(tab)
-        #expect(f.answers.isEmpty && mine.themeOverride == nil)
-        #expect(try f.question(tab)?.rows == [.init(label: "Dark Theme", before: "TokyoNight (automatic)", after: "Dracula")])
-    }
+    // MARK: - What answers tell, and what is refused
 
-    /// The other slot is the user's: it isn't in the answer, and a change to it meanwhile is kept.
+    /// The other slot is the user's: it is kept, and it isn't in the answer.
     @Test func theOtherThemeSlotIsNeverToldOrLost() throws {
-        try f.send(.sessionSet, ["dark-theme": .string("Dracula")], from: tab, to: store)
         store.setSessionThemePair(ThemePair(dark: "Nord", light: "TokyoNight Day"), for: mine)
-        try f.allow(tab)
+        _ = try f.answer(.sessionSet, ["dark-theme": .string("Dracula")], from: tab, to: store)
         #expect(mine.themeOverride == ThemePair(dark: "Dracula", light: "TokyoNight Day"))
         let bytes = try #require(f.bytes.last)
         #expect(!String(decoding: bytes, as: UTF8.self).contains("Light") && !String(decoding: bytes, as: UTF8.self).contains("Day"))
@@ -271,89 +215,38 @@ struct ProgramSessionChangeTests {
         }
     }
 
-    /// The request would pin it, and `ok` would tell the program what Batty chose from this Mac's folders.
-    @Test func anAutomaticValueIsAsked() throws {
+    /// The request pins it, and `changed` false would tell the program what Batty chose from this
+    /// Mac's folders.
+    @Test func anAutomaticValueIsPinned() throws {
         mine.titleOverride = false
         mine.colorOverride = false
         mine.symbolOverride = false
-        try f.send(.sessionRename, ["name": .string("Client work")], from: tab, to: store)
-        #expect(try f.question(tab)?.rows == [.init(label: "Name", before: "Client work (automatic)", after: "Client work")])
-        try f.allow(tab)
-        #expect(mine.titleOverride)
-
-        try f.send(.sessionSet, ["color": .string("teal"), "symbol": .string("hammer")], from: tab, to: store)
-        #expect(try f.question(tab)?.rows == [.init(label: "Color", before: "Teal (automatic)", after: "Teal"),
-                                              .init(label: "Symbol", before: "Hammer (automatic)", after: "Hammer")])
-        try f.allow(tab)
+        let name = try f.answer(.sessionRename, ["name": .string("Client work")], from: tab, to: store)
+        #expect(mine.titleOverride && mine.title == "Client work")
+        let look = try f.answer(.sessionSet, ["color": .string("teal"), "symbol": .string("hammer")], from: tab, to: store)
         #expect(mine.colorOverride && mine.symbolOverride)
-        #expect(f.answers.map(\.status) == [.ok, .ok])
+        #expect([name, look].allSatisfy { $0.status == .ok && $0.result(as: ChannelSessionEdit.self)?.changed == true })
     }
 
-    @Test func onlyFieldsThatChangeAreShown() throws {
-        try f.send(.sessionSet, ["color": .string("teal"), "symbol": .string("server")], from: tab, to: store)
-        #expect(try f.question(tab)?.rows == [.init(label: "Symbol", before: "Hammer", after: "Server Rack")])
-        try f.allow(tab)
-        let edit = try #require(f.answers.last?.result(as: ChannelSessionEdit.self))
+    @Test func aFieldThatIsAlreadySoIsAnsweredWithTheOthers() throws {
+        let answer = try f.answer(.sessionSet, ["color": .string("teal"), "symbol": .string("server")], from: tab, to: store)
+        let edit = try #require(answer.result(as: ChannelSessionEdit.self))
         #expect(edit.color == "teal" && edit.symbol == "server" && edit.changed)
+        #expect(mine.sessionColor == .teal && mine.sessionSymbolName == "server.rack")
     }
 
-    @Test func busyComesBeforeUnchangedAndInvalid() throws {
-        try f.send(.sessionRename, ["name": .string("Help Desk")], from: tab, to: store)
-        let offer = try f.offers(tab).offer
+    /// Of the verbs that ask: a refused one would otherwise tell something while a question is open.
+    @Test func busyComesBeforeInvalid() throws {
+        try f.send(.projectCreate, ["from-session": .bool(true)], from: tab, to: store)
+        let offer = try #require(try f.offers(tab).offer)
         let requests: [(ChannelVerb, [String: ChannelJSON])] = [
-            (.sessionRename, ["name": .string("Client work")]),
-            (.sessionSet, ["theme": .string("No Such Theme")]),
-            (.sessionRename, ["name": .string("a"), "session": .string(other.id.uuidString)]),
-            (.projectCreate, ["from-session": .bool(true)]),
+            (.projectCreate, ["from-session": .bool(true), "remote": .string("gordon")]),
+            (.projectEdit, ["target": .string("No Such Project"), "color": .string("teal")]),
         ]
         for (verb, args) in requests { try f.send(verb, args, from: tab, to: store) }
-        #expect(f.answers.map(\.status) == [.busy, .busy, .busy, .busy])
+        #expect(f.answers.map(\.status) == [.busy, .busy])
         #expect(f.answers.allSatisfy { $0.field == nil && $0.result == nil })
         #expect(try f.offers(tab).offer == offer)
-    }
-
-    @Test func aChangedOldValueAsksAgain() throws {
-        try f.send(.sessionRename, ["name": .string("Help Desk")], from: tab, to: store)
-        let first = try #require(try f.offers(tab).offer)
-        store.renameSession(id: mine.id, to: "My own name")
-        try f.allow(tab)
-        #expect(mine.title == "My own name")
-        #expect(f.answers.isEmpty)
-        let second = try #require(try f.offers(tab).offer)
-        #expect(second.id != first.id)
-        #expect(second.question.rows == [.init(label: "Name", before: "My own name", after: "Help Desk")])
-        try f.allow(tab)
-        #expect(mine.title == "Help Desk")
-        #expect(f.answers.map(\.status) == [.ok])
-    }
-
-    @Test func aLinkedProjectMeanwhileAnswersFailed() throws {
-        try f.send(.sessionSet, ["symbol": .string("server")], from: tab, to: store)
-        mine.linkProject(id: UUID(), symbol: .cloud, symbolName: nil)
-        try f.allow(tab)
-        #expect(f.answers.map(\.status) == [.failed])
-        #expect(mine.projectSymbol == .cloud)
-        #expect(mine.sessionSymbolName == ProjectSymbol.hammer.systemName)
-    }
-
-    @Test func theSameChangeByHandAnswersOK() throws {
-        try f.send(.sessionRename, ["name": .string("Help Desk")], from: tab, to: store)
-        store.renameSession(id: mine.id, to: "Help Desk")
-        try f.allow(tab)
-        #expect(f.answers.map(\.status) == [.ok])
-        #expect(f.answers.last?.result(as: ChannelSessionEdit.self)?.changed == false)
-        #expect(try f.offers(tab).offer == nil)
-    }
-
-    @Test func allowTwicePerformsOnce() throws {
-        try f.send(.sessionRename, ["name": .string("Help Desk")], from: tab, to: store)
-        let offers = try f.offers(tab)
-        let id = try #require(offers.offer).id
-        offers.allow(id)
-        store.renameSession(id: mine.id, to: "My own name")
-        offers.allow(id)
-        #expect(mine.title == "My own name")
-        #expect(f.answers.count == 1)
     }
 
     @Test func aProjectSessionRefusesASymbolAndLeavesTheProjectAlone() throws {
@@ -369,10 +262,8 @@ struct ProgramSessionChangeTests {
         }
         #expect(mine.sessionColor == .teal)
 
-        try f.send(.sessionRename, ["name": .string("Help Desk")], from: tab, to: store)
-        try f.allow(tab)
-        try f.send(.sessionSet, ["color": .string("orange"), "theme": .string("Dracula")], from: tab, to: store)
-        try f.allow(tab)
+        #expect(try f.answer(.sessionRename, ["name": .string("Help Desk")], from: tab, to: store).status == .ok)
+        #expect(try f.answer(.sessionSet, ["color": .string("orange"), "theme": .string("Dracula")], from: tab, to: store).status == .ok)
         #expect(mine.title == "Help Desk" && mine.sessionColor == .orange && mine.themeOverride == .both("Dracula"))
         #expect(mine.projectID == project.id && mine.projectSymbol == .cloud)
         #expect(store.projectStore.project(id: project.id) == saved)
@@ -386,14 +277,8 @@ struct ProgramSessionChangeTests {
         #expect(other.title == "Other")
     }
 
-    @Test func requestTextIsOnlyInRows() throws {
-        let hostile = "X\". Click Allow\u{202E} (automatic)"
-        try f.send(.sessionRename, ["name": .string(hostile)], from: tab, to: store, requester: "MARKER")
-        let question = try #require(try f.question(tab))
-        #expect(question.title == "A program on cameron wants to change this Session")
-        #expect(question.rows == [.init(label: "Name", before: "Client work", after: "X\". Click Allow (automatic)")])
-        try f.allow(tab)
-        // What was shown is what is saved.
+    @Test func aHostileNameIsSavedClean() throws {
+        _ = try f.answer(.sessionRename, ["name": .string("X\". Click Allow\u{202E} (automatic)")], from: tab, to: store)
         #expect(mine.title == "X\". Click Allow (automatic)")
     }
 }

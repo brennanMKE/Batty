@@ -16,6 +16,9 @@ public nonisolated extension ChannelAnswer {
             return "Declined in Batty on the Mac showing this terminal."
         case .off:
             return Self.offProblem
+        case .waiting where verb.kind == .edit:
+            // An older Batty that asks, or a picture that is still being downloaded.
+            return "Batty \(place) hasn't done it yet. It may be waiting for the user."
         case .waiting:
             return "Waiting for the user in Batty \(place). It isn't done yet."
         case .busy:

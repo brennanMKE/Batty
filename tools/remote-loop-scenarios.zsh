@@ -328,6 +328,9 @@ ask_for() {  # ask_for <name> <batty args...>: the same for any question
   WANT=$(last_request "$name-before") wait_server 20 "the app has the question '$name'" "$name-sent" "$term" \
     "[(r['id'] != want, r['stage'] != 'delivered') for r in d['clientRequests']['requests'][-1:]] == [(True, True)]"
 }
+# question_open <name>: whether a question is open in $dir's terminal. `busy` says yes; without
+# one it is `failed`, since there is no such terminal, and nothing opens.
+question_open() { inside "$1" "$dir" terminal show no-such-terminal --json; }
 # The color of the Remote Terminals button: the app logs it after a refresh that changed it.
 icon_lines() { /usr/bin/grep -aF 'RemoteTerminalRegistry] icon: '; }
 # await_icon <secs> <state>: the button shows <state> by now, seen from icon_from on.
@@ -439,8 +442,8 @@ unshown_until() {  # unshown_until <secs> <name> <expression> <record function> 
 }
 
 # A new Session with a Tab of this Mac in front, so a relaunch shows that one and not
-# the terminal's. `batty new` would bring the app forward; its URL doesn't.
-unshown_front() {
+# the terminal's. `batty new` would bring the app forward; its URL doesn't. Sets front_tab.
+session_in_front() {
   local folder="$STATE/terminals/front-$EPOCHSECONDS"
   /bin/mkdir -p "$folder"
   opening "${folder:t}"
@@ -450,6 +453,9 @@ unshown_front() {
   front_tab=$(/usr/bin/python3 -I "$HELPER" session-tab "$D/front.json" "${folder:t}")
   [[ -n "$front_tab" ]] || err "the second Session has no Tab"
   opened "$front_tab"
+}
+unshown_front() {
+  session_in_front
   /usr/bin/python3 -I -c 'import json, sys
 tree, front, tab, terminal = json.load(open(sys.argv[1])), *sys.argv[2:]
 of = {one: s["id"] for w in tree["windows"] for s in w["sessions"] for one in (front, tab) if one in json.dumps(s["root"])}
@@ -651,6 +657,61 @@ unshown_many() {
   wait_mine 30 mine
 }
 
+# --- What a program changes in its own Session, at once (#1339) -------------------
+
+# edit <name> <batty args...>: one such request. A Batty that asks the user first says
+# `waiting` after 100 s (exit 12): the rest would only wait as long, so this fails then.
+edit() {
+  inside "$1" "$dir" "${@:2}" --json
+  ! test_json "$1" "d.get('exit') == 12"
+}
+
+# In a Session of the loop's own, so nothing of the user's is renamed, muted or recolored.
+changes_made() {
+  edit renamed session rename "Loop Session" || return 0
+  edit look session set --color teal --symbol music --theme Nord || return 0
+  # `list` has no color, symbol or Theme. Asked for once more, `changed` false says that they are set.
+  edit look-again session set --color teal --symbol music --theme Nord || return 0
+  edit titled tab rename "Loop Tab" || return 0
+  edit background background apply --terminal-opacity 80 || return 0
+  edit muted session mute || return 0
+  edit reminded session remind "Loop Reminder" --in 60m || return 0
+  # Belfry lists a terminal's last eight requests.
+  record_belfry server-half info "$term" --json
+  record during list --json
+  edit reminders reminder list || return 0
+  edit cancelled reminder cancel "$(/usr/bin/python3 -I -c 'import json, sys
+try: print(json.loads(json.load(open(sys.argv[1]))["stdout"])["reminder"]["id"])
+except Exception: print("none")' "$D/reminded.json")" || return 0
+  edit unmuted session unmute || return 0
+  edit background-reset background apply --none || return 0
+  edit title-reset tab rename --reset || return 0
+  edit look-reset session set --reset-color --reset-symbol --no-theme || return 0
+  edit look-reset-again session set --reset-color --reset-symbol --no-theme || return 0
+  edit name-reset session rename --reset || return 0
+}
+
+changes() {
+  local front_tab session one
+  session_in_front
+  new_terminal "changing-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  wait_mine 20 mine
+  session=$(field open sessionID)
+  record before list --json
+  for one in $(/usr/bin/python3 -I "$HELPER" session-tabs "$D/before.json" "$session"); do
+    /usr/bin/grep -qxF "$one" "$OPENED" || err "refusing: the terminal's Session has a Tab that the loop didn't open"
+  done
+  print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"session\": \"$session\"}" > "$D/ids.json"
+  record bells-before bell list --json
+  changes_made
+  record_belfry server info "$term" --json
+  record after list --json
+  record bells bell list --json
+  record close tab close --tab "$tab" --json
+  drop_terminal
+  record close-front tab close --tab "$front_tab" --json
+}
+
 # A question that is open when the Tab is shown for the first time stays open. In a
 # terminal of its own, so that no other scenario meets what the question leaves.
 unshown_question() {
@@ -666,15 +727,15 @@ unshown_question() {
   # Without control nobody would hear a question, and that is the result.
   unshown_until 30 server-after "d.get('controller')" record_belfry info "$term" --json || { record after list --json; unshown_show; record close tab close --tab "$tab" --json; drop_terminal; return 0; }
   record after list --json
-  ask_for question session rename Hijacked --json
+  ask question
   say "$dir" 1
-  inside second "$dir" session rename Hijacked --json
+  question_open second
   record_belfry kept-before info "$term" --json
   unshown_show
   wait_drawn
   record_belfry kept-after info "$term" --json
   # `busy` is the app's word that the question is still open there too.
-  inside third "$dir" session rename Hijacked --json
+  question_open third
   unanswered question
   say "$dir" 1
   wait_screen screen "$tab" "$dir"
@@ -1800,6 +1861,7 @@ print(next(w["selectedSessionID"] for w in json.load(open(sys.argv[1]))["windows
     record_belfry server info "$term" --json
     record close tab close --tab "$elsewhere_tab" --json
     record after list --json ;;
+  changes) changes ;;
   ask-dropped)
     new_terminal "dropped-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
     wait_mine 20 mine
@@ -1807,7 +1869,7 @@ print(next(w["selectedSessionID"] for w in json.load(open(sys.argv[1]))["windows
     record projects-before project list --json
     # 1. The connection drops while the question is open.
     ask dropped
-    inside dropped-second "$dir" session rename Hijacked --json
+    question_open dropped-second
     mark
     relay_down
     answered 30 dropped
@@ -1817,13 +1879,13 @@ print(next(w["selectedSessionID"] for w in json.load(open(sys.argv[1]))["windows
     wait_mine 20 back
     # 2. The server stops answering, with a new question open, and goes on.
     ask frozen
-    inside frozen-second "$dir" session rename Hijacked --json
+    question_open frozen-second
     pid=$(state pid)
     trap "kill -CONT $pid" EXIT
     kill -STOP "$pid" || err "SIGSTOP"
     inside frozen-id "$dir" id --json
     kill -CONT "$pid"; trap - EXIT
-    inside thawed-second "$dir" session rename Hijacked --json
+    question_open thawed-second
     unanswered frozen
     # 3. The Tab is closed with that question still open.
     record close tab close --tab "$tab" --json
@@ -1839,11 +1901,11 @@ print(next(w["selectedSessionID"] for w in json.load(open(sys.argv[1]))["windows
     record before list --json
     record projects-before project list --json
     ask question
-    inside second "$dir" session rename Hijacked --json
+    question_open second
     answered 150 question
     record_belfry question-server info "$term" --json
     # The program has its answer, but the user can still decide.
-    inside third "$dir" session rename Hijacked --json
+    question_open third
     record close tab close --tab "$tab" --json
     wait_detached left
     # Shown again, it takes a new question, so the old one is gone.
@@ -1853,7 +1915,7 @@ print(next(w["selectedSessionID"] for w in json.load(open(sys.argv[1]))["windows
     opened "$tab"
     wait_mine 20 again
     ask fresh
-    inside fresh-second "$dir" session rename Hijacked --json
+    question_open fresh-second
     unanswered fresh
     record close-again tab close --tab "$tab" --json
     answered 30 fresh
@@ -1930,7 +1992,8 @@ except Exception: print("")' "$D/created.json")
     # 2. A question that stays open. Nothing opens, and there is room for no other.
     ask_for asked terminal show "$child" --reason "Remote loop reason" --json
     inside second "$dir" terminal show "$child" --json
-    inside second-change "$dir" session rename Hijacked --json
+    # Its own Session changes at once meanwhile, and the question stays.
+    inside second-change "$dir" session rename "Loop renamed" --json
     unanswered asked
     record during list --json
     record during-remote remote list --json

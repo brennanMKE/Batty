@@ -31,7 +31,7 @@
 #   tools/run-remote-loop-beta.sh --with-projects-in-batty-beta --scenario project-start[,...]
 #   tools/run-remote-loop-beta.sh --restore-app     # back to the app that --app replaced
 #
-# Scenarios: create, drop, half-open, half-open-path, relaunch, relaunch-quick, requests, ask-dropped,
+# Scenarios: create, drop, half-open, half-open-path, relaunch, relaunch-quick, requests, changes, ask-dropped,
 # ask-unanswered, show-unanswered, unshown-many, needs-you-alone and server-back
 # (two minutes each: only with --full or by name), no-client, child-request, show-ask, split, split-wait, unshown,
 # unshown-elsewhere, unshown-ended, unshown-question, child, modes-late, control-named, needs-you, ended, server-gone,
@@ -90,7 +90,7 @@ STATE="$PRIVATE/state"
 OPENED="$PRIVATE/tabs"
 # These save Projects in Batty Beta, and `batty project open` activates it, as a click would.
 FRONT=(project-start project-again project-relaunch project-relaunch-elsewhere project-relaunch-closed project-relaunch-ended project-relaunch-away project-ended project-frozen project-dropped project-twice project-elsewhere project-ended-tab project-detach project-arranged project-arranged-both project-arranged-away project-added project-reconnect-held project-end project-end-frozen)
-REAL=(create drop half-open half-open-path relaunch relaunch-quick requests ask-dropped ask-unanswered no-client child-request show-ask split split-wait show-unanswered unshown unshown-elsewhere unshown-ended unshown-many unshown-question child modes-late control-named needs-you needs-you-alone ended server-back "${FRONT[@]}" server-restart server-gone view-only)
+REAL=(create drop half-open half-open-path relaunch relaunch-quick requests changes ask-dropped ask-unanswered no-client child-request show-ask split split-wait show-unanswered unshown unshown-elsewhere unshown-ended unshown-many unshown-question child modes-late control-named needs-you needs-you-alone ended server-back "${FRONT[@]}" server-restart server-gone view-only)
 # Batty gives an open question 100 s, and other scenarios restart the app or freeze
 # the server meanwhile, so these can't run beside them. needs-you-alone waits for
 # the app's own poll, twice, and server-back for its last try and then the poll. A
