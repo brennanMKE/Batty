@@ -326,6 +326,34 @@ struct HostLayoutRemoteViewTests {
         #expect(allPanes(windows).first { $0.id == metrics.id }?.source.server?.name == "server")
     }
 
+    /// Through the capture of the live Pane, the placeholder, its own capture
+    /// before the server is known, and the live content made from it.
+    @Test func remoteSystemMetricsKeepsShowingAllProcesses() throws {
+        let sort = ProcessRowSort(field: .name, ascending: true, ranking: .cpu)
+        let metrics = serverPane(.systemMetrics) {
+            let content = SystemMetricsPaneContent(server: Self.server, data: self.data)
+            content.setProcessSort(sort)
+            content.setShowsAllProcesses(true)
+            return content
+        }
+        defer { metrics.content?.tearDown() }
+        func stored(_ snapshot: HostLayoutSnapshot) throws -> HostLayoutSnapshot.Pane {
+            try #require(snapshot.windowsWithRemote?.first?.sessions.first?.layout.panes.first { $0.id == metrics.id })
+        }
+        let snapshot = try roundTrip([session([metrics])])
+        #expect(try stored(snapshot).metricsShowsAllProcesses == true)
+
+        let windows = rebuild(snapshot, viewsOpen: true, recorder: Recorder())
+        defer { allPanes(windows).forEach { $0.content?.tearDown() } }
+        let placeholder = try #require(allPanes(windows).first { $0.id == metrics.id }?.content as? RemoteViewRestoringPaneContent)
+        let again = HostLayoutSnapshot.capture(windows: windows) { _ in nil }
+        #expect(try stored(again) == stored(snapshot))
+
+        let live = try #require(placeholder.makeLiveContent(server: Self.server, data: data, capabilities: { _ in nil }) as? SystemMetricsPaneContent)
+        #expect(live.showsAllProcesses)
+        #expect(live.processSort == sort)
+    }
+
     @Test func remotePinSavedWithOnlyANameRestoresWithTheName() {
         var process = Self.storedRemoteView("process-status")
         process.processTarget = HostLayoutSnapshot.ProcessTarget(pid: 4242, listedName: "node")

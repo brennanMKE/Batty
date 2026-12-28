@@ -992,4 +992,129 @@ struct SystemMetricsPaneContentTests {
         #expect(snapshot.processTotalCount == nil)
         #expect(snapshot.processCount == 2)
     }
+
+    // MARK: - The top processes and all
+
+    private typealias Busy = BusyProcessesFixture
+
+    /// A visible Pane that has the fixture's processes from its first sample.
+    private func busyContent(ledger: SamplerLedger, processes: @escaping (Int) -> [ProcessRow] = { _ in BusyProcessesFixture.rows }) async -> SystemMetricsPaneContent {
+        let clock = TestClock()
+        let content = makeContent(ledger: ledger, processes: processes, clock: clock)
+        content.setUp(visible: true)
+        #expect(await clock.waitForSleepers(1))
+        return content
+    }
+
+    @Test func theListShowsTheTopTenByDefault() async {
+        let content = await busyContent(ledger: SamplerLedger())
+        defer { content.tearDown() }
+
+        #expect(!content.showsAllProcesses)
+        #expect(content.sortedProcesses.map(\.pid) == Busy.topByMemory)
+        #expect(content.snapshot.processes == Busy.rows)
+
+        content.setProcessSort(ProcessRowSort(field: .cpu, ascending: false))
+        #expect(content.sortedProcesses.map(\.pid) == Busy.topByCPU)
+    }
+
+    @Test func showingAllAndTheTopTenAgainTakesNoSample() async {
+        let ledger = SamplerLedger()
+        let content = await busyContent(ledger: ledger)
+        defer { content.tearDown() }
+        let samples = ledger.sampleCallCount
+
+        content.setShowsAllProcesses(true)
+        #expect(content.sortedProcesses == ProcessRowSort.default.sorted(Busy.rows))
+        content.setProcessSort(ProcessRowSort(field: .cpu, ascending: false))
+        #expect(content.sortedProcesses.count == Busy.rows.count)
+        content.setShowsAllProcesses(false)
+        #expect(content.sortedProcesses.map(\.pid) == Busy.topByCPU)
+        #expect(ledger.sampleCallCount == samples)
+    }
+
+    @Test func theTopTenIsRankedAgainOnEachTick() async {
+        let content = await busyContent(ledger: SamplerLedger()) { sample in
+            sample == 1 ? Busy.rows : Busy.rows.map { $0.pid == 108 ? Busy.row(108, "alpha", 70, 2_000) : $0 }
+        }
+        defer { content.tearDown() }
+        #expect(content.sortedProcesses.map(\.pid) == Busy.topByMemory)
+
+        await content.refreshNow()
+
+        #expect(content.sortedProcesses.map(\.pid) == [108] + Busy.topByMemory.dropLast())
+    }
+
+    @Test func theChoiceSurvivesHideAndShow() async {
+        let content = await busyContent(ledger: SamplerLedger())
+        defer { content.tearDown() }
+        content.setShowsAllProcesses(true)
+
+        content.setVisible(false)
+        content.setVisible(true)
+        await content.refreshNow()
+
+        #expect(content.showsAllProcesses)
+        #expect(content.sortedProcesses.count == Busy.rows.count)
+    }
+
+    @Test func settingTheSameChoiceDoesNotNotify() async {
+        let content = await busyContent(ledger: SamplerLedger())
+        defer { content.tearDown() }
+        content.setShowsAllProcesses(true)
+
+        let changed = ProcessSortChangeFlag()
+        withObservationTracking {
+            _ = content.sortedProcesses
+            _ = content.showsAllProcesses
+        } onChange: {
+            changed.fired = true
+        }
+        content.setShowsAllProcesses(true)
+        #expect(!changed.fired)
+        content.setShowsAllProcesses(false)
+        #expect(changed.fired)
+    }
+
+    /// A Pane on a server that sent `list`.
+    private func serverContent(_ data: FakeRemoteData, _ list: ProcessListSnapshot) throws -> SystemMetricsPaneContent {
+        let content = SystemMetricsPaneContent(server: RemoteDataFixtures.server, data: data)
+        content.setUp(visible: true)
+        let host = try #require(data.subscription(service: "host"))
+        host.send(.opened(DataOpened(service: "host", version: 1)))
+        host.send(.snapshot(seq: 1, json: try RemoteDataFixtures.json(RemoteDataFixtures.macSnapshot)))
+        let processes = try #require(data.subscription(service: "processes"))
+        processes.send(.opened(DataOpened(service: "processes", version: 1)))
+        processes.send(.snapshot(seq: 1, json: try RemoteDataFixtures.json(list)))
+        return content
+    }
+
+    @Test func aServersListIsTrimmedInBatty() throws {
+        let data = FakeRemoteData()
+        let content = try serverContent(data, Busy.serverList())
+        defer { content.tearDown() }
+
+        #expect(content.sortedProcesses.map(\.pid) == Busy.topByMemory)
+        #expect(content.snapshot.processes.count == Busy.rows.count)
+        let open = try #require(data.subscribes(service: "processes").first?.open)
+        #expect(try open.params?.decode(ProcessListParams.self) == ProcessListParams(interval: 1))
+
+        let subscribes = data.subscribes.count
+        content.setShowsAllProcesses(true)
+        #expect(content.sortedProcesses.count == Busy.rows.count)
+        content.setProcessSort(ProcessRowSort(field: .cpu, ascending: false))
+        content.setShowsAllProcesses(false)
+        #expect(content.sortedProcesses.map(\.pid) == Busy.topByCPU)
+        #expect(data.subscribes.count == subscribes)
+    }
+
+    @Test func aCappedServerListRanksWhatWasSent() throws {
+        let filler = (1_000..<(5_000 - Busy.rows.count)).map { Busy.row(pid_t($0), "filler", 0, 1) }
+        let content = try serverContent(FakeRemoteData(), Busy.serverList(filler + Busy.rows, totalCount: 5_210))
+        defer { content.tearDown() }
+
+        #expect(content.sortedProcesses.map(\.pid) == Busy.topByMemory)
+        #expect(content.snapshot.processes.count == 4_000)
+        #expect(content.snapshot.processCount == 5_210)
+    }
 }

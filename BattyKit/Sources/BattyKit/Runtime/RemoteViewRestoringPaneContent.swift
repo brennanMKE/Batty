@@ -62,9 +62,10 @@ public final class RemoteViewRestoringPaneContent: PaneContentLifecycle {
         case .processStatus(let target, _):
             return ProcessStatusPaneContent(server: server, target: target, tabLookup: tabLookup,
                                             restoredPin: restored.pinned, data: data)
-        case .systemMetrics(let sort):
+        case .systemMetrics(let sort, let showsAllProcesses):
             let content = SystemMetricsPaneContent(server: server, data: data)
             content.setProcessSort(sort)
+            content.setShowsAllProcesses(showsAllProcesses)
             return content
         case .logs(let settings):
             return LogsPaneContent(settings: settings, server: server, data: data, capabilities: capabilities)

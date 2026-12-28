@@ -47,6 +47,35 @@ public enum SystemMetricsFormatting {
         String(format: "%.2f", value)
     }
 
+    /// The count beside the process list's title. `listed` is how many
+    /// processes the source sent, `total` how many it counted: the top ones
+    /// are ranked among `listed`, so that is the number they are "of".
+    public static func processCount(listed: Int, total: Int, showsAll: Bool, server: String?, locale: Locale = .current) -> String {
+        guard !showsAll, listed > ProcessRowSort.topCount else {
+            return RemoteProcessListText.count(shown: listed, total: server == nil ? listed : total, server: server ?? "", locale: locale)
+        }
+        let top = ProcessRowSort.topCount.formatted(.number.locale(locale))
+        let listedText = listed.formatted(.number.locale(locale))
+        return String(localized: "Top \(top) of \(listedText)", comment: "Process list header: only the top processes are shown")
+    }
+
+    /// The count's tooltip while the top processes are shown: what ranks them,
+    /// which the list doesn't show while Name or PID orders it.
+    public static func processRanking(_ ranking: ProcessRowSort.Ranking) -> String {
+        let top = ProcessRowSort.topCount
+        return switch ranking {
+        case .cpu: String(localized: "The \(top) processes that use the most CPU", comment: "Process list count tooltip")
+        case .memory: String(localized: "The \(top) processes that use the most memory", comment: "Process list count tooltip")
+        }
+    }
+
+    /// The button beside the count, which says what a click does.
+    public static func processScopeButton(showsAll: Bool) -> String {
+        showsAll
+            ? String(localized: "Show Top \(ProcessRowSort.topCount)", comment: "Process list button: show only the top processes")
+            : String(localized: "Show All", comment: "Process list button: show all processes")
+    }
+
     /// `Up 42 min`, `Up 5 h 12 min`, or `Up 3 d 4 h`.
     public static func uptime(_ seconds: Int) -> String {
         let minutes = max(seconds, 0) / 60

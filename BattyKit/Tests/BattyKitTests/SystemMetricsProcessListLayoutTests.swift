@@ -119,6 +119,45 @@ struct SystemMetricsProcessListLayoutTests {
         #expect(name.characters == 8 && !name.isTruncated, "\(name)")
     }
 
+    private static func titleRow(listed: Int, total: Int? = nil, showsAll: Bool = false, server: String? = nil) -> SystemMetricsProcessesTitleRow {
+        SystemMetricsProcessesTitleRow(listed: listed, total: total ?? listed, server: server, ranking: .memory, showsAll: showsAll) { _ in }
+    }
+
+    private func titleTexts(_ row: SystemMetricsProcessesTitleRow, width: CGFloat) async -> [HeaderSnapshot.TextItem] {
+        let snapshot = HeaderSnapshot(row, size: CGSize(width: width, height: 80))
+        await snapshot.probe.settleConverged()
+        defer { snapshot.probe.tearDown() }
+        return snapshot.texts
+    }
+
+    /// 192 is the row's width in a 220 pt Pane, the narrowest one.
+    @Test(arguments: [192, 212, 250, 280, 400, 700] as [CGFloat])
+    func theProcessesTitleRowFitsNarrowPanes(width: CGFloat) async throws {
+        var rows = [Self.titleRow(listed: 4_000, total: 5_210, showsAll: true, server: "cameron")]
+        for count in [1_093, 12_345] {
+            rows += [Self.titleRow(listed: count), Self.titleRow(listed: count, showsAll: true)]
+        }
+        for row in rows {
+            let texts = await titleTexts(row, width: width)
+            try #require(texts.count == 3, "\(texts)")
+            #expect(texts.allSatisfy { $0.frame.minX >= -0.5 && $0.frame.maxX <= width + 0.5 && !$0.isTruncated }, "\(texts)")
+            let label = SystemMetricsFormatting.processScopeButton(showsAll: row.showsAll)
+            let button = try #require(texts.max { $0.frame.maxX < $1.frame.maxX })
+            #expect(button.characters == label.count && button.lines == 1, "\(texts)")
+            #expect(abs(button.frame.maxX - width) <= 1, "\(texts)")
+            if width >= 400 {
+                let middles = texts.map(\.frame.midY)
+                #expect(texts.allSatisfy { $0.lines == 1 } && middles.max()! - middles.min()! < 2, "\(texts)")
+            }
+        }
+    }
+
+    @Test func aShortListHasNoButton() async {
+        for (count, texts) in [(9, 2), (10, 2), (11, 3)] {
+            #expect(await titleTexts(Self.titleRow(listed: count), width: 400).count == texts, "\(count) processes")
+        }
+    }
+
     /// The Pane itself, just under and at the width that shows the PID.
     @Test func thePIDIsLeftOutOfTheTitlesAndAllRowsTogether() async throws {
         #expect(Row.minimumWidthWithPID == 250)

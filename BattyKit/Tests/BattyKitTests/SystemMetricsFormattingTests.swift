@@ -1,5 +1,6 @@
 // SystemMetricsFormattingTests.swift
 
+import Foundation
 import Testing
 @testable import BattyKit
 
@@ -110,5 +111,26 @@ struct SystemMetricsFormattingTests {
         #expect(SystemMetricsFormatting.fanSub(vm, serverName: nil) == ThermalUnavailableReason.virtualMachine.fanCopy)
         #expect(SystemMetricsFormatting.temperatureSub(.unavailable, serverName: nil) == "Not available on this Mac")
         #expect(SystemMetricsFormatting.fanSub(.unavailable, serverName: nil) == "Not available on this Mac")
+    }
+
+    @Test func processCountTexts() {
+        func text(_ listed: Int, _ total: Int, all: Bool, server: String? = nil) -> String {
+            SystemMetricsFormatting.processCount(listed: listed, total: total, showsAll: all, server: server, locale: Locale(identifier: "en_US"))
+        }
+        #expect(text(1_093, 1_093, all: false) == "Top 10 of 1,093")
+        #expect(text(1_093, 1_093, all: true) == "1,093 total")
+        #expect(text(10, 10, all: false) == "10 total")
+        #expect(text(11, 11, all: false) == "Top 10 of 11")
+        #expect(text(796, 796, all: false, server: "cameron") == "Top 10 of 796")
+        #expect(text(796, 796, all: true, server: "cameron") == "796 total")
+        #expect(text(4_000, 5_210, all: true, server: "cameron") == "Showing 4,000 of 5,210 processes on cameron.")
+        #expect(text(4_000, 5_210, all: false, server: "cameron") == "Top 10 of 4,000")
+    }
+
+    @Test func theCountNamesTheRanking() {
+        #expect(SystemMetricsFormatting.processRanking(.memory) == "The 10 processes that use the most memory")
+        #expect(SystemMetricsFormatting.processRanking(.cpu) == "The 10 processes that use the most CPU")
+        #expect(SystemMetricsFormatting.processScopeButton(showsAll: false) == "Show All")
+        #expect(SystemMetricsFormatting.processScopeButton(showsAll: true) == "Show Top 10")
     }
 }

@@ -569,6 +569,16 @@ wire_count` alone would not).
 
 ### Process list: full, not top-N — the spike's own numbers argue against truncating
 
+**Changed by the user's decision of 2026-12-27 (#1010): the list shows the
+top 10 processes by CPU or memory, and a button in its title row switches to
+all of them.** The measurement below is about what the full list costs, and it
+still holds; it says nothing about what is useful, and the user rarely needs
+to see them all. The CPU or Memory column used last ranks the
+list, memory at first. Name, PID and the direction only order the same ten
+processes. The sampler still reads every process: a ranking needs all figures,
+and Show All needs no new sample. The rest of this section is the original
+decision.
+
 **Decision: the full, un-truncated process list (805-ish rows on this
 machine), sortable by column (name / pid / CPU% / memory), rendered in a
 virtualized SwiftUI `List` (or `Table`), not a fixed top-N.** `#0314`'s own
@@ -1031,7 +1041,8 @@ at the state-machine level regardless of caller — the same commitment
    already deferred for its own CPU%; the same reasoning applies here —
    nothing in the issue's framing asks for a chart, and §4 already decided
    against keeping the history a chart would need).
-7. **Process list** — full, sortable, virtualized table (§2): Name, PID,
+7. **Process list** — the top 10 by CPU or memory, or all (#1010, §2), in a
+   sortable, virtualized table: Name, PID,
    CPU%, Memory (`phys_footprint`), each row clickable. Clicking a row
    does **not** open an inline inspector in this view (`#0314`'s own scope
    is the overview) — it opens a `system-metrics`-pane-owned action,
@@ -1070,7 +1081,7 @@ above).
 |---|---|---|
 | Feasibility — thermals | **Corrected after review round 1.** `ProcessInfo.thermalState` works, costs ~0.0001 ms/read, coarse four states; notification registers but firing wasn't observed in this spike's window. `ioreg` shows zero fan keys and no readable temperature value *as an IORegistry property* — but that says nothing about the separate SMC protocol. The classic SMC struct-method technique **is readable, unprivileged**: round 1's negative result was a spike-script struct-size bug (76 bytes sent, 80 expected — `kern_return_t 0xe00002c2` is `kIOReturnBadArgument`, `IOReturn.h:102`, not a permission code) compounded by a second key-byte-order bug; fixed and re-verified independently, reading real temperatures (e.g. `Tp09 = 40.0°C` idle) and fan data (`F0Ac = 1000.0 RPM`, `FNum = 1`) matching the reviewer's own numbers. Cost: 0.14 ms/key read, 3.4 ms for a 12-key sweep. Two open caveats carried forward, not resolved: not yet re-verified inside the signed/notarized app bundle; SMC key names are model-specific. `powermetrics` confirmed root-only (exit 1, "must be invoked as the superuser"). | §1.2-§1.5 |
 | Feasibility — non-thermal system + whole-process-list cost | Load average, per-core CPU, memory breakdown (compressed-aware), physical total: all free, sub-millisecond. Full-system libproc sweep (~802-805 pids on this machine, two separate spike runs — process count fluctuates run to run, not a discrepancy): 2-3 ms total, cross-checked against `footprint`/`ps`. **Corrected after review round 1:** `proc_pidpath` fails for exactly one pid (0, `kernel_task`) rather than zero; `proc_name` fails for 280 pids spanning 213 distinct root-owned system daemons (`/usr/bin/login` is the largest single bucket at 26, not the only one at 280) — the boundary is process ownership generally, not a narrow pty-specific pattern. | §1.6/§1.7 |
-| 1. Which metrics, at what fidelity? | **Corrected after review round 1:** numeric CPU temperature and fan RPM/count tiles, sourced from SMC keys (§1.4), shown alongside — not instead of — the coarse 4-state thermal chip, with both open caveats stated in the UI (mockup state 4). Per-core + aggregate CPU. Compressed-aware system memory breakdown + pressure chip. Full (not top-N) sortable process list, `phys_footprint` per row, "—" not `0` for permission-denied rows, three-tier name fallback (`proc_name` → `proc_pidpath` basename → hardcoded `"kernel_task"` for pid 0). | §2 |
+| 1. Which metrics, at what fidelity? | **Corrected after review round 1:** numeric CPU temperature and fan RPM/count tiles, sourced from SMC keys (§1.4), shown alongside — not instead of — the coarse 4-state thermal chip, with both open caveats stated in the UI (mockup state 4). Per-core + aggregate CPU. Compressed-aware system memory breakdown + pressure chip. Sortable process list (full here; since #1010 the top 10, with a switch to all), `phys_footprint` per row, "—" not `0` for permission-denied rows, three-tier name fallback (`proc_name` → `proc_pidpath` basename → hardcoded `"kernel_task"` for pid 0). | §2 |
 | 2. Sampling interval? | Fixed 1 second, matching Activity Monitor and `#0305`'s own default — a UX choice, not a cost constraint, since even the full per-tick cost across all four categories (process list + SMC + system-wide + thermal) is under 1% of the interval budget. Adaptive and configurable both explicitly rejected as unjustified complexity. | §3 |
 | 3. Hidden-pane history? | Discard. A hidden pane keeps nothing (no ring buffer, no delta map, no cached SMC temperature-key resolution — `#0351`); `setVisible(true)` re-samples everything fresh in a few milliseconds, an imperceptible cost that makes "keep for continuity" not worth its complexity. The SMC connection is never held across ticks in the first place (§6 — opened, read, and closed once per tick, cheaper than a single key read), so there is nothing hide-specific to release there either. One documented consequence: CPU% reads "—" for one tick after every show, since the delta baseline restarts; the SMC candidate walk has no equivalent gap, since it resolves within the very tick that needs it. | §4 |
 | Shared infrastructure with `#0305`? | A per-pid libproc sampling primitive (task info, rusage, name/path with the same fallback tier, argv) is genuinely shared; whole-machine metrics (thermal, CPU, memory, load average, and — now — SMC temperature/fan) are `#0314`-only. Named, not built: a `ProcessMetricsReader`-shaped type with `sample(pid:)` and `sampleAll()`. | §5 |

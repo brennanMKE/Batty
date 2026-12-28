@@ -202,6 +202,10 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var gitStatusPath: String?
         var processTarget: ProcessTarget?
         var metricsSort: MetricsSort?
+        /// True for a System Metrics Pane that lists all processes; nil while
+        /// it lists the top ones. Beside `metricsSort`, which is nil for the
+        /// default sort.
+        var metricsShowsAllProcesses: Bool?
         /// A Logs Pane's predicate and level (`LogsQueryLevel` raw value);
         /// nil for an empty predicate or the default level.
         var logsPredicate: String?
@@ -366,18 +370,26 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
     struct MetricsSort: Codable, Sendable, Equatable {
         var field: String
         var ascending: Bool
+        /// A `ProcessRowSort.Ranking` raw value, present only where `field`
+        /// doesn't say it and it isn't memory.
+        var ranking: String?
 
-        init(field: String, ascending: Bool) {
+        init(field: String, ascending: Bool, ranking: String? = nil) {
             self.field = field
             self.ascending = ascending
+            self.ranking = ranking
         }
 
         init(_ sort: ProcessRowSort) {
-            self.init(field: sort.field.rawValue, ascending: sort.ascending)
+            let impliedRanking = ProcessRowSort(field: sort.field, ascending: sort.ascending).ranking
+            self.init(field: sort.field.rawValue, ascending: sort.ascending,
+                      ranking: sort.ranking == impliedRanking ? nil : sort.ranking.rawValue)
         }
 
         var sort: ProcessRowSort {
-            ProcessRowSort.Field(rawValue: field).map { ProcessRowSort(field: $0, ascending: ascending) } ?? .default
+            ProcessRowSort.Field(rawValue: field).map {
+                ProcessRowSort(field: $0, ascending: ascending, ranking: ranking.flatMap(ProcessRowSort.Ranking.init(rawValue:)))
+            } ?? .default
         }
     }
 
@@ -1024,6 +1036,7 @@ nonisolated extension HostLayoutSnapshot.Pane {
         gitStatusPath = decoder.lossy(container, .gitStatusPath)
         processTarget = decoder.lossy(container, .processTarget)
         metricsSort = decoder.lossy(container, .metricsSort)
+        metricsShowsAllProcesses = decoder.lossy(container, .metricsShowsAllProcesses)
         logsPredicate = decoder.lossy(container, .logsPredicate)
         logsLevel = decoder.lossy(container, .logsLevel)
         if container.contains(.remoteView) {
@@ -1260,7 +1273,8 @@ extension HostLayoutSnapshot {
             guard includeViews else { return nil }
             guard let content = pane.content else { return viewPane(pane) }
             guard let metrics = content as? SystemMetricsPaneContent, metrics.server == nil else { return nil }
-            return viewPane(pane, metricsSort: metrics.processSort == .default ? nil : MetricsSort(metrics.processSort))
+            return viewPane(pane, metricsSort: metrics.processSort == .default ? nil : MetricsSort(metrics.processSort),
+                            metricsShowsAllProcesses: metrics.showsAllProcesses ? true : nil)
         case .logs:
             guard includeViews, let logs = pane.content as? LogsPaneContent else { return nil }
             let settings = logs.settings
@@ -1339,7 +1353,7 @@ extension HostLayoutSnapshot {
             })
         case let metrics as SystemMetricsPaneContent:
             guard metrics.server?.pin == server.pin else { return nil }
-            fields = RemoteViewFields(metricsSort: metrics.processSort == .default ? nil : MetricsSort(metrics.processSort))
+            fields = RemoteViewFields(metrics: metrics.processSort, showsAllProcesses: metrics.showsAllProcesses)
         case let logs as LogsPaneContent:
             guard logs.server?.pin == server.pin else { return nil }
             fields = RemoteViewFields(logs: logs.settings)
@@ -1355,6 +1369,7 @@ extension HostLayoutSnapshot {
             gitStatusPath: fields.gitStatusPath,
             processTarget: fields.processTarget,
             metricsSort: fields.metricsSort,
+            metricsShowsAllProcesses: fields.metricsShowsAllProcesses,
             logsPredicate: fields.logsPredicate,
             logsLevel: fields.logsLevel,
             remoteView: RemoteView(serverPin: server.pin, kind: pane.kind.rawValue, serverName: server.savedName)
@@ -1365,13 +1380,18 @@ extension HostLayoutSnapshot {
         var gitStatusPath: String?
         var processTarget: ProcessTarget?
         var metricsSort: MetricsSort?
+        var metricsShowsAllProcesses: Bool?
         var logsPredicate: String?
         var logsLevel: String?
 
-        init(gitStatusPath: String? = nil, processTarget: ProcessTarget? = nil, metricsSort: MetricsSort? = nil) {
+        init(gitStatusPath: String? = nil, processTarget: ProcessTarget? = nil) {
             self.gitStatusPath = gitStatusPath
             self.processTarget = processTarget
-            self.metricsSort = metricsSort
+        }
+
+        init(metrics sort: ProcessRowSort, showsAllProcesses: Bool) {
+            metricsSort = sort == .default ? nil : MetricsSort(sort)
+            metricsShowsAllProcesses = showsAllProcesses ? true : nil
         }
 
         init(logs settings: LogsStreamSettings) {
@@ -1389,8 +1409,8 @@ extension HostLayoutSnapshot {
                     if case .pinned(let pid) = target { return ProcessTarget(pid: pid, remote: restored.pinned) }
                     return ProcessTarget(target, pinnedIdentity: nil)
                 })
-            case .systemMetrics(let sort):
-                self.init(metricsSort: sort == .default ? nil : MetricsSort(sort))
+            case .systemMetrics(let sort, let showsAllProcesses):
+                self.init(metrics: sort, showsAllProcesses: showsAllProcesses)
             case .logs(let settings):
                 self.init(logs: settings)
             case .lmStudioDashboard, .unavailable:
@@ -1406,6 +1426,7 @@ extension HostLayoutSnapshot {
         gitStatusPath: String? = nil,
         processTarget: ProcessTarget? = nil,
         metricsSort: MetricsSort? = nil,
+        metricsShowsAllProcesses: Bool? = nil,
         logsPredicate: String? = nil,
         logsLevel: String? = nil
     ) -> Pane {
@@ -1418,6 +1439,7 @@ extension HostLayoutSnapshot {
             gitStatusPath: gitStatusPath,
             processTarget: processTarget,
             metricsSort: metricsSort,
+            metricsShowsAllProcesses: metricsShowsAllProcesses,
             logsPredicate: logsPredicate,
             logsLevel: logsLevel
         )
@@ -1857,7 +1879,7 @@ enum HostLayoutRestorer {
     enum ViewSpec: Equatable {
         case gitStatus(path: String)
         case processStatus(target: ProcessStatusPaneContent.Target?, pinnedIdentity: ProcessInspector.ListedIdentity?)
-        case systemMetrics(sort: ProcessRowSort)
+        case systemMetrics(sort: ProcessRowSort, showsAllProcesses: Bool = false)
         case logs(LogsStreamSettings)
         case lmStudioDashboard
         /// The stored Pane of a kind this build doesn't know or offer.
@@ -1871,9 +1893,10 @@ enum HostLayoutRestorer {
             return GitStatusPaneContent(directoryPath: path)
         case .processStatus(let target, let pinnedIdentity):
             return ProcessStatusPaneContent(target: target, restoredPin: .init(identity: pinnedIdentity), tabLookup: tabLookup)
-        case .systemMetrics(let sort):
+        case .systemMetrics(let sort, let showsAllProcesses):
             let content = SystemMetricsPaneContent()
             content.setProcessSort(sort)
+            content.setShowsAllProcesses(showsAllProcesses)
             return content
         case .logs(let settings):
             return LogsPaneContent(settings: settings)
@@ -2086,7 +2109,7 @@ enum HostLayoutRestorer {
         switch kind {
         case .gitStatus: .gitStatus(path: pane.gitStatusPath ?? home)
         case .processStatus: .processStatus(target: pane.processTarget?.target, pinnedIdentity: pane.processTarget?.pinnedIdentity)
-        case .systemMetrics: .systemMetrics(sort: pane.metricsSort?.sort ?? .default)
+        case .systemMetrics: .systemMetrics(sort: pane.metricsSort?.sort ?? .default, showsAllProcesses: pane.metricsShowsAllProcesses ?? false)
         case .logs: .logs(LogsStreamSettings(
             predicate: pane.logsPredicate ?? "",
             level: pane.logsLevel.flatMap(LogsQueryLevel.init(rawValue:)) ?? .default

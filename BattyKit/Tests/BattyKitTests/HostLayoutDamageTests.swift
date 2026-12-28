@@ -37,7 +37,7 @@ struct HostLayoutDamageTests {
             var terminals = terminal(tabs: [local, Layout.Tab(id: UUID())])
             terminals.background = background
             terminals.projectSeed = seed
-            let view = Layout.Pane(id: UUID(), isHidden: true, activeTabID: nil, tabs: [], kind: PaneContentKind.processStatus.rawValue, gitStatusPath: "/tmp", processTarget: Layout.ProcessTarget(name: "make"), metricsSort: Layout.MetricsSort(field: "cpu", ascending: true), logsPredicate: "p", logsLevel: "debug")
+            let view = Layout.Pane(id: UUID(), isHidden: true, activeTabID: nil, tabs: [], kind: PaneContentKind.processStatus.rawValue, gitStatusPath: "/tmp", processTarget: Layout.ProcessTarget(name: "make"), metricsSort: Layout.MetricsSort(field: "cpu", ascending: true, ranking: "CPU"), metricsShowsAllProcesses: true, logsPredicate: "p", logsLevel: "debug")
             func fullSession(_ layout: Layout.Node) -> Layout.Session {
                 var session = session("Full", layout)
                 session.id = UUID(uuidString: "11111111-2222-4333-8444-555555555555")!

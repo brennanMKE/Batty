@@ -28,8 +28,13 @@ public final class SystemMetricsPaneContent: PaneContentLifecycle, RemoteViewSta
     /// survives hide/show and so a tick sorts once instead of every `body`.
     public private(set) var processSort: ProcessRowSort = .default
 
-    /// `snapshot.processes` in `processSort` order, re-sorted on each tick
-    /// and on each sort change.
+    /// Whether the list shows all processes instead of the top ones. Owned
+    /// here for the same reasons as `processSort`.
+    public private(set) var showsAllProcesses = false
+
+    /// The rows the list shows: the top ones of `snapshot.processes`, or all,
+    /// in `processSort` order. Recomputed on each tick and on each change of
+    /// the sort or of `showsAllProcesses`.
     public private(set) var sortedProcesses: [ProcessRow] = []
 
     /// The server this Pane reads; nil for this Mac.
@@ -106,7 +111,14 @@ public final class SystemMetricsPaneContent: PaneContentLifecycle, RemoteViewSta
     public func setProcessSort(_ sort: ProcessRowSort) {
         guard sort != processSort else { return }
         processSort = sort
-        sortedProcesses = sort.sorted(snapshot.processes)
+        sortedProcesses = sort.shown(snapshot.processes, all: showsAllProcesses)
+    }
+
+    /// Called from the process list's Show All / Show Top 10 button.
+    public func setShowsAllProcesses(_ showsAll: Bool) {
+        guard showsAll != showsAllProcesses else { return }
+        showsAllProcesses = showsAll
+        sortedProcesses = processSort.shown(snapshot.processes, all: showsAll)
     }
 
     /// One delivery from the source now. Guarded on `.active` so a stray
@@ -122,7 +134,7 @@ public final class SystemMetricsPaneContent: PaneContentLifecycle, RemoteViewSta
     private func receive(_ result: SystemMetricsSnapshot) {
         guard controller.phase == .active else { return }
         snapshot = result
-        sortedProcesses = processSort.sorted(result.processes)
+        sortedProcesses = processSort.shown(result.processes, all: showsAllProcesses)
     }
 
     private func receive(status: RemoteViewStatus) {

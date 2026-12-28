@@ -64,12 +64,29 @@ public nonisolated struct ProcessRowSort: Equatable, Sendable {
         case memory = "Memory"
     }
 
-    public var field: Field
-    public var ascending: Bool
+    /// The figure that chooses the top processes, highest first.
+    public enum Ranking: String, Sendable {
+        case cpu = "CPU"
+        case memory = "Memory"
+    }
 
-    public init(field: Field, ascending: Bool) {
+    public static let topCount = 10
+
+    public let field: Field
+    public let ascending: Bool
+    /// Always the sorted column's figure for CPU and Memory. While Name or PID
+    /// orders the list, the figure of the CPU or Memory column used last.
+    public let ranking: Ranking
+
+    /// `ranking` counts only for Name and PID, where nil means memory.
+    public init(field: Field, ascending: Bool, ranking: Ranking? = nil) {
         self.field = field
         self.ascending = ascending
+        self.ranking = switch field {
+        case .cpu: .cpu
+        case .memory: .memory
+        case .name, .pid: ranking ?? .memory
+        }
     }
 
     public static let `default` = ProcessRowSort(field: .memory, ascending: false)
@@ -84,12 +101,38 @@ public nonisolated struct ProcessRowSort: Equatable, Sendable {
         }
     }
 
+    /// The `topCount` rows with the highest ranking figure, whatever the
+    /// column and direction. Equal figures go to the other figure, so that a
+    /// tick without CPU figures still ranks by memory, then to the lower pid.
+    public func top(_ rows: [ProcessRow]) -> [ProcessRow] {
+        guard rows.count > Self.topCount else { return rows }
+        let ranked = rows.sorted { lhs, rhs in
+            let (left, right) = (figures(lhs), figures(rhs))
+            if left.first != right.first { return left.first > right.first }
+            if left.second != right.second { return left.second > right.second }
+            return lhs.pid < rhs.pid
+        }
+        return Array(ranked.prefix(Self.topCount))
+    }
+
+    /// The rows the list shows, in this sort's order.
+    public func shown(_ rows: [ProcessRow], all: Bool) -> [ProcessRow] {
+        sorted(all ? rows : top(rows))
+    }
+
     /// The header button's behaviour: the same column flips direction, a
     /// new column starts descending.
     public func toggled(for field: Field) -> ProcessRowSort {
         field == self.field
-            ? ProcessRowSort(field: field, ascending: !ascending)
-            : ProcessRowSort(field: field, ascending: false)
+            ? ProcessRowSort(field: field, ascending: !ascending, ranking: ranking)
+            : ProcessRowSort(field: field, ascending: false, ranking: ranking)
+    }
+
+    /// The ranking figure and the other one; a denied figure is below 0.
+    private func figures(_ row: ProcessRow) -> (first: Double, second: Double) {
+        let cpu = row.cpuPercent ?? -1
+        let memory = row.physFootprintBytes.map(Double.init) ?? -1
+        return ranking == .cpu ? (cpu, memory) : (memory, cpu)
     }
 
     private func compare(_ lhs: ProcessRow, _ rhs: ProcessRow) -> ComparisonResult {

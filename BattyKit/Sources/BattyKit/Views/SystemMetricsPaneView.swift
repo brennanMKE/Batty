@@ -7,7 +7,8 @@ import SwiftUI
 /// `PaneContentPlaceholderView` for `pane.kind == .systemMetrics`. Layout
 /// follows `docs/design/system-metrics-view.md` §7 / the companion HTML
 /// mockup: thermal chip, numeric CPU-temperature/fan tiles, per-core CPU
-/// bars, a system memory bar, load average, and the full process list.
+/// bars, a system memory bar, load average, and the process list
+/// (the top ones, or all).
 ///
 /// Reads `content.snapshot` and `content.sortedProcesses`, replaced by
 /// `SystemMetricsPaneContent` on every 1-second tick while the pane is
@@ -442,15 +443,7 @@ public struct SystemMetricsPaneView: View {
         switch content.remoteProcessList {
         case .listed:
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    processesTitle
-                    Spacer()
-                    Text(RemoteProcessListText.count(shown: content.snapshot.processes.count,
-                                                     total: content.snapshot.processCount, server: server))
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityIdentifier("system-metrics-remote-process-count")
-                }
+                processesTitleRow(server: server)
                 processNote(RemoteProcessListText.scope(server: server),
                             identifier: "system-metrics-remote-process-scope")
                 SystemMetricsProcessListHeader(sort: content.processSort, showsPID: showsPID, setSort: content.setProcessSort)
@@ -470,10 +463,10 @@ public struct SystemMetricsPaneView: View {
         }
     }
 
-    private var processesTitle: some View {
-        Text("PROCESSES")
-            .font(.system(size: 9.5, weight: .semibold))
-            .foregroundStyle(.secondary)
+    private func processesTitleRow(server: String?) -> some View {
+        SystemMetricsProcessesTitleRow(
+            listed: content.snapshot.processes.count, total: content.snapshot.processCount, server: server,
+            ranking: content.processSort.ranking, showsAll: content.showsAllProcesses, setShowsAll: content.setShowsAllProcesses)
     }
 
     private func processNote(_ text: String, identifier: String) -> some View {
@@ -485,22 +478,14 @@ public struct SystemMetricsPaneView: View {
 
     private func remoteProcessNote(_ text: String, identifier: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            processesTitle
+            SystemMetricsProcessesTitleRow.title
             processNote(text, identifier: identifier)
         }
     }
 
     private func localProcessSection(showsPID: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("PROCESSES")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(content.snapshot.processCount) total")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.tertiary)
-            }
+            processesTitleRow(server: nil)
             SystemMetricsProcessListHeader(sort: content.processSort, showsPID: showsPID, setSort: content.setProcessSort)
             processList(remote: false, showsPID: showsPID)
         }

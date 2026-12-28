@@ -300,9 +300,10 @@ struct StatusPaneLayoutConvergenceTests {
     /// (`LayoutConvergenceProbe.mostlyWithin`), like every probe ceiling.
     private static let systemMetricsTickRequestCeiling = 24
 
-    @Test(arguments: [470, 1100])
-    func systemMetricsTickStaysUnderRequestCeiling(processCount: Int) async {
+    @Test(arguments: [(470, true), (1100, true), (1100, false)])
+    func systemMetricsTickStaysUnderRequestCeiling(processCount: Int, showsAll: Bool) async {
         let content = Self.makeTickingMetricsContent(processCount: processCount)
+        content.setShowsAllProcesses(showsAll)
         let fixture = systemMetricsFixture(content: content)
         let probe = LayoutConvergenceProbe(fixture.view, size: CGSize(width: 480, height: 600))
         defer {
@@ -310,11 +311,11 @@ struct StatusPaneLayoutConvergenceTests {
             probe.tearDown()
         }
         await probe.pump(until: fixture.ready)
-        #expect(content.sortedProcesses.count == processCount)
+        #expect(content.sortedProcesses.count == (showsAll ? processCount : ProcessRowSort.topCount))
         var ticks: [(label: String, requests: Int)] = []
         for size in [CGSize(width: 480, height: 600), CGSize(width: 720, height: 900)] {
             for style in [NSScroller.Style.legacy, .overlay] {
-                let label = "\(processCount) rows \(Int(size.width))x\(Int(size.height)) \(style == .legacy ? "legacy" : "overlay")"
+                let label = "\(content.sortedProcesses.count) of \(processCount) rows \(Int(size.width))x\(Int(size.height)) \(style == .legacy ? "legacy" : "overlay")"
                 probe.resize(to: size)
                 _ = await probe.settle()
                 probe.forceScrollerStyle(style)

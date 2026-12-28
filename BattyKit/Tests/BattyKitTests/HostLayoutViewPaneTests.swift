@@ -77,10 +77,11 @@ struct HostLayoutViewPaneTests {
         }
     }
 
-    private func metricsPane(isHidden: Bool = false, sort: ProcessRowSort = memoryAscending) -> PaneRuntime {
+    private func metricsPane(isHidden: Bool = false, sort: ProcessRowSort = memoryAscending, showsAll: Bool = false) -> PaneRuntime {
         PaneRuntime(isHidden: isHidden, kind: .systemMetrics, isSessionSelected: false) { _ in
             let content = SystemMetricsPaneContent()
             content.setProcessSort(sort)
+            content.setShowsAllProcesses(showsAll)
             return content
         }
     }
@@ -197,6 +198,73 @@ struct HostLayoutViewPaneTests {
         let metrics = try #require(session.tree.allPanes.first { $0.kind == .systemMetrics })
         #expect((metrics.content as? SystemMetricsPaneContent)?.processSort == Self.memoryAscending)
         metrics.content?.tearDown()
+    }
+
+    private func restoredMetrics(_ snapshot: HostLayoutSnapshot) throws -> SystemMetricsPaneContent {
+        let session = try #require(HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: false, makeTab: makeTab))
+        let pane = try #require(session.tree.allPanes.first { $0.kind == .systemMetrics })
+        return try #require(pane.content as? SystemMetricsPaneContent)
+    }
+
+    private func metricsLayout(sort: ProcessRowSort, showsAll: Bool) throws -> HostLayoutSnapshot {
+        try roundTrip([SessionRuntime(title: "Metrics", tree: split(PaneRuntime(tabs: [tab()]), metricsPane(sort: sort, showsAll: showsAll)))])
+    }
+
+    /// With the default sort, for which no `metricsSort` is stored.
+    @Test func systemMetricsKeepsShowingAllProcesses() throws {
+        let snapshot = try metricsLayout(sort: .default, showsAll: true)
+        #expect(try onlySession(snapshot).layout.panes.last?.metricsSort == nil)
+        let metrics = try restoredMetrics(snapshot)
+        defer { metrics.tearDown() }
+        #expect(metrics.showsAllProcesses)
+        #expect(metrics.processSort == .default)
+    }
+
+    @Test func systemMetricsKeepsItsRankingWhileSortedByName() throws {
+        let sort = ProcessRowSort(field: .name, ascending: true, ranking: .cpu)
+        let metrics = try restoredMetrics(try metricsLayout(sort: sort, showsAll: false))
+        defer { metrics.tearDown() }
+        #expect(metrics.processSort == sort)
+        #expect(!metrics.showsAllProcesses)
+    }
+
+    @Test func aLayoutWithoutTheNewKeysShowsTheTopTenByMemory() throws {
+        // What these write is what an older Batty wrote: neither key.
+        for sort in [ProcessRowSort(field: .name, ascending: true), ProcessRowSort(field: .cpu, ascending: true), .default] {
+            let snapshot = try metricsLayout(sort: sort, showsAll: false)
+            let json = String(decoding: try snapshot.encoded(), as: UTF8.self)
+            #expect(!json.contains("ranking") && !json.contains("metricsShowsAllProcesses"))
+            let metrics = try restoredMetrics(snapshot)
+            defer { metrics.tearDown() }
+            #expect(metrics.processSort == sort)
+            #expect(metrics.processSort.ranking == (sort.field == .cpu ? .cpu : .memory))
+            #expect(!metrics.showsAllProcesses)
+        }
+    }
+
+    @Test func anUnreadableChoiceCostsOnlyTheChoice() throws {
+        let sort = ProcessRowSort(field: .pid, ascending: true, ranking: .cpu)
+        let json = String(decoding: try metricsLayout(sort: sort, showsAll: true).encoded(), as: UTF8.self)
+        let field = "\"metricsShowsAllProcesses\":true"
+        #expect(json.contains(field))
+        let damaged = json.replacingOccurrences(of: field, with: "\"metricsShowsAllProcesses\":\"yes\"")
+        let metrics = try restoredMetrics(try #require(HostLayoutSnapshot.decode(Data(damaged.utf8))))
+        defer { metrics.tearDown() }
+        #expect(metrics.processSort == sort)
+        #expect(!metrics.showsAllProcesses)
+    }
+
+    /// A newer Batty may rank by something this one doesn't know.
+    @Test func anUnknownRankingKeepsTheColumnAndTheChoice() throws {
+        let sort = ProcessRowSort(field: .name, ascending: true, ranking: .cpu)
+        let json = String(decoding: try metricsLayout(sort: sort, showsAll: true).encoded(), as: UTF8.self)
+        let field = "\"ranking\":\"CPU\""
+        #expect(json.contains(field))
+        let newer = json.replacingOccurrences(of: field, with: "\"ranking\":\"Energy\"")
+        let metrics = try restoredMetrics(try #require(HostLayoutSnapshot.decode(Data(newer.utf8))))
+        defer { metrics.tearDown() }
+        #expect(metrics.processSort == ProcessRowSort(field: .name, ascending: true, ranking: .memory))
+        #expect(metrics.showsAllProcesses)
     }
 
     // MARK: - Hidden, selected and view-only Sessions
