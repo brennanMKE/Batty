@@ -23,7 +23,7 @@ struct RunRestartTests {
 
     /// The Project "Batty" with the Tabs Server, Tests and Shell, started and open.
     @MainActor
-    private final class Fixture {
+    private final class Fixture: RunCallWaits {
         let harness: EndToEndHarness
         let w: World
         let clock: PollClock
@@ -36,6 +36,7 @@ struct RunRestartTests {
         var isOldServer = false
         var told: [ProjectRunProblem?] = []
         var store: AppStateStore { w.store }
+        var calls: RunCallProxy { w.calls }
         var projectID: String { w.id.uuidString.lowercased() }
         var questions: [RestartTabRequest] { store.windows.flatMap(\.pendingRestarts) }
         var typed: [String] { harness.provider.typed }
@@ -84,12 +85,12 @@ struct RunRestartTests {
         /// Restart, up to the question or its end.
         func restart(_ tab: TabRuntime) async {
             store.requestRestart(tabID: tab.id) { [unowned self] in told.append($0) }
-            await awaitTaskBounded(store.runRestartTask)
+            await finish(\.runRestartTask)
         }
 
         func confirm(_ runsCommand: Bool = true) async throws {
             store.confirmRestart(questionID: try #require(questions.first).id, runsCommand: runsCommand)
-            await awaitTaskBounded(store.runRestartTask)
+            await finish(\.runRestartTask)
         }
 
         func run() async throws -> RunStatus {
@@ -159,7 +160,7 @@ struct RunRestartTests {
             #expect(question.rows.map(\.command) == ["make serve"] && question.rows.map(\.folder) == ["cameron:/"] && question.rows.map(\.label) == ["Server"])
             try await f.confirm()
             f.store.confirmRestart(questionID: question.id, runsCommand: true)
-            await awaitTaskBounded(f.store.runRestartTask)
+            await f.finish(\.runRestartTask)
             #expect(f.typed == World.typed + ["make serve\n"] && f.restarts.count == 1 && f.told == [nil])
             let after = terminals(session)
             #expect(after.dropFirst() == before.dropFirst() && after[0] != before[0] && after.count == 3)
@@ -218,7 +219,7 @@ struct RunRestartTests {
             let question = try #require(f.questions.first)
             f.store.cancelRestart(questionID: question.id)
             f.store.confirmRestart(questionID: question.id, runsCommand: true)
-            await awaitTaskBounded(f.store.runRestartTask)
+            await f.finish(\.runRestartTask)
             #expect(f.questions.isEmpty && f.told == [nil] && f.restarts.isEmpty && f.store.pendingRunRestarts.isEmpty)
             // Nor when its Window closes, or Remote Terminals is turned off, with the question.
             await f.restart(tab)
@@ -270,7 +271,7 @@ struct RunRestartTests {
             f.store.cancelProjectOpening(requestID: opening.id)
             #expect(f.told.count == 1 && (f.told[0] != nil) == isSent && f.w.openings.isEmpty)
             go.put(())
-            await awaitTaskBounded(f.store.runRestartTask)
+            await f.finish(\.runRestartTask)
             #expect(f.restarts.count == (isSent ? 1 : 0) && f.told.count == 1 && f.store.pendingRunRestarts.isEmpty)
             // What was sent did start a terminal, so the Tab shows it.
             #expect((tabs(session)[2].remote?.terminalID != old) == isSent)
@@ -461,7 +462,7 @@ struct RunRestartTests {
             #expect(f.restarts.isEmpty)
             try await f.confirm()
             f.store.confirmRestart(questionID: question.id, runsCommand: true)
-            await awaitTaskBounded(f.store.runRestartTask)
+            await f.finish(\.runRestartTask)
             #expect(f.typed == World.typed && f.restarts.map(\.replaces) == [""] && f.told == [nil])
             #expect(tabs(session).map(\.runSlot) == places && tabs(session)[1].titleOverride == "Checks" && tabs(session)[1].projectStartupCommand == "swift test")
             #expect(try await f.run().slots.map(\.terminal) == [tabs(session)[0], tabs(session)[1]].map { $0.remote?.terminalID } + [nil])
@@ -525,14 +526,14 @@ struct RunRestartTests {
         try await withUnstarted { f, session in
             let tab = tabs(session)[1], slot = try #require(tab.runSlot)
             f.store.closeTab(id: tab.id)
-            await awaitTaskBounded(f.store.runPlaceTask)
+            await f.finish(\.runPlaceTask)
             #expect(try await f.run().slots.map(\.title) == ["Server", "Shell"] && !f.w.calls.kinds.contains("forget"))
             // One that another Mac started meanwhile isn't touched, also when it is over by now.
             let last = tabs(session)[1], other = try f.harness.otherMac(), place = try #require(last.runSlot)
             try await f.restartElsewhere(other, slot: place)
             try await f.endOnServer(slot: place)
             f.store.closeTab(id: last.id)
-            await awaitTaskBounded(f.store.runPlaceTask)
+            await f.finish(\.runPlaceTask)
             #expect(try await f.run().slots.contains { $0.slot == place && $0.state == .exited } && slot != place)
             #expect(f.w.calls.kinds.count { $0 == "runRemoveSlot" } == 1)
         }
@@ -543,7 +544,7 @@ struct RunRestartTests {
         try await withUnstarted { f, session in
             #expect(!f.w.calls.kinds.contains("runRemoveSlot"))
             try f.w.close(session)
-            await awaitTaskBounded(f.store.runPlaceTask)
+            await f.finish(\.runPlaceTask)
             let again = try #require(await f.w.open()).get()
             #expect(again.attached && !f.w.calls.kinds.contains("runRemoveSlot"))
             try #require(tabs(again.session).map(\.titleOverride) == ["Server", "Tests", "Shell"])
@@ -622,7 +623,7 @@ struct RunRestartTests {
             let questions = f.questions
             #expect(questions.count == 2)
             for question in questions { f.store.confirmRestart(questionID: question.id, runsCommand: true) }
-            await awaitTaskBounded(f.store.runRestartTask)
+            await f.finish(\.runRestartTask)
             #expect(f.typed.count == 3 && f.restarts.count == 1 && f.told == [nil, nil])
             #expect(terminals(session).count == 3 && Set(terminals(session)).count == 3, "one Tab for each terminal")
         }

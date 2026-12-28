@@ -46,8 +46,8 @@ struct ProjectRunProblemAlertTests {
                 answer(answers.removeFirst())
             },
             editProject: { edited.append($1) }, showError: { _ in errors += 1 })
-        await awaitTaskBounded(w.store.projectOpenTask)
-        await awaitTaskBounded(w.store.projectOpenTask)
+        await w.finish(\.projectOpenTask)
+        await w.finish(\.projectOpenTask)
         #expect(shown.count == 2 && shown[0] == shown[1] && edited == [w.id] && errors == 0)
         #expect(w.calls.kinds == ["run", "run"])
     }
@@ -72,7 +72,7 @@ struct ProjectRunProblemAlertTests {
         var shown: [ProjectRunProblem] = []
         for _ in 0..<2 {
             ProjectOpenPresenter.open(id: w.id, mode: .focusExistingOrOpen, in: w.store, showProblem: { problem, _ in shown.append(problem) }, showError: { _ in })
-            await awaitTaskBounded(w.store.projectOpenTask)
+            await w.finish(\.projectOpenTask)
             try w.close(try #require(w.sessions.first))
         }
         #expect(shown.map(\.title) == ["cameron doesn't let this Mac control another Mac's terminals."])

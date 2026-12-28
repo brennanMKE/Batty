@@ -12,7 +12,7 @@ import Testing
 /// A Mac that attaches (#1133). It has the Project "Batty" saved, and "Site", which another Mac
 /// started, not. Its Tabs have scripted channels.
 @MainActor
-private final class AttachWorld {
+private final class AttachWorld: RunCallWaits {
     nonisolated static let site = UUID(uuidString: "6F1C1D2A-6E43-4C49-9C1B-8F6A3C2E4B10")!
     static let siteTabs = [ProjectTab(title: "Web", startupCommand: "npm start"), ProjectTab(title: "Shell")]
 
@@ -56,7 +56,7 @@ private final class AttachWorld {
     func attach(_ key: ProjectRunKey) async -> ProjectOpenOutcome? {
         var result: ProjectOpenOutcome?
         store.requestAttach(key) { result = $0 }
-        await awaitTaskBounded(store.projectAttachTask)
+        await finish(\.projectAttachTask)
         return result
     }
 
@@ -193,7 +193,7 @@ struct RemoteProjectAttachTests {
             asks.runStartupCommandsOnOpen = true
             try w.store.projectStore.upsert(asks)
             w.store.requestOpenProject(id: copy.id)
-            await awaitTaskBounded(w.store.projectOpenTask)
+            await w.finish(\.projectOpenTask)
             #expect(w.open.trusts.map(\.projectID) == [copy.id] && w.open.trusts.first?.rows.map(\.command) == ["npm start"])
             #expect(w.calls.starts.isEmpty && harness.provider.typed == typed)
             w.store.cancelStartupTrust(requestID: try #require(w.open.trusts.first).id)
@@ -317,7 +317,7 @@ struct RemoteProjectAttachTests {
             var result: ProjectOpenOutcome?
             let key = ProjectRunKey(projectID: World.site, pin: w.pin)
             w.store.requestAttach(key) { result = $0 }
-            await awaitTaskBounded(w.store.projectAttachTask)
+            await w.finish(\.projectAttachTask)
             let first = try #require(result).get().session
             let (run, base) = (first.run, first.projectBase?.text)
             let projects = w.store.projectStore.projects
@@ -331,7 +331,7 @@ struct RemoteProjectAttachTests {
                 #expect(SaveSessionAsProject.menuModel(store: w.store, session: session).updateTarget == nil)
                 // Attach leads to it.
                 w.store.requestAttach(key) { result = $0 }
-                await awaitTaskBounded(w.store.projectAttachTask)
+                await w.finish(\.projectAttachTask)
                 #expect(try #require(result).get().session === session)
             }
             // It ends while Batty isn't running.
@@ -344,7 +344,7 @@ struct RemoteProjectAttachTests {
             // Another Mac starts it again, and it is attached.
             try await World.start(World.siteProject(pin: w.pin), on: harness)
             w.store.requestAttach(key) { result = $0 }
-            await awaitTaskBounded(w.store.projectAttachTask)
+            await w.finish(\.projectAttachTask)
             let again = try #require(result).get()
             #expect(again.wasCreated && again.session !== old)
             #expect(tabs(old)[0].remote?.stripText == "Ended on cameron (exit 0). This Project was started again on cameron. Choose File \u{203A} Attach Project to see it.")
@@ -532,9 +532,9 @@ struct RemoteProjectAttachTests {
                 // Before anything was awaited, so both are on their way.
                 attach()
                 if !opensFirst { open() }
-                await awaitTaskBounded(w.store.projectOpenTask)
-                await awaitTaskBounded(w.store.projectAttachTask)
-                await awaitTaskBounded(w.store.projectOpenTask)
+                await w.finish(\.projectOpenTask)
+                await w.finish(\.projectAttachTask)
+                await w.finish(\.projectOpenTask)
                 // An attach that was faster than the start says that nothing runs.
                 let sessions = results.compactMap { try? $0.get().session }
                 #expect(results.count == 2 && !sessions.isEmpty && sessions.allSatisfy { $0 === sessions[0] })
@@ -566,15 +566,15 @@ struct RemoteProjectAttachTests {
             let first = w.store.projectAttachTask
             await awaitTaskBounded(Task {})
             w.store.cancelProjectAttach(id: try #require(w.store.pendingProjectAttaches.keys.first))
-            await awaitTaskBounded(first)
+            await w.finish(first)
             #expect(throws: ProjectOpenError.cancelled) { _ = try #require(cancelled).get() }
             w.store.requestAttach(w.savedKey) { attached = $0 }
             await awaitTaskBounded(Task {})
             // It asks nothing while the open has its turn.
             #expect(w.calls.calls.count == asked && attached == nil)
             go.put(())
-            await awaitTaskBounded(w.store.projectOpenTask)
-            await awaitTaskBounded(w.store.projectAttachTask)
+            await w.finish(\.projectOpenTask)
+            await w.finish(\.projectAttachTask)
             let session = try #require(opened).get().session
             #expect(try #require(attached).get().session === session && w.open.sessions.count == 1)
             #expect(w.calls.starts.count == 1 && harness.provider.typed == ProjectRunOpenWorld.typed)
@@ -606,8 +606,8 @@ struct RemoteProjectAttachTests {
             #expect(w.store.requestAttach(w.siteKey) { results.append($0) } == first && first != nil)
             // Another Project meanwhile.
             w.store.requestAttach(w.savedKey) { results.append($0) }
-            await awaitTaskBounded(one)
-            await awaitTaskBounded(w.store.projectAttachTask)
+            await w.finish(one)
+            await w.finish(\.projectAttachTask)
             #expect(results.count == 3 && results.allSatisfy { (try? $0.get().wasCreated) == true })
             #expect(w.sessions().count == 1 && w.open.sessions.count == 1)
             w.onlyAsked()
@@ -650,8 +650,8 @@ struct RemoteProjectAttachTests {
             shown.append(problem)
             answer(shown.count == 1 ? .tryAgain : .close)
         }, showError: { _ in errors += 1 })
-        await awaitTaskBounded(w.store.projectAttachTask)
-        await awaitTaskBounded(w.store.projectAttachTask)
+        await w.finish(\.projectAttachTask)
+        await w.finish(\.projectAttachTask)
         #expect(shown.map(\.message) == Array(repeating: "Can't reach cameron. Nothing was opened or started.", count: 2) && shown[0].step == .tryAgain)
         #expect(w.calls.kinds == ["run", "run"] && w.sessions().isEmpty && errors == 0)
     }
@@ -661,7 +661,7 @@ struct RemoteProjectAttachTests {
         defer { w.tearDown() }
         var shown = 0
         for _ in 0..<2 { ProjectOpenPresenter.attach(w.siteKey, in: w.store, showProblem: { _, _ in shown += 1 }, showError: { _ in shown += 1 }) }
-        await awaitTaskBounded(w.store.projectAttachTask)
+        await w.finish(\.projectAttachTask)
         #expect(shown == 1 && w.calls.kinds == ["run"])
     }
 
@@ -717,7 +717,7 @@ struct RemoteProjectAttachTests {
         w.store.cancelProjectOpening(requestID: sheet.id)
         #expect(throws: ProjectOpenError.cancelled) { _ = try #require(results.first).get() }
         go.put(())
-        await awaitTaskBounded(task)
+        await w.finish(task)
         #expect(results.count == 1 && w.open.openings.isEmpty && w.sessions().isEmpty && w.store.pendingProjectAttaches.isEmpty)
     }
 

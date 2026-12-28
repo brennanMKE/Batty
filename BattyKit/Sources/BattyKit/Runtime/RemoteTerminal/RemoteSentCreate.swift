@@ -13,8 +13,8 @@ nonisolated struct RemoteSentCreate: Sendable, Equatable {
     /// Belfry remembers an answer for `CreateRequestID.window` after it was made, so a repeat this
     /// long after the first sending is still in time, even one that is slow to arrive.
     static let limit = CreateRequestID.window - 120
-    /// How soon after the sending the server must have said which start of it answered. Later, that
-    /// could already be the next one, which doesn't know the `requestID`.
+    /// How soon after the sending the server must have said which start of it answers, when none was
+    /// known before. Later, that could already be the next one, which doesn't know the `requestID`.
     static let instanceLimit: TimeInterval = 5
 
     /// A moment on both clocks. The wall clock goes on while this Mac sleeps, as the server's time
@@ -42,7 +42,8 @@ nonisolated struct RemoteSentCreate: Sendable, Equatable {
     let sentAt: Moment
     /// The helper passed the `requestID` on.
     var carriesID: Bool
-    /// `ServerInfo.instanceID` when it was sent: a server that restarted has forgotten the id.
+    /// The start of the server that got it (`ServerInfo.instanceID`), as known before the sending or
+    /// noted right after it: a server that restarted has forgotten the id.
     var instanceID: String?
     /// Why its answer is missing.
     var error: GatewayCallError?
@@ -75,8 +76,11 @@ nonisolated struct RemoteSentCreate: Sendable, Equatable {
         return info.offers(ServerCapability.terminalsCreateOnce)
     }
 
-    /// `info` came at `now`, asked for together with the create.
+    /// `info` came at `now`, asked for together with the create. A start known before the sending
+    /// stays: if `info` names another one, the server restarted, and which of them got the create is
+    /// in doubt.
     mutating func noteServer(_ info: ServerInfo, at now: Moment) {
+        guard instanceID == nil else { return }
         guard let seconds = now.seconds(since: sentAt), seconds <= Self.instanceLimit else { return }
         instanceID = info.instanceID
     }

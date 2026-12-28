@@ -38,7 +38,7 @@ struct ProjectEndTests {
 
     /// The Project "Batty" with the Tabs Server, Tests and Shell, started and open.
     @MainActor
-    private final class Fixture {
+    private final class Fixture: RunCallWaits {
         let harness: EndToEndHarness
         let w: World
         /// Answers a call in place of the server.
@@ -46,6 +46,7 @@ struct ProjectEndTests {
         /// What the user was told, one for each End.
         var told: [ProjectRunProblem?] = []
         var store: AppStateStore { w.store }
+        var calls: RunCallProxy { w.calls }
         var key: ProjectRunKey { ProjectRunKey(projectID: w.id, pin: harness.target.pin) }
         var projectID: String { w.id.uuidString.lowercased() }
         var questions: [EndProjectRequest] { store.windows.flatMap(\.pendingProjectEnds) }
@@ -63,12 +64,12 @@ struct ProjectEndTests {
         /// End Project, up to the question or its end.
         func request(from session: SessionRuntime? = nil) async {
             store.requestEndProject(key, from: session?.id) { [unowned self] in told.append($0) }
-            await awaitTaskBounded(store.projectEndTask)
+            await finish(\.projectEndTask)
         }
 
         func confirm() async throws {
             store.confirmProjectEnd(questionID: try #require(questions.first).id)
-            await awaitTaskBounded(store.projectEndTask)
+            await finish(\.projectEndTask)
         }
 
         func running() async -> [String] { await harness.provider.terminals().filter { $0.state == .running }.map(\.id).sorted() }
@@ -149,7 +150,7 @@ struct ProjectEndTests {
             #expect(f.questions.isEmpty && f.told == [nil] && f.store.pendingProjectEnds.isEmpty)
             // The button of a question that is gone does nothing.
             f.store.confirmProjectEnd(questionID: question.id)
-            await awaitTaskBounded(f.store.projectEndTask)
+            await f.finish(\.projectEndTask)
             // Nor does it when the Window closes with the question.
             await f.request(from: session)
             let window = try f.w.f.window(of: session)
@@ -182,7 +183,7 @@ struct ProjectEndTests {
             f.store.cancelProjectOpening(requestID: sheet.id)
             #expect(f.told == [nil] && f.w.openings.isEmpty)
             go.put(())
-            await awaitTaskBounded(f.store.projectEndTask)
+            await f.finish(\.projectEndTask)
             #expect(f.ends == 0 && f.questions.isEmpty && f.w.sessions.count == 1 && f.told.count == 1)
             #expect(await f.running().count == 3)
         }
@@ -218,7 +219,7 @@ struct ProjectEndTests {
                                        remoteServers: f.store.remoteServerDirectory.servers, servers: f.store.projectPickerServers())
         #expect(model.endAction(for: f.key) == .end(f.key))
         ProjectOpenPresenter.end(f.key, in: f.store, showProblem: { problem, _ in f.told.append(problem) })
-        await awaitTaskBounded(f.store.projectEndTask)
+        await f.finish(\.projectEndTask)
     }
 
     @Test(arguments: [true, false]) func endWithoutASessionOpensNone(isSaved: Bool) async throws {
@@ -331,7 +332,7 @@ struct ProjectEndTests {
             // Neither button of a question that is gone does anything.
             update()
             f.store.confirmProjectEnd(questionID: question.id)
-            await awaitTaskBounded(f.store.projectEndTask)
+            await f.finish(\.projectEndTask)
             #expect(updated.count == 2 && f.ends == 0 && f.w.sessions.count == 1)
             #expect(await f.running() == alive)
         }
@@ -520,7 +521,7 @@ struct ProjectEndTests {
                 return answer
             }
             try await f.confirm()
-            await awaitTaskBounded(f.store.runPlaceTask)
+            await f.finish(\.runPlaceTask)
             #expect(f.w.sessions.isEmpty && f.told == [nil] && !f.w.calls.kinds.contains("runRemoveSlot"))
         }
     }
@@ -550,8 +551,8 @@ struct ProjectEndTests {
             #expect(opened == nil && f.w.starts == 1)
             f.harness.provider.finishExits()
             go.put(())
-            await awaitTaskBounded(end)
-            await awaitTaskBounded(f.store.projectOpenTask)
+            await f.finish(end)
+            await f.finish(\.projectOpenTask)
             let session = try #require(opened).get().session
             #expect(f.w.starts == 2 && Set(terminals(session)).isDisjoint(with: old) && terminals(session).count == 3)
             #expect(!f.w.calls.calls.contains { if case .runStart(_, _, let request) = $0 { request.adopt == true } else { false } })
@@ -626,7 +627,7 @@ struct ProjectEndTests {
             #expect(message(await f.w.open())?.contains("cameron is still ending this Project.") == true)
             var attached: Result<AppStateStore.ProjectOpenResult, Error>?
             f.store.requestAttach(f.key) { attached = $0 }
-            await awaitTaskBounded(f.store.projectAttachTask)
+            await f.finish(\.projectAttachTask)
             #expect(message(attached)?.contains("cameron is still ending this Project.") == true)
             await f.request()
             #expect(f.told.last??.title == "cameron is still ending this Project.")
@@ -715,7 +716,7 @@ struct ProjectEndTests {
             f.store.cancelProjectOpening(requestID: sheet.id)
             #expect(f.told.map { $0?.title } == ["Batty got no clear answer from cameron, so the Project may have ended there."] && f.w.sessions.count == 1)
             go.put(())
-            await awaitTaskBounded(f.store.projectEndTask)
+            await f.finish(\.projectEndTask)
             #expect(f.told.count == 1 && f.w.sessions.isEmpty && f.w.openings.isEmpty && f.store.pendingProjectEnds.isEmpty)
         }
     }
@@ -1048,7 +1049,7 @@ struct ProjectEndTests {
             let error = try #require(refusal(await waiting.value))
             #expect(error.message == "Batty couldn't ask cameron in time, or Remote Terminals was turned off. Nothing was ended.")
             f.store.projectRunTurns.leave(open)
-            await awaitTaskBounded(f.store.projectEndTask)
+            await f.finish(\.projectEndTask)
             #expect(await f.running().count == 3 && f.ends == 0 && f.store.pendingProjectEnds.isEmpty)
         }
     }
@@ -1072,7 +1073,7 @@ struct ProjectEndTests {
             }
             let response = try JSONDecoder().decode(XPCResponse.self, from: answer)
             #expect(!response.ok && response.error?.contains("Nothing was ended.") == true)
-            await awaitTaskBounded(f.store.projectEndTask)
+            await f.finish(\.projectEndTask)
             #expect(f.ends == 0 && f.store.pendingProjectEnds.isEmpty && f.store.projectRunTurns.waitingCount == 0)
             #expect(await f.running().count == 3)
         }
@@ -1108,7 +1109,7 @@ struct ProjectEndTests {
         var told: [ProjectRunProblem?] = []
         func request() async {
             w.store.requestEndProject(key) { told.append($0) }
-            await awaitTaskBounded(w.store.projectEndTask)
+            await w.finish(\.projectEndTask)
         }
         await request()
         #expect(told.last??.step == .signIn && kit.presenter.urls.isEmpty)
@@ -1143,7 +1144,7 @@ struct ProjectEndTests {
                 if shown.count == 2 { f.hook.body = nil }
                 answer(.tryAgain)
             })
-            for _ in 0..<3 { await awaitTaskBounded(f.store.projectEndTask) }
+            for _ in 0..<3 { await f.finish(\.projectEndTask) }
             #expect(shown == ["Nothing was ended.", "Nothing was ended."] && f.questions.count == 1 && f.ends == 0)
         }
     }

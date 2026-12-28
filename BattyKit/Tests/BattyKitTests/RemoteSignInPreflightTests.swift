@@ -113,6 +113,7 @@ struct RemoteSignInPreflightTests {
         let reopened = try #require(await channel.opens.next(), "the remedy didn't open the stream again")
         #expect(reopened.terminalID == "t1")
         #expect(reopened.role == .controller)
+        #expect(channel.opens.buffered.isEmpty, "it is tried again once")
     }
 
     @Test func cancelledRemedyDoesNotRetry() async throws {
@@ -210,6 +211,7 @@ struct RemoteSignInPreflightTests {
         #expect(tab.remote?.terminalID == "new1")
         #expect(sink.events.buffered.isEmpty)
         let open = try #require(await server.inner.opens.next())
+        #expect(server.inner.opens.buffered.isEmpty, "it is tried again once")
         open.events(.frame(.replayEnd))
         open.events(.frame(.metadata(TerminalMetadata(workingDirectory: "/srv/repo"))))
         try await settle(tab)
@@ -237,6 +239,18 @@ struct RemoteSignInPreflightTests {
         }
         #expect(server.createCount == 6)
         #expect(Set(tabs.compactMap { $0.remote?.terminalID }).count == 3)
+    }
+
+    /// The Tab still offers Sign In… when the others are chosen.
+    @Test func theTabThatSignedInIsNotRetriedTwice() async throws {
+        let (f, _) = await fixture()
+        defer { f.tearDown() }
+        let server = ScriptedCreateServer(Array(repeating: .refuse(Self.needed(recent: true)), count: 3))
+        var tabs: [TabRuntime] = []
+        for pane in 0..<3 { tabs.append(try await stoppedSlotTab(f, server, pane: pane)) }
+        defer { tabs.forEach { $0.remoteBridge?.close() } }
+        let others = f.store.remoteTabs(waitingFor: FakeOIDCServer.account, on: Self.gordon.pin, besides: tabs[1].id)
+        #expect(Set(others) == [tabs[0].id, tabs[2].id] && others.count == 2)
     }
 
     @Test func tabsOfAnotherAccountStayAsTheyAre() async throws {

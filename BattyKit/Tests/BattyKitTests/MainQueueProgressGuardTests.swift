@@ -145,6 +145,53 @@ nonisolated struct MainQueueProgressGuardTests {
         #expect(await result.value == nil)
     }
 
+    @Test func awaitMainQueueBoundedValueGoesOnWhileProgressAdvances() async {
+        let manual = ManualProgressGuardScheduler()
+        let gate = HeldGate()
+        defer { gate.release() }
+        let counter = Counter()
+        let result = Task {
+            await awaitMainQueueBoundedValue(scheduler: manual.scheduler, progress: { counter.current }) { await gate.wait(); return 1 }
+        }
+        await manual.waitForPendingTimer()
+
+        for _ in 0..<5 {
+            counter.bump()
+            quietInterval(manual)
+            #expect(manual.pendingTimerCount == 1, "still waiting")
+        }
+        quietInterval(manual)
+        #expect(manual.pendingTimerCount == 1, "one interval without progress")
+        quietInterval(manual)
+        #expect(manual.pendingTimerCount == 0)
+        #expect(await result.value == nil)
+    }
+
+    /// A task that asks a server without end is given up, although each question counts as progress.
+    @Test func questionsWithoutEndAreGivenUp() async {
+        let manual = ManualProgressGuardScheduler()
+        let gate = HeldGate()
+        defer { gate.release() }
+        let calls = RunCallProxy { _ in .success(.done) }
+        let ask = { _ = try? await calls.call(.servers) }
+        await ask()
+        let progress = calls.progressOfOneWait(limit: 3)
+        let result = Task {
+            await awaitMainQueueBoundedValue(scheduler: manual.scheduler, progress: progress) { await gate.wait(); return 1 }
+        }
+        await manual.waitForPendingTimer()
+
+        for _ in 0..<4 {
+            await ask()
+            quietInterval(manual)
+            #expect(manual.pendingTimerCount == 1, "still waiting")
+        }
+        await ask()
+        quietInterval(manual)
+        #expect(manual.pendingTimerCount == 0)
+        #expect(await result.value == nil)
+    }
+
     @Test func awaitMainQueueBoundedValueReturnsAFinishedValue() async {
         let manual = ManualProgressGuardScheduler()
         #expect(await awaitMainQueueBoundedValue(scheduler: manual.scheduler) { 7 } == 7)

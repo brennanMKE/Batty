@@ -34,12 +34,21 @@ nonisolated struct RemoteRepeatedCreateTests {
             harness.controls.reportLostCreates { _, id in reports.put(.unseen(id)) } onUnansweredCreate: { _ in reports.put(.unanswered) }
         }
 
-        /// A Tab whose create got no answer, and that waits to go on.
-        func losing(_ request: RemoteTerminalRequest = Harness.byHand) async throws -> Harness.Tab {
+        /// A Tab whose create got no answer, and that waits to go on. It knows
+        /// which start of the server got the create, unless `info` is held.
+        func losing(_ request: RemoteTerminalRequest = Harness.byHand, holdsInfo: Bool = false) async throws -> Harness.Tab {
             let tab = harness.tab(request)
             try #require(await tab.states.next { $0.connection != .connecting }?.connection == .reconnecting(attempt: 1))
             try #require(await tab.clock.waitForSleepers(1))
+            if !holdsInfo { try await noted(tab) }
             return tab
+        }
+
+        /// The answer which start of the server gets the create is stored. A
+        /// Project's Tab doesn't ask.
+        func noted(_ tab: Harness.Tab) async throws {
+            guard let note = tab.bridge.pendingServerNote else { return }
+            try #require(await awaitBounded { await note.value })
         }
 
         func bodies() -> [CreateTerminalRequest] { server.creates.buffered }
@@ -106,6 +115,7 @@ nonisolated struct RemoteRepeatedCreateTests {
         let tab = world.harness.tab(Harness.byHand)
         defer { tab.bridge.close() }
         try #require(await world.server.creates.next() != nil)
+        try await world.noted(tab)
         tab.bridge.networkUnavailable()
         world.server.answerHeld(.refuse(Self.noAnswer))
         try #require(await tab.states.next { $0.connection != .connecting }?.connection == .unreachable)
@@ -183,6 +193,22 @@ nonisolated struct RemoteRepeatedCreateTests {
         let world = World([.refuse(Self.noAnswer)])
         let tab = try await world.losing()
         world.server.change { $0.instanceID = "start2" }
+        await tab.clock.advance(by: .seconds(1))
+        await expectStops(tab, world)
+    }
+
+    /// The question sent beside the create is answered only by the next start,
+    /// soon enough by the Tab's clock.
+    @Test func aServerThatSaysItsStartOnlyAfterItsRestartStops() async throws {
+        let world = World([.refuse(Self.noAnswer)])
+        world.server.knowsInstance("start1")
+        world.server.holdNextInfo()
+        let tab = try await world.losing(holdsInfo: true)
+        try #require(await world.server.infoHeld.next() != nil)
+        world.server.change { $0.instanceID = "start2" }
+        world.server.releaseInfo()
+        try #require(tab.bridge.pendingServerNote != nil)
+        try await world.noted(tab)
         await tab.clock.advance(by: .seconds(1))
         await expectStops(tab, world)
     }
@@ -520,14 +546,22 @@ nonisolated struct RemoteRepeatedCreateTests {
 
     /// A late answer could come from the next start.
     @Test func onlyAnEarlyAnswerSaysWhichStartGotIt() {
-        var create = sent(at: moment(0), instanceID: "old")
+        var create = sent(at: moment(0), instanceID: nil)
         // Late by either clock, or by a wall clock that was set back.
         for late in [moment(6), moment(6, up: 1), moment(1, up: 6), moment(-1, up: 1)] {
             create.noteServer(info("late"), at: late)
-            #expect(create.instanceID == "old")
+            #expect(create.instanceID == nil)
         }
         create.noteServer(info("start1"), at: moment(1))
         #expect(create.instanceID == "start1")
+    }
+
+    @Test func aKnownStartIsNotReplaced() {
+        var create = sent(at: moment(0), instanceID: "old")
+        create.noteServer(info("start1"), at: moment(1))
+        #expect(create.instanceID == "old")
+        #expect(!create.canBeRepeated(on: info("start1"), at: moment(2)))
+        #expect(create.canBeRepeated(on: info("old"), at: moment(2)))
     }
 
     @Test func theLimitCountsOnBothClocks() {

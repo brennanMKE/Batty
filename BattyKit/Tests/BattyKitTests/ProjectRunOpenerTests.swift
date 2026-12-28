@@ -39,6 +39,7 @@ nonisolated final class RunCallProxy: GatewayCalling, @unchecked Sendable {
     private let lock = NSLock()
     private var fates: [Fate]
     private var recorded: [GatewayCall] = []
+    private var steps = 0
 
     init(starts fates: [Fate] = [], passesStartIDs: Bool? = false, passesInputNotTyped: Bool = false, _ forward: @escaping @Sendable (GatewayCall) async -> Result<GatewayReply, GatewayCallError>) {
         self.fates = fates
@@ -49,6 +50,16 @@ nonisolated final class RunCallProxy: GatewayCalling, @unchecked Sendable {
 
     var calls: [GatewayCall] { lock.withLock { recorded } }
     var kinds: [String] { calls.map(\.kind) }
+    /// Counts each call when it is sent and again when it returns.
+    var progress: Int { lock.withLock { steps } }
+
+    /// `progress` for one wait. After `limit` more calls it stands still, so the hang guard still ends
+    /// the wait for a task that asks without end.
+    func progressOfOneWait(limit: Int = 500) -> @Sendable () -> Int {
+        let last = progress + 2 * limit
+        return { min(self.progress, last) }
+    }
+
     /// Every start sent, adoptions left out.
     var starts: [RunStartRequest] {
         calls.compactMap { if case .runStart(_, _, let request) = $0, request.adopt != true { request } else { nil } }
@@ -71,9 +82,11 @@ nonisolated final class RunCallProxy: GatewayCalling, @unchecked Sendable {
     func call(_ call: GatewayCall) async throws(GatewayCallError) -> GatewayReply {
         let fate = lock.withLock { () -> Fate in
             recorded.append(call)
+            steps += 1
             guard case .runStart = call, !fates.isEmpty else { return .pass }
             return fates.removeFirst()
         }
+        defer { lock.withLock { steps += 1 } }
         switch fate {
         case .pass:
             return try await forward(call).get()

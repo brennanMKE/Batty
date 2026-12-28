@@ -24,7 +24,7 @@ nonisolated final class RunCallHook: @unchecked Sendable {
 /// launches. The Tabs have scripted channels; every other call goes to the
 /// server with that pin.
 @MainActor
-final class RunRestoreWorld {
+final class RunRestoreWorld: RunCallWaits {
     let first: ProjectRunOpenWorld
     let hook = RunCallHook()
     let calls: RunCallProxy
@@ -95,6 +95,7 @@ final class RunRestoreWorld {
         next.isBattyActiveProvider = { false }
         // Before `runningProjects` is first used: it keeps the clock it is made with.
         next.remoteListWaitClock = limits
+        next.projectRunClock = PollClock()
         next.arrangementClock = TestClock()
         next.remoteServerDirectory = first.f.directory
         next.remoteCalls = calls
@@ -115,7 +116,7 @@ final class RunRestoreWorld {
     /// before a change can land after it, and a check then finds nothing new.
     func settled() async {
         while let task = store.remoteTerminalRegistry.eventTasks.values.first {
-            guard await awaitTaskBounded(task) else {
+            guard await finish(task) else {
                 Issue.record("a list didn't land")
                 return
             }
@@ -133,15 +134,15 @@ final class RunRestoreWorld {
     /// The questions about runs that the list caused, and the checks that share them.
     private func runsAnswered() async {
         for pin in servers {
-            await awaitTaskBounded(store.runningProjects.question(pin).map { question in Task { _ = await question.value } })
+            await finish(store.runningProjects.question(pin).map { question in Task { _ = await question.value } })
         }
-        for task in store.runCheckTasks.values { await awaitTaskBounded(task) }
+        for task in store.runCheckTasks.values { await finish(task) }
     }
 
     /// As ⌘W, with the list that is asked for because of it.
     func close(_ tab: TabRuntime) async {
         store.closeTab(id: tab.id)
-        await awaitTaskBounded(store.remoteTerminalRegistry.eventTask)
+        await finish(store.remoteTerminalRegistry.eventTask)
         await runsAnswered()
     }
 
@@ -425,6 +426,45 @@ struct RunRestoreTests {
         }
     }
 
+    /// The limit of a question runs on the test's clock also after a relaunch, so a busy Mac doesn't reach it.
+    @Test(arguments: [false, true])
+    func aQuestionAfterARelaunchHasNoRealLimit(limitPasses: Bool) async throws {
+        try await withWorld { w, _ in
+            _ = try await w.open()
+            let session = try #require(try w.relaunch())
+            let clock = try #require(w.store.projectRunClock as? PollClock).base
+            // Its Tabs have stopped, so an attach asks the server.
+            for tab in tabs(session) { see(tab, .stopped(.displaced)) }
+            let gate = AsyncGate()
+            w.hook.body = { call in
+                guard case .run = call else { return nil }
+                w.hook.body = nil
+                // A question that is given up is cancelled.
+                await withTaskCancellationHandler { await gate.enterAndWait() } onCancel: { gate.open() }
+                return nil
+            }
+            var result: ProjectOpenOutcome?
+            w.store.requestAttach(ProjectRunKey(projectID: w.id, pin: w.pin)) { result = $0 }
+            try #require(await awaitBounded { await gate.waitUntilEntered() }, "the attach asks for the run")
+            guard await clock.waitForSleepers(1) else {
+                gate.open()
+                Issue.record("the question has no limit on the test's clock")
+                return
+            }
+            if limitPasses { await clock.advance(by: ProjectRunOpener.answerLimit) } else { gate.open() }
+            await w.finish(\.projectAttachTask)
+            if limitPasses {
+                guard case .failure(ProjectOpenError.onServer(let problem))? = result else {
+                    Issue.record("expected a problem, got \(String(describing: result))")
+                    return
+                }
+                #expect(problem.message.hasPrefix("Can't reach cameron."))
+            } else {
+                #expect(try terminals(#require(result).get().session) == terminals(session))
+            }
+        }
+    }
+
     /// What the sentence advises has to lead somewhere, also before a Tab knows that its terminal is gone.
     @Test func openingItAgainStartsItOnceAndTheOldTabsSaySo() async throws {
         try await withWorld { w, harness in
@@ -433,17 +473,16 @@ struct RunRestoreTests {
             let session = try #require(try w.relaunch())
             await w.answer()
             #expect(tabs(session).allSatisfy { $0.remote?.projectEnd == .ended && $0.remote?.connection == .connecting })
-            w.store.projectRunClock = PollClock()
             var result: ProjectOpenOutcome?
             w.store.requestOpenProject(id: w.id, completion: { result = $0 })
-            await awaitTaskBounded(w.store.projectOpenTask)
+            await w.finish(\.projectOpenTask)
             let opened = try #require(result).get().session
             #expect(opened !== session && opened.run != session.run && w.calls.starts.count == 2)
             see(tabs(session)[0], .ended(exitCode: 0))
             #expect(tabs(session)[0].remote?.stripText == "Ended on cameron (exit 0). \(Self.startedAgain)")
             // As that says: it leads to the new Session, and starts nothing.
             w.store.requestOpenProject(id: w.id, completion: { result = $0 })
-            await awaitTaskBounded(w.store.projectOpenTask)
+            await w.finish(\.projectOpenTask)
             #expect(try #require(result).get().session === opened && w.calls.starts.count == 2)
         }
     }
@@ -485,7 +524,7 @@ struct RunRestoreTests {
             onlyAsks(w, since: count)
             // Closing that Tab removes nothing from the other run.
             w.store.closeTab(id: tabs(session)[0].id)
-            await awaitTaskBounded(w.store.runPlaceTask)
+            await w.finish(\.runPlaceTask)
             onlyAsks(w, since: count)
         }
     }
@@ -683,8 +722,8 @@ struct RunRestoreTests {
                 let before = w.calls.calls.count
                 for _ in 0..<5 {
                     store.remoteTerminalRegistry.take(list, pin: w.pin)
-                    await awaitTaskBounded(store.runningProjects.question(w.pin).map { question in Task { _ = await question.value } })
-                    for task in store.runCheckTasks.values { await awaitTaskBounded(task) }
+                    await w.finish(store.runningProjects.question(w.pin).map { question in Task { _ = await question.value } })
+                    for task in store.runCheckTasks.values { await w.finish(task) }
                 }
                 return Dictionary(w.calls.kinds.dropFirst(before).map { ($0, 1) }, uniquingKeysWith: +)
             }
@@ -710,8 +749,8 @@ struct RunRestoreTests {
             // After this Mac woke, once.
             await end(harness)
             w.store.remoteTerminalRegistry.noteWake()
-            await awaitTaskBounded(w.store.remoteTerminalRegistry.eventTask)
-            for task in w.store.runCheckTasks.values { await awaitTaskBounded(task) }
+            await w.finish(w.store.remoteTerminalRegistry.eventTask)
+            for task in w.store.runCheckTasks.values { await w.finish(task) }
             #expect(tabs(session).allSatisfy { $0.remote?.projectEnd == .ended })
             #expect(await w.asked { await w.answer() } == Self.quiet)
         }
@@ -735,8 +774,8 @@ struct RunRestoreTests {
             await gate.waitUntilEntered()
             await end(harness)
             w.store.remoteTerminalRegistry.noteWake()
-            await awaitTaskBounded(w.store.remoteTerminalRegistry.eventTask)
-            for task in w.store.runCheckTasks.values { await awaitTaskBounded(task) }
+            await w.finish(w.store.remoteTerminalRegistry.eventTask)
+            for task in w.store.runCheckTasks.values { await w.finish(task) }
             #expect(tabs(session).allSatisfy { $0.remote?.projectEnd == .ended })
             gate.open()
             _ = await question.value
@@ -753,19 +792,19 @@ struct RunRestoreTests {
             w.store.startRemoteTerminalRegistry()
             let paired = GatewayPairedServer(pin: server.pin, name: "cameron", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "cameron")
             let other = GatewayPairedServer(pin: "bb22", name: "joe", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil)
-            await awaitTaskBounded(w.store.remoteTerminalRegistry.launchTask)
-            for task in w.store.runCheckTasks.values { await awaitTaskBounded(task) }
+            await w.finish(w.store.remoteTerminalRegistry.launchTask)
+            for task in w.store.runCheckTasks.values { await w.finish(task) }
             #expect(tabs(session).allSatisfy { $0.remote?.projectEnd == .ended })
             w.first.f.directory.replace(with: [other])
-            await awaitTaskBounded(w.store.remoteTerminalRegistry.launchTask)
+            await w.finish(w.store.remoteTerminalRegistry.launchTask)
             let count = w.calls.calls.count
             await w.answer()
             #expect(w.calls.calls.dropFirst(count).allSatisfy { $0.target?.pin == "bb22" })
             #expect(terminals(session) == ids && session.run != nil && session.isRunCheckDue)
             // Paired again.
             w.first.f.directory.replace(with: [paired])
-            await awaitTaskBounded(w.store.remoteTerminalRegistry.launchTask)
-            for task in w.store.runCheckTasks.values { await awaitTaskBounded(task) }
+            await w.finish(w.store.remoteTerminalRegistry.launchTask)
+            for task in w.store.runCheckTasks.values { await w.finish(task) }
             #expect(!session.isRunCheckDue && w.calls.kinds.dropFirst(count).contains("runs"))
         }
     }
@@ -821,7 +860,7 @@ struct RunRestoreTests {
                 return nil
             }
             await store.remoteTerminalRegistry.refresh(pins: [w.pin])
-            for task in store.runCheckTasks.values { await awaitTaskBounded(task) }
+            for task in store.runCheckTasks.values { await w.finish(task) }
             let session = try w.session
             #expect(session !== old && terminals(session) == ids)
             await w.answer()
@@ -886,9 +925,8 @@ struct RunRestoreTests {
             // Opened as a new Session it is back.
             w.store.removeSession(id: try w.session.id)
             var result: ProjectOpenOutcome?
-            w.store.projectRunClock = PollClock()
             w.store.requestOpenProject(id: w.id, completion: { result = $0 })
-            await awaitTaskBounded(w.store.projectOpenTask)
+            await w.finish(\.projectOpenTask)
             #expect(terminals(try #require(result).get().session) == ids)
         }
     }
@@ -989,7 +1027,6 @@ struct RunRestoreTests {
                 let (run, ids) = (try #require(opened.run), terminals(opened))
                 let id = try await addElsewhere(try harness.otherMac(), to: run)
                 let session = try #require(try w.relaunch())
-                w.store.projectRunClock = PollClock()
                 // Its Tabs have stopped, so an open asks the server and makes a Session.
                 for tab in tabs(session) { see(tab, .stopped(.displaced)) }
                 var result: ProjectOpenOutcome?
@@ -998,7 +1035,7 @@ struct RunRestoreTests {
                     w.hook.body = nil
                     if opensFirst {
                         w.store.requestOpenProject(id: w.id, completion: { result = $0 })
-                        await awaitTaskBounded(w.store.projectOpenTask)
+                        await w.finish(\.projectOpenTask)
                     } else {
                         await w.store.remoteTerminalRegistry.refresh(pins: [w.pin])
                     }
@@ -1008,8 +1045,8 @@ struct RunRestoreTests {
                     await w.answer()
                 } else {
                     w.store.requestOpenProject(id: w.id, completion: { result = $0 })
-                    await awaitTaskBounded(w.store.projectOpenTask)
-                    for task in w.store.runCheckTasks.values { await awaitTaskBounded(task) }
+                    await w.finish(\.projectOpenTask)
+                    for task in w.store.runCheckTasks.values { await w.finish(task) }
                 }
                 _ = try #require(result).get()
                 let shown = w.store.remoteTabs().compactMap { $0.remote?.terminalID }
@@ -1321,7 +1358,7 @@ struct RunRestoreTests {
             let ids = terminals(session)
             let count = w.calls.calls.count
             w.store.startRemoteTerminalRegistry()
-            await awaitTaskBounded(w.store.remoteTerminalRegistry.launchTask)
+            await w.finish(w.store.remoteTerminalRegistry.launchTask)
             #expect(Set(w.calls.kinds.dropFirst(count)) == ["terminals", "device"] && w.calls.calls.count == count + 2)
             // Away, back, awake again, and with a Tab closed.
             w.hook.body = { _ in .failure(RunCallProxy.lost) }
@@ -1329,7 +1366,7 @@ struct RunRestoreTests {
             w.hook.body = nil
             for _ in 0..<2 { #expect(await w.asked { await w.answer() } == Self.quiet) }
             w.store.remoteTerminalRegistry.noteWake()
-            await awaitTaskBounded(w.store.remoteTerminalRegistry.eventTask)
+            await w.finish(w.store.remoteTerminalRegistry.eventTask)
             #expect(w.store.runCheckTasks.isEmpty && !session.isRunCheckDue && terminals(session) == ids)
             #expect(session.run == nil && session.runClosed == [] && !session.showsWhatRuns)
             #expect(Set(w.calls.kinds.dropFirst(count)).subtracting(["info"]) == ["terminals", "device"])

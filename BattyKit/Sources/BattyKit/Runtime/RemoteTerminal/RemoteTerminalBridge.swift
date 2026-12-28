@@ -517,6 +517,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var unansweredReported = false
     /// The create on its way, or the last one.
     private var sentCreate: RemoteSentCreate?
+    private var serverNoteTask: Task<Void, Never>?
     /// The first create without an answer for the terminal that this Tab still
     /// wants. Until the Tab has one of its own, a New Remote Terminal sends
     /// nothing but this create again.
@@ -582,6 +583,9 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
 
     /// The attach in flight, so tests can await it.
     var pendingAttach: Task<Void, Never>? { lock.withLock { retryTask } }
+    /// The question which start of the server gets the last create, so tests
+    /// can await it. It ends once the answer is stored.
+    var pendingServerNote: Task<Void, Never>? { lock.withLock { serverNoteTask } }
     /// The read of an ended terminal's last output, so tests can await it.
     var pendingEndedOutput: Task<Void, Never>? {
         lock.withLock { if case .ended = connection { retryTask } else { nil } }
@@ -1285,7 +1289,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
 
     /// Asks which start of the server gets the create, without making it wait.
     private func noteServer(of create: RemoteSentCreate) {
-        Task { [weak self, channel, server, clock] in
+        let task = Task { [weak self, channel, server, clock] in
             guard case .info(let info)? = try? await channel.call(.info(server.target)) else { return }
             let now = RemoteSentCreate.Moment(clock)
             guard let self else { return }
@@ -1294,6 +1298,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
                 if self.lostCreate?.id == create.id { self.lostCreate?.noteServer(info, at: now) }
             }
         }
+        lock.withLock { serverNoteTask = task }
     }
 
     /// Finds the terminal of a New Remote Terminal's create that got no answer.

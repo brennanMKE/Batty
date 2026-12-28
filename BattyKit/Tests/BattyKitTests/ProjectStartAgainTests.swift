@@ -26,7 +26,7 @@ struct ProjectStartAgainTests {
     }
 
     @MainActor
-    private final class Fixture {
+    private final class Fixture: RunCallWaits {
         let w: World
         private let file: URL
         private let permissions: DevicePermissions
@@ -42,6 +42,7 @@ struct ProjectStartAgainTests {
         var harness: EndToEndHarness { servers.buffered.last! }
         var all: [EndToEndHarness] { servers.buffered }
         var store: AppStateStore { w.store }
+        var calls: RunCallProxy { w.calls }
         var questions: [StartAgainRequest] { store.windows.flatMap(\.pendingStartsAgain) }
         /// Which start an Open means.
         var changes: [ProjectChangedRequest] { store.windows.flatMap(\.pendingChangedProjects) }
@@ -95,7 +96,7 @@ struct ProjectStartAgainTests {
         func startAgain(_ session: SessionRuntime) async {
             store.projectRunClock = PollClock()
             store.requestStartAgain(sessionID: session.id) { [unowned self] in ends.append($0) }
-            await awaitTaskBounded(store.startAgainTask)
+            await finish(\.startAgainTask)
         }
 
         func confirm(_ runsCommands: Bool = true) async throws {
@@ -107,7 +108,7 @@ struct ProjectStartAgainTests {
         func settle() async {
             var done: Set<Task<Void, Never>> = []
             while let task = [store.startAgainTask, store.projectOpenTask].compactMap(\.self).first(where: { !done.contains($0) }) {
-                await awaitTaskBounded(task)
+                await finish(task)
                 done.insert(task)
             }
         }
@@ -130,7 +131,7 @@ struct ProjectStartAgainTests {
         /// Answers the question about the saved commands.
         func trust(_ choice: ProjectStartupChoice = .run(rememberApproval: false)) async throws {
             store.resolveStartupTrust(requestID: try #require(w.first.trusts.first).id, choice: choice)
-            await awaitTaskBounded(store.projectOpenTask)
+            await finish(\.projectOpenTask)
         }
 
         func result() throws -> AppStateStore.ProjectOpenResult { try #require(opens.last).get() }
@@ -377,7 +378,7 @@ struct ProjectStartAgainTests {
                 f.see(tests, .stopped(.gone))
             }
             await f.w.close(tests)
-            await awaitTaskBounded(f.store.runPlaceTask)
+            await f.finish(\.runPlaceTask)
             #expect(!f.w.calls.kinds.contains("runRemoveSlot") && !f.w.calls.kinds.contains("forget"))
             f.see(tabs(session)[0], .stopped(.gone))
             await f.w.answer()
@@ -635,7 +636,7 @@ struct ProjectStartAgainTests {
             let question = try #require(f.questions.first)
             f.store.cancelStartAgain(questionID: question.id)
             f.store.confirmStartAgain(questionID: question.id, runsCommands: true)
-            await awaitTaskBounded(f.store.startAgainTask)
+            await f.finish(\.startAgainTask)
             #expect(f.questions.isEmpty && f.ends == [.cancelled] && f.starts.isEmpty && f.store.pendingStartsAgain.isEmpty)
             // Remote Terminals is turned off with the question up.
             await f.startAgain(session)
@@ -812,7 +813,7 @@ struct ProjectStartAgainTests {
             f.harness.provider.limit(to: nil)
             var told: [ProjectRunProblem?] = []
             f.store.requestRestart(tabID: last.id) { told.append($0) }
-            await awaitTaskBounded(f.store.runRestartTask)
+            await f.finish(\.runRestartTask)
             #expect(told.count == 1 && told[0]?.title == (now == "ended" ? "\u{201C}Batty\u{201D} isn't running on cameron any more." : "\u{201C}Batty\u{201D} was started again on cameron."), "\(told)")
             #expect(f.typed == typed && tabs(shown)[2] === last && !f.w.calls.kinds.contains("runRestartSlot"))
             #expect(await f.harness.provider.terminals().count == count)
@@ -865,12 +866,12 @@ struct ProjectStartAgainTests {
             #expect(f.store.canStartAgain(session))
             f.store.projectRunClock = PollClock()
             ProjectOpenPresenter.startAgain(sessionID: session.id, in: f.store, showProblem: { problem, _ in Issue.record("\(problem)") }, showError: { Issue.record($0) })
-            await awaitTaskBounded(f.store.startAgainTask)
-            await awaitTaskBounded(f.store.projectOpenTask)
+            await f.finish(\.startAgainTask)
+            await f.finish(\.projectOpenTask)
             let sheet = try #require(f.w.first.trusts.first)
             #expect(f.starts.isEmpty && f.typed.count == 2)
             f.store.resolveStartupTrust(requestID: sheet.id, choice: .run(rememberApproval: false))
-            await awaitTaskBounded(f.store.projectOpenTask)
+            await f.finish(\.projectOpenTask)
             let new = try f.w.session
             #expect(new !== session && f.w.first.sessions.count == 1 && window.sessions.firstIndex { $0 === new } == index && window.sessions.last?.title == "Last")
             #expect(f.typed.count == 4 && f.starts.isEmpty && f.w.calls.starts.count == 2)
@@ -1311,7 +1312,7 @@ struct ProjectStartAgainTests {
             try await f.startAgainElsewhere()
             var result: ProjectOpenOutcome?
             f.store.requestAttach(ProjectRunKey(projectID: f.w.id, pin: f.w.pin)) { result = $0 }
-            await awaitTaskBounded(f.store.projectAttachTask)
+            await f.finish(\.projectAttachTask)
             let opened = try #require(result).get()
             #expect(opened.session === session && opened.attached && !opened.wasCreated && f.w.first.sessions.count == 1 && tabs(session).count == 4)
         }
@@ -1360,7 +1361,7 @@ struct ProjectStartAgainTests {
                 result = f.opens.last
             } else {
                 f.store.requestAttach(ProjectRunKey(projectID: f.w.id, pin: f.w.pin)) { result = $0 }
-                await awaitTaskBounded(f.store.projectAttachTask)
+                await f.finish(\.projectAttachTask)
             }
             let new = try #require(result).get().session
             #expect(new !== session && f.w.first.sessions.count == 1 && window.sessions.firstIndex { $0 === new } == index && window.selectedSessionID == new.id)
@@ -1500,7 +1501,7 @@ struct ProjectStartAgainTests {
                 var told: [ProjectRunProblem?] = []
                 f.store.projectRunClock = PollClock()
                 f.store.requestEndProject(key, from: session.id) { told.append($0) }
-                await awaitTaskBounded(f.store.projectEndTask)
+                await f.finish(\.projectEndTask)
                 try await confirm()
                 #expect(told.count == 1)
                 return told.first ?? nil
@@ -1509,7 +1510,7 @@ struct ProjectStartAgainTests {
                 let question = try #require(f.store.windows.flatMap(\.pendingProjectEnds).first)
                 try await f.restartServer(tabsNotice: false)
                 f.store.confirmProjectEnd(questionID: question.id)
-                await awaitTaskBounded(f.store.projectEndTask)
+                await f.finish(\.projectEndTask)
             }
             #expect(asked?.text == "Nothing was ended.")
             #expect(try await end {}?.text == "Nothing was ended.")

@@ -194,12 +194,14 @@ nonisolated final class MainQueueProgressGuard: @unchecked Sendable {
     }
 }
 
-/// `nil` only after two `bound` intervals in which the main queue drained and
-/// `operation` still had not finished, after cancelling it.
+/// `nil` only after two `bound` intervals in which the main queue drained,
+/// `progress` did not advance and `operation` still had not finished, after
+/// cancelling it.
 /// `awaitBoundedValue` forwards here.
 nonisolated func awaitMainQueueBoundedValue<T: Sendable>(
     bound: TimeInterval = TestBounds.hangGuard,
     scheduler: ProgressGuardScheduler = .live,
+    progress: @escaping @Sendable () -> Int = { 0 },
     _ operation: @escaping @Sendable () async -> T
 ) async -> T? {
     await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
@@ -208,7 +210,7 @@ nonisolated func awaitMainQueueBoundedValue<T: Sendable>(
         let hangGuard = MainQueueProgressGuard(
             bound: bound,
             scheduler: scheduler,
-            progress: { 0 },
+            progress: progress,
             onExpire: { _ in
                 once.resume(nil)
                 operationTask.cancel()

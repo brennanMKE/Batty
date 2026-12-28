@@ -994,8 +994,10 @@ extension AppStateStore {
             remoteSignInTask = Task { [weak self] in
                 guard let self, let account = await accountToSignIn(to: server, known: signInAccount(of: remote)),
                       await signIn(to: server, account: account, recent: !onlyObserves) else { return false }
-                retryRemoteTab(tabID: tabID)
-                retryRemoteTabs(waitingFor: account, on: server.pin)
+                for id in [tabID] + remoteTabs(waitingFor: account, on: server.pin, besides: tabID) {
+                    logger.notice("signed in; trying again: tab \(id, privacy: .public)")
+                    retryRemoteTab(tabID: id)
+                }
                 return true
             }
         }
@@ -1011,19 +1013,16 @@ extension AppStateStore {
     }
 
     /// Every Tab that offers Sign In… for `account`, or for the server on
-    /// `pin` it was just used for.
-    private func retryRemoteTabs(waitingFor account: AccountRequirements, on pin: String) {
+    /// `pin` it was just used for. Not `signedIn`, the Tab where the user
+    /// chose it: that one is tried again anyway, and still offers it until its
+    /// new state arrives.
+    func remoteTabs(waitingFor account: AccountRequirements, on pin: String, besides signedIn: UUID) -> [UUID] {
         let key = GatewayAccountKey(account)
-        for tab in remoteTabs() {
-            guard let remote = tab.remote, remoteTabOffers(for: tab).remedy == .signIn else { continue }
-            if let other = signInAccount(of: remote) {
-                guard GatewayAccountKey(other) == key else { continue }
-            } else if remote.server.pin != pin {
-                continue
-            }
-            logger.notice("signed in; trying again: tab \(tab.id, privacy: .public)")
-            retryRemoteTab(tabID: tab.id)
-        }
+        return remoteTabs().filter { tab in
+            guard tab.id != signedIn, let remote = tab.remote, remoteTabOffers(for: tab).remedy == .signIn else { return false }
+            guard let other = signInAccount(of: remote) else { return remote.server.pin == pin }
+            return GatewayAccountKey(other) == key
+        }.map(\.id)
     }
 
     /// The focused terminal Pane's active Tab, when it is remote.

@@ -41,6 +41,11 @@ nonisolated final class ScriptedCreateServer: RemoteGatewayChannel, @unchecked S
     let connectHeld = AsyncMailbox<Bool>()
     private var holdsNextConnect = false
     private let releasedConnect = AsyncMailbox<Bool>()
+    /// `info` was asked for and is held.
+    let infoHeld = AsyncMailbox<Bool>()
+    private var holdsNextInfo = false
+    private let releasedInfo = AsyncMailbox<Bool>()
+    private var knownInstance: String?
     private let held: AsyncStream<Answer>
     private let holding: AsyncStream<Answer>.Continuation
 
@@ -93,6 +98,13 @@ nonisolated final class ScriptedCreateServer: RemoteGatewayChannel, @unchecked S
     /// The next `awaitConnected` answers only after `releaseConnect`.
     func holdNextConnect() { lock.withLock { holdsNextConnect = true } }
     func releaseConnect() { releasedConnect.put(true) }
+    /// The next `info` is answered only after `releaseInfo`, with what the
+    /// server says then.
+    func holdNextInfo() { lock.withLock { holdsNextInfo = true } }
+    func releaseInfo() { releasedInfo.put(true) }
+    /// The start that an `info` from before named.
+    func knowsInstance(_ id: String?) { lock.withLock { knownInstance = id } }
+    func lastInstanceID(pin: String) -> String? { lock.withLock { knownInstance } }
     func answerHeld(_ answer: Answer) { holding.yield(answer) }
 
     func awaitConnected() async -> GatewayClient.Status {
@@ -152,6 +164,14 @@ nonisolated final class ScriptedCreateServer: RemoteGatewayChannel, @unchecked S
             case .hold: throw .other("held twice")
             }
         case .info:
+            let isHeld = lock.withLock {
+                defer { holdsNextInfo = false }
+                return holdsNextInfo
+            }
+            if isHeld {
+                infoHeld.put(true)
+                _ = await releasedInfo.next()
+            }
             let (info, error) = lock.withLock { (info, lookupError) }
             if let error { throw error }
             return info.map { .info($0) } ?? .done

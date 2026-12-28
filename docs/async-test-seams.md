@@ -310,7 +310,9 @@ For every shape:
   on the main actor before any transport call. `AsyncMailbox`
   (`HostTestSupport.swift`) counts `put` calls as progress.
   `awaitMainQueueBoundedValue` (beside the guard, #0859) is what
-  `awaitBounded` and `awaitBoundedValue` forward to.
+  `awaitBounded` and `awaitBoundedValue` forward to. A wait for a task that
+  asks a server one question after another passes the calls as `progress`,
+  as `RunCallWaits.finish` does with `RunCallProxy.progress` (#1337).
 
   No `.timeLimit` in `BattyKit/Tests` at or below `TestBounds.hangGuard`
   (#0570): Swift Testing counts it in wall-clock time from the test's start,

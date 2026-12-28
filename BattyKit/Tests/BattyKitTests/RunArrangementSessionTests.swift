@@ -17,13 +17,14 @@ struct RunArrangementSessionTests {
 
     /// One Batty with the server.
     @MainActor
-    private final class Fixture {
+    private final class Fixture: RunCallWaits {
         let harness: EndToEndHarness
         let w: World
         /// Answers a call in place of the server.
         let hook = RunCallHook()
         let clock = TestClock()
         var store: AppStateStore { w.store }
+        var calls: RunCallProxy { w.calls }
         var key: ProjectRunKey { ProjectRunKey(projectID: w.id, pin: harness.target.pin) }
         var puts: Int { w.calls.kinds.count { $0 == "runPutArrangement" } }
 
@@ -70,7 +71,7 @@ struct RunArrangementSessionTests {
         func attach(_ id: UUID? = nil) async throws -> SessionRuntime {
             var result: ProjectOpenOutcome?
             store.requestAttach(ProjectRunKey(projectID: id ?? w.id, pin: harness.target.pin)) { result = $0 }
-            await awaitTaskBounded(store.projectAttachTask)
+            await finish(\.projectAttachTask)
             return try #require(result).get().session
         }
 
@@ -220,7 +221,7 @@ struct RunArrangementSessionTests {
             f.store.requestAttach(f.key) { result = $0 }
             guard await limit.waitForSleepers(3) else { throw CancellationError() }
             await limit.advance(by: .seconds(2))
-            await awaitTaskBounded(f.store.projectAttachTask)
+            await f.finish(\.projectAttachTask)
             let opened = try #require(result).get().session
             #expect(panes(opened).map(\.count) == [4], "the new terminal is there, last in the first Pane")
             open.finish()
@@ -373,7 +374,7 @@ struct RunArrangementSessionTests {
             defer { there.tearDown() }
             var result: ProjectOpenOutcome?
             there.store.requestAttach(f.key) { result = $0 }
-            await awaitTaskBounded(there.store.projectAttachTask)
+            await there.finish(\.projectAttachTask)
             let theirs = try #require(result).get().session
             await there.store.remoteTerminalRegistry.refresh(pins: [f.key.pin])
             let pane = theirs.tree.allPanes[0], before = there.calls.kinds.count
@@ -405,13 +406,13 @@ struct RunArrangementSessionTests {
             let run = try #require(session.run)
             func ask() async throws -> EndProjectRequest {
                 f.store.requestEndProject(f.key, from: session.id)
-                await awaitTaskBounded(f.store.projectEndTask)
+                await f.finish(\.projectEndTask)
                 return try #require(f.store.windows.flatMap(\.pendingProjectEnds).first)
             }
             f.store.cancelProjectEnd(questionID: try await ask().id)
             #expect(f.store.arrangementSender.waiting(for: run).count == 1, "the question changes nothing")
             f.store.confirmProjectEnd(questionID: try await ask().id)
-            await awaitTaskBounded(f.store.projectEndTask)
+            await f.finish(\.projectEndTask)
             #expect(waited == [1] && isKept, "an End that ends nothing leaves it")
             #expect(f.store.unsentArrangement(of: run) == nil, "nor is it kept over a quit")
             #expect(f.w.sessions.isEmpty && !f.store.arrangementSender.isBusy(f.key) && f.store.arrangementWatches.isEmpty)
@@ -443,9 +444,9 @@ struct RunArrangementSessionTests {
             try await f.add(.split(.vertical), to: session.tree.allPanes[0], of: session)
             try await f.rest(session)
             f.store.requestEndProject(f.key, from: session.id)
-            await awaitTaskBounded(f.store.projectEndTask)
+            await f.finish(\.projectEndTask)
             f.store.confirmProjectEnd(questionID: try #require(f.store.windows.flatMap(\.pendingProjectEnds).first).id)
-            await awaitTaskBounded(f.store.projectEndTask)
+            await f.finish(\.projectEndTask)
             #expect(isRefused && f.w.sessions.count == 1 && !session.isEndingRun)
             await f.written()
             #expect(!f.store.arrangementSender.isBusy(f.key))

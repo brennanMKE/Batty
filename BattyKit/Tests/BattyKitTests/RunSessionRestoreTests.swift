@@ -92,6 +92,8 @@ struct RunSessionRestoreTests {
                 featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, projectRuns: projectRuns), layoutSnapshot: snapshot,
                 remoteRestoreSpec: { spec($0, $1) })
             next.isBattyActiveProvider = { false }
+            next.remoteListWaitClock = TestClock()
+            next.projectRunClock = PollClock()
             next.remoteServerDirectory = f.directory
             next.remoteCalls = calls
             next.remoteTabSpecFactory = { spec($0, $1) }

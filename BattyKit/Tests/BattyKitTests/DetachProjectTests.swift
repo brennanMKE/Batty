@@ -75,7 +75,7 @@ struct DetachProjectTests {
             let count = w.calls.calls.count
             w.store.detachProject(sessionID: session.id)
             #expect(w.sessions.isEmpty && w.calls.calls.count == count)
-            await awaitTaskBounded(w.store.runPlaceTask)
+            await w.finish(\.runPlaceTask)
             // The Remote Terminals list can be read anew.
             #expect(Set(w.calls.kinds.dropFirst(count)).isSubset(of: ["terminals", "device", "terminalStatuses", "runs"]))
         }
@@ -87,7 +87,7 @@ struct DetachProjectTests {
             w.store.detachProject(sessionID: session.id)
             var result: ProjectOpenOutcome?
             w.store.requestAttach(ProjectRunKey(projectID: w.id, pin: harness.target.pin)) { result = $0 }
-            await awaitTaskBounded(w.store.projectAttachTask)
+            await w.finish(\.projectAttachTask)
             let opened = try #require(result).get()
             #expect(opened.wasCreated && opened.attached && opened.session !== session)
             #expect(terminals(opened.session) == ids && tabs(opened.session).map(\.titleOverride) == names && opened.session.run == run)
@@ -234,7 +234,7 @@ struct DetachProjectTests {
             harness.provider.add("old", creator: harness.creator, replay: Data(), outputOffset: 0, labels: ["batty.project": w.id.uuidString.lowercased(), "batty.slot": "0.0"])
             var result: ProjectOpenOutcome?
             w.store.requestAttach(ProjectRunKey(projectID: w.id, pin: harness.target.pin)) { result = $0 }
-            await awaitTaskBounded(w.store.projectAttachTask)
+            await w.finish(\.projectAttachTask)
             let session = try #require(result).get().session
             #expect(session.showsWhatRuns && session.run == nil && !w.store.canDetach(session))
         } catch {
