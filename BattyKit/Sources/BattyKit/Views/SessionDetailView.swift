@@ -242,20 +242,13 @@ public struct SessionDetailView: View {
                 onCancel: { windowRuntime.cancelPendingRemoteEnd() }
             )
         }
-        .confirmationDialog(
-            windowRuntime.pendingCloseRequest?.title ?? "",
-            isPresented: pendingCloseBinding,
-            titleVisibility: .visible,
-            presenting: windowRuntime.pendingCloseRequest
-        ) { request in
-            Button(request.confirmTitle, role: .destructive) {
-                windowRuntime.confirmPendingClose()
-            }
-            Button("Cancel", role: .cancel) {
-                windowRuntime.cancelPendingClose()
-            }
-        } message: { request in
-            Text(request.message)
+        .sheet(item: pendingCloseBinding) { request in
+            CloseQuestionSheet(
+                request: request,
+                onConfirm: { windowRuntime.confirmPendingClose() },
+                onCancel: { windowRuntime.cancelPendingClose() },
+                onKeepRunning: { windowRuntime.keepRunningPendingClose() }
+            )
         }
         .modifier(TakeOverConfirmation(windowRuntime: windowRuntime))
         // #0390: a terminal program's clipboard-read request (OSC 52 /
@@ -580,11 +573,11 @@ public struct SessionDetailView: View {
         )
     }
 
-    private var pendingCloseBinding: Binding<Bool> {
+    private var pendingCloseBinding: Binding<PendingCloseRequest?> {
         Binding(
-            get: { windowRuntime.pendingCloseRequest != nil },
+            get: { windowRuntime.pendingCloseRequest },
             set: { newValue in
-                if !newValue { windowRuntime.cancelPendingClose() }
+                if newValue == nil { windowRuntime.cancelPendingClose() }
             }
         )
     }

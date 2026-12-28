@@ -18,13 +18,14 @@ final class RemoteCreateFixture {
     let store: AppStateStore
     private(set) var requests: [(RemoteServerRef, RemoteTerminalRequest)] = []
 
-    init(flag: Bool = true, flags explicitFlags: FeatureFlags? = nil, optIn: Bool = true, servers: [GatewayPairedServer] = [gordon]) {
+    init(flag: Bool = true, flags explicitFlags: FeatureFlags? = nil, optIn: Bool = true, servers: [GatewayPairedServer] = [gordon],
+         remoteViewData: any RemoteDataSubscribing = GatewayRemoteData.shared) {
         let defaults = testDefaults.defaults
         defaults.set(optIn, forKey: SettingsPreference.remoteTerminalsEnabledKey)
         defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
         let flags = explicitFlags ?? FeatureFlags(sharedProjectImages: false, remoteTerminals: flag)
         let pane = PaneRuntime(tabs: [TabRuntime(workingDirectory: folder, hostBridgeFactory: .disabled)])
-        store = AppStateStore(sessions: [SessionRuntime(tree: SplitTree(root: .leaf(pane)))], preferences: defaults, featureFlags: flags)
+        store = AppStateStore(sessions: [SessionRuntime(tree: SplitTree(root: .leaf(pane)))], preferences: defaults, featureFlags: flags, remoteViewData: remoteViewData)
         store.isBattyActiveProvider = { false }
         let directory = RemoteServerDirectory(calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x", defaults: TestDefaults().defaults)
         directory.replace(with: servers)

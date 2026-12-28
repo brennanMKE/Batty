@@ -26,10 +26,11 @@ import GhosttyTerminal
 /// on Ghostty itself.
 ///
 /// Behavioral implication: while these polyfills are in effect, libghostty
-/// never reports a busy shell. `TabRuntime.needsConfirmClose` still asks
-/// (Cmd-W) or refuses (CLI/MCP) for a Tab running a command Batty tracks
-/// (`-c` / `--wait`, #0779), but a command typed by hand in the shell, such
-/// as `sleep 30`, closes silently.
+/// never reports a busy shell. `TabRuntime.needsConfirmClose`, by which the
+/// CLI and MCP refuse a close and the window and quit questions count, sees
+/// only a command Batty tracks (`-c` / `--wait`, #0779). Closing a Tab or
+/// Session in the app also notices a program typed by hand
+/// (`TabRuntime.localActivity`), from the process table.
 ///
 /// Remove this file once the fork exposes the real properties. Building
 /// against a future fork that declares `needsConfirmClose` /

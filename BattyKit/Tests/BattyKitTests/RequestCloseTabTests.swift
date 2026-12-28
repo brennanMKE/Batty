@@ -8,10 +8,10 @@ import Testing
 struct RequestCloseTabTests {
 
     // TerminalViewState+Polyfill.swift hard-codes the terminal's own
-    // needsConfirmClose to `false`, so a shell Tab here is always idle. The
-    // busy path is driven either by TabRuntime.needsConfirmCloseOverride
-    // (#0398) or by a Batty-tracked command in its `.running` phase, which
-    // TabRuntime.needsConfirmClose also counts.
+    // needsConfirmClose to `false`, and a Tab here never starts a shell, so it
+    // is idle. The busy path is driven by TabRuntime.needsConfirmCloseOverride
+    // (#0398), by a Batty-tracked command in its `.running` phase, or by a
+    // process table with a typed program (`TypedProgram`).
 
     @Test func requestCloseTabOnIdleTabClosesImmediately() {
         let store = AppStateStore()
@@ -53,10 +53,9 @@ struct RequestCloseTabTests {
             return
         }
         #expect(tabID == target.id)
-        // #0398 review round 1, N1: pins the dialog message too — a fresh
-        // TabRuntime's terminal.title is "" (no live surface), which
-        // Self.runningLabel(for:) maps to "A process".
-        #expect(store.pendingCloseRequest?.message == "A process is still running. Closing this tab will end it.")
+        // #0398 review round 1, N1: pins the message too. The override
+        // names no program.
+        #expect(store.pendingCloseRequest?.message == "A process is still running. Closing the Tab ends it.")
     }
 
     @Test func requestCloseFocusedTabRoutesThroughTheCascade() {
@@ -213,7 +212,7 @@ struct RequestCloseTabTests {
         // this pins the "N of M" message branch specifically, distinct
         // from the "all of these tabs" branch that fires when every
         // victim is busy.
-        #expect(store.pendingCloseRequest?.message == "1 of the 2 tabs about to close are running processes.")
+        #expect(store.pendingCloseRequest?.message == "1 terminal is still running a program. Closing ends it.")
     }
 
     @Test func confirmPendingCloseSingleTabClosesAndClears() {
@@ -317,5 +316,142 @@ struct RequestCloseTabTests {
 
         #expect(!pane.tabs.contains { $0.id == target.id })
         #expect(store.pendingCloseRequest == nil)
+    }
+
+    // MARK: - Programs typed into the shell
+
+    private let testDefaults = TestDefaults()
+
+    /// A Session whose first Tab stays idle, with `tabs` after it.
+    private func store(with tabs: [TabRuntime]) -> AppStateStore {
+        let idle = TabRuntime(hostBridgeFactory: .disabled)
+        let session = SessionRuntime(title: "Target", tree: SplitTree(root: .leaf(PaneRuntime(tabs: [idle] + tabs))))
+        let store = AppStateStore(sessions: [session], preferences: testDefaults.defaults)
+        store.isBattyActiveProvider = { false }
+        store.addSession(title: "Other")
+        return store
+    }
+
+    @Test func aTypedProgramAsksAndNamesItself() throws {
+        let tab = TypedProgram.tab(program: "vim")
+        tab.titleOverride = "notes"
+        let store = store(with: [tab])
+        store.requestCloseTab(id: tab.id)
+        #expect(store.sessions[0].tree.allPanes[0].tabs.contains { $0 === tab })
+        let request = try #require(store.pendingCloseRequest)
+        #expect(request.kind == .singleTab(tabID: tab.id))
+        #expect(request.title == "Close “notes”?")
+        #expect(request.message == "“vim” is still running. Closing the Tab ends it.")
+        #expect(request.confirmTitle == "End Terminal")
+        store.requestCloseTab(id: tab.id)
+        #expect(store.pendingCloseRequest?.id == request.id, "a second ⌘W put a new question in place of the first")
+        store.windows[0].cancelPendingClose()
+        #expect(store.sessions[0].tree.allPanes[0].tabs.contains { $0 === tab })
+        store.requestCloseTab(id: tab.id)
+        store.windows[0].confirmPendingClose()
+        #expect(!store.sessions[0].tree.allPanes[0].tabs.contains { $0 === tab })
+    }
+
+    @Test func aTrackedCommandIsNamed() throws {
+        let store = AppStateStore()
+        let target = store.sessions[0].tree.allPanes[0].addTab(command: "make watch")
+        target.startWrappedCommand()
+        store.requestCloseTab(id: target.id)
+        #expect(store.pendingCloseRequest?.message == "“make watch” is still running. Closing the Tab ends it.")
+    }
+
+    @Test func unknownAsks() throws {
+        let tab = TypedProgram.tab(program: "vim")
+        TypedProgram.table(of: tab).records[FakeProcessTable.jobLeader] = nil
+        let store = store(with: [tab])
+        store.requestCloseTab(id: tab.id)
+        #expect(store.sessions[0].tree.allPanes[0].tabs.contains { $0 === tab })
+        #expect(store.pendingCloseRequest?.message == "Batty couldn't tell whether something is running. Closing the Tab ends it.")
+        store.windows[0].cancelPendingClose()
+        store.windows[0].requestRemoveSession(id: store.sessions[0].id, endsRemote: true)
+        #expect(store.pendingCloseRequest?.message == "1 terminal may still be running a program. Closing ends it.")
+        store.windows[0].cancelPendingClose()
+        let pane = store.sessions[0].tree.allPanes[0]
+        store.requestCloseOtherTabs(paneID: pane.id, keepingTabID: pane.tabs[0].id)
+        #expect(store.pendingCloseRequest?.message == "1 terminal may still be running a program. Closing ends it.")
+    }
+
+    @Test func aShellAtItsPromptClosesAtOnce() {
+        let tab = TypedProgram.tab(program: nil)
+        let store = store(with: [tab])
+        store.requestCloseTab(id: tab.id)
+        #expect(store.pendingCloseRequest == nil)
+        #expect(!store.sessions[0].tree.allPanes[0].tabs.contains { $0 === tab })
+    }
+
+    @Test func closeOtherTabsCountsTypedPrograms() {
+        let busy = TypedProgram.tab(program: "vim")
+        let store = store(with: [busy, TypedProgram.tab(program: nil)])
+        let pane = store.sessions[0].tree.allPanes[0]
+        store.requestCloseOtherTabs(paneID: pane.id, keepingTabID: pane.tabs[0].id)
+        #expect(pane.tabs.count == 3)
+        #expect(store.pendingCloseRequest?.message == "1 terminal is still running a program. Closing ends it.")
+        store.windows[0].cancelPendingClose()
+        TypedProgram.table(of: busy).setForeground(FakeProcessTable.shell)
+        store.requestCloseOtherTabs(paneID: pane.id, keepingTabID: pane.tabs[0].id)
+        #expect(store.pendingCloseRequest == nil && pane.tabs.count == 1)
+    }
+
+    @Test func closeSessionCountsTypedPrograms() {
+        let busy = [TypedProgram.tab(program: "vim"), TypedProgram.tab(program: "make")]
+        let store = store(with: busy)
+        let id = store.sessions[0].id
+        store.windows[0].requestRemoveSession(id: id, endsRemote: true)
+        #expect(store.pendingCloseRequest?.kind == .session(sessionID: id))
+        #expect(store.pendingCloseRequest?.message == "2 terminals are still running programs. Closing ends them.")
+        store.windows[0].cancelPendingClose()
+        for tab in busy { TypedProgram.table(of: tab).setForeground(FakeProcessTable.shell) }
+        store.windows[0].requestRemoveSession(id: id, endsRemote: true)
+        #expect(store.pendingCloseRequest == nil && !store.sessions.contains { $0.id == id })
+    }
+
+    @Test func aRemoteTabIsNeverSaidToEnd() {
+        let spec = RemoteTabSpec(server: RemoteServerRef(pin: "aa", name: "mini"), request: .attach(terminalID: "t1", role: .controller), channel: FakeRemoteChannel(), clock: TestClock())
+        let tab = TabRuntime(remote: spec)
+        tab.needsConfirmCloseOverride = true
+        let store = store(with: [tab])
+        store.requestCloseTab(id: tab.id)
+        #expect(store.pendingCloseRequest == nil)
+        #expect(!store.sessions[0].tree.allPanes[0].tabs.contains { $0 === tab })
+    }
+
+    @Test func aQuestionGoesWithItsTab() {
+        let tab = TypedProgram.tab(program: "vim")
+        let other = TypedProgram.tab(program: "make")
+        let store = store(with: [tab, other])
+        let pane = store.sessions[0].tree.allPanes[0]
+        store.requestCloseTab(id: tab.id)
+        store.closeTab(id: other.id)
+        #expect(store.pendingCloseRequest != nil, "another Tab's end answered the question")
+        store.closeTab(id: tab.id)
+        #expect(store.pendingCloseRequest == nil)
+
+        pane.tabs[0].needsConfirmCloseOverride = true
+        let session = store.sessions[0].id
+        store.windows[0].requestRemoveSession(id: session, endsRemote: true)
+        #expect(store.pendingCloseRequest != nil)
+        #expect(store.closePane(id: pane.id, force: true) == .closed)
+        #expect(store.pendingCloseRequest == nil)
+    }
+
+    @Test func aQuestionAboutOtherTabsGoesWithThem() {
+        let tab = TypedProgram.tab(program: "vim")
+        let store = store(with: [tab])
+        let pane = store.sessions[0].tree.allPanes[0]
+        store.requestCloseOtherTabs(paneID: pane.id, keepingTabID: pane.tabs[0].id)
+        #expect(store.pendingCloseRequest != nil)
+        store.closeTab(id: tab.id)
+        #expect(store.pendingCloseRequest == nil)
+    }
+
+    @Test func returnEndsNothing() throws {
+        let request = try #require(PendingCloseRequest.closing(tabID: UUID(), title: "notes", activity: .running(program: "vim")))
+        let placements = CloseQuestionSheet(request: request, onConfirm: {}, onCancel: {}).buttons.placements
+        #expect(placements == [.init(slot: .cancel, key: .cancelAction), .init(slot: .confirm, key: .none)])
     }
 }

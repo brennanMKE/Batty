@@ -264,8 +264,9 @@ public final class TabRuntime: Identifiable {
     private var pendingNotification: (message: String?, at: Date)?
 
     /// Testability hook only (`internal`, reached via `@testable import` in
-    /// `BattyKitTests`): forces ``needsConfirmClose`` without a live
-    /// libghostty surface or a tracked command (#0398). `nil` (every
+    /// `BattyKitTests`): forces ``needsConfirmClose``, and what a close
+    /// in the app asks by, without a live libghostty surface or a tracked
+    /// command (#0398). `nil` (every
     /// production `TabRuntime`) falls through to the real predicate.
     @ObservationIgnored
     var needsConfirmCloseOverride: Bool?
@@ -980,15 +981,14 @@ public final class TabRuntime: Identifiable {
         terminal.controller.setTerminalConfiguration(configuration)
     }
 
-    /// Whether closing this Tab would end a live process, so a close must
-    /// ask (GUI) or be refused (CLI/MCP without force). The single choke
-    /// point every close-confirmation call site reads (#0398). Live today
-    /// only for a command Batty tracks (`-c` or `--wait`) while it runs, or
-    /// may run in a helper that hasn't answered (#0779);
-    /// `terminal.needsConfirmClose` is still stubbed `false` by
-    /// `TerminalViewState+Polyfill.swift`, so a command typed by hand in
-    /// the shell is not detected. `.pending` doesn't count: no process
-    /// exists yet, and a never-viewed Tab may never mount one.
+    /// Whether a command that Batty tracks (`-c` or `--wait`) runs in this Tab,
+    /// or may run in a helper that hasn't answered (#0779). The CLI and MCP
+    /// refuse a close by it without force, and the window and quit questions
+    /// count by it. It doesn't see a program typed into the shell, since
+    /// `terminal.needsConfirmClose` is a stub (`TerminalViewState+Polyfill.swift`);
+    /// the closes in the app ask by ``localActivity`` instead.
+    /// `.pending` doesn't count: no process exists yet, and a never-viewed Tab
+    /// may never mount one.
     public var needsConfirmClose: Bool {
         needsConfirmCloseOverride ?? (terminal.needsConfirmClose || commandRun.mayBeRunning)
     }

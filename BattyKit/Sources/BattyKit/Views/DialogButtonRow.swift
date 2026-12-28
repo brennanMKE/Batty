@@ -52,13 +52,14 @@ nonisolated enum DialogButtonRowLayout {
         hasAlternative: Bool,
         hasCancel: Bool,
         hasConfirm: Bool,
-        confirmIsDefault: Bool
+        confirmIsDefault: Bool,
+        alternativeIsDefault: Bool = false
     ) -> [Placement] {
         var placements: [Placement] = []
-        if hasAlternative { placements.append(Placement(slot: .alternative, key: .none)) }
+        if hasAlternative { placements.append(Placement(slot: .alternative, key: alternativeIsDefault ? .defaultAction : .none)) }
         if hasCancel { placements.append(Placement(slot: .cancel, key: .cancelAction)) }
         if hasConfirm {
-            placements.append(Placement(slot: .confirm, key: confirmIsDefault ? .defaultAction : .none))
+            placements.append(Placement(slot: .confirm, key: confirmIsDefault && !alternativeIsDefault ? .defaultAction : .none))
         }
         return placements
     }
@@ -76,6 +77,7 @@ struct DialogButtonRow<Leading: View>: View {
     private let cancel: DialogButton?
     private let alternative: DialogButton?
     private let confirmIsDefault: Bool
+    private let alternativeIsDefault: Bool
     private let style: Style
     private let leading: Leading
 
@@ -84,6 +86,7 @@ struct DialogButtonRow<Leading: View>: View {
         cancel: DialogButton?,
         alternative: DialogButton? = nil,
         confirmIsDefault: Bool = true,
+        alternativeIsDefault: Bool = false,
         style: Style = .inline,
         @ViewBuilder leading: () -> Leading
     ) {
@@ -91,6 +94,7 @@ struct DialogButtonRow<Leading: View>: View {
         self.cancel = cancel
         self.alternative = alternative
         self.confirmIsDefault = confirmIsDefault
+        self.alternativeIsDefault = alternativeIsDefault
         self.style = style
         self.leading = leading()
     }
@@ -110,12 +114,13 @@ struct DialogButtonRow<Leading: View>: View {
         .padding(.vertical, style == .bar ? 12 : 0)
     }
 
-    private var placements: [DialogButtonRowLayout.Placement] {
+    var placements: [DialogButtonRowLayout.Placement] {
         DialogButtonRowLayout.placements(
             hasAlternative: alternative != nil,
             hasCancel: cancel != nil,
             hasConfirm: confirm != nil,
-            confirmIsDefault: confirmIsDefault
+            confirmIsDefault: confirmIsDefault,
+            alternativeIsDefault: alternativeIsDefault
         )
     }
 
@@ -146,6 +151,7 @@ extension DialogButtonRow where Leading == EmptyView {
         cancel: DialogButton?,
         alternative: DialogButton? = nil,
         confirmIsDefault: Bool = true,
+        alternativeIsDefault: Bool = false,
         style: Style = .inline
     ) {
         self.init(
@@ -153,6 +159,7 @@ extension DialogButtonRow where Leading == EmptyView {
             cancel: cancel,
             alternative: alternative,
             confirmIsDefault: confirmIsDefault,
+            alternativeIsDefault: alternativeIsDefault,
             style: style,
             leading: { EmptyView() }
         )

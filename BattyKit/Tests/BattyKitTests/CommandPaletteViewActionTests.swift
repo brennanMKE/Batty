@@ -445,7 +445,7 @@ struct CommandPaletteViewActionTests {
     }
 
     @Test func dispatchEndRemoteTerminalAsksWhenOthersAttached() async throws {
-        let f = RemoteCreateFixture()
+        let f = RemoteCreateFixture(remoteViewData: FakeRemoteData.inFront())
         defer { f.tearDown() }
         let channel = FakeRemoteChannel()
         channel.reply(RemoteFinishing.listing(RemoteFinishing.info(observers: 1, controller: "This Mac")))
@@ -466,7 +466,8 @@ struct CommandPaletteViewActionTests {
         var view = CommandPaletteView(isPresented: .constant(true), store: f.store)
         view.remoteMenuState = { f.store.remoteMenuState() }
         let end = try #require(view.allCommands.first { $0.id == "remote.end" })
-        #expect(end.keyHint == ShortcutsStore.shared.binding(for: .endRemoteTerminal).displayString)
+        let key = ShortcutsStore.shared.binding(for: .endRemoteTerminal)
+        #expect(end.keyHint == (key.isUnbound ? nil : key.displayString))
     }
 
     @Test func reconnectLastPaletteEntryOnlyAfterClose() async throws {

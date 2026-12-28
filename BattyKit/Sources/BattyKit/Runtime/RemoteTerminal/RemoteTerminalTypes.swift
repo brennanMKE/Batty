@@ -619,8 +619,34 @@ public nonisolated enum RemoteTabStatusText {
     }
 
     /// The remote chip's close button tooltip while the terminal runs.
-    public static func closeHelp(server: String) -> String {
-        String(localized: "Close Tab. The remote terminal keeps running on \(server).")
+    static func closeHelp(_ effect: RemoteCloseEffect, server: String) -> String {
+        switch effect {
+        case .ends: String(localized: "Close Tab. Ends the terminal on \(server).")
+        case .disconnects: String(localized: "Disconnect. The terminal keeps running on \(server).")
+        case .onlyCloses: String(localized: "Close Tab. The remote terminal keeps running on \(server).")
+        }
+    }
+
+    static var closing: String { String(localized: "Closing\u{2026}", comment: "Tooltip of a remote Tab whose terminal is being ended") }
+
+    static func notEndedUsedElsewhere(server: String) -> String {
+        String(localized: "The terminal wasn\u{2019}t ended: something else on \(server) uses it now.")
+    }
+
+    static func notEndedCouldNotCheck(server: String) -> String {
+        String(localized: "The terminal wasn\u{2019}t ended: Batty couldn\u{2019}t check who uses it on \(server).")
+    }
+
+    static func notEndedCouldNotTell(server: String) -> String {
+        String(localized: "The terminal wasn\u{2019}t ended: Batty couldn\u{2019}t tell whether a program is running in it on \(server).")
+    }
+
+    static func notEndedProgramRuns(server: String) -> String {
+        String(localized: "The terminal wasn\u{2019}t ended: a program is running in it on \(server) now.")
+    }
+
+    static func endNotAnswered(server: String) -> String {
+        String(localized: "\(server) didn\u{2019}t answer. The terminal may still be running, or end in a moment.")
     }
 
     static func pathCopied(server: String) -> String { String(localized: "Path on \(server) copied") }

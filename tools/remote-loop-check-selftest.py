@@ -26,7 +26,7 @@ rlc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rlc)
 
 STAND_IN = "servers,list,refused,attach,observe,detach,off"
-ASKING = "requests,changes,ask-dropped,ask-unanswered,no-client,child-request,show-ask,split,split-wait,show-unanswered"
+ASKING = "requests,changes,ask-dropped,ask-unanswered,no-client,close-keeps,child-request,show-ask,split,split-wait,show-unanswered"
 UNSHOWN = "unshown,unshown-elsewhere,unshown-ended,unshown-many,unshown-question"
 RELAUNCHED = "project-relaunch-elsewhere,project-relaunch-closed,project-relaunch-ended,project-relaunch-away"
 RUNNING = f"project-start,project-again,project-relaunch,{RELAUNCHED},project-ended,project-frozen,project-dropped,project-twice,project-elsewhere,project-ended-tab,project-detach,project-arranged,project-arranged-both,project-arranged-away,project-added,project-reconnect-held,project-end,project-end-frozen,project-commands,server-restart,project-server-restart"
@@ -364,6 +364,11 @@ def unseen():
     osc = {"id": "B1", "tabID": "T1", "source": "osc", "body": "loop needs you"}
     cli = {"id": "B2", "tabID": "T1", "source": "cli", "title": "Remote loop", "body": "nobody looked"}
     return {
+        "close-keeps": {"ids.json": ids, "open.json": {"tabID": "T1"}, "close.json": {"tabID": "T1"}, "attach.json": {"tabID": "T2"}, "attached.json": tree(["T0", "T2"]),
+                        "session-closed.json": {"sessionID": "S2"}, "after.json": tree(["T0"]), "terminated.json": {"closedTabID": None},
+                        "closed.json": mine(None, controlledHere=False), "left.json": mine(None, controlledHere=False),
+                        "server-before.json": held, "server-closed.json": info, "server-left.json": info,
+                        "events.txt": log("RemoteTerminalBridge", "live as controller (rebuild)") * 2},
         "unshown": {"ids.json": ids, "before.json": two_sessions(), "after.json": two_sessions(), "server-before.json": held, "server-after.json": held, "server-unshown.json": held,
                     "remote.json": mine(), "shell.json": {"alive": True}, "notify.json": {"exit": 0, "stdout": "{}"},
                     "early.json": {"error": "tab T1 hasn't been shown since Batty was opened"}, "bells.json": {"entries": [cli, osc]},
@@ -845,18 +850,18 @@ assert app_restarts(SCRIPT.replace("\n  drop)\n", "\n  drop)\n    second_device 
 cases += 1
 assert SCRIPT.count("holder-kept.txt") == 1 and len(re.findall(r'\n *keep_holder\n *kill -TERM "\$\w+"; trap - EXIT\n *project_over\b', SCRIPT)) == 3
 
-result = expect("a good run", good(), 0, "CHECK REMOTE: PASSED (61 scenarios; 7 not run)")
+result = expect("a good run", good(), 0, "CHECK REMOTE: PASSED (62 scenarios; 7 not run)")
 assert [s["name"] for s in result["scenarios"]] == ALL.split(",") and all(s["checks"] for s in result["scenarios"])
 assert "knownFailures" not in result
 rlc.KNOWN["half-open/answered"] = "#1"
-result = expect("a known failure", change("half-open/noticed.json", {"noticed": True, "answered": False}), 0, "CHECK REMOTE: PASSED (61 scenarios; 1 known failure, 7 not run)")
+result = expect("a known failure", change("half-open/noticed.json", {"noticed": True, "answered": False}), 0, "CHECK REMOTE: PASSED (62 scenarios; 1 known failure, 7 not run)")
 assert result["knownFailures"] == [{"check": "half-open/answered", "issue": "#1"}]
 expect("a known failure that is gone", good(), 1, "half-open/answered: expected \"a failure (#1)")
 rlc.KNOWN.clear()
 assert result["schema"] == 1 and {"name": "project", "why": "needs a click: #1251 part E, in the VM"} in result["notRun"]
 # Not a scenario of either runner, so asking for it by name is refused, until something can click.
 assert [one["why"].partition(" (")[0] for one in result["notRun"] if one["name"] == "show-several"] == ["needs a click on Allow"] and "show-several" not in FOUND
-result = expect("one scenario", good(), 0, "PASSED (1 scenario; 67 not run)", scenarios="detach")
+result = expect("one scenario", good(), 0, "PASSED (1 scenario; 68 not run)", scenarios="detach")
 assert {"name": "attach", "why": "not asked for"} in result["notRun"]
 
 # Broken expectations are FAILED.
@@ -889,7 +894,7 @@ expect("the app is gone", {**good(), "attach/meta.json": {"pidBefore": "100", "p
 expect("a crash report", change("collect/crashes.txt", "Batty Beta-1.ips\n"), 1, "collect/no-crash-report")
 
 # The scenarios with a real server.
-expect("only them", {k: v for k, v in good().items() if not k.startswith("launch/")}, 0, "PASSED (54 scenarios; 14 not run)", scenarios=REAL)
+expect("only them", {k: v for k, v in good().items() if not k.startswith("launch/")}, 0, "PASSED (55 scenarios; 14 not run)", scenarios=REAL)
 expect("a first Tab that takes no requests", change("create/events.txt", log("GatewayStreamRelay", "opening as controller at 127.0.0.1")), 1, "create/takes-requests: expected true, got false")
 expect("a freeze that nobody notices", change("half-open/noticed.json", {"noticed": False, "answered": False}), 1, "half-open/noticed: expected true, got false")
 expect("a frozen server's stream given up", change("half-open/events.txt", PATH_LOST), 1, "half-open/same-stream: expected [0, 0], got [1, 1]")
@@ -936,7 +941,7 @@ expect("a closed Tab when the server went", change("server-gone/after.json", tre
 expect("a server that left its home", change("server-gone/left.json", {"home": True, "shell": False}), 1, "server-gone/server-left")
 expect("a create without permission", change("view-only/on-server.json", belfry_list("r2", "r3")), 1, "view-only/nothing-made")
 # Requests from the program in the terminal.
-result = expect("the short run", good(), 0, "CHECK REMOTE-BETA: PASSED (1 scenario; 67 not run)", "--level", "beta", scenarios="create")
+result = expect("the short run", good(), 0, "CHECK REMOTE-BETA: PASSED (1 scenario; 68 not run)", "--level", "beta", scenarios="create")
 slow = {entry["name"] for entry in result["notRun"] if entry["why"] == "not asked for: takes two minutes, --full runs it"}
 runner = (HERE / "run-remote-loop-beta.sh").read_text()
 assert slow == set(re.search(r"^SLOW=\((.*)\)$", runner, re.M).group(1).split()), slow
@@ -976,7 +981,7 @@ def beside(folder, **more):
             "requests/list.json": told(tabs=[{"id": "T1", "title": "Tab", "workingDirectory": folder}], **more)}
 
 
-expect("the user's own words and folders", beside("/Users/admin/first/work"), 0, "PASSED (61 scenarios; ")
+expect("the user's own words and folders", beside("/Users/admin/first/work"), 0, "PASSED (62 scenarios; ")
 expect("the asking Session's folder", beside("/Users/admin"), 1, f'{NOTHING}: expected [], got ["/Users/admin"]')
 expect("the user's other Session", beside("/Users/admin/first/work", other="S8 T8 /Users/admin/Batty"), 1, NOTHING)
 expect("a second Session left without a Tab", change("requests/after.json", {"windows": [{**tree(["T0", "T1"])["windows"][0], "sessions": [
@@ -1059,6 +1064,12 @@ expect("a program that never got its answer", change("ask-unanswered/question.js
 expect("an observer that answers", change("no-client/observed.json", good()["requests/id.json"]), 1, "no-client/observed-exit-code: expected 3, got 0")
 expect("a wrong sentence", change("no-client/unshown.json", no("noClient", 3)), 1, "no-client/unshown-message")
 expect("a request sent to nobody", change("no-client/server.json", on_belfry(DONE, NOT_SENT, DONE, NOT_SENT, controlled=False)), 1, "no-client/server-saw")
+KEEPS = "close-keeps"
+expect("a close that ends the terminal", change(f"{KEEPS}/events.txt", log("RemoteTerminalBridge", "live as controller (rebuild)") * 2 + log("RemoteTerminalBridge", "terminate")), 1, f"{KEEPS}/no-end-sent")
+expect("a log without the Tab", change(f"{KEEPS}/events.txt", "nothing\n"), 1, f"{KEEPS}/logged")
+expect("a terminal that ended", change(f"{KEEPS}/left.json", mine(None, state="exited", controlledHere=False)), 1, f"{KEEPS}/left-runs")
+expect("another process", change(f"{KEEPS}/server-closed.json", {"id": "r1", "pid": 7}), 1, f"{KEEPS}/closed-same-process")
+expect("a Tab that stayed", change(f"{KEEPS}/after.json", tree(["T0", "T2"])), 1, f"{KEEPS}/tabs-closed")
 expect("no answer after coming back", change("no-client/back.json", NOBODY), 1, "no-client/back-exit-code")
 expect("a child that its parent's Tab answers", change("child-request/unshown.json", good()["requests/id.json"]), 1, "child-request/unshown-exit-code: expected 3, got 0")
 expect("a parent with the child's Tab", change("child-request/parent.json", ran({**WHERE, "tabID": "T2"})), 1, "child-request/parent")
@@ -1235,7 +1246,7 @@ expect("counted without needing you", change(f"{Y}/icon.txt", icon(ASKS, (2, 0, 
 expect("an ended one still counts", change(f"{Y}/icon.txt", icon(ASKS, CALM, ASKS)), 1, f"{Y}/ended-is-out")
 expect("an ended one listed", change(f"{Y}/icon.txt", icon(ASKS, CALM, ASKS, (2, 0, "plain"))), 1, f"{Y}/ended-is-out")
 expect("asked once more by itself", change(f"{A}/icon.txt", icon(ALONE, ALONE_ASKS, ALONE, ALONE_ASKS)), 1, f"{A}/nothing-else")
-result = expect("a line that came late", change(f"{Y}/icon.txt", icon(CALM, ASKS, CALM, ASKS, CALM)), 0, "PASSED (61 scenarios; ")
+result = expect("a line that came late", change(f"{Y}/icon.txt", icon(CALM, ASKS, CALM, ASKS, CALM)), 0, "PASSED (62 scenarios; ")
 expect("orange for an agent's terminal", change(f"{A}/icon.txt", icon(ALONE, ALONE_ASKS, (0, 0, "warning"), ALONE)), 1, f"{A}/never-orange")
 expect("orange", change(f"{Y}/icon.txt", icon(ASKS, CALM, ASKS, (1, 0, "warning"), CALM)), 1, f"{Y}/never-orange")
 for name in (Y, A):
@@ -1464,7 +1475,7 @@ earlier = [{"id": f"old-{name}", "description": name, "labels": {"batty.project"
 for name, stem in ((WAITED, "remote"), (NEW, "remote-added")):
     files = good()
     files[f"{name}/{stem}.json"]["terminals"] = [*earlier, *files[f"{name}/{stem}.json"]["terminals"], *earlier]
-    expect("another Project's ended terminals", files, 0, "PASSED (61 scenarios; ")
+    expect("another Project's ended terminals", files, 0, "PASSED (62 scenarios; ")
 own = terms(SHELLS, start=None)
 expect("a detach that ends a terminal", change(f"{DETACH}/server-detached-run.json", ran_there(terms(SHELLS, start=None, Tests=0))[0]), 1, f"{DETACH}/server-detached-running: expected 3, got 2")
 expect("a detach that keeps control", change(f"{DETACH}/detached-run.json", ran_there(own, connected=1)[0]), 1, f"{DETACH}/control-is-free")
@@ -1552,7 +1563,7 @@ expect("a Tab lost while the server was away", change(f"{AWAY}/away-again-list.j
 expect("a Tab that watches for good", change(f"{AWAY}/remote-back.json", in_batty(terms(SHELLS), ("t1",))), 1, f"{AWAY}/control-comes-back")
 expect("a server that stood still too briefly", change(f"{AWAY}/froze.json", {"seconds": 30.0, "terminal": "t1"}), 1, f"{AWAY}/froze-long-enough")
 
-result = expect("no server", good(), 2, "ERROR (pairing failed; 61 not run)", "--step-error", "server=pairing failed")
+result = expect("no server", good(), 2, "ERROR (pairing failed; 62 not run)", "--step-error", "server=pairing failed")
 assert [s["name"] for s in result["scenarios"]] == STAND_IN.split(",") and {"name": "drop", "why": "the step before it stopped: server"} in result["notRun"]
 expect("no server, and a failure before it", {**good(), "servers/servers.json": extra}, 1, "servers/count", "--step-error", "server=pairing failed")
 
@@ -1580,7 +1591,7 @@ expect("not finished", change("observe/meta.json", {"done": False}), 2, "observe
 expect("no launch", change("launch/app.json", None), 2, "launch/app.json is missing")
 expect("no crash list", change("collect/crashes.txt", None), 2, "collect/crashes.txt is missing")
 expect("a step that stopped", good(), 2, "ERROR (attach: timeout: x has a controller", "--step-error", "attach=timeout: x has a controller")
-result = expect("a run that stopped", {}, 2, "ERROR (setup build: exit 65; 68 not run)", "--error", "setup build: exit 65")
+result = expect("a run that stopped", {}, 2, "ERROR (setup build: exit 65; 69 not run)", "--error", "setup build: exit 65")
 assert result["scenarios"] == [] and result["errors"] == ["setup build: exit 65"]
 expect("FAILED outranks ERROR", {**change("servers/servers.json", extra), "list/list.json": ""}, 1, "error in \"list: ")
 
@@ -1651,10 +1662,10 @@ def older(*names, capabilities=("testServer.handoff",), pids=("300", "300")):
     return files
 
 
-result = expect("an older Belfry", older(R), 2, f"CHECK REMOTE: ERROR (nothing was tested: {R}: this Belfry can't; 68 not run)", scenarios=R)
+result = expect("an older Belfry", older(R), 2, f"CHECK REMOTE: ERROR (nothing was tested: {R}: this Belfry can't; 69 not run)", scenarios=R)
 assert result["notRun"][0] == {"name": R, "why": "this Belfry can't", "asked": True} and not result["scenarios"]
 expect("an older Belfry, both", older(R, PR), 2, "nothing was tested", scenarios=f"{R},{PR}")
-result = expect("an older Belfry, and another scenario", older(R), 0, "PASSED (1 scenario; 67 not run)", scenarios=f"create,{R}")
+result = expect("an older Belfry, and another scenario", older(R), 0, "PASSED (1 scenario; 68 not run)", scenarios=f"create,{R}")
 assert [one["name"] for one in result["scenarios"]] == ["create"] and [one["name"] for one in result["notRun"] if one.get("asked")] == [R]
 expect("left out, though the server can do it", older(R, capabilities=("testServer.restart",)), 2, f"{R} didn't run, though the server lists what it needs", scenarios=f"create,{R}")
 expect("left out, and the app restarted", older(R, pids=("300", "301")), 2, "isn't the one from before", scenarios=f"create,{R}")

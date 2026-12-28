@@ -1721,7 +1721,7 @@ recover() {  # recover <scenario>
 }
 
 real_scenario() {
-  local term tab dir since pid child child_tab child_dir limit seen back icon_from
+  local term tab dir since pid child child_tab child_dir limit seen back icon_from front_tab pane
   mark
   case "$1" in
   create)
@@ -1947,6 +1947,37 @@ print(next(w["selectedSessionID"] for w in json.load(open(sys.argv[1]))["windows
     wait_mine 20 controlled
     inside back "$dir" id --json
     record close-again tab close --tab "$tab" --json
+    drop_terminal ;;
+  close-keeps)
+    # What an agent may close never ends a terminal (#1331), also one that ⌘W would end.
+    new_terminal "kept-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+    wait_mine 20 mine
+    unshown_front
+    record_belfry server-before info "$term" --json
+    record close tab close --tab "$tab" --json
+    wait_detached closed
+    record_belfry server-closed info "$term" --json
+    # Again in the Session made here, so that no other one is closed.
+    pane=$(/usr/bin/python3 -I -c 'import json, sys
+def panes(node):
+    if isinstance(node, dict):
+        if isinstance(node.get("tabs"), list): yield node
+        else: node = list(node.values())
+    if isinstance(node, list):
+        for one in node: yield from panes(one)
+print(next((p["id"] for p in panes(json.load(open(sys.argv[1]))["windows"]) if sys.argv[2] in [t["id"] for t in p["tabs"]]), ""))' "$D/front.json" "$front_tab")
+    [[ -n "$pane" ]] || err "the second Session has no Pane"
+    record attach remote attach "$term" --pane "$pane" --json
+    tab=$(field attach tabID)
+    [[ -n "$tab" ]] || return 0
+    opened "$tab"
+    wait_mine 20 again
+    record attached list --json
+    record session-closed session close --session "$(field ids front)" --json
+    wait_detached left
+    record after list --json
+    record_belfry server-left info "$term" --json
+    events "$term" > "$D/events.txt"
     drop_terminal ;;
   child-request)
     main_terminal

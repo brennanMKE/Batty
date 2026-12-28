@@ -154,7 +154,8 @@ extension AppStateStore {
     func detachProject(sessionID: UUID) {
         guard let window = windowOwning(sessionID: sessionID) else { return }
         logger.notice("detach session \(sessionID, privacy: .public)")
-        window.requestRemoveSession(id: sessionID)
+        // The Project can have ended while the menu was open. Still nothing ends there.
+        window.requestRemoveSession(id: sessionID, endsRemote: false)
     }
 
     /// The name of the Project that `session` shows, also when it isn't saved here.

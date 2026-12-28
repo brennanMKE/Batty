@@ -133,7 +133,7 @@ A few combos aren't customizable because they're positional or follow system con
 
 Batty's shortcuts fire regardless of which view has keyboard focus — terminal, sidebar, tab strip, popover, bell feed. The app watches key events at the application level before they reach the menu bar or any individual view.
 
-That's why `Cmd-N` inside a busy terminal creates a new session instead of being sent to the shell, and why `Cmd-W` closes the active tab even when you're typing into `vim`. Remap an action away from its default and the original combo falls back to whatever AppKit would normally do with it.
+That's why `Cmd-N` inside a busy terminal creates a new session instead of being sent to the shell, and why `Cmd-W` works on the active tab even when you're typing into `vim`. Batty then asks before it ends `vim` ([When a program runs](04-tabs.md)). Remap an action away from its default and the original combo falls back to whatever AppKit would normally do with it.
 
 Batty's session, pane and tab shortcuts only act on the window you are looking at. With Settings or Help in front, `Cmd-N`, `Cmd-T`, `Cmd-D`, the pane and tab moves and `Shift-Cmd-X` do nothing rather than changing a session in a window behind it. `Cmd-W` closes Settings or Help, and `Cmd-V` pastes into a Settings text field if one is focused.
 

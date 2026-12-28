@@ -174,7 +174,7 @@ final class HostRestoreCoordinator {
         Self.tellCommands(list, store: store)
         guard let list else {
             logger.notice("restore: helper unavailable; \(order.count, privacy: .public) restored tabs start fresh")
-            for id in order { pending[id]?.resolveRestore(.fresh) }
+            for id in order { pending[id]?.resolveRestore(.fresh, isAnswered: false) }
             if layoutWasDamaged { store.recordLayoutProblem(recoveredCount: 0) }
             return
         }

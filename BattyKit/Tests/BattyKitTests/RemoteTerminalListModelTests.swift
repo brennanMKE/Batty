@@ -242,13 +242,6 @@ struct RemoteTerminalListModelTests {
         #expect(rows.first?.actions.isEmpty == true)
     }
 
-    @Test func endActionTitleAsksOnlyWhenOthersAreAttached() {
-        let alone = RemoteTerminalListModel.row(Self.terminal("t"), server: Self.gordon, access: access(["controlOwn"]), open: [], now: Self.now)
-        #expect(alone.title(for: .endRemoteTerminal) == "End Remote Terminal")
-        let watched = RemoteTerminalListModel.row(Self.terminal("t", observers: 1), server: Self.gordon, access: access(["controlOwn"]), open: [], now: Self.now)
-        #expect(watched.title(for: .endRemoteTerminal) == "End Remote Terminal\u{2026}")
-    }
-
     @Test func controlAttachesAsControllerAndCloses() async throws {
         let f = RemoteRegistryFixture()
         defer { f.tearDown() }

@@ -62,9 +62,9 @@ struct ShortcutSectionTests {
             "remindMe", "toggleReminders", "toggleSidebarStyle", "jumpToLatestBell",
             "newRemoteTerminal", "createRemoteTerminal", "newLocalTab",
             "takeControl", "observeOnly", "retryRemoteTab", "forgetRemoteTerminal",
-            "endRemoteTerminal", "reconnectLastRemoteTerminal", "toggleRemoteTerminals", "switchSession",
+            "endRemoteTerminal", "reconnectLastRemoteTerminal", "toggleRemoteTerminals", "disconnectRemoteTab", "switchSession",
         ]
-        #expect(expected.count == 48)
+        #expect(expected.count == 49)
         #expect(Set(ShortcutAction.allCases.map(\.rawValue)) == expected)
     }
 
@@ -82,7 +82,7 @@ struct ShortcutSectionTests {
     }
 
     @Test func onlyTheRemoteActionsAreGated() {
-        let remote: Set<ShortcutAction> = [.newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals]
+        let remote: Set<ShortcutAction> = [.newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals, .disconnectRemoteTab]
         for action in ShortcutAction.allCases {
             #expect(action.gate == (remote.contains(action) ? .remoteTerminals : nil), "\(action.rawValue)")
         }
@@ -93,7 +93,7 @@ struct ShortcutSectionTests {
         #expect(ShortcutAction.newLocalTab.gate == .remoteTerminals)
         #expect(ShortcutAction.newLocalTab.section == .tabs)
         #expect(!ShortcutAction.dispatches(.newLocalTab, isOpen: { _ in false }))
-        #expect(Array(ShortcutAction.allCases.suffix(9)) == [.newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals, .switchSession], "raw values are append-only")
+        #expect(Array(ShortcutAction.allCases.suffix(10)) == [.newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals, .disconnectRemoteTab, .switchSession], "raw values are append-only")
     }
 
     @Test func toggleRemoteTerminalsIsGatedAndDefaultsToCmdU() {
@@ -125,11 +125,11 @@ struct ShortcutSectionTests {
         #expect(ShortcutAction.retryRemoteTab.displayName == "Try Again")
         #expect(ShortcutAction.forgetRemoteTerminal.displayName == "Forget")
         let tabs = ShortcutSection.tabs.actions
-        #expect(Array(tabs.suffix(6)) == [.takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal])
+        #expect(Array(tabs.suffix(7)) == [.takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .disconnectRemoteTab, .endRemoteTerminal, .reconnectLastRemoteTerminal])
     }
 
-    @Test func endAndReconnectLastAreGatedTabsActions() {
-        for action in [ShortcutAction.endRemoteTerminal, .reconnectLastRemoteTerminal] {
+    @Test func disconnectEndAndReconnectLastAreGatedTabsActions() {
+        for action in [ShortcutAction.disconnectRemoteTab, .endRemoteTerminal, .reconnectLastRemoteTerminal] {
             #expect(action.gate == .remoteTerminals)
             #expect(action.section == .tabs)
             #expect(!action.dispatchesWhileGateClosed)

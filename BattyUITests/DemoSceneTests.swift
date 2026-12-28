@@ -468,9 +468,13 @@ nonisolated final class DemoSceneTests: ProjectsUITestCase {
         BattyUITestHarness.sessionRow(named: current, in: app).rightClick()
         let close = app.menuItems.matching(NSPredicate(format: "title == 'Close'")).allElementsBoundByIndex.first { $0.isHittable }
         try XCTUnwrap(close, "no Close in the Session menu").click()
+        // `npm run dev` still runs in it.
+        let confirm = app.buttons["close-question.confirm"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "closing the Session didn't ask about npm run dev")
+        beat(0.8)
+        confirm.click()
         XCTAssertNotNil(BattyCLI.waitForTopology { $0.session(sessionID) == nil }, "the Session did not close")
-        XCTAssertEqual(app.sheets.count, 0, "closing the Session asked first")
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'still running'")).firstMatch.exists, "closing the Session asked first")
+        XCTAssertEqual(app.sheets.count, 0, "the question stayed up")
         beat(1.2)
         mark("free", "speedStart")
         BattyCLI.runExpectingSuccess(["project", "edit", "Acme Web", "--startup-command", "npm run dev", "--startup-command", "git status -sb", "--startup-command", "npm test -- --watch"])

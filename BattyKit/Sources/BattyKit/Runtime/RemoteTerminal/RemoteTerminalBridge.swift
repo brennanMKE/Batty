@@ -549,6 +549,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var keepsRecord = false
     /// The user ended the terminal, in this Tab or elsewhere in this app.
     private var endAsked = false
+    private var serverEndTask: Task<Result<Void, GatewayCallError>, Never>?
     /// The server said that the terminal is over, and this Tab hasn't been
     /// looked at since, so `connection` doesn't say it yet. A stream that goes
     /// live, or a new terminal, proves it wrong or out of date.
@@ -598,6 +599,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     var pendingHeldRelease: Task<Void, Never>? { lock.withLock { heldFallback } }
     /// The forget `close()` started, nil when it sent none, so tests can await it.
     var closeForget: Task<Void, Never>? { lock.withLock { closeForgetTask } }
+    /// The last end that was sent to the server; nil when none was.
+    var serverEnd: Task<Result<Void, GatewayCallError>, Never>? { lock.withLock { serverEndTask } }
     var pendingRunJoin: Task<Void, Never>? { lock.withLock { runJoinTask } }
     /// The last description update started, so tests can await it.
     var pendingDescriptionUpdate: Task<Void, Never>? { lock.withLock { descriptionTask } }
@@ -717,6 +720,12 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     private var isAgreedLocked: Bool {
         terminalID != nil && agreedTerminalID == terminalID
     }
+
+    /// The user allowed a program's request to open this Tab for its terminal.
+    var isAgreed: Bool { lock.withLock { isAgreedLocked } }
+
+    /// Grows with each key or paste sent to the terminal, whoever sent it.
+    var typedSequence: UInt64 { lock.withLock { lastTypedSeq } }
 
     /// Under the lock: whether events of stream `generation` still apply.
     private func isCurrentLocked(_ generation: Int?) -> Bool {
@@ -4046,18 +4055,30 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     }
 
     /// Ends the terminal on the server; its `exited` then closes the Tab.
-    func endOnServer() async -> Result<Void, GatewayCallError> {
-        guard let terminalID = lock.withLock({ terminalID }) else { return .failure(.other("The terminal isn't known yet.")) }
-        logger.notice("\(self.logLabel, privacy: .public) terminate")
+    /// `serverEnd` is set before this returns, so without one nothing was or
+    /// will be sent. With `only`, nothing is sent when the Tab has another
+    /// terminal by now.
+    @discardableResult
+    func endOnServer(only expected: String? = nil) -> Task<Result<Void, GatewayCallError>, Never> {
         // Its exit can arrive before the answer.
-        lock.withLock { endAsked = true }
-        do throws(GatewayCallError) {
-            _ = try await channel.call(.terminate(server.target, id: terminalID))
-            return .success(())
-        } catch {
-            if case .belfry(.http(404, _)) = error {} else { lock.withLock { endAsked = false } }
-            return .failure(error)
+        let known = lock.withLock { () -> String? in
+            guard let terminalID, expected == nil || terminalID == expected else { return nil }
+            endAsked = true
+            return terminalID
         }
+        guard let terminalID = known else { return Task { .failure(.other("The terminal isn't known yet.")) } }
+        logger.notice("\(self.logLabel, privacy: .public) terminate")
+        let task = Task { () -> Result<Void, GatewayCallError> in
+            do throws(GatewayCallError) {
+                _ = try await channel.call(.terminate(server.target, id: terminalID))
+                return .success(())
+            } catch {
+                if case .belfry(.http(404, _)) = error {} else { lock.withLock { endAsked = false } }
+                return .failure(error)
+            }
+        }
+        lock.withLock { serverEndTask = task }
+        return task
     }
 
     /// Its terminal was ended here, but not in this Tab: in the Remote

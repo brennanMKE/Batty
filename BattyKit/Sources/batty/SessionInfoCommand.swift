@@ -265,7 +265,8 @@ struct SessionCloseCommand: ParsableCommand {
         in the session runs a command Batty started (-c, --wait) and \
         --force isn't passed (a command typed in the shell isn't detected \
         and closes without asking); or closing it would leave Batty with \
-        zero sessions, even with --force. Does not select the \
+        zero sessions, even with --force. Remote terminals are never \
+        ended: they keep running. Does not select the \
         session's window or activate it. Takes --session <id> or --self \
         and never falls back, so a missing id can't close the session this \
         command runs in. Deletes its tabs' Bell Feed rows \

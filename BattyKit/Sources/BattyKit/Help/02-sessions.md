@@ -31,7 +31,7 @@ Right-click and choose **Mute Notifications** to silence desktop notifications f
 
 ## Closing a session
 
-- Right-click and choose **Close**.
+- Right-click and choose **Close**. Batty asks first when a program runs in one of its tabs, once for all of them ([When a program runs](04-tabs.md)).
 - Or press `Cmd-W` with a tab focused. `Cmd-W` cascades: it closes the active tab, then the pane when that was the last tab, then the session when that was the last pane.
 
 When the last session in the window closes, Batty quits. After a session closes, focus jumps to the session immediately above it in the sidebar — not back to the top — so closing several in a row walks you up the list.

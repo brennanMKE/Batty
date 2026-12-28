@@ -72,7 +72,7 @@ struct RemoteTerminalsPopoverViewTests {
     @Test func aRowsButtonIsItsFirstActionAndItsMenuHasTheOthers() async throws {
         for (controller, first, others) in [
             ("Joe's Mac", RemoteTerminalListModel.Action.observe, ["Open in Split", "End Remote Terminal\u{2026}"]),
-            (nil, .control, ["Observe", "Open in Split", "End Remote Terminal"]),
+            (nil, .control, ["Observe", "Open in Split", "End Remote Terminal\u{2026}"]),
         ] as [(String?, RemoteTerminalListModel.Action, [String])] {
             let row = RemoteTerminalListModel.row(
                 R.own("t1", controller: controller), server: RemoteTerminalListModelTests.gordon,

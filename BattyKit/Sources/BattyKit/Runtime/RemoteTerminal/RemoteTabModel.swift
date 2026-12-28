@@ -103,6 +103,9 @@ public final class RemoteTabModel {
     public private(set) var trouble: RemoteTabTrouble?
     /// The Tab is live, but its server has stopped answering.
     public private(set) var isSilent = false
+    /// A close is being checked, or is ending the terminal. Written by the
+    /// store only, from a key, a click or an answer.
+    var isClosing = false
     /// Set while the server allows no new terminal yet, and this Tab waits
     /// for its own. Nothing runs on the server for it.
     public private(set) var createWait: RemoteCreateWait?
@@ -182,13 +185,17 @@ public final class RemoteTabModel {
     }
     /// When the user last aimed a key, paste or drop at this Tab.
     @ObservationIgnored private(set) var lastInputAt: Date?
+    /// Seconds since then, on this Tab's own clock.
+    var secondsSinceInput: TimeInterval? { lastInputAt.map { clock.now.timeIntervalSince($0) } }
+    /// The terminal ended. A Tab that was never shown doesn't close by itself then.
+    @ObservationIgnored var onEnded: (@MainActor () -> Void)?
     /// Open while a burst of refused input lasts; tests await it.
     @ObservationIgnored private(set) var burstTask: Task<Void, Never>?
     /// Hides the read-only callout; tests await it.
     @ObservationIgnored private(set) var hintTask: Task<Void, Never>?
     /// Hides the notice; tests await it.
     @ObservationIgnored private(set) var noticeTask: Task<Void, Never>?
-    private enum NoticeKind { case plain, request, looking }
+    private enum NoticeKind { case plain, request, looking, stayed }
     @ObservationIgnored private var noticeKind = NoticeKind.plain
     @ObservationIgnored private var lastRequestNoticeAt: Date?
     @ObservationIgnored var copyPath: @MainActor (String) -> Void = { HyperlinkOpener.copyToPasteboard($0) }
@@ -475,6 +482,12 @@ public final class RemoteTabModel {
                    for: isList ? Self.requestListNoticeDuration : Self.requestFailureNoticeDuration)
     }
 
+    /// Why this Tab stayed when others closed. It is often not in front, so the
+    /// notice stays until the user types in the Tab. Event-origin only.
+    func showWhyItStayed(_ text: String) {
+        showNotice(text, for: nil, kind: .stayed)
+    }
+
     /// A file for this Tab can't be on the server, so nothing was inserted. Event-origin only.
     func fileIsOnlyOnThisMac() {
         showNotice(RemoteTabStatusText.fileOnlyOnThisMac(server: server.name), for: Self.fileNoticeDuration)
@@ -653,7 +666,8 @@ public final class RemoteTabModel {
 
     /// The chip's glyph, its motion and tint, the title's dimming, and the
     /// tooltips, for a chip titled `title`.
-    public func chipIndicator(title: String) -> BattyTabChip.RemoteIndicator {
+    /// `closeEffect` is what the close button does.
+    func chipIndicator(title: String, closeEffect: RemoteCloseEffect) -> BattyTabChip.RemoteIndicator {
         // The exit code isn't known yet, and nothing here says it.
         let connection = isKnownOver ? .ended(exitCode: 0) : connection
         let (symbol, dimmed, rotates, titleDimmed, tint): (String, Bool, Bool, Bool, BattyTabChip.RemoteIndicator.Tint) = switch connection {
@@ -665,10 +679,11 @@ public final class RemoteTabModel {
         case .stopped, .unreachable: ("network.slash", false, false, true, .warning)
         case .ended: ("stop.circle", true, false, true, .secondary)
         }
+        let isRunning = keepsRunningOnServer || connection == .stopped(.released) || connection == .stopped(.displaced)
         return BattyTabChip.RemoteIndicator(
-            systemImage: symbol, dimmed: dimmed, rotates: rotates, titleDimmed: titleDimmed, tint: tint,
-            help: RemoteTabStatusText.chipHelp(title: title, connection: connection, server: server.name, control: control, createWait: createWait),
-            closeHelp: keepsRunningOnServer || connection == .stopped(.released) || connection == .stopped(.displaced) ? RemoteTabStatusText.closeHelp(server: server.name) : nil)
+            systemImage: symbol, dimmed: dimmed || isClosing, rotates: rotates, titleDimmed: titleDimmed || isClosing, tint: tint,
+            help: isClosing ? RemoteTabStatusText.closing : RemoteTabStatusText.chipHelp(title: title, connection: connection, server: server.name, control: control, createWait: createWait),
+            closeHelp: isRunning && !isClosing ? RemoteTabStatusText.closeHelp(closeEffect, server: server.name) : nil)
     }
 
     /// Whether the terminal still runs on its server once this Tab closes:
@@ -794,6 +809,7 @@ public final class RemoteTabModel {
             connection = snapshot.connection
             updateStrip()
             if case .live = connection {} else { cancelLinkOffer() }
+            if case .ended = connection { onEnded?() }
             if connection != .live(.controller) { requestOffers.withdraw() }
             if case .stopped(.createFailed(let error)) = connection,
                RemoteTerminalError(error, operation: .create, serverName: server.name).kind == .cantCreate {
@@ -883,6 +899,7 @@ public final class RemoteTabModel {
     /// dimmed screen stop waiting for `stripDelay`. Event-origin only.
     func noteUserInput(showHint: () -> Bool) {
         lastInputAt = clock.now
+        hideNotice(.stayed)
         switch connection {
         case .connecting, .reconnecting:
             guard stripText == nil || showsCommandNote else { return }

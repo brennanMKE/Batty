@@ -189,7 +189,7 @@ nonisolated enum RemoteTerminalsMenu {
             entries.append((.disconnect, "remote.disconnect", String(localized: "Disconnect", comment: "Command Palette: close the focused remote Tab, leaving its terminal running on the server")))
         }
         if tab.end {
-            entries.append((.end, "remote.end", String(localized: "End Remote Terminal", comment: "Command Palette: stop the focused remote Tab's terminal on its server")))
+            entries.append((.end, "remote.end", ShortcutAction.endRemoteTerminal.displayName))
         }
         return entries
     }

@@ -56,8 +56,9 @@ struct MenuBarSnapshot: Equatable {
         /// The server New Remote Terminal's shortcut is shown on.
         var keyedPin: String?
         var projects: [ServerProject] = []
-        var endTitle = ""
         var canEnd = false
+        /// The focused Tab is remote and its terminal keeps running once it closes.
+        var canDisconnect = false
         var offers = RemoteTabOffers.none
         var canReconnectLast = false
         /// File › Attach Project; it is there only with one.
@@ -119,14 +120,38 @@ struct MenuBarSnapshot: Equatable {
         return binding.isUnbound ? nil : binding.keyboardShortcut
     }
 
-    /// Nil also while another action has the same chord and runs instead, for
-    /// an action that is last in the catalog (`BattyShortcuts.action`).
+    /// Nil also while an action earlier in the catalog has the same chord and
+    /// runs instead (`BattyShortcuts.action`).
     func uncontestedShortcut(for action: ShortcutAction) -> KeyboardShortcut? {
-        let chord = binding(for: action)
-        let isTaken = ShortcutAction.allCases.contains {
-            $0 != action && ($0.gate == nil || remote != nil) && binding(for: $0) == chord
+        Self.isChordTaken(of: action, in: bindings, remoteIsOn: remote != nil) ? nil : optionalShortcut(for: action)
+    }
+
+    /// Whether an action earlier in the catalog runs on the chord of `action`.
+    static func isChordTaken(of action: ShortcutAction, in bindings: [ShortcutAction: ShortcutBinding], remoteIsOn: Bool) -> Bool {
+        let chord = bindings[action] ?? action.defaultBinding
+        return ShortcutAction.allCases.prefix { $0 != action }.contains {
+            ($0.gate == nil || remoteIsOn) && (bindings[$0] ?? $0.defaultBinding) == chord
         }
-        return isTaken ? nil : optionalShortcut(for: action)
+    }
+
+    /// Tab › Disconnect.
+    enum DisconnectItem: Equatable {
+        case none
+        /// The close item becomes it while ⌥ is held.
+        case closeAlternate
+        case ownItem
+    }
+
+    /// An ⌥ alternate always has its item's key and ⌥, so it can be one only
+    /// while that is the shortcut. No second Disconnect that shows no key of
+    /// its own beside a close item that reads the same.
+    var disconnectItem: DisconnectItem {
+        guard remote?.canDisconnect == true else { return .none }
+        guard let shortcut = uncontestedShortcut(for: .disconnectRemoteTab) else {
+            return closeTitle == ShortcutAction.disconnectRemoteTab.displayName ? .none : .ownItem
+        }
+        let close = self.shortcut(for: .closeTab)
+        return shortcut.key == close.key && shortcut.modifiers == close.modifiers.union(.option) ? .closeAlternate : .ownItem
     }
 
     private func binding(for action: ShortcutAction) -> ShortcutBinding {
@@ -220,8 +245,8 @@ struct MenuBarSnapshot: Equatable {
                     projectPin: projects.first { $0.id == id }?.remote?.serverKeyHash,
                     defaultPin: defaultPin, lastUsedPin: lastUsedPin))
         }
-        remote.endTitle = store.endRemoteTerminalTitle(for: tab)
         remote.canEnd = tab?.remote?.canEndRemoteTerminal == true
+        remote.canDisconnect = tab?.remote?.keepsRunningOnServer == true
         remote.offers = tab.map { store.remoteTabOffers(for: $0) } ?? RemoteTabOffers.none
         remote.canReconnectLast = store.reconnectLastTarget() != nil
         let running = store.runningProjectItems()

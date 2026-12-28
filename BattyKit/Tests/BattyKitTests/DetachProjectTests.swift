@@ -116,19 +116,36 @@ struct DetachProjectTests {
             w.store.detachProject(sessionID: session.id)
             let one = try #require(window.pendingCloseRequest)
             #expect(one.kind == .detach(sessionID: session.id) && one.title == "Detach Project?" && one.confirmTitle == "Detach")
-            #expect(one.message == "Batty has a tab on this Mac that is still running a process. Detaching will end that process. Its 3 remote terminals keep running.")
+            #expect(one.message == "Batty has a Tab on this Mac that is still running a process. Detaching will end that process. Its 3 remote terminals keep running.")
             window.cancelPendingClose()
             // Every way to the question says the same.
             try addLocalTab(w, to: session, isBusy: true)
-            window.requestRemoveSession(id: session.id)
+            window.requestRemoveSession(id: session.id, endsRemote: true)
             let two = try #require(window.pendingCloseRequest)
             #expect(two.kind == .detach(sessionID: session.id))
-            #expect(two.message == "Batty has 2 tabs on this Mac that are still running processes. Detaching will end them. Its 3 remote terminals keep running.")
+            #expect(two.message == "Batty has 2 Tabs on this Mac that are still running processes. Detaching will end them. Its 3 remote terminals keep running.")
             let alive = await running(harness)
             window.confirmPendingClose()
             #expect(w.sessions.isEmpty && window.pendingCloseRequest == nil)
             #expect(await running(harness) == alive)
             #expect(first.isRemote == false)
+        }
+    }
+
+    @Test func aTypedProgramIsAskedAbout() async throws {
+        try await withOpen { w, _, session in
+            let window = try w.f.window(of: session)
+            let local = try addLocalTab(w, to: session, isBusy: false)
+            let pane = try #require(session.tree.allPanes.first { $0.tabs.contains { $0 === local } })
+            let tab = TypedProgram.tab(program: "vim")
+            pane.tabs.append(tab)
+            w.store.detachProject(sessionID: session.id)
+            #expect(try #require(window.pendingCloseRequest).message
+                == "Batty has a Tab on this Mac that is still running a process. Detaching will end that process. Its 3 remote terminals keep running.")
+            window.cancelPendingClose()
+            TypedProgram.table(of: tab).setForeground(FakeProcessTable.shell)
+            w.store.detachProject(sessionID: session.id)
+            #expect(w.sessions.isEmpty && window.pendingCloseRequest == nil)
         }
     }
 
@@ -168,7 +185,7 @@ struct DetachProjectTests {
             #expect(w.store.canDetach(session))
             w.store.detachProject(sessionID: session.id)
             #expect(try #require(window.pendingCloseRequest).message
-                == "Batty has a tab on this Mac that is still running a process. Detaching will end that process. Nothing ends on its server.")
+                == "Batty has a Tab on this Mac that is still running a process. Detaching will end that process. Nothing ends on its server.")
         }
     }
 
@@ -210,8 +227,8 @@ struct DetachProjectTests {
             try addLocalTab(w, to: session, isBusy: true)
             w.store.detachProject(sessionID: session.id)
             let request = try #require(window.pendingCloseRequest)
-            #expect(request.kind == .session(sessionID: session.id) && request.title == "Close session?" && request.confirmTitle == "Close")
-            #expect(request.message == "Batty has a tab that is still running a process. Closing it will end that process.")
+            #expect(request.kind == .session(sessionID: session.id) && request.title == "Close “Batty”?" && request.confirmTitle == "End All")
+            #expect(request.message == "1 terminal is still running a program. Closing ends it.")
         }
     }
 

@@ -10,7 +10,7 @@ You navigate four nested things, from outside in:
 
 1. **Sessions** — named workspaces listed in the left sidebar. One per project or context. See [Sessions](02-sessions.md).
 2. **Panes** — rectangular regions inside a session, arranged by splits. Press `Cmd-D` to split side-by-side, `Cmd-Shift-D` to stack. See [Panes and Splits](03-panes.md).
-3. **Tabs** — a strip of terminals along the top of each pane. `Cmd-T` adds one, `Cmd-W` closes. See [Tabs](04-tabs.md).
+3. **Tabs** — a strip of terminals along the top of each pane. `Cmd-T` adds one. `Cmd-W` closes one and ends its terminal; Batty asks first [when a program runs](04-tabs.md) in it. See [Tabs](04-tabs.md).
 4. **Terminals** — the actual shell prompt inside each tab, where you type.
 
 ## Tour of the window

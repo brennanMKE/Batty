@@ -466,7 +466,7 @@ every paired server (an id on two servers is an error naming them).
   - An app from before `--agents` lists every terminal: the CLI then says
     `this Batty ignored --agents; update Batty` and exits `1`.
   - MCP: `remote_list` has `agents`.
-- **No detach verb.** `tab close` and `pane close` on a remote Tab detach; the
+- **No disconnect verb.** `tab close` and `pane close` on a remote Tab disconnect; the
   terminal keeps running (#0832). `remote terminate` ends it, closes any Tab
   here showing it, and forgets it on the server so `remote list` no longer
   shows it. Belfry answers forget with 409 until the process has exited, so the

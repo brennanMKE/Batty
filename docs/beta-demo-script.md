@@ -213,8 +213,8 @@ batty-beta session close --session "$SID"
 `pane close` ends every Tab in the Pane. Both `pane close` and `session close`
 exit 4 rather than closing the app's last Pane or last Session. They also exit 4
 on a Tab still running a command Batty started (`-c`/`--command`, `--wait`)
-unless you pass `--force`; in the app, ⌘W on such a Tab asks first. A command
-you typed into the shell yourself still closes silently (#0781).
+unless you pass `--force`. They don't notice a command you typed into the shell
+yourself (#0781). In the app, ⌘W asks about both (#1331).
 
 ## 6. `notify`
 
@@ -323,7 +323,7 @@ reference is `docs/batty-cli-agent-workflows.md`.
   titles may not follow `cd`, and anything reading a Pane's working directory
   (for example `git-status` with no `--path`) may fall back to where the Pane
   started. Use `--path` explicitly, or demo from zsh/bash.
-- **Close confirmations fire only for commands Batty started (#0781).** A Tab
-  running a `-c`/`--command` or `--wait` command asks on ⌘W and is refused by
-  the close verbs without `--force`; a command typed into the shell closes
-  silently.
+- **The close verbs notice only commands Batty started (#0781).** They refuse a
+  Tab running a `-c`/`--command` or `--wait` command without `--force`; a command
+  typed into the shell ends silently there. In the app, ⌘W, Close Other Tabs and
+  closing a Session ask about both (#1331).

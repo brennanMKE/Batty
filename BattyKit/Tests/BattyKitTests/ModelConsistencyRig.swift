@@ -93,7 +93,7 @@ final class Rig {
         switch Int.random(in: 0..<36, using: &rng) {
         case 0: n("addSession"); w.addSession()
         case 1: n("closeTab \(sh(t.id))"); store.closeTab(id: t.id)
-        case 2: n("removeSession \(sh(s.id))"); w.requestRemoveSession(id: s.id)
+        case 2: n("removeSession \(sh(s.id))"); w.requestRemoveSession(id: s.id, endsRemote: true)
         case 3: n("closePane \(sh(p.id)) \(p.kind)"); store.closePane(id: p.id, force: true)
         case 4: n("closeFocused"); w.requestCloseFocusedTab()
         case 5, 6: if let tr = w.selectedSession?.tree { n("split \(dir)"); tr.splitFocusedPane(direction: dir, inheritingFrom: tr.focusedPane) }

@@ -98,6 +98,36 @@ nonisolated struct RemoteCommandParsingTests {
 }
 
 /// `remote terminate --project` (#1022), an option of Batty Beta only.
+nonisolated struct RemoteHelpWordsTests {
+    /// For one Tab it is "disconnect"; Detach is for a whole Project (#1331).
+    @Test func closingATabIsNeverCalledDetach() {
+        #expect(!RemoteNounCommand.configuration.subcommands.isEmpty)
+        for command in RemoteNounCommand.configuration.subcommands {
+            let text = command.configuration.abstract + " " + command.configuration.discussion
+            #expect(!text.localizedCaseInsensitiveContains("detach"), "\(command)")
+        }
+        for command in [RemoteOpenCommand.configuration, RemoteAttachCommand.configuration] {
+            #expect(command.discussion.contains("(tab close) to disconnect; the terminal keeps running."))
+        }
+    }
+
+    @Test func terminateSaysEnd() {
+        #expect(RemoteTerminateCommand.configuration.abstract.hasPrefix("End a terminal"))
+        for flags in [FeatureFlags(sharedProjectImages: false, remoteTerminals: true), FeatureFlags(sharedProjectImages: false, remoteTerminals: true, projectRuns: true)] {
+            #expect(RemoteTerminateCommand.helpDiscussion(flags: flags).contains("processes end"))
+        }
+    }
+
+    @Test func theCloseVerbsSayThatRemoteTerminalsKeepRunning() {
+        #expect(TabCloseCommand.configuration.discussion.contains("A remote terminal is never ended: it keeps running."))
+        #expect(SessionCloseCommand.configuration.discussion.contains("Remote terminals are never ended: they keep running."))
+        // In a remote terminal the verb ends what `pane split` opened there (#0986).
+        let pane = PaneCloseCommand.configuration.discussion
+        #expect(pane.contains("Run on the Mac that shows them, it never ends remote terminals: they keep running."))
+        #expect(pane.contains("Run in a remote terminal, it ends the terminal of a pane that `pane split` opened there."))
+    }
+}
+
 nonisolated struct RemoteTerminateProjectTests {
     static let on = FeatureFlags(sharedProjectImages: false, remoteTerminals: true, projectRuns: true)
     static let off = FeatureFlags(sharedProjectImages: false, remoteTerminals: true)

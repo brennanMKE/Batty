@@ -95,7 +95,8 @@ final class MenuBarFixture {
     }
 
     init(servers: [GatewayPairedServer] = [RemoteCreateFixture.gordon], projectRuns: Bool = false) {
-        let remote = RemoteCreateFixture(flags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, projectRuns: projectRuns), servers: servers)
+        let remote = RemoteCreateFixture(flags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, projectRuns: projectRuns), servers: servers,
+                                         remoteViewData: FakeRemoteData.inFront())
         // Before anything can make a call: the default is the real gateway.
         remote.store.remoteCalls = calls
         // The limit of an answer must not run out while a full run keeps the main actor busy.

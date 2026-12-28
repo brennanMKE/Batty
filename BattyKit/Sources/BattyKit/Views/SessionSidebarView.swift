@@ -802,7 +802,7 @@ private struct SessionCloseMenuItem: View {
                 Button("Start Project Again") { ProjectOpenPresenter.startAgain(sessionID: session.id, in: store) }
                     .accessibilityIdentifier("menu.sidebar.startProjectAgain")
             }
-            Button("Close", role: .destructive) { windowRuntime.requestRemoveSession(id: session.id) }
+            Button("Close", role: .destructive) { windowRuntime.requestRemoveSession(id: session.id, endsRemote: true) }
         }
     }
 }

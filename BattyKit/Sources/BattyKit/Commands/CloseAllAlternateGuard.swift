@@ -2,18 +2,18 @@
 
 import AppKit
 
-/// While Remote Terminals is on, ⌥⌘W is End Remote Terminal, so AppKit's
-/// File › Close All alternate (also ⌥⌘W) is hidden: the menu never has two
-/// items on one key, and the chord never closes every Window. With the gate
-/// closed it is shown again, so nothing changes.
+/// While Remote Terminals is on, ⌥⌘W is Disconnect, so AppKit's File › Close
+/// All alternate (also ⌥⌘W) is hidden: the menu never has two items on one key,
+/// and the chord never closes every Window. With the gate closed it is shown
+/// again, so nothing changes.
 @MainActor
 public enum CloseAllAlternateGuard {
     /// Matched by key rather than selector: the selector SwiftUI's File menu
-    /// uses for Close All isn't documented. Only alternates are touched, so
-    /// Batty's own End Remote Terminal item is never hidden.
+    /// uses for Close All isn't documented. Batty's own Disconnect can be an
+    /// alternate on the same key, and is told apart by its title.
     static func apply(to menu: NSMenu, gateOpen: Bool) {
         for item in menu.items {
-            if item.isAlternate, item.keyEquivalent == "w",
+            if item.isAlternate, item.keyEquivalent == "w", item.title != ShortcutAction.disconnectRemoteTab.displayName,
                item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == [.command, .option],
                item.isHidden != gateOpen {
                 item.isHidden = gateOpen

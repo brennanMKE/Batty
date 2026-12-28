@@ -791,6 +791,26 @@ def no_client(s):
     s.reply("terminated")
 
 
+def close_keeps(s):
+    """`tab close` and `session close` on a terminal that is the user's alone (#1331)."""
+    ids, attached_ = s.load("ids.json"), s.reply("attach").get("tabID")
+    before = s.load(worked(s, "server-before"))
+    s.check("controlled", bool(before.get("controller")), True)
+    s.reply("close")
+    s.check("shown-again", pane_of(s.reply("attached"), attached_) != "no Pane", True, needed=True)
+    s.reply("session-closed")
+    after = s.reply("after")
+    s.check("tabs-closed", [pane_of(after, tab) for tab in (ids.get("tab"), attached_, ids.get("frontTab"))], ["no Pane"] * 3)
+    for stem in ("closed", "left"):
+        row = terminals(s.reply(stem)).get(ids.get("terminal"), {})
+        s.check(f"{stem}-runs", [row.get("state"), row.get("openTabID")], ["running", None])
+        s.check(f"{stem}-same-process", s.load(worked(s, f"server-{stem}")).get("pid"), before.get("pid", MISSING))
+    # The Tab's log is there, and says nothing of an end.
+    s.check("logged", len(logged(s, "RemoteTerminalBridge", " live as controller")) >= 2, True, needed=True)
+    s.check("no-end-sent", len(logged(s, "RemoteTerminalBridge", " terminate")), 0)
+    s.reply("terminated")
+
+
 def child_request(s):
     ids = s.load("ids.json")
     s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
@@ -1881,7 +1901,7 @@ def left_out(root, name, pid):
 
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests, "changes": changes,
-        "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request,
+        "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "close-keeps": close_keeps, "child-request": child_request,
         "show-ask": show_ask, "split": split, "split-wait": split_wait, "show-unanswered": show_unanswered,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child, "modes-late": modes_late, "control-named": control_named,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,

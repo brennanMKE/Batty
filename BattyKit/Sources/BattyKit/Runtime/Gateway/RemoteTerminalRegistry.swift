@@ -595,6 +595,14 @@ final class RemoteTerminalRegistry {
         own[pin]?.first { $0.id == terminalID }?.lastPaneID
     }
 
+    /// The terminal as its server last listed it, with this Mac's access there.
+    /// Nil also when the list is old: the server isn't connected now.
+    func known(pin: String, terminalID: String) -> (info: TerminalInfo, access: RemoteServerAccess)? {
+        guard let snapshot = snapshots[pin], snapshot.status == .connected, let access = snapshot.access,
+              let info = snapshot.terminals.first(where: { $0.id == terminalID }) else { return nil }
+        return (info, access)
+    }
+
     /// The labels from the server's last listing of this terminal.
     func placementLabels(pin: String, terminalID: String) -> [String: String]? {
         snapshots[pin]?.shown.first { $0.id == terminalID }?.placementLabels

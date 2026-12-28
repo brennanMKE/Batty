@@ -165,6 +165,9 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
     private var bytesSinceWait = 0
     private var viewport: Viewport?
     private var restoreOutcome: RestoreOutcome?
+    /// False for a restored Tab when the helper couldn't be asked: its program
+    /// may still run there.
+    private var restoreIsAnswered = true
     private var restartAfterExit = false
     private var receivedOutput = false
     /// Output came since the last attach, so an exit now has just happened.
@@ -333,6 +336,23 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
         lock.withLock { started }
     }
 
+    /// Nothing runs for this Tab: it was never shown and has nothing to attach
+    /// to. False while the helper hasn't said what it holds.
+    var holdsNoProgram: Bool {
+        lock.withLock {
+            guard !started else { return false }
+            switch currentMode {
+            case .start: return true
+            case .reattach: return false
+            case .restore:
+                switch restoreOutcome {
+                case .fresh, .exited: return restoreIsAnswered
+                case .attach, nil: return false
+                }
+            }
+        }
+    }
+
     /// True once the helper was unreachable and the Tab moved to a PTY in
     /// this process.
     var isOnFallback: Bool {
@@ -401,13 +421,15 @@ nonisolated final class HostTerminalBridge: @unchecked Sendable {
 
     /// The restore pass's answer for a `.restore` Tab. It starts or attaches
     /// now if the surface has already sized itself, else on its first resize.
-    func resolveRestore(_ outcome: RestoreOutcome) {
+    /// `isAnswered` is false when the helper couldn't be asked.
+    func resolveRestore(_ outcome: RestoreOutcome, isAnswered: Bool = true) {
         lock.lock()
         guard currentMode == .restore, restoreOutcome == nil, !closed else {
             lock.unlock()
             return
         }
         restoreOutcome = outcome
+        restoreIsAnswered = isAnswered
         let ready = viewport != nil && !started
         lock.unlock()
         if ready { begin() }

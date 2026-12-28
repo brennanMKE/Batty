@@ -131,7 +131,7 @@ struct RemoteTerminalsPopoverFilterTests {
     }
 
     private func popover(gordon: [TerminalInfo] = onGordon, joe: [TerminalInfo] = onJoe, _ body: (Shown) async throws -> Void) async throws {
-        let f = RemoteCreateFixture(servers: [RemoteCreateFixture.gordon, RemoteCreateFixture.joe])
+        let f = RemoteCreateFixture(servers: [RemoteCreateFixture.gordon, RemoteCreateFixture.joe], remoteViewData: FakeRemoteData.inFront())
         defer { f.tearDown() }
         let calls = FakeTargetedGatewayCalls()
         f.store.remoteCalls = calls

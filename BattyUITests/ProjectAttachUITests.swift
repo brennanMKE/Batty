@@ -133,7 +133,6 @@ nonisolated final class ProjectAttachUITests: ProjectsUITestCase {
         attachFromTheFileMenu(in: app)
         let session = try XCTUnwrap(waitForSessions(named: Self.name).first)
         assertTabs(in: app)
-        // Started by Batty: a command typed into the shell is not asked about (#0781).
         let created = BattyCLI.runExpectingSuccess(["tab", "new", "--pane", session.focusedPaneID.uuidString, "--json", "-c", "sleep 600"])
         let tab = try XCTUnwrap(CLITopology.jsonObject(in: created.output)?["tabID"] as? String, created.summary)
         XCTAssertTrue(BattyUITestHarness.waitFor({ BattyCLI.run(["pane", "state", "--tab", tab]).output.hasPrefix("running since") }, timeout: 20), "the command didn't run")

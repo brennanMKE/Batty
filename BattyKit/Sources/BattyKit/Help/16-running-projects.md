@@ -29,8 +29,8 @@ The server types each startup command into its terminal as soon as the shell sta
 - **⌘T, ⌘D, ⇧⌘D and Duplicate Tab** make a terminal that belongs to the running Project. The next time you open the Project, here or on another Mac, it is there too, without changing the saved Project.
 - **Your Panes and Tabs stay as you arrange them.** New Tabs and Panes, their sizes and two Panes that you swap are kept with the running Project a moment later. The next time you open it, here or on another Mac, they are there. The saved Project doesn't change; **Update Project** saves them in it. Changes that you make while the server is out of reach are kept, and sent when it is back, if the Project still runs.
 - **Which Pane has the focus, which Tab is in front and which Panes are hidden** isn't kept. Nor are Tabs and views of this Mac.
-- **⌘W** closes the Tab, and the terminal keeps running. The Tab is back at its place when you open the Project again. So does everything when you close the Session or quit Batty Beta. To see it, open the Project again. After you quit, the Session also comes back by itself, as the next part says.
-- **End Remote Terminal**, or a program that ends in the Tab in front of you, takes the Tab out of the running Project.
+- **⌘W** or **⌥⌘W** closes the Tab, and the terminal keeps running, also when only you use it. The Tab is back at its place when you open the Project again. So does everything when you close the Session or quit Batty Beta. To see it, open the Project again. After you quit, the Session also comes back by itself, as the next part says.
+- **End Remote Terminal…**, or a program that ends in the Tab in front of you, takes the Tab out of the running Project.
 - **A program that ended while you didn't look** keeps its place. If something else of the Project still runs when you open it again, the Tab is back, says **Ended** with the exit code and shows the last output. It comes back until you close it or restart it.
 - **When everything has ended,** choose **File › Start Project Again**, or open the Project. The next part says what is different.
 - **A Project has one Session.** Opening it again brings that Session to the front, also with ⌥, since two Sessions would show the same terminals.
@@ -78,7 +78,7 @@ When nothing of a Project runs any more, its Tabs say why, and **nothing starts 
 
 ## Detach and attach
 
-**Detach Project** puts a running Project aside: its Session closes, and everything keeps running on the server. It is in the **File** menu, in the Command Palette, and in the Session's menu in the Sidebar in place of **Close**. The programs in its Tabs on this Mac end. Batty asks first only for a command that was started with `batty`, for example `batty tab new -c "npm test"`. **It doesn't notice a program that you typed into the shell, a startup command or a dev server,** so those end without a question.
+**Detach Project** puts a running Project aside: its Session closes, and everything keeps running on the server. It is in the **File** menu, in the Command Palette, and in the Session's menu in the Sidebar in place of **Close**. The programs in its Tabs on this Mac end. If a program runs in one of them, Batty asks first ([When a program runs](04-tabs.md)).
 
 To see the Project again, attach to it. **Attach starts nothing and types nothing.** It shows what runs, with the same Tabs, names and places. You can also open the Project as usual: if it runs, that is the same.
 
@@ -90,9 +90,9 @@ Nothing of this is shown while nothing runs.
 | | On this Mac | On the server |
 |---|---|---|
 | **Detach Project** | The Session closes. Its Tabs on this Mac end. | Everything keeps running. |
-| **Disconnect** (⌘W) | One remote Tab closes. | Its terminal keeps running. |
-| **Close,** for any other Session | The Session closes. Its Tabs on this Mac end. | Remote terminals keep running. |
-| **End Remote Terminal** (⌥⌘W) | One remote Tab closes. | That terminal ends. |
+| **Disconnect** (⌘W or ⌥⌘W) | One Tab of the Project closes. | Its terminal keeps running. |
+| **Close,** for any other Session | The Session closes. Its Tabs on this Mac end. | Remote terminals that only you use end; the others keep running. Batty asks first when a program runs. |
+| **End Remote Terminal…** (no shortcut) | One Tab closes. | That terminal ends. Batty asks first when a program runs or somebody else uses it. |
 | **End Project** | The Session closes, unless it has other Tabs. | All of the Project's terminals end. |
 
 **When a server doesn't answer,** Batty never says that a Project isn't running there. "**Running on *server* · can't reach it**" shows what ran when it last answered. "**Can't reach *server*, so Projects running there may be missing**" means that Batty has no list. If the server needs a sign-in, choose **Sign In…** beside it. "**Opens on *server* · not running**" is there only when the server said so.

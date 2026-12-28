@@ -127,13 +127,13 @@ struct RemoteTabTests {
         let store = makeStore()
         let pane = store.sessions[0].tree.allPanes[0]
         let tab = try #require(store.openRemoteTerminal(spec(), inPaneID: pane.id))
-        #expect(WindowRuntime.closeTitle(of: tab) == "Disconnect")
+        #expect(store.windows[0].closeTitle(of: tab) == "Disconnect")
         #expect(QuitConfirmation.terminalCount(store: store).remoteRunning == 1)
         tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .connecting, isKnownOver: true))
-        #expect(WindowRuntime.closeTitle(of: tab) == "Close Tab")
+        #expect(store.windows[0].closeTitle(of: tab) == "Close Tab")
         #expect(store.windows[0].closeFocusedItemTitle == "Close Tab")
         #expect(QuitConfirmation.terminalCount(store: store).remoteRunning == 0)
-        #expect(WindowRuntime.remoteTerminalsKeepingRunning([tab]) == 0)
+        #expect(WindowRuntime.rowWithoutEnding(tab) == .onlyCloses)
     }
 
     @Test func aWaitingTabIsNotCountedAsRunning() throws {
@@ -145,7 +145,7 @@ struct RemoteTabTests {
         #expect(store.windows[0].closeFocusedItemTitle == "Disconnect")
         tab.remote?.apply(RemoteTerminalSnapshot(terminalID: nil, connection: .reconnecting(attempt: 0), createWait: RemoteCreateWait(reason: .rate, seconds: 20)))
         #expect(QuitConfirmation.terminalCount(store: store).remoteRunning == 0)
-        #expect(WindowRuntime.remoteTerminalsKeepingRunning([tab]) == 0)
+        #expect(WindowRuntime.rowWithoutEnding(tab) == .onlyCloses)
         #expect(store.windows[0].closeFocusedItemTitle == "Close Tab")
     }
 

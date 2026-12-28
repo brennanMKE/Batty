@@ -61,6 +61,53 @@ struct MenuBarSnapshotTests {
         #expect(!snapshot(f).hasReminder)
     }
 
+    @Test func disconnectIsAnAlternateOnlyOnTheCloseKeyWithOption() {
+        let optionCommandW = ShortcutAction.disconnectRemoteTab.defaultBinding
+        let another = ShortcutBinding(key: "e", modifiers: optionCommandW.modifiers)
+        var made = MenuBarSnapshot()
+        #expect(made.disconnectItem == .none, "Remote Terminals is off")
+        made.remote = MenuBarSnapshot.Remote()
+        #expect(made.disconnectItem == .none, "not a remote Tab")
+        made.remote?.canDisconnect = true
+        made.closeTitle = "Disconnect"
+        #expect(made.disconnectItem == .closeAlternate)
+        made.bindings = [.closeTab: another]
+        #expect(made.disconnectItem == .ownItem, "the close item has another key")
+        made.bindings = [.disconnectRemoteTab: another]
+        #expect(made.disconnectItem == .ownItem)
+        made.bindings = [.disconnectRemoteTab: ShortcutBinding(key: "w", modifiers: ShortcutAction.exitShell.defaultBinding.modifiers)]
+        #expect(made.disconnectItem == .ownItem, "\u{21E7}\u{2318}W isn't \u{2325} and the close key")
+    }
+
+    /// The key is another action's, so an alternate would show a key that does something else.
+    @Test func disconnectWithoutAKeyIsNoSecondItemOfTheSameName() {
+        var made = MenuBarSnapshot()
+        made.remote = MenuBarSnapshot.Remote()
+        made.remote?.canDisconnect = true
+        made.closeTitle = "Disconnect"
+        for bindings in [[ShortcutAction.disconnectRemoteTab: .unbound], [.endRemoteTerminal: ShortcutAction.disconnectRemoteTab.defaultBinding]] {
+            made.bindings = bindings
+            #expect(made.uncontestedShortcut(for: .disconnectRemoteTab) == nil)
+            #expect(made.disconnectItem == .none)
+        }
+        made.closeTitle = "Close Tab"
+        #expect(made.disconnectItem == .ownItem)
+        made.bindings = [.switchSession: ShortcutAction.disconnectRemoteTab.defaultBinding]
+        #expect(made.disconnectItem == .closeAlternate, "Disconnect comes before Switch Session")
+    }
+
+    @Test func disconnectFollowsTheFocusedTab() async throws {
+        let f = RemoteCreateFixture()
+        defer { f.tearDown() }
+        #expect(snapshot(f).remote?.canDisconnect == false)
+        let tab = try await RemoteFinishing.openLive(f, channel: FakeRemoteChannel(), role: .controller)
+        #expect(snapshot(f).disconnectItem == .closeAlternate)
+        #expect(snapshot(f).closeTitle == "Disconnect")
+        #expect(snapshot(f).optionalShortcut(for: .endRemoteTerminal) == nil)
+        tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .ended(exitCode: 0)))
+        #expect(snapshot(f).disconnectItem == .none)
+    }
+
     @Test func rowsStopAtNine() {
         let f = RemoteCreateFixture()
         defer { f.tearDown() }
@@ -176,7 +223,7 @@ struct MenuBarSnapshotTests {
         #expect(snapshot(f.remote) == before && f.store.runningProjectItems().isEmpty)
         #expect(!f.store.canDetach(f.window.sessions[0]) && !f.store.canEndProject(f.window.sessions[0]) && !f.store.canStartAgain(f.window.sessions[0]))
         f.window.sessions[0].tree.allPanes[0].tabs[0].needsConfirmCloseOverride = true
-        f.window.requestRemoveSession(id: f.window.sessions[0].id)
+        f.window.requestRemoveSession(id: f.window.sessions[0].id, endsRemote: true)
         #expect(f.window.pendingCloseRequest?.kind == .session(sessionID: f.window.sessions[0].id))
     }
 

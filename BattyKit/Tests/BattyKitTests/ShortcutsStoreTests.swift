@@ -54,16 +54,123 @@ struct ShortcutsStoreTests {
         #expect(ShortcutAction.createRemoteTerminal.defaultBinding
             == ShortcutBinding(key: "t", modifiers: EventModifiers([.command, .control]).rawValue))
         #expect(ShortcutAction.createRemoteTerminal.displayName == "New Remote Terminal")
-        #expect(Array(ShortcutAction.allCases.suffix(10)) == [.createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals, .switchSession], "the catalog is append-only")
+        #expect(Array(ShortcutAction.allCases.suffix(11)) == [.createRemoteTerminal, .newLocalTab, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal, .toggleRemoteTerminals, .disconnectRemoteTab, .switchSession], "the catalog is append-only")
     }
 
-    @Test func endRemoteTerminalDefaultsToOptionCommandW() {
-        #expect(ShortcutAction.endRemoteTerminal.defaultBinding
-            == ShortcutBinding(key: "w", modifiers: EventModifiers([.command, .option]).rawValue))
-        #expect(ShortcutAction.endRemoteTerminal.displayName == "End Remote Terminal")
-        let others = ShortcutAction.allCases.filter { $0 != .endRemoteTerminal }.map(\.defaultBinding)
-        #expect(!others.contains(ShortcutAction.endRemoteTerminal.defaultBinding))
-        #expect(!ShortcutsStore.isReserved(ShortcutAction.endRemoteTerminal.defaultBinding))
+    // MARK: - Disconnect and End Remote Terminal (#1331)
+
+    private static let blobKey = "co.sstools.Batty.keyboardShortcuts"
+    private static let optionCommandW = ShortcutBinding(key: "w", modifiers: EventModifiers([.command, .option]).rawValue)
+    private static let another = ShortcutBinding(key: "e", modifiers: EventModifiers([.command, .control, .option]).rawValue)
+
+    /// What a Batty from before Disconnect saved: every action it knew, End
+    /// Remote Terminal on ⌥⌘W, and what the user `changed`.
+    private func saveAsOlderBatty(_ defaults: UserDefaults, _ changed: [ShortcutAction: ShortcutBinding] = [:]) throws {
+        var blob: [String: ShortcutBinding] = [:]
+        for action in ShortcutAction.allCases where action != .disconnectRemoteTab { blob[action.rawValue] = action.defaultBinding }
+        blob[ShortcutAction.endRemoteTerminal.rawValue] = Self.optionCommandW
+        for (action, binding) in changed { blob[action.rawValue] = binding }
+        defaults.set(try JSONEncoder().encode(blob), forKey: Self.blobKey)
+    }
+
+    private func dispatched(_ chord: ShortcutBinding, _ store: ShortcutsStore) -> ShortcutAction? {
+        BattyShortcuts.action(for: chord, in: store, isOpen: { _ in true })
+    }
+
+    @Test func disconnectDefaultsToOptionCommandWAndEndHasNoKey() {
+        #expect(ShortcutAction.disconnectRemoteTab.defaultBinding == Self.optionCommandW)
+        #expect(ShortcutAction.disconnectRemoteTab.displayName == "Disconnect")
+        #expect(!ShortcutsStore.isReserved(Self.optionCommandW))
+        #expect(ShortcutAction.endRemoteTerminal.defaultBinding.isUnbound)
+        #expect(ShortcutAction.endRemoteTerminal.displayName == "End Remote Terminal\u{2026}")
+        #expect(dispatched(Self.optionCommandW, ShortcutsStore(userDefaults: makeDefaults())) == .disconnectRemoteTab)
+    }
+
+    @Test func anOldBlobGivesOptionCommandWToDisconnect() throws {
+        let defaults = makeDefaults()
+        try saveAsOlderBatty(defaults, [.newTab: Self.another])
+        let store = ShortcutsStore(userDefaults: defaults)
+        #expect(store.binding(for: .endRemoteTerminal).isUnbound)
+        #expect(store.binding(for: .disconnectRemoteTab) == Self.optionCommandW)
+        #expect(dispatched(Self.optionCommandW, store) == .disconnectRemoteTab)
+        #expect(store.binding(for: .newTab) == Self.another, "what the user changed stays")
+        for action in ShortcutAction.allCases where action != .newTab {
+            #expect(store.binding(for: action) == action.defaultBinding, "\(action.rawValue)")
+        }
+    }
+
+    @Test func anOldBlobKeepsAnotherKeyOnEnd() throws {
+        let defaults = makeDefaults()
+        try saveAsOlderBatty(defaults, [.endRemoteTerminal: Self.another])
+        let store = ShortcutsStore(userDefaults: defaults)
+        #expect(store.binding(for: .endRemoteTerminal) == Self.another)
+        #expect(store.binding(for: .disconnectRemoteTab) == Self.optionCommandW)
+    }
+
+    /// Whether End was still on the same key or not.
+    @Test func anActionTheUserPutOnOptionCommandWKeepsIt() throws {
+        for action in ShortcutAction.allCases where action != .endRemoteTerminal && action != .disconnectRemoteTab {
+            for end in [Self.optionCommandW, Self.another] {
+                let defaults = makeDefaults()
+                try saveAsOlderBatty(defaults, [action: Self.optionCommandW, .endRemoteTerminal: end])
+                let store = ShortcutsStore(userDefaults: defaults)
+                #expect(dispatched(Self.optionCommandW, store) == action)
+                #expect(store.binding(for: .disconnectRemoteTab).isUnbound, "\(action.rawValue)")
+                #expect(store.collisions(Self.optionCommandW, excluding: action).isEmpty, "\(action.rawValue)")
+            }
+        }
+    }
+
+    @Test func endGetsOptionCommandWBackOnlyFromTheUser() throws {
+        let defaults = makeDefaults()
+        try saveAsOlderBatty(defaults)
+        ShortcutsStore(userDefaults: defaults).setBinding(Self.another, for: .newTab)
+        #expect(ShortcutsStore(userDefaults: defaults).binding(for: .endRemoteTerminal).isUnbound)
+
+        ShortcutsStore(userDefaults: defaults).setBinding(Self.optionCommandW, for: .endRemoteTerminal)
+        let store = ShortcutsStore(userDefaults: defaults)
+        #expect(store.binding(for: .endRemoteTerminal) == Self.optionCommandW)
+        #expect(dispatched(Self.optionCommandW, store) == .endRemoteTerminal)
+        #expect(store.collisions(Self.optionCommandW, excluding: .endRemoteTerminal) == [.disconnectRemoteTab], "Settings says so")
+
+        store.resetToDefault(.endRemoteTerminal)
+        #expect(dispatched(Self.optionCommandW, ShortcutsStore(userDefaults: defaults)) == .disconnectRemoteTab)
+    }
+
+    @Test func aChangedDisconnectStays() {
+        let defaults = makeDefaults()
+        ShortcutsStore(userDefaults: defaults).setBinding(Self.another, for: .disconnectRemoteTab)
+        let store = ShortcutsStore(userDefaults: defaults)
+        #expect(store.binding(for: .disconnectRemoteTab) == Self.another)
+        #expect(dispatched(Self.optionCommandW, store) == nil)
+    }
+
+    @Test func loadingWritesNothing() throws {
+        let defaults = makeDefaults()
+        _ = ShortcutsStore(userDefaults: defaults)
+        #expect(defaults.data(forKey: Self.blobKey) == nil)
+        try saveAsOlderBatty(defaults, [.newTab: Self.another])
+        let saved = defaults.data(forKey: Self.blobKey)
+        let first = ShortcutsStore(userDefaults: defaults).bindings
+        #expect(defaults.data(forKey: Self.blobKey) == saved)
+        #expect(ShortcutsStore(userDefaults: defaults).bindings == first, "the next launch gives the same")
+    }
+
+    /// An older Batty reads what it knows of a new blob, and drops Disconnect
+    /// when it saves. End has no key there either, so nothing moves twice.
+    @Test func aBlobSavedByAnOlderBattyMigratesAgain() throws {
+        let defaults = makeDefaults()
+        ShortcutsStore(userDefaults: defaults).setBinding(Self.another, for: .newTab)
+        let new = try JSONDecoder().decode([String: ShortcutBinding].self, from: try #require(defaults.data(forKey: Self.blobKey)))
+        let asOlderReadsIt = new.filter { $0.key != ShortcutAction.disconnectRemoteTab.rawValue }
+        #expect(asOlderReadsIt[ShortcutAction.endRemoteTerminal.rawValue]?.isUnbound == true)
+        #expect(asOlderReadsIt.count == ShortcutAction.allCases.count - 1)
+
+        defaults.set(try JSONEncoder().encode(asOlderReadsIt), forKey: Self.blobKey)
+        let store = ShortcutsStore(userDefaults: defaults)
+        #expect(store.binding(for: .newTab) == Self.another)
+        #expect(store.binding(for: .endRemoteTerminal).isUnbound)
+        #expect(store.binding(for: .disconnectRemoteTab) == Self.optionCommandW)
     }
 
     @Test func switchSessionDefaultsToCommandK() {

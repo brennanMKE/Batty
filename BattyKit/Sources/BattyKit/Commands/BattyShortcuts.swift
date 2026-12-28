@@ -42,8 +42,7 @@ public enum BattyShortcuts {
 
         if let candidate = makeCandidate(from: event, mods: mods),
            let action = action(for: candidate, in: .shared, isOpen: appStore.isShortcutGateOpen) {
-            // A held chord would open and close the picker in turn.
-            if action != .switchSession || !isRepeat(event) { run(action, appStore: appStore) }
+            if !isDropped(action, event) { run(action, appStore: appStore) }
             return true
         }
 
@@ -87,6 +86,15 @@ public enum BattyShortcuts {
     /// the user bound to a later action's default wins over that action.
     static func action(for chord: ShortcutBinding, in shortcuts: ShortcutsStore, isOpen: (ShortcutGate) -> Bool) -> ShortcutAction? {
         ShortcutAction.allCases.first { shortcuts.binding(for: $0) == chord && ShortcutAction.dispatches($0, isOpen: isOpen) }
+    }
+
+    /// A held chord would open and close the picker in turn, and would go on to
+    /// close the next Tab.
+    static func isDropped(_ action: ShortcutAction, _ event: NSEvent?) -> Bool {
+        switch action {
+        case .switchSession, .closeTab, .disconnectRemoteTab: isRepeat(event)
+        default: false
+        }
     }
 
     /// `isARepeat` raises for an event that isn't a key's.
@@ -138,8 +146,8 @@ public enum BattyShortcuts {
             window.noteUserSelection()
         case .closeTab:
             // The confirm-routed close, the same one the Tab menu item and
-            // the Command Palette use: a Tab whose `needsConfirmClose` is
-            // true raises `pendingCloseRequest` instead of closing. It also
+            // the Command Palette use: a Tab in which a program runs, or
+            // may run, raises `pendingCloseRequest` instead of closing. It also
             // branches on `SessionRuntime.focusedTerminalPane`, closing a
             // non-terminal focused Pane directly (#0334).
             window.requestCloseFocusedTab()
@@ -175,9 +183,11 @@ public enum BattyShortcuts {
         case .forgetRemoteTerminal:
             if appStore.forgetRemoteTab(in: window) == nil { NSSound.beep() }
         case .endRemoteTerminal:
+            if appStore.requestEndRemoteTerminal(in: window) == nil { NSSound.beep() }
+        case .disconnectRemoteTab:
             // Consumed on a local Tab too, so ⌥⌘W never reaches File ›
             // Close All while Remote Terminals is on.
-            if appStore.requestEndRemoteTerminal(in: window) == nil { NSSound.beep() }
+            if !appStore.disconnectRemoteTab(in: window) { NSSound.beep() }
         case .reconnectLastRemoteTerminal:
             if appStore.reconnectLastRemoteTerminal(in: window) == nil { NSSound.beep() }
         case .splitHorizontal:

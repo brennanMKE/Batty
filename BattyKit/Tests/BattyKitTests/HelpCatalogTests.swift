@@ -123,6 +123,7 @@ struct HelpCatalogTests {
             let text = try String(contentsOf: file, encoding: .utf8)
             #expect(!text.contains("16-running-projects"), "\(section.id) links a page that Batty doesn't have")
             #expect(!text.contains("Detach Project") && !text.contains("Attach Project") && !text.contains("End Project"), "\(section.id) describes what Batty doesn't have")
+            #expect(!text.contains("running Project"), "\(section.id) names running Projects, which Batty doesn't have")
         }
         let page = try String(contentsOf: Self.helpFolder().appending(path: "16-running-projects.md", directoryHint: .notDirectory), encoding: .utf8)
         #expect(page.contains("This page is about Batty Beta."))
@@ -131,6 +132,34 @@ struct HelpCatalogTests {
         }
         let sentence = RemoteTabStatusText.commandNotRun(server: "*server*")
         #expect(page.contains(String(sentence.prefix { $0 != "." }) + "."))
+    }
+
+    /// ⌥⌘W is Disconnect (#1331). It ends a terminal only for a user who gave it to End.
+    @Test func noPageSaysThatOptionCommandWEnds() throws {
+        let website = Self.helpFolder()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "website/docs/remote-terminals.md", directoryHint: .notDirectory)
+        let files = HelpCatalog.sections.map { Self.helpFolder().appending(path: "\($0.resourceName).md", directoryHint: .notDirectory) } + [website]
+        var named = 0
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for sentence in text.components(separatedBy: "\n").flatMap({ $0.components(separatedBy: ". ") }) where sentence.contains("⌥⌘W") {
+                named += 1
+                let ends = sentence.replacing("never ends", with: "").contains(/\bends?\b/)
+                #expect(!ends || sentence.hasPrefix("If you give ⌥⌘W to End Remote Terminal…"), "\(file.lastPathComponent): \(sentence)")
+                #expect(!sentence.contains(/End Remote Terminal…?\*\* \(/), "\(file.lastPathComponent): \(sentence)")
+            }
+        }
+        #expect(named > 5)
+    }
+
+    /// They ship also where Remote Terminals is off.
+    @Test(arguments: ["01-overview", "02-sessions", "03-panes", "04-tabs", "05-shortcuts"])
+    func pagesWithoutTheFlagDoNotNameRemoteTabs(name: String) throws {
+        let text = try String(contentsOf: Self.helpFolder().appending(path: "\(name).md", directoryHint: .notDirectory), encoding: .utf8).lowercased()
+        for term in ["remote tab", "remote terminal", "disconnect", "keep running**", "⌥⌘w", "cmd-option-w"] {
+            #expect(!text.contains(term), "\(name) names \(term)")
+        }
     }
 
     @Test func panesPageDescribesTheLogsPane() throws {

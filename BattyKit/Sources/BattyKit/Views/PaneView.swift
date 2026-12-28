@@ -199,6 +199,7 @@ public struct PaneView: View {
                     onAdd: { addTabFromPlus() },
                     addMenuItems: Self.plusMenuItems(appStore: appStore, paneID: pane.id, optIn: remoteOptIn)
                 ) { tab, isActive, chipWidth in
+                    let effect = closeEffect(of: tab)
                     BattyTabChip(
                         title: chipTitle(for: tab),
                         isActive: isActive,
@@ -206,7 +207,7 @@ public struct PaneView: View {
                         hasUnseen: tab.unseenBellCount > 0,
                         onClose: {
                             if let appStore {
-                                appStore.requestCloseTab(id: tab.id)
+                                appStore.closeTab(id: tab.id, asShown: effect)
                             } else {
                                 pane.removeTab(id: tab.id)
                             }
@@ -217,7 +218,7 @@ public struct PaneView: View {
                         startupNotRun: tab.startupCommandNotRun,
                         onCopyStartupNotRun: { tab.copyStartupCommandNotRun() },
                         onDismissStartupNotRun: { tab.dismissStartupCommandNotRun() },
-                        remoteIndicator: tab.remote?.chipIndicator(title: chipTitle(for: tab)),
+                        remoteIndicator: tab.remote?.chipIndicator(title: chipTitle(for: tab), closeEffect: effect),
                         glyphPulse: tab.remote?.glyphPulse ?? 0,
                         readOnlyHint: tab.remote?.readOnlyHintVisible ?? false,
                         requestHelp: tab.remote.map { RemoteTabStatusText.requestMark(server: $0.server.name) },
@@ -794,12 +795,19 @@ public struct PaneView: View {
 
         Divider()
 
-        Button(WindowRuntime.closeTitle(of: tab)) {
+        let effect = closeEffect(of: tab)
+        Button(WindowRuntime.closeTitle(for: effect)) {
             if let appStore {
-                appStore.requestCloseTab(id: tab.id)
+                appStore.closeTab(id: tab.id, asShown: effect)
             } else {
                 pane.removeTab(id: tab.id)
             }
+        }
+        if effect == .ends {
+            Button(ShortcutAction.disconnectRemoteTab.displayName) {
+                if appStore?.disconnectTab(id: tab.id) != true { NSSound.beep() }
+            }
+            .accessibilityIdentifier("tab-context.disconnect")
         }
         Button("Close Other Tabs") {
             if let appStore {
@@ -809,13 +817,17 @@ public struct PaneView: View {
             }
         }
         .disabled(pane.tabs.count < 2)
-        if let remote = tab.remote, remote.canEndRemoteTerminal {
+        if let remote = tab.remote, remote.canEndRemoteTerminal, effect != .ends {
             Divider()
-            Button(appStore?.endRemoteTerminalTitle(for: tab) ?? String(localized: "End Remote Terminal")) {
+            Button(ShortcutAction.endRemoteTerminal.displayName) {
                 if appStore?.requestEndRemoteTerminal(tabID: tab.id) == nil { NSSound.beep() }
             }
             .accessibilityIdentifier("tab-context.end-remote-terminal")
         }
+    }
+
+    private func closeEffect(of tab: TabRuntime) -> RemoteCloseEffect {
+        appStore?.closeEffect(of: tab) ?? .onlyCloses
     }
 
     private func startupWaiting(for tab: TabRuntime) -> StartupCommandWaiting? {

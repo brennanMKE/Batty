@@ -249,6 +249,24 @@ public final class WindowRuntime {
     /// Ends a remote Tab's terminal once the user confirms
     /// `pendingRemoteEnd`. Set by `AppStateStore`.
     @ObservationIgnored var remoteEndHandler: ((PendingRemoteEnd) -> Void)?
+    /// Closes a remote Tab for the user, which may end its terminal. Set by
+    /// `AppStateStore`; without it a close only closes.
+    @ObservationIgnored var remoteCloseHandler: ((UUID) -> Void)?
+    /// The user chose to end the terminal that `pendingCloseRequest` asked about.
+    @ObservationIgnored var remoteCloseConfirmHandler: ((PendingCloseRequest) -> Void)?
+    /// Closes several Tabs for the user when that may end a remote terminal.
+    /// False when it can't, and then this Window closes them. Set by
+    /// `AppStateStore`; without it a close only closes.
+    @ObservationIgnored var closeSeveralHandler: ((CloseList) -> Bool)?
+    /// The user answered a `pendingCloseRequest` whose Tabs have terminals to end.
+    @ObservationIgnored var closeSeveralAnswerHandler: ((PendingCloseRequest, CloseGroupDecision.Answer) -> Void)?
+    /// Closes of several Tabs that are being checked or carried out.
+    @ObservationIgnored var closesSeveral: [CloseSeveralRun] = []
+    /// What closing a remote Tab does (`AppStateStore.closeEffect`), without
+    /// asking its server.
+    @ObservationIgnored var remoteCloseEffect: (TabRuntime) -> RemoteCloseEffect = {
+        $0.remote?.keepsRunningOnServer == true ? .disconnects : .onlyCloses
+    }
     /// Takes over an agent terminal once the user confirms
     /// `pendingTakeOver`. Set by `AppStateStore`.
     @ObservationIgnored var takeOverHandler: ((PendingTakeOver) -> Void)?
@@ -634,6 +652,7 @@ public final class WindowRuntime {
             logger.warning("removeSession id=\(id, privacy: .public) not found in window \(self.id.value, privacy: .public)")
             return
         }
+        defer { dropAnsweredCloseQuestion() }
         let session = sessions[index]
         logger.info("removeSession id=\(id, privacy: .public) title='\(session.title, privacy: .public)' sessionsAfter=\(self.sessions.count - 1)")
         // #0145/#0396: notify the active XPC watchers before mutating — the
@@ -682,53 +701,107 @@ public final class WindowRuntime {
         }
     }
 
-    /// Confirmation-gated entry point for closing a whole Session (#0396) —
-    /// the Sidebar's "Close" control's counterpart to `requestCloseTab`/
-    /// `requestCloseOtherTabs`. Sweeps every Tab across every Pane in the
-    /// Session for `needsConfirmClose`; if any are found, raises the same
-    /// `PendingCloseRequest` dialog those two use rather than mutating
-    /// immediately, so closing a Session from the Sidebar is never *more*
-    /// destructive than closing one of its Tabs with ⌘W. No-op (with its
-    /// own warning log) if `id` isn't a live Session.
+    /// Closes a whole Session for the user (#0396), asking first when a program
+    /// runs, or may run, in one of its Tabs. `removeSession(id:)` itself never
+    /// asks.
     ///
-    /// `removeSession(id:)` itself stays unconditional — the `closeTab`/
-    /// `closePane` cascades that call it already swept their own tabs/panes
-    /// before the tree emptied (by which point there is nothing left to
-    /// find here), and the XPC verb (`AppStateStore.closeSessionForXPC`)
-    /// has its own refusal shape with no UI to prompt through.
-    public func requestRemoveSession(id: UUID) {
+    /// `endsRemote`: whether remote terminals that are the user's alone may end.
+    /// True only for the Sidebar's **Close**. Detach Project passes false, also
+    /// when its Project has ended meanwhile and this is a plain close.
+    public func requestRemoveSession(id: UUID, endsRemote: Bool) {
         guard let session = sessions.first(where: { $0.id == id }) else {
             logger.warning("requestRemoveSession id=\(id, privacy: .public) not found in window \(self.id.value, privacy: .public)")
             return
         }
-        let tabs = session.tree.allPanes.flatMap(\.tabs)
-        let busy = tabs.filter { !$0.isRemote && $0.needsConfirmClose }
-        guard !busy.isEmpty else {
-            removeSession(id: id)
-            return
-        }
-        let busyCount = busy.count
-        let title = session.title
         let detaches = detachesProject(session)
-        var message = switch (detaches, busyCount) {
-        case (false, 1): String(localized: "\(title) has a tab that is still running a process. Closing it will end that process.")
-        case (false, _): String(localized: "\(title) has \(busyCount) tabs that are still running processes. Closing it will end them.")
-        case (true, 1): String(localized: "\(title) has a tab on this Mac that is still running a process. Detaching will end that process.")
-        case (true, _): String(localized: "\(title) has \(busyCount) tabs on this Mac that are still running processes. Detaching will end them.")
+        let list = CloseList(kind: detaches ? .detach(sessionID: id) : .session(sessionID: id), tabIDs: Self.terminalTabs(of: session).map(\.id))
+        if endsRemote, !detaches, closeSeveralHandler?(list) == true { return }
+        closeOrAsk(list)
+    }
+
+    private static func terminalTabs(of session: SessionRuntime) -> [TabRuntime] {
+        // A view Pane holds a placeholder Tab.
+        session.tree.allPanes.filter { $0.kind == .terminal }.flatMap(\.tabs)
+    }
+
+    /// The Tabs that `kind` is about and that are open now. None when the Pane,
+    /// its kept Tab or the Session is gone.
+    func terminalTabs(for kind: PendingCloseRequest.Kind) -> [TabRuntime] {
+        switch kind {
+        case .singleTab(let tabID), .remoteTab(let tabID):
+            return locate(tabID: tabID).map { [$0.tab] } ?? []
+        case .otherTabs(let paneID, let keptTabID):
+            guard let pane = sessions.lazy.flatMap(\.tree.allPanes).first(where: { $0.id == paneID }),
+                  pane.tabs.contains(where: { $0.id == keptTabID }) else { return [] }
+            return pane.tabs.filter { $0.id != keptTabID }
+        case .session(let sessionID), .detach(let sessionID):
+            return sessions.first { $0.id == sessionID }.map(Self.terminalTabs(of:)) ?? []
         }
+    }
+
+    /// Closes the Tabs of `list`, or asks first. Remote ones only disconnect.
+    private func closeOrAsk(_ list: CloseList) {
+        let tabs = terminalTabs(for: list.kind).filter { list.tabIDs.contains($0.id) }
+        let decision = CloseGroupDecision(rows: tabs.map(Self.rowWithoutEnding))
+        guard decision.asks else { return closeListed(list) }
+        ask(question(for: list, decision))
+    }
+
+    static func rowWithoutEnding(_ tab: TabRuntime) -> CloseGroupDecision.Row {
+        guard let remote = tab.remote else { return .local(activityToConfirm(of: tab)) }
+        return remote.keepsRunningOnServer ? .disconnects : .onlyCloses
+    }
+
+    /// The one question about the Tabs of `list`.
+    func question(for list: CloseList, _ decision: CloseGroupDecision, ending: [UUID: PendingCloseRequest.Group.Ending] = [:]) -> PendingCloseRequest {
+        let keeps = decision.disconnectCount
+        guard let sessionID = list.kind.sessionID, let session = sessions.first(where: { $0.id == sessionID }) else {
+            return .closingSeveral(list.kind, title: nil, tabIDs: list.tabIDs, decision: decision, ending: ending,
+                                   more: [Self.remoteKeepRunningSentence(count: keeps, scope: .tabs)].compactMap(\.self))
+        }
+        var reminders: [String] = []
         let context = reminderTimeContext()
         if let reminder = session.reminder, let due = reminder.fireDate(calendar: context.calendar) {
             let when = ReminderFormat.phrase(for: due, now: context.now, calendar: context.calendar)
-            message += " " + String(localized: "Its reminder \(when) will be cancelled.")
+            reminders.append(String(localized: "Its reminder \(when) will be cancelled."))
         }
-        if let remote = Self.remoteKeepRunningSentence(count: Self.remoteTerminalsKeepingRunning(tabs), scope: .session) {
-            message += " " + remote
-        } else if detaches {
-            // Its Tabs there were closed or have stopped, so Batty can't say that
-            // something still runs.
-            message += " " + String(localized: "Nothing ends on its server.", comment: "Detach Project?: when the Session has no open remote Tab left")
+        let remote = [Self.remoteKeepRunningSentence(count: keeps, scope: .session)].compactMap(\.self)
+        guard case .detach = list.kind else {
+            return .closingSeveral(list.kind, title: session.title, tabIDs: list.tabIDs, decision: decision, ending: ending, more: remote + reminders)
         }
-        pendingCloseRequest = PendingCloseRequest(kind: detaches ? .detach(sessionID: id) : .session(sessionID: id), message: message)
+        let title = session.title
+        let busyCount = decision.runningCount
+        let running = switch (busyCount, decision.isCertain) {
+        case (1, true): String(localized: "\(title) has a Tab on this Mac that is still running a process. Detaching will end that process.")
+        case (1, false): String(localized: "\(title) has a Tab on this Mac that may still be running a process. Detaching will end that process.")
+        case (_, true): String(localized: "\(title) has \(busyCount) Tabs on this Mac that are still running processes. Detaching will end them.")
+        case (_, false): String(localized: "\(title) has \(busyCount) Tabs on this Mac that may still be running processes. Detaching will end them.")
+        }
+        // Its Tabs there were closed or have stopped, so Batty can't say that
+        // something still runs.
+        let nothing = [String(localized: "Nothing ends on its server.", comment: "Detach Project?: when the Session has no open remote Tab left")]
+        return PendingCloseRequest(kind: list.kind, message: ([running] + reminders + (keeps == 0 ? nothing : remote)).joined(separator: " "), group: .init(tabIDs: list.tabIDs))
+    }
+
+    /// Closes the Tabs of `list` and ends no remote terminal. A Tab that came
+    /// after the list was made stays, and its Session with it.
+    private func closeListed(_ list: CloseList) {
+        let open = terminalTabs(for: list.kind)
+        let added = open.filter { !list.tabIDs.contains($0.id) }
+        switch list.kind {
+        case .singleTab(let tabID), .remoteTab(let tabID):
+            closeTab(id: tabID)
+        case .detach(let sessionID) where !added.contains { !$0.isRemote }:
+            // The Project can open Tabs here by itself. They end nothing.
+            removeSession(id: sessionID)
+        case .session(let sessionID) where added.isEmpty:
+            removeSession(id: sessionID)
+        case .otherTabs(let paneID, let keptTabID) where added.isEmpty:
+            guard let pane = sessions.lazy.flatMap(\.tree.allPanes).first(where: { $0.id == paneID }) else { return }
+            closeOtherTabs(in: pane, keeping: keptTabID)
+        case .detach, .session, .otherTabs:
+            for tab in open where list.tabIDs.contains(tab.id) { closeTab(id: tab.id) }
+        }
     }
 
     public func renameSession(id: UUID, to newTitle: String, remembering: Bool = true) {
@@ -940,6 +1013,7 @@ public final class WindowRuntime {
     // MARK: - Tab close cascade
 
     public func closeTab(id tabID: UUID, fromCli: Bool = false) {
+        defer { dropAnsweredCloseQuestion() }
         let totalTabs = sessions.flatMap { $0.tree.allPanes }.flatMap { $0.tabs }.count
         logger.info("closeTab tab=\(tabID, privacy: .public) sessions=\(self.sessions.count) totalTabs=\(totalTabs)")
         for session in sessions {
@@ -1009,27 +1083,77 @@ public final class WindowRuntime {
     /// matching the item's disabled state in that case.
     public var closeFocusedItemTitle: String {
         guard let session = selectedSession, session.focusedPaneAnyKind.kind != .terminal else {
-            return Self.closeTitle(of: selectedSession?.focusedPaneAnyKind.activeTab)
+            return closeTitle(of: selectedSession?.focusedPaneAnyKind.activeTab)
         }
         return String(localized: "Close Pane")
     }
 
     /// "Disconnect" only where a terminal goes on running on its server.
-    static func closeTitle(of tab: TabRuntime?) -> String {
-        tab?.remote?.keepsRunningOnServer == true ? String(localized: "Disconnect") : String(localized: "Close Tab")
+    func closeTitle(of tab: TabRuntime?) -> String {
+        guard let tab, tab.isRemote else { return Self.closeTitle(for: .onlyCloses) }
+        return Self.closeTitle(for: remoteCloseEffect(tab))
     }
 
+    static func closeTitle(for effect: RemoteCloseEffect) -> String {
+        effect == .disconnects ? ShortcutAction.disconnectRemoteTab.displayName : String(localized: "Close Tab")
+    }
+
+    /// The one close that may end a remote terminal, so only the user's own
+    /// key, click or menu choice calls it (`TerminateCallAuditTests`).
     public func requestCloseTab(id tabID: UUID) {
-        guard let location = locate(tabID: tabID) else { return }
-        if location.tab.needsConfirmClose {
-            let label = Self.runningLabel(for: location.tab)
-            pendingCloseRequest = PendingCloseRequest(
-                kind: .singleTab(tabID: tabID),
-                message: String(localized: "\(label) is still running. Closing this tab will end it.")
-            )
+        guard let location = locate(tabID: tabID), !isClosingWithOthers(tabID) else { return }
+        if location.tab.isRemote, let remoteCloseHandler {
+            guard pendingCloseRequest?.kind != .remoteTab(tabID: tabID) else { return }
+            return remoteCloseHandler(tabID)
+        }
+        let activity = Self.activityToConfirm(of: location.tab)
+        if let question = PendingCloseRequest.closing(tabID: tabID, title: TabTitleFormatter.chipTitle(for: location.tab), activity: activity) {
+            ask(question)
         } else {
             closeTab(id: tabID)
         }
+    }
+
+    /// Closes a remote Tab and leaves its terminal running, without a question.
+    /// False for a local Tab, whose terminal a close would end.
+    @discardableResult
+    func disconnectTab(id tabID: UUID) -> Bool {
+        guard let location = locate(tabID: tabID), location.tab.isRemote else { return false }
+        closeTab(id: tabID)
+        return true
+    }
+
+    /// Close Other Tabs or the close of its Session is under way for it, or asks.
+    private func isClosingWithOthers(_ tabID: UUID) -> Bool {
+        closesSeveral.contains { !$0.isDropped && $0.list.tabIDs.contains(tabID) } || pendingCloseRequest?.group?.tabIDs.contains(tabID) == true
+    }
+
+    /// What closing `tab` would end. Nothing for a remote Tab: its terminal
+    /// keeps running on its server.
+    static func activityToConfirm(of tab: TabRuntime) -> ForegroundActivity {
+        if tab.isRemote { return .idle }
+        if let isBusy = tab.needsConfirmCloseOverride { return isBusy ? .running(program: nil) : .idle }
+        return tab.localActivity
+    }
+
+    /// A second ⌘W before the question is on screen doesn't replace it.
+    private func ask(_ request: PendingCloseRequest) {
+        guard pendingCloseRequest?.kind != request.kind else { return }
+        pendingCloseRequest = request
+    }
+
+    /// The question goes when what it asks about has closed by itself.
+    private func dropAnsweredCloseQuestion() {
+        guard let request = pendingCloseRequest else { return }
+        let open = terminalTabs(for: request.kind)
+        let isStillThere = if let group = request.group {
+            open.contains { group.tabIDs.contains($0.id) }
+        } else if let sessionID = request.kind.sessionID {
+            sessions.contains { $0.id == sessionID }
+        } else {
+            !open.isEmpty
+        }
+        if !isStillThere { pendingCloseRequest = nil }
     }
 
     /// Same kind-gate as `closeFocusedTab()`, for the confirmation-routed
@@ -1078,33 +1202,17 @@ public final class WindowRuntime {
         guard let pane = sessions
             .flatMap({ $0.tree.allPanes })
             .first(where: { $0.id == paneID }) else { return }
-        let victims = pane.tabs.filter { $0.id != keepingTabID }
-        let busy = victims.filter { !$0.isRemote && $0.needsConfirmClose }
-        if busy.isEmpty {
-            closeOtherTabs(in: pane, keeping: keepingTabID)
-            return
-        }
-        let busyCount = busy.count
-        let totalVictims = victims.count
-        var message: String
-        if busyCount == totalVictims {
-            message = String(localized: "\(busyCount) of these tabs are running processes. Closing them will end those processes.")
-        } else {
-            message = String(localized: "\(busyCount) of the \(totalVictims) tabs about to close are running processes.")
-        }
-        if let remote = Self.remoteKeepRunningSentence(count: Self.remoteTerminalsKeepingRunning(victims), scope: .tabs) {
-            message += " " + remote
-        }
-        pendingCloseRequest = PendingCloseRequest(
-            kind: .otherTabs(paneID: paneID, keepingTabID: keepingTabID),
-            message: message
-        )
+        guard pane.tabs.contains(where: { $0.id == keepingTabID }) else { return }
+        let list = CloseList(kind: .otherTabs(paneID: paneID, keepingTabID: keepingTabID), tabIDs: pane.tabs.map(\.id).filter { $0 != keepingTabID })
+        if closeSeveralHandler?(list) == true { return }
+        closeOrAsk(list)
     }
 
     /// Closes every Tab in `pane` except `keptTabID`, running the closed
     /// Tabs through `tearDownClosingTabs(_:)` first, as `closeTab` does.
     func closeOtherTabs(in pane: PaneRuntime, keeping keptTabID: UUID) {
         guard pane.tabs.contains(where: { $0.id == keptTabID }) else { return }
+        defer { dropAnsweredCloseQuestion() }
         let victims = Set(pane.tabs.map(\.id)).subtracting([keptTabID])
         logger.info("closeOtherTabs pane=\(pane.id, privacy: .public) victims=\(victims.count, privacy: .public)")
         let session = sessions.first { $0.tree.allPanes.contains { $0 === pane } }
@@ -1123,14 +1231,8 @@ public final class WindowRuntime {
         case tabs
     }
 
-    /// The remote Tabs among `tabs` whose terminals keep running on their
-    /// servers once the Tabs close.
-    static func remoteTerminalsKeepingRunning(_ tabs: [TabRuntime]) -> Int {
-        tabs.filter { $0.remote?.keepsRunningOnServer == true }.count
-    }
-
-    /// Added to a close sheet that appears for local processes; remote Tabs
-    /// never cause one. Nil for no remote terminals.
+    /// What a close question says of the Tabs that only disconnect. Nil for
+    /// none.
     static func remoteKeepRunningSentence(count: Int, scope: RemoteSentenceScope) -> String? {
         guard count > 0 else { return nil }
         switch scope {
@@ -1148,16 +1250,29 @@ public final class WindowRuntime {
     public func confirmPendingClose() {
         guard let request = pendingCloseRequest else { return }
         pendingCloseRequest = nil
+        if let group = request.group, !group.ending.isEmpty { return answerSeveral(request, .endAll) }
         switch request.kind {
         case .singleTab(let tabID):
             closeTab(id: tabID)
-        case .otherTabs(let paneID, let keepingTabID):
-            guard let pane = sessions
-                .flatMap({ $0.tree.allPanes })
-                .first(where: { $0.id == paneID }) else { return }
-            closeOtherTabs(in: pane, keeping: keepingTabID)
-        case .session(let sessionID), .detach(let sessionID):
-            removeSession(id: sessionID)
+        case .remoteTab:
+            remoteCloseConfirmHandler?(request)
+        case .otherTabs, .session, .detach:
+            closeListed(CloseList(kind: request.kind, tabIDs: request.group?.tabIDs ?? terminalTabs(for: request.kind).map(\.id)))
+        }
+    }
+
+    private func answerSeveral(_ request: PendingCloseRequest, _ answer: CloseGroupDecision.Answer) {
+        closeSeveralAnswerHandler?(request, answer)
+    }
+
+    /// Closes what the question is about and ends no terminal in which a program runs.
+    func keepRunningPendingClose() {
+        guard let request = pendingCloseRequest, request.canKeepRunning else { return }
+        pendingCloseRequest = nil
+        if case .remoteTab(let tabID) = request.kind {
+            disconnectTab(id: tabID)
+        } else {
+            answerSeveral(request, .keepRunning)
         }
     }
 
@@ -1266,6 +1381,7 @@ public final class WindowRuntime {
     /// keeps the default `false`.
     @discardableResult
     public func closePane(id paneID: UUID, refuseIfAppsLastPane: Bool, fromCli: Bool = false, force: Bool = false) -> PaneCloseOutcome {
+        defer { dropAnsweredCloseQuestion() }
         for session in sessions {
             guard let pane = session.tree.allPanes.first(where: { $0.id == paneID }) else { continue }
             if !force, pane.tabs.contains(where: { $0.needsConfirmClose }) {
@@ -1926,6 +2042,9 @@ public final class WindowRuntime {
         let allTabIDs = Set(sessions.flatMap { session in
             session.tree.allPanes.flatMap { $0.tabs.map(\.id) }
         })
+        // The Tabs stay in the model, so an answer that came later would still find its terminal.
+        pendingCloseRequest = nil
+        for run in closesSeveral { run.drop() }
         tearDownClosingTabs(allTabIDs, withSessions: true)
         for session in sessions {
             sessionClosingHandler?(session.id)
@@ -1945,14 +2064,6 @@ public final class WindowRuntime {
     }
 
     // MARK: - Private helpers
-
-    private static func runningLabel(for tab: TabRuntime) -> String {
-        let title = tab.terminalTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        if title.isEmpty || title.contains(":") || title.contains("@") {
-            return String(localized: "A process")
-        }
-        return "`\(title)`"
-    }
 }
 
 public enum RemoteSheet: Identifiable, Equatable, Sendable {

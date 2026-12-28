@@ -37,9 +37,17 @@ Right-click and choose **Reset Title** to clear an existing override without ope
 
 ## Closing a tab
 
-- `Cmd-W` closes the active tab in the focused pane.
+- `Cmd-W` closes the active tab in the focused pane. Holding it down closes only one.
 - Click the chip's `×` — visible on hover, and always visible on the active chip.
 - Type `exit` (or Ctrl-D at a bare prompt). The tab closes when the shell process exits.
+
+### When a program runs
+
+Closing a tab ends its shell and what runs in it. At a shell prompt that happens at once. When a program is in front, such as `vim`, a build or a dev server, Batty asks first and names it. **End Terminal** closes the tab; **Cancel** or `Esc` keeps it. Return does nothing there, so a key meant for the program can't end it. Batty also asks when it couldn't tell whether something is running.
+
+The same holds for **Close Other Tabs** and for closing a [session](02-sessions.md), with one question for all of their tabs. **End All** closes them and ends what runs in them; **Cancel** or `Esc` closes nothing.
+
+Batty looks only at what is in front. **These end without a question:** background jobs (`make &`), a command that the shell runs for its own line, as in `x=$(make)`, and a script that you feed to a shell, as in `sh < build.sh`.
 
 Closing cascades. The pane closes when its last tab closes; the [session](02-sessions.md) closes when its last pane closes; the window closes and Batty quits when its last session closes.
 

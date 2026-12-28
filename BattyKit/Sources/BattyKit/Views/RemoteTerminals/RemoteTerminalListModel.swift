@@ -67,11 +67,6 @@ final class RemoteTerminalListModel {
                 : RemoteTerminalListStrings.primaryAccessibilityLabel(title: title(for: primary), name: name, host: serverName)
         }
 
-        /// Ending asks first when another client is attached or an agent runs it.
-        var endAsks: Bool {
-            terminal.observerCount > 0 || terminal.controller != nil || RemoteTerminalGroups.isAgent(terminal)
-        }
-
         func title(for action: Action) -> String {
             switch action {
             case .showTab: String(localized: "Show Tab", comment: "Remote Terminals list: go to the Tab already showing this terminal")
@@ -90,10 +85,7 @@ final class RemoteTerminalListModel {
             case .takeControl: RemoteTabControl.Action.takeControl.title(agent: agent)
             case .observeOnly: RemoteTabControl.Action.observeOnly.title(agent: agent)
             case .disconnect: String(localized: "Disconnect", comment: "Remote Terminals list: close the Tab, leaving the terminal running")
-            case .endRemoteTerminal:
-                endAsks
-                    ? String(localized: "End Remote Terminal\u{2026}", comment: "Remote Terminals list: end the terminal on its server, asking first")
-                    : String(localized: "End Remote Terminal", comment: "Remote Terminals list: end the terminal on its server")
+            case .endRemoteTerminal: ShortcutAction.endRemoteTerminal.displayName
             case .forget: String(localized: "Forget", comment: "Remote Terminals list: remove an ended terminal's record")
             }
         }
@@ -611,7 +603,7 @@ extension RemoteTerminalListModel {
                 store.remoteTabs().first { $0.id == tabID }.map { store.remoteTabOffers(for: $0) } ?? .none
             },
             control: { action, tabID in store.performRemoteControl(action, tabID: tabID) },
-            disconnect: { tabID in store.requestCloseTab(id: tabID) },
+            disconnect: { tabID in store.disconnectTab(id: tabID) },
             endTab: { tabID in
                 if store.requestEndRemoteTerminal(tabID: tabID) == nil { logger.notice("end from the list did not apply") }
             },

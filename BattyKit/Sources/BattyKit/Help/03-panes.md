@@ -25,7 +25,7 @@ Drag the divider between two panes. The cursor switches to a resize handle as yo
 
 ## Closing a pane
 
-`Cmd-W` closes the active tab in the focused pane. The close cascades: when a pane's last tab closes, the pane itself closes and its sibling absorbs the freed space. When the shell exits naturally — you type `exit` or press Ctrl-D — the tab closes the same way, and the pane follows if that was the last tab.
+`Cmd-W` closes the active tab in the focused pane and ends its terminal. Batty asks first when a program runs in it ([When a program runs](04-tabs.md)). The close cascades: when a pane's last tab closes, the pane itself closes and its sibling absorbs the freed space. When the shell exits naturally — you type `exit` or press Ctrl-D — the tab closes the same way, and the pane follows if that was the last tab.
 
 ## Process Status
 

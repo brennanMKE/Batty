@@ -123,8 +123,8 @@ struct RemoteTerminalsMenuTests {
             RemoteTabOffers(control: .observeOnly, disconnect: true, end: true),
             keyHint: { command in
                 switch command {
-                case .disconnect: "\u{2318}W"
-                case .end: "\u{2325}\u{2318}W"
+                case .disconnect: "\u{2325}\u{2318}W"
+                case .end: ""
                 default: nil
                 }
             },
@@ -132,9 +132,9 @@ struct RemoteTerminalsMenuTests {
         let disconnect = try #require(live.first { $0.id == "remote.disconnect" })
         let end = try #require(live.first { $0.id == "remote.end" })
         #expect(disconnect.title == "Disconnect")
-        #expect(disconnect.keyHint == "\u{2318}W")
-        #expect(end.title == "End Remote Terminal")
-        #expect(end.keyHint == "\u{2325}\u{2318}W")
+        #expect(disconnect.keyHint == "\u{2325}\u{2318}W")
+        #expect(end.title == "End Remote Terminal\u{2026}")
+        #expect(end.keyHint == nil)
         disconnect.action()
         end.action()
         #expect(performed == [.disconnect, .end])

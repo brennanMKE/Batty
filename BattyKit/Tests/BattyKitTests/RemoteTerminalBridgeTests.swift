@@ -404,7 +404,7 @@ nonisolated struct RemoteTerminalBridgeTests {
         let harness = Harness()
         let open = try await harness.start()
         open.events(.frame(.replayEnd))
-        guard case .success = await harness.bridge.endOnServer() else {
+        guard case .success = await harness.bridge.endOnServer().value else {
             Issue.record("expected success")
             return
         }

@@ -32,7 +32,17 @@ import Testing
         #expect(placements.contains(Placement(slot: .cancel, key: .cancelAction)))
     }
 
-    @Test func alternativeNeverCarriesAShortcut() {
+    @Test func theAlternativeCanBeTheDefaultInPlaceOfConfirm() {
+        for confirmIsDefault in [true, false] {
+            let placements = DialogButtonRowLayout.placements(
+                hasAlternative: true, hasCancel: true, hasConfirm: true, confirmIsDefault: confirmIsDefault, alternativeIsDefault: true)
+            #expect(placements == [
+                Placement(slot: .alternative, key: .defaultAction), Placement(slot: .cancel, key: .cancelAction), Placement(slot: .confirm, key: .none),
+            ])
+        }
+    }
+
+    @Test func alternativeCarriesNoShortcutUnlessItIsTheDefault() {
         for confirmIsDefault in [true, false] {
             for hasCancel in [true, false] {
                 for hasConfirm in [true, false] {

@@ -284,6 +284,10 @@ public final class AppStateStore {
     /// End Remote Terminal's lookup or terminate still running, per Tab, so
     /// a second press doesn't start another.
     @ObservationIgnored var remoteEndsInFlight: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// Remote Tabs whose close is being checked or is ending the terminal.
+    @ObservationIgnored var remoteClosesInFlight: [UUID: RemoteCloseRun] = [:]
+    /// The time limits of a close. Tests pass a `TestClock`.
+    @ObservationIgnored var remoteCloseClock: any SchedulingClock = SystemClock()
     /// The last sign-in a remote action started, for tests to await.
     @ObservationIgnored var remoteSignInTask: Task<Bool, Never>?
     /// End Remote Terminal on a listed terminal with no Tab, per "pin/id".
@@ -4106,14 +4110,32 @@ public final class AppStateStore {
             self?.cancelAIWork(forClosingTabIDs: ids)
             self?.noteClosingRemoteTabs(ids, withSession: window?.isClosingSessions == true)
             self?.pasteRequests.forget(tabIDs: ids)
-            for id in ids { self?.remoteEndsInFlight[id] = nil }
+            for id in ids {
+                self?.remoteEndsInFlight[id] = nil
+                self?.remoteClosesInFlight.removeValue(forKey: id)?.drop()
+            }
         }
         window.tabsClosedHandler = { [weak self] session in
             self?.dropAutomaticLook(for: session)
         }
-        window.remoteEndHandler = { [weak self] request in
-            self?.confirmRemoteEnd(request)
+        window.remoteEndHandler = { [weak self, weak window] request in
+            self?.confirmRemoteEnd(request, in: window)
         }
+        window.remoteCloseHandler = { [weak self] tabID in
+            self?.closeRemoteTabForUser(tabID)
+        }
+        window.remoteCloseConfirmHandler = { [weak self] request in
+            self?.confirmRemoteClose(request)
+        }
+        window.closeSeveralHandler = { [weak self, weak window] list in
+            guard let self, let window else { return false }
+            return closeSeveralForUser(list, in: window)
+        }
+        window.closeSeveralAnswerHandler = { [weak self, weak window] request, answer in
+            guard let self, let window else { return }
+            answerCloseSeveral(request, answer, in: window)
+        }
+        window.remoteCloseEffect = { [weak self] tab in self?.closeEffect(of: tab) ?? .disconnects }
         window.takeOverHandler = { [weak self] request in
             self?.confirmTakeOver(request)
         }

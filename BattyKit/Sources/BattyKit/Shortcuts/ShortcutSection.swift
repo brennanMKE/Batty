@@ -34,7 +34,7 @@ public enum ShortcutSection: String, CaseIterable, Identifiable, Sendable {
         case .sessions:
             return [.newSession, .switchSession]
         case .tabs:
-            return [.newTab, .newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .closeTab, .previousTab, .nextTab, .exitShell, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .endRemoteTerminal, .reconnectLastRemoteTerminal]
+            return [.newTab, .newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .closeTab, .previousTab, .nextTab, .exitShell, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal, .disconnectRemoteTab, .endRemoteTerminal, .reconnectLastRemoteTerminal]
         case .panes:
             return [
                 .splitHorizontal, .splitVertical, .splitFullHeightColumn, .splitFullWidthRow,
@@ -65,7 +65,7 @@ extension ShortcutAction {
         case .newSession, .switchSession:
             return .sessions
         case .newTab, .newRemoteTerminal, .createRemoteTerminal, .newLocalTab, .closeTab, .previousTab, .nextTab, .exitShell, .takeControl, .observeOnly, .retryRemoteTab, .forgetRemoteTerminal,
-             .endRemoteTerminal, .reconnectLastRemoteTerminal:
+             .disconnectRemoteTab, .endRemoteTerminal, .reconnectLastRemoteTerminal:
             return .tabs
         case .splitHorizontal, .splitVertical, .splitFullHeightColumn, .splitFullWidthRow,
              .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown,

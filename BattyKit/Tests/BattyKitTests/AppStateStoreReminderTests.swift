@@ -275,7 +275,7 @@ final class AppStateStoreReminderTests {
         _ = try #require(store.setReminder(.after(minutes: 10), forSessionID: busy.id))
         busy.focusedPaneAnyKind.activeTab?.needsConfirmCloseOverride = true
 
-        store.windows[0].requestRemoveSession(id: busy.id)
+        store.windows[0].requestRemoveSession(id: busy.id, endsRemote: true)
 
         let message = try #require(store.windows[0].pendingCloseRequest?.message)
         #expect(message.contains("reminder"))

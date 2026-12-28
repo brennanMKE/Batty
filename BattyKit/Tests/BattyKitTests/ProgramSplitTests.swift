@@ -81,6 +81,64 @@ struct ProgramSplitTests {
         #expect(!holds(f.tab))
     }
 
+    /// Closing such a Pane in the app leaves its command running and asks nothing, also when nobody
+    /// else uses the terminal (#1331). `pane close` in the remote terminal is what ends it.
+    @Test(arguments: ["tab", "others", "session"])
+    func closingItKeepsItsCommandRunning(way: String) async throws {
+        let data = FakeRemoteData.inFront("make"), channel = FakeRemoteChannel()
+        let f = F(data: data)
+        f.serve([Self.pane()])
+        f.store.belfryClientName = "belfry"
+        f.store.remoteTerminalRegistry = f.store.makeRemoteTerminalRegistry(clock: TestClock(), wakeCenter: nil)
+        f.store.remoteServerDirectory.replace(with: [GatewayPairedServer(
+            pin: F.server.pin, name: F.server.name, pairedAt: F.created, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil)])
+        f.store.remoteTabSpecFactory = { [clock = f.clock] in RemoteTabSpec(server: $0, request: $1, channel: channel, clock: clock) }
+        let listed = Self.pane { $0.creator = .device(name: "This Mac", keyHash: RemoteTerminalBridgeTests.ackKeyHash) }
+        channel.reply {
+            switch $0 {
+            case .terminals: .success(.terminals([listed]))
+            case .info: .success(.info(ServerInfo(name: "cameron", serverVersion: "1", keyHash: F.server.pin,
+                                                  capabilities: [ServerCapability.streamIfUncontrolled])))
+            default: .success(.done)
+            }
+        }
+        try await f.ask(Self.right)
+        let opened = try #require(f.opened.first), bridge = try #require(opened.remoteBridge)
+        bridge.handleResize(TerminalGrid(columns: 80, rows: 24))
+        let stream = try #require(await channel.opens.next())
+        await bridge.pendingAttach?.value
+        stream.events(.frame(.replayEnd))
+        opened.remote?.apply(bridge.snapshot)
+        try #require(opened.remote?.connection == .live(.controller))
+        f.serve([Self.pane {
+            $0.controller = "This Mac"
+            $0.controlledBy = .device(name: "This Mac", keyHash: F.myKey)
+        }])
+        await f.store.remoteTerminalRegistry.refresh(pins: [F.server.pin])
+        try #require(f.store.remoteTerminalRegistry.known(pin: F.server.pin, terminalID: "theirs") != nil)
+        #expect(f.store.closeEffect(of: opened) == .disconnects)
+
+        let window = f.store.windows[0]
+        switch way {
+        case "tab":
+            window.requestCloseTab(id: opened.id)
+            await f.store.remoteClosesInFlight[opened.id]?.task?.value
+        case "others":
+            let pane = try #require(f.session.tree.allPanes.first { $0.id != f.pane.id })
+            let kept = TabRuntime(hostBridgeFactory: .disabled)
+            pane.tabs.append(kept)
+            window.requestCloseOtherTabs(paneID: pane.id, keepingTabID: kept.id)
+        default:
+            window.requestRemoveSession(id: f.session.id, endsRemote: true)
+        }
+        for group in window.closesSeveral { await group.task?.value }
+        #expect(window.pendingCloseRequest == nil)
+        #expect(!f.store.remoteTabs().contains { $0 === opened }, "it closed")
+        #expect(bridge.serverEnd == nil)
+        #expect(!(channel.calls.buffered + f.calls.received.buffered).contains(where: RemoteFinishing.isTerminate))
+        #expect(data.subscribes.isEmpty, "nor was it asked what runs")
+    }
+
     // MARK: - What it rests on
 
     nonisolated enum Lack: CaseIterable {

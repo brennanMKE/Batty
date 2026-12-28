@@ -335,7 +335,7 @@ final class CloseCancelsAIWorkTests {
         let task1 = try startTabSuggestion(store, t1)
         let task2 = try startTabSuggestion(store, t2)
 
-        window.requestRemoveSession(id: session.id)
+        window.requestRemoveSession(id: session.id, endsRemote: true)
 
         #expect(!store.sessions.contains { $0.id == session.id })
         await expectSessionCancelled(store, suggester, session, cwd: sessionCWD, sessionTask)
@@ -355,7 +355,7 @@ final class CloseCancelsAIWorkTests {
         busy.needsConfirmCloseOverride = true
         let tabTask = try startTabSuggestion(store, busy)
 
-        window.requestRemoveSession(id: session.id)
+        window.requestRemoveSession(id: session.id, endsRemote: true)
         #expect(window.pendingCloseRequest != nil)
         #expect(!sessionTask.isCancelled)
         window.confirmPendingClose()
@@ -510,7 +510,7 @@ final class CloseCancelsAIWorkTests {
         let (session, _, _) = try backgroundSession(store)
         let task = try startSessionSuggestion(store, session)
 
-        store.windows[0].requestRemoveSession(id: session.id)
+        store.windows[0].requestRemoveSession(id: session.id, endsRemote: true)
         await awaitTask(task)
 
         #expect(suggester.requestedPaths.isEmpty)
@@ -567,7 +567,7 @@ final class CloseCancelsAIWorkTests {
         w2.selectedSessionID = nil
         let windowRow = try scheduleRow(store, tabID: w2.sessions[0].tree.allPanes[0].tabs[0].id, "window")
 
-        store.windows[0].requestRemoveSession(id: session.id)
+        store.windows[0].requestRemoveSession(id: session.id, endsRemote: true)
         w2.tearDownForWindowClose()
         store.removeWindow(id: w2.id)
 

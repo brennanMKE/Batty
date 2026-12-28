@@ -374,8 +374,11 @@ struct PaneCloseCommand: ParsableCommand {
         Bell Feed rows of the pane's tabs; --json reports removedBellCount \
         and removedUnreadBellCount. A tab running a command Batty started \
         (-c, --wait) is refused (exit 4) unless --force; a command typed in \
-        the shell isn't detected and closes without asking. The app's last \
-        pane is refused even with --force. Prints nothing unless --json.
+        the shell isn't detected and closes without asking. Run on the Mac \
+        that shows them, it never ends remote terminals: they keep running. \
+        Run in a remote terminal, it ends the terminal of a pane that `pane \
+        split` opened there. The app's last pane is refused even with \
+        --force. Prints nothing unless --json.
         """
     )
 

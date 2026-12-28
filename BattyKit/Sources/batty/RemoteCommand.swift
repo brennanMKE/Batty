@@ -338,7 +338,7 @@ struct RemoteOpenCommand: ParsableCommand {
         Needs "Let agents open remote terminals as controller" in Settings. \
         Without --server, the server New Remote Terminal would pick. --cwd is \
         a folder on the server. A create a limit refuses exits 11; see remote \
-        usage. Close the Tab (tab close) to detach; the terminal keeps running. \
+        usage. Close the Tab (tab close) to disconnect; the terminal keeps running. \
         With --name it is an agent terminal: the Tab observes, and the person \
         can Take Over.
         """
@@ -433,7 +433,7 @@ struct RemoteAttachCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "attach",
         abstract: "Open a terminal on a paired server in a Tab, as controller or with --observe read-only, printing the terminal id.",
-        discussion: "Controller needs \"Let agents open remote terminals as controller\" in Settings; --observe doesn't. Close the Tab (tab close) to detach; the terminal keeps running."
+        discussion: "Controller needs \"Let agents open remote terminals as controller\" in Settings; --observe doesn't. Close the Tab (tab close) to disconnect; the terminal keeps running."
     )
 
     nonisolated static let lastHelp = "Instead of an id, reconnect the disconnected terminal with the newest input or output."

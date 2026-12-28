@@ -963,7 +963,7 @@ struct RunSessionActionTests {
 
             let second = try await r.newTab()
             let ended = try #require(second.remoteBridge?.snapshot.terminalID)
-            guard case .success? = await second.remoteBridge?.endOnServer() else { throw Unexpected() }
+            guard case .success? = await second.remoteBridge?.endOnServer().value else { throw Unexpected() }
             r.store.closeTab(id: second.id)
             await r.store.runPlaceTask?.value
             let run = try await r.run()

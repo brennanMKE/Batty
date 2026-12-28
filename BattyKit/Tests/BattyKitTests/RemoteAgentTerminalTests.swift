@@ -496,11 +496,10 @@ struct RemoteTakeOverConfirmTests {
 
 extension RemoteTabEndTests {
     @Test func endAsksWhenAnAgentIsInControlWithNoOtherClient() async throws {
-        let f = RemoteCreateFixture()
+        let f = RemoteCreateFixture(remoteViewData: FakeRemoteData.inFront())
         defer { f.tearDown() }
         // The observer Tab is the only client: the agent holds no stream.
         let tab = try await AgentTerminalTabs.openObserving(f, observers: 1)
-        #expect(f.store.endRemoteTerminalTitle(for: tab) == "End Remote Terminal\u{2026}")
         let task = try #require(f.store.requestEndRemoteTerminal(tabID: tab.id))
         await task.value
         let pending = try #require(f.window.pendingRemoteEnd)
@@ -509,25 +508,15 @@ extension RemoteTabEndTests {
     }
 
     @Test func endDoesNotAskAfterTakeOverWithNoOtherClient() async throws {
-        let f = RemoteCreateFixture()
+        let f = RemoteCreateFixture(remoteViewData: FakeRemoteData.inFront())
         defer { f.tearDown() }
         let channel = FakeRemoteChannel()
         let tab = try await AgentTerminalTabs.openObserving(f, channel: channel, observers: 0)
         try await AgentTerminalTabs.takeOver(f, tab: tab, channel: channel)
-        #expect(f.store.endRemoteTerminalTitle(for: tab) == "End Remote Terminal")
         let task = try #require(f.store.requestEndRemoteTerminal(tabID: tab.id))
         await task.value
         #expect(f.window.pendingRemoteEnd == nil)
         #expect(await channel.calls.next(where: RemoteFinishing.isTerminate) == .terminate(RemoteFinishing.server.target, id: "t1"))
-    }
-
-    @Test func pendingRemoteEndMessageNamesTheAgent() {
-        let alone = PendingRemoteEnd(tabID: UUID(), terminalTitle: "ios-build", server: "gordon", others: 0, agent: "claude")
-        #expect(alone.message == "claude is working in it. Anything running in it will stop.")
-        let watched = PendingRemoteEnd(tabID: UUID(), terminalTitle: "ios-build", server: "gordon", others: 1, agent: "claude")
-        #expect(watched.message == "claude is working in it. 1 other viewer will be disconnected, and anything running in it will stop.")
-        #expect(PendingRemoteEnd(tabID: UUID(), terminalTitle: "x", server: "gordon", others: 1).message
-            == "1 other viewer will be disconnected, and anything running in it will stop.")
     }
 }
 

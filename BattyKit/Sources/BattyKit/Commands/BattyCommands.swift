@@ -251,6 +251,37 @@ public struct BattyCommands: Commands {
         .disabled(snapshot.paneCount != 1)
     }
 
+    private func closeMenuItem(shownTab: UUID?) -> some View {
+        let title = snapshot.closeTitle
+        return Button {
+            logger.info("Cmd-W action fired (Tab menu, title=\(title, privacy: .public))")
+            let key = NSApp.keyWindow
+            if store.closeProjectEditor(from: key) || store.closeAuxiliaryWindow(from: key) {
+                return
+            }
+            closeFocusedTab(shownFor: shownTab, title: title, in: actionWindow)
+        } label: {
+            // Title reflects what this actually does (#0334): a
+            // focused non-terminal pane has no Tab bar, so ⌘W closes
+            // the Pane itself, not a Tab — the label must say so
+            // rather than claiming "Close Tab" for a close that isn't
+            // one. See `WindowRuntime.closeFocusedItemTitle`.
+            Label(title, systemImage: "xmark")
+        }
+        .keyboardShortcut(snapshot.shortcut(for: .closeTab))
+        .disabled(!snapshot.closeEnabled)
+    }
+
+    private func disconnectMenuItem(shownTab: UUID?) -> some View {
+        Button {
+            guard let actionWindow else { return }
+            logger.notice("Tab → Disconnect")
+            if !disconnectTab(shownFor: shownTab, in: actionWindow) { NSSound.beep() }
+        } label: {
+            Label(ShortcutAction.disconnectRemoteTab.displayName, systemImage: "xmark")
+        }
+    }
+
     func exitShellMenuItem(shownTab: UUID?) -> some View {
         Button {
             guard tabIsCurrent(shownTab, in: actionWindow) else { return }
@@ -459,7 +490,7 @@ public struct BattyCommands: Commands {
                     if !remote.running.isEmpty { attachProjectMenu(remote) }
 
                     let shownTab = snapshot.focusedTabID
-                    Button(remote.endTitle) {
+                    Button(ShortcutAction.endRemoteTerminal.displayName) {
                         guard let actionWindow else { return }
                         logger.notice("File → End Remote Terminal")
                         if endRemoteTerminal(shownFor: shownTab, in: actionWindow) == nil { NSSound.beep() }
@@ -959,24 +990,17 @@ public struct BattyCommands: Commands {
                 .disabled(!snapshot.hasTerminalPane)
             }
 
-            Button {
-                let title = snapshot.closeTitle
-                logger.info("Cmd-W action fired (Tab menu, title=\(title, privacy: .public))")
-                let key = NSApp.keyWindow
-                if store.closeProjectEditor(from: key) || store.closeAuxiliaryWindow(from: key) {
-                    return
-                }
-                closeFocusedTab(shownFor: shownTab, in: actionWindow)
-            } label: {
-                // Title reflects what this actually does (#0334): a
-                // focused non-terminal pane has no Tab bar, so ⌘W closes
-                // the Pane itself, not a Tab — the label must say so
-                // rather than claiming "Close Tab" for a close that isn't
-                // one. See `WindowRuntime.closeFocusedItemTitle`.
-                Label(snapshot.closeTitle, systemImage: "xmark")
+            // The alternate has the close item's key and ⌥, whatever it is.
+            if snapshot.disconnectItem == .closeAlternate {
+                closeMenuItem(shownTab: shownTab)
+                    .modifierKeyAlternate(.option) { disconnectMenuItem(shownTab: shownTab) }
+            } else {
+                closeMenuItem(shownTab: shownTab)
             }
-            .keyboardShortcut(snapshot.shortcut(for: .closeTab))
-            .disabled(!snapshot.closeEnabled)
+            if snapshot.disconnectItem == .ownItem {
+                disconnectMenuItem(shownTab: shownTab)
+                    .keyboardShortcut(snapshot.uncontestedShortcut(for: .disconnectRemoteTab))
+            }
 
             exitShellMenuItem(shownTab: shownTab)
 
@@ -1120,8 +1144,20 @@ public struct BattyCommands: Commands {
         ProjectOpenPresenter.startAgain(sessionID: sessionID, in: store)
     }
 
-    func closeFocusedTab(shownFor tabID: UUID?, in window: WindowRuntime?, event: NSEvent? = NSApp?.currentEvent) {
-        guard let window, tabIsCurrent(tabID, in: window, event: event) else { return }
+    /// False when it doesn't apply, and the caller beeps.
+    func disconnectTab(shownFor tabID: UUID?, in window: WindowRuntime, event: NSEvent? = NSApp?.currentEvent) -> Bool {
+        guard tabIsCurrent(tabID, in: window, event: event) else { return false }
+        if BattyShortcuts.isDropped(.disconnectRemoteTab, event) { return true }
+        return store.disconnectRemoteTab(in: window)
+    }
+
+    /// `title` is what the item said. One that said **Disconnect** for this Tab
+    /// never ends its terminal, whatever is known by now.
+    func closeFocusedTab(shownFor tabID: UUID?, title: String? = nil, in window: WindowRuntime?, event: NSEvent? = NSApp?.currentEvent) {
+        guard let window, tabIsCurrent(tabID, in: window, event: event), !BattyShortcuts.isDropped(.closeTab, event) else { return }
+        if let tabID, title == ShortcutAction.disconnectRemoteTab.displayName, tabID == MenuBarSnapshot.focusedTabID(in: window) {
+            return store.closeTab(id: tabID, asShown: .disconnects)
+        }
         window.requestCloseFocusedTab()
     }
 

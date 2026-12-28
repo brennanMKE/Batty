@@ -392,7 +392,7 @@ struct RemoveSessionWatchEventTests {
         let recorder = EventRecorder()
         defer { recorder.stop() }
 
-        window.requestRemoveSession(id: session.id)
+        window.requestRemoveSession(id: session.id, endsRemote: true)
 
         #expect(window.sessions.isEmpty)
         #expect(window.pendingCloseRequest == nil)
@@ -421,7 +421,7 @@ struct RemoveSessionWatchEventTests {
         let recorder = EventRecorder()
         defer { recorder.stop() }
 
-        window.requestRemoveSession(id: target.id)
+        window.requestRemoveSession(id: target.id, endsRemote: true)
 
         #expect(window.sessions.contains { $0.id == target.id }, "a busy session must not close before confirmation")
         #expect(recorder.payloads.isEmpty, "no session_destroyed until the dialog is confirmed")
@@ -431,7 +431,7 @@ struct RemoveSessionWatchEventTests {
         }
         #expect(sessionID == target.id)
         #expect(sessionID != bystander.id)
-        #expect(window.pendingCloseRequest?.message == "Target has a tab that is still running a process. Closing it will end that process.")
+        #expect(window.pendingCloseRequest?.message == "1 terminal is still running a program. Closing ends it.")
     }
 
     @Test func requestRemoveSessionOnAnUnknownIDIsANoOp() {
@@ -439,7 +439,7 @@ struct RemoveSessionWatchEventTests {
         let recorder = EventRecorder()
         defer { recorder.stop() }
 
-        window.requestRemoveSession(id: UUID())
+        window.requestRemoveSession(id: UUID(), endsRemote: true)
 
         #expect(window.pendingCloseRequest == nil)
         #expect(recorder.payloads.isEmpty)
@@ -477,6 +477,6 @@ struct RemoveSessionWatchEventTests {
 
     @Test func pendingCloseRequestSessionKindHasTheExpectedTitle() {
         let request = PendingCloseRequest(kind: .session(sessionID: UUID()), message: "test")
-        #expect(request.title == "Close session?")
+        #expect(request.title == "Close Session?")
     }
 }

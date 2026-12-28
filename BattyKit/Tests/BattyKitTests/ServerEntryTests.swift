@@ -92,12 +92,14 @@ final class FakeProcessTable: ProcessTableReading, @unchecked Sendable {
         setForeground(pid)
     }
 
+    /// As when `sysctl` fails: a snapshot without processes.
+    var snapshotFails = false
     private(set) var snapshotReads = 0
     private(set) var recordReads: [pid_t] = []
 
     func snapshot() -> ProcessSnapshot {
         snapshotReads += 1
-        return ProcessSnapshot(Array(records.values))
+        return ProcessSnapshot(snapshotFails ? [] : Array(records.values))
     }
     func record(of pid: pid_t) -> ProcessRecord? {
         recordReads.append(pid)

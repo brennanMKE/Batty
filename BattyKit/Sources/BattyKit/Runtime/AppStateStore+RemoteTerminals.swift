@@ -503,15 +503,19 @@ extension AppStateStore {
     }
 
     /// Ends the terminal on its server (`terminate`); its exit then closes the
-    /// Tab. A terminal the server no longer has closes the Tab at once.
+    /// Tab. A terminal the server no longer has closes the Tab at once. With
+    /// `only`, nothing is sent when the Tab has another terminal by now.
     @discardableResult
-    public func endRemoteTerminal(tabID: UUID) async -> Result<Void, GatewayCallError> {
+    public func endRemoteTerminal(tabID: UUID, only terminalID: String? = nil) async -> Result<Void, GatewayCallError> {
         guard let bridge = remoteTabs().first(where: { $0.id == tabID })?.remoteBridge else {
             return .failure(.other("Not a remote Tab."))
         }
-        let pin = bridge.server.pin
+        return await finishRemoteEnd(bridge.endOnServer(only: terminalID), tabID: tabID, pin: bridge.server.pin)
+    }
+
+    func finishRemoteEnd(_ end: Task<Result<Void, GatewayCallError>, Never>, tabID: UUID, pin: String) async -> Result<Void, GatewayCallError> {
         defer { remoteTerminalRegistry.noteChanged(pin: pin) }
-        let result = await bridge.endOnServer()
+        let result = await end.value
         if case .failure(.belfry(.http(404, _))) = result {
             closeTabUnrecorded(id: tabID)
             return .success(())
@@ -520,9 +524,10 @@ extension AppStateStore {
     }
 
     /// End Remote Terminal on a listed terminal with no Tab here, by the
-    /// same rule as a Tab's: looks the terminal up now, ends it at once when
-    /// no other client is attached and no agent runs it, and otherwise has
-    /// the End sheet ask first; a failed lookup asks too. Nil when End
+    /// same rule as a Tab's: looks the terminal and the program in front up
+    /// now, ends it at once when no other client is attached, no agent runs it
+    /// and its shell is at the prompt, and otherwise has the End sheet ask
+    /// first; a failed lookup asks too. Nil when End
     /// doesn't apply. A press while this terminal's lookup or terminate runs
     /// joins it; one while its sheet shows does nothing. The task's result
     /// is nil when the sheet asks or the request was dropped.
@@ -544,28 +549,73 @@ extension AppStateStore {
                 return nil
             }
             let others: Int?
+            var activity = ForegroundActivity.unknown
+            var agent: String?
             switch lookup {
             case .current(let info):
-                let count = info.observerCount + (info.controller != nil ? 1 : 0)
-                if count == 0, !RemoteTerminalGroups.isAgent(info) {
+                activity = await store.lookAtFront(of: terminalID, on: server)
+                guard store.listedEndStillApplies(pin: server.pin), !store.isQuitting() else {
+                    logger.notice("end listed remote terminal dropped: the gate closed, the server was unpaired or Batty quits")
+                    return nil
+                }
+                let users = Self.users(of: info, access: access)
+                if users.others == 0, users.agent == nil, activity == .idle {
                     return await store.terminateListed(server: server, terminalID: terminalID)
                 }
-                others = count
+                (others, agent) = users
             case .failed:
                 others = nil
             case .notApplicable:
                 logger.notice("end listed remote terminal dropped: \(terminalID, privacy: .public) ended or can't be ended")
                 return nil
             }
+            guard window.pendingCloseRequest == nil else {
+                logger.notice("end listed remote terminal dropped: the window asks about a close")
+                return nil
+            }
             window.pendingRemoteEnd = PendingRemoteEnd(
                 target: target,
                 // A named agent by the name its row has, not by its description.
                 terminalTitle: RemoteNamedAgent.name(of: terminal, myKeyHash: access?.deviceKeyHash) ?? RemoteTerminalRegistry.name(of: terminal),
-                server: server.name, others: others,
-                access: access)
+                server: server.name, others: others, activity: activity,
+                access: access, agent: agent)
             return nil
         }
         return Task { await task.value }
+    }
+
+    /// Who uses a listed terminal: its clients, and its agent when it is one's.
+    private static func users(of info: TerminalInfo, access: RemoteServerAccess?) -> (others: Int?, agent: String?) {
+        let agent: String? = RemoteTerminalGroups.isAgent(info)
+            ? RemoteNamedAgent.name(of: info, myKeyHash: access?.deviceKeyHash) ?? RemoteAgentLabels.of(info)?.agent
+                ?? String(localized: "An agent", comment: "Before “is working in it.” when the agent has no name")
+            : nil
+        return (info.observerCount + (info.controller != nil ? 1 : 0), agent)
+    }
+
+    /// The program in front of a terminal, asked now. `.unknown` when no answer
+    /// comes within the time limit. `wait`: seconds until something that was
+    /// typed just now has started.
+    func lookAtFront(of terminalID: String, on server: RemoteServerRef, wait: TimeInterval = 0) async -> ForegroundActivity {
+        let front = FirstAnswer<ForegroundActivity>()
+        let (clock, data) = (remoteCloseClock, remoteViewData)
+        let limit = Task {
+            await clock.sleep(for: Self.remoteCloseCheckLimit)
+            if !Task.isCancelled { front.give(.unknown) }
+        }
+        var look: RemoteForegroundLook?
+        let looking = Task {
+            if wait > 0 { await clock.sleep(for: .seconds(wait)) }
+            guard !Task.isCancelled else { return }
+            let started = RemoteForegroundLook(data: data, server: server, terminalID: terminalID)
+            look = started
+            front.give(await started.result())
+        }
+        let activity = await front.get()
+        limit.cancel()
+        looking.cancel()
+        look?.cancel()
+        return activity
     }
 
     nonisolated static func listedEndKey(_ pin: String, _ terminalID: String) -> String { "\(pin)/\(terminalID)" }
@@ -638,23 +688,29 @@ extension AppStateStore {
 
     /// The End sheet's confirm for a listed terminal: looks it up again and
     /// ends it only while it is still listed, running and this Mac's to end,
-    /// its server is still paired, and the gate is open.
-    private func confirmListedRemoteEnd(pin: String, terminalID: String, access: RemoteServerAccess?) {
+    /// its server is still paired, and the gate is open. Asks again when the
+    /// sheet named nobody else and somebody uses it by now.
+    private func confirmListedRemoteEnd(_ request: PendingRemoteEnd, pin: String, terminalID: String, in window: WindowRuntime?) {
+        let access = request.access
         guard remoteListEndsInFlight[Self.listedEndKey(pin, terminalID)] == nil,
               listedEndStillApplies(pin: pin),
               let server = remoteServerDirectory.servers.first(where: { $0.pin == pin }) else {
             logger.notice("end listed remote terminal confirm dropped: \(terminalID, privacy: .public) changed while the sheet showed")
             return
         }
-        runListedRemoteEnd(pin: pin, terminalID: terminalID) { store in
+        runListedRemoteEnd(pin: pin, terminalID: terminalID) { [weak window] store in
             let lookup = await store.lookUpListedEnd(server: server, terminalID: terminalID, fallbackAccess: access)
-            guard store.listedEndStillApplies(pin: pin) else {
-                logger.notice("end listed remote terminal confirm dropped: the gate closed or the server was unpaired during the lookup")
+            guard store.listedEndStillApplies(pin: pin), !store.isQuitting() else {
+                logger.notice("end listed remote terminal confirm dropped: the gate closed, the server was unpaired or Batty quits")
                 return nil
             }
             switch lookup {
-            case .current:
-                break
+            case .current(let info):
+                let users = Self.users(of: info, access: access)
+                if request.others == 0, users.others != 0 {
+                    store.askAgainAboutRemoteEnd(request, others: users.others, agent: users.agent, in: window)
+                    return nil
+                }
             case .notApplicable:
                 logger.notice("end listed remote terminal confirm dropped: \(terminalID, privacy: .public) ended or can't be ended")
                 return nil
@@ -706,8 +762,8 @@ extension AppStateStore {
     }
 
     /// End Remote Terminal, asking first when other clients are attached,
-    /// when that can't be looked up, or when the agent that created the
-    /// terminal is in control. Nil when End doesn't apply (the
+    /// when a program runs in it, when either can't be looked up in time, or
+    /// when the agent that created the terminal is in control. Nil when End doesn't apply (the
     /// caller beeps); otherwise the lookup, for tests to await. A press
     /// while this Tab's lookup or terminate runs, or its sheet shows, does
     /// nothing. A Tab closed or replaced during the lookup is dropped.
@@ -719,52 +775,123 @@ extension AppStateStore {
               let bridge = tab.remoteBridge, let remote = tab.remote,
               let window = window ?? windows.first(where: { $0.locate(tabID: tabID) != nil }) else { return nil }
         if let running = remoteEndsInFlight[tabID] { return running.task }
+        if let close = remoteClosesInFlight[tabID] {
+            let group = windows.flatMap(\.closesSeveral).first { $0.runs.contains { $0 === close } }
+            // Its end is out already, or Tabs close with it at this moment.
+            if close.isEnding || group?.isCarryingOut == true { return close.task ?? Task {} }
+            // This choice takes the place of a close that has done nothing yet.
+            group?.drop()
+            close.drop()
+            remoteClosesInFlight[tabID] = nil
+            remote.isClosing = false
+        }
         if window.pendingRemoteEnd?.tabID == tabID { return Task {} }
         let title = TabTitleFormatter.chipTitle(for: tab)
         let server = remote.server.name
         let agent = remote.agent?.agent
+        let terminalID = remote.terminalID
         logger.notice("end remote terminal requested: tab \(tabID, privacy: .public)")
         return runRemoteEnd(tabID: tabID) { [weak window] store in
             guard await store.ensureRecentSignIn(server: remote.server) else { return }
-            let others = await bridge.attachedClients()
-            guard let window, window.locate(tabID: tabID) != nil,
+            let (others, activity) = await store.lookUpEnd(of: remote, bridge: bridge)
+            guard let window, !store.isQuitting(), window.locate(tabID: tabID) != nil,
                   let current = store.remoteTabs().first(where: { $0.id == tabID }), current.remoteBridge === bridge,
-                  store.remoteTabOffers(for: current).end else {
+                  current.remote?.terminalID == terminalID, store.remoteTabOffers(for: current).end else {
                 logger.notice("end remote terminal dropped: tab \(tabID, privacy: .public) closed during the lookup")
                 return
             }
             let agentInControl = store.remoteAgentInControl(of: current)
-            if others == 0, !agentInControl {
-                await store.endRemoteTerminal(tabID: tabID)
+            if others == 0, !agentInControl, activity == .idle {
+                await store.endRemoteTerminal(tabID: tabID, only: terminalID)
+                return
+            }
+            guard window.pendingCloseRequest == nil else {
+                logger.notice("end remote terminal dropped: the window asks about a close")
                 return
             }
             window.pendingRemoteEnd = PendingRemoteEnd(
-                tabID: tabID, terminalTitle: title, server: server, others: others, bridge: bridge,
-                agent: agentInControl ? agent : nil)
+                tabID: tabID, terminalTitle: title, server: server, others: others, activity: activity, bridge: bridge,
+                terminalID: terminalID, agent: agentInControl ? agent : nil)
         }
+    }
+
+    /// Who else is attached and what runs in front, both asked now.
+    /// What isn't answered within the time limit can't be told.
+    private func lookUpEnd(of remote: RemoteTabModel, bridge: RemoteTerminalBridge) async -> (others: Int?, activity: ForegroundActivity) {
+        guard let terminalID = remote.terminalID else { return (await attachedClients(of: remote, bridge: bridge), .unknown) }
+        let (typed, inputAt) = (bridge.typedSequence, remote.lastInputAt)
+        let (connection, known) = (bridge.currentConnection, remote.connection)
+        let settles = Self.remoteCloseTypingSettles
+        let front = Task {
+            await self.lookAtFront(of: terminalID, on: remote.server, wait: settles - max(0, remote.secondsSinceInput ?? settles))
+        }
+        let found = await attachedClients(of: remote, bridge: bridge)
+        let activity = await front.value
+        // What was typed since can run by now.
+        let hasTyped = bridge.typedSequence != typed || remote.lastInputAt != inputAt
+        // Another Mac can have taken control since the server counted.
+        let hasMoved = bridge.currentConnection != connection || remote.connection != known
+        return (hasMoved ? nil : found, hasTyped ? .unknown : activity)
+    }
+
+    /// The other clients of a Tab's terminal, asked now. Nil when no answer
+    /// comes within the time limit, or when control moved meanwhile.
+    private func attachedClients(of remote: RemoteTabModel, bridge: RemoteTerminalBridge) async -> Int? {
+        let (connection, known) = (bridge.currentConnection, remote.connection)
+        let others = FirstAnswer<Int?>()
+        Task { others.give(await bridge.attachedClients()) }
+        let clock = remoteCloseClock
+        let limit = Task {
+            await clock.sleep(for: Self.remoteCloseCheckLimit)
+            if !Task.isCancelled { others.give(nil) }
+        }
+        let found = await others.get()
+        limit.cancel()
+        return bridge.currentConnection == connection && remote.connection == known ? found : nil
+    }
+
+    /// The End sheet named nobody else, and by the answer somebody uses the
+    /// terminal, or may. It ends only once the user has read that.
+    private func askAgainAboutRemoteEnd(_ request: PendingRemoteEnd, others: Int?, agent: String?, in window: WindowRuntime?) {
+        // The sheet that was just answered can still be closing, so an attached one doesn't count.
+        guard let window, window.pendingCloseRequest == nil, window.pendingRemoteEnd == nil else {
+            return logger.notice("end remote terminal dropped: somebody else uses it now, and the window can't ask")
+        }
+        logger.notice("end remote terminal asks again: somebody else may use it now")
+        window.pendingRemoteEnd = request.asking(others: others, agent: agent)
     }
 
     /// The End sheet's confirm. Ends nothing when the Tab is no longer a
     /// remote Tab on the bridge the sheet asked about, or End no longer
-    /// applies (its terminal ended while the sheet showed).
-    func confirmRemoteEnd(_ request: PendingRemoteEnd) {
+    /// applies (its terminal ended while the sheet showed). Asks again when the
+    /// sheet named nobody else and somebody uses the terminal by now.
+    func confirmRemoteEnd(_ request: PendingRemoteEnd, in window: WindowRuntime?) {
         let tabID: UUID
         switch request.target {
         case .tab(let id):
             tabID = id
         case .terminal(let pin, let terminalID):
-            confirmListedRemoteEnd(pin: pin, terminalID: terminalID, access: request.access)
+            confirmListedRemoteEnd(request, pin: pin, terminalID: terminalID, in: window)
             return
         }
         guard let tab = remoteTabs().first(where: { $0.id == tabID }), let bridge = tab.remoteBridge,
-              bridge === request.bridge, remoteTabOffers(for: tab).end else {
+              bridge === request.bridge, tab.remote?.terminalID == request.terminalID, remoteTabOffers(for: tab).end else {
             logger.notice("end remote terminal confirm dropped: tab \(tabID, privacy: .public) changed while the sheet showed")
             return
         }
         let server = tab.remote?.server
         runRemoteEnd(tabID: tabID) { store in
             if let server { guard await store.ensureRecentSignIn(server: server) else { return } }
-            await store.endRemoteTerminal(tabID: tabID)
+            if request.others == 0, let remote = tab.remote {
+                let others = await store.attachedClients(of: remote, bridge: bridge)
+                guard !store.isQuitting(), store.remoteTabs().contains(where: { $0 === tab }), tab.remoteBridge === bridge else { return }
+                if others != 0 {
+                    let agent = store.remoteAgentInControl(of: tab) ? remote.agent?.agent : request.agent
+                    return store.askAgainAboutRemoteEnd(request, others: others, agent: agent, in: store.window(holdingTab: tabID))
+                }
+            }
+            guard !store.isQuitting() else { return logger.notice("end remote terminal dropped: Batty quits") }
+            await store.endRemoteTerminal(tabID: tabID, only: request.terminalID)
         }
     }
 
@@ -789,18 +916,19 @@ extension AppStateStore {
         return requestEndRemoteTerminal(tabID: tab.id, in: window)
     }
 
-    /// *End Remote Terminal…* when the Tab already knows another client
-    /// controls the terminal or the agent that created it is in control, so
-    /// ending asks first; otherwise without the ellipsis. Whether it asks is decided by a lookup when chosen.
-    func endRemoteTerminalTitle(for tab: TabRuntime?) -> String {
-        if let tab, remoteAgentInControl(of: tab) {
-            return String(localized: "End Remote Terminal\u{2026}")
-        }
-        if let control = tab?.remote?.control, control.controllerName != nil, !control.heldByThisMac,
-           case .live(.observer)? = tab?.remote?.connection {
-            return String(localized: "End Remote Terminal\u{2026}")
-        }
-        return String(localized: "End Remote Terminal")
+    /// Disconnect on the remote Tab `tabID`, in whichever Window it is. False
+    /// when it isn't one.
+    @discardableResult
+    func disconnectTab(id tabID: UUID) -> Bool {
+        windows.first { $0.locate(tabID: tabID) != nil }?.disconnectTab(id: tabID) ?? false
+    }
+
+    /// Disconnect on the focused remote Tab. False when a local Tab or a view
+    /// is focused, and the caller beeps.
+    @discardableResult
+    func disconnectRemoteTab(in window: WindowRuntime) -> Bool {
+        guard let tab = focusedRemoteTab(in: window) else { return false }
+        return window.disconnectTab(id: tab.id)
     }
 
     /// Records the last closing remote Tab whose terminal still runs, for
@@ -810,7 +938,8 @@ extension AppStateStore {
         guard !HostTerminalLifecycle.isTerminating else { return }
         noteClosingRunTabs(ids, withSession: withSession)
         var record: ClosedRemoteTab?
-        for tab in remoteTabs() where ids.contains(tab.id) && !remoteTabsClosingUnrecorded.contains(tab.id) {
+        for tab in remoteTabs() where ids.contains(tab.id) && !remoteTabsClosingUnrecorded.contains(tab.id)
+            && remoteClosesInFlight[tab.id]?.isEnding != true {
             guard let remote = tab.remote, let terminalID = remote.terminalID else { continue }
             let connection = tab.remoteBridge?.currentConnection ?? remote.connection
             switch connection {

@@ -99,6 +99,8 @@ struct CommandPaletteView: View {
     /// Test seam for the remote entries' gate; nil reads the live flag,
     /// opt-in and `RemoteServerDirectory.shared`.
     var remoteMenuState: (@MainActor () -> RemoteMenuState)?
+    /// Where the rows' key hints come from; a test gives its own.
+    var shortcuts: ShortcutsStore = .shared
 
     /// Test seam for the "Attach Project" commands; nil attaches through
     /// `ProjectOpenPresenter`.
@@ -120,7 +122,6 @@ struct CommandPaletteView: View {
     // no-window guard in the "Duplicate Session" action directly against
     // this list rather than re-typing the closure's body in a test.
     var allCommands: [PaletteCommand] {
-        let shortcuts = ShortcutsStore.shared
         var cmds: [PaletteCommand] = []
 
         for action in ShortcutAction.allCases where action != .commandPalette && action.gate == nil {
@@ -394,7 +395,6 @@ struct CommandPaletteView: View {
         )
         let tab = focusedPane?.activeTab
         let offers = tab.map { store.remoteTabOffers(for: $0) } ?? .none
-        let shortcuts = ShortcutsStore.shared
         let openSettings = openSettings
         var reconnectLast: (@MainActor () -> Void)?
         if focusedPane != nil, serverRows.reconnectsLast(store) {
@@ -441,7 +441,9 @@ struct CommandPaletteView: View {
                 case .control(let action): shortcuts.binding(for: action == .takeControl ? .takeControl : .observeOnly).displayString
                 case .tryAgain: shortcuts.binding(for: .retryRemoteTab).displayString
                 case .forget: shortcuts.binding(for: .forgetRemoteTerminal).displayString
-                case .disconnect: shortcuts.binding(for: .closeTab).displayString
+                case .disconnect:
+                    MenuBarSnapshot.isChordTaken(of: .disconnectRemoteTab, in: shortcuts.bindings, remoteIsOn: state.isVisible)
+                        ? nil : shortcuts.binding(for: .disconnectRemoteTab).displayString
                 case .end: shortcuts.binding(for: .endRemoteTerminal).displayString
                 case .remedy, .restart: nil
                 }
@@ -454,7 +456,7 @@ struct CommandPaletteView: View {
                 case .remedy: runAfterDismiss { store.performRemoteRemedy(tabID: tabID, openSettings: { openSettings() }) }
                 case .forget: Task { await store.forgetRemoteTab(tabID: tabID) }
                 case .restart: runAfterDismiss { ProjectOpenPresenter.restart(tabID: tabID, in: store) }
-                case .disconnect: store.requestCloseTab(id: tabID)
+                case .disconnect: store.disconnectTab(id: tabID)
                 case .end: store.requestEndRemoteTerminal(tabID: tabID)
                 }
             }
@@ -711,6 +713,8 @@ struct CommandPaletteView: View {
             store.forgetRemoteTab(in: window)
         case .endRemoteTerminal:
             store.requestEndRemoteTerminal(in: window)
+        case .disconnectRemoteTab:
+            store.disconnectRemoteTab(in: window)
         case .reconnectLastRemoteTerminal:
             runAfterDismiss { store.reconnectLastRemoteTerminal(in: window) }
         }

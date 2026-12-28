@@ -72,6 +72,8 @@ public final class CommandRunTracker {
     private var isConfirmed = false
     /// Nothing tells about the end by itself, so the helper has to be asked.
     private(set) var asksHelper = false
+    /// The Tab's bridge has told of its program's end since the relaunch.
+    private var endWasTold = false
     private var observers: [UUID: (CommandRunPhase) -> Void] = [:]
     private let clock: any SchedulingClock
 
@@ -216,6 +218,15 @@ public final class CommandRunTracker {
         phase.isRunning || (phase == .unknown && asksHelper)
     }
 
+    /// The command has ended, and it was all that its terminal ran. A typed one
+    /// leaves its shell behind. For one that had ended before a relaunch, a new
+    /// shell can have taken its place, so only an end told since counts.
+    var endedWithItsTerminal: Bool {
+        guard case .exited = phase, !isTyped else { return false }
+        if case .restored = mode { return endWasTold }
+        return true
+    }
+
     /// What the helper holds for this Tab; nil when it holds nothing. `others`
     /// are the processes it runs under other ids: after a handoff it couldn't
     /// read, it keeps a running program under a new one.
@@ -286,6 +297,7 @@ public final class CommandRunTracker {
             if isConfirmed, phase == .unknown, let startedAt { phase = .running(startedAt: startedAt) }
         case let .exited(status, isLate):
             guard case let .restored(typed) = mode else { return }
+            endWasTold = true
             switch phase {
             case let .running(startedAt) where !typed && !isLate:
                 asksHelper = false

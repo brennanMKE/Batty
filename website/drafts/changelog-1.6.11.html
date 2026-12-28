@@ -1,7 +1,11 @@
-<!-- Held draft (website/.deploy-hold). At the 1.6.11 release, paste the
-     article below at the top of changelog.html's list, set the date in its
-     <h2>, and delete this file ("Per-release workflow" step 3 in
-     website/README.md). -->
+<!-- Held draft (website/.deploy-hold) for the next patch after 1.6.10. If the
+     release gets another number, rename this file, the id and the <h2>. At that
+     release, paste the article below at the top of changelog.html's list, set the
+     date in its <h2>, and delete this file ("Per-release workflow" step 3 in
+     website/README.md).
+     docs/remote-terminals already describes this release and can't be held, since
+     other pages link it: don't deploy the website before the release (#1331). It
+     names 1.6.11 under "Disconnect or End"; change that too. -->
         <article id="v1-6-11">
             <h2>1.6.11 — unreleased</h2>
             <h3>New</h3>
@@ -14,6 +18,20 @@
             </ul>
             <h3>Changed</h3>
             <ul>
+                <li><strong>⌘W now ends a remote terminal that only you use</strong>, as it does for one on your Mac. If a
+                program is running in it, Batty asks, and Return keeps it running. A terminal that another Mac, another
+                program or an agent uses only disconnects, as before. (#1331)</li>
+                <li><strong>⌥⌘W now disconnects a remote Tab</strong> and leaves its terminal running. It used to end the
+                terminal. End Remote Terminal… is still in the File menu and has no key; you can give it one in
+                Settings › Shortcuts. If you had changed its key, it keeps yours. (#1331)</li>
+                <li><strong>Close Other Tabs and closing a Session follow the same rule as ⌘W.</strong> Remote terminals
+                that only you use end; the others keep running. Batty asks at most once. <strong>Keep Running</strong>, which
+                is there when nothing runs in a Tab on your Mac, keeps what runs on your servers. (#1331)</li>
+                <li><strong>End Remote Terminal… asks first when a program is running,</strong> also with ⌘Delete in the
+                Remote Terminals list. (#1331)</li>
+                <li><strong>⌘W asks before it ends a program you started on your Mac.</strong> Closing a Tab, other Tabs or a
+                Session now also notices what you typed into the shell, such as <code>vim</code>, a build or a dev server.
+                At a shell prompt nothing is asked. Holding ⌘W down closes only one Tab. (#1331, #0781)</li>
                 <li><strong>Programs in a remote terminal change their Session without asking,</strong> as in a local
                 terminal: its name, color, symbol, Theme, background, Reminder and mute, and a Tab's name. Until now you had
                 to click Allow for each. Batty still asks before a program shows another terminal or saves a Project. In

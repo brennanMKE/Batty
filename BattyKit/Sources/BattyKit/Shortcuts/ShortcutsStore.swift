@@ -12,7 +12,7 @@ nonisolated private let shortcutsLogger = Logger(subsystem: Logging.subsystem, c
 /// Storage key: `co.sstools.Batty.keyboardShortcuts`. Format: JSON
 /// `{ "<actionID>": { "key": "...", "modifiers": <Int> } }`. Unknown keys
 /// during decode are ignored (forward-compat). Missing actions fall through
-/// to `ShortcutAction.defaultBinding`.
+/// to `ShortcutAction.defaultBinding`, except in `moveOptionCommandWToDisconnect`.
 @MainActor
 @Observable
 public final class ShortcutsStore {
@@ -108,10 +108,24 @@ public final class ShortcutsStore {
                 }
                 result[action] = binding
             }
+            if decoded[ShortcutAction.disconnectRemoteTab.rawValue] == nil {
+                moveOptionCommandWToDisconnect(in: &result)
+            }
         } catch {
             shortcutsLogger.error("Failed to decode keyboardShortcuts blob: \(error.localizedDescription, privacy: .public)")
         }
         return result
+    }
+
+    /// For a blob without Disconnect: a Batty saved it in which the default of
+    /// End Remote Terminal was ⌥⌘W. `save` writes every action, so that key is
+    /// there whether or not the user chose it, and the next save marks the blob
+    /// as new. Writes nothing itself.
+    private static func moveOptionCommandWToDisconnect(in bindings: inout [ShortcutAction: ShortcutBinding]) {
+        let chord = ShortcutAction.disconnectRemoteTab.defaultBinding
+        if bindings[.endRemoteTerminal] == chord { bindings[.endRemoteTerminal] = .unbound }
+        let isTaken = bindings.contains { $0.key != .disconnectRemoteTab && $0.value == chord }
+        bindings[.disconnectRemoteTab] = isTaken ? .unbound : chord
     }
 
     private func save() {
