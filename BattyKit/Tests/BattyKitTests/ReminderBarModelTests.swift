@@ -31,11 +31,20 @@ struct ReminderBarModelTests {
         #expect(bar.mode == .list)
     }
 
-    @Test func theSuggestionIsCheckOnTheRunningCommand() {
+    @Test func theSuggestionIsCheckOnTheRunningCommand() throws {
         let session = SessionRuntime(title: "build")
-        session.focusedTerminalPane?.activeTab?.runningCommandDisplayName = "sleep"
-        #expect(ReminderBarModel.suggestion(for: session) == "Check on sleep")
-        #expect(newBar(suggestion: "Check on sleep").text == "Check on sleep")
+        let tab = try #require(session.focusedTerminalPane?.activeTab)
+        tab.receiveTitleChange("claude")
+        #expect(ReminderBarModel.suggestion(for: session) == "Check on Claude Code")
+        #expect(newBar(suggestion: "Check on Claude Code").text == "Check on Claude Code")
+    }
+
+    @Test func aCommandThatBattyDoesNotKnowSuggestsNothing() throws {
+        let session = SessionRuntime(title: "build")
+        let tab = try #require(session.focusedTerminalPane?.activeTab)
+        tab.receiveTitleChange("make test")
+        #expect(tab.terminalTitle == "make test")
+        #expect(ReminderBarModel.suggestion(for: session) == nil)
     }
 
     @Test func noRunningCommandMeansAnEmptyField() {

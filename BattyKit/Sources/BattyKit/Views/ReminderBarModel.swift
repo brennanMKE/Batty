@@ -228,8 +228,9 @@ struct ReminderBarModel: Equatable {
         return past == 0 && (parts.nanosecond ?? 0) == 0 ? hourLater : rounded.addingTimeInterval(300)
     }
 
-    /// "Check on <command>" when the Session's focused terminal Pane is
-    /// running one.
+    /// "Check on <program>" when the Session's focused terminal Pane is
+    /// running a program that is in ``TUIAppRegistry``; nil for any other
+    /// command.
     @MainActor
     static func suggestion(for session: SessionRuntime) -> String? {
         guard let command = session.focusedTerminalPane?.activeTab?.runningCommandDisplayName,

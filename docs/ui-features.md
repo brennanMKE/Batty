@@ -424,8 +424,8 @@ written only by `ReminderActions.openBar`, the sheet binding and the bar's
 close), so the menus work with the Sidebar collapsed.
 
 **The bar** (`ReminderBarView`, state in the pure `ReminderBarModel`): a text
-field ("Remind me to…", seeded with "Check on <running command>" when the
-focused Tab runs one) and a time list: In 5 / 15 / 30 Minutes, In 1 Hour,
+field ("Remind me to…", seeded with "Check on <program>" when the
+focused Tab runs a program that is in `TUIAppRegistry`, such as Claude Code) and a time list: In 5 / 15 / 30 Minutes, In 1 Hour,
 Tomorrow, Pick Date & Time…, each a `Button` with a ⌘1–⌘6
 `.keyboardShortcut` so the sheet window takes the chord before the Session
 menu's ⌘-digit items. ↑/↓ move the highlight (In 15 Minutes by default),

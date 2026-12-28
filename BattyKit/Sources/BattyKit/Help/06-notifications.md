@@ -53,7 +53,7 @@ The bell *sound* isn't gated by per-session mute in this release; the app-wide *
 
 A Reminder brings you back to a session later, with a note saying why. Press `Cmd-Shift-R`, choose **Session > Remind Me…**, right-click a session in the sidebar, or pick **Remind Me…** in the Command Palette. Each opens the Quick Reminder bar:
 
-- Type what you want to be reminded of. If a command is running, the field starts with "Check on <command>", selected, so typing replaces it. With nothing typed, the Reminder says "Come back to <session>".
+- Type what you want to be reminded of. If a coding agent that Batty knows is running, such as Claude Code or Codex, the field starts with "Check on Claude Code", selected, so typing replaces it. For other commands, such as a build, the field starts empty. With nothing typed, the Reminder says "Come back to <session>".
 - `Up` and `Down` choose a time, and `Return` sets the Reminder. `Cmd-1` to `Cmd-5` set In 5 Minutes, In 15 Minutes, In 30 Minutes, In 1 Hour or Tomorrow at once; `Cmd-6` opens **Pick Date & Time…** for any time between a minute and seven days ahead. `Esc` closes the bar without setting anything.
 - While a session has a Reminder, a clock appears next to its name in the sidebar; hover over it to see the note and the time. Press `Cmd-Shift-R` again or choose **Edit Reminder…** to change it. **Keep <time>** changes only the note, and **Remove Reminder** cancels it. Each session has one Reminder.
 

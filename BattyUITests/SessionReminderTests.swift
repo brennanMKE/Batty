@@ -252,23 +252,26 @@ nonisolated final class SessionReminderTests: XCTestCase {
         XCTAssertTrue(reminderState("Alpha", in: app)?.contains("from the palette") == true)
     }
 
-    /// With a command running, the field opens with "Check on <command>"
-    /// selected, so typing replaces it.
+    /// With a program that Batty knows running, the field opens with
+    /// "Check on <program>" selected, so typing replaces it.
     @MainActor
-    func testSuggestionIsSelectedSoTypingReplacesIt() throws {
+    func testSuggestionIsSelectedSoTypingReplacesIt() {
         let app = launch(script: [["intent": "createSession", "name": "Alpha"]])
         defer { app.terminate() }
 
-        app.typeText("sleep 600\n")
+        app.typeText("printf '\\033]2;claude\\a'; sleep 600\n")
+        var lastValue: String?
         let suggested = waitFor({
             self.openBarWithShortcut(in: app)
-            if self.barText(in: app).value as? String == "Check on sleep" { return true }
+            lastValue = self.barText(in: app).value as? String
+            if lastValue == "Check on Claude Code" { return true }
             app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
             _ = self.waitFor({ !self.bar(in: app).exists }, timeout: 5)
             return false
         }, timeout: 15)
         guard suggested else {
-            throw XCTSkip("runningCommandDisplayName did not populate for `sleep 600` in this environment")
+            XCTFail("The bar must suggest \"Check on Claude Code\", its field last held: \(String(describing: lastValue))")
+            return
         }
         setReminder("replaced", in: app)
         XCTAssertTrue(waitFor({ self.hasPendingReminder("Alpha", in: app) }, timeout: 5))
