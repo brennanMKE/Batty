@@ -27,6 +27,29 @@
         Newest item must come first — Sparkle ranks by sparkle:version.
     -->
     <item>
+      <title>1.6.10</title>
+      <pubDate>Mon, 28 Dec 2026 13:27:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://batty.sstools.co/changelog.html#v1-6-10</sparkle:releaseNotesLink>
+      <description><![CDATA[
+        <h2>Agents in remote terminals can split Panes</h2>
+        <p>In a remote terminal, <code>batty pane split</code> now opens a Pane at once, as in a local terminal, and runs the command on the server. <strong>Update Batty on both Macs.</strong></p>
+        <p>Press &#8984;K and type to go to any Session. &#8984;K Return goes back to the one you used before.</p>
+        <p>What rang while Batty was closed is in the Bell Feed when you open it, and Sessions that waited for you still show it. Tabs you haven't opened yet ring too.</p>
+        <p>What you type goes to the highlighted Pane, and what you type right after opening a picker goes to the picker, not to your prompt.</p>
+        <p>An agent in a remote terminal can also ask Batty to change its Session, save it as a Project or show you other agents that need you. None of that happens until you click Allow or Save. The Remote Terminals list shows the agents that your agent started, and &#8984;F filters it. Some of this needs Belfry 0.4.5 on the server.</p>
+        <p>Remote Tabs come back by themselves when their server does, and say within seconds when it isn't answering.</p>
+        <p><strong>Updating from 1.6.6 or earlier:</strong> quit programs that matter first. The old terminal helper still leads this one update, and in a very rare case running terminals could end.</p>
+      ]]></description>
+      <enclosure
+        url="https://batty.sstools.co/downloads/Batty-1.6.10.dmg"
+        sparkle:version="202612281320"
+        sparkle:shortVersionString="1.6.10"
+        sparkle:edSignature="qYS5ENnDMWqQT+jDN1ZfMGGDfJvxE1MBWbjr74G+REDYx5TKKBQuM1+u731BdwS7LCUS7cSieXydc95Dx3vjDg=="
+        length="63616983"
+        type="application/octet-stream" />
+    </item>
+    <item>
       <title>1.6.8</title>
       <pubDate>Sat, 26 Dec 2026 09:44:00 +0000</pubDate>
       <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>

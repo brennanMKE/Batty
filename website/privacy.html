@@ -23,7 +23,7 @@
         </p>
         <p>
             It does use the network for some features. This page lists every
-            connection Batty 1.6.7 makes, and when.
+            connection Batty 1.6.10 makes, and when.
         </p>
 
         <h2>On by default</h2>
@@ -98,6 +98,21 @@
                 <code>localhost</code> link, Batty first checks over Tailscale
                 whether that port on the server is shared with you, and opens
                 the page there.
+            </li>
+            <li>
+                <strong>Requests from programs.</strong> A program in a remote
+                terminal can ask Batty about the Session it is in. Without
+                asking you, Batty tells it the name, color and symbol you chose,
+                the layout, the titles and folders of the Session's Tabs on that
+                server, whether a Reminder is set and when it is due, and which
+                pictures Batty's own Background Sets have. The answer names this
+                Mac and its Batty version. A program can also open a new
+                Pane beside its terminal, for a shell or a command on that
+                server, without asking you, while you control the terminal.
+                Batty asks you before a program changes anything else. To
+                decline every request, set
+                <strong>Requests from programs</strong> to
+                <strong>Never</strong> for that server in Settings.
             </li>
         </ul>
         <p>
@@ -195,7 +210,7 @@
             <a href="https://github.com/brennanMKE/Batty/issues">github.com/brennanMKE/Batty/issues</a>.
         </p>
 
-        <p class="meta">Last updated: 2026-12-24.</p>
+        <p class="meta">Last updated: 2026-12-28.</p>
     </main>
     <footer>
         <nav>
