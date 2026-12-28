@@ -81,6 +81,64 @@ struct PaneGateTests {
         #expect(PaneGate.shell(environment: ["SHELL": "x"]).hasPrefix("/"))
     }
 
+    private nonisolated struct Run {
+        var output: String
+        var status: Int32
+    }
+
+    /// Runs what the gate becomes for `command`, with the script in place of a login shell's files.
+    private nonisolated func become(_ command: String, shell: String = "/opt/none/nu") async throws -> Run {
+        let launch = CommandShell.launch(command, shell: shell, notice: true)
+        let fixture = ChildProcessFixture()
+        defer { fixture.killAndReapAll() }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: launch.path)
+        process.arguments = Array(launch.arguments.dropFirst())
+        process.environment = ["HOME": "/var/empty", "PATH": "/usr/bin:/bin"]
+        let stdout = Pipe()
+        process.standardOutput = stdout
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        let exited = ChildProcessFixture.exitEvent(of: process)
+        try fixture.run(process)
+        #expect(await exited())
+        return Run(output: String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), status: process.terminationStatus)
+    }
+
+    @Test nonisolated func aNoticeRunsThroughTheReportingShell() async throws {
+        let command = #"printf '%s' "it's $0"; exit 3"#
+        let launch = CommandShell.launch(command, shell: "/bin/zsh", notice: true)
+        #expect(launch.path == "/bin/sh")
+        #expect(launch.arguments.prefix(2) == ["/bin/sh", "-c"] && launch.arguments[3] == "printf")
+        #expect(launch.arguments.suffix(5) == ["/bin/zsh", "-l", "-i", "-c", command])
+        for shell in ["/opt/none/nu", "/bin/sh"] {
+            let run = try await become(command, shell: shell)
+            #expect(run.status == 3)
+            #expect(run.output.hasPrefix("it's "), "\(run.output)")
+            #expect(run.output.hasSuffix("\r\nprintf exited 3\r\n\u{1B}]777;notify;printf exited 3;\u{07}"), "\(run.output)")
+        }
+        #expect(try await become("kill -INT $$").status == 130)
+    }
+
+    @Test(arguments: [
+        ("a;b\u{1B}]0;x\u{07} all", "a,b]0,x"), ("\u{07} x", "command"), ("%s%d", "%s%d"), ("$(id)", "$(id)"),
+        (String(repeating: "a", count: 80), String(repeating: "a", count: 49) + "…"),
+    ])
+    nonisolated func aLabelCannotAddToTheSequence(command: String, label: String) async throws {
+        #expect(CommandShell.launch(command, shell: "/bin/zsh", notice: true).arguments[3] == label)
+        let run = try await become(command)
+        let title = "\(label) exited \(run.status)"
+        #expect(run.output.hasSuffix("\r\n\(title)\r\n\u{1B}]777;notify;\(title);\u{07}"), "\(run.output)")
+        #expect("\(label) exited 255".utf8.count <= TerminalNotification.titleByteLimit)
+    }
+
+    @Test func withoutNotifyNothingIsAdded() throws {
+        let gate = try #require(try BattyCLI.parseAsRoot(["pane-gate", "--command=make"]) as? PaneGateCommand)
+        #expect(!gate.notify)
+        #expect(CommandShell.launch("make", shell: "/bin/zsh").arguments == ["/bin/zsh", "-l", "-i", "-c", "make"])
+        #expect(CommandShell.launch(nil, shell: "/bin/zsh", notice: true).arguments == ["-zsh"])
+    }
+
     @Test func itIsNoVerbForAnyone() {
         #expect(!CapabilitiesCommand.verbs().contains { $0.name.contains("gate") })
         #expect(RemoteTerminalRouter.verbPath(of: PaneGateCommand.self) == nil)

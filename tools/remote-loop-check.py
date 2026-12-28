@@ -867,6 +867,30 @@ def split(s):
     s.reply("terminated")
 
 
+def split_wait(s):
+    late = inside(s, "timed-out", 10)
+    s.check("timed-out-says", [late.get("waitResult"), late.get("exitCode")], ["timedOut", None])
+    s.check("still-running", inside(s, "running").get("state", MISSING), "running")
+    ids = s.load("ids.json")
+    s.check("late-id", late.get("paneID"), ids.get("late"))
+    waited = inside(s, "waited", 9)
+    s.check("one-id", [waited.get(k) for k in ("paneID", "tabID", "terminalID", "created")], [ids.get("split")] * 3 + [True])
+    s.check("waited-for", [waited.get("waitResult"), waited.get("exitCode")], ["exited", 3])
+    resumed = inside(s, "late-waited", 9)
+    s.check("resumed", [resumed.get("waitResult"), resumed.get("exitCode")], ["exited", 3])
+    before, during, after = (s.reply(stem) for stem in ("before", "during", "after"))
+    new = [ids.get("splitTab"), ids.get("lateTab")]
+    s.check("two-new-tabs", tab_ids(during), sorted([*tab_ids(before), *new]))
+    s.check("two-new-panes", len(panes(during)) - len(panes(before)), 2)
+    homes = {pane_of(during, tab) for tab in (ids.get("tab"), *new)}
+    s.check("own-panes", len(homes - {"no Pane"}), 3)
+    s.check("panes-stay", [pane_of(after, tab) for tab in new], [pane_of(during, tab) for tab in new])
+    s.check("rang-with-the-status", [(b.get("title"), b.get("repeatCount")) for b in bells_of(s, "bells", new[0])], [("run.sh exited 3", 1)])
+    s.check("asked-nobody", [b for tab in (ids.get("tab"), new[1]) for b in bells_of(s, "bells", tab)], [])
+    for stem in ("close-split", "terminated-split", "close-late", "terminated-late", "close-front", "terminated"):
+        s.reply(stem)
+
+
 def show_unanswered(s):
     s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
     ids = s.load("ids.json")
@@ -1797,7 +1821,7 @@ def left_out(root, name, pid):
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests,
         "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request,
-        "show-ask": show_ask, "split": split, "show-unanswered": show_unanswered,
+        "show-ask": show_ask, "split": split, "split-wait": split_wait, "show-unanswered": show_unanswered,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child, "modes-late": modes_late, "control-named": control_named,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
         "server-back": server_back, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,

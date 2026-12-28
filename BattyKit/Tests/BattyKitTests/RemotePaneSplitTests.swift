@@ -170,9 +170,7 @@ struct RemotePaneSplitTests {
     @Test func eachUnsupportedOptionIsRefusedBeforeAnythingIsSent() throws {
         let cases: [([String], String)] = [
             (["--pane", UUID().uuidString], PaneSplitCommand.remotePaneProblem),
-            (["--command", "x", "--wait"], PaneSplitCommand.remoteWaitProblem),
-            (["--command", "x", "--timeout", "4"], PaneSplitCommand.remoteWaitProblem),
-            (["--command", "x", "--notify"], PaneSplitCommand.remoteNotifyProblem),
+            (["--pane", UUID().uuidString, "--command", "x", "--wait"], PaneSplitCommand.remotePaneProblem),
             (["--view", "git-status"], PaneSplitCommand.remoteViewProblem),
             (["--unique"], PaneSplitCommand.remoteViewProblem), (["--pid", "4"], PaneSplitCommand.remoteViewProblem),
             (["--path", "/tmp"], PaneSplitCommand.remoteViewProblem), (["--server", "x"], PaneSplitCommand.remoteViewProblem),
@@ -191,6 +189,137 @@ struct RemotePaneSplitTests {
             #expect(f.exitCode == 1 && f.belfry.calls.isEmpty)
         }
         #expect(try split(["--command", String(repeating: "x", count: 1_000)]).exitCode == 0)
+    }
+
+    @Test func theLocalRulesForWaitAndNotifyHold() throws {
+        let cases: [([String], String)] = [
+            (["--wait"], "--wait requires -c/--command"), (["--notify"], "--notify requires -c/--command"),
+            (["--command", "x", "--timeout", "4"], "--timeout requires --wait"),
+            (["--command", "a\nb", "--wait"], "--wait needs a single-line command"),
+        ]
+        for (arguments, problem) in cases {
+            let f = try split(arguments)
+            #expect(f.exitCode == 1 && f.reports == ["batty: \(problem)"], "\(arguments) \(f.reports)")
+            #expect(f.belfry.calls.isEmpty && f.channel.sent.isEmpty)
+        }
+    }
+
+    @Test func notifyReachesTheGate() throws {
+        let create = try #require(try split(["--command", "make", "--notify"]).belfry.created)
+        #expect(create.arguments == ["/opt/batty", "pane-gate", "--notify", "--command=make"])
+        let gate = try #require(try BattyCLI.parseAsRoot(Array(create.arguments.dropFirst())) as? PaneGateCommand)
+        #expect(gate.notify && gate.command == "make")
+    }
+
+    // MARK: - --wait
+
+    /// `terminals` are what Belfry lists after the create.
+    private func waited(_ arguments: [String], _ terminals: [Result<[BelfryTerminal], BelfryCallFailure>],
+                        channel: ScriptedChannelTransport = RemotePaneFixture.shown()) throws -> RemotePaneFixture {
+        try split(["--command", "make", "--wait"] + arguments, channel: channel) {
+            $0.terminals = [.success([BelfryTerminal(id: RemotePaneFixture.asking, workingDirectory: "/usr/share")])] + terminals
+        }
+    }
+
+    private func waited(_ terminals: [Result<[BelfryTerminal], BelfryCallFailure>]) throws -> RemotePaneFixture { try waited([], terminals) }
+
+    private static let pending = Result<[BelfryTerminal], BelfryCallFailure>.success([RemotePaneFixture.pane(controlled: false)])
+    private static let running = Result<[BelfryTerminal], BelfryCallFailure>.success([RemotePaneFixture.pane()])
+    private static func exited(_ code: Int) -> Result<[BelfryTerminal], BelfryCallFailure> { .success([RemotePaneFixture.pane(.exited(code))]) }
+
+    @Test func waitReturnsTheExitStatus() throws {
+        let good = try waited([Self.pending, Self.running, Self.exited(0)])
+        #expect(good.exitCode == 0 && good.reports == [] && good.output == [Self.id])
+        #expect(good.paused == .milliseconds(400))
+        let bad = try waited([Self.exited(3)])
+        #expect(bad.exitCode == 9 && bad.reports == ["batty: command exited 3"] && bad.output == [Self.id])
+        #expect(bad.belfry.ended == [])
+    }
+
+    @Test func theTimeoutCountsFromTheStart() throws {
+        // 20 s until somebody controls it: 25 quick looks in 5 s, then one a second.
+        let f = try waited(["--timeout", "2.5"], Array(repeating: Self.pending, count: 40) + [Self.running])
+        #expect(f.exitCode == 10 && f.reports == ["batty: still running after 2.5 seconds"])
+        #expect(f.paused == .seconds(20 + 2.5))
+        #expect(f.belfry.ended == [])
+        // Without one it is 600 s, as locally.
+        #expect(try waited([Self.running]).paused == .seconds(600))
+    }
+
+    @Test func aCommandNobodyCanStartEndsTheWait() throws {
+        let f = try waited(["--timeout", "2", "--json"], [Self.pending], channel: RemotePaneFixture.shown(role: "observer"))
+        #expect(f.exitCode == 10 && f.paused == .seconds(30))
+        #expect(f.reports.last == "batty: not started after 30 seconds: the user can't type in the Pane yet; it starts when they click Take Control")
+        guard case .object(let fields) = try f.json else { throw CancellationError() }
+        #expect(fields["waitResult"] == .string("shellNotReady") && fields["exitCode"] == nil)
+        #expect(f.belfry.ended == [])
+    }
+
+    @Test func aPaneThatWentAwayHasNoStatus() throws {
+        for terminals in [[Self.running, .success([])], [.success([])]] as [[Result<[BelfryTerminal], BelfryCallFailure>]] {
+            let gone = try waited(["--json"], terminals)
+            #expect(gone.exitCode == 10 && gone.reports.count == 1)
+            guard case .object(let fields) = try gone.json else { throw CancellationError() }
+            #expect(fields["waitResult"] == .string("tabClosed") && fields["paneID"] == .string(Self.id))
+        }
+        let unrun = try waited([.success([RemotePaneFixture.pane(.exited(1), controlled: false)])])
+        #expect(unrun.exitCode == 10 && unrun.reports == ["batty: the command was not run"])
+    }
+
+    /// The command may have started meanwhile, so the wait doesn't say that it hasn't.
+    @Test func aBelfryThatDoesNotAnswerIsAskedAgain() throws {
+        let back = try waited([.failure(.unreachable), .failure(.noReply), Self.exited(0)])
+        #expect(back.exitCode == 0)
+        let silent = try waited(["--timeout", "3", "--json"], [.failure(.unreachable)])
+        #expect(silent.exitCode == 10 && silent.paused == .seconds(33))
+        #expect(silent.reports == ["batty: Belfry on cameron doesn't answer, so it isn't known whether the command has ended"])
+        guard case .object(let fields) = try silent.json else { throw CancellationError() }
+        #expect(fields["paneID"] == .string(Self.id) && fields["waitResult"] == nil)
+    }
+
+    @Test func waitPrintsTheIDOnceBeforeItWaits() throws {
+        let f = RemotePaneFixture()
+        f.belfry.set { $0.terminals = [.success([RemotePaneFixture.pane()]), .success([RemotePaneFixture.pane()]), .success([RemotePaneFixture.pane(.exited(0))])] }
+        f.onPause = { [unowned f] in #expect(f.output == [Self.id]) }
+        try f.run(["pane", "split", "--command", "make", "--wait"])
+        #expect(f.paused > .zero && f.output == [Self.id])
+    }
+
+    @Test func waitWithJSONIsOneObject() throws {
+        let f = try waited(["--json"], [Self.running, Self.exited(3)])
+        #expect(f.exitCode == 9 && f.output.count == 1)
+        #expect(try f.json == .object([
+            "paneID": .string(Self.id), "tabID": .string(Self.id), "terminalID": .string(Self.id), "created": .bool(true),
+            "answeredBy": .object(["mac": .string("MacBook"), "app": .string("Batty/1.7.0")]),
+            "waitResult": .string("exited"), "exitCode": .int(3),
+        ]))
+    }
+
+    /// Ctrl-C, or an MCP client that gave up, stops the wait and not the command.
+    @Test func anInterruptedWaitEndsNothing() throws {
+        let f = RemotePaneFixture()
+        f.belfry.set { $0.terminals = [.success([RemotePaneFixture.pane()]), .success([RemotePaneFixture.pane()]), .success([RemotePaneFixture.pane(.exited(0))])] }
+        f.onPause = { [unowned f] in f.interrupt.withLock { $0 }?(130) }
+        try f.run(["pane", "split", "--command", "make", "--wait"])
+        #expect(f.exits.withLock { $0 } == [130])
+        #expect(f.belfry.ended == [])
+    }
+
+    @Test func waitDoesNotFollowWhatWasNotShown() throws {
+        let cases: [(ScriptedChannelTransport, Int32)] = [
+            (.init(status: .declined), 4), (.init(status: .off), 4), (.init(status: .unsupported), 1), (.init(.noClient), 3), (.init(.noAnswer), 5),
+            (.init(.limited(anotherIsPending: false, retryAfterSeconds: 3)), 11), (RemotePaneFixture.notShown("it has ended"), 4),
+            (.init(status: .waiting), 12), (.init(.unknown), 5), (.init(.pending), 5),
+        ]
+        for (channel, code) in cases {
+            let f = try waited(["--json"], [Self.exited(0)], channel: channel)
+            #expect(f.exitCode == code, "\(f.reports)")
+            #expect(f.paused == .zero && f.output.count == 1)
+            guard case .object(let fields) = try f.json else { throw CancellationError() }
+            #expect(fields["waitResult"] == nil)
+            // Only the one for the asking terminal's folder.
+            #expect(f.belfry.calls.filter { $0 == .terminals }.count == 1)
+        }
     }
 
     // MARK: - Interrupted

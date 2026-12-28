@@ -57,7 +57,11 @@ struct BattyCLI: ParsableCommand {
         terminal: (BelfryTerminalContext, [String: String]) -> RemoteNotify,
         panes: RemotePaneTools? = nil,
         wait: RemoteChannelWaitNotice = .live,
-        output: (String) -> Void = { print($0) },
+        output: (String) -> Void = {
+            print($0)
+            // `pane split --wait` prints the id and goes on; a pipe would hold it back.
+            fflush(nil)
+        },
         report: (String) -> Void = { fputs($0 + "\n", stderr) },
         execute: (inout ParsableCommand) throws -> Void = { try $0.run() }
     ) throws {

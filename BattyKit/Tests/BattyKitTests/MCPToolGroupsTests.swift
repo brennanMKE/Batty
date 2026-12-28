@@ -225,6 +225,17 @@ struct MCPToolGroupsTests {
         #expect(MCPToolListing(catalog: catalog, loaded: Set(MCPToolGroup.allCases)).listedTools == catalog.tools.filter { $0.name != "terminal_show" })
     }
 
+    /// What `pane split` refuses in a remote terminal isn't listed, and what differs there says so.
+    @Test func aRemoteSplitListsItsWait() throws {
+        let split = try #require(remoteListing(channel: true).listedTools.first { $0.name == "pane_split" })
+        guard case let .object(properties)? = split.inputSchema["properties"] else { throw CancellationError() }
+        #expect(Set(properties.keys) == ["direction", "command", "cwd", "wait", "timeout", "notify"])
+        for key in ["wait", "timeout"] {
+            guard case let .string(text)? = properties[key]?["description"] else { throw CancellationError() }
+            #expect(!text.contains("typed") && !text.contains("Type the command"), "\(text)")
+        }
+    }
+
     @Test func terminalShowIsListedOnlyInARemoteTerminal() {
         let all = Set(MCPToolGroup.allCases)
         func names(_ listing: MCPToolListing) -> Set<String> { Set(listing.listedTools.map(\.name)) }
@@ -255,8 +266,8 @@ struct MCPToolGroupsTests {
         }
     }
 
-    /// Measured about 8,120 and 27,270 bytes. The four `pane_…` tools take about 2,700 of them, and `terminal_show`, with every group, 1,134.
-    @Test(arguments: [(false, 8_200), (true, 27_350)])
+    /// Measured about 8,764 and 27,914 bytes. The four `pane_…` tools take about 3,300 of them, and `terminal_show`, with every group, 1,134.
+    @Test(arguments: [(false, 8_800), (true, 27_950)])
     func remoteChannelListStaysWithinByteBudget(allGroups: Bool, budget: Int) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

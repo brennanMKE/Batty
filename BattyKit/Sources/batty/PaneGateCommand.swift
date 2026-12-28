@@ -92,6 +92,9 @@ struct PaneGateCommand: ParsableCommand {
     @Option(name: .long)
     var command: String?
 
+    @Flag(name: .long)
+    var notify = false
+
     nonisolated func run() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let id = BelfryTerminalContext.detect(in: environment)?.terminalID, let client = BelfryLocalSocket.make(environment: environment) else {
@@ -103,7 +106,7 @@ struct PaneGateCommand: ParsableCommand {
             size: PaneGate.terminalSize, pause: RemotePaneTools.pauseThread, now: { .now },
             write: { FileHandle.standardOutput.write(Data($0.utf8)) })
         guard gate.open(for: command) else { throw ExitCode.failure }
-        let launch = CommandShell.launch(command, shell: PaneGate.shell(environment: environment))
+        let launch = CommandShell.launch(command, shell: PaneGate.shell(environment: environment), notice: notify)
         let error = PaneGate.become(launch.path, launch.arguments)
         fputs("batty: \(launch.path) can't be started: \(String(cString: strerror(error)))\n", stderr)
         throw ExitCode(127)

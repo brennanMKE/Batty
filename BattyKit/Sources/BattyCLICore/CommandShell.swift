@@ -16,10 +16,40 @@ public nonisolated enum CommandShell {
     }
 
     /// The program and arguments that run `command` as one argument, so nothing quotes it. Without
-    /// one, a login shell.
-    public static func launch(_ command: String?, shell: String) -> (path: String, arguments: [String]) {
+    /// one, a login shell. With `notice`, a parent that says how the command ended: in a visible line
+    /// and as a notification, which every Mac that shows the terminal finds in its output.
+    public static func launch(_ command: String?, shell: String, notice: Bool = false) -> (path: String, arguments: [String]) {
         guard let command else { return (shell, ["-" + (shell as NSString).lastPathComponent]) }
-        guard acceptsLoginFlags(shell) else { return ("/bin/bash", ["/bin/bash", "--noprofile", "--norc", "-c", command]) }
-        return (shell, [shell, "-l", "-i", "-c", command])
+        let launch = acceptsLoginFlags(shell)
+            ? (path: shell, arguments: [shell, "-l", "-i", "-c", command])
+            : (path: "/bin/bash", arguments: ["/bin/bash", "--noprofile", "--norc", "-c", command])
+        guard notice else { return launch }
+        return ("/bin/sh", ["/bin/sh", "-c", noticeScript, noticeLabel(for: command)] + launch.arguments)
+    }
+
+    /// `trap :` and not `trap ''`: a handler is reset by `exec`, so Ctrl-C ends the command and not
+    /// this shell. The label is `$0`, never part of the script.
+    static let noticeScript = #"trap : INT QUIT; "$@"; s=$?; printf '\r\n%s exited %d\r\n' "$0" "$s"; printf '\033]777;notify;%s exited %d;\007' "$0" "$s"; exit "$s""#
+
+    /// Cut so that the title fits with " exited 255".
+    static func noticeLabel(for command: String) -> String {
+        let text = TerminalNotification.clean(label(for: command)).replacingOccurrences(of: ";", with: ",")
+        return text.isEmpty ? "command" : TerminalNotification.cut(text, toBytes: TerminalNotification.titleByteLimit - " exited 255".utf8.count)
+    }
+
+    static let maxLabelLength = 60
+
+    /// The basename of the first word that isn't a `NAME=value` assignment.
+    public static func label(for command: String) -> String {
+        let words = command.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard let first = words.first(where: { !isAssignment($0) }) else { return "command" }
+        let unquoted = first.trimmingCharacters(in: CharacterSet(charactersIn: "'\""))
+        let base = (unquoted as NSString).lastPathComponent
+        guard !base.isEmpty else { return "command" }
+        return String(base.prefix(maxLabelLength))
+    }
+
+    private static func isAssignment(_ word: String) -> Bool {
+        word.range(of: "^[A-Za-z_][A-Za-z0-9_]*=", options: .regularExpression) != nil
     }
 }

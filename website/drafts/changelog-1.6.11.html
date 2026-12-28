@@ -1,0 +1,15 @@
+<!-- Held draft (website/.deploy-hold). At the 1.6.11 release, paste the
+     article below at the top of changelog.html's list, set the date in its
+     <h2>, and delete this file ("Per-release workflow" step 3 in
+     website/README.md). -->
+        <article id="v1-6-11">
+            <h2>1.6.11 — unreleased</h2>
+            <h3>New</h3>
+            <ul>
+                <li><strong><code>batty pane split</code> can wait and notify in a remote terminal.</strong> With
+                <code>--wait</code> it runs the command in a new Pane and gives its exit status when it ends, and with
+                <code>--notify</code> the Bell Feed says so, for example &ldquo;make exited 0&rdquo;. <code>--timeout</code>
+                works too. After <code>--wait</code> the Pane shows the ended command and not a shell, unlike a local one. It
+                needs Batty 1.6.11 on the server; Batty 1.6.10 on your Mac is enough. (#0986)</li>
+            </ul>
+        </article>

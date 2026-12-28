@@ -837,6 +837,12 @@ command blocks until the command exits; the JSON carries `exitCode` and
 `waitResult`. Shells without shell integration (fish, elvish, nushell) report
 no exit status.
 
+In a remote terminal `pane split` takes `--wait`, `--timeout` and `--notify`
+too. The command then replaces the shell, so any shell works, and the Pane
+shows the ended command. The JSON has no `durationMs`. `shellNotReady` there
+means that nobody could type in the Pane for 30 seconds; the command starts
+when the user clicks Take Control.
+
 ## A command that needs the user's input
 
 A `[y/N]` confirmation, `sudo`, a password prompt, an interactive login such

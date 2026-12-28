@@ -68,6 +68,8 @@ final class RemotePaneFixture {
     private(set) var exitCode: Int32 = 0
     /// How long the command paused in all; the clock is moved by it.
     private(set) var paused = Duration.zero
+    /// Runs at each pause, before the clock moves.
+    var onPause: () -> Void = {}
     private var start = ContinuousClock.now
     let exits = OSAllocatedUnfairLock<[Int32]>(initialState: [])
     let interrupt = OSAllocatedUnfairLock<(@Sendable (Int32) -> Void)?>(initialState: nil)
@@ -100,7 +102,10 @@ final class RemotePaneFixture {
     func run(_ arguments: [String]) throws -> RemotePaneFixture {
         let tools = RemotePaneTools(
             client: belfry, executable: "/opt/batty", currentDirectory: "/usr", shellName: "zsh", makeID: { Self.id },
-            pause: { self.paused += $0 }, now: { self.start + self.paused },
+            pause: {
+                self.onPause()
+                self.paused += $0
+            }, now: { self.start + self.paused },
             interrupts: RemotePaneInterrupts(
                 watch: { handler in
                     self.interrupt.withLock { $0 = handler }

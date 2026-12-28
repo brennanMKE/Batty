@@ -126,6 +126,9 @@ nonisolated struct RemotePane {
         var command: String?
         var cwd: String?
         var isVertical: Bool
+        /// Nil without `--wait`.
+        var waitSeconds: Double?
+        var notify = false
         var json: Bool
         /// Why the options can't be used here.
         var problem: String?
@@ -149,14 +152,15 @@ nonisolated struct RemotePane {
         }
         try checkSupport(json: split.json)
 
-        let id = tools.makeID().uuidString
+        let uuid = tools.makeID()
+        let id = uuid.uuidString
         let withdrawal = Withdrawal(id: id, client: client, exit: tools.interrupts.exit)
         let unwatch = tools.interrupts.watch { withdrawal.interrupt($0) }
         defer { unwatch() }
 
         let create = BelfryCreate(
             id: id,
-            arguments: [tools.executable, PaneGateCommand.name] + (split.command.map { ["--command=\($0)"] } ?? []),
+            arguments: [tools.executable, PaneGateCommand.name] + (split.notify ? ["--notify"] : []) + (split.command.map { ["--command=\($0)"] } ?? []),
             environment: [:],
             workingDirectory: folder ?? sourceFolder(),
             displayName: split.command ?? tools.shellName,
@@ -191,6 +195,7 @@ nonisolated struct RemotePane {
         switch answer {
         case .success(let answer):
             try finish(answer, id: id, withdrawal: withdrawal, split: split)
+            if let seconds = split.waitSeconds { try follow(split: uuid, seconds: seconds, answer: answer, json: split.json) }
         case .failure(let failure) where failure.status == ChannelStatus.waiting.rawValue:
             try withdrawal.finish()
             printID(id, split: split, status: failure.status)
@@ -248,7 +253,8 @@ nonisolated struct RemotePane {
                 id: id, withdrawal: withdrawal, split: split)
         }
         try withdrawal.finish()
-        printID(id, split: split, answer: answer)
+        // With `--json` the wait prints everything as one object at its end.
+        if split.waitSeconds == nil || !split.json { printID(id, split: split, answer: answer) }
         if shown.role != "controller" {
             let what = split.command == nil ? "the shell" : "the command"
             report("batty: the Pane can only watch for now; \(what) starts when the user clicks Take Control there")
@@ -257,12 +263,45 @@ nonisolated struct RemotePane {
 
     private func printID(_ id: String, split: Split, answer: ChannelAnswer? = nil, status: String? = nil) {
         guard split.json else { return output(id) }
+        var fields = createdFields(id, answer: answer)
+        fields["status"] = status.map { .string($0) }
+        output(RemoteChannelClient.jsonText(.object(fields)))
+    }
+
+    private func createdFields(_ id: String, answer: ChannelAnswer?) -> [String: ChannelJSON] {
         var fields: [String: ChannelJSON] = [
             "paneID": .string(id), "tabID": .string(id), "terminalID": .string(id), "created": .bool(true),
         ]
-        fields["status"] = status.map { .string($0) }
         fields["answeredBy"] = RemoteChannelClient.answeredBy(mac: answer?.mac, app: answer?.app)
-        output(RemoteChannelClient.jsonText(.object(fields)))
+        return fields
+    }
+
+    static let notStarted = "not started after \(Int(CommandWaitDefaults.startTimeoutSeconds)) seconds: the user can't type in the Pane yet; it starts when they click Take Control"
+
+    /// `--wait`. The user has the Pane by now, so nothing that happens here ends the command.
+    private func follow(split id: UUID, seconds: Double, answer: ChannelAnswer, json: Bool) throws {
+        var fields = createdFields(id.uuidString, answer: answer)
+        var result: CommandWaitResult?
+        let outcome: (status: Int32, message: String?)
+        switch follow(id, seconds: seconds, startSeconds: CommandWaitDefaults.startTimeoutSeconds) {
+        case .ended(.shellNotReady, _, _):
+            result = .shellNotReady
+            outcome = (XPCExitCode.waitIncomplete, Self.notStarted)
+        case .ended(let ended, let code, _):
+            result = ended
+            fields["exitCode"] = code.map { .int($0) }
+            outcome = CommandWaitCLI.exit(for: ended, exitCode: code, timeoutSeconds: seconds)
+        case .notFound, .isShell:
+            result = .tabClosed
+            outcome = CommandWaitCLI.exit(for: .tabClosed, exitCode: nil, timeoutSeconds: seconds)
+        case .failed(let problem):
+            fields["status"] = .string(failure(problem).status)
+            outcome = (XPCExitCode.waitIncomplete, "Belfry on \(context.hostLabel) doesn't answer, so it isn't known whether the command has ended")
+        }
+        fields["waitResult"] = result.map { .string($0.rawValue) }
+        if json { output(RemoteChannelClient.jsonText(.object(fields))) }
+        if let message = outcome.message { report("batty: \(message)") }
+        if outcome.status != 0 { throw ExitCode(outcome.status) }
     }
 
     private func unknownOutcome(_ id: String, split: Split) -> ExitCode {
@@ -405,41 +444,65 @@ nonisolated struct RemotePane {
     }
 
     static let waitPause = Duration.seconds(1)
+    /// Many commands end soon, and `pane split --wait` starts with them.
+    static let quickWaitPause = Duration.milliseconds(200)
+    static let quickWaitTime = Duration.seconds(5)
 
     func wait(pane: String?, tab: String?, timeout: Double?, json: Bool) throws {
         let id = try target(pane: pane, tab: tab, verb: "pane wait", json: json)
         if let message = PaneWaitCommand.timeoutError(timeout) { throw fail(message, json: json) }
         let seconds = timeout ?? CommandWaitDefaults.timeoutSeconds
-        let deadline = tools.now() + .seconds(seconds)
+        switch follow(id, seconds: seconds) {
+        case .failed(let problem): throw fail(failure(problem), json: json)
+        case .notFound: throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
+        case .isShell:
+            throw fail("that Pane runs a shell, not a command, so there is nothing to wait for", status: "noCommand",
+                       exitCode: XPCExitCode.requestFailed, json: json)
+        case .ended(let result, let code, let terminal):
+            try end(result, code, id: id, terminal: terminal, seconds: seconds, json: json)
+        }
+    }
+
+    private enum Followed {
+        case ended(CommandWaitResult, exitCode: Int?, BelfryTerminal?)
+        /// Belfry never said enough to know how the command is.
+        case failed(BelfryCallFailure)
+        case notFound
+        case isShell
+    }
+
+    /// Asks Belfry until the command ends. `seconds` count from the call, or with `startSeconds` from
+    /// when somebody controls the terminal, which may take that long.
+    private func follow(_ id: UUID, seconds: Double, startSeconds: Double? = nil) -> Followed {
+        let called = tools.now()
+        var started = startSeconds == nil ? called : nil
         var seen: BelfryTerminal?
-        var unanswered: BelfryCallFailure?
         while true {
+            var unanswered: BelfryCallFailure?
             switch client.terminals() {
-            case .failure(.unsafeSocket): throw fail(failure(.unsafeSocket), json: json)
+            case .failure(.unsafeSocket): return .failed(.unsafeSocket)
             case .failure(let problem): unanswered = problem
             case .success(let terminals):
-                unanswered = nil
                 guard let terminal = find(id, in: terminals) else {
-                    guard seen != nil else { throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json) }
-                    return try end(.tabClosed, nil, id: id, terminal: seen, seconds: seconds, json: json)
+                    return seen == nil ? .notFound : .ended(.tabClosed, exitCode: nil, seen)
                 }
-                guard isCommand(terminal) else {
-                    throw fail("that Pane runs a shell, not a command, so there is nothing to wait for", status: "noCommand",
-                               exitCode: XPCExitCode.requestFailed, json: json)
-                }
+                guard isCommand(terminal) else { return .isShell }
                 seen = terminal
                 if case .exited(let code) = terminal.state {
-                    return try end(terminal.wasControlled ? .exited : .notStarted, terminal.wasControlled ? code : nil,
-                                   id: id, terminal: terminal, seconds: seconds, json: json)
+                    return terminal.wasControlled ? .ended(.exited, exitCode: code, terminal) : .ended(.notStarted, exitCode: nil, terminal)
                 }
+                if started == nil, terminal.wasControlled { started = tools.now() }
             }
-            let left = deadline - tools.now()
+            let now = tools.now()
+            // While Belfry doesn't answer, the command may have started unseen.
+            let limit = started == nil ? (startSeconds ?? 0) + (unanswered == nil ? 0 : seconds) : seconds
+            let left = (started ?? called) + .seconds(limit) - now
             guard left > .zero else {
-                // Nothing was ever read, so there is no command that is known to be running.
-                if seen == nil, let unanswered { throw fail(failure(unanswered), json: json) }
-                return try end(.timedOut, nil, id: id, terminal: seen, seconds: seconds, json: json)
+                if let unanswered, seen == nil || started == nil { return .failed(unanswered) }
+                return .ended(started == nil ? .shellNotReady : .timedOut, exitCode: nil, seen)
             }
-            tools.pause(min(left, Self.waitPause))
+            let isQuick = startSeconds != nil && now - called < Self.quickWaitTime
+            tools.pause(min(left, isQuick ? Self.quickWaitPause : Self.waitPause))
         }
     }
 

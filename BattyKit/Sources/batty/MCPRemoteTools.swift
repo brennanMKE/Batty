@@ -8,7 +8,7 @@ import BattyXPCCore
 nonisolated enum MCPRemoteTools {
     /// By verb: what it refuses there, or leaves out with a note.
     static let unavailable: [String: Set<String>] = [
-        "pane split": ["pane", "view", "unique", "pid", "path", "server", "predicate", "level", "wait", "timeout", "notify"],
+        "pane split": ["pane", "view", "unique", "pid", "path", "server", "predicate", "level"],
         "pane close": ["self"],
         "project create": project,
         "project edit": project.union(["no-path", "no-remote"]),
@@ -22,7 +22,7 @@ nonisolated enum MCPRemoteTools {
     ]
 
     static let notes = [
-        "pane split": "Beside this terminal, in the Batty the user is looking at. The command runs on this server; `pane_wait` returns its exit status.",
+        "pane split": "Beside this terminal, in the Batty the user is looking at. The command runs on this server; `wait` or `pane_wait` returns its exit status.",
         "pane close": "Only a Pane that `pane_split` opened from this terminal. The user closes the Pane of an ended command.",
         "project create": "Always pass from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. The user saves it in the Project Editor.",
         "project edit": "Only the Project of this terminal's Session. Fields not given keep their values; from-session replaces the layout. The user saves it in the Project Editor.",
@@ -33,6 +33,8 @@ nonisolated enum MCPRemoteTools {
         "pane split": [
             "command": "Run this instead of a shell, via your login shell; the pane stays open after it exits. One line; for several commands, run a script.",
             "cwd": "Working directory on this server; defaults to this terminal's.",
+            "wait": "Wait for the command to finish; the reply carries exitCode and waitResult. Pass a `timeout` below your client's tool-call limit. Not for a command that needs the user's input.",
+            "timeout": "Seconds `wait` waits, counted from the command's start, at most 86400. Defaults to 600. The command keeps running after a timeout.",
         ],
         "pane close": ["force": "End a command that still runs, instead of refusing."],
         "project create": [

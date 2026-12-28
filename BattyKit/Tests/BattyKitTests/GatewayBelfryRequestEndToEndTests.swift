@@ -351,6 +351,44 @@ struct GatewayBelfryRequestEndToEndTests {
         await world.shutdown()
     }
 
+    /// `pane split --wait --notify`, the same way. The notification comes in the terminal's output.
+    @Test func aSplitWaitsAndRingsWithItsStatus() async throws {
+        let world = try await World(shellScript: #"""
+            read go <"$2/go"
+            "$1" pane split --command "test -d /nowhere || exit 3" --wait --notify >"$2/id" 2>"$2/errors"
+            echo "split $?" >"$2/codes"
+            echo done >"$2/done"
+            read end
+            """#, prepare: { folder in
+                ChildProcessReadiness.makeFIFO(at: folder + "/go")
+                ChildProcessReadiness.makeFIFO(at: folder + "/done")
+            })
+        let file = { world.folder + "/" + $0 }
+        let (tab, session, store) = try await world.showingTab()
+        let offers = try #require(tab.remote).requestOffers
+        let donePath = file("done")
+        let done = Task { await ChildProcessReadiness.waitForFIFOReady(at: donePath) }
+        func read(_ name: String) -> String { (try? String(contentsOfFile: file(name), encoding: .utf8)) ?? "" }
+        let handle = try FileHandle(forUpdating: URL(fileURLWithPath: file("go")))
+        try handle.write(contentsOf: Data("go\n".utf8))
+        #expect(await World.becomes { session.tree.allPanes.count == 2 }, "\(read("codes"))\(read("errors"))")
+        let opened = try #require(session.tree.allPanes.flatMap(\.tabs).first { $0.remote != nil && $0.id != tab.id })
+        opened.remoteBridge?.handleResize(TerminalGrid(columns: 101, rows: 33))
+        #expect(await World.becomes { !store.bellFeed.entries.isEmpty })
+        #expect(await done.value)
+        try handle.close()
+
+        #expect(read("codes") == "split 9\n")
+        #expect(read("errors") == "batty: command exited 3\n")
+        #expect(read("id") == "\(try #require(opened.remote?.terminalID))\n")
+        #expect(store.bellFeed.entries.map(\.message) == ["test exited 3"])
+        #expect(store.bellFeed.entries.first?.tabID == opened.id)
+        #expect(offers.offer == nil && session.tree.allPanes.count == 2)
+        opened.remoteBridge?.close()
+        tab.remoteBridge?.close()
+        await world.shutdown()
+    }
+
     @Test func idReturnsTheTabsIDs() async throws {
         let world = try await World()
         let (tab, session, _) = try await world.tab()
