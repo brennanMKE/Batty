@@ -22,8 +22,8 @@ extension AppStateStore {
         var bellID: UUID?
     }
 
-    /// Asks the server, then the user. The Tab's place for a request is taken before the lookup, so
-    /// a second request is `busy`, and whatever ends a question ends the lookup too. Event-origin only.
+    /// A new Pane for the requesting terminal opens at once, as `pane split` does in a local Tab;
+    /// for everything else the user is asked. Event-origin only.
     func askToShow(
         _ show: ChannelTerminalShow, requestID: UUID, requester: String?, at location: WindowRuntime.BellLocation,
         answer: @escaping @MainActor (RemoteRequestReply) -> Void
@@ -31,6 +31,86 @@ extension AppStateStore {
         guard let remote = location.tab.remote else { return }
         let offers = remote.requestOffers
         let (tabID, server) = (location.tab.id, remote.server)
+        guard let terminalID = show.terminalIDs.first, show.terminalIDs.count == 1, show.mode == .control, show.placement != .tab,
+              !offers.wasShowDeclined(terminalID), shownAlready(terminalID, at: location) == nil
+        else { return askTheUser(show, requestID: requestID, requester: requester, at: location, answer: answer) }
+
+        let isStarted = offers.beginSplit(requestID, answer: answer) {
+            lookUp(show.terminalIDs, on: server, for: offers) { [weak self, weak offers] found in
+                guard let self, let offers, offers.endSplit(requestID), !isQuitting(),
+                      let location = controllingLocation(ofTab: tabID), location.tab.remote?.server.pin == server.pin else { return }
+                if case .found(let listing) = found, let terminal = listing.found(terminalID),
+                   isOwnNewPane(terminal, asking: location.tab, access: shownAccess(show.mode, terminal, on: server)) {
+                    return answer(.outcome(openProgramSplit(terminal, show.placement, beside: location, clock: offers.clock)))
+                }
+                askTheUser(show, requestID: requestID, requester: requester, at: location, found: found, answer: answer)
+            }
+        }
+        if !isStarted { answer(.busy) }
+    }
+
+    /// Whether the terminal is a Pane that the requesting terminal started for itself, as `pane
+    /// split` does: made there in this Mac's name, and never controlled by anyone. All of it comes
+    /// from the server's list, nothing from the request. Then showing it takes nothing from
+    /// anybody, and lets the requesting terminal do no more than it can already.
+    private func isOwnNewPane(_ found: RemoteTerminalLookup.Found, asking: TabRuntime, access: ShownAccess) -> Bool {
+        let terminal = found.terminal
+        guard let askingID = asking.remote?.terminalID, let pin = asking.remote?.server.pin else { return false }
+        return terminal.parent == askingID
+            && terminal.labels[ChannelPane.label] != nil
+            && terminal.state == .running
+            && terminal.controller == nil && terminal.controlledBy == nil
+            && terminal.lastControlledAt == nil && terminal.lastControlledBy == nil
+            // The creator is this Mac, which may control it.
+            && access == .type
+            && remoteSignInNeeded(pin: pin) == nil
+    }
+
+    /// Belfry lets a terminal's programs start fewer (3 at once, 6 a minute). This holds also for
+    /// a server that doesn't.
+    static let programSplitLimit = 10
+    static let programSplitWindow = Duration.seconds(60)
+
+    private func openProgramSplit(
+        _ found: RemoteTerminalLookup.Found, _ placement: ChannelTerminalShow.Placement, beside location: WindowRuntime.BellLocation,
+        clock: any SchedulingClock
+    ) -> RemoteRequestOutcome {
+        guard remoteTerminalsEnabled, let server = location.tab.remote?.server,
+              let window = windows.first(where: { $0.locate(tabID: location.tab.id) != nil }) else { return .failed(nil) }
+        let now = clock.uptime
+        let recent = recentProgramSplits[server.pin, default: []].filter { now - $0 < Self.programSplitWindow }
+        guard recent.count < Self.programSplitLimit else {
+            let seconds = Int(((Self.programSplitWindow - (now - recent[0])) / .seconds(1)).rounded(.up))
+            return .failed("too many new Panes from this server; try again in \(seconds) s")
+        }
+        let terminal = found.terminal
+        var spec = remoteTabSpecFactory(server, .attach(terminalID: terminal.id, role: .controller))
+        (spec.isAgreed, spec.isAgreedToControl) = (true, true)
+        spec.knownDescription = terminal.description
+        spec.knownFolder = terminal.workingDirectory
+        spec.holdsAfterExit = terminal.labels[ChannelPane.label] == ChannelPane.Kind.command.rawValue
+        spec = stampingRemoteControl(spec)
+        let tab = TabRuntime(remote: spec)
+        guard let pane = location.session.tree.splitPane(
+            id: location.pane.id, direction: placement == .down ? .vertical : .horizontal, tabs: [tab],
+            isSessionSelected: window.selectedSessionID == location.session.id && window.isWindowVisible) else { return .failed(nil) }
+        wireRemoteTab(tab, spec: spec)
+        recentProgramSplits[server.pin] = recent + [now]
+        logger.notice("program split: tab=\(location.tab.id, privacy: .public) opened tab=\(tab.id, privacy: .public)")
+        return ProgramShowPlan.outcome([.init(terminalID: terminal.id, item: .shown(
+            .init(tabID: tab.id, paneID: pane.id, role: .controller, isNew: true)))])
+    }
+
+    /// Asks the server, unless it was `found` already, then the user. The Tab's place for a request is taken before the lookup, so
+    /// a second request is `busy`, and whatever ends a question ends the lookup too. Event-origin only.
+    private func askTheUser(
+        _ show: ChannelTerminalShow, requestID: UUID, requester: String?, at location: WindowRuntime.BellLocation,
+        found: RemoteTerminalLookup.Answer? = nil, answer: @escaping @MainActor (RemoteRequestReply) -> Void
+    ) {
+        guard let remote = location.tab.remote else { return }
+        let offers = remote.requestOffers
+        let (tabID, server) = (location.tab.id, remote.server)
+        if let refusal = offers.refusalToAsk { return answer(refusal) }
         // Before the lookup, so that nothing is learned from the answer.
         let declined = Set(show.terminalIDs.filter(offers.wasShowDeclined))
         guard !offers.isShowPaused, declined.count < show.terminalIDs.count else { return answer(.outcome(.declined)) }
@@ -51,7 +131,7 @@ extension AppStateStore {
             // `onEnd` won't come if the Tab goes while its terminals are opened.
             if let release = attempt.release { TerminalHostStore.shared.removeReleaseObserver(release) }
         }
-        attempt.lookup = lookUp(show.terminalIDs, on: server, for: offers) { [weak self, weak offers] found in
+        let ask: @MainActor (RemoteTerminalLookup.Answer) -> Void = { [weak self, weak offers] found in
             guard let self, let offers else { return }
             // Finds the Tab again: it may be in another Session by now.
             guard !isQuitting(), let location = controllingLocation(ofTab: tabID),
@@ -79,6 +159,8 @@ extension AppStateStore {
             attempt.bellID = recordProgramQuestion(tabID: tabID, message: message)
             if attempt.bellID != nil { offers.noteRang() }
         }
+        if let found { return ask(found) }
+        attempt.lookup = lookUp(show.terminalIDs, on: server, for: offers, finish: ask)
     }
 
     private func lookUp(

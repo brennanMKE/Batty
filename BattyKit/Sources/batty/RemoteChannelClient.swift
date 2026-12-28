@@ -57,11 +57,11 @@ nonisolated struct RemoteChannelWaitNotice {
         },
         write: { fputs($0 + "\n", stderr) }) }
 
-    func whileWaiting(for verb: ChannelVerb, _ work: () -> Result<ChannelAnswer, RemoteChannelClient.Failure>) -> Result<ChannelAnswer, RemoteChannelClient.Failure> {
+    func whileWaiting(for verb: ChannelVerb, saying text: String? = nil, _ work: () -> Result<ChannelAnswer, RemoteChannelClient.Failure>) -> Result<ChannelAnswer, RemoteChannelClient.Failure> {
         guard isTerminal else { return work() }
-        let text = verb.kind == .tell
+        let text = text ?? (verb.kind == .tell
             ? "batty: waiting for the Batty showing this terminal…"
-            : "batty: waiting for the user in Batty on the Mac showing this terminal, for up to 100 seconds. Ctrl-C withdraws the request."
+            : "batty: waiting for the user in Batty on the Mac showing this terminal, for up to 100 seconds. Ctrl-C withdraws the request.")
         let write = write
         let cancel = after(Self.delay) { write(text) }
         defer { cancel() }
@@ -158,6 +158,20 @@ nonisolated enum RemoteChannelClient {
         if code != 0 { throw ExitCode(code) }
     }
 
+    /// Sends one verb and returns its answer, for a command that does more than print it. The
+    /// arguments are the command's own, so they fit.
+    static func exchange(
+        verb: ChannelVerb, args: [String: ChannelJSON], without: String?, context: BelfryTerminalContext,
+        transport: any RemoteChannelTransport, wait: RemoteChannelWaitNotice, waitingText: String
+    ) -> Result<ChannelAnswer, Failure> {
+        let request = ChannelRequest(verb: verb.rawValue, args: args, cli: resolveAppVersion())
+        guard let body = try? request.encoded() else { return .failure(unreadable(verb)) }
+        return wait.whileWaiting(for: verb, saying: waitingText) {
+            send(body, id: request.id, verb: verb, limit: limit(for: verb), total: limit(for: verb) + receiveTime,
+                 context: context, transport: transport, without: without)
+        }
+    }
+
     /// Asks which verbs the Batty showing the terminal takes.
     static func hello(context: BelfryTerminalContext, transport: any RemoteChannelTransport, limit: Duration, total: Duration) -> Result<ChannelAnswer, Failure> {
         let request = ChannelRequest(verb: ChannelVerb.hello.rawValue, cli: resolveAppVersion())
@@ -225,7 +239,7 @@ nonisolated enum RemoteChannelClient {
             message: ChannelAnswer(id: nil, status: status).problem(verb: verb) ?? status.rawValue)
     }
 
-    private static func failure(for outcome: RemoteChannelOutcome, verb: ChannelVerb, host: String, without: String?) -> Failure {
+    static func failure(for outcome: RemoteChannelOutcome, verb: ChannelVerb, host: String, without: String?) -> Failure {
         let instead = without.map { " \($0)" } ?? ""
         let changes = verb.kind != .tell
         let maybe = verb == .notify ? " \(UnansweredText.notificationMayHaveBeenShown)"
@@ -313,14 +327,14 @@ nonisolated enum RemoteChannelClient {
         return .object(fields)
     }
 
-    private static func answeredBy(mac: String?, app: String?) -> ChannelJSON? {
+    static func answeredBy(mac: String?, app: String?) -> ChannelJSON? {
         var fields: [String: ChannelJSON] = [:]
         fields["mac"] = mac.map { .string($0) }
         fields["app"] = app.map { .string($0) }
         return fields.isEmpty ? nil : .object(fields)
     }
 
-    private static func json(for failure: Failure) -> ChannelJSON {
+    static func json(for failure: Failure) -> ChannelJSON {
         var fields: [String: ChannelJSON] = [
             "status": .string(failure.status),
             "message": .string(failure.message),

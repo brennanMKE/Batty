@@ -91,8 +91,7 @@ nonisolated struct BelfryChannelTransport: RemoteChannelTransport, CustomStringC
     }
 
     private func request(_ body: Data, terminalID: String, limit: Duration) -> Data {
-        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        let id = terminalID.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+        let id = BelfryLocalSocket.pathPart(terminalID)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let wait = min(max(Int((limit / .seconds(1)).rounded(.up)), 1), Self.maxWaitSeconds)

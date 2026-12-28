@@ -305,6 +305,8 @@ public final class AppStateStore {
     @ObservationIgnored var isQuitting: () -> Bool = { HostTerminalLifecycle.isTerminating }
     /// The gateway the `batty remote` verbs call; tests pass a fake.
     @ObservationIgnored var remoteCalls: any GatewayCalling = GatewayClient.shared
+    /// When programs of each server, by pin, opened a Pane without a question. On the clock's uptime.
+    @ObservationIgnored var recentProgramSplits: [String: [Duration]] = [:]
     /// The latest Project rename's tag upkeep on remote terminals; each waits for
     /// the one before it. Tests await it.
     @ObservationIgnored var remoteProjectRetagTask: Task<Void, Never>?
@@ -2018,6 +2020,7 @@ public final class AppStateStore {
                 spec.alertsReportedTo = stored.remote?.alertsReportedTo
                 spec.isAgreed = stored.remote?.agreed == true
                 spec.isAgreedToControl = stored.remote?.agreedToControl == true
+                spec.holdsAfterExit = stored.remote?.holdsAfterExit == true
                 let tab = TabRuntime(id: stored.id, titleOverride: stored.titleOverride, sessionThemeOverride: theme, remote: spec)
                 tab.runSlot = runMember?.slot
                 tab.isAddedToRun = runMember?.added == true

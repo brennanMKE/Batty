@@ -24,7 +24,7 @@ struct RemoteChannelBuiltTests {
     }
 
     @Test func withoutAChannelEveryVerbIsAsBefore() throws {
-        for path in RemoteVerbTableTests.channelClient.union(RemoteVerbTableTests.unbuiltClient).union(RemoteVerbTableTests.refused).sorted() {
+        for path in RemoteVerbTableTests.channelClient.union(RemoteVerbTableTests.paneClient).union(RemoteVerbTableTests.unbuiltClient).union(RemoteVerbTableTests.refused).sorted() {
             let arguments = path.split(separator: " ").map(String.init) + (RemoteTerminalRouterTests.arguments[path] ?? [])
             let run = try ChannelDispatch(arguments, channel: nil)
             #expect(run.exitCode == 1, "\(path)")
@@ -58,7 +58,7 @@ struct RemoteChannelBuiltTests {
         let codes = CapabilitiesCommand.exitCodes(flags: flags, channelIsBuilt: false)
         #expect(codes.map(\.code) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 64])
         #expect(!codes.contains { $0.meaning.contains("In a remote terminal") })
-        for path in RemoteVerbTableTests.channelClient {
+        for path in RemoteVerbTableTests.channelClient.union(RemoteVerbTableTests.paneClient) {
             #expect(RemoteVerbTable.place(for: path, channelIsBuilt: false) == .refused)
             #expect(!RemoteVerbTable.works(path, channelIsBuilt: false))
         }

@@ -405,7 +405,7 @@ private struct RemoteServerRow: View {
                     }
                     .fixedSize()
                     .accessibilityIdentifier("settings.remoteTerminals.server.\(row.pin.prefix(8)).requests")
-                    Text("Programs in terminals on this server can ask Batty to change their Session, save it as a Project, or show another terminal of this server. Batty asks you each time. Without asking, they can read their Session's name and layout and send notifications. Never declines everything.")
+                    Text("Programs in terminals on this server can ask Batty to change their Session, save it as a Project, or show another terminal of this server. Batty asks you each time. Without asking, they can open a Pane with a new terminal of this server beside theirs, read their Session's name and layout, and send notifications. Never declines everything.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

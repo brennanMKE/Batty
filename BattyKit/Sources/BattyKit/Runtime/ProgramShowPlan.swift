@@ -338,7 +338,7 @@ struct ProgramShowPlan {
     /// Every value from the server stands in a row of its own.
     private static func facts(_ found: RemoteTerminalLookup.Found, asking: String?, home: String?) -> [RemoteRequestQuestion.Row] {
         let info = found.terminal
-        func cut(_ value: String?) -> String { ChannelText.shortenedInMiddle(ChannelText.clean(value ?? ""), to: 200) }
+        func cut(_ value: String?, to limit: Int = 200) -> String { ChannelText.shortenedInMiddle(ChannelText.clean(value ?? ""), to: limit) }
         // Stricter than `RemoteTerminalOwnership.isOwn`: a missing name says nothing.
         let isBattys = if case .device(_, let creator) = info.creator {
             creator == found.access.deviceKeyHash && info.client == found.access.clientName
@@ -354,7 +354,7 @@ struct ProgramShowPlan {
         // that starts a terminal chooses the text (`belfry create --display`).
         let isCommandKnown = if case .device = info.creator { info.parent == nil } else { false }
         return [
-            row(isCommandKnown ? String(localized: "Runs") : String(localized: "Says it runs"), cut(info.command)),
+            row(isCommandKnown ? String(localized: "Runs") : String(localized: "Says it runs"), cut(info.command, to: ChannelPane.commandLimit)),
             row(String(localized: "Folder"), cut(info.workingDirectory.map { shownFolder($0, home: home) })),
             row(String(localized: "Started"), started),
         ]

@@ -1897,6 +1897,47 @@ except Exception: print("")' "$D/created.json")
     record several-after list --json
     drop_child
     drop_terminal ;;
+  split)
+    new_terminal "splitting-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+    wait_mine 20 mine
+    split_dir="$STATE/terminals/split-$EPOCHSECONDS"
+    /bin/mkdir -p "$split_dir"
+    # It says where it runs, then waits for the scenario, two minutes at most.
+    print -r -- '#!/bin/sh
+{ pwd -P; tty; } > ran.new; /bin/mv ran.new ran.txt
+n=0; until test -e go || test $n -ge 600; do sleep 0.2; n=$((n + 1)); done
+exit 7' > "$split_dir/run.sh"
+    /bin/chmod 700 "$split_dir/run.sh"
+    record before list --json
+    # Nobody clicks: the Pane opens by itself.
+    creating tell created "$dir" run "$CLI" pane split --vertical --cwd "$split_dir" --command "./run.sh" --json
+    split=$(/usr/bin/python3 -I -c 'import json,sys
+try: print(json.loads(json.load(open(sys.argv[1]))["stdout"])["paneID"])
+except Exception: print("")' "$D/created.json")
+    print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"split\": \"$split\"}" > "$D/ids.json"
+    [[ -n "$split" ]] || return 0
+    wait_for 30 "the command in the new Pane runs" test -s "$split_dir/ran.txt"
+    /usr/bin/python3 -I -c 'import json,os,sys
+folder, tty = open(sys.argv[1] + "/ran.txt").read().split("\n")[:2]
+print(json.dumps({"inFolder": folder == os.path.realpath(sys.argv[1]), "hasTerminal": tty.startswith("/dev/tty")}))' "$split_dir" > "$D/ran.json"
+    record during-remote remote list --json
+    split_tab=$(WANT=$split /usr/bin/python3 -I -c 'import json,os,sys
+print(next((t.get("openTabID") or "" for t in json.load(open(sys.argv[1]))["terminals"] if t["id"] == os.environ["WANT"]), ""))' "$D/during-remote.json")
+    [[ -z "$split_tab" ]] || opened "$split_tab"
+    record during list --json
+    record bells bell list --json
+    inside running "$dir" pane state --pane "$split" --json
+    inside still-runs "$dir" pane close --pane "$split" --json
+    inside not-its-own "$dir" pane wait --pane "$term" --timeout 5 --json
+    inside unknown "$dir" pane state --pane 00000000-0000-0000-0000-000000000000 --json
+    : > "$split_dir/go"
+    inside waited "$dir" pane wait --pane "$split" --timeout 60 --json
+    inside ended "$dir" pane state --pane "$split" --json
+    # As locally, the Pane of a command that has ended stays with its output.
+    record after list --json
+    [[ -z "$split_tab" ]] || record close-split tab close --tab "$split_tab" --json
+    record terminated-split remote terminate "$split" --json
+    drop_terminal ;;
   show-unanswered)
     new_terminal "waiting-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
     wait_mine 20 mine

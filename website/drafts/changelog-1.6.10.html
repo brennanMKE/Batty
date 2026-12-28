@@ -10,10 +10,16 @@
                 ⌘K Return goes back to the one before. Type to find a Session by its name, folder, server or a Tab's title.
                 It is also Session &gt; Switch Session…. An action that you put on ⌘K yourself keeps it, and you can change the
                 shortcut in Settings &gt; Shortcuts. (#1307)</li>
+                <li><strong>An agent in a remote terminal can split Panes.</strong> <code>batty pane split</code> was refused
+                there. Now it works as in a local terminal: a Pane opens at once beside the agent's, with a shell or the command
+                it gives, which runs on the server. <code>batty pane wait</code> returns the command's exit code, and
+                <code>batty pane state</code> and <code>batty pane close</code> work too. Nothing asks you first; a server whose
+                Requests from programs is set to Never opens none. It needs Belfry 0.4.0 or later on the server, and this Batty on
+                both Macs. (#0986)</li>
                 <li><strong>An agent in a remote terminal can use the Batty you are looking at.</strong> Ask it to name the
                 Session, set its color, symbol, Theme or background, set a Reminder or mute it. A speech bubble on the Tab
                 shows that a program is asking. Click it to see each old and new value, then choose Allow or Don't Allow;
-                nothing changes without you. <code>batty id</code>, <code>list</code>, <code>session info</code> and
+                none of these changes without you. <code>batty id</code>, <code>list</code>, <code>session info</code> and
                 <code>background list</code> answer without asking, and <code>batty notify</code> says whether the
                 notification was shown. Settings &gt; Remote Terminals has Requests from programs for each server: Ask First
                 or Never. The agent can also list Batty's Background Sets and ask for a picture that you haven't downloaded yet:

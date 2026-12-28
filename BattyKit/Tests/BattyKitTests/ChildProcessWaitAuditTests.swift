@@ -40,6 +40,7 @@ nonisolated enum ChildProcessWaitAudit {
         "ProjectNameResolverTests.swift": "no child",
         "LivePINPairingDiagnosticTests.swift": "no child; a person writes into it",
         "PasteFixture.swift": "its shell has a terminal, whose hangup ends it",
+        "GatewayBelfryRequestEndToEndTests.swift": "its shells have a terminal, whose hangup ends them",
         "ServerRealShellTests.swift": "its shell has a terminal, whose hangup ends it",
     ]
 

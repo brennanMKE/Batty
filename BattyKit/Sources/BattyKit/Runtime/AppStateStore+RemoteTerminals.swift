@@ -295,10 +295,7 @@ extension AppStateStore {
         let tab = TabRuntime(remote: stampingRemoteControl(spec))
         let isSessionSelected = window.selectedSessionID == session.id && window.isWindowVisible
         guard let newPane = session.tree.splitPane(id: paneID, direction: direction, tabs: [tab], isSessionSelected: isSessionSelected) else { return nil }
-        wireCreateRefusal(tab)
-        wireRegistry(tab, spec: spec)
-        wireDemotion(tab)
-        wireProgramRequests(tab)
+        wireRemoteTab(tab, spec: spec)
         window.focusPane(id: newPane.id)
         return tab
     }
@@ -334,12 +331,16 @@ extension AppStateStore {
             else { return nil }
         }
         for (tab, spec) in zip(tabs, specs) {
-            wireCreateRefusal(tab)
-            wireRegistry(tab, spec: spec)
-            wireDemotion(tab)
-            wireProgramRequests(tab)
+            wireRemoteTab(tab, spec: spec)
         }
         return tabs.compactMap { window.locate(tabID: $0.id) }
+    }
+
+    func wireRemoteTab(_ tab: TabRuntime, spec: RemoteTabSpec) {
+        wireCreateRefusal(tab)
+        wireRegistry(tab, spec: spec)
+        wireDemotion(tab)
+        wireProgramRequests(tab)
     }
 
     /// A refusal for lack of create permission drops the server from every

@@ -826,6 +826,36 @@ def show_ask(s):
     s.reply("terminated")
 
 
+def split(s):
+    s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
+    ids = s.load("ids.json")
+    made = inside(s, "created")
+    s.check("one-id", [made.get(k) for k in ("paneID", "tabID", "terminalID", "created")], [ids.get("split")] * 3 + [True])
+    s.check("ran", s.load("ran.json"), {"inFolder": True, "hasTerminal": True})
+    row = terminals(s.reply("during-remote")).get(ids.get("split"), {})
+    tab = ident(row, "openTabID")
+    s.check("controlled-here", [row.get("state"), row.get("controlledHere"), tab is not MISSING], ["running", True, True], needed=True)
+    before, during, after = (s.reply(stem) for stem in ("before", "during", "after"))
+    s.check("one-new-tab", tab_ids(during), sorted([*tab_ids(before), tab]))
+    s.check("one-new-pane", len(panes(during)) - len(panes(before)), 1)
+    s.check("own-pane", pane_of(during, tab) not in ("no Pane", pane_of(during, ids.get("tab"))), True)
+    homes = [[one.get("id") for w in rows(during.get("windows")) for one in rows(w.get("sessions")) if t in json.dumps(one)] for t in (ids.get("tab"), tab)]
+    s.check("same-session", homes[1], homes[0])
+    s.check("asked-nobody", [b for t in (ids.get("tab"), tab) for b in bells_of(s, "bells", t)], [])
+    s.check("state", inside(s, "running").get("state", MISSING), "running")
+    refused_inside(s, "still-runs", "running", 4)
+    refused_inside(s, "not-its-own", "notFound", 4)
+    refused_inside(s, "unknown", "notFound", 4)
+    waited = inside(s, "waited", 9)
+    s.check("waited-for", [waited.get("waitResult"), waited.get("exitCode")], ["exited", 7])
+    ended_ = inside(s, "ended")
+    s.check("ended-with", [ended_.get("state"), ended_.get("exitCode")], ["exited", 7])
+    s.check("pane-stays", tab_ids(after), tab_ids(during))
+    s.reply("close-split")
+    s.reply("terminated-split")
+    s.reply("terminated")
+
+
 def show_unanswered(s):
     s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
     ids = s.load("ids.json")
@@ -1753,7 +1783,7 @@ def left_out(root, name, pid):
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests,
         "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "child-request": child_request,
-        "show-ask": show_ask, "show-unanswered": show_unanswered,
+        "show-ask": show_ask, "split": split, "show-unanswered": show_unanswered,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child, "modes-late": modes_late, "control-named": control_named,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
         "server-back": server_back, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,

@@ -1,0 +1,250 @@
+// RemotePaneSplitTests.swift
+
+import BattyChannelCore
+import BattyCLICore
+import Foundation
+import os
+import Testing
+@testable import batty
+
+struct RemotePaneSplitTests {
+    private static let id = RemotePaneFixture.id.uuidString
+    private static let command = #"read -s "x?Secret: "; echo '$x'"#
+
+    private func split(_ arguments: [String] = ["--command", command], channel: ScriptedChannelTransport = RemotePaneFixture.shown(),
+                       _ change: @Sendable (inout FakeBelfryClient.State) -> Void = { _ in }) throws -> RemotePaneFixture {
+        let fixture = RemotePaneFixture(channel: channel)
+        fixture.belfry.set(change)
+        return try fixture.run(["pane", "split"] + arguments)
+    }
+
+    private func show(_ fixture: RemotePaneFixture) throws -> ChannelTerminalShow {
+        guard case .terminalShow(let show)? = fixture.channel.actions.first else { throw CancellationError() }
+        return show
+    }
+
+    @Test func itCreatesThenAsksToShowThatTerminal() throws {
+        let f = try split()
+        #expect(f.exitCode == 0)
+        #expect(f.output == [Self.id])
+        #expect(f.reports == [])
+        #expect(f.belfry.created?.id == Self.id)
+        #expect(f.belfry.ended == [])
+        #expect(f.channel.actions.count == 1)
+        #expect(try show(f).terminalIDs == [Self.id])
+        #expect(try show(f).mode == .control)
+    }
+
+    @Test func theCreateIsAsParentWithTheGateAndTheCommandAsDisplay() throws {
+        let create = try #require(try split().belfry.created)
+        #expect(create.asParent)
+        #expect(create.arguments == ["/opt/batty", "pane-gate", "--command=\(Self.command)"])
+        #expect(create.displayName == Self.command)
+        #expect(create.labels == ["batty.pane": "command"])
+        #expect(create.purpose == "interactive")
+        #expect(create.environment == [:])
+        #expect(create.exportSecrets == ["status"])
+
+        let shell = try #require(try split([]).belfry.created)
+        #expect(shell.arguments == ["/opt/batty", "pane-gate"])
+        #expect(shell.displayName == "zsh")
+        #expect(shell.labels == ["batty.pane": "shell"])
+    }
+
+    @Test func horizontalIsRightAndVerticalIsDown() throws {
+        #expect(try show(split([])).placement == .right)
+        #expect(try show(split(["-h"])).placement == .right)
+        #expect(try show(split(["-v"])).placement == .down)
+    }
+
+    @Test func theFolderIsTheFlagElseThisTerminalsElseTheCallers() throws {
+        #expect(try split(["--cwd", "share/man"]).belfry.created?.workingDirectory == "/usr/share/man")
+        #expect(try split().belfry.created?.workingDirectory == "/usr/share")
+        #expect(try split { $0.terminals = [.failure(.noReply)] }.belfry.created?.workingDirectory == "/usr")
+        #expect(try split { $0.terminals = [.success([BelfryTerminal(id: "t-0996abcd", workingDirectory: "/nonexistent")])] }
+            .belfry.created?.workingDirectory == "/usr")
+        let bad = try split(["--cwd", "/nonexistent"])
+        #expect(bad.exitCode == 1 && bad.belfry.calls.isEmpty)
+    }
+
+    @Test func jsonHasTheIDAndWhoAnswered() throws {
+        let f = try split(["--json"])
+        #expect(try f.json == .object([
+            "paneID": .string(Self.id), "tabID": .string(Self.id), "terminalID": .string(Self.id), "created": .bool(true),
+            "answeredBy": .object(["mac": .string("MacBook"), "app": .string("Batty/1.7.0")]),
+        ]))
+    }
+
+    /// Belfry before it knew `asParent` would start a terminal of its own instead.
+    @Test func whatIsTooOldOrMissingCreatesNothing() throws {
+        let old = try split { $0.capabilities = .success(["client.requests"]) }
+        #expect(old.exitCode == 1)
+        #expect(old.reports == ["batty: Belfry on cameron can't start a terminal for the Mac that opened this one. Update it."])
+        let batty = try split { $0.controller = .success(BelfryController(controlled: true, accepts: [], app: "Batty/1.6.4")) }
+        #expect(batty.exitCode == 1)
+        #expect(batty.reports.first?.contains("Batty 1.6.4 on the Mac showing this terminal can't take requests (it lacks batty/1). Update it.") == true)
+        #expect(batty.reports.first?.hasSuffix(RemotePane.without) == true)
+        let nobody = try split { $0.controller = .success(BelfryController(controlled: false, accepts: [], app: nil)) }
+        #expect(nobody.exitCode == 3)
+        let silent = try split { $0.capabilities = .failure(.unreachable) }
+        #expect(silent.exitCode == 3)
+        let unsafe = try split { $0.controller = .failure(.unsafeSocket) }
+        #expect(unsafe.exitCode == 1)
+        for f in [old, batty, nobody, silent, unsafe] {
+            #expect(f.belfry.created == nil && f.channel.sent.isEmpty && f.output.isEmpty)
+        }
+    }
+
+    @Test func everyRefusalEndsTheTerminal() throws {
+        let refusals: [(ScriptedChannelTransport, Int32)] = [
+            (.init(status: .declined), 4), (.init(status: .off), 4), (.init(status: .busy), 4), (.init(status: .unsupported), 1),
+            (.init(status: .failed, message: "too many new Panes from this server; try again in 9 s"), 4),
+            (.init(.noClient), 3), (.init(.clientLacksChannel(app: "Batty/1.6.4")), 1), (.init(.hostLacksChannel), 1),
+            (.init(.noAnswer), 5), (.init(.declined), 4), (.init(.limited(anotherIsPending: false, retryAfterSeconds: 3)), 11),
+            (.init(.notPermitted), 1), (.init(.refused(.wrongSecret)), 1), (.init(.unreachable), 3), (.init(.unsafeSocket), 1),
+            (RemotePaneFixture.notShown("it has ended"), 4),
+        ]
+        for (channel, code) in refusals {
+            let f = try split(channel: channel)
+            #expect(f.exitCode == code, "\(f.reports)")
+            #expect(f.belfry.ended == [Self.id], "\(f.reports)")
+            #expect(f.output.isEmpty)
+            #expect(f.reports.count == 1 && f.reports[0].hasSuffix(" The command wasn't run."), "\(f.reports)")
+        }
+        let limited = try split(channel: refusals[4].0)
+        #expect(limited.reports[0].contains("too many new Panes from this server; try again in 9 s."))
+    }
+
+    @Test func waitingKeepsItAndPrintsTheID() throws {
+        let f = try split(channel: .init(status: .waiting))
+        #expect(f.exitCode == 12)
+        #expect(f.output == [Self.id])
+        #expect(f.belfry.ended == [])
+        #expect(f.reports[0].contains("pane close --pane \(Self.id)` withdraws it"))
+    }
+
+    @Test func anUnknownOutcomeKeepsItAndPrintsTheID() throws {
+        for channel in [ScriptedChannelTransport(.pending), .init(.unknown), .init(.answer(Data("?".utf8))), .init(result: .object([:]))] {
+            let f = try split(channel: channel)
+            #expect(f.exitCode == 5)
+            #expect(f.output == [Self.id])
+            #expect(f.belfry.ended == [])
+        }
+    }
+
+    @Test func aLostCreateReplyIsCleanedUp() throws {
+        let f = try split { $0.create = .failure(.noReply) }
+        #expect(f.exitCode == 5)
+        #expect(f.belfry.ended == [Self.id])
+        #expect(f.channel.sent.isEmpty && f.output.isEmpty)
+    }
+
+    @Test func aRefusedCreateSaysWhy() throws {
+        let cases: [(BelfryCallFailure, Int32, String)] = [
+            (.refused(status: 429, code: "rate_limited", limit: nil, retryAfterSeconds: 7), 11, "Too many new terminals; try again in 7 s."),
+            (.refused(status: 429, code: "limit_reached", limit: 64, retryAfterSeconds: nil), 11, "Belfry on cameron runs as many terminals (64) as it allows."),
+            (.refused(status: 409, code: "not_in_terminal", limit: nil, retryAfterSeconds: nil), 1, "Run it from inside the terminal"),
+            (.refused(status: 409, code: nil, limit: nil, retryAfterSeconds: nil), 1, "no paired Mac opened it"),
+        ]
+        for (failure, code, text) in cases {
+            let f = try split { $0.create = .failure(failure) }
+            #expect(f.exitCode == code)
+            #expect(f.reports.count == 1 && f.reports[0].contains(text), "\(f.reports)")
+            #expect(f.belfry.ended == [] && f.channel.sent.isEmpty)
+        }
+    }
+
+    @Test func aFailedCleanupIsSaid() throws {
+        let f = try split(channel: .init(status: .declined)) { $0.end = .failure(.noReply) }
+        #expect(f.reports[0].contains("Terminal \(Self.id) is still there; it ends by itself within 15 minutes without running the command."))
+        #expect(!f.reports[0].contains("wasn't run"))
+    }
+
+    @Test func onlyToWatchIsSaid() throws {
+        let f = try split(channel: RemotePaneFixture.shown(role: "observer"))
+        #expect(f.exitCode == 0 && f.output == [Self.id])
+        #expect(f.reports.first?.contains("the command starts when the user clicks Take Control") == true)
+        #expect(f.belfry.ended == [])
+    }
+
+    @Test func eachUnsupportedOptionIsRefusedBeforeAnythingIsSent() throws {
+        let cases: [([String], String)] = [
+            (["--pane", UUID().uuidString], PaneSplitCommand.remotePaneProblem),
+            (["--command", "x", "--wait"], PaneSplitCommand.remoteWaitProblem),
+            (["--command", "x", "--timeout", "4"], PaneSplitCommand.remoteWaitProblem),
+            (["--command", "x", "--notify"], PaneSplitCommand.remoteNotifyProblem),
+            (["--view", "git-status"], PaneSplitCommand.remoteViewProblem),
+            (["--unique"], PaneSplitCommand.remoteViewProblem), (["--pid", "4"], PaneSplitCommand.remoteViewProblem),
+            (["--path", "/tmp"], PaneSplitCommand.remoteViewProblem), (["--server", "x"], PaneSplitCommand.remoteViewProblem),
+        ]
+        for (arguments, problem) in cases {
+            let f = try split(arguments)
+            #expect(f.exitCode == 1 && f.reports == ["batty: \(problem)"], "\(arguments)")
+            #expect(f.belfry.calls.isEmpty && f.channel.sent.isEmpty)
+        }
+        #expect(try split(["--view", "terminal"]).exitCode == 0)
+    }
+
+    @Test func aLongOrMultilineCommandIsRefused() throws {
+        for command in [String(repeating: "x", count: 1_001), "a\nb"] {
+            let f = try split(["--command", command])
+            #expect(f.exitCode == 1 && f.belfry.calls.isEmpty)
+        }
+        #expect(try split(["--command", String(repeating: "x", count: 1_000)]).exitCode == 0)
+    }
+
+    // MARK: - Interrupted
+
+    /// Ctrl-C while Batty is asked ends the terminal, and the process with it.
+    @Test func anInterruptedSplitEndsTheTerminal() throws {
+        let f = RemotePaneFixture()
+        let box = OSAllocatedUnfairLock<RemotePaneFixture?>(initialState: f)
+        f.channel = ScriptedChannelTransport { _ in
+            box.withLock { $0 }?.interrupt.withLock { $0 }?(130)
+            return .unknown
+        }
+        try f.run(["pane", "split", "--command", "x"])
+        #expect(f.belfry.ended == [Self.id])
+        #expect(f.exits.withLock { $0.first } == 130)
+        #expect(f.exitCode == 130)
+        #expect(f.output.isEmpty)
+        box.withLock { $0 = nil }
+    }
+
+    /// Ended before Belfry has made it, the terminal would stay.
+    @Test func anInterruptDuringTheCreateWaitsForItsReply() throws {
+        let f = RemotePaneFixture()
+        let seen = OSAllocatedUnfairLock<[String]?>(initialState: nil)
+        let belfry = f.belfry, interrupt = f.interrupt, exits = f.exits
+        f.belfry.set {
+            $0.onCreate = {
+                interrupt.withLock { $0 }?(143)
+                seen.withLock { $0 = belfry.ended }
+                #expect(exits.withLock { $0.isEmpty })
+            }
+        }
+        try f.run(["pane", "split", "--command", "x"])
+        #expect(seen.withLock { $0 } == [])
+        #expect(f.belfry.ended == [Self.id])
+        #expect(f.exitCode == 143)
+        #expect(f.channel.sent.isEmpty)
+    }
+
+    // MARK: - Where it runs
+
+    /// Without a way to Belfry the verbs are refused as before, and never reach the server's Batty.
+    @Test func withoutBelfryItIsRefused() throws {
+        for path in [["pane", "split"], ["pane", "wait", "--pane", Self.id], ["pane", "state", "--pane", Self.id], ["pane", "close", "--pane", Self.id]] {
+            let run = try ChannelDispatch(path, channel: nil)
+            #expect(run.exitCode == 1)
+            #expect(run.reports.first?.contains("is refused in a remote terminal") == true)
+        }
+    }
+
+    @Test func outputStaysRefused() throws {
+        let f = try RemotePaneFixture().run(["pane", "output", "--pane", Self.id])
+        #expect(f.exitCode == 1)
+        #expect(f.reports.first?.contains("what the user typed or saw in a Pane isn't read for you") == true)
+        #expect(f.belfry.calls.isEmpty)
+    }
+}

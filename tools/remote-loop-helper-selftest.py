@@ -156,7 +156,9 @@ with tempfile.TemporaryDirectory() as folder:
     LIMIT, saved_answer = "belfry-beta: create rate limit; retry in 3 s\n", root / "created.json"
     for code, said, wanted in ((1, LIMIT, 3), (1, LIMIT.replace("3 s", "0 s"), 1), (0, LIMIT, None), (1, "", None),
                                (1, "belfry-beta: terminal limit reached\n", None), (1, LIMIT + "belfry-beta: not permitted\n", None),
-                               (1, "belfry-beta: too many requests for this terminal; retry in 3 s\n", None)):
+                               (1, "belfry-beta: too many requests for this terminal; retry in 3 s\n", None),
+                               (11, "batty: Too many new terminals; try again in 9 s. Nothing was opened.\n", 9),
+                               (11, "batty: Too many requests from this terminal; try again in 9 s.\n", None)):
         saved_answer.write_text(json.dumps({"exit": code, "stdout": "", "stderr": said, "seconds": 0.1}))
         assert helper.retry_after(saved_answer) == wanted, said
         saved_answer.write_text("" if code else '{"id": "r1"}')

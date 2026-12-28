@@ -308,11 +308,12 @@ extension AgentContextNoteTests {
         let note = try #require(AgentContextNote.render(environment: environment, cliName: "batty", json: false, own: .prod).stdout)
         #expect(note.contains("`batty` can ask the user's Batty about this terminal's own Session"))
         #expect(note.contains("which the user allows or not"))
+        #expect(note.contains("`batty pane split --command <cmd>` runs a command that the user should see or type in"))
         #expect(!note.contains("can't reach the user's Batty"))
         #expect(note.contains("To save this Session as a Project, use `batty project create --from-session`; the user saves it in the Project Editor."))
         #expect(!note.contains("Save Session as Project…"))
         #expect(!note.contains("s3cret"))
-        #expect(note.count < 900, "\(note.count) characters")
+        #expect(note.count < 1_100, "\(note.count) characters")
     }
 
     @Test func remoteNoteSaysNotifyReachesTheUser() {
@@ -323,8 +324,8 @@ extension AgentContextNoteTests {
     @Test func remoteTerminalGuidanceSaysWhatWorksThere() {
         let guidance = AgentContextNote.remoteTerminalGuidance
         #expect(!guidance.contains("\n"))
-        #expect(guidance.count < 600)
-        for needle in ["`batty`", "`batty-beta`", "`batty notify --title", "`batty capabilities`", "`belfry context`", "`belfry-beta context`"] {
+        #expect(guidance.count < 760)
+        for needle in ["`batty`", "`batty-beta`", "`batty notify --title", "`batty pane split --command", "`batty capabilities`", "`belfry context`", "`belfry-beta context`"] {
             #expect(guidance.contains(needle), "missing \(needle)")
         }
         #expect(!guidance.contains("drive that Mac"))
@@ -344,7 +345,7 @@ extension AgentContextNoteTests {
         for verb in verbs {
             #expect(RemoteVerbTable.rules[verb] != nil, "\(verb) isn't in the table")
             let expected: RemoteTerminalPlace = switch verb {
-            case "notify", "session remind": .client
+            case "notify", "session remind", "pane split", "pane wait", "pane close": .client
             case "capabilities": .local
             case _ where verb.hasPrefix("server "): .host
             default: .refused

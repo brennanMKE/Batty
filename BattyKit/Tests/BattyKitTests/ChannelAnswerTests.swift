@@ -230,6 +230,8 @@ nonisolated struct ChannelAnswerTests {
     @Test func problemTextForEachStatus() {
         #expect(problem(.ok) == nil)
         #expect(problem(.declined) == "Declined in Batty on the Mac showing this terminal.")
+        #expect(problem(.off)
+            == "Requests from programs is set to Never for this server, in Settings > Remote Terminals of Batty on the Mac showing this terminal.")
         #expect(problem(.waiting) == "Waiting for the user in Batty on MacBook. It isn't done yet.")
         #expect(problem(.waiting, mac: nil)
             == "Waiting for the user in Batty on the Mac showing this terminal. It isn't done yet.")
@@ -243,8 +245,8 @@ nonisolated struct ChannelAnswerTests {
             == "Batty on MacBook gave an answer this `batty` doesn't know.")
     }
 
-    @Test func offAndDeclinedReadTheSame() {
-        #expect(problem(.off, message: "The setting is Never.") == problem(.declined))
+    @Test func offUsesItsOwnTextAndNotTheMessage() {
+        #expect(problem(.off, message: "The setting is Never.") == ChannelAnswer.offProblem)
     }
 
     @Test func invalidTextNamesTheField() {

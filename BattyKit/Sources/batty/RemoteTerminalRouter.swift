@@ -18,11 +18,12 @@ protocol FromSessionCommand {
 /// for itself what it does in a remote terminal.
 nonisolated enum RemoteTerminalRouter {
     /// The path `batty capabilities` lists the command under; nil for a noun
-    /// and for ArgumentParser's own help command, which only print help.
+    /// and for ArgumentParser's own help command, which only print help, and for the hidden `pane-gate`.
     static func verbPath(of type: ParsableCommand.Type, root: ParsableCommand.Type = BattyCLI.self) -> String? {
         func search(_ nodes: [ParsableCommand.Type], prefix: [String]) -> String? {
             for node in nodes {
                 let config = node.configuration
+                guard config.shouldDisplay else { continue }
                 let path = prefix + [config.commandName ?? String(describing: node)]
                 if config.subcommands.isEmpty {
                     if node == type { return path.joined(separator: " ") }
@@ -40,6 +41,7 @@ nonisolated enum RemoteTerminalRouter {
     enum Route {
         case run
         case send(any ChannelCommand, BelfryTerminalContext, without: String?)
+        case pane(any RemotePaneCommand, BelfryTerminalContext)
     }
 
     /// Reports why and throws `ExitCode.failure` when the command is refused.
@@ -49,6 +51,7 @@ nonisolated enum RemoteTerminalRouter {
         root: ParsableCommand.Type = BattyCLI.self,
         environment: [String: String],
         channel: (any RemoteChannelTransport)?,
+        opensPanes: Bool = false,
         flags: FeatureFlags = .current,
         report: (String) -> Void
     ) throws -> Route {
@@ -82,8 +85,11 @@ nonisolated enum RemoteTerminalRouter {
             switch route {
             case .channel(_, let without): return .send(sendable, remote, without: without)
             case .terminalOutput: return .send(sendable, remote, without: nil)
-            case .notBuilt: break
+            case .pane, .notBuilt: break
             }
+        }
+        if channel != nil, opensPanes, case .client(.pane) = RemoteVerbTable.rules[path], let pane = command as? any RemotePaneCommand {
+            return .pane(pane, remote)
         }
         guard let message = RemoteVerbTable.refusalMessage(path: path, fromSession: source?.usesFromSession ?? false, context: remote) else { return .run }
         logger.notice("route: refused \(path, privacy: .public) in a remote terminal")

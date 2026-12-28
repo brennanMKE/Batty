@@ -485,6 +485,8 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
         var agreed: Bool?
         /// That agreement was to type (`RemoteTabSpec.isAgreedToControl`). Written only when true.
         var agreedToControl: Bool?
+        /// `RemoteTabSpec.holdsAfterExit`. Written only when true.
+        var holdsAfterExit: Bool?
         /// The terminal belongs to a running Project (`FeatureFlags.projectRuns`),
         /// also when nothing in here can be read. Written only for such a Tab.
         /// An older Batty ignores it and restores the Tab by `role` alone.
@@ -508,7 +510,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             }
         }
 
-        init(serverPin: String?, terminalID: String?, role: String?, modes: SavedTerminalModes? = nil, alertsReportedTo: UInt64? = nil, agreed: Bool? = nil, agreedToControl: Bool? = nil, serverName: String? = nil, runMember: RunMember? = nil) {
+        init(serverPin: String?, terminalID: String?, role: String?, modes: SavedTerminalModes? = nil, alertsReportedTo: UInt64? = nil, agreed: Bool? = nil, agreedToControl: Bool? = nil, holdsAfterExit: Bool? = nil, serverName: String? = nil, runMember: RunMember? = nil) {
             self.serverPin = serverPin
             self.serverName = serverName
             self.terminalID = terminalID
@@ -517,6 +519,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             self.alertsReportedTo = alertsReportedTo
             self.agreed = agreed
             self.agreedToControl = agreedToControl
+            self.holdsAfterExit = holdsAfterExit
             self.runMember = runMember
         }
 
@@ -530,6 +533,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
             serverName = try? container.decodeIfPresent(String.self, forKey: .serverName)
             agreed = try? container.decodeIfPresent(Bool.self, forKey: .agreed)
             agreedToControl = try? container.decodeIfPresent(Bool.self, forKey: .agreedToControl)
+            holdsAfterExit = try? container.decodeIfPresent(Bool.self, forKey: .holdsAfterExit)
             runMember = container.contains(.runMember) ? (try? container.decode(RunMember.self, forKey: .runMember)) ?? RunMember() : nil
         }
 
@@ -1306,7 +1310,7 @@ extension HostLayoutSnapshot {
             background: tab.backgroundOverride,
             projectSeed: tab.projectBackgroundSeed.map(Seed.init),
             remote: RemoteTab(serverPin: bridge.server.pin, terminalID: record.terminalID, role: record.role.rawValue, modes: bridge.persistedModes, alertsReportedTo: bridge.persistedAlertPosition, agreed: record.agreed ? true : nil,
-                              agreedToControl: record.agreedToControl ? true : nil, serverName: tab.remote?.server.savedName,
+                              agreedToControl: record.agreedToControl ? true : nil, holdsAfterExit: tab.holdsAfterExit ? true : nil, serverName: tab.remote?.server.savedName,
                               runMember: runMember),
             startup: startup,
             openedByAgent: tab.openedByAgent ? true : nil

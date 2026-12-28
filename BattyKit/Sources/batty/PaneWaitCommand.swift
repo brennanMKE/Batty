@@ -195,3 +195,11 @@ extension PaneStateCommand: CapabilitiesDescribable {
         CapabilitiesInputSchemaPayload(properties: PaneCommandTargetCLI.targetProperties())
     }
 }
+
+extension PaneWaitCommand: RemotePaneCommand {
+    nonisolated func run(in remote: RemotePane) throws { try remote.wait(pane: pane, tab: tab, timeout: timeout, json: json) }
+}
+
+extension PaneStateCommand: RemotePaneCommand {
+    nonisolated func run(in remote: RemotePane) throws { try remote.state(pane: pane, tab: tab, json: json) }
+}

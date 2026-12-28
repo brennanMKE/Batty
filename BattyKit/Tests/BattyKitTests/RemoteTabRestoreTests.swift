@@ -54,6 +54,20 @@ struct RemoteTabRestoreTests {
         }
     }
 
+    @Test func aCommandsTabStillStaysAfterItsEnd() throws {
+        defer { testDefaults.tearDown() }
+        let tabs = [true, nil].map { holds in
+            HostLayoutSnapshot.Tab(id: UUID(), titleOverride: nil, remote: HostLayoutSnapshot.RemoteTab(
+                serverPin: Self.pin, terminalID: holds == true ? "command" : "shell", role: "controller", holdsAfterExit: holds))
+        }
+        let pane = HostLayoutSnapshot.Pane(id: UUID(), isHidden: false, activeTabID: tabs[0].id, tabs: tabs)
+        let snapshot = HostLayoutSnapshot(windows: [], windowsWithRemote: [HostLayoutSnapshot.Window(id: UUID(), sessions: [Self.session(.pane(pane))])])
+        let store = makeStore(snapshot, log: SpecLog())
+        let restored = try #require(store.windows.first?.sessions.first?.tree.allPanes.first).tabs
+        #expect(restored.map(\.holdsAfterExit) == [true, false])
+        #expect(restored.map { $0.terminal.renderedConfig.contains("wait-after-command = true") } == [true, false])
+    }
+
     @Test func launchWithTheGateOpenRestoresRemoteTabsInPlace() throws {
         defer { testDefaults.tearDown() }
         let fixture = Fixture()

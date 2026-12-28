@@ -21,9 +21,10 @@ nonisolated struct RemoteVerbChannelTests {
         let channel = Set(ChannelVerb.allCases.map(\.commandPath))
         for (path, rule) in RemoteVerbTable.rules {
             guard case let .client(route) = rule, !channel.contains(path) else { continue }
-            guard case .notBuilt = route else {
-                Issue.record("\(path) is built without a channel verb")
-                continue
+            switch route {
+            // `pane split` sends `terminal.show`; the others ask only the server.
+            case .notBuilt, .pane: continue
+            default: Issue.record("\(path) is built without a channel verb")
             }
         }
     }
@@ -35,7 +36,11 @@ nonisolated struct RemoteVerbChannelTests {
 
     @Test @MainActor func everyChannelRouteHasACommandThatSendsIt() throws {
         for type in leaves(BattyCLI.self) {
-            let path = try #require(RemoteTerminalRouter.verbPath(of: type))
+            // A hidden command has no path.
+            guard let path = RemoteTerminalRouter.verbPath(of: type) else {
+                #expect(!type.configuration.shouldDisplay, "\(type)")
+                continue
+            }
             // The one verb that is sent in only one of its forms.
             let arguments = path == "project create" ? ["--from-session"] : RemoteTerminalRouterTests.arguments[path] ?? []
             let command = try #require(try BattyCLI.parseAsRoot(path.split(separator: " ").map(String.init) + arguments) as ParsableCommand?)
@@ -48,6 +53,7 @@ nonisolated struct RemoteVerbChannelTests {
             } else {
                 #expect(!(command is any ChannelCommand), "\(path)")
             }
+            #expect((command is any RemotePaneCommand) == RemoteVerbTableTests.paneClient.contains(path), "\(path)")
         }
     }
 }

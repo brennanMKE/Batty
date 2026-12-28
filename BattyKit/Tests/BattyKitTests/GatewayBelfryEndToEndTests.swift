@@ -438,6 +438,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
     /// `prepaired: false` leaves both sides' stores without the other.
     /// With `runs`, the server keeps running Projects and may type their commands: in memory, or in `runsFile`.
     /// `after` stands for a restart of that server: this one knows the same Mac, and reads the same `runsFile`.
+    /// With `serving` the server has that provider's terminals, and `provider` is of no use.
     /// With `keepsTerminals` its terminals still run too, with `keepsRecords` it knows what they were. `runsNow` is the clock that starts are remembered by.
     init(permissions: DevicePermissions = .standard, storedPin: KeyPin? = nil, limits: TerminalLimits = TerminalLimits(),
          pairing: PairingCoordinator.Limits? = nil, offersPIN: Bool = true, claimedPairingPin: KeyPin? = nil,
@@ -445,7 +446,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
          dataClock: TestClock = TestClock(), tracksOutputOffsets: Bool = false, attachesIfUncontrolled: Bool = false, account: AccountBinding? = nil,
          instanceID: String? = nil, limiterNow: (@Sendable () -> Date)? = nil, runs: Bool = false, runsFile: URL? = nil,
          namesControllerStreams: Bool = false, after: EndToEndHarness? = nil, keepsTerminals: Bool = false, keepsRecords: Bool = false,
-         runsNow: @escaping @Sendable () -> Date = { Date() }, provider ownProvider: InMemoryTestPTYProvider? = nil) async throws {
+         runsNow: @escaping @Sendable () -> Date = { Date() }, provider ownProvider: InMemoryTestPTYProvider? = nil, serving served: (any PTYProvider)? = nil) async throws {
         self.dataClock = dataClock
         let provider = ownProvider ?? (keepsTerminals ? after!.provider : InMemoryTestPTYProvider(tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled || namesControllerStreams, typesInput: runs,
                                                namesControllerStreams: namesControllerStreams, after: after?.provider, keepsRecords: keepsRecords))
@@ -470,7 +471,7 @@ nonisolated final class EndToEndHarness: @unchecked Sendable {
             configuration: try .init(host: "127.0.0.1", port: 0, identity: serverIdentity,
                                      info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: serverIdentity.pin.hex,
                                                       platform: Self.platform, capabilities: Self.capabilities, instanceID: instanceID)),
-            provider: provider, devices: devices, pairing: coordinator, account: account, limiter: limiter,
+            provider: served ?? provider, devices: devices, pairing: coordinator, account: account, limiter: limiter,
             dataHub: dataHub, runs: runs ? try RunStore(url: runsFile, provider: provider, limiter: limiter, now: runsNow) : nil
         )
         let (listening, listened) = AsyncStream<[String]>.makeStream()

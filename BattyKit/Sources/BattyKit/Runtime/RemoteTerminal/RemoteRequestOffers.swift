@@ -169,6 +169,8 @@ final class RemoteRequestOffers {
     }
 
     @ObservationIgnored private var pending: Pending?
+    /// Requests for a new Pane, which need no question and so not the Tab's one place.
+    @ObservationIgnored private var splits: [UUID: Split] = [:]
     /// On the clock's uptime. Kept with the Tab, so a reconnect doesn't end it.
     @ObservationIgnored private var pausedUntil: Duration?
     /// When each terminal's question was declined. Kept as `pausedUntil` is.
@@ -189,6 +191,14 @@ final class RemoteRequestOffers {
     var pauseSeconds: Int? {
         guard let left = pausedUntil.map({ $0 - clock.uptime }), left > .zero else { return nil }
         return Int(left.components.seconds) + (left.components.attoseconds > 0 ? 1 : 0)
+    }
+
+    /// Why a program may not ask the user anything now, or nil.
+    var refusalToAsk: RemoteRequestReply? {
+        if let seconds = pauseSeconds {
+            return .outcome(.failed("the last question was withdrawn; try again in \(seconds) s"))
+        }
+        return isBusy ? .busy : nil
     }
 
     /// Offers `change`, or answers `busy` and returns false while another request is open or being
@@ -245,6 +255,34 @@ final class RemoteRequestOffers {
                                    requester: requester.flatMap { $0.isEmpty || Self.ownNames.contains($0) ? nil : $0 },
                                    question: change.question.cleaned)
         return true
+    }
+
+    /// As many as Belfry passes on for a terminal at once.
+    static let splitLimit = 4
+
+    private struct Split {
+        let answer: @MainActor (RemoteRequestReply) -> Void
+        var lookup: RemoteTerminalLookup?
+    }
+
+    /// Starts looking up a request for a new Pane, or returns false when there are too many.
+    /// Whatever ends the request ends the lookup.
+    func beginSplit(_ requestID: UUID, answer: @escaping @MainActor (RemoteRequestReply) -> Void, lookUp: () -> RemoteTerminalLookup) -> Bool {
+        guard splits.count < Self.splitLimit, splits[requestID] == nil else { return false }
+        splits[requestID] = Split(answer: answer, lookup: lookUp())
+        return true
+    }
+
+    /// False when the request ended meanwhile, so that nothing may happen for it.
+    func endSplit(_ requestID: UUID) -> Bool { splits.removeValue(forKey: requestID) != nil }
+
+    private func dropSplits(reply: RemoteRequestReply? = nil) {
+        let dropped = splits.values
+        splits = [:]
+        for split in dropped {
+            split.lookup?.cancel()
+            if let reply { split.answer(reply) }
+        }
     }
 
     /// Whether every request to show a terminal is declined without a question.
@@ -313,6 +351,11 @@ final class RemoteRequestOffers {
     /// Nobody can be answered any more. A change being performed goes on, since by now it is the
     /// user's own action, but its outcome isn't sent.
     func withdraw() {
+        dropSplits()
+        withdrawQuestion()
+    }
+
+    private func withdrawQuestion() {
         guard let pending else { return }
         if pending.isPerforming {
             pending.answer = nil
@@ -324,21 +367,24 @@ final class RemoteRequestOffers {
     /// The request was withdrawn, `byProgram` or because control moved. Ignored once the request
     /// has its answer.
     func cancel(requestID: UUID, byProgram: Bool = true) {
+        if let split = splits.removeValue(forKey: requestID) { return split.lookup?.cancel() ?? () }
         guard let pending, pending.requestID == requestID, pending.answer != nil else { return }
         // Without a question there was nothing to learn.
         if byProgram, !pending.isPerforming, pending.change != nil { pausedUntil = clock.uptime + Self.withdrawalPause }
-        withdraw()
+        withdrawQuestion()
     }
 
     /// The server gave up on the request, not the program or the user. The question stays, or
     /// still comes when the server was being asked, with nobody to answer.
     func forgetProgram(requestID: UUID) {
+        if let split = splits.removeValue(forKey: requestID) { return split.lookup?.cancel() ?? () }
         guard let pending, pending.requestID == requestID else { return }
         pending.answer = nil
     }
 
     /// The server's setting became Never.
     func turnOff() {
+        dropSplits(reply: .off)
         guard let pending else { return }
         if pending.isPerforming {
             reply(.off, to: pending)
