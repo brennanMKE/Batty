@@ -37,6 +37,28 @@ struct RemoteTerminalOrderTests {
         #expect(order.sorted(list).map(\.id) == ["b", "a"])
     }
 
+    private func named(_ id: String, _ title: String) -> TerminalInfo {
+        var terminal = terminal(id, -10)
+        terminal.title = title
+        return terminal
+    }
+
+    /// `renames` is off while a list is open.
+    @Test func aNewTitleDoesNotMoveARowWhileAListIsOpen() {
+        var order = RemoteTerminalOrder()
+        order.note([named("a", "one"), named("b", "two")], looksAgain: true)
+        let later = [named("a", "zebra"), named("b", "two"), named("new", "three")]
+        order.note(later, looksAgain: true, renames: false)
+        #expect(later.map(order.name(of:)) == ["one", "two", "three"])
+    }
+
+    @Test func aClosedListTakesTheNewName() {
+        var order = RemoteTerminalOrder()
+        order.note([named("a", "one")], looksAgain: true)
+        order.note([named("a", "zebra")], looksAgain: false, renames: true)
+        #expect(order.name(of: named("a", "later")) == "zebra")
+    }
+
     /// Nothing is written for a list that says the same.
     @Test func anEqualListChangesNothing() {
         var order = RemoteTerminalOrder()

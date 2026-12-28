@@ -269,7 +269,7 @@ nonisolated enum RemoteTerminalOwnership {
 
     /// Waiting to be reconnected: this app's own running interactive
     /// terminal that no other client controls and no Tab here shows. The one
-    /// rule behind the Remote Terminals list's Disconnected group and
+    /// rule behind Reconnect in the Remote Terminals list and
     /// `batty remote list --disconnected`.
     static func listsAsDisconnected(_ info: TerminalInfo, myKeyHash: String?, myClient: String, shownHere: Bool) -> Bool {
         isReconnectable(info, myKeyHash: myKeyHash, myClient: myClient)

@@ -10,35 +10,34 @@ import Testing
 /// Which rows the filter of the Remote Terminals popover leaves.
 @MainActor
 struct RemoteTerminalFilterTests {
-    typealias Section = RemoteTerminalListModel.Section
+    private static let gordon = RemoteServerRef(pin: "aa11", name: "gordon"), joe = RemoteServerRef(pin: "bb22", name: "joe")
 
-    private static func row(_ id: String, name: String, detail: String? = nil, folder: String? = nil, command: String? = nil,
-                            group: RemoteTerminalPopoverGroup) -> RemoteTerminalListModel.Row {
+    private static func row(_ id: String, on server: RemoteServerRef = gordon, name: String, detail: String? = nil, folder: String? = nil, command: String? = nil) -> RemoteTerminalListModel.Row {
         let terminal = TerminalInfo(
             id: id, title: "a title", workingDirectory: folder, command: command, createdAt: .distantPast, columns: 80, rows: 24,
             controller: nil, state: .running, client: "a client", labels: ["label": "labelled"], tags: ["tagged"])
         return RemoteTerminalListModel.Row(
-            terminalID: id, name: name, detail: detail, status: "a status", creator: "a creator", isRunning: true, group: group,
-            isStale: false, actions: [], terminal: terminal, tooltip: "a tooltip", accessibilityLabel: "spoken")
+            server: server, terminalID: id, name: name, detail: detail, status: "a status", creator: "a creator", isRunning: true,
+            isStale: false, actions: [], terminal: terminal, asks: "a question", tooltip: "a tooltip", accessibilityLabel: "spoken")
     }
 
     /// Not sorted by name. The rows of "reviewer" and "plain" don't show their folder and command.
-    private static let sections = [
-        Section(server: RemoteServerRef(pin: "aa11", name: "gordon"), status: .connected, groups: [
-            .init(group: .agents, rows: [row("t1", name: "reviewer", detail: "Reads patches", folder: "/src/api", command: "claude --resume", group: .agents)]),
-            .init(group: .running, rows: [
-                row("t2", name: "zebra", detail: "/src/web · make", folder: "/src/web", command: "make", group: .running),
-                row("t3", name: "build", detail: "/src/api · swift", folder: "/src/api", command: "swift", group: .running),
-                row("t4", name: "Café", group: .running),
+    private static let content = RemoteTerminalListModel.Content(
+        servers: [.init(server: joe, status: .unreachable(lastSeen: nil)), .init(server: gordon, status: .connected, error: "It failed.")],
+        sections: [
+            .init(section: .connected, rows: [
+                row("t1", name: "reviewer", detail: "Reads patches", folder: "/src/api", command: "claude --resume"),
+                row("t2", name: "zebra", detail: "/src/web · make", folder: "/src/web", command: "make"),
             ]),
-        ], hiddenCount: 3),
-        Section(server: RemoteServerRef(pin: "bb22", name: "joe"), status: .connected, groups: [
-            .init(group: .ended, rows: [row("t5", name: "plain", folder: "/home/shop", command: "npm test", group: .ended)]),
-        ], hiddenCount: 0),
-    ]
+            .init(section: .disconnected, rows: [
+                row("t3", name: "build", detail: "/src/api · swift", folder: "/src/api", command: "swift"),
+                row("t4", name: "Café"),
+                row("t5", on: joe, name: "plain", folder: "/home/shop", command: "npm test"),
+            ]),
+        ])
 
-    private func ids(_ text: String, _ sections: [Section] = Self.sections) -> [String] {
-        RemoteTerminalFilter.apply(text, to: sections).flatMap(\.groups).flatMap(\.rows).map(\.terminalID)
+    private func ids(_ text: String) -> [String] {
+        RemoteTerminalFilter.apply(text, to: Self.content).rows.map(\.terminalID)
     }
 
     @Test(arguments: [("zebra", ["t2"]), ("patches", ["t1"]), ("home/shop", ["t5"]), ("npm", ["t5"]), ("resume", ["t1"]), ("joe", ["t5"])])
@@ -46,7 +45,7 @@ struct RemoteTerminalFilterTests {
         #expect(ids(text) == left)
     }
 
-    @Test(arguments: ["status", "t3", "tagged", "labelled", "client", "creator", "tooltip", "spoken", "title", "aa11"])
+    @Test(arguments: ["status", "t3", "tagged", "labelled", "client", "creator", "question", "tooltip", "spoken", "title", "aa11"])
     func statusIdTagsAndLabelsDontMatch(text: String) {
         #expect(ids(text).isEmpty)
     }
@@ -68,25 +67,20 @@ struct RemoteTerminalFilterTests {
     }
 
     @Test func aServersNameKeepsAllItsRows() {
-        let shown = RemoteTerminalFilter.apply("gordon", to: Self.sections)
-        #expect(shown == [Self.sections[0]])
+        #expect(ids("gordon") == ["t1", "t2", "t3", "t4"])
     }
 
-    @Test func emptyGroupsAndServersGo() {
-        let shown = RemoteTerminalFilter.apply("swift", to: Self.sections)
-        #expect(shown.map(\.id) == ["aa11"])
-        #expect(shown.first?.groups.map(\.group) == [.running])
-        #expect(shown.first?.hiddenCount == 3)
+    /// One without a match isn't there.
+    @Test func bothSectionsAreSearched() {
+        #expect(RemoteTerminalFilter.apply("api", to: Self.content).sections.map(\.section) == [.connected, .disconnected])
+        #expect(ids("api") == ["t1", "t3"])
+        #expect(RemoteTerminalFilter.apply("swift", to: Self.content).sections.map(\.section) == [.disconnected])
+        #expect(RemoteTerminalFilter.apply("zebra", to: Self.content).sections.map(\.section) == [.connected])
     }
 
-    @Test(arguments: [(RemoteTerminalRegistry.ServerStatus.unreachable(lastSeen: nil), true), (.unreachable(lastSeen: .distantPast), true),
-                      (.signInRequired, true), (.checking, false), (.connected, false)])
-    func aServerThatCantBeReachedOrNeedsASignInStays(status: RemoteTerminalRegistry.ServerStatus, stays: Bool) {
-        var sections = Self.sections
-        sections[1].status = status
-        let shown = RemoteTerminalFilter.apply("zebra", to: sections)
-        #expect(shown.map(\.id) == (stays ? ["aa11", "bb22"] : ["aa11"]))
-        #expect(shown.dropFirst().allSatisfy { $0.groups.isEmpty })
+    @Test(arguments: ["zebra", "joe", "nowhere"])
+    func serverLinesStay(text: String) {
+        #expect(RemoteTerminalFilter.apply(text, to: Self.content).servers == Self.content.servers)
     }
 
     @Test func theOrderStays() {
@@ -96,13 +90,11 @@ struct RemoteTerminalFilterTests {
 
     @Test(arguments: ["", "  ", "\n\t "])
     func withoutWordsNothingChanges(text: String) {
-        var sections = Self.sections
-        sections.append(Section(server: RemoteServerRef(pin: "cc33", name: "empty"), status: .connected, groups: [], hiddenCount: 2))
-        #expect(RemoteTerminalFilter.apply(text, to: sections) == sections)
+        #expect(RemoteTerminalFilter.apply(text, to: Self.content) == Self.content)
     }
 
-    @Test func noMatchLeavesNoRow() {
-        #expect(RemoteTerminalFilter.apply("nowhere", to: Self.sections).isEmpty)
+    @Test func noMatchLeavesNoSection() {
+        #expect(RemoteTerminalFilter.apply("nowhere", to: Self.content).sections.isEmpty)
     }
 }
 
@@ -137,6 +129,17 @@ struct RemoteTerminalsKeyTests {
             #expect(RemoteTerminalsKey.of(.return, .command, in: focus) == .openInSplit)
             #expect(RemoteTerminalsKey.of(.escape, [], in: focus) == .escape)
         }
+    }
+
+    /// In the field they move the cursor.
+    @Test func leftAndRightAreTheListsOnly() {
+        #expect(RemoteTerminalsKey.of(.leftArrow, .numericPad, in: .list) == .collapse)
+        #expect(RemoteTerminalsKey.of(.rightArrow, .numericPad, in: .list) == .expand)
+        for key in [KeyEquivalent.leftArrow, .rightArrow] {
+            #expect(RemoteTerminalsKey.of(key, .numericPad, in: .filter) == nil)
+            for modifiers in [.shift, .control, .option, .command] as [EventModifiers] { #expect(RemoteTerminalsKey.of(key, modifiers, in: .list) == nil) }
+        }
+        #expect(RemoteTerminalsKey.collapse.isForSelection && RemoteTerminalsKey.expand.isForSelection)
     }
 
     @Test func tabLeavesTheFieldOnly() {

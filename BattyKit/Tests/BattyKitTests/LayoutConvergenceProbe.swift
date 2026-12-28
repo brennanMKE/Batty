@@ -203,7 +203,8 @@ final class LayoutConvergenceProbe {
     init<Content: View>(
         _ content: Content,
         size: CGSize,
-        styleMask: NSWindow.StyleMask = [.borderless]
+        styleMask: NSWindow.StyleMask = [.borderless],
+        isDeferred: Bool = true
     ) {
         root = ProbeHostingView(rootView: AnyView(content))
         root.frame = CGRect(origin: .zero, size: size)
@@ -211,7 +212,7 @@ final class LayoutConvergenceProbe {
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: styleMask,
             backing: .buffered,
-            defer: true
+            defer: isDeferred
         )
         window.isReleasedWhenClosed = false
         window.contentView = root

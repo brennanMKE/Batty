@@ -420,8 +420,8 @@ every paired server (an id on two servers is an error naming them).
   `tags`, `own` and `disconnected` to each terminal, each left out when unset
   (`own` and `disconnected` are present only when true), so a plain terminal
   costs `remote_list` no extra bytes. `disconnected` is
-  `RemoteTerminalOwnership.listsAsDisconnected`, the rule behind the Remote
-  Terminals list's Disconnected group: own (#0943), running, `purpose:
+  `RemoteTerminalOwnership.listsAsDisconnected`, the rule behind Reconnect
+  in the Remote Terminals list: own (#0943), running, `purpose:
   interactive`, controlled by no one or only by this Mac's own key (a stale
   control left by a quit; not a stream that another program of this Mac named,
   as `belfry control` does, #1306), and no Tab here shows it. The text controller

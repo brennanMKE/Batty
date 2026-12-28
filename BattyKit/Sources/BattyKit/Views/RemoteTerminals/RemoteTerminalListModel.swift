@@ -28,6 +28,7 @@ final class RemoteTerminalListModel {
     }
 
     struct Row: Identifiable, Equatable {
+        var server: RemoteServerRef
         var terminalID: String
         var name: String
         var detail: String?
@@ -35,7 +36,6 @@ final class RemoteTerminalListModel {
         var creator: String?
         var isRunning: Bool
         var openTabID: UUID?
-        var group: RemoteTerminalPopoverGroup
         /// Not confirmed by its server since launch, or the server can't be reached.
         var isStale: Bool
         /// Primary first; only what this Mac may do.
@@ -48,17 +48,31 @@ final class RemoteTerminalListModel {
         var agentName: String? = nil
         /// Its server lost it in a restart: only Forget, on this Mac, applies.
         var isLost = false
-        /// In the Disconnected group: its primary button reads Reconnect.
+        /// `RemoteTerminalOwnership.listsAsDisconnected`: its primary button reads Reconnect.
         var isDisconnected = false
         /// A program in one of ours started it. Says so first, since the row
         /// cuts its last line at the end.
         var isStartedFromMine = false
-        var serverName = ""
+        var needsYou = false
+        /// What it asks the user for, where `status` doesn't say it. First, whoever started it.
+        var asks: String? = nil
+        /// `RemoteTerminalRegistry.Listed.isForgottenWithAll`.
+        var isForgottenWithAll = false
+        /// Its server's name, when more than one is paired.
+        var serverLabel: String? = nil
         var tooltip = ""
         var accessibilityLabel = ""
         var accessibilityValue = ""
-        var id: String { terminalID }
-        var statusLine: String { RemoteTerminalListModel.statusLine(status, creator, creatorLeads: isStartedFromMine) }
+        /// Two servers can have the same terminal id.
+        var id: String { "\(server.pin)/\(terminalID)" }
+        var serverName: String { server.name }
+        var isEnded: Bool { !terminal.isLive }
+        /// The server first: the row cuts this line in its middle.
+        var detailLine: String? {
+            let parts = [serverLabel, detail].compactMap { $0 }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
+        var statusLine: String { RemoteTerminalListModel.statusLine(status, creator, creatorLeads: isStartedFromMine, asks: asks) }
 
         var primaryAccessibilityLabel: String? {
             guard let primary = actions.first else { return nil }
@@ -91,19 +105,29 @@ final class RemoteTerminalListModel {
         }
     }
 
-    struct Group: Identifiable, Equatable {
-        var group: RemoteTerminalPopoverGroup
-        var rows: [Row]
-        var id: RemoteTerminalPopoverGroup { group }
+    /// What the popover lists.
+    struct Content: Equatable {
+        var servers: [ServerLine]
+        /// Without those that have no row.
+        var sections: [SectionRows]
+
+        var rows: [Row] { sections.flatMap(\.rows) }
+        var isEmpty: Bool { servers.isEmpty && sections.isEmpty }
     }
 
-    struct Section: Identifiable, Equatable {
+    /// A server that has something to say itself, above the sections.
+    struct ServerLine: Identifiable, Equatable {
         var server: RemoteServerRef
         var status: RemoteTerminalRegistry.ServerStatus
-        var groups: [Group]
-        /// Group-4 terminals Show All would add.
-        var hiddenCount: Int
+        /// An action or an End that failed there.
+        var error: String?
         var id: String { server.pin }
+    }
+
+    struct SectionRows: Identifiable, Equatable {
+        var section: RemoteTerminalSection
+        var rows: [Row]
+        var id: RemoteTerminalSection { section }
     }
 
     /// What the rows' buttons call; the app passes the store's actions.
@@ -154,67 +178,51 @@ final class RemoteTerminalListModel {
     }
 
     /// Read from the popover's body: derived from the registry, writes nothing.
-    func sections(showAll: Bool) -> [Section] {
+    func content() -> Content {
         _ = ageTick
         let listed = registry.listed()
-        var order: [RemoteServerRef] = []
-        for entry in listed where !order.contains(entry.server) { order.append(entry.server) }
-        var sections: [Section] = []
-        for server in order {
-            let entries = listed.filter { $0.server == server }
-            var byGroup: [RemoteTerminalPopoverGroup: [Row]] = [:]
-            var hidden = 0
-            for entry in entries {
-                guard let group = RemoteTerminalGroups.popoverGroup(entry.terminal, group: entry.group, showAll: showAll,
-                                                                    disconnected: entry.isDisconnected, endedAgent: entry.isListedEndedAgent) else {
-                    hidden += 1
-                    continue
-                }
-                let offers = entry.openTab.map { hooks.tabOffers($0.tabID) }
-                let project = entry.isDisconnected ? Self.projectName(of: entry.terminal, lookup: hooks.projectName) : nil
-                byGroup[group, default: []].append(
-                    Self.row(entry.terminal, server: server, access: entry.access ?? RemoteServerAccess(server: nil, device: nil),
-                             open: entry.openTab.map { [$0] } ?? [], tabOffers: offers, group: group, isStale: entry.isStale, lostAt: entry.lostAt,
-                             disconnected: entry.isDisconnected, projectName: project, now: now().addingTimeInterval(entry.clockOffset)))
-            }
-            let groups = RemoteTerminalPopoverGroup.allCases.compactMap { group in byGroup[group].map { Group(group: group, rows: Self.keepsPlaces(group, $0) ? Self.sortedByName($0) : $0) } }
-            let status = registry.snapshots[server.pin]?.status ?? .checking
-            guard !groups.isEmpty || hidden > 0 || status != .connected else { continue }
-            sections.append(Section(server: server, status: status, groups: groups, hiddenCount: hidden))
+        let namesServer = registry.hasSeveralServers
+        let entries = listed.sorted(by: Self.comesBefore)
+        let sections = RemoteTerminalSection.allCases.compactMap { section -> SectionRows? in
+            let rows = entries.filter { $0.section == section }.map { row($0, namesServer: namesServer) }
+            return rows.isEmpty ? nil : SectionRows(section: section, rows: rows)
         }
-        let listedPins = Set(order.map(\.pin))
-        for (pin, snapshot) in registry.snapshots where !listedPins.contains(pin) && snapshot.status != .connected && snapshot.status != .checking {
-            guard let server = registry.serverRef(pin: pin) else { continue }
-            sections.append(Section(server: server, status: snapshot.status, groups: [], hiddenCount: 0))
-        }
-        return sections
-    }
-
-    /// Whether the group's rows go by name. An agent that asks goes on printing,
-    /// so with one in it that holds for Needs You too.
-    private static func keepsPlaces(_ group: RemoteTerminalPopoverGroup, _ rows: [Row]) -> Bool {
-        group == .agents || group == .needsYou && rows.contains { $0.agentName != nil }
-    }
-
-    /// Running before ended, then by name: rows sorted by activity would change
-    /// places under the pointer with each refresh.
-    private static func sortedByName(_ rows: [Row]) -> [Row] {
-        rows.sorted { a, b in
-            if a.isRunning != b.isRunning { return a.isRunning }
-            switch a.name.localizedStandardCompare(b.name) {
-            case .orderedAscending: return true
-            case .orderedDescending: return false
-            case .orderedSame: return a.id < b.id
+        let pinsWithRows = Set(listed.map(\.server.pin))
+        let servers = registry.pairedServers().compactMap { server -> ServerLine? in
+            let line = ServerLine(server: server, status: registry.snapshots[server.pin]?.status ?? .checking, error: error(for: server.pin))
+            if line.error != nil { return line }
+            switch line.status {
+            case .unreachable, .signInRequired: return line
+            // Its rows say "checking…" themselves.
+            case .checking: return pinsWithRows.contains(server.pin) ? nil : line
+            case .connected: return nil
             }
         }
+        return Content(servers: servers, sections: sections)
     }
 
-    /// Whether Forget All Ended has something to forget. It leaves agents alone:
-    /// forgetting deletes the output, which whoever started them may still read.
-    static func offersForgetAllEnded(_ sections: [Section]) -> Bool {
-        sections.flatMap(\.groups).flatMap(\.rows).contains {
-            !$0.isRunning && $0.openTabID == nil && $0.agentName == nil && $0.actions.contains(.forget)
+    /// The order in a section, over all servers.
+    private static func comesBefore(_ a: RemoteTerminalRegistry.Listed, _ b: RemoteTerminalRegistry.Listed) -> Bool {
+        if a.place != b.place { return a.place < b.place }
+        for (one, other) in [(a.sortName, b.sortName), (a.server.name, b.server.name)] {
+            let order = one.localizedStandardCompare(other)
+            if order != .orderedSame { return order == .orderedAscending }
         }
+        return (a.server.pin, a.terminal.id) < (b.server.pin, b.terminal.id)
+    }
+
+    private func row(_ entry: RemoteTerminalRegistry.Listed, namesServer: Bool) -> Row {
+        Self.row(entry.terminal, server: entry.server, access: entry.access ?? RemoteServerAccess(server: nil, device: nil),
+                 open: entry.openTab.map { [$0] } ?? [], tabOffers: entry.openTab.map { hooks.tabOffers($0.tabID) },
+                 needsYou: entry.needsYou, isStale: entry.isStale, lostAt: entry.lostAt, disconnected: entry.isDisconnected,
+                 isForgottenWithAll: entry.isForgottenWithAll, namesServer: namesServer,
+                 projectName: entry.isDisconnected ? Self.projectName(of: entry.terminal, lookup: hooks.projectName) : nil,
+                 now: now().addingTimeInterval(entry.clockOffset))
+    }
+
+    /// Whether Forget All Ended has something to forget.
+    static func offersForgetAllEnded(_ content: Content) -> Bool {
+        content.rows.contains(where: \.isForgottenWithAll)
     }
 
     /// Running before ended; newest activity first within each.
@@ -223,8 +231,9 @@ final class RemoteTerminalListModel {
     }
 
     static func row(_ terminal: TerminalInfo, server: RemoteServerRef, access: RemoteServerAccess, open: [OpenRemoteTab],
-                    tabOffers: RemoteTabOffers? = nil, group: RemoteTerminalPopoverGroup = .running, isStale: Bool = false,
-                    lostAt: Date? = nil, disconnected: Bool = false, projectName: String? = nil, now: Date) -> Row {
+                    tabOffers: RemoteTabOffers? = nil, needsYou: Bool = false, isStale: Bool = false,
+                    lostAt: Date? = nil, disconnected: Bool = false, isForgottenWithAll: Bool = false, namesServer: Bool = false,
+                    projectName: String? = nil, now: Date) -> Row {
         let openTab = open.first { $0.pin == server.pin && $0.terminalID == terminal.id }
         let isRunning = terminal.state == .running
         let agentName = RemoteNamedAgent.name(of: terminal, myKeyHash: access.deviceKeyHash)
@@ -246,19 +255,23 @@ final class RemoteTerminalListModel {
             : disconnected
             ? disconnectedStatus(terminal, projectName: projectName, now: now)
             : agentName != nil
-            ? agentStatus(terminal, reported: reported, openTab: openTab, heldByOtherProgram: heldByOtherProgram, needsYou: group == .needsYou, now: now)
+            ? agentStatus(terminal, reported: reported, openTab: openTab, heldByOtherProgram: heldByOtherProgram, now: now)
             : statusPhrase(terminal, openTab: openTab, heldByOtherProgram: heldByOtherProgram, now: now)
+        // An agent's status begins with it.
+        let asks = needsYou && (agentName == nil || isStale) ? RemoteTerminalListStrings.attention(terminal.attention) : nil
         let name = agentName ?? RemoteTerminalRegistry.name(of: terminal)
         let isStartedFromMine = RemoteTerminalOwnership.isStartedFromMine(terminal, myKeyHash: access.deviceKeyHash)
         let creator = isStartedFromMine
             ? RemoteTerminalListStrings.startedFromAnotherTerminal
             : creatorLine(terminal.creator, server: server, myKeyHash: access.deviceKeyHash)
-        let spoken = [name, detail.isEmpty ? nil : detail, RemoteTerminalListStrings.onHost(server.name), status, creator]
+        let spoken = [name, detail.isEmpty ? nil : detail, RemoteTerminalListStrings.onHost(server.name), asks, status, creator]
             .compactMap { $0?.replacingOccurrences(of: " · ", with: ", ") }
-        let fullLine: String? = isStale ? nil : agentName != nil ? status : disconnected ? statusLine(status, creator) : nil
+        let fullLine: String? = isStale ? nil : agentName != nil ? status
+            : disconnected || asks != nil ? statusLine(status, creator, creatorLeads: isStartedFromMine, asks: asks) : nil
         let started: String? = agentName == nil ? nil : [creator, RemoteTerminalListStrings.started(RemoteTerminalListStrings.relative(terminal.createdAt, to: now))]
             .compactMap { $0 }.joined(separator: " · ")
         return Row(
+            server: server,
             terminalID: terminal.id,
             name: name,
             detail: detail.isEmpty ? nil : detail,
@@ -266,7 +279,6 @@ final class RemoteTerminalListModel {
             creator: agentName == nil ? creator : nil,
             isRunning: isRunning,
             openTabID: openTab?.tabID,
-            group: group,
             isStale: isStale,
             actions: isLost && openTab == nil
                 ? [.forget]
@@ -278,7 +290,10 @@ final class RemoteTerminalListModel {
             isLost: isLost,
             isDisconnected: disconnected,
             isStartedFromMine: isStartedFromMine,
-            serverName: server.name,
+            needsYou: needsYou,
+            asks: asks,
+            isForgottenWithAll: isForgottenWithAll,
+            serverLabel: namesServer ? server.name : nil,
             tooltip: tooltipLines(terminal, name: name, statusLine: fullLine, reported: reported != nil, started: started, now: now).joined(separator: "\n"),
             accessibilityLabel: spoken.joined(separator: ", "),
             accessibilityValue: identityLines(terminal).joined(separator: ", ")
@@ -286,8 +301,8 @@ final class RemoteTerminalListModel {
     }
 
     /// The row's last line.
-    nonisolated static func statusLine(_ status: String, _ creator: String?, creatorLeads: Bool = false) -> String {
-        (creatorLeads ? [creator, status] : [status, creator]).compactMap { $0 }.joined(separator: " · ")
+    nonisolated static func statusLine(_ status: String, _ creator: String?, creatorLeads: Bool = false, asks: String? = nil) -> String {
+        (creatorLeads ? [asks, creator, status] : [asks, status, creator]).compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Lead with Disconnected and since when: the time its last controller
@@ -317,7 +332,7 @@ final class RemoteTerminalListModel {
         return lines
     }
 
-    /// `statusLine`: a disconnected or agent row's line in full, which the row
+    /// `statusLine`: a disconnected, asking or agent row's line in full, which the row
     /// cuts at its end. `reported`: that line has the agent's own word for how it is.
     /// `started`: who started it and when, if the row doesn't say; only an agent's.
     static func tooltipLines(_ terminal: TerminalInfo, name: String, statusLine: String? = nil, reported: Bool = false, started: String? = nil, now: Date) -> [String] {
@@ -363,14 +378,9 @@ final class RemoteTerminalListModel {
     /// program says what it asks for, else whether it is busy or idle
     /// (`reported`); the rest is the server's. One that ended
     /// asks for nothing, though the server keeps what it last asked.
-    static func agentStatus(_ terminal: TerminalInfo, reported: RemoteAgentStatus? = nil, openTab: OpenRemoteTab?, heldByOtherProgram: Bool = false, needsYou: Bool = false, now: Date) -> String {
+    static func agentStatus(_ terminal: TerminalInfo, reported: RemoteAgentStatus? = nil, openTab: OpenRemoteTab?, heldByOtherProgram: Bool = false, now: Date) -> String {
         let lead: String? = switch terminal.state {
-        case .exited(let code):
-            if let endedAt = endedSince(terminal) {
-                RemoteTerminalListStrings.ended(RemoteTerminalListStrings.relative(endedAt, to: now), code: code)
-            } else {
-                endedPhrase(code)
-            }
+        case .exited(let code): endedPhrase(terminal, code: code, now: now)
         case .running: RemoteTerminalListStrings.attention(terminal.attention) ?? reported.map(RemoteTerminalListStrings.reported) ?? RemoteTerminalListStrings.agentRunning
         case .unknown: RemoteTerminalListStrings.attention(terminal.attention)
         }
@@ -383,7 +393,7 @@ final class RemoteTerminalListModel {
             if (terminal.lastOutputAt ?? at).timeIntervalSince(at) < 60 { last = nil }
         }
         if endedSince(terminal) != nil { last = nil }
-        return [needsYou ? RemoteTerminalListStrings.agentLead : nil, lead, finished, last,
+        return [lead, finished, last,
                 terminal.isLive ? controlPhrase(terminal, openTab: openTab, heldByOtherProgram: heldByOtherProgram) : nil]
             .compactMap { $0 }.joined(separator: " · ")
     }
@@ -391,8 +401,12 @@ final class RemoteTerminalListModel {
     /// Nil while it runs, whatever `endedAt` says, and from a Belfry before 0.4.5.
     private static func endedSince(_ terminal: TerminalInfo) -> Date? { terminal.isLive ? nil : terminal.endedAt }
 
-    private static func endedPhrase(_ code: Int32) -> String {
-        String(localized: "Ended (exit \(code))", comment: "Remote Terminals list: an ended terminal and its exit code")
+    /// With the time, if the server says it.
+    private static func endedPhrase(_ terminal: TerminalInfo, code: Int32, now: Date) -> String {
+        if let endedAt = endedSince(terminal) {
+            return RemoteTerminalListStrings.ended(RemoteTerminalListStrings.relative(endedAt, to: now), code: code)
+        }
+        return String(localized: "Ended (exit \(code))", comment: "Remote Terminals list: an ended terminal and its exit code")
     }
 
     /// Who controls it, as the server says; nil for nobody.
@@ -409,7 +423,7 @@ final class RemoteTerminalListModel {
 
     static func statusPhrase(_ terminal: TerminalInfo, openTab: OpenRemoteTab?, heldByOtherProgram: Bool = false, now: Date) -> String {
         if case .exited(let code) = terminal.state {
-            return endedPhrase(code)
+            return endedPhrase(terminal, code: code, now: now)
         }
         let age = RemoteTerminalListStrings.relative(terminal.createdAt, to: now)
         // A program can give any labels to a terminal it makes, so with a
@@ -575,7 +589,7 @@ final class RemoteTerminalListModel {
         row.isRunning && row.isStartedFromMine
     }
 
-    /// The message shown beside `pin`'s section: this list's last failed
+    /// The message on `pin`'s line above the sections: this list's last failed
     /// action there, else a failed End confirmed in the End sheet.
     func error(for pin: String) -> String? {
         actionErrors[pin] ?? registry.endErrors[pin]

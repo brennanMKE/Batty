@@ -2,7 +2,7 @@
 
 import SwiftUI
 
-/// One remote terminal: its name, folder and state, one bordered button for
+/// One remote terminal: its name, server, folder and state, one bordered button for
 /// the safe action, and a "…" menu of the other allowed actions.
 struct RemoteTerminalRow: View {
     let row: RemoteTerminalListModel.Row
@@ -12,8 +12,12 @@ struct RemoteTerminalRow: View {
     var body: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.name).fontWeight(.medium).lineLimit(1)
-                if let detail = row.detail {
+                HStack(spacing: 4) {
+                    if row.needsYou { RemoteTerminalNeedsYouMark() }
+                    Text(row.name).fontWeight(.medium).lineLimit(1)
+                        .foregroundStyle(row.isEnded ? .secondary : .primary)
+                }
+                if let detail = row.detailLine {
                     Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
                 Text(row.statusLine)
@@ -53,5 +57,14 @@ struct RemoteTerminalRow: View {
         ForEach(row.actions.dropFirst(), id: \.self) { action in
             Button(row.title(for: action)) { run(action) }
         }
+    }
+}
+
+/// Beside words that say it too.
+struct RemoteTerminalNeedsYouMark: View {
+    var body: some View {
+        Image(systemName: "exclamationmark.circle.fill")
+            .foregroundStyle(Color.accentColor)
+            .accessibilityHidden(true)
     }
 }

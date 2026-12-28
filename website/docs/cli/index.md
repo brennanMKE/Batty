@@ -871,7 +871,7 @@ Hints: read-only, idempotent
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `--agents` | flag | boolean | no | false |  |  | Only agents: terminals with the label agent=<name> that a program in one of this Mac's remote terminals started. |
-| `--disconnected` | flag | boolean | no | false |  |  | Only this app's terminals that nothing here or elsewhere controls and no Tab here shows, waiting to be reconnected (as the Remote Terminals list's Disconnected group). |
+| `--disconnected` | flag | boolean | no | false |  |  | Only this app's terminals that nothing here or elsewhere controls and no Tab here shows, waiting to be reconnected (the rows with Reconnect in the Remote Terminals list). |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (terminals and per-server errors). |
 | `--own` | flag | boolean | no | false |  |  | Only terminals this app started. |
 | `--server` | option | string | no |  |  |  | Paired server: its short name, a full hostname of it, or 8+ hex of its pin. |

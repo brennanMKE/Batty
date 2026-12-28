@@ -8,6 +8,19 @@ enum TypeAheadPopover {
     case bellFeed, reminders, remoteTerminals, servers
 }
 
+/// The search field of a popover whose list has the keyboard at first.
+final class TypeAheadSearch {
+    /// Whether the popover shows the field.
+    var isOffered: @MainActor () -> Bool
+    /// Gives it the keyboard. Called from a key event.
+    var focus: @MainActor () -> Void
+
+    init(isOffered: @escaping @MainActor () -> Bool, focus: @escaping @MainActor () -> Void) {
+        self.isOffered = isOffered
+        self.focus = focus
+    }
+}
+
 /// Keys pressed between the command that opens a picker, another sheet or a
 /// toolbar popover and the moment it can take them. The terminal still has the
 /// keyboard then: without this, a quick ⌘K Return would run what stands at its
@@ -21,6 +34,10 @@ enum TypeAheadPopover {
 /// `AppStateStore.togglePopover` starts it for a popover. One may never come,
 /// because its toolbar button can be hidden or in the overflow menu. Then the
 /// text goes back to the terminal, up to the first key that could run it.
+///
+/// In a popover with a `TypeAheadSearch` a letter typed on the list starts the
+/// search: it and what follows wait until the field has the keyboard. The letter
+/// must come as its own event, or a dead key or an input method would lose it.
 ///
 /// Written only by events, a sheet's `onDismiss`, the time limit, and AppKit's
 /// focus callbacks, which write no observed state here.
@@ -70,9 +87,14 @@ final class PickerTypeAhead {
     private var shown: TypeAheadPopover?
     private weak var shownHost: NSWindow?
     private weak var shownWindow: NSWindow?
+    private weak var shownSearch: TypeAheadSearch?
+    /// The keys are held for the search field of the popover that is there.
+    private var isForSearch = false
     /// The window of a popover that was told to close. It can keep the keyboard
     /// for a moment, but what is typed now isn't for its list.
     private weak var closingPopover: NSWindow?
+    /// When the last popover took its keys.
+    private var popoverTookKeysAt: TimeInterval = -.infinity
     private var closedAt: TimeInterval = 0
     /// Ends a popover's hold, also when no other key comes.
     private(set) var timer: Task<Void, Never>?
@@ -86,6 +108,10 @@ final class PickerTypeAhead {
     var sendBack: @MainActor (NSEvent, NSView) -> Void = PickerTypeAhead.sendBack
 
     var isHolding: Bool { startedAt != nil }
+
+    /// The key that a popover is getting now was pressed before it was there.
+    /// Such a Return chooses blind; a later one is for what the popover shows.
+    var isDeliveringUnseen: Bool { delivering.map { $0.timestamp <= popoverTookKeysAt } ?? false }
 
     /// A sheet opens on `host`, or will once the one that is up has closed
     /// (`afterSheet`). Over a sheet that stays, none opens and nothing is held.
@@ -104,25 +130,56 @@ final class PickerTypeAhead {
         guard afterSheet || isAfterSheet || host.attachedSheet == nil else { return }
         // Keys held since the command that closed the sheet before stay held.
         // Those held for a popover are for no other one, and for no sheet.
-        if !isHolding || self.host !== host || (self.popover != popover && !waitsForClose) {
+        if !isHolding || isForSearch || self.host !== host || (self.popover != popover && !waitsForClose) {
             held = []
             noteOpeningKey(opener)
         }
         self.host = host
         self.popover = popover
+        isForSearch = false
         popoverWindow = nil
         closingPopover = nil
         terminal = popover == nil ? nil : terminalWithKeyboard(host)
         terminalKeysStart = 0
-        timer?.cancel()
-        timer = popover == nil ? nil : Task { [weak self, clock] in
-            await clock.sleepStrictly(for: .seconds(Self.limit))
-            if !Task.isCancelled { self?.giveBack() }
-        }
+        startTimer(isNeeded: popover != nil)
         closing = afterSheet ? host.attachedSheet : nil
         waitsForClose = afterSheet
         startedAt = time
         opensAnother = true
+    }
+
+    private func startTimer(isNeeded: Bool = true) {
+        timer?.cancel()
+        timer = !isNeeded ? nil : Task { [weak self, clock] in
+            await clock.sleepStrictly(for: .seconds(Self.limit))
+            if !Task.isCancelled { self?.giveBack() }
+        }
+    }
+
+    /// ⌘F in `popover`: what is typed next is for its search field.
+    func searches(_ popover: TypeAheadPopover) {
+        guard !isHolding, shown == popover, let shownWindow else { return }
+        startSearch(in: shownWindow, with: [])
+    }
+
+    /// Holds `events` and what follows until the search field of the popover in
+    /// `window` has the keyboard. False: it has it, or there is none.
+    @discardableResult
+    private func startSearch(in window: NSWindow, with events: [NSEvent]) -> Bool {
+        guard window === shownWindow, let search = shownSearch, !Self.isInField(window), search.isOffered() else { return false }
+        startedAt = now()
+        host = shownHost
+        popover = shown
+        popoverWindow = window
+        isForSearch = true
+        held = events
+        startTimer()
+        search.focus()
+        return true
+    }
+
+    private static func isInField(_ window: NSWindow) -> Bool {
+        (window.firstResponder as? NSTextView)?.isFieldEditor == true
     }
 
     /// The key that chose the command: its repeats do nothing more.
@@ -162,8 +219,16 @@ final class PickerTypeAhead {
         // Other ⌘ chords are the menu bar's: one can open the popover again.
         if let closingPopover, event.window === closingPopover, event.timestamp - closedAt <= Self.closingTime,
            !event.modifierFlags.contains(.command) || Self.buttonKeys.union(Self.deleteKeys).contains(event.keyCode) { return true }
-        guard let startedAt, let host, let window = event.window,
-              window === host || window === closing || window === popoverWindow || window.sheetParent === host else { return false }
+        guard let startedAt else {
+            guard !event.isARepeat, let window = event.window, Self.startsSearch(event) else { return false }
+            return startSearch(in: window, with: [event])
+        }
+        guard let window = event.window else { return false }
+        if isForSearch {
+            guard window === popoverWindow else { return false }
+        } else {
+            guard let host, window === host || window === closing || window === popoverWindow || window.sheetParent === host else { return false }
+        }
         // The press's own time, so keys that waited behind a busy main thread count.
         guard event.timestamp - startedAt <= Self.limit else {
             giveBack()
@@ -172,7 +237,7 @@ final class PickerTypeAhead {
             return false
         }
         if event.isARepeat, event.modifierFlags.contains(.command) { return true }
-        if popover != nil, let current = terminalWithKeyboard(host), current !== terminal {
+        if popover != nil, !isForSearch, let host, let current = terminalWithKeyboard(host), current !== terminal {
             terminal = current
             terminalKeysStart = held.count
         }
@@ -191,10 +256,15 @@ final class PickerTypeAhead {
     }
 
     /// `popover` of the Window `host` is in `window`. Only the one that was
-    /// asked for gets the keys, once it `takesKeys`.
-    func popoverIsHere(_ popover: TypeAheadPopover, of host: NSWindow?, in window: NSWindow, takesKeys: @escaping @MainActor () -> Bool) {
+    /// asked for gets the keys, once it `takesKeys`. `search` isn't kept alive.
+    func popoverIsHere(_ popover: TypeAheadPopover, of host: NSWindow?, in window: NSWindow, search: TypeAheadSearch? = nil, takesKeys: @escaping @MainActor () -> Bool) {
+        (shown, shownHost, shownWindow, shownSearch) = (popover, host, window, search)
+        if isForSearch {
+            let hasField: @MainActor () -> Bool = { [weak window] in window.map { $0.isKeyWindow && Self.isInField($0) } ?? false }
+            if window === popoverWindow, hasField() { getsKeys(window, isStillReady: hasField) }
+            return
+        }
         guard let host else { return }
-        (shown, shownHost, shownWindow) = (popover, host, window)
         guard self.popover == popover, self.host === host else { return }
         popoverWindow = window
         if takesKeys() { getsKeys(window, isStillReady: takesKeys) }
@@ -203,6 +273,7 @@ final class PickerTypeAhead {
     private func getsKeys(_ window: NSWindow, isStillReady: @escaping @MainActor () -> Bool) {
         guard let startedAt, ready !== window else { return }
         guard now() - startedAt <= Self.staleAfter else { return end() }
+        if popover != nil, !isForSearch { popoverTookKeysAt = now() }
         ready = window
         schedule { [weak self, weak window] in
             if let window { self?.deliver(to: window, isReady: isStillReady()) }
@@ -213,13 +284,19 @@ final class PickerTypeAhead {
         guard ready === window else { return }
         ready = nil
         guard isReady else { return }
-        let events = held, isPopover = popover != nil
+        let events = held, isPopover = popover != nil, isSearch = isForSearch
         end()
         var isDone = false
         // Return on a palette row opens the next sheet; the keys after it are
         // for that one.
-        for event in events where !hold(event) {
-            if isPopover {
+        for (index, event) in events.enumerated() where !hold(event) {
+            if isSearch {
+                // One Return or Escape, unless it is the input method's.
+                if isDone { continue }
+                isDone = Self.buttonKeys.contains(event.keyCode) && (window.firstResponder as? NSTextView)?.hasMarkedText() != true
+            } else if isPopover {
+                // The first letter starts the search, with what follows.
+                if !isDone, Self.startsSearch(event), startSearch(in: window, with: Array(events[index...])) { return }
                 // The user hasn't seen the list yet: nothing in it is deleted
                 // or changed, and it is chosen from or closed once.
                 if isDone || !Self.isForPopover(event) {
@@ -231,6 +308,11 @@ final class PickerTypeAhead {
             delivering = event
             send(event, window)
             delivering = nil
+            // ⌘F
+            if isPopover, isForSearch {
+                held += events[(index + 1)...]
+                return
+            }
         }
         // The last key chose something or was dropped.
         if isDone, !isHolding { openingKey = events.last?.keyCode }
@@ -241,6 +323,8 @@ final class PickerTypeAhead {
     /// for a list must not run the command at the prompt. Keys held for a sheet
     /// are dropped.
     private func giveBack() {
+        // Typed in the popover, so never for the terminal.
+        if isForSearch { return end() }
         let events = held, host = host, terminal = terminal, start = terminalKeysStart
         let isStale = startedAt.map { now() - $0 > Self.staleAfter } ?? true
         end()
@@ -255,7 +339,19 @@ final class PickerTypeAhead {
     /// Not with Option: a terminal can take it for Alt, and Alt-A runs the
     /// command in zsh. A dead key has no characters.
     private static func isText(_ event: NSEvent) -> Bool {
-        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]), let characters = event.characters else { return false }
+        event.modifierFlags.isDisjoint(with: [.command, .control, .option]) && isPrinted(event)
+    }
+
+    /// A Space on a list or a button isn't the first letter of a search. With
+    /// Option, and as a dead key, it can be.
+    private static func startsSearch(_ event: NSEvent) -> Bool {
+        event.modifierFlags.isDisjoint(with: [.command, .control]) && event.keyCode != spaceKey && event.characters != " " && isPrinted(event)
+    }
+
+    private static let spaceKey: UInt16 = 49
+
+    private static func isPrinted(_ event: NSEvent) -> Bool {
+        guard let characters = event.characters else { return false }
         // AppKit's function keys, such as the arrows, are in the private use area.
         return characters.unicodeScalars.allSatisfy { $0.properties.generalCategory != .control && !(0xF700...0xF8FE).contains($0.value) }
     }
@@ -313,6 +409,7 @@ final class PickerTypeAhead {
         waitsForClose = false
         held = []
         popover = nil
+        isForSearch = false
         popoverWindow = nil
         terminal = nil
         terminalKeysStart = 0
@@ -367,10 +464,10 @@ extension View {
     }
 
     /// The same for the content of a toolbar popover of the Window `host`:
-    /// once it is key and `isReady`.
-    func takesTypeAhead(popover: TypeAheadPopover, in host: @escaping @MainActor () -> NSWindow?, when isReady: Bool = true) -> some View {
+    /// once it is key and `isReady`. With `search`, a letter typed on its list goes to that field.
+    func takesTypeAhead(popover: TypeAheadPopover, in host: @escaping @MainActor () -> NSWindow?, when isReady: Bool = true, search: TypeAheadSearch? = nil) -> some View {
         background {
-            SheetKeyboardWatcher(isReady: isReady, inField: false, popover: popover, host: host)
+            SheetKeyboardWatcher(isReady: isReady, inField: false, popover: popover, host: host, search: search)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
@@ -388,6 +485,7 @@ struct SheetKeyboardWatcher: NSViewRepresentable {
     var inField = true
     var popover: TypeAheadPopover?
     var host: @MainActor () -> NSWindow? = { nil }
+    var search: TypeAheadSearch?
 
     func makeNSView(context: Context) -> WatcherView {
         let view = WatcherView()
@@ -406,6 +504,7 @@ struct SheetKeyboardWatcher: NSViewRepresentable {
         view.inField = inField
         view.popover = popover
         view.host = host
+        view.search = search
     }
 
     final class WatcherView: NSView {
@@ -414,6 +513,7 @@ struct SheetKeyboardWatcher: NSViewRepresentable {
         var inField = true
         var popover: TypeAheadPopover?
         var host: @MainActor () -> NSWindow? = { nil }
+        var search: TypeAheadSearch?
         private var responder: NSKeyValueObservation?
 
         override func viewDidMoveToWindow() {
@@ -431,7 +531,7 @@ struct SheetKeyboardWatcher: NSViewRepresentable {
         @objc func check() {
             guard let window else { return }
             if let popover {
-                typeAhead.popoverIsHere(popover, of: host(), in: window) { [weak self] in self?.canTakeKeys == true }
+                typeAhead.popoverIsHere(popover, of: host(), in: window, search: search) { [weak self] in self?.canTakeKeys == true }
                 return
             }
             guard canTakeKeys else { return }

@@ -40,9 +40,9 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
         XCTAssertTrue(element("remote-terminals.list", in: app).waitForExistence(timeout: 5), "the palette's row opens the Remote Terminals popover")
         XCTAssertFalse(waitFor({ !self.element("remote-terminals.list", in: app).exists }, timeout: 2), "the popover opened, then closed again")
 
-        let header = element("remote-terminals.group.disconnected", in: app)
+        let header = element("remote-terminals.section.disconnected", in: app)
         let row = element("remote-terminals.row.uitest-disconnected", in: app)
-        XCTAssertTrue(header.waitForExistence(timeout: 10), "the Disconnected group shows")
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "the Disconnected section shows")
         XCTAssertTrue(row.waitForExistence(timeout: 5), "the disconnected terminal's row shows")
         XCTAssertGreaterThan(row.frame.minY, header.frame.minY, "the row sits under the Disconnected header")
 
@@ -77,17 +77,20 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
 
         // A click on the row's name, then one between its texts and its buttons,
-        // takes the keyboard from the filter field: letters no longer filter.
+        // takes the keyboard from the search field: letters start a new search.
+        let field = element("remote-terminals.filter", in: app)
         let noMatches = element("remote-terminals.no-matches", in: app)
         for (place, offset) in [("name", CGVector(dx: 0.06, dy: 0.25)), ("empty part", CGVector(dx: 0.55, dy: 0.5))] {
             app.typeKey("f", modifierFlags: .command)
-            app.typeText("zz")
-            XCTAssertTrue(noMatches.waitForExistence(timeout: 5), "\u{2318}F goes to the filter field")
-            app.typeKey(.escape, modifierFlags: [])
-            XCTAssertTrue(row.waitForExistence(timeout: 5), "Escape clears the filter")
+            app.typeText("uitest")
+            XCTAssertTrue(waitFor({ field.value as? String == "uitest" }, timeout: 5), "\u{2318}F goes to the search field")
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "the row matches")
             row.coordinate(withNormalizedOffset: offset).click()
             app.typeText("zz")
-            XCTAssertFalse(noMatches.waitForExistence(timeout: 2), "a click on the row's \(place) goes to the list")
+            XCTAssertTrue(noMatches.waitForExistence(timeout: 5), "typing on the list searches")
+            XCTAssertEqual(field.value as? String, "zz", "a click on the row's \(place) goes to the list, so the letters replace the text")
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "Escape clears the search")
         }
 
         app.typeKey(.downArrow, modifierFlags: [])
@@ -105,9 +108,9 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
         ])
         defer { app.terminate() }
 
-        XCTAssertTrue(element("remote-terminals.group.needsYou", in: app).waitForExistence(timeout: 10), "it is listed under Needs You without Show All")
         let row = element("remote-terminals.row.uitest-started", in: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(row.label.contains("Needs an answer"), "the row says that it asks, got \(row.label)")
         let primary = row.buttons["remote-terminals.row.primary"]
         XCTAssertTrue(primary.waitForExistence(timeout: 5))
         XCTAssertTrue(primary.label.hasPrefix("Observe"), "the primary button is Observe, got \(primary.label)")

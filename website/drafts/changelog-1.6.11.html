@@ -4,7 +4,7 @@
      date in its <h2>, and delete this file ("Per-release workflow" step 3 in
      website/README.md).
      docs/remote-terminals already describes this release and can't be held, since
-     other pages link it: don't deploy the website before the release (#1331). It
+     other pages link it: don't deploy the website before the release (#1331, #1336). It
      names 1.6.11 under "Disconnect or End"; change that too. -->
         <article id="v1-6-11">
             <h2>1.6.11 — unreleased</h2>
@@ -29,6 +29,13 @@
                 is there when nothing runs in a Tab on your Mac, keeps what runs on your servers. (#1331)</li>
                 <li><strong>End Remote Terminal… asks first when a program is running,</strong> also with ⌘Delete in the
                 Remote Terminals list. (#1331)</li>
+                <li><strong>Remote Terminals has two sections, Connected and Disconnected.</strong> Each can be collapsed.
+                Disconnected lists every other terminal that this Mac may see, so Show All is gone. A terminal that needs you
+                comes first in its section. (#1336)</li>
+                <li><strong>Typing in the Remote Terminals list searches it.</strong> The search field is there as soon as
+                a terminal is listed, and it looks in both sections. Return opens the terminal that is highlighted. (#1336)</li>
+                <li><strong>Forget All Ended</strong> in that list now also forgets ended terminals of yours whose output you
+                have already seen. (#1336)</li>
                 <li><strong>⌘W asks before it ends a program you started on your Mac.</strong> Closing a Tab, other Tabs or a
                 Session now also notices what you typed into the shell, such as <code>vim</code>, a build or a dev server.
                 At a shell prompt nothing is asked. Holding ⌘W down closes only one Tab. (#1331, #0781)</li>

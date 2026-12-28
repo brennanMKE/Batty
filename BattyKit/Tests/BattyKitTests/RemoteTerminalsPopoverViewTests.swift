@@ -14,7 +14,7 @@ import Testing
 @MainActor
 struct RemoteTerminalsPopoverViewTests {
     private typealias R = RemoteRelaunch
-    private static let empty = "No remote terminals from this Mac are running."
+    private static let empty = "No remote terminals."
 
     private func show(_ view: some View, defaults: UserDefaults, _ read: (HeaderSnapshot) async throws -> Void) async rethrows {
         let snapshot = HeaderSnapshot(view.defaultAppStorage(defaults), size: CGSize(width: 420, height: 900))
@@ -27,42 +27,111 @@ struct RemoteTerminalsPopoverViewTests {
         RemoteTerminalsPopover(store: f.store, windowRuntime: f.window, onDismiss: {})
     }
 
-    /// Every group, listed by the server in another order.
-    @Test func theGroupsReadInTheirOrder() async throws {
-        let named = [RemoteNamedAgentTests.agent("busy", name: "Reviewer of patches")]
-        var asking = R.own("asking", inputAt: 40, controller: "Joe's Mac")
-        asking.attention = TerminalAttention(level: .question)
-        let ending = R.own("ending", inputAt: 30, controller: "Joe's Mac")
-        let others = [R.own("held", inputAt: 20, controller: "Joe's Mac"), R.own("away", inputAt: 50)]
-        let (f, calls) = await R.fixture(listing: [ending] + others + named + [asking])
+    /// The titles are at the left edge, right of the chevron; the rows aren't.
+    private func headers(_ snapshot: HeaderSnapshot) -> [HeaderSnapshot.TextItem] {
+        let titles = ["Connected".count, "Disconnected".count]
+        return snapshot.texts.filter { $0.frame.minX > 30 && $0.frame.minX < 38 && titles.contains($0.characters) }.sorted { $0.frame.minY < $1.frame.minY }
+    }
+
+    private static let name = "A terminal whose name is long"
+
+    /// Eleven without a Tab and one with one. One of the eleven asks, and one is an agent.
+    private func twelve() async throws -> RemoteCreateFixture {
+        var list = (0..<11).map { R.own("t\($0)", inputAt: 50) }
+        list[0].attention = TerminalAttention(level: .question)
+        list[1] = RemoteNamedAgentTests.agent("t1", name: "Reviewer of patches")
+        list[2].title = Self.name
+        let (f, _) = await R.fixture(listing: list + [R.own("shown", inputAt: 90)])
+        let server = try #require(f.store.remoteTerminalRegistry.serverRef(pin: "aa11"))
+        let pane = try #require(f.window.selectedSession?.focusedTerminalPane)
+        let spec = RemoteTabSpec(server: server, request: .attach(terminalID: "shown", role: .observer), channel: FakeRemoteChannel(), clock: TestClock())
+        _ = try #require(f.store.openRemoteTerminal(spec, inPaneID: pane.id))
+        return f
+    }
+
+    @Test func theTwoSectionsHaveTitlesAndCounts() async throws {
+        let f = try await twelve()
         defer { f.tearDown() }
-        var ended = ending
-        ended.state = .exited(code: 0)
-        calls.answer("terminals", pin: "aa11", with: .success(.terminals([ended] + others + named + [asking])))
-        await f.store.remoteTerminalRegistry.refresh(pins: ["aa11"])
-        try await show(popover(f), defaults: f.defaults) { snapshot in
-            // The server's name is at the left edge too, the rows aren't.
-            let titles = ["gordon", "Needs You", "Agents", "Disconnected", "Running", "Ended"]
-            @MainActor func headers() -> [HeaderSnapshot.TextItem] {
-                snapshot.texts.filter { $0.frame.minX < 16 && titles.map(\.count).contains($0.characters) }.sorted { $0.frame.minY < $1.frame.minY }
+        await show(popover(f), defaults: f.defaults) { snapshot in
+            await snapshot.wait { headers(snapshot).count == 2 }
+            #expect(headers(snapshot).map(\.characters) == ["Connected".count, "Disconnected".count], "\(snapshot.texts)")
+            let counts = headers(snapshot).map { title in
+                snapshot.texts.first { $0.frame.minX > title.frame.maxX && abs($0.frame.midY - title.frame.midY) < 2 }?.characters
             }
-            await snapshot.wait { headers().count == titles.count }
-            #expect(headers().map(\.characters) == titles.map(\.count), "\(snapshot.texts)")
+            #expect(counts == ["1".count, "11".count])
             #expect(snapshot.text(Self.empty) == nil)
+            #expect(snapshot.text("2 waiting for you") == nil, "only a collapsed one says it")
+        }
+    }
+
+    /// The same `UserDefaults`, as after a relaunch.
+    @Test func collapsedStaysForTheNextPopover() async throws {
+        let f = try await twelve()
+        defer { f.tearDown() }
+        #expect(f.defaults.object(forKey: SettingsPreference.remoteTerminalsConnectedCollapsedKey) == nil)
+        await show(popover(f), defaults: f.defaults) { snapshot in
+            await snapshot.wait { snapshot.text(Self.name) != nil }
+        }
+        f.defaults.set(true, forKey: SettingsPreference.remoteTerminalsDisconnectedCollapsedKey)
+        await show(popover(f), defaults: f.defaults) { snapshot in
+            await snapshot.wait { headers(snapshot).count == 2 && snapshot.text(Self.name) == nil }
+            #expect(snapshot.text("Show Tab") != nil, "the other section stays open")
+        }
+    }
+
+    @Test func aCollapsedHeaderSaysThatOneWaits() async throws {
+        let f = try await twelve()
+        defer { f.tearDown() }
+        f.defaults.set(true, forKey: SettingsPreference.remoteTerminalsDisconnectedCollapsedKey)
+        await show(popover(f), defaults: f.defaults) { snapshot in
+            await snapshot.wait { snapshot.text("1 waiting for you") != nil }
+        }
+        func header(_ count: Int, waiting: Int, isCollapsed: Bool = true) -> RemoteTerminalSectionHeader {
+            RemoteTerminalSectionHeader(section: .disconnected, count: count, waiting: waiting, isCollapsed: isCollapsed, isSelected: false, toggle: {})
+        }
+        #expect(header(12, waiting: 2).accessibilityValue == "collapsed, 2 waiting for you")
+        #expect(header(12, waiting: 0).accessibilityValue == "collapsed")
+        #expect(header(12, waiting: 2, isCollapsed: false).accessibilityValue == "expanded")
+        #expect(RemoteTerminalListStrings.sectionAccessibilityLabel(title: "Disconnected", count: 12) == "Disconnected, 12 terminals")
+        #expect(RemoteTerminalListStrings.sectionAccessibilityLabel(title: "Disconnected", count: 1) == "Disconnected, 1 terminal")
+    }
+
+    /// Each row has a "…" button.
+    @Test func aLongListBuildsOnlyWhatShows() async throws {
+        let (f, _) = await R.fixture(listing: (0..<300).map { R.own("t\($0)", inputAt: 50) })
+        defer { f.tearDown() }
+        await show(popover(f), defaults: f.defaults) { snapshot in
+            @MainActor func rows() -> Int { snapshot.controls.count { $0.control is NSPopUpButton } }
+            await snapshot.wait { rows() > 5 }
+            await snapshot.probe.settleConverged()
+            #expect(rows() < 40, "\(rows())")
+        }
+    }
+
+    /// Longer and shorter again, which changes the stack that holds the rows.
+    @Test func aLongListSettles() async throws {
+        let (f, calls) = await R.fixture(listing: (0..<300).map { R.own("t\($0)", inputAt: 50) })
+        defer { f.tearDown() }
+        await show(popover(f), defaults: f.defaults) { snapshot in
+            for count in [16, 17, 300] {
+                calls.answer("terminals", pin: "aa11", with: .success(.terminals((0..<count).map { R.own("t\($0)", inputAt: 50) })))
+                await f.store.remoteTerminalRegistry.refresh(pins: ["aa11"])
+                await snapshot.probe.settleConverged()
+            }
         }
     }
 
     @Test func withoutTerminalsItSaysSoAndHasNoRows() async throws {
         let (none, _) = await R.fixture(listing: [])
         defer { none.tearDown() }
-        try await show(popover(none), defaults: none.defaults) { snapshot in
+        await show(popover(none), defaults: none.defaults) { snapshot in
             await snapshot.wait { snapshot.text(Self.empty) != nil }
             #expect(snapshot.text("Reconnect") == nil, "\(snapshot.texts)")
             #expect(snapshot.text("Disconnected") == nil, "\(snapshot.texts)")
         }
         let (one, _) = await R.fixture(listing: [R.own("away", inputAt: 50)])
         defer { one.tearDown() }
-        try await show(popover(one), defaults: one.defaults) { snapshot in
+        await show(popover(one), defaults: one.defaults) { snapshot in
             await snapshot.wait { snapshot.text("Reconnect") != nil }
             #expect(snapshot.text(Self.empty) == nil, "\(snapshot.texts)")
         }
@@ -77,7 +146,7 @@ struct RemoteTerminalsPopoverViewTests {
             let row = RemoteTerminalListModel.row(
                 R.own("t1", controller: controller), server: RemoteTerminalListModelTests.gordon,
                 access: RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: R.me, permissions: ["controlOwn"]), clientName: "batty"),
-                open: [], group: controller == nil ? .disconnected : .running, disconnected: controller == nil, now: RemoteTerminalListModelTests.now)
+                open: [], disconnected: controller == nil, now: RemoteTerminalListModelTests.now)
             var ran: [RemoteTerminalListModel.Action] = []
             let view = RemoteTerminalRow(row: row, isSelected: false, run: { ran.append($0) })
             let menu = NSHostingMenu(rootView: view.moreItems)
@@ -87,7 +156,7 @@ struct RemoteTerminalsPopoverViewTests {
             #expect(ran == Array(row.actions.dropFirst()) && ran.map(row.title(for:)) == others && !ran.contains(first))
             let testDefaults = TestDefaults()
             defer { testDefaults.tearDown() }
-            try await show(view, defaults: testDefaults.defaults) { snapshot in
+            await show(view, defaults: testDefaults.defaults) { snapshot in
                 // Observe or Reconnect, left of the "…".
                 let right = snapshot.texts.filter { $0.frame.minX > 200 }
                 #expect(right.map(\.characters) == [row.title(for: first).count], "\(snapshot.texts)")

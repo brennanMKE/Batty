@@ -2,12 +2,23 @@
 
 import BelfryProtocol
 import Foundation
+import os
 
-/// The Remote Terminals list's user-facing strings for the Disconnected
-/// group, row tooltips and spoken labels, kept in one place.
+/// The Remote Terminals list's user-facing strings for its section headers,
+/// disconnected rows, row tooltips and spoken labels, kept in one place.
 nonisolated enum RemoteTerminalListStrings {
-    static var disconnectedGroupTitle: String {
-        String(localized: "Disconnected", comment: "Remote Terminals popover: own running terminals nobody controls and no Tab here shows")
+    static func sectionAccessibilityLabel(title: String, count: Int) -> String {
+        count == 1
+            ? String(localized: "\(title), 1 terminal", comment: "Remote Terminals popover: spoken label of a section's title, e.g. 'Disconnected, 1 terminal'")
+            : String(localized: "\(title), \(count) terminals", comment: "Remote Terminals popover: spoken label of a section's title, e.g. 'Disconnected, 12 terminals'")
+    }
+
+    static func waitingForYou(_ count: Int) -> String {
+        String(localized: "\(count) waiting for you", comment: "Remote Terminals popover: on a collapsed section's title, how many of its terminals need the user")
+    }
+
+    static func serverLine(server: String, status: String) -> String {
+        String(localized: "\(server): \(status)", comment: "Remote Terminals popover: a line about a server above the terminals, e.g. 'gordon: Not reachable'")
     }
 
     static var reconnect: String {
@@ -86,7 +97,7 @@ nonisolated enum RemoteTerminalListStrings {
     }
 
     static func ended(_ relative: String, code: Int32) -> String {
-        String(localized: "Ended \(relative) (exit \(code))", comment: "Remote Terminals list: when an agent's terminal ended and its exit code, e.g. 'Ended 3 hours ago (exit 1)'")
+        String(localized: "Ended \(relative) (exit \(code))", comment: "Remote Terminals list: when a terminal ended and its exit code, e.g. 'Ended 3 hours ago (exit 1)'")
     }
 
     static func finished(_ relative: String) -> String {
@@ -97,15 +108,11 @@ nonisolated enum RemoteTerminalListStrings {
         String(localized: "Busy and Idle are what the agent reports", comment: "Remote Terminals list tooltip: the status Busy or Idle comes from the agent, not from the server")
     }
 
-    static var agentLead: String {
-        String(localized: "Agent", comment: "Remote Terminals list: under Needs You, begins the status line of an agent's terminal")
-    }
-
     static var startedFromAnotherTerminal: String {
         String(localized: "Started from another terminal", comment: "Remote Terminals list: a program in one of this Mac's remote terminals started the terminal")
     }
 
-    /// What an agent asks for; nil when it doesn't. The reason is the program's
+    /// What a terminal asks the user for; nil when it doesn't. The reason is the program's
     /// text, so it can't look like another part of the line.
     static func attention(_ attention: TerminalAttention) -> String? {
         let words: String
@@ -170,8 +177,13 @@ nonisolated enum RemoteTerminalListStrings {
         guard now.timeIntervalSince(date) >= 1 else {
             return String(localized: "just now", comment: "Remote Terminals list: a time less than a second ago, e.g. 'last output just now'")
         }
+        return ageFormatter.withLockUnchecked { $0.localizedString(for: date, relativeTo: now) }
+    }
+
+    /// Kept, since a long list asks for several ages per row with each letter of a search.
+    private static let ageFormatter = OSAllocatedUnfairLock(uncheckedState: {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
-        return formatter.localizedString(for: date, relativeTo: now)
-    }
+        return formatter
+    }())
 }

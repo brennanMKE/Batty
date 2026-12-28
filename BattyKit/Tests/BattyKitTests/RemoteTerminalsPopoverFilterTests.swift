@@ -9,7 +9,7 @@ import GatewayProtocol
 import SwiftUI
 import Testing
 
-/// The filter field of the Remote Terminals popover, its keys and its focus, in a
+/// The search field of the Remote Terminals popover, its sections, its keys and its focus, in a
 /// window that is never shown. Texts are told apart by their number of characters.
 /// One at a time: a window that gets the focus takes it from the others.
 @MainActor
@@ -18,14 +18,15 @@ struct RemoteTerminalsPopoverFilterTests {
     private typealias R = RemoteRelaunch
 
     private enum Key {
-        static let up = ("\u{F700}", UInt16(126)), down = ("\u{F701}", UInt16(125)), returnKey = ("\r", UInt16(36))
+        static let up = ("\u{F700}", UInt16(126)), down = ("\u{F701}", UInt16(125))
+        static let left = ("\u{F702}", UInt16(123)), right = ("\u{F703}", UInt16(124)), returnKey = ("\r", UInt16(36))
         static let delete = ("\u{7F}", UInt16(51)), escape = ("\u{1B}", UInt16(53)), tab = ("\t", UInt16(48)), f = ("f", UInt16(3))
     }
 
     /// A name of a length that no other text of the popover has.
     private static func name(_ word: String, _ length: Int) -> String { word.padding(toLength: length, withPad: "x", startingAt: 0) }
-    private static let alpha = name("alpha", 23), bravo = name("bravo", 17), cobalt = name("cobalt", 18)
-    private static let delta = name("delta", 20), eclair = name("eclair", 21), hidden = name("hidden", 22)
+    private static let alpha = name("alpha", 29), bravo = name("bravo", 24), cobalt = name("cobalt", 25)
+    private static let delta = name("delta", 26), eclair = name("eclair", 27), hidden = name("hidden", 28)
 
     private static func terminal(_ id: String, _ name: String, in folder: String, activeAt seconds: TimeInterval, ended: Bool = false, mine: Bool = true) -> TerminalInfo {
         var terminal = R.own(id, state: ended ? .exited(code: 0) : .running, mine: mine)
@@ -35,7 +36,8 @@ struct RemoteTerminalsPopoverFilterTests {
         return terminal
     }
 
-    /// In the order of the list.
+    /// The list has them all under Disconnected: alpha, bravo, delta, hidden, and then
+    /// cobalt and eclair, which ended.
     private static let onGordon = [
         terminal("alpha", alpha, in: "/srv/shop", activeAt: 50), terminal("bravo", bravo, in: "/srv/apis", activeAt: 40),
         terminal("cobalt", cobalt, in: "/opt/apis", activeAt: 30, ended: true), terminal("hidden", hidden, in: "/opt/a", activeAt: 10, mine: false),
@@ -49,6 +51,7 @@ struct RemoteTerminalsPopoverFilterTests {
         let f: RemoteCreateFixture
         let calls: FakeTargetedGatewayCalls
         let snapshot: HeaderSnapshot
+        let typeAhead = PickerTypeAhead()
         let dismissals: () -> Int
 
         init(f: RemoteCreateFixture, calls: FakeTargetedGatewayCalls) {
@@ -56,10 +59,14 @@ struct RemoteTerminalsPopoverFilterTests {
             let count = Count()
             (self.f, self.calls) = (f, calls)
             dismissals = { count.value }
+            typeAhead.clock = TestClock()
             snapshot = HeaderSnapshot(
-                RemoteTerminalsPopover(store: f.store, windowRuntime: f.window, onDismiss: { count.value += 1 }).defaultAppStorage(f.defaults),
-                size: CGSize(width: 420, height: 900))
+                RemoteTerminalsPopover(store: f.store, windowRuntime: f.window, onDismiss: { count.value += 1 })
+                    .defaultAppStorage(f.defaults).environment(\.pickerTypeAhead, typeAhead),
+                size: CGSize(width: 420, height: 900), isDeferred: false)
             snapshot.probe.window.actsAsKey = true
+            typeAhead.now = { 10 }
+            typeAhead.keepsField(in: snapshot.probe.window)
         }
 
         var window: NSWindow { snapshot.probe.window }
@@ -79,11 +86,13 @@ struct RemoteTerminalsPopoverFilterTests {
             }
         }
 
-        /// As `NSApplication` sends it: a chord is first offered as a key equivalent.
+        /// As the app's key monitor and `NSApplication` send it: a chord is first offered as a key equivalent.
         func press(_ key: (String, UInt16), _ modifiers: NSEvent.ModifierFlags = [], isARepeat: Bool = false) throws {
             let event = try #require(NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
                 characters: key.0, charactersIgnoringModifiers: key.0, isARepeat: isARepeat, keyCode: key.1))
+            try #require(event.window === window)
+            if typeAhead.hold(event) { return }
             if modifiers.contains(.command), window.performKeyEquivalent(with: event) { return }
             window.sendEvent(event)
         }
@@ -97,6 +106,14 @@ struct RemoteTerminalsPopoverFilterTests {
             field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
         }
 
+        /// `count` times ↓, until the list shows what is selected.
+        func goDown(_ count: Int, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            for _ in 0..<count { try press(Key.down) }
+            await snapshot.probe.settleConverged(sourceLocation: sourceLocation)
+        }
+
+        var isCollapsed: Bool { f.defaults.bool(forKey: SettingsPreference.remoteTerminalsDisconnectedCollapsedKey) }
+
         func type(_ text: String) throws {
             for letter in text { try press((String(letter), 7)) }
         }
@@ -108,7 +125,14 @@ struct RemoteTerminalsPopoverFilterTests {
 
         func goToField(sourceLocation: SourceLocation = #_sourceLocation) async throws {
             try press(Key.f, .command)
-            await snapshot.wait(until: { isInField }, sourceLocation: sourceLocation)
+            try await arriveInField(sourceLocation: sourceLocation)
+        }
+
+        /// Until the field has got the keys that were held for it. It can lose the
+        /// focus again before the next turn of this test.
+        func arriveInField(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            await snapshot.wait(until: { !typeAhead.isHolding }, sourceLocation: sourceLocation)
+            try stayInField()
         }
 
         func leaveField(sourceLocation: SourceLocation = #_sourceLocation) async throws {
@@ -157,7 +181,7 @@ struct RemoteTerminalsPopoverFilterTests {
         try await body(shown)
     }
 
-    private static let everything = [alpha, bravo, cobalt, delta, eclair]
+    private static let everything = [alpha, bravo, cobalt, delta, eclair, hidden]
 
     // MARK: - The list
 
@@ -178,26 +202,13 @@ struct RemoteTerminalsPopoverFilterTests {
         }
     }
 
-    private static let showAllHint = "Show All lists some that match."
-
     @Test func noMatchHasItsOwnText() async throws {
         try await popover { shown in
             try await shown.goToField()
             try shown.type("zzzz ")
             await shown.snapshot.wait { shown.snapshot.text("No remote terminals match \u{201C}zzzz\u{201D}.") != nil }
             #expect(shown.shows([]))
-            #expect(shown.snapshot.text("No remote terminals from this Mac are running.") == nil)
-            #expect(shown.snapshot.text(Self.showAllHint) == nil)
-        }
-    }
-
-    @Test func itPointsToShowAllOnlyWhenThatHelps() async throws {
-        try await popover { shown in
-            try await shown.goToField()
-            try shown.type("hidden")
-            await shown.snapshot.wait { shown.snapshot.text(Self.showAllHint) != nil }
-            #expect(shown.snapshot.text("No remote terminals match \u{201C}hidden\u{201D}.") != nil)
-            #expect(shown.snapshot.text("Show All", below: 100) != nil)
+            #expect(shown.snapshot.text("No remote terminals.") == nil)
         }
     }
 
@@ -208,7 +219,6 @@ struct RemoteTerminalsPopoverFilterTests {
             // It leaves an ended one.
             try shown.type("cobalt")
             await shown.snapshot.wait { shown.shows([Self.cobalt]) && !shown.offersForgetAllEnded }
-            #expect(shown.snapshot.text("Show All", below: 100) != nil)
             try shown.stayInField()
             try shown.press(Key.escape)
             await shown.snapshot.wait { shown.offersForgetAllEnded }
@@ -264,11 +274,11 @@ struct RemoteTerminalsPopoverFilterTests {
             // The same keys in the list, on other rows.
             try shown.stayInField()
             try await shown.leaveField()
-            try shown.press(Key.down)
+            try await shown.goDown(1)
             try shown.press(Key.delete, .command)
             await shown.snapshot.wait { !shown.removed.isEmpty }
             #expect(shown.removed == ["terminate bravo"])
-            for _ in 0..<3 { try shown.press(Key.down) }
+            try await shown.goDown(4)
             try shown.press(Key.delete)
             await shown.snapshot.wait { shown.removed.count > 1 }
             #expect(shown.removed == ["terminate bravo", "forget eclair"])
@@ -277,10 +287,10 @@ struct RemoteTerminalsPopoverFilterTests {
 
     /// ⌘F and at once ⌫ or ⌘⌫: the list still has the keyboard, but they are meant
     /// for the field. Cobalt offers Forget, bravo End.
-    @Test(arguments: [(3, NSEvent.ModifierFlags()), (2, .command)])
+    @Test(arguments: [(5, NSEvent.ModifierFlags()), (2, .command)])
     func deleteRightAfterCommandFRemovesNothing(row: Int, modifiers: NSEvent.ModifierFlags) async throws {
         try await popover { shown in
-            for _ in 0..<row { try shown.press(Key.down) }
+            try await shown.goDown(row)
             try shown.press(Key.f, .command)
             try shown.press(Key.delete, modifiers)
             await shown.snapshot.wait { shown.isInField }
@@ -293,8 +303,10 @@ struct RemoteTerminalsPopoverFilterTests {
     @Test func onlyAFreshPlainDeleteRemoves() async throws {
         try await popover { shown in
             // An ended one, then a running one.
-            for key in [Key.down, Key.down, Key.down, Key.up] {
+            try await shown.goDown(4)
+            for key in [Key.down, Key.up, Key.up, Key.up] {
                 try shown.press(key)
+                await shown.snapshot.probe.settleConverged()
                 try shown.press(Key.delete, isARepeat: true)
                 try shown.press(Key.delete, .command, isARepeat: true)
                 for modifiers in [.option, .shift, .control, [.command, .option], [.command, .shift]] as [NSEvent.ModifierFlags] {
@@ -309,17 +321,23 @@ struct RemoteTerminalsPopoverFilterTests {
         }
     }
 
-    /// No update runs between the last letter and Return.
+    /// No update runs between the last letter and the first Return: the user hasn't
+    /// seen the match yet. The next one opens it.
     @Test(arguments: [NSEvent.ModifierFlags(), .option, .command])
-    func returnRightAfterTheLastLetterOpensTheFirstMatch(modifiers: NSEvent.ModifierFlags) async throws {
+    func returnOpensTheFirstMatchOnceItShows(modifiers: NSEvent.ModifierFlags) async throws {
         try await popover { shown in
             try await shown.goToField()
             try shown.type("api")
             try shown.press(Key.returnKey, modifiers)
+            #expect(shown.field?.stringValue == "api")
+            await shown.snapshot.wait { shown.shows([Self.bravo, Self.cobalt]) }
+            await shown.snapshot.probe.settleConverged()
+            #expect(shown.opened.isEmpty && shown.dismissals() == 0)
+            try shown.stayInField()
             // Once, also when it is held.
             try shown.press(Key.returnKey, modifiers)
+            try shown.press(Key.returnKey, modifiers)
             try shown.press(Key.returnKey, modifiers, isARepeat: true)
-            #expect(shown.field?.stringValue == "api")
             await shown.snapshot.wait { shown.dismissals() > 0 }
             #expect(shown.opened == ["bravo"])
             #expect(shown.f.tree.allPanes.count == (modifiers == .command ? 2 : 1))
@@ -329,11 +347,29 @@ struct RemoteTerminalsPopoverFilterTests {
         }
     }
 
+    /// Alpha is shown as selected, and bravo is, before the list shows it.
+    @Test func aKeyActsOnlyOnTheRowThatIsShownAsSelected() async throws {
+        try await popover { shown in
+            try await shown.goDown(1)
+            try shown.press(Key.down)
+            for (key, modifiers) in [(Key.returnKey, NSEvent.ModifierFlags()), (Key.returnKey, .option), (Key.returnKey, .command), (Key.delete, .command)] {
+                try shown.press(key, modifiers)
+            }
+            await shown.snapshot.probe.settleConverged()
+            #expect(shown.opened.isEmpty && shown.removed.isEmpty)
+            try shown.press(Key.returnKey)
+            await shown.snapshot.wait { shown.dismissals() > 0 }
+            #expect(shown.opened == ["bravo"])
+        }
+    }
+
     /// The Return of an input method ends the composition, and no more.
     @Test func returnWhileComposingOpensNothing() async throws {
         try await popover { shown in
             try await shown.goToField()
             try shown.type("sr")
+            await shown.snapshot.wait { shown.shows([Self.alpha, Self.bravo]) }
+            try shown.stayInField()
             let editor = try #require(shown.window.firstResponder as? NSTextView)
             editor.setMarkedText("v", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
             #expect(editor.hasMarkedText())
@@ -364,7 +400,7 @@ struct RemoteTerminalsPopoverFilterTests {
 
     /// The focus is on a button of another row than the selected one. Cobalt offers
     /// Forget, bravo End.
-    @Test(arguments: [(3, NSEvent.ModifierFlags(), 4, "forget cobalt"), (2, .command, 0, "terminate bravo")])
+    @Test(arguments: [(5, NSEvent.ModifierFlags(), 4, "forget cobalt"), (2, .command, 0, "terminate bravo")])
     func deleteOnAFocusedButtonRemovesNothing(presses: Int, modifiers: NSEvent.ModifierFlags, buttonRow: Int, inList: String) async throws {
         try await popover { shown in
             for _ in 0..<presses { try shown.press(Key.down) }
@@ -464,13 +500,107 @@ struct RemoteTerminalsPopoverFilterTests {
         #expect(heard.keys == [.up, .down, .escape])
     }
 
+    // MARK: - Typing on the list
+
+    @Test func typingOnTheListSearches() async throws {
+        try await popover { shown in
+            #expect(!shown.isInField)
+            try shown.type("shop gord")
+            try await shown.arriveInField()
+            #expect(shown.field?.stringValue == "shop gord", "every letter arrives, in its order")
+            await shown.snapshot.wait { shown.shows([Self.alpha]) }
+            #expect(shown.opened.isEmpty && shown.removed.isEmpty)
+        }
+    }
+
+    @Test func typingOnAFocusedButtonSearches() async throws {
+        try await popover { shown in
+            try shown.focusMoreButton(ofRow: 1)
+            await shown.snapshot.probe.settleConverged()
+            try shown.type("shop")
+            try await shown.arriveInField()
+            #expect(shown.field?.stringValue == "shop")
+        }
+    }
+
+    /// Cobalt, which offers Forget, is selected.
+    @Test func deleteRightAfterALetterEditsTheText() async throws {
+        try await popover { shown in
+            try await shown.goDown(5)
+            try shown.type("ab")
+            try shown.press(Key.delete)
+            try await shown.arriveInField()
+            #expect(shown.field?.stringValue == "a")
+            await shown.snapshot.probe.settleConverged()
+            #expect(shown.removed == [])
+        }
+    }
+
+    /// Alpha is shown as selected. The first Return comes before the match shows, so
+    /// it opens neither; the next one opens the match.
+    @Test func returnRightAfterTypingOnTheListWaitsForTheMatch() async throws {
+        try await popover { shown in
+            try await shown.goDown(1)
+            try shown.type("api")
+            try shown.press(Key.returnKey)
+            try await shown.arriveInField()
+            await shown.snapshot.wait { shown.shows([Self.bravo, Self.cobalt]) }
+            await shown.snapshot.probe.settleConverged()
+            #expect(shown.opened.isEmpty && shown.dismissals() == 0)
+            try shown.stayInField()
+            try shown.press(Key.returnKey)
+            await shown.snapshot.wait { shown.dismissals() > 0 }
+            #expect(shown.opened == ["bravo"])
+        }
+    }
+
+    @Test func returnWithoutAMatchOpensNothing() async throws {
+        try await popover { shown in
+            try await shown.goDown(1)
+            try shown.type("zzzz")
+            try await shown.arriveInField()
+            await shown.snapshot.wait { shown.shows([]) }
+            await shown.snapshot.probe.settleConverged()
+            try shown.stayInField()
+            try shown.press(Key.returnKey)
+            await shown.snapshot.probe.settleConverged()
+            #expect(shown.opened.isEmpty && shown.dismissals() == 0)
+        }
+    }
+
+    @Test func aLetterReplacesTheOldSearch() async throws {
+        try await popover { shown in
+            try await shown.goToField()
+            try shown.type("shop")
+            await shown.snapshot.wait { shown.shows([Self.alpha, Self.delta]) }
+            try shown.stayInField()
+            try await shown.leaveField()
+            try shown.type("api")
+            try await shown.arriveInField()
+            #expect(shown.field?.stringValue == "api")
+            await shown.snapshot.wait { shown.shows([Self.bravo, Self.cobalt]) }
+        }
+    }
+
     // MARK: - The selection
 
-    /// Bravo is the second row, then the first one.
+    /// Zulu is the last of a long list, whose rows outside the view aren't built.
+    @Test func theArrowsScrollToARowThatIsNotBuiltYet() async throws {
+        let zulu = Self.name("zulu", 30)
+        let many = (0..<200).map { Self.terminal("t\($0)", "row\($0)", in: "/srv", activeAt: 50) }
+        try await popover(gordon: many + [Self.terminal("zulu", zulu, in: "/srv", activeAt: 50)], joe: []) { shown in
+            #expect(shown.snapshot.text(zulu) == nil)
+            try shown.press(Key.up)
+            await shown.snapshot.wait { shown.snapshot.text(zulu) != nil }
+        }
+    }
+
+    /// Bravo is the second row, then the first one, since it asks.
     @Test func theSelectionStaysWithItsTerminal() async throws {
         try await popover { shown in
             for _ in 0..<2 { try shown.press(Key.down) }
-            let swapped = [Self.terminal("alpha", Self.alpha, in: "/srv/shop", activeAt: 50), Self.terminal("bravo", Self.bravo, in: "/srv/apis", activeAt: 90)]
+            var swapped = Array(Self.onGordon.prefix(2))
+            swapped[1].attention = TerminalAttention(level: .question)
             shown.calls.answer("terminals", pin: "aa11", with: .success(.terminals(swapped)))
             await shown.f.store.remoteTerminalRegistry.refresh(pins: ["aa11"])
             await shown.snapshot.wait {
@@ -483,21 +613,22 @@ struct RemoteTerminalsPopoverFilterTests {
         }
     }
 
-    /// Cobalt is the third row, and delta comes to its place.
+    /// Cobalt is the fifth row, and eclair comes to its place.
     @Test(arguments: [true, false])
     func aTerminalThatGoesAwayLeavesNothingSelected(inField: Bool) async throws {
         try await popover { shown in
             if inField { try await shown.goToField() }
-            for _ in 0..<3 { try shown.press(Key.down) }
+            try await shown.goDown(5)
             shown.calls.answer("terminals", pin: "aa11", with: .success(.terminals(Self.onGordon.filter { $0.id != "cobalt" })))
             await shown.f.store.remoteTerminalRegistry.refresh(pins: ["aa11"])
-            await shown.snapshot.wait { shown.shows([Self.alpha, Self.bravo, Self.delta, Self.eclair]) }
+            await shown.snapshot.wait { shown.shows([Self.alpha, Self.bravo, Self.delta, Self.eclair, Self.hidden]) }
             if inField { try shown.stayInField() }
             for modifiers in [[], .option, .command] as [NSEvent.ModifierFlags] { try shown.press(Key.returnKey, modifiers) }
             await shown.snapshot.probe.settleConverged()
             #expect(shown.opened.isEmpty)
             if inField { try shown.stayInField() }
-            try shown.press(Key.down)
+            try await shown.goDown(1)
+            if inField { try shown.stayInField() }
             try shown.press(Key.returnKey)
             await shown.snapshot.wait { shown.dismissals() > 0 }
             #expect(shown.opened == ["alpha"])
@@ -529,6 +660,110 @@ struct RemoteTerminalsPopoverFilterTests {
             try shown.press(Key.returnKey)
             await shown.snapshot.wait { shown.dismissals() > 0 }
             #expect(shown.opened == ["delta"])
+        }
+    }
+
+    // MARK: - The sections
+
+    @Test func leftAndRightCollapseAndOpen() async throws {
+        try await popover { shown in
+            #expect(!shown.isCollapsed)
+            try await shown.goDown(1)
+            try shown.press(Key.left)
+            #expect(shown.isCollapsed)
+            await shown.snapshot.wait { shown.shows([]) }
+            try shown.press(Key.right)
+            #expect(!shown.isCollapsed)
+            await shown.snapshot.wait { shown.shows(Self.everything) }
+            // The header is still selected; its first row is below it.
+            try await shown.goDown(1)
+            try shown.press(Key.returnKey)
+            await shown.snapshot.wait { shown.dismissals() > 0 }
+            #expect(shown.opened == ["alpha"])
+        }
+    }
+
+    @Test func leftInTheFieldMovesTheCursor() async throws {
+        try await popover { shown in
+            try await shown.goDown(1)
+            try await shown.goToField()
+            try shown.press(Key.left)
+            try shown.type("ab")
+            try shown.press(Key.left)
+            try shown.type("c")
+            #expect(shown.field?.stringValue == "acb")
+            #expect(!shown.isCollapsed)
+        }
+    }
+
+    /// Cobalt offers Forget, and every running one End.
+    @Test(arguments: [(5, NSEvent.ModifierFlags()), (1, .command)])
+    func deleteAfterCollapsingRemovesNothing(row: Int, modifiers: NSEvent.ModifierFlags) async throws {
+        try await popover { shown in
+            try await shown.goDown(row)
+            try shown.press(Key.left)
+            for _ in 0..<2 {
+                try shown.press(Key.delete, modifiers)
+                await shown.snapshot.wait { shown.shows([]) }
+                await shown.snapshot.probe.settleConverged()
+            }
+            #expect(shown.removed == [])
+        }
+    }
+
+    @Test func returnOnACollapsedHeaderOpensNoTerminal() async throws {
+        try await popover { shown in
+            try await shown.goDown(1)
+            try shown.press(Key.left)
+            await shown.snapshot.wait { shown.shows([]) }
+            await shown.snapshot.probe.settleConverged()
+            try shown.press(Key.returnKey)
+            #expect(!shown.isCollapsed)
+            await shown.snapshot.wait { shown.shows(Self.everything) }
+            await shown.snapshot.probe.settleConverged()
+            try shown.press(Key.returnKey)
+            await shown.snapshot.probe.settleConverged()
+            #expect(!shown.isCollapsed)
+            #expect(shown.opened.isEmpty && shown.dismissals() == 0)
+        }
+    }
+
+    @Test func aMatchInACollapsedSectionShowsAndTheSettingStays() async throws {
+        try await popover { shown in
+            try await shown.goDown(1)
+            try shown.press(Key.left)
+            await shown.snapshot.wait { shown.shows([]) }
+            try await shown.goToField()
+            try shown.type("cobalt")
+            await shown.snapshot.wait { shown.shows([Self.cobalt]) }
+            #expect(shown.isCollapsed)
+            // Nothing collapses or opens meanwhile.
+            try shown.stayInField()
+            try await shown.leaveField()
+            for key in [Key.left, Key.right] { try shown.press(key) }
+            #expect(shown.isCollapsed)
+            try shown.press(Key.escape)
+            await shown.snapshot.wait { shown.shows([]) }
+            await shown.snapshot.probe.settleConverged()
+            // The match isn't selected any more, its section's title is.
+            try shown.press(Key.delete)
+            await shown.snapshot.probe.settleConverged()
+            #expect(shown.isCollapsed && shown.removed == [])
+        }
+    }
+}
+
+extension PickerTypeAhead {
+    /// SwiftUI takes the focus from a field when another test's window gets it. If
+    /// that happens in the turn before the keys are sent, the field gets it back.
+    func keepsField(in window: NSWindow) {
+        func isInField() -> Bool { (window.firstResponder as? NSTextView)?.isFieldEditor == true }
+        schedule = { work in
+            let wasInField = isInField()
+            DispatchQueue.main.async {
+                if wasInField, !isInField(), let field = window.contentView.flatMap(SessionPickerViewTests.textField) { window.makeFirstResponder(field) }
+                work()
+            }
         }
     }
 }

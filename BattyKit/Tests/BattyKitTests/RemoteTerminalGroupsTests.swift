@@ -38,23 +38,6 @@ struct RemoteTerminalGroupsTests {
         #expect(RemoteTerminalGroups.classify(Self.terminal(state: .exited(code: 0), attention: .question), mine: false, openHere: false, endedUnseen: false, isPromoted: true) == .other)
     }
 
-    @Test func agentPurposeGoesToAgents() {
-        let agent = Self.terminal(purpose: .agent)
-        #expect(RemoteTerminalGroups.popoverGroup(agent, group: .startedHere, showAll: false) == .agents)
-        #expect(RemoteTerminalGroups.popoverGroup(Self.terminal(), group: .startedHere, showAll: false) == .running)
-        #expect(RemoteTerminalGroups.popoverGroup(Self.terminal(state: .exited(code: 1)), group: .endedUnseen, showAll: false) == .ended)
-    }
-
-    @Test func needsYouBeatsAgents() {
-        let agent = Self.terminal(attention: .approval, purpose: .agent)
-        #expect(RemoteTerminalGroups.popoverGroup(agent, group: .startedHere, showAll: false) == .needsYou)
-    }
-
-    @Test func showAllAddsOthers() {
-        #expect(RemoteTerminalGroups.popoverGroup(Self.terminal(), group: .other, showAll: false) == nil)
-        #expect(RemoteTerminalGroups.popoverGroup(Self.terminal(), group: .other, showAll: true) == .others)
-    }
-
     @Test func visibilityNeedsGateAndActivity() {
         #expect(!RemoteTerminalsToolbarVisibility.isVisible(gateOpen: false, activeCount: 3, alwaysShow: true, forcedOpen: true))
         #expect(!RemoteTerminalsToolbarVisibility.isVisible(gateOpen: true, activeCount: 0, alwaysShow: false, forcedOpen: false))
@@ -74,12 +57,6 @@ struct RemoteTerminalGroupsTests {
         #expect(RemoteTerminalGroups.accessibilityValue(active: 3, needsYou: 0) == "3 active")
     }
 
-    @Test func needsYouBeatsDisconnected() {
-        let asking = Self.terminal(attention: .question)
-        #expect(RemoteTerminalGroups.popoverGroup(asking, group: .startedHere, showAll: false, disconnected: true) == .needsYou)
-        #expect(RemoteTerminalGroups.popoverGroup(Self.terminal(), group: .startedHere, showAll: false, disconnected: true) == .disconnected)
-    }
-
     @Test func accessibilityValueCountsDisconnected() {
         #expect(RemoteTerminalGroups.accessibilityValue(active: 3, needsYou: 0, disconnected: 2) == "3 active, 2 disconnected")
         #expect(RemoteTerminalGroups.accessibilityValue(active: 3, needsYou: 1, disconnected: 2) == "3 active, 1 needs you, 2 disconnected")
@@ -95,8 +72,117 @@ struct RemoteTerminalGroupsTests {
     }
 }
 
-/// The Disconnected group, judged by the registry through the shared
-/// `RemoteTerminalOwnership.listsAsDisconnected` rule.
+/// Section and place, as "section.place".
+@MainActor
+private func place(_ entry: RemoteTerminalRegistry.Listed?) -> String? {
+    entry.map { "\($0.section).\($0.place)" }
+}
+
+/// Which of the list's two sections a terminal is in, and where in it.
+@MainActor
+struct RemoteTerminalSectionTests {
+    private typealias F = RemoteRegistryFixture
+    private typealias A = RemoteNamedAgentTests
+
+    private func listed(_ f: F, _ lists: [String: [TerminalInfo]]) async -> [String: RemoteTerminalRegistry.Listed] {
+        for pin in f.servers.map(\.pin) {
+            f.device(pin: pin)
+            f.terminals(lists[pin] ?? [], pin: pin)
+        }
+        let registry = f.registry()
+        await registry.refresh(pins: f.servers.map(\.pin))
+        defer { registry.stop() }
+        return Dictionary(uniqueKeysWithValues: registry.listed().map { ("\($0.server.pin)/\($0.terminal.id)", $0) })
+    }
+
+    private static func terminal(_ id: String, mine: Bool = true, controller: String? = nil, state: TerminalState = .running) -> TerminalInfo {
+        RemoteRegistryFixture.terminal(id, mine: mine, state: state, controller: controller)
+    }
+
+    /// Each one without a Tab and with one.
+    @Test func aTabHereDecidesTheSection() async {
+        let ended = TerminalState.exited(code: 0)
+        let list: [(TerminalInfo, String)] = [
+            (Self.terminal("free"), "running"), (Self.terminal("held", controller: "Joe's Mac"), "running"),
+            (Self.terminal("ended", state: ended), "ended"), (Self.terminal("odd", state: .unknown("paused")), "running"),
+            (Self.terminal("theirs", mine: false), "running"), (Self.terminal("theirs-ended", mine: false, state: ended), "ended"),
+            (A.agent("agent"), "running"), (A.agent("agent-ended", state: ended, created: -999_999, ended: -888_888), "ended"),
+        ]
+        for hasTab in [false, true] {
+            let f = F()
+            defer { f.tearDown() }
+            if hasTab { f.openTabs = list.map { OpenRemoteTab(pin: "aa11", terminalID: $0.0.id, tabID: UUID(), isController: false) } }
+            let entries = await listed(f, ["aa11": list.map(\.0)])
+            #expect(entries.count == list.count)
+            for (terminal, expected) in list {
+                #expect(place(entries["aa11/\(terminal.id)"]) == (hasTab ? "connected." : "disconnected.") + expected, "\(terminal.id)")
+            }
+        }
+    }
+
+    /// Before its server answers a remembered one is listed too.
+    @Test func aRememberedTerminalIsDisconnected() async {
+        let f = F()
+        defer { f.tearDown() }
+        _ = await listed(f, ["aa11": [Self.terminal("t1")]])
+        let next = f.registry()
+        next.start()
+        #expect(next.listed().map(place) == ["disconnected.running"])
+        #expect(next.listed().map(\.isStale) == [true])
+        await awaitTaskBounded(next.launchTask)
+        next.stop()
+    }
+
+    @Test func everyTerminalIsInOneSectionOnEveryServer() async {
+        let f = F(servers: [F.gordon, F.joe])
+        defer { f.tearDown() }
+        f.openTabs = [OpenRemoteTab(pin: "bb22", terminalID: "same", tabID: UUID(), isController: true)]
+        let list = [Self.terminal("same"), Self.terminal("theirs", mine: false)]
+        let entries = await listed(f, ["aa11": list, "bb22": list])
+        #expect(entries.mapValues(\.section) == ["aa11/same": .disconnected, "aa11/theirs": .disconnected, "bb22/same": .connected, "bb22/theirs": .disconnected])
+    }
+
+    @Test func aTerminalThatAsksNeedsTheUserWhoeverStartedIt() async {
+        let f = F()
+        defer { f.tearDown() }
+        var mine = Self.terminal("mine"), theirs = Self.terminal("theirs", mine: false)
+        for level in [AttentionLevel.question, .unknown("blocked")] {
+            mine.attention = TerminalAttention(level: level)
+            theirs.attention = mine.attention
+            let entries = await listed(f, ["aa11": [mine, theirs, A.agent("agent", attention: mine.attention)]])
+            #expect(entries.count == 3 && entries.values.allSatisfy { $0.place == .needsYou })
+        }
+    }
+
+    /// The toolbar item counts an own one that ended while it asked, until its output
+    /// was seen. Every other ended one asks for nothing.
+    @Test func anEndedTerminalNeedsTheUserOnlyWhereTheIconCountsIt() async {
+        let f = F()
+        defer { f.tearDown() }
+        let asks = TerminalAttention(level: .question)
+        var own = Self.terminal("own"), theirs = Self.terminal("theirs", mine: false, state: .exited(code: 0))
+        own.attention = asks
+        theirs.attention = asks
+        let registry = f.registry()
+        defer { registry.stop() }
+        f.device()
+        f.terminals([own])
+        await registry.refresh(pins: ["aa11"])
+        own.state = .exited(code: 0)
+        f.terminals([own, theirs, A.agent("agent", state: .exited(code: 0), attention: asks)])
+        await registry.refresh(pins: ["aa11"])
+        func needs() -> [String] { registry.listed().filter(\.needsYou).map(\.terminal.id) }
+        #expect(needs() == ["own"])
+        #expect(registry.summary().needsYou == 1)
+        registry.noteShown(pin: "aa11", terminalID: "own")
+        #expect(needs().isEmpty)
+        #expect(registry.summary().needsYou == 0)
+    }
+}
+
+/// Which rows offer Reconnect, judged by the registry through the shared
+/// `RemoteTerminalOwnership.listsAsDisconnected` rule, which is narrower than
+/// the Disconnected section.
 @MainActor
 struct RemoteTerminalDisconnectedGroupTests {
     private typealias F = RemoteRegistryFixture
@@ -115,12 +201,7 @@ struct RemoteTerminalDisconnectedGroupTests {
         return Dictionary(uniqueKeysWithValues: registry.listed().map { ($0.terminal.id, $0) })
     }
 
-    private func group(_ entry: RemoteTerminalRegistry.Listed?, showAll: Bool = false) -> RemoteTerminalPopoverGroup? {
-        guard let entry else { return nil }
-        return RemoteTerminalGroups.popoverGroup(entry.terminal, group: entry.group, showAll: showAll, disconnected: entry.isDisconnected)
-    }
-
-    @Test func disconnectedGroupNeedsOwnRunningUncontrolledUnopened() async {
+    @Test func reconnectNeedsOwnRunningUncontrolledUnopened() async {
         let f = F()
         defer { f.tearDown() }
         f.openTabs = [OpenRemoteTab(pin: "aa11", terminalID: "tabbed", tabID: UUID(), isController: true)]
@@ -132,31 +213,25 @@ struct RemoteTerminalDisconnectedGroupTests {
             Self.terminal("agora", client: "agora"),
         ])
         #expect(entries["free"]?.isDisconnected == true)
-        #expect(group(entries["free"]) == .disconnected)
         #expect(entries["tabbed"]?.isDisconnected == false)
-        #expect(group(entries["tabbed"]) == .running)
+        #expect(entries.filter { $0.value.section == .connected }.map(\.key) == ["tabbed"])
         #expect(entries["stale"]?.isDisconnected == true, "this Mac's own stale control still counts")
-        #expect(group(entries["stale"]) == .disconnected)
         #expect(entries["ended"]?.isDisconnected == false)
         #expect(entries["agora"]?.isDisconnected == false)
-        #expect(group(entries["agora"]) == nil)
-        #expect(group(entries["agora"], showAll: true) == .others)
     }
 
-    @Test func agentWithoutControllerStaysUnderAgents() async {
+    @Test func anAgentWithoutControllerOffersNoReconnect() async {
         let f = F()
         defer { f.tearDown() }
         let entries = await listed(f, [Self.terminal("agent", controller: nil, purpose: .agent)])
         #expect(entries["agent"]?.isDisconnected == false)
-        #expect(group(entries["agent"]) == .agents)
     }
 
-    @Test func ownControlledElsewhereStaysRunning() async {
+    @Test func ownControlledElsewhereOffersNoReconnect() async {
         let f = F()
         defer { f.tearDown() }
         let entries = await listed(f, [Self.terminal("held", controller: "Joe's Mac", controlledBy: .device(name: "Joe", keyHash: "dd44"))])
         #expect(entries["held"]?.isDisconnected == false)
-        #expect(group(entries["held"]) == .running)
     }
 
     @Test func disconnectedRowsAddNoAccent() async {
@@ -223,8 +298,8 @@ struct RemoteTerminalStartedFromMineGroupTests {
         return info
     }
 
-    /// Its group in the list, without and with Show All.
-    private func groups(_ info: TerminalInfo) async throws -> [RemoteTerminalPopoverGroup?] {
+    /// Whether the toolbar item counts it, and its place in the list.
+    private func listed(_ info: TerminalInfo) async throws -> [String] {
         let f = F()
         defer { f.tearDown() }
         let registry = f.registry()
@@ -233,31 +308,29 @@ struct RemoteTerminalStartedFromMineGroupTests {
         await registry.refresh(pins: ["aa11"])
         defer { registry.stop() }
         let entry = try #require(registry.listed().first)
-        return [false, true].map {
-            RemoteTerminalGroups.popoverGroup(entry.terminal, group: entry.group, showAll: $0, disconnected: entry.isDisconnected)
-        }
+        return [entry.group.isActive ? "counts" : "doesn't count", place(entry) ?? ""]
     }
 
     @Test(arguments: ["belfry", "batty", nil])
-    func aTerminalWithAParentThatAsksIsUnderNeedsYou(client: String?) async throws {
-        #expect(try await groups(Self.child(client: client)) == [.needsYou, .needsYou])
+    func aTerminalWithAParentThatAsksIsFirstAndCounts(client: String?) async throws {
+        #expect(try await listed(Self.child(client: client)) == ["counts", "disconnected.needsYou"])
     }
 
-    @Test func withoutAParentItStaysAmongTheOthers() async throws {
-        #expect(try await groups(Self.child(parent: nil)) == [nil, .others])
+    @Test func withoutAParentItIsListedButDoesNotCount() async throws {
+        #expect(try await listed(Self.child(parent: nil)) == ["doesn't count", "disconnected.needsYou"])
     }
 
-    @Test func oneThatDoesNotAskStaysAmongTheOthers() async throws {
-        #expect(try await groups(Self.child(asks: false)) == [nil, .others])
+    @Test func oneThatDoesNotAskIsNotPromoted() async throws {
+        #expect(try await listed(Self.child(asks: false)) == ["doesn't count", "disconnected.running"])
     }
 
     @Test func anEndedOneIsNotPromoted() async throws {
-        #expect(try await groups(Self.child(state: .exited(code: 1))) == [nil, .others])
+        #expect(try await listed(Self.child(state: .exited(code: 1))) == ["doesn't count", "disconnected.ended"])
     }
 
     @Test func oneOfAnUnknownKindIsNotPromoted() async throws {
-        #expect(try await groups(Self.child(kind: .unknown("canvas"))) == [nil, .others])
-        #expect(try await groups(Self.child(state: .unknown("paused"))) == [nil, .others])
+        #expect(try await listed(Self.child(kind: .unknown("canvas"))).first == "doesn't count")
+        #expect(try await listed(Self.child(state: .unknown("paused"))).first == "doesn't count")
     }
 }
 
@@ -267,98 +340,29 @@ struct RemoteTerminalNamedAgentGroupTests {
     private typealias F = RemoteRegistryFixture
     private typealias A = RemoteNamedAgentTests
 
-    /// Pin/id → its group without Show All, on servers of this Mac's.
-    private func groups(_ lists: [String: [TerminalInfo]], openTabs: [OpenRemoteTab] = [], showAll: Bool = false) async -> [String: RemoteTerminalPopoverGroup] {
-        let f = F(servers: [F.gordon, F.joe])
+    private func listed(_ list: [TerminalInfo]) async -> [RemoteTerminalRegistry.Listed] {
+        let f = F()
         defer { f.tearDown() }
-        f.openTabs = openTabs
-        for pin in ["aa11", "bb22"] {
-            f.device(pin: pin)
-            f.terminals(lists[pin] ?? [], pin: pin)
-        }
+        f.device()
+        f.terminals(list)
         let registry = f.registry()
-        await registry.refresh(pins: ["aa11", "bb22"])
+        await registry.refresh(pins: ["aa11"])
         defer { registry.stop() }
-        return Dictionary(uniqueKeysWithValues: registry.listed().compactMap { entry in
-            RemoteTerminalGroups.popoverGroup(entry.terminal, group: entry.group, showAll: showAll, disconnected: entry.isDisconnected,
-                                              endedAgent: entry.isListedEndedAgent).map { ("\(entry.server.pin)/\(entry.terminal.id)", $0) }
-        })
+        return registry.listed()
     }
 
-    @Test func aRunningAgentIsUnderAgentsWithoutShowAll() async {
+    @Test func aRunningAgentCounts() async {
         var unknown = A.agent("odd", name: "Odd")
         unknown.kind = .unknown("canvas")
-        #expect(await groups(["aa11": [A.agent(), A.agent("plain", name: nil), A.agent("joe", mine: false), unknown]]) == ["aa11/a1": .agents])
+        let all = await listed([A.agent(), A.agent("plain", name: nil), A.agent("joe", mine: false), unknown])
+        #expect(all.count == 4)
+        #expect(all.filter(\.group.isActive).map(\.terminal.id) == ["a1"])
     }
 
-    @Test func anAgentThatAsksIsUnderNeedsYou() async {
-        #expect(await groups(["aa11": [A.agent(attention: TerminalAttention(level: .approval))]]) == ["aa11/a1": .needsYou])
-    }
-
-    @Test func agentsComeBeforeDisconnected() {
-        #expect(RemoteTerminalPopoverGroup.allCases == [.needsYou, .agents, .disconnected, .running, .ended, .others])
-        #expect(RemoteTerminalPopoverGroup.allCases.sorted() == RemoteTerminalPopoverGroup.allCases)
-    }
-
-    /// Counted from its last output, else its start; what it last asked is over.
-    @Test func anEndedAgentIsUnderAgentsForADay() async {
-        let ended = TerminalState.exited(code: 1)
-        let day: TimeInterval = 24 * 60 * 60
-        let list = [
-            A.agent("fresh", name: "A", state: ended, created: -9 * day, lastOutput: 60 - day, attention: TerminalAttention(level: .question)),
-            A.agent("old", name: "B", state: ended, created: -9 * day, lastOutput: -day),
-            A.agent("silent", name: "C", state: ended, created: 60 - day, lastOutput: nil),
-            A.agent("silent-old", name: "D", state: ended, created: -day, lastOutput: nil),
-        ]
-        #expect(await groups(["aa11": list]) == ["aa11/fresh": .agents, "aa11/silent": .agents])
-        #expect(await groups(["aa11": list], showAll: true)
-            == ["aa11/fresh": .agents, "aa11/silent": .agents, "aa11/old": .others, "aa11/silent-old": .others])
-    }
-
-    /// With a Belfry that says when it ended, whatever it printed since.
-    @Test func theDayCountsFromTheEnd() async {
-        let ended = TerminalState.exited(code: 0)
-        let day: TimeInterval = 24 * 60 * 60
-        let list = [
-            A.agent("fresh", name: "A", state: ended, created: -9 * day, lastOutput: -8 * day, ended: 60 - day),
-            A.agent("old", name: "B", state: ended, created: -9 * day, lastOutput: -10, ended: -day),
-        ]
-        #expect(await groups(["aa11": list]) == ["aa11/fresh": .agents])
-    }
-
-    @Test func aSilentAgentThatJustEndedStays() async {
-        let silent = A.agent(state: .exited(code: 0), created: -999_999, lastOutput: nil, ended: -10)
-        #expect(await groups(["aa11": [silent]]) == ["aa11/a1": .agents])
-    }
-
-    @Test func withoutAnEndTheLastOutputCounts() async {
-        let day: TimeInterval = 24 * 60 * 60
-        let printed = A.agent("a1", state: .exited(code: 0), created: -9 * day, lastOutput: 60 - day)
-        let old = A.agent("a2", name: "B", state: .exited(code: 0), created: -9 * day, lastOutput: -day)
-        #expect(await groups(["aa11": [printed, old]]) == ["aa11/a1": .agents])
-    }
-
-    @Test func aRunningOneWithAnEndIsStillRunning() async {
-        let day: TimeInterval = 24 * 60 * 60
-        let agent = A.agent(attention: TerminalAttention(level: .question), ended: -9 * day)
-        #expect(await groups(["aa11": [agent]]) == ["aa11/a1": .needsYou])
-    }
-
-    @Test func anEndedAgentWithATabHereStays() async {
-        let old = A.agent("old", state: .exited(code: 0), created: -999_999, lastOutput: -888_888)
-        let tab = OpenRemoteTab(pin: "aa11", terminalID: "old", tabID: UUID(), isController: false)
-        #expect(await groups(["aa11": [old, A.agent()]], openTabs: [tab]) == ["aa11/old": .agents, "aa11/a1": .agents])
-    }
-
-    @Test(arguments: [TerminalState.running, .exited(code: 0)])
-    func aNewerOneOfTheSameNameHidesTheEndedOne(newer: TerminalState) async {
-        let ended = A.agent("old", state: .exited(code: 0), created: -7200, lastOutput: -10)
-        #expect(await groups(["aa11": [ended, A.agent("new", state: newer, created: -60, lastOutput: -30)]]) == ["aa11/new": .agents])
-        #expect(await groups(["aa11": [ended, A.agent("new", name: "aws", state: newer)]]).count == 2, "names keep their case")
-    }
-
-    @Test func theSameNameOnAnotherServerDoesNot() async {
-        let ended = A.agent("old", state: .exited(code: 0), created: -7200)
-        #expect(await groups(["aa11": [ended], "bb22": [A.agent("new", created: -60)]]) == ["aa11/old": .agents, "bb22/new": .agents])
+    /// However long ago, and also when a new one has its name.
+    @Test func anEndedAgentStaysListedAndAsksForNothing() async {
+        let ended = A.agent("old", state: .exited(code: 1), created: -999_999, lastOutput: -888_888, attention: TerminalAttention(level: .question), ended: -888_888)
+        let all = await listed([ended, A.agent("new", attention: TerminalAttention(level: .approval))])
+        #expect(Dictionary(uniqueKeysWithValues: all.map { ($0.terminal.id, place($0)) }) == ["old": "disconnected.ended", "new": "disconnected.needsYou"])
     }
 }

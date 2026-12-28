@@ -773,6 +773,9 @@ server that has rows; the section header shows the server's name and state (*Con
 reachable · last seen 2:14 PM*, *Sign in required* [Sign In…]). With one server the header is
 still shown, because the name appears nowhere else in the row.
 
+**Replaced by #1336:** the list has two sections over all servers, Connected and Disconnected, and no
+Show All. The rest of this part describes the list before that.
+
 Groups inside a server, each shown only when it has rows:
 
 1. **Needs You**: attention is not `none`.

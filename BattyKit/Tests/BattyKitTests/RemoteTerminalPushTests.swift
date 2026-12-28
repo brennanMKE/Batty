@@ -635,11 +635,6 @@ struct RemoteTerminalPushTests {
         s.clockOffset = 3599
         await s.push([ended, Self.agent("a2", asks: true)])
         #expect(s.registry.listed().allSatisfy { $0.clockOffset == 3600 })
-        // It ended 10 minutes ago there, so 23 hours and 51 minutes later it is over.
-        s.f.now += 24 * 3600 - 600 + 30
-        #expect(s.registry.listed().first { $0.terminal.id == "a1" }?.isListedEndedAgent == false)
-        s.f.now -= 60
-        #expect(s.registry.listed().first { $0.terminal.id == "a1" }?.isListedEndedAgent == true)
     }
 
     @Test func anEndErrorGoesWithTheTimer() async {

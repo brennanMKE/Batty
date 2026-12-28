@@ -96,24 +96,183 @@ struct RemoteTerminalListModelTests {
                      tags: tags, lastInputAt: lastInput.map { now.addingTimeInterval($0) })
     }
 
-    private func loaded(_ f: RemoteRegistryFixture, _ model: RemoteTerminalListModel, _ list: [TerminalInfo], showAll: Bool = false) async -> [RemoteTerminalListModel.Row] {
+    private func loaded(_ f: RemoteRegistryFixture, _ model: RemoteTerminalListModel, _ list: [TerminalInfo]) async -> [RemoteTerminalListModel.Row] {
         f.device()
         f.terminals(list)
         await model.registry.refresh(pins: f.servers.map(\.pin))
-        return model.sections(showAll: showAll).flatMap { $0.groups.flatMap(\.rows) }
+        return model.content().rows
     }
 
-    @Test func rowsComeFromTheRegistryGrouped() async {
+    @Test func rowsComeFromTheRegistryInTheirSection() async {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        f.openTabs = [OpenRemoteTab(pin: "aa11", terminalID: "tabbed", tabID: UUID(), isController: true)]
+        let model = model(f)
+        _ = await loaded(f, model, [Self.terminal("t1"), Self.terminal("o", creator: .device(name: "Joe", keyHash: "dd44")), Self.terminal("tabbed")])
+        #expect(model.content().servers.isEmpty)
+        #expect(model.content().sections.map(\.section) == [.connected, .disconnected])
+        #expect(model.content().sections.map { $0.rows.map(\.terminalID) } == [["tabbed"], ["o", "t1"]])
+        #expect(model.content().rows.map(\.isDisconnected) == [false, false, true], "only an own free one offers Reconnect")
+        f.openTabs = []
+        #expect(model.content().sections.map(\.section) == [.disconnected], "a section without rows isn't there")
+    }
+
+    /// Needs the user, running, ended; by name within each, over all servers.
+    @Test func needsYouThenRunningThenEndedThenName() async {
+        let f = RemoteRegistryFixture(servers: [RemoteRegistryFixture.gordon, RemoteRegistryFixture.joe])
+        defer { f.tearDown() }
+        func terminal(_ id: String, _ name: String, state: TerminalState = .running, asks: Bool = false, lastOutput: TimeInterval = -60) -> TerminalInfo {
+            var terminal = Self.terminal(id, state: state, lastOutput: lastOutput)
+            terminal.title = name
+            terminal.attention = TerminalAttention(level: asks ? .question : .none)
+            return terminal
+        }
+        f.device(pin: "bb22")
+        f.terminals([terminal("6", "Same"), terminal("7", "agent 9", lastOutput: -1), terminal("8", "alpha", state: .exited(code: 0))], pin: "bb22")
+        let rows = await loaded(f, model(f), [
+            terminal("1", "Agent 10", lastOutput: -900), terminal("2", "zebra", asks: true), terminal("3", "Bravo", state: .exited(code: 0)),
+            terminal("5", "Same"), terminal("4", "Same"),
+        ])
+        #expect(rows.map(\.id) == ["aa11/2", "bb22/7", "aa11/1", "aa11/4", "aa11/5", "bb22/6", "bb22/8", "aa11/3"])
+        #expect(rows.map(\.isEnded) == [false, false, false, false, false, false, true, true])
+    }
+
+    @Test(arguments: [true, false])
+    func severalServersNameTheirRows(isSeveral: Bool) async throws {
+        let f = RemoteRegistryFixture(servers: isSeveral ? [RemoteRegistryFixture.gordon, RemoteRegistryFixture.joe] : [RemoteRegistryFixture.gordon])
+        defer { f.tearDown() }
+        var bare = Self.terminal("bare")
+        (bare.workingDirectory, bare.command) = (nil, nil)
+        // The other one has none.
+        f.terminals([], pin: "bb22")
+        let rows = await loaded(f, model(f), [Self.terminal("t1"), bare])
+        #expect(rows.first { $0.terminalID == "t1" }?.detailLine == (isSeveral ? "gordon · /src · make" : "/src · make"))
+        #expect(rows.first { $0.terminalID == "bare" }?.detailLine == (isSeveral ? "gordon" : nil))
+    }
+
+    /// Own and not, disconnected, held, started from another terminal, an agent, and not confirmed by the server.
+    @Test func aTerminalThatAsksSaysSoFirst() async throws {
         let f = RemoteRegistryFixture()
         defer { f.tearDown() }
         let model = model(f)
-        let rows = await loaded(f, model, [Self.terminal("t1"), Self.terminal("o", creator: .device(name: "Joe", keyHash: "dd44"))])
-        #expect(rows.map(\.terminalID) == ["t1"])
-        // Own, running, nobody in control, no Tab here: waiting to be reconnected.
-        #expect(rows.first?.group == .disconnected)
-        #expect(model.sections(showAll: false).first?.hiddenCount == 1)
-        let all = model.sections(showAll: true).flatMap { $0.groups.flatMap(\.rows) }
-        #expect(all.map(\.terminalID).sorted() == ["o", "t1"])
+        let asks = TerminalAttention(level: .question, reason: "push?")
+        var list = [
+            Self.terminal("own"), Self.terminal("theirs", creator: .device(name: "Joe", keyHash: "dd44")),
+            Self.terminal("held", controller: "Joe's Mac", controlledBy: .device(name: "Joe", keyHash: "dd44")),
+            Self.child(), A.agent(),
+        ]
+        for index in list.indices { list[index].attention = asks }
+        let rows = await loaded(f, model, list)
+        #expect(rows.count == 5)
+        for row in rows {
+            #expect(row.needsYou)
+            #expect(row.statusLine.hasPrefix("Needs an answer: push? · "), "\(row.statusLine)")
+            #expect(row.accessibilityLabel.contains("on gordon, Needs an answer: push?, "))
+            #expect(row.statusLine.components(separatedBy: "Needs an answer").count == 2, "once")
+        }
+        #expect(rows.first { $0.terminalID == "own" }?.statusLine.hasPrefix("Needs an answer: push? · Disconnected · ") == true)
+        #expect(rows.first { $0.terminalID == "t2" }?.statusLine.hasPrefix("Needs an answer: push? · Started from another terminal · ") == true)
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        await model.registry.refresh(pins: ["aa11"])
+        let away = model.content().rows
+        #expect(away.count == 5 && away.allSatisfy { $0.isStale && $0.statusLine.hasPrefix("Needs an answer: push? · ") && $0.statusLine.contains("checking\u{2026}") })
+        model.registry.stop()
+    }
+
+    @Test func noRowBeginsWithAgent() async {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let rows = await loaded(f, model(f), [
+            A.agent("1", name: "One", attention: TerminalAttention(level: .approval)), A.agent("2", name: "Two"), A.agent("3", name: "Three", state: .exited(code: 0)),
+        ])
+        #expect(rows.count == 3)
+        #expect(rows.allSatisfy { !$0.statusLine.hasPrefix("Agent") })
+    }
+
+    @Test func anEndedTerminalSaysWhen() async {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        var known = Self.terminal("known", state: .exited(code: 1)), theirs = Self.terminal("theirs", creator: .local(client: "kolo"), state: .exited(code: 0))
+        known.endedAt = Self.now.addingTimeInterval(-3 * 3600)
+        theirs.endedAt = known.endedAt
+        let rows = await loaded(f, model(f, now: { Self.now }), [known, theirs, Self.terminal("unknown", state: .exited(code: 1))])
+        #expect(rows.map(\.terminalID).sorted() == ["known", "theirs", "unknown"])
+        func line(_ id: String) -> String? { rows.first { $0.terminalID == id }?.statusLine }
+        #expect(line("known") == "Ended 3 hours ago (exit 1)")
+        #expect(line("theirs") == "Ended 3 hours ago (exit 0) · Started on gordon (kolo)")
+        #expect(line("unknown") == "Ended (exit 1)")
+        #expect(rows.allSatisfy { $0.isEnded })
+    }
+
+    // MARK: - The servers' lines
+
+    @Test(arguments: [true, false])
+    func aServerHasALineOnlyWhenItHasSomethingToSay(hasRows: Bool) async {
+        let f = RemoteRegistryFixture()
+        defer { f.tearDown() }
+        let model = model(f)
+        func status() -> [RemoteTerminalRegistry.ServerStatus] { model.content().servers.map(\.status) }
+        #expect(status() == [.checking], "so that the list doesn't claim to be empty")
+        _ = await loaded(f, model, hasRows ? [Self.terminal("t1")] : [])
+        #expect(status().isEmpty)
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
+        await model.registry.refresh(pins: ["aa11"])
+        #expect(status() == [.unreachable(lastSeen: f.now)])
+        f.calls.answer("terminals", pin: "aa11", with: .failure(.signInRequired(GatewaySignInNeeded(account: FakeOIDCServer.account, serverName: "gordon", recent: false, appUnavailable: false))))
+        await model.registry.refresh(pins: ["aa11"])
+        #expect(status() == [.signInRequired])
+        #expect(model.content().rows.count == (hasRows ? 1 : 0))
+        model.registry.stop()
+        // The next launch: rows that are remembered say "checking…" themselves.
+        let next = self.model(f)
+        next.registry.start()
+        #expect(next.content().servers.map(\.status) == (hasRows ? [] : [.checking]))
+        #expect(next.content().rows.map(\.status) == (hasRows ? ["checking\u{2026}"] : []))
+        await awaitTaskBounded(next.registry.launchTask)
+        next.registry.stop()
+    }
+
+    @Test func aFailedActionShowsOnAConnectedServersLine() async throws {
+        let f = RemoteRegistryFixture(servers: [RemoteRegistryFixture.gordon, RemoteRegistryFixture.joe])
+        defer { f.tearDown() }
+        let recorder = Recorder()
+        recorder.endResult = .failure(.noAddress(pin: "aa11"))
+        let model = model(f, recorder: recorder)
+        f.terminals([], pin: "bb22")
+        let row = try #require(await loaded(f, model, [Self.terminal("t1")]).first)
+        #expect(model.content().servers.isEmpty)
+        await model.perform(.endRemoteTerminal, row: row, server: row.server)
+        let line = try #require(model.content().servers.first)
+        #expect(model.content().servers.count == 1)
+        #expect(line.server == Self.gordon && line.status == .connected)
+        #expect(line.error != nil && line.error == model.error(for: "aa11"))
+        model.registry.stop()
+    }
+
+    /// The button and what it does can't disagree.
+    @Test func forgetAllEndedIsOfferedExactlyWhenItForgets() async {
+        let ended = TerminalState.exited(code: 0)
+        let cases: [([TerminalInfo], [String])] = [
+            ([Self.terminal("t1")], []), ([Self.terminal("t1", state: ended)], ["t1"]),
+            ([Self.terminal("o", creator: .device(name: "Joe", keyHash: "dd44"), state: ended)], []), ([A.agent(state: ended)], []),
+            ([Self.terminal("t1", state: ended), A.agent(state: ended), Self.terminal("t2")], ["t1"]),
+        ]
+        for (list, forgotten) in cases {
+            for permissions in [["controlOwn", "observeOthers"], []] {
+                let f = RemoteRegistryFixture()
+                defer { f.tearDown() }
+                let model = model(f)
+                f.device(permissions)
+                f.terminals(list)
+                await model.registry.refresh(pins: ["aa11"])
+                let isOffered = RemoteTerminalListModel.offersForgetAllEnded(model.content())
+                await model.registry.forgetAllEnded()
+                let forgets = f.calls.calls.compactMap { if case .forget(_, let id) = $0 { id } else { nil } }
+                #expect(forgets == (permissions.isEmpty ? [] : forgotten))
+                #expect(isOffered == !forgets.isEmpty)
+                model.registry.stop()
+            }
+        }
     }
 
     @Test func rowsSortRunningBeforeExitedNewestFirst() {
@@ -208,7 +367,7 @@ struct RemoteTerminalListModelTests {
         defer { f.tearDown() }
         let recorder = Recorder()
         let model = model(f, recorder: recorder)
-        let row = try #require(await loaded(f, model, [Self.terminal("t1", client: "agora")], showAll: true).first)
+        let row = try #require(await loaded(f, model, [Self.terminal("t1", client: "agora")]).first)
         #expect(await model.perform(.openInSplit, row: row, server: Self.gordon))
         #expect(recorder.split.first?.1 == .attach(terminalID: "t1", role: .observer))
     }
@@ -237,7 +396,7 @@ struct RemoteTerminalListModelTests {
         let model = model(f)
         f.terminals([Self.terminal("t1")])
         await model.registry.refresh(pins: ["aa11"])
-        let rows = model.sections(showAll: true).flatMap { $0.groups.flatMap(\.rows) }
+        let rows = model.content().rows
         #expect(rows.map(\.terminalID) == ["t1"])
         #expect(rows.first?.actions.isEmpty == true)
     }
@@ -338,7 +497,7 @@ struct RemoteTerminalListModelTests {
         #expect(row.status == RemoteTerminalListModel.lostPhrase(serverName: "gordon"))
         #expect(row.status == "Stopped when gordon restarted")
         #expect(row.actions == [.forget])
-        #expect(row.group == .ended)
+        #expect(row.isEnded && row.isForgottenWithAll)
         #expect(row.isLost)
     }
 
@@ -361,7 +520,6 @@ struct RemoteTerminalListModelTests {
         let recorder = Recorder()
         let model = model(f, recorder: recorder)
         let row = try #require(await loaded(f, model, [Self.terminal("t1")]).first)
-        #expect(row.group == .disconnected)
         #expect(row.isDisconnected)
         #expect(row.actions.first == .control)
         #expect(row.title(for: .control) == "Reconnect")
@@ -454,8 +612,9 @@ struct RemoteTerminalListModelTests {
         asking.attention = TerminalAttention(level: .question)
         asking.lastControlledAt = Self.now.addingTimeInterval(-7200)
         let row = try #require(await loaded(f, model(f), [asking]).first)
-        #expect(row.group == .needsYou)
+        #expect(row.needsYou)
         #expect(row.status.hasPrefix("Disconnected 2 hours ago · "))
+        #expect(row.statusLine == "Needs an answer · " + row.status)
     }
 
     @Test func theDisconnectedTimeMovesWithEachRefresh() async throws {
@@ -469,11 +628,11 @@ struct RemoteTerminalListModelTests {
 
         nonisolated final class Flag: @unchecked Sendable { var fired = false }
         let flag = Flag()
-        withObservationTracking { _ = model.sections(showAll: false) } onChange: { flag.fired = true }
+        withObservationTracking { _ = model.content() } onChange: { flag.fired = true }
         f.now = Self.now.addingTimeInterval(60)
         await model.registry.refresh(pins: ["aa11"])
         #expect(flag.fired, "the same terminals, answered later, still redraw the open list")
-        let later = model.sections(showAll: false).first?.groups.first?.rows.first
+        let later = model.content().rows.first
         #expect(later?.status.hasPrefix("Disconnected 2 minutes ago · ") == true)
         model.registry.stop()
     }
@@ -482,7 +641,7 @@ struct RemoteTerminalListModelTests {
         var terminal = Self.terminal("t1", creator: .local(client: "batty"), lastOutput: -300)
         terminal.lastControlledAt = Self.now.addingTimeInterval(-7200)
         func lines(isStale: Bool) -> [String] {
-            RemoteTerminalListModel.row(terminal, server: Self.gordon, access: access(["controlOwn"]), open: [], group: .disconnected,
+            RemoteTerminalListModel.row(terminal, server: Self.gordon, access: access(["controlOwn"]), open: [],
                                         isStale: isStale, disconnected: true, projectName: "Website", now: Self.now)
                 .tooltip.components(separatedBy: "\n")
         }
@@ -494,7 +653,7 @@ struct RemoteTerminalListModelTests {
     @Test func disconnectedTooltipCarriesIDTagsClientSize() {
         let row = RemoteTerminalListModel.row(
             Self.terminal("t9", labels: ["batty.name": "build"], tags: ["project.site", "ci"], lastInput: -60),
-            server: Self.gordon, access: access(["controlOwn"]), open: [], group: .disconnected, disconnected: true, now: Self.now)
+            server: Self.gordon, access: access(["controlOwn"]), open: [], disconnected: true, now: Self.now)
         let lines = row.tooltip.components(separatedBy: "\n")
         #expect(lines.contains("Title: zsh"))
         #expect(lines.contains("ID: t9"))
@@ -529,8 +688,8 @@ struct RemoteTerminalListModelTests {
         RemoteTerminalStartedFromMineGroupTests.child(asks: asks, mine: mine, state: state, parent: parent)
     }
 
-    /// Its row, listed under Show All, after its action `action` ran.
-    private func performed(_ action: RemoteTerminalListModel.Action, on info: TerminalInfo, showAll: Bool = true) async throws -> (Recorder, RemoteTerminalListModel.Row) {
+    /// Its row after its action `action` ran.
+    private func performed(_ action: RemoteTerminalListModel.Action, on info: TerminalInfo) async throws -> (Recorder, RemoteTerminalListModel.Row) {
         let f = RemoteRegistryFixture()
         defer { f.tearDown() }
         let recorder = Recorder()
@@ -538,7 +697,7 @@ struct RemoteTerminalListModelTests {
         f.device(["controlOwn", "observeOthers"])
         f.terminals([info])
         await model.registry.refresh(pins: ["aa11"])
-        let row = try #require(model.sections(showAll: showAll).first?.groups.first?.rows.first)
+        let row = try #require(model.content().rows.first)
         #expect(row.actions.contains(action))
         #expect(await model.perform(action, row: row, server: Self.gordon))
         model.registry.stop()
@@ -546,8 +705,8 @@ struct RemoteTerminalListModelTests {
     }
 
     @Test func itsRowOffersObserveFirstAndNeverControl() async throws {
-        let (_, row) = try await performed(.observe, on: Self.child(), showAll: false)
-        #expect(row.group == .needsYou)
+        let (_, row) = try await performed(.observe, on: Self.child())
+        #expect(row.needsYou)
         #expect(row.actions == [.observe, .openInSplit, .endRemoteTerminal])
         #expect(row.title(for: .observe) == "Observe")
     }
@@ -555,11 +714,11 @@ struct RemoteTerminalListModelTests {
     @Test func itsRowSaysItWasStartedFromAnotherTerminal() async throws {
         let (_, row) = try await performed(.observe, on: Self.child())
         #expect(row.creator == "Started from another terminal")
-        #expect(row.statusLine == "Started from another terminal · " + row.status)
+        #expect(row.statusLine == "Needs an answer · Started from another terminal · " + row.status)
         #expect(row.accessibilityLabel.hasSuffix(", Started from another terminal"))
         let (_, others) = try await performed(.observe, on: Self.child(mine: false))
         #expect(others.creator == "Started from Joe")
-        #expect(others.statusLine == others.status + " · Started from Joe")
+        #expect(others.statusLine == "Needs an answer · " + others.status + " · Started from Joe")
         let (_, plain) = try await performed(.observe, on: Self.child(parent: nil))
         #expect(plain.creator == nil)
     }
@@ -585,13 +744,13 @@ struct RemoteTerminalListModelTests {
         var info = Self.child()
         info.labels = [RemoteAgentLabels.agentKey: "Brennan", RemoteAgentLabels.nameKey: "deploy"]
         info.controllerPolicy = policy
-        let (_, row) = try await performed(.observe, on: info, showAll: false)
+        let (_, row) = try await performed(.observe, on: info)
         #expect(row.name == "deploy")
-        #expect(row.statusLine.hasPrefix("Started from another terminal · No one in control · Not open here"))
+        #expect(row.statusLine.hasPrefix("Needs an answer · Started from another terminal · No one in control · Not open here"))
         #expect(!row.accessibilityLabel.contains("Brennan"))
         #expect(row.actions == [.observe, .openInSplit, .endRemoteTerminal])
         info.controller = "MacBook Pro"
-        let (_, held) = try await performed(.observe, on: info, showAll: false)
+        let (_, held) = try await performed(.observe, on: info)
         #expect(held.status.hasPrefix("Controlled from MacBook Pro"))
     }
 
@@ -623,9 +782,9 @@ struct RemoteTerminalListModelTests {
         #expect(recorder.agreed == [false])
     }
 
-    @Test func underShowAllItOpensTheSameWay() async throws {
+    @Test func oneThatDoesNotAskOpensTheSameWay() async throws {
         let (recorder, row) = try await performed(.observe, on: Self.child(asks: false))
-        #expect(row.group == .others)
+        #expect(!row.needsYou)
         #expect(recorder.opened.map(\.1) == [.attach(terminalID: "t2", role: .observer)])
         #expect(recorder.agreed == [true])
     }
@@ -634,8 +793,8 @@ struct RemoteTerminalListModelTests {
 
     private typealias A = RemoteNamedAgentTests
 
-    private func agentRow(_ info: TerminalInfo, open: [OpenRemoteTab] = [], group: RemoteTerminalPopoverGroup = .agents, isStale: Bool = false) -> RemoteTerminalListModel.Row {
-        RemoteTerminalListModel.row(info, server: Self.gordon, access: access(["controlOwn"]), open: open, group: group, isStale: isStale, now: Self.now)
+    private func agentRow(_ info: TerminalInfo, open: [OpenRemoteTab] = [], needsYou: Bool = false, isStale: Bool = false) -> RemoteTerminalListModel.Row {
+        RemoteTerminalListModel.row(info, server: Self.gordon, access: access(["controlOwn"]), open: open, needsYou: needsYou, isStale: isStale, now: Self.now)
     }
 
     @Test func anAgentsRowLeadsWithItsName() {
@@ -677,22 +836,22 @@ struct RemoteTerminalListModelTests {
         #expect(agentRow(A.agent(ended: -60)).statusLine == "Running · last output 12 minutes ago", "the state says whether it ended")
         var other = Self.terminal("t1", state: .exited(code: 1), lastOutput: -720)
         other.endedAt = Self.now.addingTimeInterval(-60)
-        let plain = agentRow(other, group: .ended)
-        #expect(plain.status == "Ended (exit 1)")
+        let plain = agentRow(other)
+        #expect(plain.status == "Ended 1 minute ago (exit 1)")
         #expect(!plain.tooltip.contains("Last output:"))
     }
 
     @Test(arguments: [(AttentionLevel.question, "Needs an answer"), (.approval, "Needs approval"), (.review, "Ready for review")])
     func eachAttentionLevelHasItsWords(level: AttentionLevel, words: String) {
-        #expect(agentRow(A.agent(attention: TerminalAttention(level: level)), group: .needsYou).statusLine
-            == "Agent · \(words) · last output 12 minutes ago")
+        #expect(agentRow(A.agent(attention: TerminalAttention(level: level)), needsYou: true).statusLine
+            == "\(words) · last output 12 minutes ago")
         let reasoned = A.agent(attention: TerminalAttention(level: level, reason: "push to \u{202E}main?"))
-        #expect(agentRow(reasoned, group: .needsYou).statusLine == "Agent · \(words): push to main? · last output 12 minutes ago")
+        #expect(agentRow(reasoned, needsYou: true).statusLine == "\(words): push to main? · last output 12 minutes ago")
     }
 
     @Test func anUnknownLevelNeedsYou() {
-        #expect(agentRow(A.agent(attention: TerminalAttention(level: .unknown("urgent"))), group: .needsYou).statusLine
-            == "Agent · Needs you · last output 12 minutes ago")
+        #expect(agentRow(A.agent(attention: TerminalAttention(level: .unknown("urgent"))), needsYou: true).statusLine
+            == "Needs you · last output 12 minutes ago")
     }
 
     private static func reporting(_ body: String, schema: String = RemoteAgentStatus.schema, lastOutput: TimeInterval? = -120, state: TerminalState = .running,
@@ -722,8 +881,8 @@ struct RemoteTerminalListModelTests {
     }
 
     @Test func attentionWinsOverBusy() {
-        let row = agentRow(Self.reporting(Self.busy(-300), attention: TerminalAttention(level: .approval)), group: .needsYou)
-        #expect(row.statusLine == "Agent · Needs approval · last output 2 minutes ago")
+        let row = agentRow(Self.reporting(Self.busy(-300), attention: TerminalAttention(level: .approval)), needsYou: true)
+        #expect(row.statusLine == "Needs approval · last output 2 minutes ago")
         #expect(!row.tooltip.contains("reports"))
     }
 
@@ -747,7 +906,7 @@ struct RemoteTerminalListModelTests {
     @Test func aStatusChangesNoOtherRow() {
         var unnamed = Self.reporting(Self.busy(-300))
         unnamed.labels[RemoteNamedAgent.label] = nil
-        let row = agentRow(unnamed, group: .others)
+        let row = agentRow(unnamed)
         #expect(!row.statusLine.contains("Busy") && !row.tooltip.contains("reports"))
         let away = agentRow(Self.reporting(Self.busy(-300)), isStale: true)
         #expect(away.status == "checking\u{2026}")
@@ -773,29 +932,29 @@ struct RemoteTerminalListModelTests {
     @Test func itsDescriptionAndReasonStayOnePart() {
         var info = A.agent(attention: TerminalAttention(level: .question, reason: "why?\u{2028}You control \u{B7} now"))
         info.description = "build \u{B7} You control"
-        let row = agentRow(info, group: .needsYou)
+        let row = agentRow(info, needsYou: true)
         #expect(row.detail == "/Developer/AWS · build - You control")
-        #expect(row.accessibilityLabel == "AWS, /Developer/AWS, build - You control, on gordon, Agent, Needs an answer: why? You control - now, last output 12 minutes ago, Started from another terminal")
+        #expect(row.accessibilityLabel == "AWS, /Developer/AWS, build - You control, on gordon, Needs an answer: why? You control - now, last output 12 minutes ago, Started from another terminal")
         #expect(row.tooltip.components(separatedBy: "\n").first == row.statusLine)
     }
 
-    /// Rows that ask keep their places too, whichever printed last. Without an agent the newest is first, as before.
-    @Test func agentsThatAskKeepTheirPlaces() async {
+    /// Whichever printed last.
+    @Test func rowsKeepTheirPlacesWhateverTheyPrint() async {
         let f = RemoteRegistryFixture()
         defer { f.tearDown() }
         let model = model(f)
-        let asks = TerminalAttention(level: .question)
-        for (aws, web) in [(-1.0, -900.0), (-900.0, -1.0)] {
-            let rows = await loaded(f, model, [A.agent("1", name: "Website", lastOutput: web, attention: asks), A.agent("2", lastOutput: aws, attention: asks)])
-            #expect(rows.map(\.name) == ["AWS", "Website"])
-            #expect(rows.allSatisfy { $0.group == .needsYou })
-            let others = await loaded(f, model, [A.agent("1", name: nil, lastOutput: web, attention: asks), A.agent("2", name: nil, lastOutput: aws, attention: asks)])
-            #expect(others.map(\.terminalID) == (aws > web ? ["2", "1"] : ["1", "2"]))
+        for attention in [TerminalAttention.none, TerminalAttention(level: .question)] {
+            for (aws, web) in [(-1.0, -900.0), (-900.0, -1.0)] {
+                let rows = await loaded(f, model, [A.agent("1", name: "Website", lastOutput: web, attention: attention), A.agent("2", lastOutput: aws, attention: attention)])
+                #expect(rows.map(\.name) == ["AWS", "Website"])
+                let others = await loaded(f, model, [A.agent("1", name: nil, lastOutput: web, attention: attention), A.agent("2", name: nil, lastOutput: aws, attention: attention)])
+                #expect(others.map(\.terminalID) == ["1", "2"])
+            }
         }
         model.registry.stop()
     }
 
-    /// Also how long an agent is busy, and the day after its end.
+    /// Also how long an agent is busy.
     @Test func agesGoOnWithoutANewList() async throws {
         let f = RemoteRegistryFixture()
         defer { f.tearDown() }
@@ -809,12 +968,12 @@ struct RemoteTerminalListModelTests {
         try #require(await f.clock.waitForSleepers(1))
         nonisolated final class Flag: @unchecked Sendable { var fired = false }
         let flag = Flag()
-        withObservationTracking { _ = model.sections(showAll: false) } onChange: { flag.fired = true }
+        withObservationTracking { _ = model.content() } onChange: { flag.fired = true }
         f.now = Self.now.addingTimeInterval(600)
         #expect(await f.clock.advance(by: .seconds(15)) == 1)
         try #require(await f.clock.waitForSleepers(1))
         #expect(flag.fired)
-        #expect(model.sections(showAll: false).flatMap(\.groups).flatMap(\.rows).map(\.statusLine) == ["Running · last output 12 minutes ago"])
+        #expect(model.content().rows.map(\.statusLine) == ["Running · last output 12 minutes ago", "Ended 1 day ago (exit 0)"])
         #expect(f.calls.calls.count == calls)
         open.cancel()
         #expect(await awaitTaskBounded(open))
@@ -831,11 +990,10 @@ struct RemoteTerminalListModelTests {
         ])
         #expect(rows.map(\.name) == ["Agent 9", "agent 10", "Twin", "Twin", "Website", "AAA"])
         #expect(rows.map(\.terminalID) == ["3", "2", "4", "5", "1", "0"])
-        #expect(rows.allSatisfy { $0.group == .agents })
     }
 
     @Test func itsButtonIsObserve() async throws {
-        let (recorder, row) = try await performed(try #require(agentRow(A.agent()).actions.first), on: A.agent(), showAll: false)
+        let (recorder, row) = try await performed(try #require(agentRow(A.agent()).actions.first), on: A.agent())
         #expect(row.primaryAccessibilityLabel == "Observe AWS on gordon")
         #expect(recorder.opened.map(\.1) == [.attach(terminalID: "a1", role: .observer)])
         #expect(recorder.agreed == [true])
@@ -844,12 +1002,12 @@ struct RemoteTerminalListModelTests {
     }
 
     @Test func anAgentOffersControlInTheMenuNotOnTheButton() async throws {
-        let (recorder, row) = try await performed(.control, on: A.agent(), showAll: false)
+        let (recorder, row) = try await performed(.control, on: A.agent())
         #expect(row.actions == [.observe, .control, .openInBackground, .openInSplit, .endRemoteTerminal])
         #expect(row.actions.map(row.title(for:)) == ["Observe", "Control", "Open in Background", "Open in Split", "End Remote Terminal\u{2026}"])
         #expect(recorder.opened.map(\.1) == [.attach(terminalID: "a1", role: .controller)])
         #expect(recorder.agreed == [true], "so the Tab asks before it takes control")
-        #expect(agentRow(A.agent(attention: TerminalAttention(level: .question)), group: .needsYou).actions.first == .observe)
+        #expect(agentRow(A.agent(attention: TerminalAttention(level: .question)), needsYou: true).actions.first == .observe)
     }
 
     private static let watchOnly: [RemoteTerminalListModel.Action] = [.observe, .openInBackground, .openInSplit, .endRemoteTerminal]
@@ -903,7 +1061,6 @@ struct RemoteTerminalListModelTests {
 
     @Test func aTerminalWithoutTheLabelReadsAsBefore() async throws {
         let (_, row) = try await performed(.observe, on: A.agent(name: nil))
-        #expect(row.group == .others)
         #expect(row.agentName == nil)
         #expect(row.name == "deploy")
         #expect(row.detail == "claude: AWS")
@@ -917,10 +1074,10 @@ struct RemoteTerminalListModelTests {
         _ = await loaded(f, model, [Self.terminal("t1"), A.agent()])
         let agent = A.agent(state: .exited(code: 0))
         _ = await loaded(f, model, [Self.terminal("t1"), agent])
-        #expect(model.sections(showAll: true).flatMap(\.groups).flatMap(\.rows).contains { $0.actions.contains(.forget) })
-        #expect(!RemoteTerminalListModel.offersForgetAllEnded(model.sections(showAll: true)))
+        #expect(model.content().rows.contains { $0.actions.contains(.forget) })
+        #expect(!RemoteTerminalListModel.offersForgetAllEnded(model.content()))
         _ = await loaded(f, model, [Self.terminal("t1", state: .exited(code: 0)), agent])
-        #expect(RemoteTerminalListModel.offersForgetAllEnded(model.sections(showAll: false)))
+        #expect(RemoteTerminalListModel.offersForgetAllEnded(model.content()))
     }
 
     @Test func anAwayServerKeepsItsAgentsDimmed() async throws {
@@ -930,9 +1087,8 @@ struct RemoteTerminalListModelTests {
         _ = await loaded(f, model, [A.agent(attention: TerminalAttention(level: .question)), A.agent("a2", name: "Lint")])
         f.calls.answer("terminals", pin: "aa11", with: .failure(.noAddress(pin: "aa11")))
         await model.registry.refresh(pins: ["aa11"])
-        let section = try #require(model.sections(showAll: false).first)
-        #expect(section.status == .unreachable(lastSeen: f.now))
-        let rows = section.groups.flatMap(\.rows)
+        #expect(model.content().servers.map(\.status) == [.unreachable(lastSeen: f.now)])
+        let rows = model.content().rows
         #expect(rows.map(\.name) == ["AWS", "Lint"])
         #expect(rows.allSatisfy { $0.isStale && $0.status == "checking\u{2026}" })
         model.registry.stop()
@@ -962,7 +1118,7 @@ struct RemoteTerminalListModelTests {
 
         for window in [other, f.window] {
             let model = RemoteTerminalListModel.live(store: f.store, window: window)
-            let row = try #require(model.sections(showAll: true).flatMap(\.groups).flatMap(\.rows).first { $0.openTabID == open.id })
+            let row = try #require(model.content().rows.first { $0.openTabID == open.id })
             #expect(await model.perform(.showTab, row: row, server: server))
             #expect(pane.activeTabID == open.id)
             #expect(activated == (window === other ? [] : [other.id]))

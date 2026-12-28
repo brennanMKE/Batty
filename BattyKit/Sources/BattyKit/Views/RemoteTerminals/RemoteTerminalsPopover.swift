@@ -3,28 +3,37 @@
 import AppKit
 import SwiftUI
 
-/// The Remote Terminals toolbar item's popover: a section per server, its
-/// terminals grouped, a field that filters them, and New Remote Terminal,
-/// Show All and Forget All Ended below. Refreshes every paired server while open.
+/// The Remote Terminals toolbar item's popover: a field that searches, a line
+/// for each server with something to say, the terminals of all servers in a
+/// Connected and a Disconnected section, and New Remote Terminal and Forget All
+/// Ended below. Refreshes every paired server while open.
 struct RemoteTerminalsPopover: View {
+    typealias Selection = RemoteTerminalListCursor.Selection
+
     let store: AppStateStore
     let windowRuntime: WindowRuntime
     let onDismiss: () -> Void
 
     @State private var model: RemoteTerminalListModel
-    @State private var showAll = false
     @State private var filter = ""
-    @State private var filterRequest = FilterFocusRequest()
-    /// The key of a row. One that isn't listed any more counts as none.
-    @State private var selection: String?
+    /// Read through `RemoteTerminalListCursor.current`: one that doesn't show counts as none.
+    @State private var selection: Selection?
+    @State private var drawn = DrawnSelection()
     /// A second Return can come before the first one's Tab is there.
     @State private var isOpening = false
     @FocusState private var focus: RemoteTerminalsKey.Focus?
+    /// Only the user's clicks and keys write these two.
+    @AppStorage(SettingsPreference.remoteTerminalsConnectedCollapsedKey) private var isConnectedCollapsed = false
+    @AppStorage(SettingsPreference.remoteTerminalsDisconnectedCollapsedKey) private var isDisconnectedCollapsed = false
+    @Environment(\.pickerTypeAhead) private var typeAhead
 
     private static let openingFocus = RemoteTerminalsKey.Focus.list
 
     /// About twelve rows before the list scrolls.
     private static let listMaxHeight: CGFloat = 12 * 50
+    /// More rows are always taller than `listMaxHeight`, so nothing has to be
+    /// measured and only those in view are built.
+    private static let mostRowsBuiltAtOnce = 16
 
     init(store: AppStateStore, windowRuntime: WindowRuntime, onDismiss: @escaping () -> Void) {
         self.store = store
@@ -34,8 +43,10 @@ struct RemoteTerminalsPopover: View {
     }
 
     var body: some View {
-        let all = model.sections(showAll: showAll)
+        let all = model.content()
         let shown = RemoteTerminalFilter.apply(filter, to: all)
+        let cursor = cursor(shown)
+        let selected = cursor.current(selection)
         VStack(alignment: .leading, spacing: 8) {
             Text("Remote Terminals")
                 .font(.headline)
@@ -44,38 +55,37 @@ struct RemoteTerminalsPopover: View {
             }
             // Beside the field, not around it: SwiftUI hands a key that a focused
             // view doesn't use to the views around it, and here Delete forgets.
-            list(shown, all: all)
-                .remoteTerminalsListKeys($focus) { key in
-                    // Right after ⌘F the list still gets the keys. A Delete is then meant for the field.
-                    if filterRequest.isAwaited, key == .forget || key == .end { return .handled }
-                    return perform(key)
-                }
+            list(shown, cursor: cursor, selected: selected)
+                .remoteTerminalsListKeys($focus, perform: perform)
             Divider()
             footer(all)
         }
         .padding(14)
         .frame(width: 420)
         .background(filterShortcut)
-        .takesTypeAhead(popover: .remoteTerminals, in: { store.nsWindow(for: windowRuntime.id) }, when: focus == Self.openingFocus)
+        .takesTypeAhead(popover: .remoteTerminals, in: { store.nsWindow(for: windowRuntime.id) }, when: focus == Self.openingFocus,
+                        search: TypeAheadSearch(isOffered: { offersFilter(model.content()) }, focus: { focus = .filter }))
         .onAppear { focus = Self.openingFocus }
-        .onChange(of: focus) { filterRequest.isAwaited = false }
+        .onChange(of: selected, initial: true) { drawn.selection = selected }
         .task { await model.registry.refreshWhileOpen() }
         .task { await model.keepAgesCurrent() }
     }
 
-    // MARK: - The filter
+    // MARK: - The search
+
+    private var isSearching: Bool { !RemoteTerminalFilter.words(filter).isEmpty }
 
     /// Also while it has the focus: a refresh that empties the list must not
     /// take the keyboard away.
-    private func offersFilter(_ all: [RemoteTerminalListModel.Section]) -> Bool {
-        !filter.isEmpty || focus == .filter || all.contains { !$0.groups.isEmpty }
+    private func offersFilter(_ all: RemoteTerminalListModel.Content) -> Bool {
+        !filter.isEmpty || focus == .filter || !all.sections.isEmpty
     }
 
     private var filterField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("Filter terminals", text: Binding(get: { filter }, set: { setFilter($0) }))
+            TextField("Search terminals", text: Binding(get: { filter }, set: { setFilter($0) }))
                 .textFieldStyle(.plain)
                 .focused($focus, equals: .filter)
                 .onKeyPressUnlessComposing(phases: [.down, .repeat]) { press in
@@ -84,7 +94,7 @@ struct RemoteTerminalsPopover: View {
                     // The field would end the editing with a Return it gets.
                     return .handled
                 }
-                .accessibilityLabel(Text("Filter terminals"))
+                .accessibilityLabel(Text("Search terminals"))
                 .accessibilityIdentifier("remote-terminals.filter")
             if !filter.isEmpty {
                 Button {
@@ -94,7 +104,7 @@ struct RemoteTerminalsPopover: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(Text("Clear Filter"))
+                .accessibilityLabel(Text("Clear Search"))
                 .accessibilityIdentifier("remote-terminals.filter.clear")
             }
         }
@@ -106,9 +116,10 @@ struct RemoteTerminalsPopover: View {
 
     /// Enabled also without a field, so that the chord never reaches the menu bar.
     private var filterShortcut: some View {
-        Button("Filter terminals") {
-            guard offersFilter(model.sections(showAll: showAll)) else { return }
-            filterRequest.isAwaited = true
+        Button("Search terminals") {
+            guard offersFilter(model.content()) else { return }
+            // The list has the keyboard until the next update of the view.
+            typeAhead.searches(.remoteTerminals)
             focus = .filter
         }
         .keyboardShortcut("f", modifiers: .command)
@@ -118,49 +129,83 @@ struct RemoteTerminalsPopover: View {
         .accessibilityHidden(true)
     }
 
-    /// Every change of the text, all from events. Other words select the first match.
+    /// Every change of the text, all from events. Other words select the first
+    /// match; without any the selected row stays.
     private func setFilter(_ text: String) {
         guard text != filter else { return }
         let words = RemoteTerminalFilter.words(text)
         let isOther = words != RemoteTerminalFilter.words(filter)
         filter = text
-        if isOther, !words.isEmpty { selection = currentRows().first.map { key($0.0, $0.1) } }
+        guard isOther else { return }
+        let shown = currentContent()
+        selection = words.isEmpty ? cursor(shown).selectionAfterSearch(selection) : shown.rows.first.map { .row($0.id) }
+    }
+
+    // MARK: - The sections
+
+    private func isCollapsed(_ section: RemoteTerminalSection) -> Bool {
+        switch section {
+        case .connected: isConnectedCollapsed
+        case .disconnected: isDisconnectedCollapsed
+        }
+    }
+
+    /// Of the content that shows. During a search a section with a match is open.
+    private func cursor(_ shown: RemoteTerminalListModel.Content) -> RemoteTerminalListCursor {
+        let isSearching = isSearching
+        return RemoteTerminalListCursor(
+            sections: shown.sections.map { .init(section: $0.section, rows: $0.rows.map(\.id), isCollapsed: !isSearching && isCollapsed($0.section)) },
+            isSearching: isSearching)
+    }
+
+    /// From a click or a key only.
+    private func setCollapsed(_ section: RemoteTerminalSection, _ isCollapsed: Bool) {
+        guard !isSearching, self.isCollapsed(section) != isCollapsed else { return }
+        if isCollapsed { selection = cursor(currentContent()).selection(selection, collapsing: section) }
+        switch section {
+        case .connected: isConnectedCollapsed = isCollapsed
+        case .disconnected: isDisconnectedCollapsed = isCollapsed
+        }
     }
 
     // MARK: - The list
 
     private struct ScrollTarget: Equatable {
-        var selection: String?
+        var selection: Selection?
         var words: [String]
     }
 
-    private func list(_ shown: [RemoteTerminalListModel.Section], all: [RemoteTerminalListModel.Section]) -> some View {
-        ScrollViewReader { proxy in
+    private func list(_ shown: RemoteTerminalListModel.Content, cursor: RemoteTerminalListCursor, selected: Selection?) -> some View {
+        let isLong = cursor.stops.count > Self.mostRowsBuiltAtOnce
+        return ScrollViewReader { proxy in
             VStack(alignment: .leading, spacing: 8) {
-                if all.isEmpty {
-                    Text("No remote terminals from this Mac are running.")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 12)
-                        .accessibilityIdentifier("remote-terminals.empty")
-                } else {
-                    if !RemoteTerminalFilter.words(filter).isEmpty, !shown.contains(where: { !$0.groups.isEmpty }) {
+                ForEach(shown.servers) { serverLine($0) }
+                if shown.sections.isEmpty {
+                    if cursor.isSearching {
                         noMatches
+                    } else if shown.servers.isEmpty {
+                        Text("No remote terminals.")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 12)
+                            .accessibilityIdentifier("remote-terminals.empty")
                     }
-                    if !shown.isEmpty {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 10) {
-                                ForEach(shown) { section in
-                                    sectionView(section)
-                                }
+                } else {
+                    ScrollView {
+                        Group {
+                            if isLong {
+                                LazyVStack(alignment: .leading, spacing: 4) { sections(shown, cursor: cursor, selected: selected) }
+                            } else {
+                                VStack(alignment: .leading, spacing: 4) { sections(shown, cursor: cursor, selected: selected) }
                             }
-                            .contentShape(Rectangle())
-                            .onTapGesture { focus = .list }
                         }
-                        .frame(maxHeight: Self.listMaxHeight)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("remote-terminals.list")
+                        .contentShape(Rectangle())
+                        .onTapGesture { focus = .list }
                     }
+                    .frame(maxHeight: Self.listMaxHeight)
+                    .frame(height: isLong ? Self.listMaxHeight : nil)
+                    .fixedSize(horizontal: false, vertical: !isLong)
+                    .accessibilityIdentifier("remote-terminals.list")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -175,73 +220,75 @@ struct RemoteTerminalsPopover: View {
         }
     }
 
-    private var noMatches: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("No remote terminals match \u{201C}\(filter.trimmingCharacters(in: .whitespacesAndNewlines))\u{201D}.",
-                 comment: "Remote Terminals popover: the filter field's text matches nothing")
-            if !showAll, RemoteTerminalFilter.apply(filter, to: model.sections(showAll: true)).contains(where: { !$0.groups.isEmpty }) {
-                Text("Show All lists some that match.", comment: "Remote Terminals popover: under the text that nothing matches; Show All is the button below")
-            }
-        }
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("remote-terminals.no-matches")
-    }
-
+    /// Headers and rows are direct children of the stack: a lazy one builds a child whole.
     @ViewBuilder
-    private func sectionView(_ section: RemoteTerminalListModel.Section) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(section.server.name).font(.subheadline).fontWeight(.semibold)
-                Text(statusText(section.status)).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                switch section.status {
-                case .unreachable:
-                    Button("Try Again") { Task { await model.registry.refresh(pins: [section.server.pin]) } }
-                        .controlSize(.small)
-                case .signInRequired:
-                    Button(RemoteTabRemedy.signIn.title) {
-                        let server = section.server
-                        onDismiss()
-                        Task {
-                            guard await store.signInToRemoteServer(server, recent: false) else { return }
-                            await model.registry.refresh(pins: [server.pin])
-                        }
-                    }
-                    .controlSize(.small)
-                case .connected, .checking:
-                    EmptyView()
-                }
-            }
-            if let error = model.error(for: section.server.pin) {
-                Text(error).foregroundStyle(.red).font(.caption)
-            }
-            ForEach(section.groups) { group in
-                Text(group.group == .others
-                    ? String(localized: "Others on \(section.server.name)", comment: "Remote Terminals popover: other terminals on the server, under Show All")
-                    : group.group.title)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .padding(.top, 2)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("remote-terminals.group.\(group.group.accessibilityID)")
-                ForEach(group.rows) { row in
-                    RemoteTerminalRow(row: row, isSelected: selection == key(section.server, row)) { action in
-                        run(action, row: row, server: section.server)
-                    }
-                    .id(key(section.server, row))
+    private func sections(_ shown: RemoteTerminalListModel.Content, cursor: RemoteTerminalListCursor, selected: Selection?) -> some View {
+        ForEach(shown.sections) { part in
+            let isCollapsed = cursor.isCollapsed(part.section), header = Selection.header(part.section)
+            RemoteTerminalSectionHeader(
+                section: part.section, count: part.rows.count, waiting: part.rows.count(where: \.needsYou),
+                isCollapsed: isCollapsed, isSelected: selected == header,
+                toggle: cursor.isSearching ? nil : { setCollapsed(part.section, !isCollapsed) })
+                .id(header)
+            if !isCollapsed {
+                ForEach(part.rows) { row in
+                    RemoteTerminalRow(row: row, isSelected: selected == .row(row.id)) { run($0, row: row) }
+                        .id(Selection.row(row.id))
                 }
             }
         }
     }
 
-    private func statusText(_ status: RemoteTerminalRegistry.ServerStatus) -> String {
+    private var noMatches: some View {
+        Text("No remote terminals match \u{201C}\(filter.trimmingCharacters(in: .whitespacesAndNewlines))\u{201D}.",
+             comment: "Remote Terminals popover: the search field's text matches nothing")
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 12)
+            .accessibilityIdentifier("remote-terminals.no-matches")
+    }
+
+    private func serverLine(_ line: RemoteTerminalListModel.ServerLine) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let status = statusText(line.status) {
+                    Text(RemoteTerminalListStrings.serverLine(server: line.server.name, status: status)).foregroundStyle(.secondary)
+                }
+                if let error = line.error {
+                    Text(RemoteTerminalListStrings.serverLine(server: line.server.name, status: error)).foregroundStyle(.red)
+                }
+            }
+            .font(.caption)
+            Spacer()
+            switch line.status {
+            case .unreachable:
+                Button("Try Again") { Task { await model.registry.refresh(pins: [line.server.pin]) } }
+                    .controlSize(.small)
+            case .signInRequired:
+                Button(RemoteTabRemedy.signIn.title) {
+                    let server = line.server
+                    onDismiss()
+                    Task {
+                        guard await store.signInToRemoteServer(server, recent: false) else { return }
+                        await model.registry.refresh(pins: [server.pin])
+                    }
+                }
+                .controlSize(.small)
+            case .connected, .checking:
+                EmptyView()
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("remote-terminals.server.\(line.server.pin)")
+    }
+
+    /// Nil for a connected server, which has a line only for an error.
+    private func statusText(_ status: RemoteTerminalRegistry.ServerStatus) -> String? {
         switch status {
         case .checking:
             String(localized: "Checking\u{2026}", comment: "Remote Terminals popover: the server hasn't answered yet")
         case .connected:
-            String(localized: "Connected", comment: "Remote Terminals popover: the server answered")
+            nil
         case .unreachable(let lastSeen?):
             String(localized: "Not reachable · last seen \(lastSeen.formatted(date: .omitted, time: .shortened))",
                    comment: "Remote Terminals popover: the server can't be reached; when it last answered")
@@ -252,12 +299,11 @@ struct RemoteTerminalsPopover: View {
         }
     }
 
-    /// `sections`: all that are listed, also those the filter hides.
+    /// `content`: all that is listed, also what the search hides.
     @ViewBuilder
-    private func footer(_ sections: [RemoteTerminalListModel.Section]) -> some View {
+    private func footer(_ content: RemoteTerminalListModel.Content) -> some View {
         let directory = store.remoteServerDirectory
         let creatable = RemoteTerminalsMenu.createServers(directory.servers, denied: directory.createDenied)
-        let hidden = sections.filter { $0.hiddenCount > 0 }
         HStack {
             if creatable.count == 1, let server = creatable.first {
                 Button("New Remote Terminal") { create(on: server) }
@@ -272,17 +318,8 @@ struct RemoteTerminalsPopover: View {
                 .accessibilityIdentifier("remote-terminals.new")
             }
             Spacer()
-            if showAll || !hidden.isEmpty {
-                Button(showAll ? String(localized: "Show Fewer", comment: "Remote Terminals popover: hide other terminals again")
-                               : String(localized: "Show All", comment: "Remote Terminals popover: list every terminal this Mac may see")) {
-                    showAll.toggle()
-                }
-                .help(hidden.map { String(localized: "\($0.hiddenCount) more on \($0.server.name)", comment: "Remote Terminals popover: how many terminals Show All adds on a server") }
-                    .joined(separator: ", "))
-                .accessibilityIdentifier("remote-terminals.show-all")
-            }
-            // It would also forget those the filter hides.
-            if RemoteTerminalFilter.words(filter).isEmpty, RemoteTerminalListModel.offersForgetAllEnded(sections) {
+            // It would also forget those the search hides.
+            if !isSearching, RemoteTerminalListModel.offersForgetAllEnded(content) {
                 Button("Forget All Ended") { Task { await model.registry.forgetAllEnded() } }
                     .accessibilityIdentifier("remote-terminals.forget-all-ended")
             }
@@ -290,30 +327,25 @@ struct RemoteTerminalsPopover: View {
         .controlSize(.small)
     }
 
-    private func key(_ server: RemoteServerRef, _ row: RemoteTerminalListModel.Row) -> String {
-        "\(server.pin)/\(row.terminalID)"
-    }
-
     private func create(on server: RemoteServerRef) {
         onDismiss()
         store.createRemoteTerminal(on: server, in: windowRuntime)
     }
 
-    private func run(_ action: RemoteTerminalListModel.Action, row: RemoteTerminalListModel.Row, server: RemoteServerRef) {
+    private func run(_ action: RemoteTerminalListModel.Action, row: RemoteTerminalListModel.Row) {
         Task {
-            if await model.perform(action, row: row, server: server) { onDismiss() }
+            if await model.perform(action, row: row, server: row.server) { onDismiss() }
         }
     }
 
-    /// Read again for each key: a Return can come right after a letter, before
-    /// the rows are drawn.
-    private func currentRows() -> [(RemoteServerRef, RemoteTerminalListModel.Row)] {
-        RemoteTerminalFilter.apply(filter, to: model.sections(showAll: showAll))
-            .flatMap { section in section.groups.flatMap { group in group.rows.map { (section.server, $0) } } }
+    /// Read again for each key: it can come before the last change is drawn.
+    private func currentContent() -> RemoteTerminalListModel.Content {
+        RemoteTerminalFilter.apply(filter, to: model.content())
     }
 
-    /// ↑ ↓ move; ↩ the safe action; ⌥↩ Observe; ⌘↩ Open in Split; ⌘⌫ End
-    /// Remote Terminal; ⌫ Forget; Esc clears the filter, then closes.
+    /// ↑ ↓ move; ← → collapse and open a section; ↩ the safe action; ⌥↩ Observe;
+    /// ⌘↩ Open in Split; ⌘⌫ End Remote Terminal; ⌫ Forget; Esc clears the search,
+    /// then closes.
     private func perform(_ pressed: RemoteTerminalsKey) -> KeyPress.Result {
         switch pressed {
         case .escape:
@@ -325,34 +357,44 @@ struct RemoteTerminalsPopover: View {
         default:
             break
         }
-        let rows = currentRows()
-        guard !rows.isEmpty else { return .ignored }
-        let index = rows.firstIndex { key($0.0, $0.1) == selection }
-        func select(_ next: Int) -> KeyPress.Result {
-            selection = key(rows[next].0, rows[next].1)
+        let content = currentContent(), cursor = cursor(content)
+        if pressed == .up || pressed == .down {
+            guard let next = cursor.next(from: selection, down: pressed == .down) else { return .ignored }
+            selection = next
             return .handled
         }
-        if pressed == .down { return select(index.map { min($0 + 1, rows.count - 1) } ?? 0) }
-        if pressed == .up { return select(index.map { max($0 - 1, 0) } ?? rows.count - 1) }
-        guard let index else { return .ignored }
-        let (server, row) = rows[index]
+        let current = cursor.current(selection)
+        if pressed == .collapse {
+            guard let section = cursor.section(of: current) else { return .ignored }
+            setCollapsed(section, true)
+            return .handled
+        }
+        if case .header(let section)? = current {
+            if pressed == .open || pressed == .expand { setCollapsed(section, false) }
+            return .handled
+        }
+        guard case .row(let id)? = current, let row = content.rows.first(where: { $0.id == id }) else { return .ignored }
+        // The user must see which row a key acts on. Only a key typed before the
+        // list was there at all goes by what is listed, and never removes anything.
+        let removes = pressed == .end || pressed == .forget
+        guard drawn.selection == current || (typeAhead.isDeliveringUnseen && !removes) else { return .handled }
         let action: RemoteTerminalListModel.Action? = switch pressed {
         case .open: row.actions.first
         case .observe: .observe
         case .openInSplit: .openInSplit
         case .end: .endRemoteTerminal
         case .forget: .forget
-        case .up, .down, .escape, .toList: nil
+        case .up, .down, .escape, .toList, .collapse, .expand: nil
         }
         guard let action, row.actions.contains(action) else { return .ignored }
-        guard pressed != .end, pressed != .forget else {
-            run(action, row: row, server: server)
+        guard !removes else {
+            run(action, row: row)
             return .handled
         }
         guard !isOpening else { return .handled }
         isOpening = true
         Task {
-            if await model.perform(action, row: row, server: server) { onDismiss() } else { isOpening = false }
+            if await model.perform(action, row: row, server: row.server) { onDismiss() } else { isOpening = false }
         }
         return .handled
     }
@@ -360,7 +402,7 @@ struct RemoteTerminalsPopover: View {
 
 extension View {
     /// The list's focus and keys. The focus is on a view behind the content, not on
-    /// one around it, and only that view takes the keys for the selected row: a
+    /// one around it, and only that view takes the keys for the selection: a
     /// button in the content can have the focus while another row is selected.
     /// A handler on the content can't stop them, since SwiftUI asks the outer one
     /// first, and a focus around the content reads `.list` for a button too.
@@ -374,7 +416,7 @@ extension View {
                 .focusEffectDisabled()
                 .focused(focus, equals: .list)
                 .onKeyPress(phases: .down) { press in
-                    guard let key = RemoteTerminalsKey.of(press.key, press.modifiers, in: .list), key.isForSelectedRow else { return .ignored }
+                    guard let key = RemoteTerminalsKey.of(press.key, press.modifiers, in: .list), key.isForSelection else { return .ignored }
                     return perform(key)
                 }
                 .accessibilityHidden(true)
@@ -382,14 +424,14 @@ extension View {
         .onKeyPress(phases: [.down, .repeat]) { press in
             // The Escape that cleared the text can still be down.
             guard press.phase == .down else { return press.key == .escape ? .handled : .ignored }
-            guard let key = RemoteTerminalsKey.of(press.key, press.modifiers, in: .list), !key.isForSelectedRow else { return .ignored }
+            guard let key = RemoteTerminalsKey.of(press.key, press.modifiers, in: .list), !key.isForSelection else { return .ignored }
             return perform(key)
         }
     }
 }
 
-/// Not observable: only key handlers read it.
-private final class FilterFocusRequest {
-    /// ⌘F was pressed, and the focus hasn't moved yet: that takes an update of the view.
-    var isAwaited = false
+/// The selection that the list shows. Not observable: only key handlers read it,
+/// and an update of the view writes it once the rows are as they will be drawn.
+private final class DrawnSelection {
+    var selection: RemoteTerminalListCursor.Selection?
 }

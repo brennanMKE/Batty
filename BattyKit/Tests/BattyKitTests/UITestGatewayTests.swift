@@ -201,19 +201,21 @@ nonisolated struct UITestGatewayTests {
         client.stop()
     }
 
-    @Test func mixedScenarioCoversEveryPopoverGroup() async throws {
+    @MainActor @Test func mixedScenarioCoversEveryPlace() async throws {
         let client = try await connectedClient(.mixed)
         let device = try await device(client, .mixed)
         _ = try await terminals(client, .mixed)
         let list = try await terminals(client, .mixed)
         let myClient = BelfryTerminalTags.currentClientName
-        let groups = Set(list.compactMap { info -> RemoteTerminalPopoverGroup? in
+        let entries = list.map { info in
             let mine = RemoteTerminalOwnership.isOwn(info, myKeyHash: device.keyHash, myClient: myClient)
-            let group = RemoteTerminalGroups.classify(info, mine: mine, openHere: false, endedUnseen: info.id == "uitest-ended")
-            let disconnected = RemoteTerminalOwnership.listsAsDisconnected(info, myKeyHash: device.keyHash, myClient: myClient, shownHere: false)
-            return RemoteTerminalGroups.popoverGroup(info, group: group, showAll: false, disconnected: disconnected)
-        })
-        #expect(groups == [.needsYou, .disconnected, .agents, .running, .ended])
+            return RemoteTerminalRegistry.Listed(
+                server: RemoteServerRef(pin: "aa11", name: "UITest Server"), terminal: info,
+                group: RemoteTerminalGroups.classify(info, mine: mine, openHere: false, endedUnseen: info.id == "uitest-ended"), isStale: false,
+                isDisconnected: RemoteTerminalOwnership.listsAsDisconnected(info, myKeyHash: device.keyHash, myClient: myClient, shownHere: false))
+        }
+        #expect(Set(entries.map(\.place)) == [.needsYou, .running, .ended])
+        #expect(entries.contains { $0.isDisconnected } && entries.contains { !$0.isDisconnected && $0.place == .running })
         client.stop()
     }
 

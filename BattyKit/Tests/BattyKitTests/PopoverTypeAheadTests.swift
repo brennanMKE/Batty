@@ -139,8 +139,8 @@ struct PopoverTypeAheadTests {
 
     // MARK: - Each popover takes them
 
-    /// Types ↓ Return before `view` exists, and shows it in the popover of the store's first Window.
-    private func type(for popover: TypeAheadPopover, in store: AppStateStore, before view: some View, then body: (NSWindow) async throws -> Void = { _ in }) async throws {
+    /// Types ↓ Return, or `keys`, which end with a Return, before `view` exists, and shows it in the popover of the store's first Window.
+    private func type(for popover: TypeAheadPopover, in store: AppStateStore, keys: [(String, UInt16)] = [down, returnKey], before view: some View, then body: (NSWindow) async throws -> Void = { _ in }) async throws {
         let host = makeWindow(), shown = makeWindow(), id = store.windows[0].id
         store.terminateHandler = {}
         store.registerNSWindow(host, for: id)
@@ -148,8 +148,9 @@ struct PopoverTypeAheadTests {
         let typeAhead = PickerTypeAhead()
         typeAhead.now = { 10 }
         typeAhead.clock = TestClock()
+        typeAhead.keepsField(in: shown)
         typeAhead.begin(on: host, for: popover, opener: nil, at: 10)
-        for (characters, code) in [Self.down, Self.returnKey] { #expect(try typeAhead.hold(press(characters, code, in: host))) }
+        for (characters, code) in keys { #expect(try typeAhead.hold(press(characters, code, in: host))) }
         let (delivered, signal) = AsyncStream.makeStream(of: Void.self)
         let send = typeAhead.send
         typeAhead.send = { event, window in
@@ -212,6 +213,22 @@ struct PopoverTypeAheadTests {
             #expect(closed != nil)
         }
         #expect(f.requests.count == 1, "once")
+    }
+
+    /// Letters go to its search field, and Return to the match, which nobody has seen
+    /// yet: all was typed before the list was there.
+    @Test func remoteTerminalsTakesLettersAndReturn() async throws {
+        var other = RemoteRelaunch.own("other", inputAt: 90)
+        other.title = "xbuild"
+        let (f, _) = await RemoteRelaunch.fixture(listing: [RemoteRelaunch.own("away", inputAt: 50), other])
+        defer { f.tearDown() }
+        let (dismissed, signal) = AsyncStream.makeStream(of: Void.self)
+        let popover = RemoteTerminalsPopover(store: f.store, windowRuntime: f.window, onDismiss: { signal.finish() })
+        try await type(for: .remoteTerminals, in: f.store, keys: [("z", 6), ("s", 1), Self.returnKey], before: popover.defaultAppStorage(f.defaults)) { _ in
+            let closed: Void? = await awaitMainQueueBoundedValue { for await _ in dismissed {} }
+            #expect(closed != nil)
+        }
+        #expect(f.requests.map(\.1.reopenedTerminalID) == ["away"], "once")
     }
 
     /// It has no keys of its own: they reach it, and no terminal.

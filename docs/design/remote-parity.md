@@ -252,7 +252,7 @@ The answer carries the resulting state (for a Project, its look and where it is 
 - **Shared:** other Macs through iCloud, as today.
 - **On the host (#1021, 1.7.0):** the client writes it to Belfry's store; other Macs, and the client itself after `belfry project` changes it on the host (#1025), learn through the store's change events (Belfry 0182) while a picker or a Session of that Project is open. #1021 gains that acceptance criterion.
 
-**Already live without the channel:** a Tab's name follows the terminal's `description`, `belfry attention` shows under Needs You, and bells and OSC 9 notifications in the terminal's output reach the client's Tab.
+**Already live without the channel:** a Tab's name follows the terminal's `description`, `belfry attention` shows first in its section of the Remote Terminals list, and bells and OSC 9 notifications in the terminal's output reach the client's Tab.
 
 ## 4. Every verb, tool, variable, hook and terminal behavior
 

@@ -4519,7 +4519,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Only this app's terminals that nothing here or elsewhere controls and no Tab here shows, waiting to be reconnected (as the Remote Terminals list's Disconnected group).",
+            "description" : "Only this app's terminals that nothing here or elsewhere controls and no Tab here shows, waiting to be reconnected (the rows with Reconnect in the Remote Terminals list).",
             "names" : [
               "--disconnected"
             ],

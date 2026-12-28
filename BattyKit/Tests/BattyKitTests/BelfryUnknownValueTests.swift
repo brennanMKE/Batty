@@ -67,10 +67,11 @@ nonisolated struct BelfryUnknownValueTests {
         #expect(terminal.isLive)
     }
 
-    @Test func unknownStateListsAsRunningNotEnded() {
+    @MainActor @Test func unknownStateListsAsRunningNotEnded() {
         let terminal = Self.terminal(state: .unknown("suspended"))
         #expect(RemoteTerminalGroups.classify(terminal, mine: true, openHere: false, endedUnseen: true) == .startedHere)
-        #expect(RemoteTerminalGroups.popoverGroup(terminal, group: .startedHere, showAll: false) == .running)
+        let entry = RemoteTerminalRegistry.Listed(server: RemoteRegistryFixture.gordon, terminal: terminal, group: .startedHere, isStale: false)
+        #expect(entry.place == .running)
     }
 
     @MainActor @Test func cliReportsAnUnknownStateAndCreatorByTheirRawNames() {
@@ -128,10 +129,10 @@ nonisolated struct BelfryUnknownValueTests {
 
     // MARK: - Unknown attention level: needs attention
 
-    @Test func unknownAttentionLevelNeedsYou() {
+    @MainActor @Test func unknownAttentionLevelNeedsYou() {
         #expect(RemoteTerminalGroups.needsYou(Self.terminal(attention: .unknown("blocked"))))
         #expect(!RemoteTerminalGroups.needsYou(Self.terminal(attention: .none)))
-        #expect(RemoteTerminalGroups.popoverGroup(Self.terminal(attention: .unknown("blocked")), group: .startedHere, showAll: false) == .needsYou)
+        #expect(RemoteTerminalRegistry.Listed(server: RemoteRegistryFixture.gordon, terminal: Self.terminal(attention: .unknown("blocked")), group: .other, isStale: false).place == .needsYou)
     }
 
     // MARK: - Unknown limit scope

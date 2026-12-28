@@ -1,7 +1,7 @@
 # Busy and Idle for agents in the Remote Terminals list
 
 For agents that a program started in a remote terminal with
-`belfry create --as-parent --label agent=<name>` (#1311). Batty lists them under **Agents**.
+`belfry create --as-parent --label agent=<name>` (#1311). Batty lists them by that name.
 Without anything on this page their row says **Running** and when they last printed. With it, it
 says **Busy** or **Idle**.
 
@@ -27,8 +27,8 @@ Schema `batty.agent/1`, body one JSON object of at most 1024 bytes:
 
 Batty ignores other keys. A change that breaks this gets `batty.agent/2`.
 
-**A question for the user isn't a status.** That is `belfry attention`, and it wins: the row is then
-under **Needs You**.
+**A question for the user isn't a status.** That is `belfry attention`, and it wins: the row then
+says what the agent asks and comes first in its section.
 
 ## What the row says
 

@@ -605,6 +605,170 @@ struct PickerTypeAheadTests {
         #expect(!typeAhead.isHolding)
     }
 
+    // MARK: - The search field of a popover
+
+    /// A popover with a field that hasn't the keyboard, in `sheet`.
+    private final class Searched {
+        let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
+        var isOffered = true
+        /// How often the field was asked for.
+        var asked = 0
+        private(set) lazy var search = TypeAheadSearch(isOffered: { [unowned self] in isOffered }, focus: { [unowned self] in asked += 1 })
+    }
+
+    private func searched(isHere: Bool = true) throws -> Searched {
+        let searched = Searched()
+        try #require(sheet.contentView).addSubview(searched.field)
+        typeAhead.clock = TestClock()
+        if isHere { arrives(searched) }
+        return searched
+    }
+
+    /// Also what the watcher says each time the first responder changes.
+    private func arrives(_ searched: Searched, takesKeys: Bool = true) {
+        typeAhead.popoverIsHere(.remoteTerminals, of: host, in: sheet, search: searched.search) { takesKeys }
+    }
+
+    private func getsField(_ searched: Searched) {
+        #expect(sheet.makeFirstResponder(searched.field))
+        arrives(searched)
+    }
+
+    /// The event itself, once the field has the keyboard.
+    @Test func aLetterOnTheListGoesToTheFieldFirst() throws {
+        let searched = try searched(), got = popoverGets()
+        let letter = try press("a", in: sheet, keyCode: 0)
+        #expect(typeAhead.hold(letter))
+        #expect(searched.asked == 1)
+        arrives(searched)
+        #expect(got.keys.isEmpty, "the list still has the keyboard")
+        getsField(searched)
+        #expect(got.keys.count == 1 && got.keys.first === letter)
+        #expect(!typeAhead.isHolding && typeAhead.timer == nil)
+        #expect(!typeAhead.hold(try press("b", in: sheet)), "the field has the keyboard now")
+        #expect(searched.asked == 1)
+    }
+
+    @Test func keysAfterTheLetterKeepTheirOrder() throws {
+        let searched = try searched(), got = popoverGets()
+        let keys: [(String, UInt16)] = [("a", 0), ("p", 35), Self.delete, (" ", 49), Self.down, Self.returnKey, ("x", 7), Self.returnKey]
+        for (characters, code) in keys { #expect(typeAhead.hold(try press(characters, in: sheet, keyCode: code))) }
+        #expect(searched.asked == 1)
+        getsField(searched)
+        #expect(got.keys.map(\.keyCode) == [0, 35, 51, 49, 125, 36], "nothing follows the first Return")
+    }
+
+    nonisolated static let noLetters: [(String, UInt16, NSEvent.ModifierFlags)] = [
+        (" ", 49, []), ("\r", 36, []), ("\u{3}", 76, []), ("\u{1b}", 53, []), ("\t", 48, []), ("\u{7f}", 51, []), ("\u{7f}", 51, .command), ("\u{F728}", 117, []),
+        ("\u{F700}", 126, []), ("\u{F702}", 123, []), ("\u{F704}", 122, []), ("e", 14, .command), ("\u{5}", 14, .control), ("e", 14, .control),
+    ]
+
+    @Test(arguments: noLetters)
+    func whatDoesNotStartASearch(characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags) throws {
+        let searched = try searched()
+        #expect(!typeAhead.hold(try press(characters, modifiers, in: sheet, keyCode: code)))
+        #expect(!typeAhead.hold(try press("a", isARepeat: true, in: sheet)))
+        #expect(!typeAhead.hold(try press("a", in: host)), "another window")
+        searched.isOffered = false
+        #expect(!typeAhead.hold(try press("a", in: sheet)), "there is no field")
+        #expect(searched.asked == 0 && !typeAhead.isHolding)
+    }
+
+    /// It has no characters, and a copy of it would lose the accent.
+    @Test func aDeadKeyStartsASearch() throws {
+        let searched = try searched(), got = popoverGets()
+        let dead = try press("", .option, in: sheet, keyCode: 14), letter = try press("e", in: sheet, keyCode: 14)
+        #expect(typeAhead.hold(dead) && typeAhead.hold(letter))
+        getsField(searched)
+        #expect(got.keys.count == 2 && got.keys.first === dead && got.keys.last === letter)
+    }
+
+    /// They never go to a terminal.
+    @Test func aFieldThatNeverComesDropsTheKeys() async throws {
+        let (_, back) = try terminalGetsKeysBack()
+        let searched = try searched(), clock = TestClock(), got = popoverGets()
+        typeAhead.clock = clock
+        #expect(typeAhead.hold(try press("a", in: sheet)))
+        let timer = try #require(typeAhead.timer)
+        try #require(await clock.waitForSleepers(1))
+        await clock.advance(by: .seconds(PickerTypeAhead.limit))
+        #expect(await awaitTaskBounded(timer))
+        #expect(!typeAhead.isHolding)
+        getsField(searched)
+        #expect(got.keys.isEmpty && back.keys.isEmpty)
+        // Nor when the popover closes meanwhile.
+        #expect(sheet.makeFirstResponder(nil))
+        #expect(typeAhead.hold(try press("a", in: sheet)))
+        typeAhead.popoverCloses(.remoteTerminals, on: host)
+        #expect(!typeAhead.isHolding && back.keys.isEmpty)
+    }
+
+    /// Typed in the terminal's window, then in the popover's.
+    @Test func lettersWhileThePopoverOpensReachTheField() throws {
+        let (_, back) = try terminalGetsKeysBack()
+        let searched = try searched(isHere: false), got = popoverGets()
+        typeAhead.begin(on: host, for: .remoteTerminals, opener: nil, at: 10)
+        try hold([Self.down, ("a", 0), ("p", 35)])
+        arrives(searched, takesKeys: false)
+        #expect(got.keys.isEmpty && searched.asked == 0)
+        arrives(searched)
+        #expect(got.keys.map(\.keyCode) == [125], "the list gets what comes before the letter")
+        #expect(searched.asked == 1)
+        for (characters, code) in [Self.delete, Self.returnKey] { #expect(typeAhead.hold(try press(characters, in: sheet, keyCode: code))) }
+        getsField(searched)
+        #expect(got.keys.map(\.keyCode) == [125, 0, 35, 51, 36])
+        #expect(back.keys.isEmpty)
+    }
+
+    /// Only a Return pressed before the list was there may choose what isn't shown yet.
+    @Test func aKeyIsUnseenOnlyWhenPressedBeforeThePopoverTookKeys() throws {
+        let searched = try searched(isHere: false)
+        var unseen: [Bool] = []
+        typeAhead.send = { [typeAhead] _, _ in unseen.append(typeAhead.isDeliveringUnseen) }
+        typeAhead.begin(on: host, for: .remoteTerminals, opener: nil, at: 9)
+        #expect(typeAhead.hold(try press("a", at: 9.5)))
+        arrives(searched)
+        #expect(typeAhead.hold(try press("p", at: 10.5, in: sheet)))
+        typeAhead.now = { 11 }
+        getsField(searched)
+        #expect(unseen == [true, false])
+        #expect(!typeAhead.isDeliveringUnseen)
+    }
+
+    @Test func aDeleteBeforeAnyLetterStillEndsTheDelivery() throws {
+        let searched = try searched(isHere: false), got = popoverGets()
+        typeAhead.begin(on: host, for: .remoteTerminals, opener: nil, at: 10)
+        try hold([Self.down, Self.delete, ("a", 0), Self.returnKey])
+        arrives(searched)
+        #expect(got.keys.map(\.keyCode) == [125])
+        #expect(searched.asked == 0 && !typeAhead.isHolding)
+    }
+
+    /// The Bell Feed, Reminders and Servers have no field.
+    @Test func otherPopoversStillDropLetters() throws {
+        for popover in [TypeAheadPopover.bellFeed, .reminders, .servers] {
+            let got = popoverGets()
+            typeAhead.begin(on: host, for: popover, opener: nil, at: 10)
+            try hold([("a", 0), Self.returnKey])
+            typeAhead.popoverIsHere(popover, of: host, in: sheet) { true }
+            #expect(got.keys.isEmpty && !typeAhead.isHolding)
+            #expect(!typeAhead.hold(try press("a", in: sheet)))
+        }
+    }
+
+    /// ⌘F, and what follows before the field has the keyboard.
+    @Test func afterCommandFTheKeysWaitForTheField() throws {
+        let searched = try searched(), got = popoverGets()
+        typeAhead.searches(.bellFeed)
+        #expect(!typeAhead.isHolding)
+        typeAhead.searches(.remoteTerminals)
+        #expect(typeAhead.hold(try press(Self.delete.0, in: sheet, keyCode: Self.delete.1)))
+        getsField(searched)
+        #expect(got.keys.map(\.keyCode) == [51])
+        typeAhead.searches(.remoteTerminals)
+        #expect(!typeAhead.isHolding, "the field has the keyboard already")
+    }
+
     private final class HostWindow: OffscreenTestWindow {
         var shown: NSWindow?
         var isKey = false

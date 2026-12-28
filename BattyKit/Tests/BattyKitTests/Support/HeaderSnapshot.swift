@@ -36,7 +36,8 @@ final class HeaderSnapshot {
     let probe: LayoutConvergenceProbe
     private let box = Box()
 
-    init(_ content: some View, size: CGSize) {
+    /// Only the window of one that isn't deferred is found by its events.
+    init(_ content: some View, size: CGSize, isDeferred: Bool = true) {
         let box = box
         probe = LayoutConvergenceProbe(
             content
@@ -55,7 +56,7 @@ final class HeaderSnapshot {
                         Color.clear
                     }
                 },
-            size: size)
+            size: size, isDeferred: isDeferred)
     }
 
     var texts: [TextItem] { box.texts }

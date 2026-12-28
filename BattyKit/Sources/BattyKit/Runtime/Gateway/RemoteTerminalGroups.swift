@@ -20,40 +20,41 @@ nonisolated enum RemoteTerminalGroup: Sendable, Equatable {
     case startedHere
     /// This Mac started it, it ended, and nobody here has seen that yet.
     case endedUnseen
-    /// Everything else this Mac may see; listed only under Show All.
+    /// Everything else this Mac may see.
     case other
 
     var isActive: Bool { self != .other }
 }
 
-/// The popover's sub-headers inside each server's section, in order.
-nonisolated enum RemoteTerminalPopoverGroup: Int, Sendable, Equatable, Comparable, CaseIterable {
-    case needsYou, agents, disconnected, running, ended, others
+/// The popover's two sections. The Disconnected one is wider than
+/// `RemoteTerminalOwnership.listsAsDisconnected`, which Reconnect goes by.
+nonisolated enum RemoteTerminalSection: Int, Sendable, CaseIterable {
+    /// A Tab in this Batty shows the terminal, whoever controls it.
+    case connected
+    /// Every other terminal this Mac may see.
+    case disconnected
 
-    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
-
-    /// Stable, unlocalized; the sub-header's accessibility identifier suffix.
+    /// Stable, unlocalized; the end of the header's accessibility identifier.
     var accessibilityID: String {
         switch self {
-        case .needsYou: "needsYou"
+        case .connected: "connected"
         case .disconnected: "disconnected"
-        case .agents: "agents"
-        case .running: "running"
-        case .ended: "ended"
-        case .others: "others"
         }
     }
 
     var title: String {
         switch self {
-        case .needsYou: String(localized: "Needs You", comment: "Remote Terminals popover: terminals waiting for a person")
-        case .disconnected: RemoteTerminalListStrings.disconnectedGroupTitle
-        case .agents: String(localized: "Agents", comment: "Remote Terminals popover: terminals agents work in")
-        case .running: String(localized: "Running", comment: "Remote Terminals popover: running terminals")
-        case .ended: String(localized: "Ended", comment: "Remote Terminals popover: ended terminals")
-        case .others: String(localized: "Others", comment: "Remote Terminals popover: other terminals on the server, under Show All")
+        case .connected: String(localized: "Connected", comment: "Remote Terminals popover: section of the terminals that a Tab here shows")
+        case .disconnected: String(localized: "Disconnected", comment: "Remote Terminals popover: section of all terminals that no Tab here shows")
         }
     }
+}
+
+/// A terminal's place in its section, first to last.
+nonisolated enum RemoteTerminalPlace: Int, Sendable, Comparable {
+    case needsYou, running, ended
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
 /// The Remote Terminals toolbar icon's color.
@@ -84,20 +85,6 @@ nonisolated enum RemoteTerminalGroups {
 
     static func isAgent(_ terminal: TerminalInfo) -> Bool {
         terminal.purpose == .agent
-    }
-
-    /// Nil for a group-4 terminal while Show All is off. `disconnected` is
-    /// `RemoteTerminalOwnership.listsAsDisconnected`'s answer for it.
-    /// `endedAgent`: one that ended but is still listed as an agent
-    /// (`RemoteTerminalRegistry.Listed.isListedEndedAgent`), whatever it last asked.
-    static func popoverGroup(_ terminal: TerminalInfo, group: RemoteTerminalGroup, showAll: Bool,
-                             disconnected: Bool = false, endedAgent: Bool = false) -> RemoteTerminalPopoverGroup? {
-        if endedAgent { return .agents }
-        guard group.isActive else { return showAll ? .others : nil }
-        if needsYou(terminal) { return .needsYou }
-        if disconnected { return .disconnected }
-        guard terminal.isLive else { return .ended }
-        return isAgent(terminal) ? .agents : .running
     }
 
     static func accessibilityValue(active: Int, needsYou: Int, disconnected: Int = 0) -> String {

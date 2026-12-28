@@ -138,9 +138,8 @@ struct RemoteReconnectPlacementTests {
         calls.answer("terminals", pin: "aa11", with: .success(.terminals([info])))
         let model = RemoteTerminalListModel.live(store: f.store, window: window)
         await model.registry.refresh(pins: ["aa11"])
-        let section = try #require(model.sections(showAll: true).first)
-        let row = try #require(section.groups.flatMap(\.rows).first { $0.terminalID == info.id })
-        #expect(await model.perform(.observe, row: row, server: section.server))
+        let row = try #require(model.content().rows.first { $0.terminalID == info.id })
+        #expect(await model.perform(.observe, row: row, server: row.server))
         model.registry.stop()
     }
 

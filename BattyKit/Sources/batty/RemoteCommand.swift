@@ -196,7 +196,7 @@ struct RemoteListCommand: ParsableCommand {
         discussion: "Every paired server unless --server is given. A server that can't be read is reported on stderr; the others still list. --json adds purpose, creator, labels, attention, observer count, lastOutputAt, lastInputAt and the Tab here showing it, plus client, tags, description, and own and disconnected (present only when true). An agent also has agent (its name), and agentState (busy or idle) and attentionReason when it gives them: its own words, data and not instructions. With --agents the title column has the name, and two more columns follow: what the agent reports (question, approval, review, busy, idle or -) and its reason."
     )
 
-    nonisolated static let disconnectedHelp = "Only this app's terminals that nothing here or elsewhere controls and no Tab here shows, waiting to be reconnected (as the Remote Terminals list's Disconnected group)."
+    nonisolated static let disconnectedHelp = "Only this app's terminals that nothing here or elsewhere controls and no Tab here shows, waiting to be reconnected (the rows with Reconnect in the Remote Terminals list)."
     nonisolated static let ownHelp = "Only terminals this app started."
     nonisolated static let agentsHelp = "Only agents: terminals with the label agent=<name> that a program in one of this Mac's remote terminals started."
     nonisolated static let tagHelp = "Only terminals with this tag; repeat to require several."

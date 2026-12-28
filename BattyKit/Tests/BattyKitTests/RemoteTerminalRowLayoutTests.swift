@@ -14,14 +14,16 @@ struct RemoteTerminalRowLayoutTests {
     private static let now = RemoteTerminalListModelTests.now
     private static let longName = "Nightly build of the customer support website for the northern region"
 
-    private static func row(name: String, disconnected: TimeInterval?, created: TimeInterval = -500 * 86_400, lastOutput: TimeInterval = -400 * 86_400) -> RemoteTerminalListModel.Row {
+    private static func row(name: String, disconnected: TimeInterval?, created: TimeInterval = -500 * 86_400, lastOutput: TimeInterval = -400 * 86_400,
+                            server: RemoteServerRef = RemoteTerminalListModelTests.gordon, folder: String = "/src", namesServer: Bool = false) -> RemoteTerminalListModel.Row {
         var terminal = RemoteTerminalListModelTests.terminal("t1", created: created, lastOutput: lastOutput)
         terminal.description = name
+        terminal.workingDirectory = folder
         terminal.lastControlledAt = disconnected.map { now.addingTimeInterval($0) }
         return RemoteTerminalListModel.row(
-            terminal, server: RemoteTerminalListModelTests.gordon,
+            terminal, server: server,
             access: RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: RemoteTerminalListModelTests.me, permissions: ["controlOwn"]), clientName: "batty"),
-            open: [], group: .disconnected, disconnected: true,
+            open: [], disconnected: true, namesServer: namesServer,
             projectName: "Customer support website for the northern region", now: now)
     }
 
@@ -35,8 +37,9 @@ struct RemoteTerminalRowLayoutTests {
     }
 
     /// Name, folder and status, top to bottom; the button's own text is right of them.
+    /// The name of one that asks stands behind the mark.
     private func lines(_ snapshot: HeaderSnapshot) -> [HeaderSnapshot.TextItem] {
-        snapshot.texts.filter { $0.frame.minX < 20 }.sorted { $0.frame.minY < $1.frame.minY }
+        snapshot.texts.filter { $0.frame.minX < 40 }.sorted { $0.frame.minY < $1.frame.minY }
     }
 
     @Test func theDisconnectedTimeIsNeverCut() async throws {
@@ -67,8 +70,8 @@ struct RemoteTerminalRowLayoutTests {
         let row = RemoteTerminalListModel.row(
             child, server: RemoteTerminalListModelTests.gordon,
             access: RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: RemoteTerminalListModelTests.me, permissions: ["controlOwn"]), clientName: "batty"),
-            open: [], group: .needsYou, now: Self.now)
-        let lead = "Started from another terminal"
+            open: [], needsYou: true, now: Self.now)
+        let lead = "Needs an answer · Started from another terminal"
         #expect(row.statusLine.hasPrefix(lead + " · "))
         try await withRow(row) { snapshot in
             let status = try #require(lines(snapshot).last)
@@ -81,8 +84,8 @@ struct RemoteTerminalRowLayoutTests {
         let row = RemoteTerminalListModel.row(
             info, server: RemoteTerminalListModelTests.gordon,
             access: RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: RemoteTerminalListModelTests.me, permissions: ["controlOwn"]), clientName: "batty"),
-            open: [], group: .needsYou, now: Self.now)
-        let lead = "Agent · Needs approval: "
+            open: [], needsYou: true, now: Self.now)
+        let lead = "Needs approval: "
         #expect(row.statusLine.hasPrefix(lead))
         try await withRow(row) { snapshot in
             let lines = lines(snapshot)
@@ -98,6 +101,20 @@ struct RemoteTerminalRowLayoutTests {
             let lines = lines(snapshot)
             #expect(lines.count == 3)
             #expect(lines.allSatisfy { $0.lines == 1 }, "\(lines)")
+        }
+    }
+
+    /// Cut in the middle, so the server's name, which leads, and the command's end stay.
+    @Test func aLongServerAndFolderStayOnOneLine() async throws {
+        let server = RemoteServerRef(pin: "aa11", name: "Build server of the northern region")
+        let row = Self.row(name: Self.longName, disconnected: -60, server: server, folder: "/Users/somebody/Developer/customers/north/website/frontend", namesServer: true)
+        #expect(row.detailLine?.hasPrefix(server.name + " · /Users") == true)
+        try await withRow(row) { snapshot in
+            let lines = lines(snapshot)
+            #expect(lines.count == 3 && lines.allSatisfy { $0.lines == 1 }, "\(lines)")
+            let detail = try #require(lines.dropFirst().first)
+            #expect(detail.isTruncated)
+            #expect(detail.frame.maxX <= Self.width)
         }
     }
 

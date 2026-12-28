@@ -79,11 +79,32 @@ final class RemoteTerminalRegistry {
         var isDisconnected = false
         /// `RemoteNamedAgent.name`.
         var agentName: String? = nil
-        /// Such an agent that ended and still stands under Agents: it has a Tab
-        /// here, or it ended lately and no newer one has its name.
-        var isListedEndedAgent = false
+        /// This app started it.
+        var isMine = false
+        /// The name its row is sorted by, which stays while a list is open.
+        var sortName = ""
         /// `ServerSnapshot.clockOffset`.
         var clockOffset: TimeInterval = 0
+
+        var section: RemoteTerminalSection { openTab == nil ? .disconnected : .connected }
+
+        /// One that ended asks for nothing any more, except where the toolbar
+        /// item counts it: the list must show what the item's color means.
+        var needsYou: Bool {
+            RemoteTerminalGroups.needsYou(terminal) && (terminal.isLive || group.isActive && agentName == nil)
+        }
+
+        var place: RemoteTerminalPlace {
+            if needsYou { return .needsYou }
+            return terminal.isLive ? .running : .ended
+        }
+
+        /// What Forget All Ended forgets. It leaves agents alone: forgetting deletes
+        /// the output, which whoever started them may still read.
+        var isForgottenWithAll: Bool {
+            !terminal.isLive && openTab == nil && agentName == nil
+                && (lostAt != nil || isMine && access?.offers(.forget, on: terminal) == true)
+        }
     }
 
     private(set) var snapshots: [String: ServerSnapshot] = [:]
@@ -200,8 +221,6 @@ final class RemoteTerminalRegistry {
     static let openInterval: Duration = .seconds(15)
     /// How often lists that nobody asked for may cause what each poll does, in seconds.
     static let pace: TimeInterval = 60
-    /// How long an ended agent stays under Agents, in seconds.
-    static let endedAgentStays: TimeInterval = 24 * 60 * 60
     /// How long a server may take to make a terminal after the create's caller
     /// gave up, in seconds. A list asked for sooner can come too early to name it.
     static let createSettles: TimeInterval = 30
@@ -343,7 +362,7 @@ final class RemoteTerminalRegistry {
         return snapshot.terminals.contains { $0.isLive && Self.mayBePromoted($0, myKeyHash: snapshot.access?.deviceKeyHash) }
     }
 
-    /// Whether this terminal is listed without Show All while it runs, though it
+    /// Whether this terminal is counted while it runs, though it
     /// isn't ours: it asks for the user, or it is an agent with a name.
     private static func isPromoted(_ terminal: TerminalInfo, agentName: String?, myKeyHash: String?) -> Bool {
         mayBePromoted(terminal, myKeyHash: myKeyHash) && (agentName != nil || RemoteTerminalGroups.needsYou(terminal))
@@ -653,10 +672,7 @@ final class RemoteTerminalRegistry {
     /// Forget All Ended: forgets each ended terminal of ours this Mac may
     /// forget and has no Tab for, then refreshes those servers.
     func forgetAllEnded() async {
-        let targets = listed().filter { entry in
-            entry.group.isActive && entry.terminal.state != .running && entry.openTab == nil
-                && (entry.lostAt != nil || entry.access?.offers(.forget, on: entry.terminal) == true)
-        }
+        let targets = listed().filter(\.isForgottenWithAll)
         guard !targets.isEmpty else { return }
         let calls = calls()
         for entry in targets {
@@ -1040,7 +1056,7 @@ final class RemoteTerminalRegistry {
         let time = uptime()
         let looksAgain = isAsked || Self.isDue(orderedAt[pin], every: RemoteTerminalOrder.pace, at: time)
         if looksAgain { orderedAt[pin] = time }
-        snapshot.order.note(snapshot.shown, looksAgain: looksAgain)
+        snapshot.order.note(snapshot.shown, looksAgain: looksAgain, renames: openLists == 0)
         updateOwn(pin: pin, terminals: terminals, myKeyHash: snapshot.access?.deviceKeyHash, open: open)
     }
 
@@ -1176,9 +1192,9 @@ final class RemoteTerminalRegistry {
             let agentNames = Dictionary(terminals.compactMap { terminal in
                 RemoteNamedAgent.name(of: terminal, myKeyHash: myKey).map { (terminal.id, $0) }
             }, uniquingKeysWith: { first, _ in first })
-            let newestAgents = Self.newestAgents(terminals, names: agentNames)
             let clockOffset = snapshot?.clockOffset ?? 0
-            for listedTerminal in (snapshot?.order ?? RemoteTerminalOrder()).sorted(terminals) {
+            let order = snapshot?.order ?? RemoteTerminalOrder()
+            for listedTerminal in order.sorted(terminals) {
                 let openTab = open.first { $0.pin == server.pin && $0.terminalID == listedTerminal.id }
                 var terminal = listedTerminal
                 // An open Tab's `metadata` frames are newer than the last poll.
@@ -1203,31 +1219,10 @@ final class RemoteTerminalRegistry {
                     && RemoteTerminalOwnership.listsAsDisconnected(terminal, myKeyHash: myKey, myClient: clientName, shownHere: openTab != nil)
                 all.append(Listed(server: server, terminal: terminal, group: group, openTab: openTab, access: snapshot?.access,
                                   isStale: lostAt == nil && (stale || heldStale.contains(terminal.id)), lostAt: lostAt, isDisconnected: disconnected, agentName: agentNames[terminal.id],
-                                  isListedEndedAgent: isListedEndedAgent(terminal, name: agentNames[terminal.id], newest: newestAgents, shownHere: openTab != nil,
-                                                                          now: now().addingTimeInterval(clockOffset)),
-                                  clockOffset: clockOffset))
+                                  isMine: mine, sortName: agentNames[terminal.id] ?? order.name(of: listedTerminal), clockOffset: clockOffset))
             }
         }
         return all
-    }
-
-    /// Agent name → the id of the last one started with it.
-    private static func newestAgents(_ terminals: [TerminalInfo], names: [String: String]) -> [String: String] {
-        var newest: [String: TerminalInfo] = [:]
-        for terminal in terminals {
-            guard let name = names[terminal.id] else { continue }
-            if let other = newest[name], (other.createdAt, other.id) > (terminal.createdAt, terminal.id) { continue }
-            newest[name] = terminal
-        }
-        return newest.mapValues(\.id)
-    }
-
-    /// A Belfry before 0.4.5 doesn't say when it ended, so its last output counts.
-    private func isListedEndedAgent(_ terminal: TerminalInfo, name: String?, newest: [String: String], shownHere: Bool, now: Date) -> Bool {
-        guard let name, !terminal.isLive else { return false }
-        if shownHere { return true }
-        return newest[name] == terminal.id
-            && now.timeIntervalSince(terminal.endedAt ?? terminal.lastOutputAt ?? terminal.createdAt) < Self.endedAgentStays
     }
 
     /// The disconnected terminals on every server, newest first. Rows of a
@@ -1236,6 +1231,12 @@ final class RemoteTerminalRegistry {
     func disconnectedNewestFirst() -> [Listed] {
         RemoteTerminalOwnership.newestFirst(listed().filter(\.isDisconnected), info: \.terminal)
     }
+
+    /// Whether a row has to say which server it is on.
+    var hasSeveralServers: Bool { servers().count > 1 }
+
+    /// The paired servers in their order, while remote terminals are on.
+    func pairedServers() -> [RemoteServerRef] { gateOpen() ? servers() : [] }
 
     func serverRef(pin: String) -> RemoteServerRef? {
         servers().first { $0.pin == pin }
@@ -1263,7 +1264,7 @@ final class RemoteTerminalRegistry {
         var keys = Set(listed.map { "\($0.server.pin)/\($0.terminal.id)" })
         let paired = Set(servers().map(\.pin))
         for tab in openTabs() where paired.contains(tab.pin) { keys.insert("\(tab.pin)/\(tab.terminalID)") }
-        let needsYou = listed.filter { RemoteTerminalGroups.needsYou($0.terminal) && !$0.isListedEndedAgent }.count
+        let needsYou = listed.filter(\.needsYou).count
         let agentFailed = listed.contains { entry in
             // Whoever started a named agent also ends it, and that exit code is never 0.
             guard entry.agentName == nil else { return false }

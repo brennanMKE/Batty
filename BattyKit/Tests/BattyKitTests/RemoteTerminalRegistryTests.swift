@@ -396,6 +396,61 @@ struct RemoteTerminalRegistryTests {
         #expect(registry.summary().active == 0)
     }
 
+    @Test func forgetAllEndedForgetsOwnOnesAlsoOnceShown() async {
+        let f = F()
+        defer { f.tearDown() }
+        let registry = await endedUnseen(f)
+        registry.noteShown(pin: "aa11", terminalID: "t1")
+        #expect(registry.listed().map(\.isForgottenWithAll) == [true])
+        await registry.forgetAllEnded()
+        #expect(f.calls.calls.contains(.forget(GatewayServerTarget(pin: "aa11"), id: "t1")))
+        registry.stop()
+    }
+
+    /// Also one that another program made with this Mac's key, which this Mac may
+    /// forget by itself, and one of ours that a Tab shows.
+    @Test func forgetAllEndedLeavesOthersAndThoseWithATab() async {
+        let f = F()
+        defer { f.tearDown() }
+        f.openTabs = [OpenRemoteTab(pin: "aa11", terminalID: "tabbed", tabID: UUID(), isController: false)]
+        f.device(["controlOwn", "controlAll", "observeOthers"])
+        let ended = TerminalState.exited(code: 0)
+        f.terminals([F.terminal("theirs", mine: false, state: ended), RemoteNamedAgentTests.agent("program", name: nil, state: ended), F.terminal("tabbed", state: ended), F.terminal("runs")])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.listed().first { $0.terminal.id == "program" }.map { $0.access?.offers(.forget, on: $0.terminal) == true } == true)
+        await registry.forgetAllEnded()
+        #expect(registry.listed().count == 4)
+        #expect(!f.calls.calls.contains { $0.kind == "forget" })
+        registry.stop()
+    }
+
+    /// A title can change several times a second (#1205).
+    @Test func aNewTitleKeepsItsPlaceUntilTheListCloses() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        func terminal(_ title: String) -> TerminalInfo {
+            var terminal = F.terminal("t1")
+            terminal.title = title
+            return terminal
+        }
+        f.device()
+        f.terminals([terminal("one")])
+        let registry = f.registry()
+        await registry.refresh(pins: ["aa11"])
+        let open = Task { await registry.refreshWhileOpen() }
+        try #require(await f.clock.waitForSleepers(2))
+        f.terminals([terminal("two")])
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.listed().map(\.sortName) == ["one"])
+        #expect(registry.listed().map(\.terminal.title) == ["two"])
+        open.cancel()
+        #expect(await awaitTaskBounded(open))
+        await registry.refresh(pins: ["aa11"])
+        #expect(registry.listed().map(\.sortName) == ["two"])
+        registry.stop()
+    }
+
     @Test func wakeRefreshesEveryServer() async {
         let f = F(servers: [F.gordon, F.joe])
         defer { f.tearDown() }
@@ -1518,7 +1573,7 @@ struct RemoteTerminalNamedAgentRegistryTests {
         let f = F()
         defer { f.tearDown() }
         let registry = await refreshed(f, [A.agent(state: .exited(code: 0), attention: TerminalAttention(level: .question))])
-        #expect(registry.listed().map(\.isListedEndedAgent) == [true])
+        #expect(registry.listed().map(\.needsYou) == [false])
         #expect(registry.summary() == .init(active: 0, needsYou: 0, tint: .plain, disconnected: 0))
         #expect(registry.pollablePins().isEmpty)
         registry.stop()

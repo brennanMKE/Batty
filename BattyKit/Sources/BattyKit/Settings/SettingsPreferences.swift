@@ -83,6 +83,9 @@ public enum SettingsPreference {
     /// Keeps the Remote Terminals toolbar item shown while nothing is active.
     public static let alwaysShowRemoteTerminalsKey = "co.sstools.Batty.alwaysShowRemoteTerminals"
     public static let defaultAlwaysShowRemoteTerminals = false
+    /// Which sections of the Remote Terminals list are collapsed; both start open.
+    static let remoteTerminalsConnectedCollapsedKey = "co.sstools.Batty.remoteTerminals.connectedCollapsed"
+    static let remoteTerminalsDisconnectedCollapsedKey = "co.sstools.Batty.remoteTerminals.disconnectedCollapsed"
     /// Device state, never synced: the terminals this Mac started on each
     /// paired server, so the toolbar item can show them at launch.
     public static let remoteOwnTerminalsKey = "co.sstools.Batty.remoteTerminals.ownTerminals"
