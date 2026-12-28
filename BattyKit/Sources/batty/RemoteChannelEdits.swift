@@ -25,6 +25,16 @@ nonisolated enum RemoteChannelEdit {
         guard let id = UUID(uuidString: given) else { throw ChannelCommandError(message: "invalid --\(option) id: \(given)") }
         return .string(id.uuidString)
     }
+
+    /// The id of a Pane or Tab from `list`, or of the terminal in it, which `pane split` and `tab new`
+    /// print. Nil when it can be neither.
+    static func paneID(_ given: String) -> String? {
+        if let id = UUID(uuidString: given) { return id.uuidString }
+        return ChannelRequest.isTerminalID(given) ? given : nil
+    }
+
+    /// The channel takes such an id as an array of one.
+    static func oneID(_ id: String) -> ChannelJSON { .array([.string(id)]) }
 }
 
 extension SessionRenameCommand: ChannelCommand {

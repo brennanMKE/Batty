@@ -599,6 +599,43 @@ view_pane() {
   record close tab close --tab "$tab" --json
   drop_terminal
 }
+# Two Panes, the second beside the first, which are hidden, shown and focused from the asking terminal.
+# Whether the focus may move depends on where it is, so the checker takes either answer if it is true.
+focus_panes() {
+  local first second first_tab second_tab one
+  new_terminal "focus-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  wait_mine 20 mine
+  record before list --json
+  creating tell created "$dir" run "$CLI" pane split --horizontal --command "sleep 200" --json
+  /bin/cp "$D/created.json" "$D/first.json"
+  first=$(split_id first)
+  [[ -n "$first" ]] || return 0
+  creating tell created "$dir" run "$CLI" pane split --vertical --pane "$first" --command "sleep 200" --json
+  /bin/cp "$D/created.json" "$D/second.json"
+  second=$(split_id second)
+  creating tell created "$dir" run "$CLI" pane split --pane "$(/usr/bin/uuidgen)" --command "sleep 200" --json
+  /bin/mv "$D/created.json" "$D/unknown.json"
+  record during list --json
+  record during-remote remote list --json
+  read -r first_tab second_tab <<< "$(FIRST=$first SECOND=$second /usr/bin/python3 -I -c 'import json,os,sys
+tabs = {t["id"]: t.get("openTabID") for t in json.load(open(sys.argv[1]))["terminals"]}
+print(*(tabs.get(os.environ[one]) or "-" for one in ("FIRST", "SECOND")))' "$D/during-remote.json")"
+  for one in "$first_tab" "$second_tab"; do [[ "$one" == - ]] || opened "$one"; done
+  print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"first\": \"$first\", \"firstTab\": \"$first_tab\", \"second\": \"$second\", \"secondTab\": \"$second_tab\"}" > "$D/ids.json"
+  inside hide "$dir" pane hide --pane "$first"
+  record hidden list --json
+  inside show "$dir" pane show "$first"
+  record shown list --json
+  inside focus "$dir" pane focus "$first"
+  record focused list --json
+  inside focus-unknown "$dir" pane focus "$(/usr/bin/uuidgen)"
+  record bells bell list --json
+  [[ -z "$second" ]] || inside closed-second "$dir" pane close --pane "$second" --force --json
+  inside closed-first "$dir" pane close --pane "$first" --force --json
+  record left list --json
+  record close tab close --tab "$tab" --json
+  drop_terminal
+}
 entry_tab() {  # entry_tab <name>: the Tab that the answer of `terminal show --json` opened
   /usr/bin/python3 -I -c 'import json,sys
 try: print(next(t["tabID"] for t in json.loads(json.load(open(sys.argv[1]))["stdout"])["terminals"] if t["state"] == "opened"))
@@ -2102,6 +2139,7 @@ print(next((t.get("openTabID") or "" for t in json.load(open(sys.argv[1]))["term
   split-wait) split_wait ;;
   tab-new) tab_new ;;
   view) view_pane ;;
+  focus) focus_panes ;;
   unshown) unshown ;;
   unshown-elsewhere) unshown_elsewhere ;;
   unshown-ended) unshown_ended ;;

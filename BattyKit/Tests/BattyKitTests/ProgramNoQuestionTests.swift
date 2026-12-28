@@ -27,6 +27,7 @@ struct ProgramNoQuestionTests {
         case .tabNew: ["ids": ProgramShowFixture.ids("made")]
         case .paneClose: ["ids": ProgramShowFixture.ids("made")]
         case .paneSplit: ["view": .string("system-metrics")]
+        case .paneShow: ["id": ProgramShowFixture.ids(p.mine.tree.allPanes[0].id.uuidString)]
         default: [:]
         }
     }
@@ -51,7 +52,8 @@ struct ProgramNoQuestionTests {
 
         for verb in ChannelVerb.allCases {
             let answer = try await p.f.answer(after: { try p.f.send(verb, try args(verb, p), from: p.tab, to: p.store) })
-            #expect(answer.status == .ok, "\(verb): \(answer.status) \(answer.message ?? "")")
+            // Nobody types there, so the focus stays; that is an answer too.
+            #expect(answer.status == (verb.movesFocus ? .failed : .ok), "\(verb): \(answer.status) \(answer.message ?? "")")
             #expect(p.tab.remote?.notice == nil && p.tab.remote?.pendingLinkOffer == nil, "\(verb)")
             #expect(p.store.bellFeed.entries.count == (verb == .hello || verb == .id || verb == .list || verb == .sessionInfo ? 0 : 1), "\(verb)")
             if verb == .hello { #expect(answer.result(as: ChannelHello.self)?.verbs.contains { $0.asks } == false) }

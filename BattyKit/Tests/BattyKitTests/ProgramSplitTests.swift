@@ -35,6 +35,7 @@ struct ProgramSplitTests {
         let f = fixture(Self.pane())
         let tree = f.session.tree, asking = f.pane
         tree.focusedPaneID = asking.id
+        asking.activeTabID = f.tab.id
         let bells = f.store.bellFeed.entries.count
         try await f.ask(["placement": .string(placement)])
 
@@ -140,6 +141,75 @@ struct ProgramSplitTests {
         #expect(data.subscribes.isEmpty, "nor was it asked what runs")
     }
 
+    // MARK: - Beside another Pane
+
+    /// The asking terminal's first Pane, `theirs`.
+    private func opened(_ f: F) async throws -> PaneRuntime {
+        try await f.ask(Self.right)
+        let pane = try #require(f.session.tree.allPanes.first { $0.id != f.pane.id })
+        f.forgetAnswers()
+        return pane
+    }
+
+    @Test func itSplitsAPaneThatThisTerminalOpened() async throws {
+        for byTerminal in [true, false] {
+            let f = fixture(Self.pane(), Self.pane("second"), Self.pane("third"))
+            let first = try await opened(f)
+            f.session.tree.focusedPaneID = first.id
+            let id = byTerminal ? "theirs" : first.id.uuidString
+            try await f.ask(["ids": F.ids("second"), "placement": .string("down"), "pane": F.ids(id)])
+            #expect(f.statuses == [.ok])
+            let panes = f.session.tree.allPanes
+            #expect(panes.map { $0.tabs.last?.remote?.terminalID } == [nil, "theirs", "second"], "beside the one it named")
+            #expect(f.session.tree.focusedPaneID == panes[2].id, "from the server's own Pane, as locally")
+            try f.send(F.request(for: .tabNew, ["ids": F.ids("third"), "pane": F.ids(id)]))
+            await f.lookedUp()
+            #expect(first.tabs.map { $0.remote?.terminalID } == ["theirs", "third"] && first.activeTab?.remote?.terminalID == "third")
+        }
+    }
+
+    /// One that somebody controlled before opens by the other path.
+    @Test func aShownTerminalOpensBesideThatPaneToo() async throws {
+        let f = fixture(Self.pane(), Self.pane("second") { $0.lastControlledAt = F.created })
+        let first = try await opened(f)
+        try await f.ask(["ids": F.ids("second"), "placement": .string("down"), "pane": F.ids("theirs")])
+        #expect(f.statuses == [.ok] && f.session.tree.allPanes.map(\.id).prefix(2) == [f.pane.id, first.id])
+        #expect(f.session.tree.allPanes.last?.activeTab?.remote?.terminalID == "second")
+    }
+
+    @Test func itsOwnPaneMayBeNamed() async throws {
+        for byTerminal in [true, false] {
+            let f = fixture(Self.pane())
+            try await f.ask(Self.right.merging(["pane": F.ids(byTerminal ? "asking" : f.pane.id.uuidString)]) { $1 })
+            #expect(f.statuses == [.ok] && f.session.tree.allPanes.count == 2)
+        }
+    }
+
+    @Test func aPaneOfTheUserIsInvalid() async throws {
+        let f = fixture(Self.pane())
+        let tab = TabRuntime(hostBridgeFactory: .disabled, remote: RemoteTabSpec(
+            server: F.server, request: .attach(terminalID: "users", role: .controller), channel: FakeRemoteChannel(), clock: f.clock))
+        let users = try #require(f.session.tree.splitPane(id: f.pane.id, direction: .horizontal, tabs: [tab], isSessionSelected: false))
+        for id in ["users", users.id.uuidString, f.front.tree.allPanes[0].id.uuidString, UUID().uuidString, "nobody"] {
+            for verb in [ChannelVerb.terminalShow, .tabNew] {
+                try f.send(F.request(for: verb, ["pane": F.ids(id)]))
+                #expect(f.answers.last?.status == .invalid && f.answers.last?.field == "pane")
+            }
+        }
+        #expect(f.lookups == 0 && f.opened.map(\.id) == [tab.id])
+    }
+
+    /// The user closes it while the server is asked.
+    @Test func aPaneThatGoesMeanwhileOpensNothing() async throws {
+        let f = fixture(Self.pane(), Self.pane("second"))
+        let first = try await opened(f)
+        try f.send(["ids": F.ids("second"), "placement": .string("right"), "pane": F.ids("theirs")])
+        #expect(f.store.closePane(id: first.id) != .unknownPane)
+        await f.lookedUp()
+        #expect(f.statuses == [.failed] && f.answers[0].message == "that Pane is no longer there")
+        f.expectNothingOpened()
+    }
+
     // MARK: - What it rests on
 
     nonisolated enum Lack: CaseIterable {
@@ -223,6 +293,7 @@ struct ProgramSplitTests {
         let f = fixture(Self.pane())
         f.requireSignIn()
         f.session.tree.focusedPaneID = f.pane.id
+        f.pane.activeTabID = f.tab.id
         try await f.ask(Self.right)
         #expect(f.tab.remote?.notice == nil && f.store.remoteSignInTask == nil)
         #expect(try f.shown().role == "observer")

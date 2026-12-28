@@ -997,6 +997,53 @@ def view(s):
     s.reply("terminated")
 
 
+def focus(s):
+    first, second = inside(s, "first"), inside(s, "second")
+    ids = s.load("ids.json")
+    s.check("one-id", [first.get("paneID"), second.get("paneID")], [ids.get("first"), ids.get("second")], needed=True)
+    refused_inside(s, "unknown", "invalid", 4)
+    before, during, hidden, shown, focused = (s.reply(stem) for stem in ("before", "during", "hidden", "shown", "focused"))
+    s.reply("during-remote")
+    new = [ids.get("firstTab"), ids.get("secondTab")]
+    s.check("two-new-tabs", tab_ids(during), sorted([*tab_ids(before), *new]))
+    homes = [pane_of(during, tab) for tab in new]
+    s.check("own-panes", len({*homes, pane_of(during, ids.get("tab"))} - {"no Pane"}), 3)
+
+    def splits(node):
+        """The Tabs of each split of two Panes."""
+        if isinstance(node, list):
+            return [one for child in node for one in splits(child)]
+        if not isinstance(node, dict):
+            return []
+        halves = node.get("split")
+        if isinstance(halves, dict) and all("leaf" in (halves.get(k) or {}) for k in ("first", "second")):
+            return [tab_ids({"windows": [{"sessions": [{"root": node}]}]})]
+        return [one for child in node.values() for one in splits(child)]
+
+    s.check("second-beside-first", sorted(new) in splits(during), True)
+    quiet = lambda stem: [s.load(f"{stem}.json").get(k) for k in ("exit", "stdout")]
+    unseen = lambda tree: [pane.get("id") for pane in panes(tree) if pane.get("isHidden")]
+    s.check("hide-answer", quiet("hide"), [0, ""])
+    s.check("hidden", unseen(hidden), [homes[0]])
+    s.check("show-answer", quiet("show"), [0, ""])
+    s.check("shown", unseen(shown), [])
+    in_front = lambda tree: [[pane.get("id") for pane in panes(tree) if pane.get("isFocused")], [w.get("selectedSessionID") for w in rows(tree.get("windows"))]]
+    s.check("showing-moves-no-focus", in_front(shown), in_front(hidden))
+    answer = s.load("focus.json")
+    if answer.get("exit") == 0:
+        s.check("focus-moved", homes[0] in in_front(focused)[0], True)
+    else:
+        s.check("focus-refused", [answer.get("exit"), "notify --title" in str(answer.get("stderr"))], [4, True])
+        s.check("focus-stays", in_front(focused), in_front(shown))
+    s.check("unknown-pane", s.load("focus-unknown.json").get("exit"), 4)
+    s.check("asked-nobody", [b for tab in (ids.get("tab"), *new) for b in bells_of(s, "bells", tab)], [])
+    for stem in ("closed-second", "closed-first"):
+        s.check(stem, inside(s, stem).get("closed"), True)
+    s.check("panes-gone", tab_ids(s.reply("left")), tab_ids(before))
+    s.reply("close")
+    s.reply("terminated")
+
+
 def tab_new(s):
     front = inside(s, "front")
     back = inside(s, "back")
@@ -1925,7 +1972,7 @@ def left_out(root, name, pid):
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests, "changes": changes,
         "no-client": no_client, "close-keeps": close_keeps, "child-request": child_request,
-        "show": show, "split": split, "split-wait": split_wait, "tab-new": tab_new, "view": view,
+        "show": show, "split": split, "split-wait": split_wait, "tab-new": tab_new, "view": view, "focus": focus,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "child": child, "modes-late": modes_late, "control-named": control_named,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
         "server-back": server_back, "project-save": project_save, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,

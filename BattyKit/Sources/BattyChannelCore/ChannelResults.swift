@@ -252,6 +252,23 @@ public nonisolated struct ChannelPaneCreated: Codable, Sendable, Equatable {
     }
 }
 
+/// `pane.focus`, `tab.focus`, `session.focus`, `pane.hide` and `pane.show`.
+public nonisolated struct ChannelPaneEdit: Codable, Sendable, Equatable {
+    public let sessionID: UUID
+    public let paneID: UUID
+    /// The Tab in front there, when the server may learn of it. Only for a focus.
+    public let tabID: UUID?
+    /// False when it was already so.
+    public let changed: Bool
+
+    public init(sessionID: UUID, paneID: UUID, tabID: UUID?, changed: Bool) {
+        self.sessionID = sessionID
+        self.paneID = paneID
+        self.tabID = tabID
+        self.changed = changed
+    }
+}
+
 /// `pane.close`. `closed` is false when the requesting terminal opened no view with that id and no
 /// Tab for that terminal, whatever the reason.
 public nonisolated struct ChannelPaneClosed: Codable, Sendable, Equatable {

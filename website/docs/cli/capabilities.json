@@ -375,7 +375,7 @@
         "type" : "object"
       },
       "name" : "session focus",
-      "remoteTerminal" : "refused"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "Close a session, ending every Tab's Terminal Session across its panes.",
@@ -1374,7 +1374,7 @@
         "type" : "object"
       },
       "name" : "pane focus",
-      "remoteTerminal" : "refused"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "Hide a pane (the eye-toggle's CLI equivalent), leaving it in the split but out of view.",
@@ -1409,7 +1409,7 @@
         "type" : "object"
       },
       "name" : "pane hide",
-      "remoteTerminal" : "refused"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "Show (un-hide) a pane by id, printing nothing on success.",
@@ -1444,7 +1444,7 @@
         "type" : "object"
       },
       "name" : "pane show",
-      "remoteTerminal" : "refused"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "Wait for the command a Pane's Tab was started with (-c or --wait) to exit, and report its exit status. Only observes: never types into or signals the command. Returns at once if it already exited; after a timeout the command keeps running and pane wait can be called again.",
@@ -1661,7 +1661,7 @@
         "type" : "object"
       },
       "name" : "tab focus",
-      "remoteTerminal" : "refused"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "Open a new terminal tab in the calling/target pane, printing the tab's id.",

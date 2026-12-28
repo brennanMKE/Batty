@@ -27,6 +27,11 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     case tabNew = "tab.new"
     case paneClose = "pane.close"
     case paneSplit = "pane.split"
+    case paneFocus = "pane.focus"
+    case tabFocus = "tab.focus"
+    case sessionFocus = "session.focus"
+    case paneHide = "pane.hide"
+    case paneShow = "pane.show"
 
     public enum Kind: Sendable, Equatable {
         /// Tells or notifies, or closes a Tab or view that the asking terminal opened; done without asking.
@@ -43,12 +48,15 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
         switch self {
         case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .paneClose: .tell
         case .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
-             .sessionMute, .sessionUnmute, .projectCreate, .projectEdit, .paneSplit: .edit
+             .sessionMute, .sessionUnmute, .projectCreate, .projectEdit, .paneSplit,
+             .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow: .edit
         case .terminalShow, .tabNew: .show
         }
     }
 
     public var savesProject: Bool { self == .projectCreate || self == .projectEdit }
+
+    public var movesFocus: Bool { self == .paneFocus || self == .tabFocus || self == .sessionFocus }
 
     /// The verb as typed after `batty`.
     public var commandPath: String {
@@ -130,12 +138,14 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
                 ChannelField("ids", .terminalIDs(max: ChannelLimits.shownTerminals), required: true),
                 ChannelField("mode", .oneOf(ChannelTerminalShow.Mode.allCases.map(\.rawValue))),
                 ChannelField("placement", .oneOf(ChannelTerminalShow.Placement.allCases.map(\.rawValue))),
+                Self.oneID("pane"),
                 ChannelField("reason", .text(ChannelLimits.showReason)),
             ]
         case .tabNew:
             [
                 ChannelField("ids", .terminalIDs(max: 1), required: true),
                 ChannelField("background", .flag),
+                Self.oneID("pane"),
                 ChannelField("reason", .text(ChannelLimits.showReason)),
             ]
         case .paneClose:
@@ -149,8 +159,23 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
                 ChannelField("pid", .integer(1...Int(Int32.max))),
                 ChannelField("predicate", .exact(ChannelLimits.logsPredicate)),
                 ChannelField("level", .oneOf(LogsQueryLevel.allCases.map(\.rawValue))),
+                Self.oneID("pane"),
             ]
+        case .paneFocus, .tabFocus:
+            [Self.oneID("id")]
+        case .sessionFocus:
+            [ChannelField("id", .id)]
+        case .paneHide:
+            [Self.oneID("pane")]
+        case .paneShow:
+            [Self.oneID("id", required: true)]
         }
+    }
+
+    /// A Pane or Tab: an id that `list` gives, or the one of the terminal it shows, which is what
+    /// `pane split` and `tab new` print. An array of one, as `ids`.
+    private static func oneID(_ name: String, required: Bool = false) -> ChannelField {
+        ChannelField(name, .terminalIDs(max: 1), required: required)
     }
 
     /// Named as the options of `batty project create`. None names anything on the Mac that answers:

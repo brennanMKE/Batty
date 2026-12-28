@@ -181,7 +181,8 @@ nonisolated struct ChannelHostileInputTests {
         // there, and `pane.split` what its views can be pointed at; every other verb at most one target.
         let listed = switch verb {
         case .projectEdit: 5
-        case .projectCreate, .paneSplit: 4
+        case .projectCreate: 4
+        case .paneSplit: 5
         case .backgroundApply: 2
         default: 1
         }

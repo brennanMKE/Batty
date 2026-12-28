@@ -178,10 +178,48 @@ struct RemotePaneSplitTests {
             : .string("the Pane can only watch for now; the command starts when the user clicks Take Control there")))
     }
 
+    private static let first = UUID(uuidString: "0986BBBB-0000-4000-8000-000000000001")!
+
+    /// Beside a Pane that this terminal opened, in its folder, as locally.
+    @Test func paneIsSentWithThatPanesFolder() throws {
+        var ours = RemotePaneFixture.pane(id: Self.first)
+        ours.workingDirectory = "/usr/lib"
+        let known = [BelfryTerminal(id: "t-0996abcd", workingDirectory: "/usr/share"), ours]
+        let f = try split(["--pane", Self.first.uuidString.lowercased()]) { $0.terminals = [.success(known)] }
+        #expect(f.exitCode == 0 && f.reports == [])
+        #expect(try show(f).pane == Self.first.uuidString)
+        #expect(f.belfry.created?.workingDirectory == "/usr/lib")
+        // One from `list`, or a view's: only Batty knows it.
+        let other = UUID().uuidString
+        let unknown = try split(["--pane", other]) { $0.terminals = [.success(known)] }
+        #expect(try show(unknown).pane == other)
+        #expect(unknown.belfry.created?.workingDirectory == "/usr/share")
+        #expect(try show(split(["--pane", "t-0996abcd"])).pane == "t-0996abcd")
+        #expect(try sent(view(["git-status", "--pane", other])).pane == other)
+    }
+
+    @Test func anotherTerminalsPaneCreatesNothing() throws {
+        for terminal in [RemotePaneFixture.pane(parent: "another", id: Self.first), RemotePaneFixture.pane(kind: nil, id: Self.first)] {
+            let f = try split(["--pane", Self.first.uuidString]) { $0.terminals = [.success([terminal])] }
+            #expect(f.exitCode == 4 && f.reports == ["batty: \(RemotePane.notOurs)"])
+            #expect(f.belfry.created == nil && f.channel.sent.isEmpty)
+        }
+    }
+
+    /// Batty before 1.6.11 refuses the field, so nothing opens in the wrong place.
+    @Test func anOlderBattyRefusesThePaneAndTheTerminalEnds() throws {
+        let refusal = "batty: Batty on MacBook refused `pane`. Either no Pane or Tab with that id was opened from this terminal, or that Batty needs an update to take `--pane` from here."
+        let f = try split(["--pane", Self.first.uuidString, "--command", "make"], channel: .init(status: .invalid, field: "pane"))
+        #expect(f.exitCode == 4 && f.output.isEmpty)
+        #expect(f.belfry.ended == [Self.id])
+        #expect(f.reports == ["\(refusal) The command wasn't run."])
+        let viewed = try view(["git-status", "--pane", Self.first.uuidString], channel: .init(status: .invalid, field: "pane"))
+        #expect(viewed.exitCode == 4 && viewed.reports == [refusal])
+    }
+
     @Test func eachUnsupportedOptionIsRefusedBeforeAnythingIsSent() throws {
         let cases: [([String], String)] = [
-            (["--pane", UUID().uuidString], PaneSplitCommand.remotePaneProblem),
-            (["--pane", UUID().uuidString, "--command", "x", "--wait"], PaneSplitCommand.remotePaneProblem),
+            (["--pane", "no/id"], "invalid --pane id: no/id"),
             (["--server", "x"], PaneSplitCommand.remoteServerProblem), (["--view", "logs", "--server", "x"], PaneSplitCommand.remoteServerProblem),
             (["--view", "lm-studio-dashboard"], "--view lm-studio-dashboard can't read a server, so it can't be opened from a remote terminal"),
             (["--unique"], "--unique requires a non-terminal --view <kind> (there is no sensible \"the terminal pane\" to find)"),
@@ -245,7 +283,7 @@ struct RemotePaneSplitTests {
             (["git-status", "--pid", "4"], "--pid is only valid with --view process-status"),
             (["process-status", "--pid", "0"], "--pid must be a positive integer, got 0"),
             (["system-metrics", "--path", "/usr"], "--path is not valid with --view system-metrics (only git-status accepts --path)"),
-            (["git-status", "--pane", UUID().uuidString], PaneSplitCommand.remotePaneProblem),
+            (["git-status", "--pane", ""], "invalid --pane id: "),
         ]
         for (arguments, problem) in cases {
             let f = try view(arguments)

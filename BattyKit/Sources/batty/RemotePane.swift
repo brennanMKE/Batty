@@ -125,7 +125,7 @@ nonisolated struct RemotePane {
     /// Where the new terminal is shown.
     enum Place: Equatable {
         case right, down
-        /// The last Tab of this terminal's Pane.
+        /// The last Tab of the Pane.
         case tab(isBackground: Bool)
     }
 
@@ -137,6 +137,8 @@ nonisolated struct RemotePane {
         /// Nil without `--wait`.
         var waitSeconds: Double?
         var notify = false
+        /// Beside this Pane, or in it, instead of this terminal's.
+        var pane: String?
         var json: Bool
         /// Why the options can't be used here.
         var problem: String?
@@ -147,7 +149,14 @@ nonisolated struct RemotePane {
         /// How `pane wait`, `pane state` name it.
         var idFlag: String { isTab ? "--tab" : "--pane" }
 
-        func request(for id: String) -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
+        /// `pane` is the id that goes out.
+        func request(for id: String, pane: String?) -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
+            var (verb, args) = request(for: id)
+            args["pane"] = pane.map(RemoteChannelEdit.oneID)
+            return (verb, args)
+        }
+
+        private func request(for id: String) -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
             let reason = ChannelJSON.string(command == nil ? "A new shell for you." : "The command starts when you can type in the \(noun).")
             let ids = ChannelJSON.array([.string(id)])
             return switch place {
@@ -174,6 +183,7 @@ nonisolated struct RemotePane {
             case .failure(let error): throw fail(error.message, json: split.json)
             }
         }
+        let target = try place(split.pane, json: split.json)
         try checkSupport(json: split.json)
 
         let uuid = tools.makeID()
@@ -186,7 +196,7 @@ nonisolated struct RemotePane {
             id: id,
             arguments: [tools.executable, PaneGateCommand.name] + (split.notify ? ["--notify"] : []) + (split.command.map { ["--command=\($0)"] } ?? []),
             environment: [:],
-            workingDirectory: folder ?? sourceFolder(),
+            workingDirectory: folder ?? sourceFolder(of: target),
             displayName: split.command ?? tools.shellName,
             labels: [ChannelPane.label: (split.command == nil ? ChannelPane.Kind.shell : .command).rawValue])
         try withdrawal.begin()
@@ -207,7 +217,7 @@ nonisolated struct RemotePane {
         }
         try withdrawal.created()
 
-        let request = split.request(for: id)
+        let request = split.request(for: id, pane: target)
         let answer = RemoteChannelClient.exchange(
             verb: request.verb, args: request.args,
             without: Self.without, context: context, transport: channel, wait: wait,
@@ -225,9 +235,29 @@ nonisolated struct RemotePane {
             try withdrawal.finish()
             throw unknownOutcome(id, split: split)
         case .failure(var failure):
+            explainPane(&failure)
             if split.isTab, failure.status == ChannelStatus.unsupported.rawValue { failure.message += " Update it there, or use `pane split`." }
             throw try giveUp(failure, id: id, withdrawal: withdrawal, split: split)
         }
+    }
+
+    /// `--pane` as it is sent, or nil without it. A terminal that this one didn't open is refused here;
+    /// Belfry doesn't know the id of a view or one from `list`, so Batty decides about those.
+    private func place(_ given: String?, json: Bool) throws -> String? {
+        guard let given else { return nil }
+        guard let id = RemoteChannelEdit.paneID(given) else { throw fail("invalid --pane id: \(given)", json: json) }
+        if id == context.terminalID { return id }
+        if case .success(let terminals) = client.terminals(), let terminal = terminals.first(where: { $0.id == id }),
+           terminal.parent != context.terminalID || terminal.labels[ChannelPane.label] == nil {
+            throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
+        }
+        return id
+    }
+
+    /// A Batty before 1.6.11 refuses the field, and a newer one an id that isn't this terminal's to use.
+    private func explainPane(_ failure: inout RemoteChannelClient.Failure) {
+        guard failure.status == ChannelStatus.invalid.rawValue, failure.field == "pane" else { return }
+        failure.message += " Either \(Self.notOurs), or that Batty needs an update to take `--pane` from here."
     }
 
     // MARK: - Views
@@ -241,6 +271,8 @@ nonisolated struct RemotePane {
         /// As typed; relative to the current folder here.
         var path: String?
         var isUnique: Bool
+        /// Beside this Pane instead of this terminal's.
+        var pane: String?
         var pid: Int32?
         var predicate: String?
         var level: LogsQueryLevel?
@@ -249,13 +281,14 @@ nonisolated struct RemotePane {
         var problem: String?
 
         /// `folder` is what Git Status shows.
-        func arguments(folder: String?) -> [String: ChannelJSON] {
+        func arguments(folder: String?, pane: String?) -> [String: ChannelJSON] {
             var args: [String: ChannelJSON] = [
                 "view": .string(kind.rawValue),
                 "direction": .string((isDown ? ChannelPaneSplit.Direction.vertical : .horizontal).rawValue),
             ]
             if isUnique { args["unique"] = .bool(true) }
             args["path"] = folder.map { .string($0) }
+            args["pane"] = pane.map(RemoteChannelEdit.oneID)
             args["pid"] = pid.map { .int(Int($0)) }
             args["predicate"] = predicate.map { .string($0) }
             args["level"] = level.map { .string($0.rawValue) }
@@ -268,9 +301,10 @@ nonisolated struct RemotePane {
         if let predicate = view.predicate, let problem = LogsPaneOptions.ruleError(predicate: predicate, level: view.level ?? .default) {
             throw fail(problem, exitCode: ExitCode.validationFailure.rawValue, json: view.json)
         }
+        let target = try place(view.pane, json: view.json)
         let folder = view.kind != .gitStatus ? nil
-            : view.path.map { PathArgument.absolute($0, currentDirectory: tools.currentDirectory) } ?? sourceFolder()
-        let args = view.arguments(folder: folder)
+            : view.path.map { PathArgument.absolute($0, currentDirectory: tools.currentDirectory) } ?? sourceFolder(of: target)
+        let args = view.arguments(folder: folder, pane: target)
         do {
             _ = try ChannelRequest.validate(ChannelRequest(verb: ChannelVerb.paneSplit.rawValue, args: args).encoded())
         } catch {
@@ -281,6 +315,7 @@ nonisolated struct RemotePane {
             waitingText: "batty: waiting for the Batty showing this terminal. Ctrl-C withdraws the request.")
         switch answer {
         case .failure(var failure):
+            explainPane(&failure)
             if failure.status == ChannelStatus.unsupported.rawValue { failure.message += " Update it there." }
             throw fail(failure, json: view.json)
         case .success(let answer):
@@ -321,10 +356,11 @@ nonisolated struct RemotePane {
         }
     }
 
-    /// As locally: where the shell of the Pane that is split is now, not where the caller is.
-    private func sourceFolder() -> String {
+    /// As locally: where the shell of the Pane that is split is now, not where the caller is. Without
+    /// one there, as in a view, this terminal's.
+    private func sourceFolder(of pane: String?) -> String {
         guard case .success(let terminals) = client.terminals(),
-              let folder = terminals.first(where: { $0.id == context.terminalID })?.workingDirectory,
+              let folder = [pane, context.terminalID].lazy.compactMap({ id in terminals.first { $0.id == id }?.workingDirectory }).first,
               case .success(let path) = WorkingDirectoryArgument.resolve(folder, currentDirectory: tools.currentDirectory)
         else { return tools.currentDirectory }
         return path

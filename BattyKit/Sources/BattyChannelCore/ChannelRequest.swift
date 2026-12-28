@@ -212,15 +212,18 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             guard let terminalIDs = values["ids"]?.texts else { throw .invalid("ids", id: id) }
             let placement = values["placement"]?.text.flatMap(ChannelTerminalShow.Placement.init) ?? .tab
             guard placement != .down || terminalIDs.count == 1 else { throw .invalid("placement", id: id) }
+            guard values["pane"] == nil || terminalIDs.count == 1 else { throw .invalid("pane", id: id) }
             return .terminalShow(ChannelTerminalShow(
                 terminalIDs: terminalIDs,
                 mode: values["mode"]?.text.flatMap(ChannelTerminalShow.Mode.init) ?? .control,
                 placement: placement,
-                reason: values["reason"]?.text))
+                reason: values["reason"]?.text,
+                pane: values["pane"]?.texts?.first))
         case .tabNew:
             guard let terminalID = values["ids"]?.texts?.first else { throw .invalid("ids", id: id) }
             return .tabNew(ChannelTabNew(
-                terminalID: terminalID, isBackground: values["background"]?.flag ?? false, reason: values["reason"]?.text))
+                terminalID: terminalID, isBackground: values["background"]?.flag ?? false, reason: values["reason"]?.text,
+                pane: values["pane"]?.texts?.first))
         case .paneClose:
             guard let terminalID = values["ids"]?.texts?.first else { throw .invalid("ids", id: id) }
             return .paneClose(terminalID: terminalID)
@@ -233,7 +236,18 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
                 direction: values["direction"]?.text.flatMap(ChannelPaneSplit.Direction.init) ?? .horizontal,
                 path: values["path"]?.text, isUnique: values["unique"]?.flag ?? false,
                 pid: values["pid"]?.integer.flatMap(Int32.init(exactly:)),
-                predicate: values["predicate"]?.text, level: values["level"]?.text.flatMap(LogsQueryLevel.init(rawValue:))))
+                predicate: values["predicate"]?.text, level: values["level"]?.text.flatMap(LogsQueryLevel.init(rawValue:)),
+                pane: values["pane"]?.texts?.first))
+        case .paneFocus:
+            return .focus(.pane(values["id"]?.texts?.first))
+        case .tabFocus:
+            return .focus(.tab(values["id"]?.texts?.first))
+        case .sessionFocus:
+            return .focus(.session(values["id"]?.id))
+        case .paneHide:
+            return .paneVisibility(ChannelPaneVisibility(isHidden: true, pane: values["pane"]?.texts?.first))
+        case .paneShow:
+            return .paneVisibility(ChannelPaneVisibility(isHidden: false, pane: values["id"]?.texts?.first))
         }
     }
 
@@ -409,6 +423,10 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
     /// The Tab that shows this terminal, or the view with this Pane id, which the requesting one opened.
     case paneClose(terminalID: String)
     case paneSplit(ChannelPaneSplit)
+    /// `pane.focus`, `tab.focus` and `session.focus`.
+    case focus(ChannelFocus)
+    /// `pane.hide` and `pane.show`.
+    case paneVisibility(ChannelPaneVisibility)
 
     public var verb: ChannelVerb {
         switch self {
@@ -432,6 +450,10 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
         case .tabNew: .tabNew
         case .paneClose: .paneClose
         case .paneSplit: .paneSplit
+        case .focus(.pane): .paneFocus
+        case .focus(.tab): .tabFocus
+        case .focus(.session): .sessionFocus
+        case .paneVisibility(let change): change.isHidden ? .paneHide : .paneShow
         }
     }
 }
@@ -540,8 +562,20 @@ public nonisolated struct ChannelSessionMute: Sendable, Equatable {
     public let session: UUID?
 }
 
-/// Other terminals of the server that the request came from. There is no way to name a server, a
-/// Session or a Pane.
+/// What gets the focus. Nil is the requesting terminal's own. A Pane or Tab is named as in
+/// `ChannelTerminalShow.pane`; only the app can check that it is in the requesting Tab's Session.
+public nonisolated enum ChannelFocus: Sendable, Equatable {
+    case pane(String?), tab(String?), session(UUID?)
+}
+
+public nonisolated struct ChannelPaneVisibility: Sendable, Equatable {
+    public let isHidden: Bool
+    /// As `ChannelFocus`. Never nil to show one.
+    public let pane: String?
+}
+
+/// Other terminals of the server that the request came from. There is no way to name a server or a
+/// Session.
 public nonisolated struct ChannelTerminalShow: Sendable, Equatable {
     public enum Mode: String, Sendable, CaseIterable { case control, observe }
     /// Beside the requesting Tab.
@@ -555,6 +589,9 @@ public nonisolated struct ChannelTerminalShow: Sendable, Equatable {
     public let placement: Placement
     /// The program's claim. Shown only as a labeled value, never in a sentence of Batty's.
     public let reason: String?
+    /// Beside this Pane instead of the requesting one: a Pane id, or the id of the terminal it shows.
+    /// Only the app can check that the requesting terminal opened it. With one terminal only.
+    public var pane: String? = nil
 
     /// Batty's words for a terminal that isn't there or that its Mac can't see. `batty` adds what
     /// to do to exactly this text.
@@ -569,15 +606,17 @@ public nonisolated struct ChannelTabNew: Sendable, Equatable {
     public let isBackground: Bool
     /// As `ChannelTerminalShow.reason`.
     public let reason: String?
+    /// As `ChannelTerminalShow.pane`: the Pane that gets the Tab.
+    public var pane: String? = nil
 
     /// What the user is asked when it isn't the requesting terminal's own new one.
     public var show: ChannelTerminalShow {
-        ChannelTerminalShow(terminalIDs: [terminalID], mode: .control, placement: .tab, reason: reason)
+        ChannelTerminalShow(terminalIDs: [terminalID], mode: .control, placement: .tab, reason: reason, pane: pane)
     }
 }
 
 /// A view beside the requesting Tab that reads that Tab's server. There is no way to name another
-/// server, this Mac, a Session or a Pane.
+/// server, this Mac or a Session.
 public nonisolated struct ChannelPaneSplit: Sendable, Equatable {
     public enum Direction: String, Sendable, CaseIterable { case horizontal, vertical }
 
@@ -599,6 +638,8 @@ public nonisolated struct ChannelPaneSplit: Sendable, Equatable {
     /// For the server's `log`. The app checks it by Batty's own rule, not this module.
     public let predicate: String?
     public let level: LogsQueryLevel?
+    /// As `ChannelTerminalShow.pane`.
+    public var pane: String? = nil
 }
 
 /// A request that passed every check. Outside this module, `ChannelRequest.validate` is the only
@@ -620,12 +661,13 @@ public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
     /// The first id argument that isn't the requesting terminal's Session or one of the Tabs it
     /// may see, or nil. Call it before acting: validation proves only that an id is a UUID. An
     /// id that doesn't exist and one of another Session give the same answer. A Reminder's id is
-    /// checked where the Reminders are, and the one of `pane.close` where the Tabs are.
+    /// checked where the Reminders are, and those of Panes and terminals where the Tabs are.
     public func foreignField(session: UUID, tabs: Set<UUID>) -> String? {
         func foreign(session given: UUID?) -> String? { given == nil || given == session ? nil : "session" }
         func foreign(tab given: UUID?) -> String? { given.map(tabs.contains) ?? true ? nil : "tab" }
         switch action {
-        case .hello, .id, .backgroundList, .reminderCancel, .terminalShow, .tabNew, .paneClose, .paneSplit:
+        case .hello, .id, .backgroundList, .reminderCancel, .terminalShow, .tabNew, .paneClose, .paneSplit,
+             .focus(.pane), .focus(.tab), .paneVisibility:
             return nil
         case .list(let target), .sessionInfo(let target), .reminderList(let target):
             return foreign(session: target.session)
@@ -641,6 +683,8 @@ public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
             return foreign(session: mute.session)
         case .sessionSet(let set):
             return foreign(session: set.session)
+        case .focus(.session(let given)):
+            return foreign(session: given).map { _ in "id" }
         case .notify(let notify):
             return foreign(tab: notify.tab)
         case .tabRename(let rename):

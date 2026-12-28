@@ -579,6 +579,7 @@ struct RemoteProgramRequestTests {
         #expect(hello.verbs.map(\.verb) == [
             "hello", "id", "list", "session.info", "notify", "project.create", "project.edit", "session.rename", "session.set", "tab.rename", "background.apply", "background.list",
             "session.remind", "reminder.list", "reminder.cancel", "session.mute", "session.unmute", "terminal.show", "tab.new", "pane.close", "pane.split",
+            "pane.focus", "tab.focus", "session.focus", "pane.hide", "pane.show",
         ])
         #expect(hello.verbs.allSatisfy { !$0.asks })
         for verb in ChannelVerb.allCases {

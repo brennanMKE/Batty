@@ -138,6 +138,7 @@ struct ProgramTabTests {
     @Test func aTabThatNeedsASignInOpensToWatch() async throws {
         let f = fixture(Self.pane())
         f.requireSignIn()
+        f.pane.activeTabID = f.tab.id
         try await f.askForTab()
         #expect(f.tab.remote?.notice == nil && f.store.remoteSignInTask == nil)
         #expect(try f.shown().role == "observer")

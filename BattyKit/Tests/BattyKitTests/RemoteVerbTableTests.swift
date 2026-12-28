@@ -12,7 +12,8 @@ nonisolated struct RemoteVerbTableTests {
     static let builtClient: Set<String> = ["notify"]
     static let channelClient: Set<String> = ["id", "list", "session info", "session rename", "session set", "tab rename", "background list", "background apply",
                                              "project create", "project edit",
-                                             "session remind", "reminder list", "reminder cancel", "session mute", "session unmute", "terminal show"]
+                                             "session remind", "reminder list", "reminder cancel", "session mute", "session unmute", "terminal show",
+                                             "session focus", "pane focus", "tab focus", "pane hide", "pane show"]
     static let unbuiltClient: Set<String> = []
     /// Done with the server's Belfry, and shown by the Batty that controls the terminal.
     static let paneClient: Set<String> = ["pane split", "tab new", "pane close", "tab close", "pane wait", "pane state", "pane output"]
@@ -22,9 +23,7 @@ nonisolated struct RemoteVerbTableTests {
     ]
     static let local: Set<String> = ["capabilities", "mcp", "agent install", "agent context"]
     static let refused: Set<String> = [
-        "new", "session focus", "session close",
-        "pane focus", "pane hide", "pane show",
-        "tab focus", "project list", "project open", "bell list", "bell clear", "bell jump",
+        "new", "session close", "project list", "project open", "bell list", "bell clear", "bell jump",
         "remote servers", "remote list", "remote output", "remote usage", "remote open", "remote attach", "remote set", "remote terminate",
     ]
 

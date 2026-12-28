@@ -114,6 +114,11 @@ final class ProgramShowFixture {
         return try ChannelRequest.validate(try ChannelRequest(verb: ChannelVerb.terminalShow.rawValue, args: args).encoded())
     }
 
+    /// `terminal.show` or `tab.new`.
+    static func request(for verb: ChannelVerb, _ args: [String: ChannelJSON]) throws -> ValidatedChannelRequest {
+        try ChannelRequest.validate(try ChannelRequest(verb: verb.rawValue, args: ["ids": ids("theirs")].merging(args) { $1 }).encoded())
+    }
+
     static func tabRequest(_ id: String = "theirs", background: Bool = false) throws -> ValidatedChannelRequest {
         try ChannelRequest.validate(try ChannelRequest(verb: ChannelVerb.tabNew.rawValue, args: ["ids": ids(id), "background": .bool(background)]).encoded())
     }

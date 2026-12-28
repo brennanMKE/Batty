@@ -7,12 +7,10 @@ import BattyXPCCore
 import Foundation
 
 extension PaneSplitCommand: RemotePaneCommand {
-    nonisolated static let remotePaneProblem = "`--pane` can't be used in a remote terminal; the new Pane opens beside this one"
     nonisolated static let remoteServerProblem = "`--server` can't be used in a remote terminal; a view reads this terminal's server"
 
     /// Why this split can't be done in a remote terminal, or nil.
     nonisolated var remoteProblem: String? {
-        if pane != nil { return Self.remotePaneProblem }
         if server != nil { return Self.remoteServerProblem }
         if let view, view != .terminal, !ChannelPaneSplit.views.contains(view) {
             return "--view \(view.rawValue) can't read a server, so it can't be opened from a remote terminal"
@@ -31,12 +29,12 @@ extension PaneSplitCommand: RemotePaneCommand {
     nonisolated func run(in remote: RemotePane) throws {
         if let view, view != .terminal {
             return try remote.openView(.init(
-                kind: view, isDown: direction == .vertical, path: path, isUnique: unique, pid: pid,
+                kind: view, isDown: direction == .vertical, path: path, isUnique: unique, pane: pane, pid: pid,
                 predicate: predicate?.trimmingCharacters(in: .whitespacesAndNewlines), level: level, json: json, problem: remoteProblem))
         }
         try remote.split(.init(
             command: command, cwd: cwd, place: direction == .vertical ? .down : .right, waitSeconds: wait ? timeout ?? CommandWaitDefaults.timeoutSeconds : nil,
-            notify: notify, json: json, problem: remoteProblem))
+            notify: notify, pane: pane, json: json, problem: remoteProblem))
     }
 }
 

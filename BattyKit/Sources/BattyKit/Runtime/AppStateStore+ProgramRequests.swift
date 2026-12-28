@@ -30,6 +30,7 @@ extension AppStateStore {
         .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename,
         .backgroundApply, .backgroundList, .sessionRemind, .reminderList, .reminderCancel,
         .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .paneClose, .paneSplit,
+        .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow,
     ]
 
     /// Given for every Session name that the user or a Project didn't set.
@@ -133,6 +134,10 @@ extension AppStateStore {
         }
 
         switch validated.action {
+        case .terminalShow(let show) where programPlace(show.pane, forTab: show.placement == .tab, at: location) == nil:
+            return send(.invalid, field: "pane")
+        case .tabNew(let new) where programPlace(new.pane, forTab: true, at: location) == nil:
+            return send(.invalid, field: "pane")
         case .terminalShow(let show):
             return showForProgram(show, opening: show.placement == .tab ? nil : .pane(show.placement == .down ? .vertical : .horizontal),
                                   requestID: key ?? validated.id, at: location, answer: { pass($0) })
@@ -149,7 +154,7 @@ extension AppStateStore {
         case .failed(let why): send(.failed, message: why)
         case .perform(let perform):
             if let seconds = admitProgramChange(verb, pin: remote.server.pin, clock: remote.requestOffers.clock) {
-                let what = verb.savesProject ? "Projects saved" : "changes"
+                let what = verb.savesProject ? "Projects saved" : verb.movesFocus ? "focus changes" : "changes"
                 return send(.failed, message: "too many \(what) from this server; try again in \(seconds) s")
             }
             perform { pass(.outcome($0)) }
@@ -164,6 +169,9 @@ extension AppStateStore {
     /// Inside the limit above: each one writes the Projects file, and can sync.
     static let programProjectSaveLimit = 10
 
+    /// Inside the limit above: each one interrupts the user.
+    static let programFocusLimit = 6
+
     /// Counts a change, or returns the seconds until the server may make one.
     private func admitProgramChange(_ verb: ChannelVerb, pin: String, clock: any SchedulingClock) -> Int? {
         let now = clock.uptime
@@ -174,10 +182,13 @@ extension AppStateStore {
         }
         let changes = recent(recentProgramChanges[pin])
         let saves = recent(recentProgramProjectSaves[pin])
-        let waits = [wait(changes, limit: Self.programChangeLimit), verb.savesProject ? wait(saves, limit: Self.programProjectSaveLimit) : nil]
+        let focuses = recent(recentProgramFocuses[pin])
+        let waits = [wait(changes, limit: Self.programChangeLimit), verb.savesProject ? wait(saves, limit: Self.programProjectSaveLimit) : nil,
+                     verb.movesFocus ? wait(focuses, limit: Self.programFocusLimit) : nil]
         if let longest = waits.compactMap(\.self).max() { return Int((longest / .seconds(1)).rounded(.up)) }
         recentProgramChanges[pin] = changes + [now]
         if verb.savesProject { recentProgramProjectSaves[pin] = saves + [now] }
+        if verb.movesFocus { recentProgramFocuses[pin] = focuses + [now] }
         return nil
     }
 
@@ -268,7 +279,7 @@ extension AppStateStore {
             result = try? ChannelJSON(encoding: ChannelPaneClosed(
                 closed: closeProgramTerminal(terminalID, openedBy: location.tab) || closeProgramView(terminalID, openedBy: location.tab)))
         case .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
-             .sessionMute, .terminalShow, .tabNew, .paneSplit:
+             .sessionMute, .terminalShow, .tabNew, .paneSplit, .focus, .paneVisibility:
             return answer(.unsupported)
         }
         guard let result else { return answer(.failed) }
@@ -289,7 +300,7 @@ extension AppStateStore {
 
     /// The only Tabs a server may learn about: those on that server. A view Pane's Tab is a
     /// placeholder, so it is neither listed nor counted. Compares pins, since a name can repeat.
-    private static func visibleTabs(in pane: PaneRuntime, pin: String) -> [TabRuntime] {
+    static func visibleTabs(in pane: PaneRuntime, pin: String) -> [TabRuntime] {
         guard pane.kind == .terminal else { return [] }
         return pane.tabs.filter { $0.remote?.server.pin == pin }
     }

@@ -172,7 +172,8 @@ struct MCPToolGroupsTests {
         let own = Set(RemoteVerbTableTests.channelClient.union(RemoteVerbTableTests.paneClient).map { $0.replacingOccurrences(of: " ", with: "_") })
         #expect(names(remoteListing(all, channel: true)).subtracting(names(remoteListing(all))) == own)
         let core: Set<String> = ["id", "list", "session_info", "session_rename", "session_set", "tab_rename",
-                                 "pane_split", "pane_close", "pane_wait", "pane_state", "pane_output", "tab_new", "tab_close"]
+                                 "pane_split", "pane_close", "pane_wait", "pane_state", "pane_output", "tab_new", "tab_close",
+                                 "pane_focus", "tab_focus", "session_focus", "pane_hide", "pane_show"]
         #expect(names(remoteListing(channel: true)).subtracting(names(remoteListing())) == core)
         #expect(remoteListing(channel: true).offered == MCPToolGroup.allCases)
         #expect(remoteListing(channel: true).loading([.bells]).channelIsBuilt)
@@ -229,7 +230,7 @@ struct MCPToolGroupsTests {
     @Test func aRemoteSplitListsItsWait() throws {
         let split = try #require(remoteListing(channel: true).listedTools.first { $0.name == "pane_split" })
         guard case let .object(properties)? = split.inputSchema["properties"] else { throw CancellationError() }
-        #expect(Set(properties.keys) == ["direction", "command", "cwd", "wait", "timeout", "notify", "view", "unique", "pid", "path", "predicate", "level"])
+        #expect(Set(properties.keys) == ["direction", "command", "cwd", "wait", "timeout", "notify", "view", "unique", "pid", "path", "predicate", "level", "pane"])
         #expect(properties["view"]?["enum"] == .array(["terminal", "git-status", "process-status", "system-metrics", "logs"].map { .string($0) }))
         for key in ["wait", "timeout"] {
             guard case let .string(text)? = properties[key]?["description"] else { throw CancellationError() }
@@ -237,11 +238,10 @@ struct MCPToolGroupsTests {
         }
     }
 
-    @Test func aRemoteTabHasNoPane() throws {
+    @Test func aRemoteTabListsItsPane() throws {
         let tool = try #require(remoteListing(channel: true).listedTools.first { $0.name == "tab_new" })
         guard case let .object(properties)? = tool.inputSchema["properties"] else { throw CancellationError() }
-        #expect(Set(properties.keys) == ["command", "cwd", "background", "wait", "timeout", "notify"])
-        #expect(!tool.description.contains("`pane`"))
+        #expect(Set(properties.keys) == ["command", "cwd", "background", "wait", "timeout", "notify", "pane"])
         // Its note sends the reader to `pane_split` for these.
         for key in ["command", "cwd", "wait", "timeout"] {
             #expect(tool.description.contains("`\(key)`") && properties[key]?["description"] == nil, "\(key)")
@@ -295,8 +295,8 @@ struct MCPToolGroupsTests {
         }
     }
 
-    /// Measured about 11,760 and 30,840 bytes. The five `pane_…` tools take about 5,290 of them, `tab_new` 760, `tab_close` 280, and `terminal_show`, with every group, 1,134.
-    @Test(arguments: [(false, 11_800), (true, 30_900)])
+    /// Measured about 13,620 and 32,700 bytes. The five `pane_…` tools for a command take about 5,390 of them, `tab_new` 830, `tab_close` 280, focus, hide and show 1,690, and `terminal_show`, with every group, 1,134.
+    @Test(arguments: [(false, 13_660), (true, 32_760)])
     func remoteChannelListStaysWithinByteBudget(allGroups: Bool, budget: Int) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

@@ -309,7 +309,7 @@ extension AppStateStore {
         _ specs: [RemoteTabSpec], beside tabID: UUID, placement: ChannelTerminalShow.Placement, paneCount: Int
     ) -> [WindowRuntime.BellLocation]? {
         guard remoteTerminalsEnabled, !specs.isEmpty, let window = windows.first(where: { $0.locate(tabID: tabID) != nil }),
-              let asking = window.locate(tabID: tabID), asking.pane.kind == .terminal else { return nil }
+              let asking = window.locate(tabID: tabID), asking.pane.kind == .terminal || placement != .tab else { return nil }
         let specs = specs.map { spec in
             var spec = stampingRemoteControl(spec)
             spec.isAgreed = true

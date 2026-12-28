@@ -311,6 +311,10 @@ public final class AppStateStore {
     @ObservationIgnored var recentProgramChanges: [String: [Duration]] = [:]
     /// The ones among them that saved a Project, or tried to.
     @ObservationIgnored var recentProgramProjectSaves: [String: [Duration]] = [:]
+    /// The ones that moved the focus.
+    @ObservationIgnored var recentProgramFocuses: [String: [Duration]] = [:]
+    /// What in the key window gets the keys. Test seam.
+    @ObservationIgnored var keyboardHolder: @MainActor (NSWindow) -> KeyboardHolder = AppStateStore.keyboardHolder(in:)
     /// The latest Project rename's tag upkeep on remote terminals; each waits for
     /// the one before it. Tests await it.
     @ObservationIgnored var remoteProjectRetagTask: Task<Void, Never>?
@@ -2992,10 +2996,23 @@ public final class AppStateStore {
     /// selection entry point).
     @discardableResult
     public func focusSessionForXPC(id sessionID: UUID) -> SessionFocusOutcome {
+        focusSession(id: sessionID, activates: true)
+    }
+
+    /// A focus that the user doesn't see leaves the Tab's Bell Feed rows and the Session's Reminder.
+    private func noteFocusVisit(in window: WindowRuntime, activates: Bool) {
+        // With another app in front, the last used Window counts as looked at; here it must not.
+        let isSeen = isBattyActiveProvider() && keyWindowProvider() != nil && userIsLooking(at: window, battyActive: true)
+        if activates || isSeen { window.visitFocusedTab() }
+    }
+
+    /// `activates: false` leaves the key window and the app in front as they are, for a program in a
+    /// remote terminal (`AppStateStore+ProgramFocus`).
+    func focusSession(id sessionID: UUID, activates: Bool) -> SessionFocusOutcome {
         guard let window = windowOwning(sessionID: sessionID) else { return .unknownSession }
         window.setSelectedSession(id: sessionID)
-        window.visitFocusedTab()
-        activateWindow(window)
+        noteFocusVisit(in: window, activates: activates)
+        if activates { activateWindow(window) }
         let event = WatchEventPayload(type: "session_focused", sessionID: sessionID, fromCli: true)
         AppEventWatcher.shared.send(eventType: event.type, payload: event)
         return .focused
@@ -3036,6 +3053,11 @@ public final class AppStateStore {
     /// `showPane` above already use.
     @discardableResult
     public func focusPaneForXPC(id paneID: UUID) -> PaneFocusOutcome {
+        focusPane(id: paneID, activates: true)
+    }
+
+    /// `activates` as in `focusSession(id:activates:)`.
+    func focusPane(id paneID: UUID, activates: Bool) -> PaneFocusOutcome {
         for window in windows {
             guard let session = window.sessions.first(where: { $0.tree.allPanes.contains(where: { $0.id == paneID }) }) else { continue }
             // #0256's invariant ("focus must never land on a hidden pane")
@@ -3049,8 +3071,8 @@ public final class AppStateStore {
             }
             window.focusPane(id: paneID)
             window.setSelectedSession(id: session.id)
-            window.visitFocusedTab()
-            activateWindow(window)
+            noteFocusVisit(in: window, activates: activates)
+            if activates { activateWindow(window) }
             let event = WatchEventPayload(type: "pane_focused", sessionID: session.id, targetPaneID: paneID, fromCli: true)
             AppEventWatcher.shared.send(eventType: event.type, payload: event)
             return .focused
@@ -3071,6 +3093,11 @@ public final class AppStateStore {
     /// `WindowRuntime.locate(tabID:)` rather than re-walking the tree.
     @discardableResult
     public func focusTabForXPC(id tabID: UUID) -> TabFocusOutcome {
+        focusTab(id: tabID, activates: true)
+    }
+
+    /// `activates` as in `focusSession(id:activates:)`.
+    func focusTab(id tabID: UUID, activates: Bool) -> TabFocusOutcome {
         for window in windows {
             guard let location = window.locate(tabID: tabID) else { continue }
             // Same #0256 invariant as `focusPaneForXPC`: un-hide the
@@ -3097,8 +3124,8 @@ public final class AppStateStore {
             }
             // Selected last, as in `focusPaneForXPC`.
             window.setSelectedSession(id: location.session.id)
-            window.visitFocusedTab()
-            activateWindow(window)
+            noteFocusVisit(in: window, activates: activates)
+            if activates { activateWindow(window) }
             let event = WatchEventPayload(type: "tab_focused", sessionID: location.session.id, targetPaneID: location.pane.id, tabID: tabID, fromCli: true)
             AppEventWatcher.shared.send(eventType: event.type, payload: event)
             return .focused

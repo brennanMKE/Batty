@@ -15,6 +15,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// `pane.close` closes again what `pane split` or `tab new` opened for it.
 extension AppStateStore {
     private static let noAnswerText = "couldn't ask the server about it"
+    /// The user closed or moved it during the lookup.
+    private static let noPaneText = "that Pane is no longer there"
 
     /// Where a program's own new terminal opens.
     enum ProgramTerminalPlace: Equatable {
@@ -60,7 +62,8 @@ extension AppStateStore {
                     if case .watch(let reason) = access, let why = reason.neverStartsText { return finish(offers, .failed(why)) }
                     // The creator is this Mac, which may control it.
                     if access == .type || access == .watch(.signIn) {
-                        return finish(offers, openProgramTerminal(terminal, access, place, beside: location, clock: offers.clock))
+                        guard let beside = programPlace(show.pane, forTab: show.placement == .tab, at: location) else { return finish(offers, .failed(Self.noPaneText)) }
+                        return finish(offers, openProgramTerminal(terminal, access, place, beside: beside, for: location, clock: offers.clock))
                     }
                 }
                 offers.lookUpAgain(requestID) {
@@ -120,7 +123,7 @@ extension AppStateStore {
     }
 
     private func openProgramTerminal(
-        _ found: RemoteTerminalLookup.Found, _ access: ShownAccess, _ place: ProgramTerminalPlace, beside location: WindowRuntime.BellLocation,
+        _ found: RemoteTerminalLookup.Found, _ access: ShownAccess, _ place: ProgramTerminalPlace, beside: ProgramPlace, for location: WindowRuntime.BellLocation,
         clock: any SchedulingClock
     ) -> RemoteRequestOutcome {
         guard remoteTerminalsEnabled, let server = location.tab.remote?.server,
@@ -139,13 +142,14 @@ extension AppStateStore {
         case .pane(let direction):
             tab = TabRuntime(remote: spec)
             guard let new = location.session.tree.splitPane(
-                id: location.pane.id, direction: direction, tabs: [tab],
+                id: beside.pane.id, direction: direction, tabs: [tab], movesFocus: programMayTakeKeys(from: beside.pane, pin: server.pin, in: window),
                 isSessionSelected: window.selectedSessionID == location.session.id && window.isWindowVisible) else { return .failed(nil) }
             pane = new
         // As `newTabForXPC`: the focused Pane, the Session in front and the key window stay.
         case .tab(let isBackground):
-            pane = location.pane
-            guard let new = pane.addRemoteTab(spec, select: !isBackground) else { return .failed(nil) }
+            pane = beside.pane
+            let takesKeys = location.session.tree.focusedPaneID == pane.id
+            guard let new = pane.addRemoteTab(spec, select: !isBackground && (!takesKeys || programMayTakeKeys(from: pane, pin: server.pin, in: window))) else { return .failed(nil) }
             tab = new
         }
         wireRemoteTab(tab, spec: spec)
@@ -178,7 +182,8 @@ extension AppStateStore {
         }
         guard !specs.isEmpty else { return ProgramShowPlan.outcome(entries) }
         if let seconds = programSplitWait(for: specs.count, pin: server.pin, clock: clock) { return Self.tooManySplits(seconds) }
-        guard let opened = showRemoteTerminals(specs.map(\.spec), beside: location.tab.id, placement: show.placement, paneCount: plan.paneCount)
+        guard let place = programPlace(show.pane, forTab: show.placement == .tab, at: location) else { return .failed(Self.noPaneText) }
+        guard let opened = showRemoteTerminals(specs.map(\.spec), beside: place.tab.id, placement: show.placement, paneCount: plan.paneCount)
         else { return .failed(nil) }
         noteProgramSplits(specs.count, pin: server.pin, clock: clock)
         for ((index, _), new) in zip(specs, opened) {

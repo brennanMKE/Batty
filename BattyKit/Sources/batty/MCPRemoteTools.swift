@@ -9,8 +9,7 @@ import BattyXPCCore
 nonisolated enum MCPRemoteTools {
     /// By verb: what it refuses there, or leaves out with a note.
     static let unavailable: [String: Set<String>] = [
-        "pane split": ["pane", "server"],
-        "tab new": ["pane"],
+        "pane split": ["server"],
         "pane close": ["self"],
         "tab close": ["self"],
         "project create": project,
@@ -30,6 +29,9 @@ nonisolated enum MCPRemoteTools {
         "pane output": "Only what this terminal opened. Not for full-screen programs.",
         "pane close": "Only what `pane_split` or `tab_new` opened from this terminal. Tabs the user added stay.",
         "tab close": "Works as `pane_close`, `force` too.",
+        "pane focus": "Only from and to something of this server. It never brings Batty forward; for attention use `notify`.",
+        "tab focus": "Works as `pane_focus`.",
+        "session focus": "Works as `pane_focus`.",
         "project create": "Always pass from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Saved at once.",
         "project edit": "Only the Project of this terminal's Session. Fields not given keep their values; from-session replaces the layout. Saved at once.",
     ]
@@ -47,9 +49,10 @@ nonisolated enum MCPRemoteTools {
             "pid": "process-status: this process on the server, instead of what this terminal runs.",
             "path": "git-status: the folder on this server; defaults to this terminal's.",
             "predicate": "logs: a predicate for the server's `log`.",
+            "pane": "Beside this Pane, which this terminal opened, instead of this terminal's.",
             "level": "logs, with `predicate`: the least severe level shown.",
         ],
-        "tab new": ["command": "", "cwd": "", "wait": "", "timeout": ""],
+        "tab new": ["command": "", "cwd": "", "wait": "", "timeout": "", "pane": "In this Pane, which this terminal opened."],
         "pane close": ["force": "End a command that still runs, instead of refusing."],
         "tab close": ["tab": "The id `tab_new` or `pane_split` returned.", "force": ""],
         "project create": [

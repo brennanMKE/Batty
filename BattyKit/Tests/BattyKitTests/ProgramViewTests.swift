@@ -121,7 +121,7 @@ struct ProgramViewTests {
         #expect(pane.source.server?.pin == F.server.pin)
         #expect(!s.data.subscribes.isEmpty && s.data.subscribes.allSatisfy { $0.server.pin == F.server.pin })
         // Nor what a request may name for one.
-        for name in ["server", "pane", "session", "tab", "command", "cwd"] {
+        for name in ["server", "session", "tab", "command", "cwd"] {
             let body = ChannelFixture.body(verb: "pane.split", args: #"{"view":"\#(kind.rawValue)","\#(name)":"x"}"#)
             #expect(ChannelFixture.refusal(body) == ChannelFixture.invalid(name))
         }
@@ -137,6 +137,23 @@ struct ProgramViewTests {
             #expect(s.f.session.tree.focusedPaneID == s.f.pane.id)
             #expect(s.f.pane.activeTabID == s.f.after.id)
             #expect(s.f.store.windows[0].selectedSessionID == s.f.front.id)
+        }
+    }
+
+    @Test func itOpensBesideAViewThatThisTerminalOpened() throws {
+        let s = try setup()
+        let first = try open(s.f, .systemMetrics)
+        let second = try open(s.f, .processStatus, ["pane": F.ids(first.id.uuidString)])
+        #expect(s.f.session.tree.allPanes.map(\.id) == [s.f.pane.id, first.id, second.id, s.other.id])
+        #expect((second.content as? ProcessStatusPaneContent)?.target == .followingTab(s.f.tab.id))
+        #expect(s.f.session.tree.focusedPaneID == s.other.id)
+        // A view takes no Tabs, and one that the user opened isn't the program's.
+        try s.f.send(F.request(for: .tabNew, ["pane": F.ids(first.id.uuidString)]))
+        #expect(s.f.answers.last?.status == .invalid)
+        let users = try add(s.f, .server(F.server))
+        for pane in [users, s.other] {
+            let answer = try ask(s.f, .systemMetrics, ["pane": F.ids(pane.id.uuidString)])
+            #expect(answer.status == .invalid && answer.field == "pane")
         }
     }
 

@@ -41,8 +41,9 @@ struct ProgramEditTests {
         }
     }
 
-    /// `pane.split` changes the layout and nothing of the Session: `ProgramViewTests`.
-    private nonisolated static let edits = ChannelVerb.allCases.filter { $0.kind == .edit && !$0.savesProject && $0 != .paneSplit }
+    /// These change the layout or the focus and nothing of the Session: `ProgramViewTests`, `ProgramFocusTests`.
+    private nonisolated static let layout: [ChannelVerb] = [.paneSplit, .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow]
+    private nonisolated static let edits = ChannelVerb.allCases.filter { $0.kind == .edit && !$0.savesProject && !layout.contains($0) }
 
     /// Something that `verb` changes here.
     private func args(_ verb: ChannelVerb) throws -> [String: ChannelJSON] {

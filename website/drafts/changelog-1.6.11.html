@@ -31,6 +31,15 @@
                 <code>--level</code> work, and <code>batty pane close</code> closes a view that was opened from the same
                 terminal. The view reads the server, never your Mac, and the program isn&rsquo;t told what it shows. It needs
                 Batty 1.6.11 on the server and on your Mac. (#1049)</li>
+                <li><strong><code>--pane</code> works in a remote terminal.</strong> <code>batty pane split</code> and
+                <code>batty tab new</code> open beside, or in, a Pane that the same terminal opened. It needs Batty 1.6.11 on
+                the server and on your Mac. (#1339)</li>
+                <li><strong>Programs in a remote terminal can move the focus on their own server.</strong> <code>batty pane
+                focus</code>, <code>batty tab focus</code> and <code>batty session focus</code> move the focus
+                from a terminal of that server to another one of it, and never bring Batty to the front. What you type for your Mac, another server or another
+                app never goes to a server because a program asked. <code>batty pane hide</code> and <code>batty pane
+                show</code> work in the terminal&rsquo;s Session. They need Batty 1.6.11 on the server and on your Mac.
+                (#1339)</li>
                 <li><strong><code>batty pane output</code> works in a remote terminal.</strong> An agent can read the last
                 lines of a Pane or Tab that it opened there, also after the command has ended, as in a local terminal. Any
                 other terminal is refused. It needs Batty 1.6.11 on the server only. (#1339)</li>

@@ -22,6 +22,7 @@ extension AppStateStore {
         if let predicate = split.predicate, LogsPaneOptions.ruleError(predicate: predicate, level: split.level ?? .default) != nil {
             return .invalid("predicate")
         }
+        guard let place = programPlace(split.pane, forTab: false, at: location) else { return .invalid("pane") }
         guard remoteViewsGateOpen else { return .failed("Batty can't show views of \(server.name) now") }
         if split.isUnique, let found = visibleView(split.view, ofServer: server.pin, in: location.session) {
             return .unchanged(Self.programViewResult(found, created: false))
@@ -31,19 +32,20 @@ extension AppStateStore {
         }
         var folder = split.path
         if split.view == .gitStatus, folder == nil {
-            folder = Self.serverFolder(of: location.tab)
+            folder = Self.serverFolder(of: place.tab.remote?.server.pin == server.pin ? place.tab : location.tab)
             guard let folder, ChannelRequest.isServerFolder(folder) else { return .invalid("path") }
         }
 
         let (tabID, clock) = (location.tab.id, remote.requestOffers.clock)
+        let followed = place.tab.remote?.server.pin == server.pin ? place.tab.id : tabID
         return .perform { [weak self] finish in
             // In the same turn as the preparation, so the Tab is still where it was.
             guard let self, let window = windows.first(where: { $0.locate(tabID: tabID) != nil }) else { return finish(.failed(nil)) }
             if let seconds = programSplitWait(for: 1, pin: server.pin, clock: clock) { return finish(Self.tooManySplits(seconds)) }
             let tree = location.session.tree
-            let content = programViewContent(split, folder: folder, server: server, following: tabID, in: tree)
+            let content = programViewContent(split, folder: folder, server: server, following: followed, in: tree)
             guard let pane = tree.splitPane(
-                id: location.pane.id, direction: split.direction == .vertical ? .vertical : .horizontal, kind: split.view,
+                id: place.pane.id, direction: split.direction == .vertical ? .vertical : .horizontal, kind: split.view,
                 contentFactory: { _ in content }, source: .server(server), movesFocus: false,
                 isSessionSelected: window.selectedSessionID == location.session.id && window.isWindowVisible) else { return finish(.failed(nil)) }
             (pane.openedFor, pane.programPredicate) = (askingID, split.predicate)

@@ -241,6 +241,11 @@ Semantics recap:
   implies focusing its containing Pane. Id-based targeting only; `<n>`
   (index-based) is not implemented.
 
+In a remote terminal the three move the focus only from a terminal or view of the
+same server to another one there; otherwise they exit `4`. They never bring Batty
+forward: for attention use `batty notify --title <text>`. `pane hide` and
+`pane show` work there on the terminal's own Session.
+
 ## Cleaning up what you created: `session close`, `pane hide`, `pane show`
 
 An agent that opened a Session for a task, or split status Panes into it,
@@ -841,8 +846,8 @@ command blocks until the command exits; the JSON carries `exitCode` and
 `waitResult`. Shells without shell integration (fish, elvish, nushell) report
 no exit status.
 
-In a remote terminal both work too, with `--wait`, `--timeout` and `--notify`;
-only `--pane` is refused. The command then replaces the shell, so any shell
+In a remote terminal both work too, with `--wait`, `--timeout` and `--notify`,
+and with `--pane` for a Pane that the same terminal opened. The command then replaces the shell, so any shell
 works, and the Pane or Tab shows the ended command. The JSON has no
 `durationMs`. `shellNotReady` there means that nobody could type in it for 30 seconds; the command starts
 when the user clicks Take Control.

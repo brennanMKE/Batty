@@ -52,9 +52,14 @@ struct RemoteTabNewTests {
         #expect(try tab([], channel: .init(status: .unsupported)).reports.first?.hasSuffix("or use `pane split`.") == true)
     }
 
-    @Test func paneIsRefusedBeforeAnythingIsSent() throws {
+    @Test func paneIsSent() throws {
+        #expect(try asked(tab(["--pane", "0986bbbb-0000-4000-8000-000000000001"])).pane == "0986BBBB-0000-4000-8000-000000000001")
+        #expect(try asked(tab([])).pane == nil)
+    }
+
+    @Test func whatCannotBeUsedIsRefusedBeforeAnythingIsSent() throws {
         let cases: [([String], String)] = [
-            (["--pane", UUID().uuidString], TabNewCommand.remotePaneProblem),
+            (["--pane", "no/id"], "invalid --pane id: no/id"),
             (["--wait"], "--wait requires -c/--command"), (["--notify"], "--notify requires -c/--command"),
             (["--command", "x", "--timeout", "4"], "--timeout requires --wait"),
         ]

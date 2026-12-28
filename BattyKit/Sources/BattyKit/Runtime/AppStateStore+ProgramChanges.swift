@@ -19,6 +19,10 @@ extension AppStateStore {
             .unsupported
         case .paneSplit(let split):
             prepareProgramView(split, at: location)
+        case .focus(let focus):
+            prepareProgramFocus(focus, at: location)
+        case .paneVisibility(let change):
+            prepareProgramPaneVisibility(change, at: location)
         case .projectCreate(let project):
             prepareProjectCreate(project, at: location)
         case .projectEdit(let edit):

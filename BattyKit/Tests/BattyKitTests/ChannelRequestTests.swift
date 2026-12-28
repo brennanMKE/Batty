@@ -45,7 +45,8 @@ nonisolated enum ChannelFixture {
             ]
             if verb == .projectEdit { sets.append(with(["no-shared": .bool(true)], without: "shared")) }
             return sets
-        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .paneClose:
+        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .paneClose,
+             .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow:
             return [full]
         case .paneSplit:
             return [
@@ -107,13 +108,21 @@ nonisolated enum ChannelFixture {
         case .reminderCancel:
             ["id": .string(tab.uuidString)]
         case .terminalShow:
-            ["ids": .array([.string("Ab9._-")]), "mode": .string("observe"), "placement": .string("down"), "reason": .string("wants to edit files")]
+            ["ids": .array([.string("Ab9._-")]), "mode": .string("observe"), "placement": .string("down"), "reason": .string("wants to edit files"),
+             "pane": .array([.string("Cd.1")])]
         case .tabNew:
-            ["ids": .array([.string("Ab9._-")]), "background": .bool(true), "reason": .string("wants to edit files")]
+            ["ids": .array([.string("Ab9._-")]), "background": .bool(true), "reason": .string("wants to edit files"), "pane": .array([.string("Cd.1")])]
         case .paneClose:
             ["ids": .array([.string("Ab9._-")])]
         case .paneSplit:
-            ["view": .string("git-status"), "direction": .string("vertical"), "path": .string("~/Developer/Desk"), "unique": .bool(true)]
+            ["view": .string("git-status"), "direction": .string("vertical"), "path": .string("~/Developer/Desk"), "unique": .bool(true),
+             "pane": .array([.string("Cd.1")])]
+        case .paneFocus, .tabFocus, .paneShow:
+            ["id": .array([.string("Cd.1")])]
+        case .paneHide:
+            ["pane": .array([.string("Cd.1")])]
+        case .sessionFocus:
+            ["id": .string(session.uuidString)]
         }
     }
 
@@ -143,12 +152,16 @@ nonisolated enum ChannelFixture {
         case .reminderList: .reminderList(ChannelTarget(session: session))
         case .reminderCancel: .reminderCancel(id: tab)
         case .sessionMute, .sessionUnmute: .sessionMute(ChannelSessionMute(muted: verb == .sessionMute, session: session))
-        case .terminalShow: .terminalShow(ChannelTerminalShow(terminalIDs: ["Ab9._-"], mode: .observe, placement: .down, reason: "wants to edit files"))
-        case .tabNew: .tabNew(ChannelTabNew(terminalID: "Ab9._-", isBackground: true, reason: "wants to edit files"))
+        case .terminalShow: .terminalShow(ChannelTerminalShow(terminalIDs: ["Ab9._-"], mode: .observe, placement: .down, reason: "wants to edit files", pane: "Cd.1"))
+        case .tabNew: .tabNew(ChannelTabNew(terminalID: "Ab9._-", isBackground: true, reason: "wants to edit files", pane: "Cd.1"))
         case .paneClose: .paneClose(terminalID: "Ab9._-")
         case .paneSplit:
             .paneSplit(ChannelPaneSplit(
-                view: .gitStatus, direction: .vertical, path: "~/Developer/Desk", isUnique: true, pid: nil, predicate: nil, level: nil))
+                view: .gitStatus, direction: .vertical, path: "~/Developer/Desk", isUnique: true, pid: nil, predicate: nil, level: nil, pane: "Cd.1"))
+        case .paneFocus: .focus(.pane("Cd.1"))
+        case .tabFocus: .focus(.tab("Cd.1"))
+        case .sessionFocus: .focus(.session(session))
+        case .paneHide, .paneShow: .paneVisibility(ChannelPaneVisibility(isHidden: verb == .paneHide, pane: "Cd.1"))
         }
     }
 
@@ -487,7 +500,7 @@ nonisolated struct ChannelRequestTests {
     // MARK: - tab.new
 
     @Test func tabNewTakesOneTerminal() throws {
-        #expect(ChannelVerb.tabNew.fields.map(\.name) == ["ids", "background", "reason"])
+        #expect(ChannelVerb.tabNew.fields.map(\.name) == ["ids", "background", "pane", "reason"])
         #expect(try ChannelRequest.validate(ChannelFixture.body(verb: "tab.new", args: #"{"ids":["a"]}"#)).action
             == .tabNew(ChannelTabNew(terminalID: "a", isBackground: false, reason: nil)))
         for args in ["{}", #"{"ids":[]}"#, #"{"ids":["a","b"]}"#, #"{"ids":"a"}"#, #"{"ids":["a b"]}"#] {
@@ -513,6 +526,18 @@ nonisolated struct ChannelRequestTests {
     }
 
     private func refusal(ofView args: String) -> ChannelRefusal? { ChannelFixture.refusal(ChannelFixture.body(verb: "pane.split", args: args)) }
+
+    @Test func onePaneMayBeNamed() throws {
+        func refusal(_ verb: String, _ args: String) -> ChannelRefusal? { ChannelFixture.refusal(ChannelFixture.body(verb: verb, args: args)) }
+        let two = #"["a","b"]"#
+        #expect(refusal("terminal.show", #"{"ids":["a"],"placement":"right","pane":\#(two)}"#) == ChannelFixture.invalid("pane"))
+        #expect(refusal("terminal.show", #"{"ids":["a","b"],"placement":"right","pane":["c"]}"#) == ChannelFixture.invalid("pane"))
+        #expect(refusal("tab.new", #"{"ids":["a"],"pane":"c"}"#) == ChannelFixture.invalid("pane"))
+        #expect(refusal("pane.split", #"{"view":"logs","pane":\#(two)}"#) == ChannelFixture.invalid("pane"))
+        for verb in ["pane.focus", "tab.focus", "pane.show"] { #expect(refusal(verb, #"{"id":\#(two)}"#) == ChannelFixture.invalid("id")) }
+        #expect(refusal("pane.show", "{}") == ChannelFixture.invalid("id"), "as locally")
+        #expect(refusal("session.focus", #"{"id":["a"]}"#) == ChannelFixture.invalid("id"))
+    }
 
     @Test func aViewIsRequired() throws {
         #expect(ChannelVerb.paneSplit.kind == .edit)
@@ -573,8 +598,8 @@ nonisolated struct ChannelRequestTests {
         return show
     }
 
-    @Test func terminalShowTakesItsFourFields() throws {
-        #expect(ChannelVerb.terminalShow.fields.map(\.name) == ["ids", "mode", "placement", "reason"])
+    @Test func terminalShowTakesItsFields() throws {
+        #expect(ChannelVerb.terminalShow.fields.map(\.name) == ["ids", "mode", "placement", "pane", "reason"])
         #expect(ChannelVerb.terminalShow.kind == .show)
         #expect(try show(#"{"ids":["Ab9._-"],"mode":"observe","placement":"right","reason":"needs you"}"#)
             == ChannelTerminalShow(terminalIDs: ["Ab9._-"], mode: .observe, placement: .right, reason: "needs you"))
