@@ -77,6 +77,7 @@ public nonisolated enum RemoteVerbTable {
         "pane close": .client(.pane(actsOnHost)),
         "pane wait": .client(.pane(paneRead)),
         "pane state": .client(.pane(paneRead)),
+        "pane output": .client(.pane(paneRead)),
         "background list": change(backgrounds("Ask the user to select this terminal in Batty on their Mac and choose Pane > Background Images…, which lists them.")),
         "background apply": change(backgrounds("Ask the user to set it there: right-click this terminal's Session in the Sidebar (View > Toggle Sidebar if it is hidden) and choose Set Session Background…, right-click its Tab and choose Background…, or select it and choose Pane > Background Images… for its Pane.")),
         "project create": change(RemoteRefusal(
@@ -121,8 +122,6 @@ public nonisolated enum RemoteVerbTable {
         "pane show": .refused(actsOnHost),
         "tab focus": .refused(actsOnHost),
         "tab close": .refused(actsOnHost),
-        "pane output": .refused(RemoteRefusal(
-            "what the user typed or saw in a Pane isn't read for you", instead: "`{cli} pane wait --pane <id>` gives a command's exit status; for more, ask the user.")),
         "project list": .refused(savedProjects),
         "project open": .refused(savedProjects),
         "bell list": .refused(bellFeed),

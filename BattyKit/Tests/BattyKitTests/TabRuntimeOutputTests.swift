@@ -1,5 +1,6 @@
 // TabRuntimeOutputTests.swift
 
+import BattyXPCCore
 import Foundation
 import GhosttyTerminal
 import Testing

@@ -1,5 +1,6 @@
 // AppXPCServicePaneOutputTests.swift
 
+import BattyXPCCore
 import BelfryProtocol
 import Foundation
 import Testing

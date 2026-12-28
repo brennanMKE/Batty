@@ -359,6 +359,8 @@ struct GatewayBelfryRequestEndToEndTests {
             read go <"$2/go"
             "$1" pane split --command "test -d /nowhere || exit 3" --wait --notify >"$2/id" 2>"$2/errors"
             echo "split $?" >"$2/codes"
+            "$1" pane output --pane "$(cat "$2/id")" >"$2/output" 2>>"$2/errors"
+            echo "output $?" >>"$2/codes"
             echo done >"$2/done"
             read end
             """#, prepare: { folder in
@@ -380,7 +382,9 @@ struct GatewayBelfryRequestEndToEndTests {
         #expect(await done.value)
         try handle.close()
 
-        #expect(read("codes") == "split 9\n")
+        #expect(read("codes") == "split 9\noutput 0\n")
+        // The login shell adds "logout".
+        #expect(read("output").hasSuffix("test exited 3\n"), "\(read("output"))")
         #expect(read("errors") == "batty: command exited 3\n")
         #expect(read("id") == "\(try #require(opened.remote?.terminalID))\n")
         #expect(store.bellFeed.entries.map(\.message) == ["test exited 3"])

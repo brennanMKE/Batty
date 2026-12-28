@@ -68,6 +68,33 @@ struct BelfryLocalClientTests {
         #expect(terminals[1].state == .exited(3))
     }
 
+    @Test func outputIsAskedAsBelfryExpects() throws {
+        let body = String(decoding: try BelfryJSON.encoder().encode(
+            TerminalOutput(id: "A/1", state: .exited(code: 3), lastOutputAt: Date(), truncated: true, text: "a \"b\"\n\tc/d\n")), as: UTF8.self)
+        let (client, connection) = client(Self.reply(200, body))
+        #expect(try client.output(of: "A/1", lines: 1000).get() == BelfryOutput(truncated: true, text: "a \"b\"\n\tc/d\n"))
+        let line = try #require(String(data: connection.sent[0], encoding: .utf8)?.components(separatedBy: "\r\n").first)
+        let query = TerminalOutputRequest(lines: 1000, format: .text).query
+        #expect(line == "GET \(BelfryPaths.output("A%2F1"))?\(query) HTTP/1.1")
+    }
+
+    /// 256 KiB of the characters that JSON makes longest.
+    @Test func aLongEscapedOutputIsRead() throws {
+        let text = String(repeating: "\"\\/\t", count: TerminalOutputRequest.maxBytes / 4)
+        let body = String(decoding: try BelfryJSON.encoder().encode(
+            TerminalOutput(id: "a", state: .running, truncated: false, text: text)), as: UTF8.self)
+        try #require(body.utf8.count > TerminalOutputRequest.maxBytes)
+        let isWhole = try client(Self.reply(200, body)).0.output(of: "a", lines: 1000).get().text == text
+        #expect(isWhole)
+    }
+
+    @Test func anOutputOverTheLimitFails() {
+        let body = #"{"truncated":false,"text":"\#(String(repeating: "x", count: BelfryHTTPReply.maxOutputBytes))"}"#
+        // A failure that printed the text would keep the runner's summary busy for minutes.
+        let isRefused = client(Self.reply(200, body)).0.output(of: "a", lines: 1000) == .failure(.noReply)
+        #expect(isRefused)
+    }
+
     @Test func anUnknownStateIsNotAnExit() throws {
         let body = #"[{"id":"a","state":{"paused":{"code":1}}},{"id":"b","state":{"running":{}},"lastControlledAt":"2026-12-28T00:00:00Z"},{"id":"c","state":{"running":{}},"controller":null}]"#
         let terminals = try client(Self.reply(200, body)).0.terminals().get()

@@ -78,7 +78,7 @@ nonisolated struct MCPToolCatalog: Sendable {
             .filter { !Self.excludedVerbPaths.contains($0.name) }
             .map { Self.tool(for: $0) }
         self.remoteTools = Dictionary(uniqueKeysWithValues: payload.verbs
-            .filter { MCPRemoteTools.unavailable[$0.name] != nil }
+            .filter { MCPRemoteTools.unavailable[$0.name] != nil || MCPRemoteTools.notes[$0.name] != nil }
             .map { Self.tool(for: $0, isRemote: true) }
             .map { ($0.name, $0) })
     }

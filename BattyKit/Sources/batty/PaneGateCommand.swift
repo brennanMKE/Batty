@@ -35,6 +35,13 @@ nonisolated struct PaneGate {
     var now: () -> ContinuousClock.Instant
     var write: (String) -> Void
 
+    /// The lines that say what the terminal waits for. `pane output` leaves them out.
+    static func waitingNotice(for command: String?) -> [String] {
+        let start = "Waiting until you can type here. Then "
+        guard let command else { return ["\(start)a shell starts."] }
+        return ["\(start)this runs:", "  \(ChannelText.clean(command))"]
+    }
+
     /// Whether the command may start.
     func open(for command: String?) -> Bool {
         let start = now()
@@ -47,8 +54,7 @@ nonisolated struct PaneGate {
             }
             if !isTold, waited >= Self.quietTime {
                 isTold = true
-                let what = command.map { "this runs:\r\n  \(ChannelText.clean($0))" } ?? "a shell starts."
-                write("Waiting until you can type here. Then \(what)\r\n")
+                write(Self.waitingNotice(for: command).map { "\($0)\r\n" }.joined())
             }
             pause(waited < .seconds(10) ? Self.quickPause : Self.pause)
         }

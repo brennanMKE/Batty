@@ -1,8 +1,8 @@
 // CommandOutputTailTests.swift
 
+import BattyXPCCore
 import Foundation
 import Testing
-@testable import BattyKit
 
 nonisolated struct CommandOutputTailTests {
     private func lines(_ text: String, tail: Int = 100, maxBytes: Int = 1 << 20, strip: Bool = false) -> (lines: [String], truncated: Bool) {

@@ -15,6 +15,8 @@ nonisolated struct BelfryHTTPReply: Equatable, Sendable {
     static let maxBytes = 128 * 1024
     /// For the list of all of a server's terminals.
     static let maxListBytes = 4 * 1024 * 1024
+    /// For a terminal's output. Belfry reads at most 256 KiB of it, which JSON escapes make larger.
+    static let maxOutputBytes = 1024 * 1024
 
     var status: Int
     var retryAfterSeconds: Int?

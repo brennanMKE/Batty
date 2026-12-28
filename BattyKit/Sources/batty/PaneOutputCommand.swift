@@ -71,3 +71,7 @@ extension PaneOutputCommand: CapabilitiesDescribable {
         return CapabilitiesInputSchemaPayload(properties: properties)
     }
 }
+
+extension PaneOutputCommand: RemotePaneCommand {
+    nonisolated func run(in remote: RemotePane) throws { try remote.readOutput(pane: pane, tab: tab, tail: tail, json: json) }
+}

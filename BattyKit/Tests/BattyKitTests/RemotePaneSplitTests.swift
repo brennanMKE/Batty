@@ -363,17 +363,10 @@ struct RemotePaneSplitTests {
 
     /// Without a way to Belfry the verbs are refused as before, and never reach the server's Batty.
     @Test func withoutBelfryItIsRefused() throws {
-        for path in [["pane", "split"], ["pane", "wait", "--pane", Self.id], ["pane", "state", "--pane", Self.id], ["pane", "close", "--pane", Self.id]] {
+        for path in [["pane", "split"], ["pane", "wait", "--pane", Self.id], ["pane", "state", "--pane", Self.id], ["pane", "output", "--pane", Self.id], ["pane", "close", "--pane", Self.id]] {
             let run = try ChannelDispatch(path, channel: nil)
             #expect(run.exitCode == 1)
             #expect(run.reports.first?.contains("is refused in a remote terminal") == true)
         }
-    }
-
-    @Test func outputStaysRefused() throws {
-        let f = try RemotePaneFixture().run(["pane", "output", "--pane", Self.id])
-        #expect(f.exitCode == 1)
-        #expect(f.reports.first?.contains("what the user typed or saw in a Pane isn't read for you") == true)
-        #expect(f.belfry.calls.isEmpty)
     }
 }

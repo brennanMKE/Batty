@@ -1627,7 +1627,7 @@
         "type" : "object"
       },
       "name" : "pane output",
-      "remoteTerminal" : "refused"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "Focus a tab by id, selecting it, its pane, and its session, and activating its window.",

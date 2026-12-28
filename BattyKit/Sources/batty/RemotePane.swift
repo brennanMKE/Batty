@@ -398,7 +398,7 @@ nonisolated struct RemotePane {
         }
     }
 
-    // MARK: - Wait, state and close
+    // MARK: - Wait, state, output and close
 
     static let notOurs = "no Pane or Tab with that id was opened from this terminal"
 
@@ -445,17 +445,19 @@ nonisolated struct RemotePane {
         return fields
     }
 
+    private func commandState(of terminal: BelfryTerminal) -> (CommandRunStateName, exitCode: Int?) {
+        switch terminal.state {
+        case _ where !isCommand(terminal): (.none, nil)
+        case .exited where !terminal.wasControlled: (.notRun, nil)
+        case .exited(let code): (.exited, code)
+        case .running, .unknown: (terminal.wasControlled ? .running : .pending, nil)
+        }
+    }
+
     func state(pane: String?, tab: String?, json: Bool) throws {
         let id = try target(pane: pane, tab: tab, verb: "pane state", json: json)
         let terminal = try read(id, json: json)
-        let state: CommandRunStateName
-        var exitCode: Int?
-        switch terminal.state {
-        case _ where !isCommand(terminal): state = .none
-        case .exited where !terminal.wasControlled: state = .notRun
-        case .exited(let code): (state, exitCode) = (.exited, code)
-        case .running, .unknown: state = terminal.wasControlled ? .running : .pending
-        }
+        let (state, exitCode) = commandState(of: terminal)
         if json {
             var fields = fields(id, terminal)
             fields["state"] = .string(state.rawValue)
@@ -464,6 +466,46 @@ nonisolated struct RemotePane {
         }
         output(PaneStateCLI.line(
             for: PaneStateReply(sessionID: id, paneID: id, tabID: id, state: state, exitCode: exitCode), calendar: .current, locale: .current))
+    }
+
+    func readOutput(pane: String?, tab: String?, tail: Int?, json: Bool) throws {
+        let id = try target(pane: pane, tab: tab, verb: "pane output", json: json)
+        if let message = PaneOutputCommand.tailError(tail) { throw fail(message, json: json) }
+        // Before the output, so that what an ended command printed is all there.
+        let terminal = try read(id, json: json)
+        let read: BelfryOutput
+        // All that Belfry gives: blank lines at the end and the gate's lines don't count for `tail`.
+        switch client.output(of: id.uuidString, lines: PaneOutputLimits.maximumLines) {
+        case .success(let output): read = output
+        case .failure(.refused(status: 404, _, _, _)):
+            throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
+        case .failure(let problem): throw fail(failure(problem), json: json)
+        }
+        let tail = tail ?? PaneOutputLimits.defaultLines
+        let (lines, isCut) = CommandOutputTail.lines(
+            from: printed(read, in: terminal), tail: tail, maxBytes: PaneOutputLimits.maximumBytes, stripHeldFooter: false)
+        guard json else {
+            if !lines.isEmpty { output(lines.joined(separator: "\n")) }
+            return
+        }
+        let (state, exitCode) = commandState(of: terminal)
+        var fields = fields(id, nil)
+        fields["state"] = .string(state.rawValue)
+        fields["exitCode"] = exitCode.map { .int($0) }
+        fields["lines"] = .array(lines.map { .string($0) })
+        fields["truncated"] = .bool(isCut || read.truncated && lines.count < tail)
+        output(RemoteChannelClient.jsonText(.object(fields)))
+    }
+
+    /// The text without control characters, and without what the gate said before the command started.
+    private func printed(_ output: BelfryOutput, in terminal: BelfryTerminal) -> String {
+        var text = String.UnicodeScalarView()
+        text.append(contentsOf: output.text.unicodeScalars.filter { $0 == "\n" || $0 == "\t" || $0.properties.generalCategory != .control })
+        let lines = String(text).components(separatedBy: "\n")
+        let notice = PaneGate.waitingNotice(for: isCommand(terminal) ? terminal.command ?? "" : nil)
+        // The gate prints first, so with earlier output missing the same lines are the program's.
+        guard !output.truncated, lines.starts(with: notice) else { return String(text) }
+        return lines.dropFirst(notice.count).joined(separator: "\n")
     }
 
     static let waitPause = Duration.seconds(1)

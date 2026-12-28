@@ -247,7 +247,7 @@ struct CapabilitiesCommandTests {
         #expect(!usual.contains("(acts on "))
         let remote = CapabilitiesCommand.plainTextSummary(payload, remote: BelfryTerminalContext(terminalID: "t-1", host: "cameron"), own: .beta)
         let lines = remote.components(separatedBy: "\n")
-        #expect(lines.contains { $0.hasPrefix("  pane output (refused here) — ") })
+        #expect(lines.contains { $0.hasPrefix("  pane focus (refused here) — ") })
         #expect(lines.contains { $0.hasPrefix("  id (alias: whoami) (client: the user's Batty) — ") })
         #expect(lines.contains { $0.hasPrefix("  status (acts on Batty Beta on cameron) — ") })
         #expect(lines.contains { $0.hasPrefix("  notify (client: the user's Batty) — ") })

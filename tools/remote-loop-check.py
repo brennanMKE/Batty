@@ -964,6 +964,15 @@ def show_ask(s):
     s.reply("terminated")
 
 
+def pane_output(s, stem, id, state, code, lines):
+    """What `pane output` read: the script's own lines, and nothing of Batty's. The user's shell may
+    print something of its own before them."""
+    read = inside(s, stem)
+    printed = read.get("lines")
+    said = [line for line in (printed if isinstance(printed, list) else []) if str(line).startswith(("loop-", "Waiting until", "  ./run.sh"))]
+    s.check(f"{stem}-says", [*(read.get(k) for k in ("paneID", "state", "exitCode", "truncated")), said], [id, state, code, False, lines])
+
+
 def split(s):
     s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
     ids = s.load("ids.json")
@@ -981,6 +990,8 @@ def split(s):
     s.check("same-session", homes[1], homes[0])
     s.check("asked-nobody", [b for t in (ids.get("tab"), tab) for b in bells_of(s, "bells", t)], [])
     s.check("state", inside(s, "running").get("state", MISSING), "running")
+    pane_output(s, "output-running", ids.get("split"), "running", None, ["loop-started"])
+    refused_inside(s, "output-not-its-own", "notFound", 4)
     refused_inside(s, "still-runs", "running", 4)
     refused_inside(s, "not-its-own", "notFound", 4)
     refused_inside(s, "unknown", "notFound", 4)
@@ -988,6 +999,7 @@ def split(s):
     s.check("waited-for", [waited.get("waitResult"), waited.get("exitCode")], ["exited", 7])
     ended_ = inside(s, "ended")
     s.check("ended-with", [ended_.get("state"), ended_.get("exitCode")], ["exited", 7])
+    pane_output(s, "output-ended", ids.get("split"), "exited", 7, ["loop-started", "loop-ended"])
     s.check("pane-stays", tab_ids(after), tab_ids(during))
     s.reply("close-split")
     s.reply("terminated-split")
@@ -1005,6 +1017,8 @@ def split_wait(s):
     s.check("waited-for", [waited.get("waitResult"), waited.get("exitCode")], ["exited", 3])
     resumed = inside(s, "late-waited", 9)
     s.check("resumed", [resumed.get("waitResult"), resumed.get("exitCode")], ["exited", 3])
+    pane_output(s, "output-running", ids.get("late"), "running", None, ["loop-late-started"])
+    pane_output(s, "output-ended", ids.get("late"), "exited", 3, ["loop-late-started", "loop-late-ended"])
     before, during, after = (s.reply(stem) for stem in ("before", "during", "after"))
     new = [ids.get("splitTab"), ids.get("lateTab")]
     s.check("two-new-tabs", tab_ids(during), sorted([*tab_ids(before), *new]))

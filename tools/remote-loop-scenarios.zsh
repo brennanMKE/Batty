@@ -490,8 +490,10 @@ split_wait() {
   /bin/mkdir -p "$split_dir"
   # Each says that it runs, then waits for the scenario, two minutes at most.
   print -r -- '#!/bin/sh
+echo "loop-$1-started"
 : > "$1.ran"
 n=0; until test -e "$1.go" || test $n -ge 600; do sleep 0.2; n=$((n + 1)); done
+echo "loop-$1-ended"
 exit 3' > "$split_dir/run.sh"
   /bin/chmod 700 "$split_dir/run.sh"
   record before list --json
@@ -501,6 +503,8 @@ exit 3' > "$split_dir/run.sh"
   late=$(split_id timed-out)
   [[ -n "$late" ]] || return 0
   inside running "$dir" pane state --pane "$late" --json
+  wait_for 30 "the first command runs" test -e "$split_dir/late.ran"
+  inside output-running "$dir" pane output --pane "$late" --json
   creating start_split_wait
   record during-remote remote list --json
   read -r split split_tab late_tab <<< "$(LATE=$late /usr/bin/python3 -I -c 'import json,os,sys
@@ -520,6 +524,7 @@ print(*(new[0], tabs[new[0]]) if len(new) == 1 else ("-", "-"), tabs.get(late, "
   WANT=$split_tab unshown_until 20 ringing "[e for e in d['entries'] if e.get('tabID') == want]" record bell list --json
   : > "$split_dir/late.go"
   inside late-waited "$dir" pane wait --pane "$late" --timeout 60 --json
+  inside output-ended "$dir" pane output --tab "$late" --json
   record bells bell list --json
   record after list --json
   record close-front tab close --tab "$front_tab" --json
@@ -2152,8 +2157,10 @@ except Exception: print("")' "$D/created.json")
     /bin/mkdir -p "$split_dir"
     # It says where it runs, then waits for the scenario, two minutes at most.
     print -r -- '#!/bin/sh
+echo loop-started
 { pwd -P; tty; } > ran.new; /bin/mv ran.new ran.txt
 n=0; until test -e go || test $n -ge 600; do sleep 0.2; n=$((n + 1)); done
+echo loop-ended
 exit 7' > "$split_dir/run.sh"
     /bin/chmod 700 "$split_dir/run.sh"
     record before list --json
@@ -2173,12 +2180,15 @@ print(next((t.get("openTabID") or "" for t in json.load(open(sys.argv[1]))["term
     record during list --json
     record bells bell list --json
     inside running "$dir" pane state --pane "$split" --json
+    inside output-running "$dir" pane output --pane "$split" --json
+    inside output-not-its-own "$dir" pane output --pane "$term" --json
     inside still-runs "$dir" pane close --pane "$split" --json
     inside not-its-own "$dir" pane wait --pane "$term" --timeout 5 --json
     inside unknown "$dir" pane state --pane 00000000-0000-0000-0000-000000000000 --json
     : > "$split_dir/go"
     inside waited "$dir" pane wait --pane "$split" --timeout 60 --json
     inside ended "$dir" pane state --pane "$split" --json
+    inside output-ended "$dir" pane output --pane "$split" --json
     # As locally, the Pane of a command that has ended stays with its output.
     record after list --json
     [[ -z "$split_tab" ]] || record close-split tab close --tab "$split_tab" --json

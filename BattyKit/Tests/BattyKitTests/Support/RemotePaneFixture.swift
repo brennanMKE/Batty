@@ -11,7 +11,7 @@ import Testing
 /// A Belfry whose answers a test sets, and what was asked of it.
 nonisolated final class FakeBelfryClient: BelfryLocalClient {
     enum Call: Equatable {
-        case capabilities, controller(String), terminals, create(BelfryCreate), end(String)
+        case capabilities, controller(String), terminals, output(String, lines: Int), create(BelfryCreate), end(String)
     }
 
     struct State {
@@ -20,6 +20,7 @@ nonisolated final class FakeBelfryClient: BelfryLocalClient {
         var controller: Result<BelfryController, BelfryCallFailure> = .success(BelfryController(controlled: true, accepts: ["batty/1"], app: "Batty/1.6.10"))
         /// One for each time it is asked; the last one stays.
         var terminals: [Result<[BelfryTerminal], BelfryCallFailure>] = [.success([BelfryTerminal(id: "t-0996abcd", workingDirectory: "/usr/share")])]
+        var output: Result<BelfryOutput, BelfryCallFailure> = .success(BelfryOutput(truncated: false, text: ""))
         var create: Result<Void, BelfryCallFailure> = .success(())
         var end: Result<Void, BelfryCallFailure> = .success(())
         /// Runs while the create is under way.
@@ -48,6 +49,7 @@ nonisolated final class FakeBelfryClient: BelfryLocalClient {
             return $0.terminals.count > 1 ? $0.terminals.removeFirst() : $0.terminals[0]
         }
     }
+    func output(of terminalID: String, lines: Int) -> Result<BelfryOutput, BelfryCallFailure> { note(.output(terminalID, lines: lines)).output }
     func create(_ terminal: BelfryCreate) -> Result<Void, BelfryCallFailure> {
         let now = note(.create(terminal))
         now.onCreate?()

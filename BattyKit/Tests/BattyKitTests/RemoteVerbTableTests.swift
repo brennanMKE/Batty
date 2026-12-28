@@ -15,7 +15,7 @@ nonisolated struct RemoteVerbTableTests {
                                              "session remind", "reminder list", "reminder cancel", "session mute", "session unmute", "terminal show"]
     static let unbuiltClient: Set<String> = []
     /// Done with the server's Belfry, and shown by the Batty that controls the terminal.
-    static let paneClient: Set<String> = ["pane split", "tab new", "pane close", "pane wait", "pane state"]
+    static let paneClient: Set<String> = ["pane split", "tab new", "pane close", "pane wait", "pane state", "pane output"]
     static let host: Set<String> = [
         "status", "ping", "server start", "server share", "server serve", "server list", "server stop",
         "server restart", "server unshare", "server tailnet", "server wait",
@@ -23,7 +23,7 @@ nonisolated struct RemoteVerbTableTests {
     static let local: Set<String> = ["capabilities", "mcp", "agent install", "agent context"]
     static let refused: Set<String> = [
         "new", "session focus", "session close",
-        "pane focus", "pane hide", "pane show", "pane output",
+        "pane focus", "pane hide", "pane show",
         "tab focus", "tab close", "project list", "project open", "bell list", "bell clear", "bell jump",
         "remote servers", "remote list", "remote output", "remote usage", "remote open", "remote attach", "remote set", "remote terminate",
     ]
@@ -55,7 +55,7 @@ nonisolated struct RemoteVerbTableTests {
 
     @Test(arguments: [(ServiceNames.Variant.prod, "batty", "Batty"), (.beta, "batty-beta", "Batty Beta")])
     func everyRefusalNamesTheVerbTheHostAndTheApp(own: ServiceNames.Variant, cli: String, app: String) throws {
-        let leavesOutTheApp: Set<String> = ["terminal show", "pane output", "id", "background list", "background apply"]
+        let leavesOutTheApp: Set<String> = ["terminal show", "id", "background list", "background apply"]
         for path in Self.channelClient.union(Self.paneClient).union(Self.unbuiltClient).union(Self.refused).sorted() {
             let message = try #require(RemoteVerbTable.refusalMessage(path: path, context: Self.context, own: own))
             #expect(message.hasPrefix("batty: `\(cli) \(path)` is refused in a remote terminal on cameron: "))
@@ -139,7 +139,7 @@ nonisolated struct RemoteVerbTableTests {
             "tab close": acts,
             "pane wait": reads,
             "pane state": reads,
-            "pane output": "what the user typed or saw in a Pane isn't read for you. `\(cli) pane wait --pane <id>` gives a command's exit status; for more, ask the user.",
+            "pane output": reads,
             "project list": projects,
             "project open": projects,
             "bell list": bells,

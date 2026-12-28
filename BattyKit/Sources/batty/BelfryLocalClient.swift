@@ -89,6 +89,13 @@ nonisolated struct BelfryTerminal: Decodable, Equatable, Sendable {
     }
 }
 
+/// A terminal's last lines as plain text. The text is whatever its programs printed.
+nonisolated struct BelfryOutput: Decodable, Equatable, Sendable {
+    /// Earlier output exists, or existed, that isn't in `text`.
+    var truncated: Bool
+    var text: String
+}
+
 /// A terminal to start as the Mac that opened the calling one (`belfry create --as-parent`).
 nonisolated struct BelfryCreate: Encodable, Equatable, Sendable {
     var id: String
@@ -108,7 +115,7 @@ nonisolated struct BelfryCreate: Encodable, Equatable, Sendable {
     var asParent = true
 }
 
-/// The calls of `pane split`, `pane wait`, `pane state` and `pane close` to the Belfry that runs the
+/// The calls of `pane split`, `pane wait`, `pane state`, `pane output` and `pane close` to the Belfry that runs the
 /// calling terminal. Each is made once.
 nonisolated protocol BelfryLocalClient: Sendable {
     /// What this Belfry can do.
@@ -116,6 +123,8 @@ nonisolated protocol BelfryLocalClient: Sendable {
     /// `terminalID` must be the calling terminal.
     func controller(of terminalID: String) -> Result<BelfryController, BelfryCallFailure>
     func terminals() -> Result<[BelfryTerminal], BelfryCallFailure>
+    /// The last `lines` lines, also of a terminal that has ended.
+    func output(of terminalID: String, lines: Int) -> Result<BelfryOutput, BelfryCallFailure>
     func create(_ terminal: BelfryCreate) -> Result<Void, BelfryCallFailure>
     /// Ends a running terminal. One that isn't there counts as ended.
     func end(_ terminalID: String) -> Result<Void, BelfryCallFailure>
@@ -160,6 +169,10 @@ nonisolated struct BelfryLocalSocket: BelfryLocalClient, CustomStringConvertible
 
     func terminals() -> Result<[BelfryTerminal], BelfryCallFailure> {
         read("/v1/terminals", maxBytes: BelfryHTTPReply.maxListBytes)
+    }
+
+    func output(of terminalID: String, lines: Int) -> Result<BelfryOutput, BelfryCallFailure> {
+        read("/v1/terminals/\(Self.pathPart(terminalID))/output?lines=\(lines)&format=text", maxBytes: BelfryHTTPReply.maxOutputBytes)
     }
 
     func create(_ terminal: BelfryCreate) -> Result<Void, BelfryCallFailure> {

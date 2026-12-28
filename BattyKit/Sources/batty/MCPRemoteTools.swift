@@ -25,6 +25,7 @@ nonisolated enum MCPRemoteTools {
     static let notes = [
         "pane split": "Beside this terminal, in the Batty the user is looking at. The command runs on this server; `wait` or `pane_wait` returns its exit status.",
         "tab new": "The last Tab of this terminal's Pane. `command`, `cwd`, `wait` and `timeout` work as in `pane_split`.",
+        "pane output": "Only what this terminal opened. Not for full-screen programs.",
         "pane close": "Only what `pane_split` or `tab_new` opened from this terminal. The user closes the Pane of an ended command.",
         "project create": "Always pass from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Saved at once.",
         "project edit": "Only the Project of this terminal's Session. Fields not given keep their values; from-session replaces the layout. Saved at once.",

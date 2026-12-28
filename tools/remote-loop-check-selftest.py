@@ -157,6 +157,11 @@ def no(status, code, seconds=0.1, **fields):
     return ran({"status": status, "exitCode": code, "message": f"it is {status}", **fields}, code, seconds)
 
 
+def printed(id, *lines, **fields):
+    """The answer of `pane output`."""
+    return ran({"paneID": id, "tabID": id, "terminalID": id, "state": "exited" if fields else "running", **fields, "lines": ["Welcome", *lines], "truncated": False})
+
+
 def showed(*entries, changed=False, code=0):
     """The answer of `terminal show`: an entry for each terminal."""
     return ran({"changed": changed, "terminals": list(entries), "answeredBy": MAC}, code)
@@ -312,12 +317,15 @@ def asking():
             "created.json": ran({"paneID": "S9", "tabID": "S9", "terminalID": "S9", "created": True, "answeredBy": MAC}),
             "during-remote.json": {"terminals": [mine()["terminals"][0], mine("T4", "S9")["terminals"][0]], "errors": []},
             "before.json": tree(["T0", "T1"]), "during.json": split_tree(), "after.json": split_tree(), "bells.json": {"entries": [{"id": "B0", "tabID": "T0"}]},
+            "output-running.json": printed("S9", "loop-started"), "output-not-its-own.json": no("notFound", 4),
+            "output-ended.json": printed("S9", "loop-started", "loop-ended", exitCode=7),
             "running.json": ran({"paneID": "S9", "state": "running"}), "still-runs.json": no("running", 4), "not-its-own.json": no("notFound", 4), "unknown.json": no("notFound", 4),
             "waited.json": ran({"paneID": "S9", "waitResult": "exited", "exitCode": 7}, 9), "ended.json": ran({"paneID": "S9", "state": "exited", "exitCode": 7}),
             "close-split.json": {"tabID": "T4"}, "terminated-split.json": {"closedTabID": None}, "terminated.json": {"closedTabID": None}},
         "split-wait": {
             "open.json": opened, "ids.json": {"terminal": "r1", "tab": "T1", "split": "S9", "splitTab": "T4", "late": "S8", "lateTab": "T5"},
             "timed-out.json": ran({**SPLIT_ID, "paneID": "S8", "waitResult": "timedOut"}, 10), "running.json": ran({"paneID": "S8", "state": "running"}),
+            "output-running.json": printed("S8", "loop-late-started"), "output-ended.json": printed("S8", "loop-late-started", "loop-late-ended", exitCode=3),
             "waited.json": ran({**SPLIT_ID, "waitResult": "exited", "exitCode": 3}, 9), "late-waited.json": ran({"paneID": "S8", "waitResult": "exited", "exitCode": 3}, 9),
             "before.json": tree(["T0", "T1"]), "during.json": two_splits(), "after.json": two_splits(), "bells.json": {"entries": [{"id": "B0", "tabID": "T0"}, RANG]},
             "close-split.json": {"tabID": "T4"}, "close-late.json": {"tabID": "T5"}, "close-front.json": {"tabID": "T9"},
@@ -1159,7 +1167,15 @@ expect("the state of an unknown id", change("split/unknown.json", ran({"state": 
 expect("another exit code", change("split/waited.json", ran({"waitResult": "exited", "exitCode": 1}, 9)), 1, "split/waited-for")
 expect("a wait that lost the exit code", change("split/waited.json", ran({"waitResult": "tabClosed"}, 10)), 1, "split/waited-exit-code: expected 9, got 10")
 expect("a Pane that went with its command", change("split/after.json", tree(["T0", "T1"])), 1, "split/pane-stays")
+expect("no output while the command runs", change("split/output-running.json", no("notFound", 4)), 1, "split/output-running-exit-code: expected 0, got 4")
+expect("output without the command's line", change("split/output-running.json", printed("S9")), 1, "split/output-running-says")
+expect("the gate's line in the output", change("split/output-running.json", printed("S9", "Waiting until you can type here. Then this runs:", "  ./run.sh", "loop-started")), 1, "split/output-running-says")
+expect("output that ended with the command", change("split/output-ended.json", no("notFound", 4)), 1, "split/output-ended-exit-code: expected 0, got 4")
+expect("output without the last line", change("split/output-ended.json", printed("S9", "loop-started", exitCode=7)), 1, "split/output-ended-says")
+expect("the output of a terminal that isn't its own", change("split/output-not-its-own.json", printed("r1", "secret")), 1, "split/output-not-its-own-exit-code: expected 4, got 0")
 SW = "split-wait"
+expect("another Pane's output", change(f"{SW}/output-running.json", printed("S9", "loop-bell-started")), 1, f"{SW}/output-running-says")
+expect("output that lost the exit code", change(f"{SW}/output-ended.json", printed("S8", "loop-late-started", "loop-late-ended")), 1, f"{SW}/output-ended-says")
 expect("a split that doesn't wait", change(f"{SW}/waited.json", ran(SPLIT_ID)), 1, f"{SW}/waited-exit-code: expected 9, got 0")
 expect("another exit code of the split", change(f"{SW}/waited.json", ran({**SPLIT_ID, "waitResult": "exited", "exitCode": 1}, 9)), 1, f"{SW}/waited-for")
 expect("--wait without the terminal's id", change(f"{SW}/waited.json", ran({"waitResult": "exited", "exitCode": 3}, 9)), 1, f"{SW}/one-id")
