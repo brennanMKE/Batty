@@ -101,6 +101,8 @@ def refusal(kind, message="off"):
     return {"error": {"kind": kind, "category": "other", "message": message}}
 
 
+# The end of its Project can close a holder's stream before its guard ends it.
+HOLDER_ENDED = {"holder-kept.txt": "controls\n", "holder.txt": "controls\nended: Socket is not connected\n"}
 HELD = {"controlled": True, "controlledHere": True, "disconnected": None}
 
 
@@ -510,7 +512,7 @@ def running():
         return {"pid": 1, "windows": [{"id": "W1", "selectedSessionID": "A", "sessions": [{"id": "A", "root": {"leaf": {"pane": pane}}}]}]}
     return {
         "project-relaunch-elsewhere": {
-            **saved("relaunchelsewhere"), **attached, **counted, "holder.txt": "controls\n", "added.json": {"run": "run-1", "terminals": ["t4"]},
+            **saved("relaunchelsewhere"), **attached, **counted, **HOLDER_ENDED, "added.json": {"run": "run-1", "terminals": ["t4"]},
             "remote.json": in_batty(theirs, ("t3",)), **seen("server", theirs, connected=2), "after.json": in_order(more, "tab-t1"), "remote-after.json": in_batty(more, ("t3", "t4")),
             **seen("server-after", more, connected=2), "waiting.json": held("mine"), "taken.json": held("other"), "let-go.json": {"seconds": 12.5, "terminal": "t1"}, "left.json": held(None),
             "events.txt": log("RemoteTerminalBridge", "opening as observer"), "remote-left.json": in_batty(more, ("t1", "t3", "t4")), **seen("server-again", more), "starts-4.txt": "80\n", "stray-4.json": {"text": ""}},
@@ -542,7 +544,7 @@ def running():
             f"{what}-remote.json": in_batty(terms(long)), **seen(f"{what}-server", terms(long))}.items()},
         "project-twice": {**saved("twice"), "one.json": opened("A", created=False), "two.json": opened("A", True), "other.json": {**other, "adopted": False},
                           "remote.json": in_batty(theirs), **seen("server", theirs)},
-        "project-elsewhere": {**saved("elsewhere"), **attached, **counted, "holder.txt": "controls\n", "remote.json": in_batty(theirs, ("t1",)), "remote-again.json": in_batty(theirs, ("t1",)),
+        "project-elsewhere": {**saved("elsewhere"), **attached, **counted, **HOLDER_ENDED, "remote.json": in_batty(theirs, ("t1",)), "remote-again.json": in_batty(theirs, ("t1",)),
                               **seen("server", theirs, connected=2), **seen("server-again", theirs, connected=2)},
         "project-ended-tab": {**saved("endedtab"), **attached, **counted, "remote-again.json": in_batty(ended_tab), **seen("server-again", ended_tab), "tab-closed.json": {"tabID": "x"},
                               "third.json": opened("C", True), "third-list.json": project_list("C", ("Server", "Shell")), "remote-third.json": in_batty(left), **seen("server-third", left)},
@@ -554,8 +556,8 @@ def running():
         "project-arranged-both": arranged_by_both(saved, seen),
         "project-arranged-away": arranged_away(saved, seen),
         "project-added": added_elsewhere(saved, seen),
-        "project-reconnect-held": {**saved("held"), **start, "closed.json": {"sessionID": "A"}, "holder.txt": "controls\n", "held.json": {**held("mine"), "id": "t2"},
-                                   "attach-held.json": reply("t2", "tab-t2", "observer"), "attach-free.json": reply("t1", "tab-t1", "controller"), "remote-reconnected.json": in_batty(three, ("t2",)),
+        "project-reconnect-held": {**saved("held"), **start, "closed.json": {"sessionID": "A"}, **HOLDER_ENDED, "held.json": {**held("mine"), "id": "t2"},
+                                   "attach-held.json": reply("t2", "tab-t2", "observer"), "attach-free.json": reply("t1", "tab-t1", "controller"), "remote-reconnected.json": in_batty(three),
                                    "events.txt": log("RemoteTerminalBridge", "opening as observer"), **seen("server-after", three)},
         "project-end": {**saved("end"), "other.json": {**other, "adopted": False}, "first.json": opened("A", True), "first-list.json": project_list("A", *PLACED),
                         "remote.json": in_batty(theirs, ("t1",)), **seen("server", theirs, connected=2), "holder-refused.txt": "controls\n", "holder.txt": "controls\nended\n",
@@ -786,6 +788,10 @@ listed = rlc.RESTARTS - set(STAND_IN.split(","))
 assert RESTARTING == listed, f"restart the app, but not in RESTARTS: {sorted(RESTARTING - listed)}; in RESTARTS, but don't: {sorted(listed - RESTARTING)}"
 assert app_restarts(SCRIPT.replace("\n  drop)\n", "\n  drop)\n    second_device drop\n"))["drop"] and not FOUND["drop"]
 
+# What the holder said is kept before anything ends its stream.
+cases += 1
+assert SCRIPT.count("holder-kept.txt") == 1 and len(re.findall(r'\n *keep_holder\n *kill -TERM "\$\w+"; trap - EXIT\n *project_over\b', SCRIPT)) == 3
+
 result = expect("a good run", good(), 0, "CHECK REMOTE: PASSED (59 scenarios; 7 not run)")
 assert [s["name"] for s in result["scenarios"]] == ALL.split(",") and all(s["checks"] for s in result["scenarios"])
 assert "knownFailures" not in result
@@ -931,6 +937,16 @@ expect("another Mac answered", change("requests/list.json", ran({**json.loads(to
 expect("an answer that exits 5", change("requests/id.json", {**good()["requests/id.json"], "exit": 5}), 1, "requests/id-exit-code: expected 0, got 5")
 expect("an answer that isn't JSON", change("requests/id.json", {**good()["requests/id.json"], "stdout": "batty"}), 1, "requests/id-answers-in-json")
 expect("pictures from nowhere", change("requests/backgrounds.json", ran({"images": [{"title": "Orbit"}], "answeredBy": MAC})), 1, "requests/backgrounds")
+not_loaded = {**good(), "requests/here-backgrounds.json": "", "requests/here-backgrounds.rc": "4\n", "requests/here-backgrounds.err": (
+    "batty: request failed \u2014 the built-in Background Sets catalog hasn't been loaded yet; open Background Sets in Batty once to load it\n")}
+NO_PICTURES = "requests/here-backgrounds.json is empty"
+expect("Background Sets never opened", not_loaded, 0, "PASSED")
+expect("a wrong answer after that", {**not_loaded, "requests/server.json": on_belfry(*[DONE] * 7)}, 1, "requests/server-saw")
+expect("another failure with exit 4", {**not_loaded, "requests/here-backgrounds.err": "batty: request failed \u2014 raw.example: it's offline\n"}, 2, NO_PICTURES)
+expect("that and another problem", {**not_loaded, "requests/here-backgrounds.err": not_loaded["requests/here-backgrounds.err"].strip() + "; raw.example: it's offline\n"}, 2, NO_PICTURES)
+expect("that text with another exit code", {**not_loaded, "requests/here-backgrounds.rc": "5\n"}, 2, NO_PICTURES)
+expect("no pictures and no reason", {**not_loaded, "requests/here-backgrounds.err": ""}, 2, NO_PICTURES)
+expect("an empty list that exits 0", {**not_loaded, "requests/here-backgrounds.rc": "0\n"}, 2, NO_PICTURES)
 expect("no note", change("requests/backgrounds.json", ran({"images": [], "answeredBy": MAC})), 1, "requests/backgrounds-note")
 expect("another Session's Reminder", change("requests/reminders.json", ran({"reminders": [{"id": "M9"}], "answeredBy": MAC})), 1, "requests/reminders")
 expect("no row in the Bell Feed", change("requests/bells.json", {"entries": []}), 1, "requests/bell")
@@ -1171,7 +1187,7 @@ expect("both say they started it", change("project-twice/two.json", opened("A"))
 expect("a program that ran twice", change("project-elsewhere/starts-2.txt", "77\n78\n"), 1, "project-elsewhere/each-ran-once: expected [1, 1, 1], got [1, 2, 1]")
 expect("a command typed again", change("project-elsewhere/stray-3.json", {"text": "echo loop-3\n"}), 1, "project-elsewhere/nothing-typed")
 expect("control taken from the other device's Tab", change("project-elsewhere/remote.json", in_batty(terms(SHELLS, start=None))), 1, "project-elsewhere/remote-watches-the-other-device")
-expect("control taken in between", change("project-elsewhere/holder.txt", "controls\nlost\n"), 1, "project-elsewhere/never-lost-control")
+expect("control taken in between", change("project-elsewhere/holder-kept.txt", "controls\nlost\n"), 1, "project-elsewhere/never-lost-control")
 expect("an ended Tab that isn't told", change("project-ended-tab/remote-again.json", in_batty(terms(("Server", "Shell"), start=None))), 1, "project-ended-tab/ended-tab")
 expect("an ended Tab that ran again", change("project-ended-tab/server-third-all.json", on_disk(terms((*SHELLS, "Tests"), start=None))), 1, "project-ended-tab/nothing-new-on-server: expected 3, got 4")
 DETACH, HELD_ = "project-detach", "project-reconnect-held"
@@ -1360,9 +1376,13 @@ expect("terminals in other places", change(f"{DETACH}/server-again-run.json", ra
 expect("other names after an attach", change(f"{DETACH}/again-list.json", project_list("B", ("Tests", "Server", "Shell"))), 1, f"{DETACH}/names")
 expect("an attach that only watches", change(f"{DETACH}/remote-again.json", in_batty(own, ("t1",))), 1, f"{DETACH}/controls-again")
 expect("an attach that types", change(f"{DETACH}/stray-2.json", {"text": "echo loop-2\n"}), 1, f"{DETACH}/nothing-typed")
-expect("control taken by a reconnect", change(f"{HELD_}/holder.txt", "controls\nlost\n"), 1, f"{HELD_}/never-lost-control")
-expect("a reconnect that controls", change(f"{HELD_}/remote-reconnected.json", in_batty(terms(SHELLS))), 1, f"{HELD_}/held-tab")
-expect("a free one that is only watched", change(f"{HELD_}/remote-reconnected.json", in_batty(terms(SHELLS), ("t1", "t2"))), 1, f"{HELD_}/free-tab")
+expect("control taken by a reconnect", change(f"{HELD_}/holder-kept.txt", "controls\nlost\n"), 1, f"{HELD_}/never-lost-control")
+expect("a holder that ended before its Project", change(f"{HELD_}/holder-kept.txt", HOLDER_ENDED["holder.txt"]), 1, f"{HELD_}/never-lost-control")
+expect("control taken after a relaunch", change("project-relaunch-elsewhere/holder-kept.txt", "controls\nlost\n"), 1, "project-relaunch-elsewhere/never-lost-control")
+expect("a reconnect that controls", change(f"{HELD_}/attach-held.json", reply("t2", "tab-t2", "controller")), 1, f"{HELD_}/held-tab: ")
+expect("a reconnect that says it watches and controls", change(f"{HELD_}/events.txt", log("RemoteTerminalBridge", "live as controller (rebuild)")), 1, f"{HELD_}/held-tab-never-controls")
+expect("a held one that this Mac's key lost", change(f"{HELD_}/remote-reconnected.json", in_batty(terms(SHELLS), ("t2",))), 1, f"{HELD_}/held-tab: ")
+expect("a free one that is only watched", change(f"{HELD_}/remote-reconnected.json", in_batty(terms(SHELLS), ("t1",))), 1, f"{HELD_}/free-tab")
 expect("control asked for whoever has it", change(f"{HELD_}/events.txt", log("RemoteTerminalBridge", "opening as controller")), 1, f"{HELD_}/never-took-control")
 expect("a terminal that nobody held", change(f"{HELD_}/held.json", {"id": "t2", "observerCount": 1}), 1, f"{HELD_}/same-key")
 END, FROZEN = "project-end", "project-end-frozen"

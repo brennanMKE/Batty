@@ -594,6 +594,17 @@ def strings_of_others(tree, tab, own_words, pictures):
     return {text for text in found if isinstance(text, str) and len(text) > 3}
 
 
+# `batty background list` when the user never opened Background Sets and has no My Images.
+NOT_LOADED = ("batty: request failed \u2014 the built-in Background Sets catalog hasn't been loaded yet; "
+              "open Background Sets in Batty once to load it")
+
+
+def pictures_here(s):
+    if not s.text("here-backgrounds.json").strip() and [s.text(f"here-backgrounds.{end}").strip() for end in ("rc", "err")] == ["4", NOT_LOADED]:
+        return {"images": []}
+    return s.reply("here-backgrounds")
+
+
 def requests(s):
     ids, mac = s.load("ids.json"), s.load("this-mac.json")
     tab = ids.get("tab")
@@ -617,7 +628,7 @@ def requests(s):
         s.check(f"{stem}-other-tabs", next((p.get("otherTabs") for p in rows(answers[stem].get("panes")) if p.get("id") == where["paneID"]), MISSING), others)
 
     # Batty's own pictures, once Background Sets was opened there; never My Images.
-    pictures = s.load("here-backgrounds.json")
+    pictures = pictures_here(s)
     own = sorted(str(i.get("title")) for i in rows(pictures.get("images")) if i.get("set") == "Deep Space" and i.get("source") != "myImages")
     s.check("backgrounds", sorted(str(i.get("title")) for i in rows(answers["backgrounds"].get("images"))), own)
     if not own:
@@ -1195,7 +1206,7 @@ def project_relaunch_elsewhere(s):
     new = rows_of(found, added[0]).get("openTabID", MISSING)
     s.check("new-tab-is-last", any(tabs_ and tabs_[-1] == new and len(tabs_) > 1 for tabs_ in placed), True)
     s.check("new-tab-not-selected", new in [pane.get("activeTabID") for pane in panes({"windows": session})], False)
-    s.check("never-lost-control", s.text("holder.txt").split("\n")[:-1], ["controls"])
+    s.check("never-lost-control", s.text("holder-kept.txt").split("\n")[:-1], ["controls"])
     # The other device took control and let go while the Tab waited for its old stream's end.
     waiting, taken = s.load(worked(s, "waiting")), s.load(worked(s, "taken"))
     s.check("taken-by-another", bool(key_of(waiting)) and bool(key_of(taken)) and key_of(waiting) != key_of(taken), True, needed=True)
@@ -1320,7 +1331,7 @@ def project_elsewhere(s):
     for stem, server in (("remote", "server"), ("remote-again", "server-again")):
         found = p.shown(stem, server)
         s.check(f"{stem}-watches-the-other-device", sorted(row.get("controlledHere") is True for row in found), [False, True, True])
-    s.check("never-lost-control", s.text("holder.txt").split("\n")[:-1], ["controls"])
+    s.check("never-lost-control", s.text("holder-kept.txt").split("\n")[:-1], ["controls"])
     s.check("names", sorted(name for pane in p.names("again") for name in pane), sorted(TITLES))
     p.counted(1, 2, 3)
 
@@ -1577,10 +1588,13 @@ def project_reconnect_held(s):
     s.reply("closed")
     s.check("same-key", bool(key_of(s.load(worked(s, "held")))), True, needed=True)
     listed = rows(s.reply("remote-reconnected").get("terminals"))
-    for name, here in (("held", False), ("free", True)):
-        row = rows_of(listed, s.reply(f"attach-{name}").get("terminalID"))
-        s.check(f"{name}-tab", [row.get("openTabID"), row.get("controlledHere", MISSING)], [s.reply(f"attach-{name}").get("tabID"), here])
-    s.check("never-lost-control", s.text("holder.txt").split("\n")[:-1], ["controls"])
+    # The holder has this Mac's key, so `controlledHere` is true for its terminal too. The role is the Tab's own.
+    for name, role in (("held", "observer"), ("free", "controller")):
+        attached = s.reply(f"attach-{name}")
+        row = rows_of(listed, attached.get("terminalID"))
+        s.check(f"{name}-tab", [row.get("openTabID"), attached.get("role"), row.get("controlledHere")], [attached.get("tabID"), role, True])
+    s.check("held-tab-never-controls", logged(s, "RemoteTerminalBridge", " live as controller"), [])
+    s.check("never-lost-control", s.text("holder-kept.txt").split("\n")[:-1], ["controls"])
     # With `ifUncontrolled` the server refuses, so only a request without it takes anything.
     s.check("never-took-control", [line for line in logged(s, "RemoteTerminalBridge", " opening as controller") if "(ifUncontrolled)" not in line], [])
     p.same_run("server", "server-after")

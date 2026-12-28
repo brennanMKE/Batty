@@ -954,6 +954,8 @@ hold() {
   holding=$!
   wait_for 20 "the second client controls the terminal ($2)" /usr/bin/grep -qx controls "$D/$2.txt"
 }
+# What the holder said until now. Once its Project ends, it also says that its stream ended.
+keep_holder() { /bin/cp "$D/holder.txt" "$D/holder-kept.txt"; }
 # Batty Beta is closed, and the server has heard of it: <others> devices are still there.
 project_quit() {  # project_quit <name> [<others>]
   quit_app
@@ -1030,6 +1032,7 @@ project_relaunch_elsewhere() {
   project_counted 1 2 3
   /bin/cp "$project_dir/4/starts" "$D/starts-4.txt"
   tell stray-4 "$project_dir/4" stray
+  keep_holder
   kill -TERM "$other"; trap - EXIT
   project_over
   real_server loop
@@ -1353,6 +1356,7 @@ print(json.dumps({"root": {"kind": "terminal", "tabs": [{"title": f"Tab {n} " + 
     project_server server-again
     project_close closed-again 1
     project_counted 1 2 3
+    keep_holder
     kill -TERM "$holder"; trap - EXIT
     project_over
     real_server loop ;;
@@ -1434,6 +1438,7 @@ print(json.dumps({"root": {"kind": "terminal", "tabs": [{"title": f"Tab {n} " + 
       tab=$(field "attach-$one" tabID)
       [[ -z "$tab" ]] || record "closed-$one" tab close --tab "$tab" --json
     done
+    keep_holder
     kill -TERM "$holding"; trap - EXIT
     project_over ;;
   project-end)
