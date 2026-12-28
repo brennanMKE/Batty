@@ -346,8 +346,12 @@ extension AppStateStore {
                 ask(id, about: run, approval, obstacle: obstacle, mayHaveRun: mayHaveRun)
                 return
             }
+            if let program = pendingStartupOpens[id]?.program {
+                let views = session == nil ? openedProject(of: id)?.layout.panes.count { $0.kind != .terminal } ?? 0 : 0
+                guard countsForProgram(run.slots.count + views, program) else { return cancelProjectOpen(id: id) }
+            }
             showStartingSheetSoon(id, isStarting: true)
-            let (name, grid) = (pending.name, grid(for: session))
+            let (name, grid) = (pending.name, grid(for: session, program: pendingStartupOpens[id]?.program))
             outcome = await work(id) { await opener.startAgain(named: name, runsCommands: runsCommands, grid: grid) }
             remoteTerminalRegistry.noteChanged(pin: pending.key.pin)
             // After a cancel the user has heard that it may have started.
@@ -422,10 +426,11 @@ extension AppStateStore {
             cancelStartAgain(id: id)
             return nil
         }
+        if endedProgramOpen(id) { return nil }
         return pending
     }
 
-    private func isWanted(_ id: UUID) -> Bool { pendingStartsAgain[id].map(stillApplies) == true }
+    private func isWanted(_ id: UUID) -> Bool { pendingStartsAgain[id].map(stillApplies) == true && programMayGoOn(id) }
 
     private func stillApplies(_ pending: PendingStartAgain) -> Bool {
         guard featureFlags.projectRuns, listedEndStillApplies(pin: pending.key.pin) else { return false }
@@ -470,9 +475,9 @@ extension AppStateStore {
     }
 
     /// The size of a Tab of the Project here, for those that aren't on screen.
-    private func grid(for session: SessionRuntime?) -> TerminalGrid? {
+    private func grid(for session: SessionRuntime?, program: ProgramOpenOrigin?) -> TerminalGrid? {
         guard let session else {
-            return defaultTargetWindow()?.selectedSession?.tree.focusedPane.activeTab?.terminal.surfaceSize.map { TerminalGrid(columns: $0.columns, rows: $0.rows) }
+            return projectWindow(for: program)?.selectedSession?.tree.focusedPane.activeTab?.terminal.surfaceSize.map { TerminalGrid(columns: $0.columns, rows: $0.rows) }
         }
         let tabs = runTabs(of: session)
         return (tabs.first { $0.id == session.tree.focusedPane.activeTabID } ?? tabs.first).flatMap { grid(for: $0.id) }
@@ -484,6 +489,7 @@ extension AppStateStore {
         withdrawStartingSheet(id)
         // The user can take their time, and an Open doesn't wait for that.
         projectRunTurns.leave(id)
+        if endedInsteadOfAsking(obstacle == nil && !mayHaveRun ? .approval : .start, id) { return }
         guard let (pending, window) = windowForQuestion(of: id) else { return }
         pendingStartsAgain[id]?.asked = approval
         // Without a Session all of them come back in their places.
@@ -497,6 +503,7 @@ extension AppStateStore {
     private func askWhichStarts(_ id: UUID, _ difference: PendingStartAgain.Difference, tabCount: Int, ranWithoutCommands: Bool) {
         withdrawStartingSheet(id)
         projectRunTurns.leave(id)
+        if endedInsteadOfAsking(.start, id) { return }
         guard let (pending, window) = windowForQuestion(of: id) else { return }
         pendingStartsAgain[id]?.opening?.askedAbout = difference
         window.pendingChangedProjects.append(ProjectChangedRequest(
@@ -523,7 +530,7 @@ extension AppStateStore {
 
     /// While the server takes its time, before the question and after it.
     private func showStartingSheetSoon(_ id: UUID, isStarting: Bool) {
-        guard let pending = pendingStartsAgain[id], pending.opening?.fromCli != true else { return }
+        guard let pending = pendingStartsAgain[id], pending.opening?.fromCli != true, pendingStartupOpens[id]?.program == nil else { return }
         withdrawStartingSheet(id)
         pendingStartsAgain[id]?.openingSheet = openingSheet(id) { [weak self] in
             guard self?.pendingStartsAgain[id] != nil else { return nil }
@@ -546,6 +553,12 @@ extension AppStateStore {
     private func finish(_ id: UUID, after outcome: ProjectRunOutcome) {
         guard let pending = pendingStartsAgain[id] else { return }
         noteSignIn(neededBy: outcome, on: pending.server)
+        if pending.opening != nil {
+            if case .running(let running) = outcome {
+                if endedProgramOpen(id) { return }
+                guard countsForProgram(running.run.slots.count, pendingStartupOpens[id]?.program) else { return cancelProjectOpen(id: id) }
+            }
+        }
         let project = projectStore.project(id: pending.key.projectID)
         switch outcome {
         case .running(let running) where pending.opening != nil:
@@ -569,6 +582,7 @@ extension AppStateStore {
         case .cancelled:
             finish(id, with: .cancelled)
         default:
+            noteForProgram(outcome, openID: id)
             switch outcome {
             // Some commands may have run, so the next one asks about them.
             case .unclear, .interrupted: noteUnclear(pending)
@@ -604,7 +618,7 @@ extension AppStateStore {
         switch end {
         case .shown(let note):
             guard let shown = pending.shown, let project = projectStore.project(id: pending.key.projectID),
-                  let session = focusProjectSession(of: project, fromCli: pending.opening?.fromCli == true, where: { $0.id == shown.sessionID }) else {
+                  let session = focusProjectSession(of: project, fromCli: pending.opening?.fromCli == true, program: pendingStartupOpens[openID]?.program, where: { $0.id == shown.sessionID }) else {
                 endOpen(openID, with: .failure(ProjectOpenError.onServer(.notShown(server: pending.server.name))))
                 return
             }
@@ -652,8 +666,10 @@ extension AppStateStore {
         // An Open can have shown it meanwhile, and two Sessions would show the same terminals.
         for window in windows {
             guard let other = window.sessions.first(where: { $0 !== session && $0.run?.runID == running.run.id && $0.run?.pin == pending.key.pin && showsRunningProject($0) }) else { continue }
-            window.setSelectedSession(id: other.id)
-            activateWindow(window)
+            if pendingStartupOpens[id]?.program == nil {
+                window.setSelectedSession(id: other.id)
+                activateWindow(window)
+            }
             pendingStartsAgain[id]?.shown = (other.id, running.startedHere)
             noteStartedAgain(SessionRun(pin: pending.key.pin, projectID: pending.key.projectID, runID: running.run.id))
             return .shown(note: nil)

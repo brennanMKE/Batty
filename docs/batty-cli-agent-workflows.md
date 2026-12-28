@@ -462,7 +462,24 @@ have opened Background Sets. If Belfry or
 Batty is too old, both verbs are refused: ask the user to choose **Projects >
 Save Session as Project…** in Batty on their Mac, with **Server** and **Open
 on** set to the server. `remoteTerminal` in `batty capabilities --json` says
-what each verb does there. Only when the user asks for
+what each verb does there.
+
+`project list` there shows only the user's Projects that open on this server
+(`projects`: `id`, `name`, `folder` on the server, `color`, `symbol`, `panes`,
+`isOpen`, `opens`; `omitted` if some didn't fit), and `project open <name>` opens
+one of them without a question. The answer has `created` (false: it was open
+already) and `focused`; it is false unless
+the focus of that Window was on this server already, and then the user finds the
+Session in the sidebar. As with a local open, a Tab behind another one may start
+only when the user looks at it. `note`, if there, says that nothing of the
+Project runs, or not all of it can be used. Exit `4` says why nothing opened: the user hasn't
+approved its startup commands (ask them to open it once in Batty), it has a view
+of their Mac (`opens` is false), they have to sign in, or too many Panes and Tabs
+opened in a minute. A Project that opens somewhere else gives the same answer as
+one that doesn't exist. `--new` and `--server` are refused. Both Macs need
+Batty 1.6.11.
+
+Only when the user asks for
 the server's own Batty, add `--on host` (`new`, `project list`, `project open`,
 `project create` and `project edit`; `--from-session` then needs `--session`).
 

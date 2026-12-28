@@ -250,10 +250,13 @@ extension AppStateStore {
             endOpen(openID, with: .failure(ProjectOpenError.onServer(.cannotStart(error, project: project, server: server.name))))
             return
         }
-        guard let window = defaultTargetWindow() else {
+        let program = pendingStartupOpens[openID]?.program
+        guard let window = projectWindow(for: program) else {
             endOpen(openID, with: .failure(ProjectOpenError.noWindow))
             return
         }
+        guard countsForProgram(ProgramProjectRule.size(of: project.layout), program) else { return cancelProjectOpen(id: openID) }
+        if program != nil { run.opener.isWanted = { [weak self] in self?.programMayGoOn(openID) == true } }
         let grid = window.selectedSession?.tree.focusedPane.activeTab?.terminal.surfaceSize
             .map { TerminalGrid(columns: $0.columns, rows: $0.rows) }
         store(allowed.approval, of: project.id)
@@ -301,6 +304,7 @@ extension AppStateStore {
     func show(
         _ openID: UUID, _ run: ProjectServerRun, _ server: RemoteServerRef, project: Project, folders: [String: FolderPresence], start: ProjectRunStart? = nil
     ) {
+        if endedProgramOpen(openID) { return }
         guard let open = pendingStartupOpens[openID] else { return }
         let (status, terminals, reason): (RunStatus?, [TerminalInfo], ProjectRunWatchReason?)
         var results: [GatewayRunSlotResult] = []
@@ -323,8 +327,11 @@ extension AppStateStore {
         }
         let startedHere = if case .running(let running) = run.outcome { running.startedHere } else { false }
         // Another Mac brought back what a Session here showed.
-        if start == nil, case .running(let running) = run.outcome, let back = sessionBroughtBack(by: running, ProjectRunKey(projectID: project.id, pin: server.pin), on: server),
-           let session = focusProjectSession(of: project, fromCli: open.fromCli, where: { $0 === back.session }) {
+        let key = ProjectRunKey(projectID: project.id, pin: server.pin)
+        if start == nil, case .running(let running) = run.outcome, open.program != nil, sessionToBringBack(by: running, key) != nil,
+           !countsForProgram(running.run.slots.count, open.program) { return cancelProjectOpen(id: openID) }
+        if start == nil, case .running(let running) = run.outcome, let back = sessionBroughtBack(by: running, key, on: server),
+           let session = focusProjectSession(of: project, fromCli: open.fromCli, program: open.program, where: { $0 === back.session }) {
             let note = back.note ?? .limitedView(notShown: .init(), watches: Self.watches(running.run, terminals, device: run.device), reason: nil, server: server.name)
             endOpen(openID, with: .success(ProjectOpenResult(session: session, wasCreated: false, attached: !startedHere, note: note)))
             return
@@ -333,7 +340,7 @@ extension AppStateStore {
         do {
             result = try attachSession(
                 id: project.id, pin: server.pin, run: status, terminals: terminals, start: start, notStarted: ProjectRunProblem.errors(of: results), folders: folders,
-                onServer: open.requestedServer, contentFactory: open.contentFactory, fromCli: open.fromCli)
+                onServer: open.requestedServer, contentFactory: open.contentFactory, fromCli: open.fromCli, program: open.program)
         } catch {
             logger.error("nothing shows project \(project.id, privacy: .public), which runs: \(error.localizedDescription, privacy: .public)")
             endOpen(openID, with: .failure(open.startSentTo == nil ? error : ProjectOpenError.onServer(.notShown(server: server.name))))
@@ -346,7 +353,7 @@ extension AppStateStore {
                 ?? .notStarted(results, names: status.map { names(of: $0, in: nil) } ?? [:], server: server.name)
             note = note ?? .limitedView(notShown: notShown, watches: watches, reason: reason, server: server.name)
             if start != nil, let change = open.changeNote { note = change.followed(by: note) }
-            takeOldPlaces(by: session, alive: Self.alive(status, terminals, startedHere: startedHere), fromCli: open.fromCli)
+            if open.program == nil { takeOldPlaces(by: session, alive: Self.alive(status, terminals, startedHere: startedHere), fromCli: open.fromCli) }
             endOpen(openID, with: .success(ProjectOpenResult(session: session, wasCreated: true, attached: !startedHere, note: note)))
         case .focused(let session, let withoutTab):
             if !withoutTab.isEmpty { logger.notice("\(withoutTab.count, privacy: .public) running terminals have no Tab in the open Session") }
@@ -363,9 +370,12 @@ extension AppStateStore {
     /// The Session here whose places `running` has, now showing that, with what the user should know.
     /// Nil when there is none, or when a Session shows this run already.
     func sessionBroughtBack(by running: ProjectRunning, _ key: ProjectRunKey, on server: RemoteServerRef) -> (session: SessionRuntime, note: ProjectRunProblem?)? {
-        guard featureFlags.projectRuns, !windows.contains(where: { $0.sessions.contains { $0.run?.runID == running.run.id && $0.run?.pin == key.pin } }),
-              let session = sessionOfEarlierRun(running.run, key) else { return nil }
-        return (session, bringBack(running, in: session, on: server))
+        sessionToBringBack(by: running, key).map { ($0, bringBack(running, in: $0, on: server)) }
+    }
+
+    private func sessionToBringBack(by running: ProjectRunning, _ key: ProjectRunKey) -> SessionRuntime? {
+        guard featureFlags.projectRuns, !windows.contains(where: { $0.sessions.contains { $0.run?.runID == running.run.id && $0.run?.pin == key.pin } }) else { return nil }
+        return sessionOfEarlierRun(running.run, key)
     }
 
     /// The terminals that still run, when the server's answer is sure to have all that a Session here
@@ -389,6 +399,7 @@ extension AppStateStore {
 
     private func endOpen(_ openID: UUID, on server: RemoteServerRef, outcome: ProjectRunOutcome, hadEnded: Bool = false) {
         noteSignIn(neededBy: outcome, on: server)
+        noteForProgram(outcome, openID: openID)
         let name = pendingStartupOpens[openID].flatMap { projectStore.project(id: $0.projectID)?.name } ?? ""
         let problem = ProjectRunProblem.of(outcome, project: name, server: server.name, hadEnded: hadEnded)
         endOpen(openID, with: .failure(problem.map(ProjectOpenError.onServer) ?? .cancelled))
@@ -410,9 +421,9 @@ extension AppStateStore {
     // MARK: - The sheet while it waits
 
     /// Not for a `batty` call: nobody at the Mac asked for that open, and its
-    /// caller has a time limit of its own.
+    /// caller has a time limit of its own. Nor for a program's.
     private func showOpeningSheetSoon(_ openID: UUID, server: RemoteServerRef) {
-        guard let open = pendingStartupOpens[openID], !open.fromCli, open.openingSheet == nil else { return }
+        guard let open = pendingStartupOpens[openID], !open.fromCli, open.program == nil, open.openingSheet == nil else { return }
         pendingStartupOpens[openID]?.openingSheet = openingSheet(openID) { [weak self] in
             self?.pendingStartupOpens[openID].flatMap { self?.projectStore.project(id: $0.projectID)?.name }.map { Self.openingTitle($0, on: server) }
         }

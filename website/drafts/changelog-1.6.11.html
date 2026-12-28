@@ -43,6 +43,10 @@
                 <li><strong><code>batty pane output</code> works in a remote terminal.</strong> An agent can read the last
                 lines of a Pane or Tab that it opened there, also after the command has ended, as in a local terminal. Any
                 other terminal is refused. It needs Batty 1.6.11 on the server only. (#1339)</li>
+                <li><strong>Programs in a remote terminal list and open your Projects on that server.</strong> <code>batty
+                project list</code> shows only the Projects that open on it, and <code>batty project open</code> opens one
+                without a question. A Project whose startup commands you haven&rsquo;t approved, or that has views of your Mac,
+                doesn&rsquo;t open. Both Macs need 1.6.11. (#1339)</li>
             </ul>
             <h3>Changed</h3>
             <ul>

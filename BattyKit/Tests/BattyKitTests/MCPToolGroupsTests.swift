@@ -189,7 +189,7 @@ struct MCPToolGroupsTests {
             "background-set": ["background-image": .string("x")], "background-image": ["background-set": .string("x")],
             "remote-root": ["remote": .string("x")], "opens-on": ["remote": .string("x")], "session": ["from-session": .bool(true)],
         ]
-        for (path, required) in [("project create", ["from-session": .bool(true)]), ("project edit", ["target": .string("Site")]), ("background apply", [:])] as [(String, [String: MCPJSONValue])] {
+        for (path, required) in [("project create", ["from-session": .bool(true)]), ("project edit", ["target": .string("Site")]), ("project open", ["name": .string("Site")]), ("background apply", [:])] as [(String, [String: MCPJSONValue])] {
             let name = MCPToolCatalog.toolName(forVerbPath: path)
             let verb = try #require(catalog.verb(forToolName: name))
             var refused: Set<String> = []
@@ -295,8 +295,8 @@ struct MCPToolGroupsTests {
         }
     }
 
-    /// Measured about 13,620 and 32,700 bytes. The five `pane_…` tools for a command take about 5,390 of them, `tab_new` 830, `tab_close` 280, focus, hide and show 1,690, and `terminal_show`, with every group, 1,134.
-    @Test(arguments: [(false, 13_660), (true, 32_760)])
+    /// Measured about 13,620 and 33,410 bytes. The five `pane_…` tools for a command take about 5,390 of them, `tab_new` 830, `tab_close` 280, focus, hide and show 1,690, and with every group `terminal_show` 1,134, and `project_list` and `project_open` 700.
+    @Test(arguments: [(false, 13_660), (true, 33_460)])
     func remoteChannelListStaysWithinByteBudget(allGroups: Bool, budget: Int) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

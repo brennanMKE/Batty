@@ -123,7 +123,7 @@ extension AppStateStore {
     /// that server: while the user types there, and while the user is in another app or Window, if the
     /// keys go there on coming back. Not while a popover or sheet of this Window has the keys. The same
     /// turn as for `keyboardIsOnServer`.
-    private func programMayMoveFocus(_ pin: String, in window: WindowRuntime) -> Bool {
+    func programMayMoveFocus(_ pin: String, in window: WindowRuntime) -> Bool {
         guard let nsWindow = nsWindow(for: window.id), focusIsOnServer(pin, in: window, nsWindow) else { return false }
         guard isBattyActiveProvider(), let key = keyWindowProvider() else { return true }
         return key === nsWindow || Self.topLevelWindow(from: key) !== nsWindow
@@ -218,7 +218,7 @@ extension AppStateStore {
     }
 
     /// The pin of the server whose terminal or view is in front in the Pane; nil for this Mac.
-    private static func computer(of pane: PaneRuntime) -> String? {
+    static func computer(of pane: PaneRuntime) -> String? {
         pane.kind == .terminal ? pane.activeTab?.remote?.server.pin : pane.source.server?.pin
     }
 }

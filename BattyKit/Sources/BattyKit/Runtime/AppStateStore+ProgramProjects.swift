@@ -126,7 +126,7 @@ extension AppStateStore {
     }
 
     /// By name, ignoring case, or id. `session.info` gives the name cleaned and cut, so that form counts.
-    private static func isNamed(_ project: Project, by target: String) -> Bool {
+    static func isNamed(_ project: Project, by target: String) -> Bool {
         UUID(uuidString: target) == project.id
             || ChannelText.clip(ChannelText.clean(project.name), to: ChannelLimits.projectName).lowercased() == target.lowercased()
     }

@@ -98,6 +98,10 @@ nonisolated struct ChannelAnswerTests {
         case .projectCreate, .projectEdit:
             #expect(try roundTrip(Self.project))
             #expect(try roundTrip(ChannelProject(created: false, changed: false)))
+        case .projectList:
+            #expect(try roundTrip(ChannelProjectList(projects: [.init(
+                id: ChannelFixture.id, name: "Site", folder: "~/Developer/site", color: "violet", symbol: "hammer", panes: 2, isOpen: true, opens: false)], server: "cameron", omitted: 3)))
+        case .projectOpen: #expect(try roundTrip(ChannelProjectOpened(id: ChannelFixture.id, name: "Site", created: true, focused: false)))
         case .sessionRename, .sessionSet: #expect(try roundTrip(Self.sessionEdit))
         case .backgroundApply: #expect(try roundTrip(Self.backgroundEdit))
         case .backgroundList:

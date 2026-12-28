@@ -97,6 +97,8 @@ struct PendingStartupOpen {
     /// every step keeps the focus rule for the requested server.
     var requestedServer: ProjectRemote?
     var fromCli: Bool
+    /// Set when a program in a remote terminal asked for it (`project.open`).
+    var program: ProgramOpenOrigin?
     var contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)?
     var completion: ((Result<AppStateStore.ProjectOpenResult, Error>) -> Void)?
     /// The sheet that is up now.
@@ -121,7 +123,9 @@ struct PendingStartupOpen {
     var serverWork: Task<ProjectRunOutcome, Never>?
     var serverLooks = 0
     /// The server that was told to start the Project, by name.
-    var startSentTo: String?
+    var startSentTo: String? {
+        didSet { program?.wasSent = startSentTo != nil }
+    }
     /// The lost run in whose place the user, or a `batty` call, wants the saved Project.
     var startsAsSaved: String?
     /// Told to a `batty` call once the Project started for `startsAsSaved`.
@@ -209,10 +213,29 @@ extension AppStateStore {
         withoutRunning: Bool = false,
         completion: ((Result<ProjectOpenResult, Error>) -> Void)? = nil
     ) -> UUID? {
+        requestOpenProject(
+            id: projectID, mode: mode, onServer: requested, contentFactory: contentFactory, fromCli: fromCli,
+            withoutRunning: withoutRunning, program: nil, completion: completion)
+    }
+
+    /// `program` is the one in a remote terminal that asked for the open
+    /// (`ProgramOpenOrigin`). Without one it is the user's own.
+    @discardableResult
+    func requestOpenProject(
+        id projectID: UUID,
+        mode: ProjectOpenMode = .focusExistingOrOpen,
+        onServer requested: ProjectRemote? = nil,
+        contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
+        fromCli: Bool = false,
+        withoutRunning: Bool = false,
+        program: ProgramOpenOrigin?,
+        completion: ((Result<ProjectOpenResult, Error>) -> Void)? = nil
+    ) -> UUID? {
         let openID = UUID()
         pendingStartupOpens[openID] = PendingStartupOpen(
-            projectID: projectID, mode: mode, requestedServer: requested, fromCli: fromCli,
+            projectID: projectID, mode: mode, requestedServer: requested, fromCli: fromCli, program: program,
             contentFactory: contentFactory, completion: completion)
+        beginProgramOpen(program, as: openID)
         if withoutRunning {
             pendingStartupOpens[openID]?.answer = PendingStartupOpen.Answer(choice: .openWithoutRunning, commandsHash: "", target: .thisMac(root: ""))
         }
@@ -328,11 +351,11 @@ extension AppStateStore {
 
     /// Adds a repeated open, such as a second click, to the same one that is
     /// still waiting for its sheet or dialog, and returns its id. An open from the CLI
-    /// neither joins nor is joined: its caller ends its own.
+    /// neither joins nor is joined: its caller ends its own. Nor does a program's: the user's own asks, and it doesn't.
     private func joinWaitingOpen(_ openID: UUID) -> UUID? {
-        guard let open = pendingStartupOpens[openID], !open.fromCli else { return nil }
+        guard let open = pendingStartupOpens[openID], !open.fromCli, open.program == nil else { return nil }
         guard let (id, waiting) = pendingStartupOpens.first(where: { id, other in
-            id != openID && (other.isWaitingForItsSheet || other.asksAboutStarting) && !other.fromCli && other.projectID == open.projectID
+            id != openID && (other.isWaitingForItsSheet || other.asksAboutStarting) && !other.fromCli && other.program == nil && other.projectID == open.projectID
                 && other.mode == open.mode && other.requestedServer == open.requestedServer
         }) else { return nil }
         // It may have asked the server already. Nobody else would take its sheet
@@ -368,6 +391,7 @@ extension AppStateStore {
     private func nextStep(
         of openID: UUID, folders: [String: FolderPresence] = [:], waitedForServers: Bool = false
     ) -> ProjectOpenStep {
+        if endedProgramOpen(openID) { return .none }
         guard var open = pendingStartupOpens[openID] else { return .none }
         guard let project = projectStore.project(id: open.projectID) else {
             logger.notice("requestOpenProject: unknown project id=\(open.projectID, privacy: .public)")
@@ -484,6 +508,7 @@ extension AppStateStore {
     /// nothing. False when the open is over. It decides nothing else: what the
     /// open knew before may be out of date after it.
     private func signInFirst(_ openID: UUID, to server: RemoteServerRef) async -> Bool {
+        if endedInsteadOfAsking(.signIn, openID) { return false }
         pendingStartupOpens[openID]?.isWaitingForItsSheet = true
         // The page may be up for long, and the server is asked again after it.
         withdrawOpeningSheet(of: openID)
@@ -515,6 +540,7 @@ extension AppStateStore {
     }
 
     private func askAboutRunning(_ openID: UUID, project: Project) {
+        if endedInsteadOfAsking(.start, openID) { return }
         guard let window = defaultTargetWindow() else {
             logger.error("requestOpenProject: no window available for the running Project's dialog")
             endOpen(openID, with: .failure(ProjectOpenError.noWindow))
@@ -531,6 +557,7 @@ extension AppStateStore {
     /// Shows the trust sheet of an open. `project` is the Project as it
     /// opens, with its one-time server if it has one.
     private func ask(_ openID: UUID, about project: Project, target: ProjectOpenTarget) {
+        if endedInsteadOfAsking(.approval, openID) { return }
         guard let open = pendingStartupOpens[openID] else { return }
         if let wouldAsk = open.endsInsteadOfAsking {
             wouldAsk()
@@ -789,11 +816,13 @@ extension AppStateStore {
         let result = Result<ProjectOpenResult, Error> {
             try openProject(
                 id: project.id, folders: folders, mode: open.mode, onServer: open.requestedServer,
-                contentFactory: open.contentFactory, fromCli: open.fromCli)
+                contentFactory: open.contentFactory, fromCli: open.fromCli, program: open.program)
         }
         if case .success(let opened) = result, opened.wasCreated, outcome.runCommands {
             armStartupCommands(of: project, in: opened.session)
         }
+        // The user's own open shows its Session, which starts these.
+        if case .success(let opened) = result, opened.wasCreated, open.program?.isFocused == false { opened.session.tree.startTerminalsInFront() }
         // After the open: storing reads the file again, which could bring
         // another Project than the one that was just compared.
         if let approval = outcome.approval {
@@ -803,7 +832,7 @@ extension AppStateStore {
                 logger.error("could not store the approval hash: \(String(describing: error), privacy: .public)")
             }
         }
-        if case .success(let opened) = result, opened.wasCreated { takeOldPlaces(by: opened.session, fromCli: open.fromCli) }
+        if case .success(let opened) = result, opened.wasCreated, open.program == nil { takeOldPlaces(by: opened.session, fromCli: open.fromCli) }
         endOpen(openID, with: result)
     }
 

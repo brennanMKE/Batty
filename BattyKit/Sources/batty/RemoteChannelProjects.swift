@@ -91,3 +91,59 @@ extension ProjectEditCommand: ChannelCommand {
 
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { RemoteChannelProject.notes(answer, json: options.json) }
 }
+
+/// `project list` and `project open`: only the Projects that open on this server.
+nonisolated enum RemoteChannelProjectOpen {
+    static let refusesNew = "`--new` isn't available from a remote terminal: only the user opens another copy, in Batty"
+    static let refusesServer = "`--server` isn't available from a remote terminal: a Project opens on the server that it is saved for"
+
+    static func table(_ list: ChannelProjectList) -> String {
+        guard !list.projects.isEmpty else { return "No Projects open on \(list.server)." }
+        let name = max("NAME".count, list.projects.map(\.name.count).max() ?? 0) + 2
+        let folder = max("FOLDER".count, list.projects.map(\.folder.count).max() ?? 0) + 2
+        func pad(_ text: String, _ width: Int) -> String { text + String(repeating: " ", count: max(0, width - text.count)) }
+        return ([pad("NAME", name) + pad("FOLDER", folder) + "PANES"] + list.projects.map { project in
+            pad(project.name, name) + pad(project.folder, folder) + String(project.panes)
+                + (project.isOpen ? "  open" : "") + (project.opens ? "" : "  has views of the user's Mac")
+        }).joined(separator: "\n")
+    }
+}
+
+extension ProjectListCommand: ChannelCommand {
+    nonisolated var wantsJSON: Bool { json }
+
+    nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON]) { (.projectList, [:]) }
+
+    nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? {
+        answer.result(as: ChannelProjectList.self).map { [RemoteChannelProjectOpen.table($0)] }
+    }
+
+    nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] {
+        guard let omitted = answer.result(as: ChannelProjectList.self)?.omitted, omitted > 0 else { return [] }
+        return ["\(omitted) more \(omitted == 1 ? "Project doesn't" : "Projects don't") fit in the answer"]
+    }
+
+    nonisolated func channelHint(_ failure: RemoteChannelClient.Failure) -> String? { RemoteChannelFocus.updateHint(failure) }
+}
+
+extension ProjectOpenCommand: ChannelCommand {
+    nonisolated var wantsJSON: Bool { json }
+
+    nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
+        if new { throw ChannelCommandError(message: RemoteChannelProjectOpen.refusesNew) }
+        if server != nil { throw ChannelCommandError(message: RemoteChannelProjectOpen.refusesServer) }
+        return (.projectOpen, ["name": .string(name)])
+    }
+
+    nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? {
+        guard let opened = answer.result(as: ChannelProjectOpened.self) else { return nil }
+        if opened.focused { return ["\(opened.created ? "Opened" : "Focused") Session \"\(opened.name)\""] }
+        return [opened.created ? "Opened \(opened.name). The user sees it in the sidebar." : "\(opened.name) is open already. The user sees it in the sidebar."]
+    }
+
+    nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] {
+        answer.result(as: ChannelProjectOpened.self)?.note.map { [$0] } ?? []
+    }
+
+    nonisolated func channelHint(_ failure: RemoteChannelClient.Failure) -> String? { RemoteChannelFocus.updateHint(failure) }
+}

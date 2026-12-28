@@ -74,7 +74,8 @@ extension AppStateStore {
         onServer requested: ProjectRemote? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
         canSplit: () -> Bool = { true },
-        fromCli: Bool = false
+        fromCli: Bool = false,
+        program: ProgramOpenOrigin? = nil
     ) throws -> RunAttachResult {
         guard let project = projectStore.project(id: projectID) ?? unsaved else { throw ProjectOpenError.unknownProject(projectID) }
         // A name that only the program set must never reach a Tab's own title.
@@ -96,12 +97,12 @@ extension AppStateStore {
             Self.isFocusable(session, projectID: projectID, onServerPin: pin) && !self.showsNothingThatRuns(session, of: named)
                 && (start == nil || session.run != nil) && (run == nil || session.run == nil || session.run?.runID == run?.id)
         }
-        if let existing = focusProjectSession(of: project, fromCli: fromCli, where: showsThis) {
+        if let existing = focusProjectSession(of: project, fromCli: fromCli, program: program, where: showsThis) {
             let shown = Set(existing.tree.allPanes.flatMap(\.tabs).compactMap { $0.remote?.terminalID })
             let running = slots.filter { $0.visible && ![.exited, .lost, .empty].contains($0.state) }.compactMap(\.terminal)
             return .focused(existing, withoutTab: running.filter { !shown.contains($0) })
         }
-        guard let target = defaultTargetWindow() else { throw ProjectOpenError.noWindow }
+        guard let target = projectWindow(for: program) else { throw ProjectOpenError.noWindow }
 
         let onServer = Self.remoteOverride(requested, for: project)
         let effective = named
@@ -162,7 +163,7 @@ extension AppStateStore {
             let tree = try ProjectTreeBuilder.build(
                 project: opened,
                 contentFactory: contentFactory,
-                isSessionSelected: target.isWindowVisible,
+                isSessionSelected: program == nil && target.isWindowVisible,
                 flags: featureFlags,
                 presence: presence,
                 checkBackground: { value in
@@ -193,6 +194,7 @@ extension AppStateStore {
             return (opened, tree, placesAreSaved)
         }
         guard let layout = plan.layout else { return .nothingToShow(plan.notShown) }
+        guard mayShowForProgram(layout, program) else { throw ProjectOpenError.cancelled }
         var built = try build(layout)
         var tabs = Self.tabsByKey(built.tree)
         // Then a place in the layout names another Pane, or none is left for a
@@ -220,7 +222,7 @@ extension AppStateStore {
 
         let session = makeProjectSession(
             of: project, opened: built.opened, cachedDigests: cachedDigests, tree: built.tree, tabProblem: tabProblem,
-            openTarget: openTarget, onServer: onServer, in: target, fromCli: fromCli)
+            openTarget: openTarget, onServer: onServer, in: target, fromCli: fromCli, program: program)
         // Once it is saved here, it can open somewhere else.
         if projectStore.project(id: projectID) == nil { session.remoteOverride = remote }
         session.showsWhatRuns = true

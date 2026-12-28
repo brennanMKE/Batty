@@ -23,7 +23,7 @@ struct ProgramFocusTests {
     }
 
     /// A window that was never on screen shows no sheet.
-    private final class KeyWindow: NSWindow {
+    private final class KeyWindow: OffscreenTestWindow {
         var shownSheet: NSWindow?
         override var attachedSheet: NSWindow? { shownSheet }
     }

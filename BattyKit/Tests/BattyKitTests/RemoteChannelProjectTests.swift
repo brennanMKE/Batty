@@ -19,10 +19,10 @@ struct RemoteChannelProjectTests {
         name: "Desk", color: .named("teal"), symbol: .curated("server"), shared: true,
         picture: .named(ChannelBackground(set: "Abstract", image: "Blue Waves")), opacity: 60)
 
-    private func actions(_ arguments: [String]) throws -> [ChannelAction] {
+    private func actions(_ arguments: [String], limit: Duration = RemoteChannelClient.askLimit) throws -> [ChannelAction] {
         let transport = ScriptedChannelTransport(result: .object([:]))
         _ = try ChannelDispatch(arguments, channel: transport)
-        #expect(transport.sent.first?.limit == RemoteChannelClient.askLimit)
+        #expect(transport.sent.first?.limit == limit)
         return transport.actions
     }
 
@@ -133,6 +133,63 @@ struct RemoteChannelProjectTests {
         #expect(same.output.isEmpty && same.reports == [Self.answered, "\(Self.prefix)nothing changed; it was already so"])
         unchanged.warnings = ["w"]
         #expect(try run(Self.edit, unchanged).reports == [Self.answered, "\(Self.prefix)warning: w", "\(Self.prefix)nothing changed"])
+    }
+
+    // MARK: - List and open
+
+    private static let open = ["project", "open", "Help Desk"]
+
+    @Test func listAndOpenSendTheirVerbs() throws {
+        #expect(try actions(["project", "list"], limit: RemoteChannelClient.tellLimit) == [.projectList])
+        #expect(try actions(Self.open + ["--json"]) == [.projectOpen(name: "Help Desk")])
+    }
+
+    @Test func newAndServerAreRefusedBeforeSending() throws {
+        for (options, reason) in [(["--new"], RemoteChannelProjectOpen.refusesNew), (["--server", "cameron"], RemoteChannelProjectOpen.refusesServer)] {
+            let transport = ScriptedChannelTransport(result: .object([:]))
+            let run = try ChannelDispatch(Self.open + options, channel: transport)
+            #expect(run.exitCode == 1 && run.reports == ["batty: \(reason)"] && transport.sent.isEmpty, "\(options)")
+        }
+    }
+
+    @Test func anOlderBattyIsNamed() throws {
+        for command in [["project", "list"], Self.open] {
+            let old = try ChannelDispatch(command, channel: ScriptedChannelTransport(status: .unsupported))
+            #expect(old.exitCode == XPCExitCode.requestFailed && old.output.isEmpty)
+            #expect(old.reports == ["batty: Batty on MacBook doesn't support `project \(command[1])` from a remote terminal. Update it there."])
+        }
+    }
+
+    @Test func theListIsPrinted() throws {
+        func printed(_ list: ChannelProjectList, _ options: [String] = []) throws -> ChannelDispatch {
+            try ChannelDispatch(["project", "list"] + options, channel: ScriptedChannelTransport(result: try ChannelJSON(encoding: list)))
+        }
+        func project(_ name: String, isOpen: Bool = false, opens: Bool = true) -> ChannelProjectList.Project {
+            .init(id: ChannelFixture.id, name: name, folder: "~/site", color: "violet", symbol: "hammer", panes: 2, isOpen: isOpen, opens: opens)
+        }
+        #expect(try printed(ChannelProjectList(projects: [], server: "cameron")).output == ["No Projects open on cameron."])
+        let list = ChannelProjectList(projects: [project("Site", isOpen: true), project("Help Desk", opens: false)], server: "cameron", omitted: 1)
+        let run = try printed(list)
+        #expect(run.output == ["""
+            NAME       FOLDER  PANES
+            Site       ~/site  2  open
+            Help Desk  ~/site  2  has views of the user's Mac
+            """])
+        #expect(run.reports.last == "\(Self.prefix)1 more Project doesn't fit in the answer")
+        #expect(try JSONDecoder().decode(ChannelProjectList.self, from: Data(printed(list, ["--json"]).output.joined().utf8)) == list)
+    }
+
+    @Test func whatOpenedIsPrinted() throws {
+        func text(created: Bool, focused: Bool) throws -> [String] {
+            let result = try ChannelJSON(encoding: ChannelProjectOpened(id: ChannelFixture.id, name: "Desk", created: created, focused: focused))
+            return try ChannelDispatch(Self.open, channel: ScriptedChannelTransport(result: result)).output
+        }
+        #expect(try text(created: true, focused: true) == ["Opened Session \"Desk\""])
+        #expect(try text(created: true, focused: false) == ["Opened Desk. The user sees it in the sidebar."])
+        #expect(try text(created: false, focused: true) == ["Focused Session \"Desk\""])
+        #expect(try text(created: false, focused: false) == ["Desk is open already. The user sees it in the sidebar."])
+        let noted = try ChannelJSON(encoding: ChannelProjectOpened(id: ChannelFixture.id, name: "Desk", created: false, focused: false, note: "none runs"))
+        #expect(try ChannelDispatch(Self.open, channel: ScriptedChannelTransport(result: noted)).reports.last == "\(Self.prefix)none runs")
     }
 
     @Test func waitingExits12() throws {

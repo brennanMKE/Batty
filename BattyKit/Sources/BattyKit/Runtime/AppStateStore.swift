@@ -2426,7 +2426,8 @@ public final class AppStateStore {
         mode: ProjectOpenMode = .focusExistingOrOpen,
         onServer requested: ProjectRemote? = nil,
         contentFactory: (@MainActor (PaneContentKind) -> (any PaneContentLifecycle)?)? = nil,
-        fromCli: Bool = false
+        fromCli: Bool = false,
+        program: ProgramOpenOrigin? = nil
     ) throws -> ProjectOpenResult {
         let projectStore = self.projectStore
         guard let project = projectStore.project(id: projectID) else {
@@ -2439,11 +2440,12 @@ public final class AppStateStore {
         }
         let effective = onServer.map(project.opening(on:)) ?? project
         if mode == .focusExistingOrOpen,
-           let existing = focusProjectSession(of: project, fromCli: fromCli, where: { matches($0) && !showsNothingThatRuns($0, of: effective) })
-            ?? focusProjectSession(of: project, fromCli: fromCli, where: matches) {
+           let existing = focusProjectSession(of: project, fromCli: fromCli, program: program, where: { matches($0) && !showsNothingThatRuns($0, of: effective) })
+            ?? focusProjectSession(of: project, fromCli: fromCli, program: program, where: matches) {
             return ProjectOpenResult(session: existing, wasCreated: false)
         }
-        guard let target = defaultTargetWindow() else {
+        guard mayShowForProgram(effective.layout, program) else { throw ProjectOpenError.cancelled }
+        guard let target = projectWindow(for: program) else {
             logger.error("openProject: no window available")
             throw ProjectOpenError.noWindow
         }
@@ -2458,7 +2460,7 @@ public final class AppStateStore {
         let tree = try ProjectTreeBuilder.build(
             project: opened,
             contentFactory: contentFactory,
-            isSessionSelected: target.isWindowVisible,
+            isSessionSelected: program == nil && target.isWindowVisible,
             flags: featureFlags,
             presence: presence,
             checkBackground: { value in
@@ -2476,15 +2478,22 @@ public final class AppStateStore {
         )
         let session = makeProjectSession(
             of: project, opened: opened, cachedDigests: resolved.cachedDigests, tree: tree, tabProblem: tabProblem,
-            openTarget: openTarget, onServer: onServer, in: target, fromCli: fromCli)
+            openTarget: openTarget, onServer: onServer, in: target, fromCli: fromCli, program: program)
         return ProjectOpenResult(session: session, wasCreated: true)
     }
 
     /// Brings the first Session that matches to the front, as an open of
-    /// `project`. Nil when there is none.
-    func focusProjectSession(of project: Project, fromCli: Bool, where matches: (SessionRuntime) -> Bool) -> SessionRuntime? {
-        guard let window = windows.first(where: { $0.sessions.contains(where: matches) }),
+    /// `project`. Nil when there is none. For a `program` the one in its own
+    /// Window counts first, and it comes to the front only as
+    /// `selectForProgram` allows.
+    func focusProjectSession(of project: Project, fromCli: Bool, program: ProgramOpenOrigin? = nil, where matches: (SessionRuntime) -> Bool) -> SessionRuntime? {
+        let own = program.flatMap(projectWindow).flatMap { $0.sessions.contains(where: matches) ? $0 : nil }
+        guard let window = own ?? windows.first(where: { $0.sessions.contains(where: matches) }),
               let existing = window.sessions.first(where: matches) else { return nil }
+        if let program {
+            selectForProgram(existing, in: window, program)
+            return existing
+        }
         window.setSelectedSession(id: existing.id)
         window.visitFocusedTab()
         activateWindow(window)
@@ -2498,7 +2507,8 @@ public final class AppStateStore {
     }
 
     /// Makes `tree`, just built for `opened`, a Session of `project` in
-    /// `target` and selects it. `project` is as stored. `opened` is what the
+    /// `target` and selects it, for a `program` only as `selectForProgram`
+    /// allows. `project` is as stored. `opened` is what the
     /// tree was built from: with the one-off server `onServer`, if any, and
     /// the image files that are here (`resolveTabImages`).
     func makeProjectSession(
@@ -2510,10 +2520,11 @@ public final class AppStateStore {
         openTarget: ProjectOpenTarget,
         onServer: ProjectRemote?,
         in target: WindowRuntime,
-        fromCli: Bool
+        fromCli: Bool,
+        program: ProgramOpenOrigin? = nil
     ) -> SessionRuntime {
         let background = opened.background.map(projectBackgrounds.checked)
-        let session = target.addProjectSession(opened, tree: tree, background: background?.settings)
+        let session = target.addProjectSession(opened, tree: tree, background: background?.settings, selects: program == nil)
         // As stored: a one-off server isn't part of the Project.
         session.setProjectBase(project)
         if case .remote(let server, let root, let localRoot) = openTarget {
@@ -2541,7 +2552,11 @@ public final class AppStateStore {
         // `open -a` activates the app). A GUI open normally starts from the
         // content window, but from Settings, Help or the Project Editor the
         // target is hidden behind that window, so it comes forward too.
-        if fromCli || auxiliaryWindowIsKey { activateWindow(target) }
+        if let program {
+            selectForProgram(session, in: target, program)
+        } else if fromCli || auxiliaryWindowIsKey {
+            activateWindow(target)
+        }
         let event = WatchEventPayload(type: "session_created", sessionID: session.id, fromCli: fromCli)
         AppEventWatcher.shared.send(eventType: event.type, payload: event)
         // One that only runs on a server isn't saved here.

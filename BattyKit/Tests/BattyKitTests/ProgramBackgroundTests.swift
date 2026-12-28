@@ -394,7 +394,7 @@ struct ProgramBackgroundTests {
         let location = try #require(store.windows[0].locate(tabID: tab.id))
         let apply = ChannelBackgroundApply(picture: .named(ChannelBackground(set: "Abstract", image: "Red Waves")),
                                            opacity: nil, terminalOpacity: nil, session: nil, tab: nil)
-        guard case .perform(let perform) = store.prepareProgramChange(.backgroundApply(apply), at: location) else {
+        guard case .perform(let perform) = store.prepareProgramChange(.backgroundApply(apply), requestID: UUID(), at: location) else {
             Issue.record("not done at once")
             return
         }

@@ -1334,6 +1334,54 @@ def project_start(s):
     p.same_run("server", "server-again", "server-closed")
 
 
+def project_open(s):
+    """`project list` and `project open` by a program in a remote terminal."""
+    p, ids = ProjectRuns(s, "open"), s.load("ids.json")
+    s.reply("saved-private")
+    found = rows(inside(s, "listed").get("projects"))
+    s.check("listed", [[one.get("name"), str(one.get("folder")).removeprefix("/private"), one.get("isOpen"), one.get("opens")] for one in found if ids.get("project") == one.get("name")],
+            [[ids.get("project"), str(ids.get("folder")).removeprefix("/private"), False, True]])
+    # The user's Batty Beta has Projects of its own, but none on a server of the run. The run's earlier
+    # scenarios saved some that open there.
+    s.check("only-this-servers", [one.get("name") for one in found if one.get("name") == ids.get("private") or not str(one.get("name")).startswith("Remote Loop ")], [])
+
+    def told(answer):
+        return [*(answer.get(key) for key in ("id", "name", "created")), isinstance(answer.get("focused"), bool)]
+    opens = {"during": inside(s, "first"), "after": inside(s, "second")}
+    s.check("first", told(opens["during"]), [p.id, ids.get("project"), True, True])
+    s.check("second", told(opens["after"]), [p.id, ids.get("project"), False, True])
+    secret, invented = refused_inside(s, "private", "invalid", 4), refused_inside(s, "invented", "invalid", 4)
+    s.check("same-refusal", secret, invented)
+    s.check("same-text", s.load("private.json").get("stderr", MISSING), s.load("invented.json").get("stderr"))
+    printed = {stem: json.dumps([s.load(f"{stem}.json").get(key) for key in ("stdout", "stderr")]) for stem in ("listed", "first", "second", "private", "invented")}
+    s.check("names-the-other", [stem for stem, text in printed.items() if str(ids.get("private")) in text], [])
+    s.check("names-its-folder", [stem for stem, text in printed.items() if str(ids.get("path")) in text], [])
+
+    before = s.reply("before")
+    new = [one for one in p.sessions("during") if one not in p.sessions("before")]
+    s.check("one-session", len(new), 1, needed=True)
+    s.check("names", p.names("shown"), [TITLES[:2], TITLES[2:]])
+    s.check("no-second-session", p.sessions("after"), p.sessions("during"))
+    # It may be selected only if the asking terminal was in front. The answer says which it was.
+    session, front = s.load("shown.json").get("sessionID"), fronts(before)
+    for stem, answer in opens.items():
+        now = fronts(s.reply(stem))
+        s.check(f"{stem}-front", session in now if answer.get("focused") else now == front, True)
+        front = now
+    run = p.run("server")
+    s.check("server-runs", [run.get("state"), [slot.get("state") for slot in rows(run.get("slots"))]], ["running", ["running"] * 3])
+    s.check("server-terminals", [len(p.on_server("server")), p.on_server("server") == p.members("server")], [3, True])
+    p.same_run("server", "server-again")
+    app = str(ids.get("app"))
+    s.check("came-forward", app in s.text("front-after.txt") and app not in s.text("front-before.txt"), False)
+    # Five, and one more for each time that a limit refused the first Open.
+    seen = [outcome(r) for r in rows(requests_on_server(s, "server-requests").get("requests"))]
+    s.check("server-saw", [len(seen) >= 5, [one for one in seen if one != ["answered", "done", None]]], [True, []])
+    s.check("no-bell", [b.get("id") for b in rows(s.reply("bells").get("entries"))], [b.get("id") for b in rows(s.reply("bells-before").get("entries"))])
+    for stem in ("closed", "close", "terminated"):
+        s.reply(stem)
+
+
 def project_again(s):
     p = ProjectRuns(s, "again")
     p.started_once("first", "remote", "server")
@@ -1975,7 +2023,7 @@ REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path"
         "show": show, "split": split, "split-wait": split_wait, "tab-new": tab_new, "view": view, "focus": focus,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "child": child, "modes-late": modes_late, "control-named": control_named,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
-        "server-back": server_back, "project-save": project_save, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,
+        "server-back": server_back, "project-save": project_save, "project-open": project_open, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,
         "project-relaunch-elsewhere": project_relaunch_elsewhere, "project-relaunch-closed": project_relaunch_closed,
         "project-relaunch-ended": project_relaunch_ended, "project-relaunch-away": project_relaunch_away, "project-ended": project_ended,
         "project-frozen": project_frozen, "project-dropped": project_dropped, "project-twice": project_twice, "project-elsewhere": project_elsewhere,

@@ -377,6 +377,12 @@ every paired server (an id on two servers is an error naming them).
   without them: the CLI says so and exits `1`. `--shared` doesn't change
   `opensOn`. Not gated. MCP: `shared` on `project_create` and `project_edit`,
   `no-shared` on `project_edit`.
+- **In a remote terminal (#1339)** `project list` and `project open` ask the
+  user's Batty, through `project.list` and `project.open`. They know only the
+  Projects that open on the asking server, by its pin; any other gives the same
+  answer as one that doesn't exist. Nothing asks: unapproved startup commands, a
+  view of the user's Mac or a needed sign-in end the open with exit `4`. `--new`
+  and `--server` are refused there with exit `1`.
 - **`project open --server <name>` (#0930).** Opens the Project on a paired
   server for this open only; the saved Project, its `opensOn` and its
   approval are never written. The folder is the Project's remote folder when

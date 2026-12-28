@@ -12,10 +12,10 @@ import Foundation
 /// Every mutator here is called with `remembering: false`: a program's choice is never kept for a
 /// folder on this Mac, and a reset forgets nothing the user chose.
 extension AppStateStore {
-    func prepareProgramChange(_ action: ChannelAction, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
+    func prepareProgramChange(_ action: ChannelAction, requestID: UUID, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
         switch action {
         // `terminal.show` and `tab.new` change nothing here and have their own path, `showForProgram`.
-        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .terminalShow, .tabNew, .paneClose:
+        case .hello, .id, .list, .sessionInfo, .notify, .projectList, .backgroundList, .reminderList, .terminalShow, .tabNew, .paneClose:
             .unsupported
         case .paneSplit(let split):
             prepareProgramView(split, at: location)
@@ -27,6 +27,8 @@ extension AppStateStore {
             prepareProjectCreate(project, at: location)
         case .projectEdit(let edit):
             prepareProjectEdit(edit, at: location)
+        case .projectOpen(let name):
+            prepareProgramProjectOpen(name, requestID: requestID, at: location)
         case .sessionRename(let rename):
             prepare(SessionChange(name: rename.name.map { .set($0) } ?? .cleared), at: location)
         case .sessionSet(let set):

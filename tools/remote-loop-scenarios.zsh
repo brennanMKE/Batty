@@ -953,6 +953,52 @@ print(*next(((t["id"], t.get("openTabID") or "") for t in json.load(open(sys.arg
              and sys.argv[3] in ((t.get("labels") or {}).get("belfry.project"), (t.get("labels") or {}).get("batty.project"))), ()))' "$D/$1.json" "$2" "$project_id"
 }
 
+# `project list` and `project open` by the terminal's program: one Project that opens on the run's
+# server, and one that has it as its server and opens on this Mac, in a folder of
+# this Mac that is named nowhere else.
+front_app() { /usr/bin/lsappinfo info -only bundleid "$(/usr/bin/lsappinfo front)" 2>/dev/null; }
+project_inside() {
+  local other deadline
+  new_terminal "projects-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  wait_mine 20 mine
+  other="Remote Loop private $EPOCHSECONDS"
+  record saved-private project create --name "$other" --path "$HOME/Public" --remote "test-loop-$(state kind)" --remote-root "$STATE/terminals/private-$EPOCHSECONDS" \
+    --opens-on this-mac --layout-json "$PROJECT_TABS" --json
+  project_new open "$PROJECT_TABS"
+  print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"project\": \"$project\", \"folder\": \"$project_dir\", \"private\": \"$other\", \"path\": \"$HOME/Public\", \"app\": \"$BUNDLE_ID\"}" > "$D/ids.json"
+  # So that coming forward would show. On the user's Mac nothing is put in front.
+  [[ "$(/usr/sbin/sysctl -n kern.hv_vmm_present 2>/dev/null)" != 1 ]] || /usr/bin/open -a Finder
+  record bells-before bell list --json
+  record before list --json
+  front_app > "$D/front-before.txt"
+  inside listed "$dir" project list --json
+  # The limits of the server and of Batty refuse before anything is made, so only that is asked again.
+  deadline=$(( SECONDS + 90 ))
+  while inside first "$dir" project open "$project" --json; test_json first '"many terminals now" in d["stdout"] or "too many new" in d["stdout"]'; do
+    (( SECONDS < deadline )) || err "timeout: the limits allow a new Project"
+    sleep 10
+  done
+  record during list --json
+  # Its Session may not be the one in front. Its Tabs are noted, so that the run closes them.
+  /usr/bin/python3 -I -c 'import json, sys
+before, during = ([s["id"] for w in json.load(open(one))["windows"] for s in w["sessions"]] for one in sys.argv[1:3])
+json.dump({"sessionID": next((s for s in during if s not in before), "")}, open(sys.argv[3], "w"))' "$D/before.json" "$D/during.json" "$D/shown.json"
+  project_opened shown
+  project_server server
+  inside second "$dir" project open "${(L)$(field project-open project)}" --json
+  inside private "$dir" project open "$other" --json
+  inside invented "$dir" project open "Remote Loop nobody $EPOCHSECONDS" --json
+  front_app > "$D/front-after.txt"
+  record after list --json
+  project_server server-again
+  record_belfry server-requests info "$term" --json
+  record bells bell list --json
+  [[ -z "$session" ]] || record closed session close --session "$session" --json
+  project_over
+  record close tab close --tab "$tab" --json
+  drop_terminal
+}
+
 # The other device starts the Project, as another Mac's Batty would.
 # project_elsewhere <programs|commands|shells>: the saved Project's file for it, and its answer.
 project_file() {
@@ -1451,6 +1497,7 @@ project_scenario() {
   local holding project project_id project_dir session one pid what holder n held free tab front_tab
   case "$1" in
   project-save) project_save ;;
+  project-open) project_inside ;;
   project-start)
     project_new start "$PROJECT_TABS"
     record before list --json

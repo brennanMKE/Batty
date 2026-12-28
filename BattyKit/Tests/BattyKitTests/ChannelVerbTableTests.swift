@@ -41,10 +41,10 @@ struct ChannelVerbTableTests {
 
     @Test func eachVerbHasItsKindAndNoneAsks() {
         func verbs(_ kind: ChannelVerb.Kind) -> [ChannelVerb] { ChannelVerb.allCases.filter { $0.kind == kind } }
-        #expect(verbs(.tell) == [.hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .paneClose])
+        #expect(verbs(.tell) == [.hello, .id, .list, .sessionInfo, .notify, .projectList, .backgroundList, .reminderList, .paneClose])
         #expect(verbs(.show) == [.terminalShow, .tabNew])
-        #expect(verbs(.edit) == [.projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute, .paneSplit,
-                                  .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow])
+        #expect(verbs(.edit) == [.projectCreate, .projectEdit, .projectOpen, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute,
+                                  .paneSplit, .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow])
         #expect(ChannelHello(handled: ChannelVerb.allCases).verbs.allSatisfy { !$0.asks })
     }
 }

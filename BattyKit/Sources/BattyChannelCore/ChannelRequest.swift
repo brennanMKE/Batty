@@ -151,6 +151,11 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             guard fromSession || project.session == nil else { throw .invalid("session", id: id) }
             guard fromSession || project != ChannelProjectFields() else { throw .invalid("name", id: id) }
             return .projectEdit(ChannelProjectEdit(target: target, fromSession: fromSession, project: project))
+        case .projectList:
+            return .projectList
+        case .projectOpen:
+            guard let name = values["name"]?.text else { throw .invalid("name", id: id) }
+            return .projectOpen(name: name)
         case .sessionRename:
             try check(verb, values, alternatives: [["name"], ["reset"]], id: id)
             return .sessionRename(ChannelSessionRename(name: values["name"]?.text, session: values["session"]?.id))
@@ -408,6 +413,9 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
     case notify(ChannelNotify)
     case projectCreate(ChannelProjectFields)
     case projectEdit(ChannelProjectEdit)
+    case projectList
+    /// By name or id.
+    case projectOpen(name: String)
     case sessionRename(ChannelSessionRename)
     case sessionSet(ChannelSessionSet)
     case tabRename(ChannelTabRename)
@@ -437,6 +445,8 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
         case .notify: .notify
         case .projectCreate: .projectCreate
         case .projectEdit: .projectEdit
+        case .projectList: .projectList
+        case .projectOpen: .projectOpen
         case .sessionRename: .sessionRename
         case .sessionSet: .sessionSet
         case .tabRename: .tabRename
@@ -666,7 +676,7 @@ public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
         func foreign(session given: UUID?) -> String? { given == nil || given == session ? nil : "session" }
         func foreign(tab given: UUID?) -> String? { given.map(tabs.contains) ?? true ? nil : "tab" }
         switch action {
-        case .hello, .id, .backgroundList, .reminderCancel, .terminalShow, .tabNew, .paneClose, .paneSplit,
+        case .hello, .id, .projectList, .projectOpen, .backgroundList, .reminderCancel, .terminalShow, .tabNew, .paneClose, .paneSplit,
              .focus(.pane), .focus(.tab), .paneVisibility:
             return nil
         case .list(let target), .sessionInfo(let target), .reminderList(let target):

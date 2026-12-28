@@ -45,7 +45,7 @@ nonisolated enum ChannelFixture {
             ]
             if verb == .projectEdit { sets.append(with(["no-shared": .bool(true)], without: "shared")) }
             return sets
-        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .paneClose,
+        case .hello, .id, .list, .sessionInfo, .notify, .projectList, .projectOpen, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .paneClose,
              .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow:
             return [full]
         case .paneSplit:
@@ -71,7 +71,7 @@ nonisolated enum ChannelFixture {
     /// The first of `argSets`: as many fields of the verb as go together.
     static func fullArgs(_ verb: ChannelVerb) -> [String: ChannelJSON] {
         switch verb {
-        case .hello, .id:
+        case .hello, .id, .projectList:
             [:]
         case .list, .sessionInfo, .reminderList, .sessionMute, .sessionUnmute:
             ["session": .string(session.uuidString)]
@@ -90,6 +90,8 @@ nonisolated enum ChannelFixture {
             ]
         case .projectEdit:
             fullArgs(.projectCreate).merging(["target": .string("Help Desk")]) { $1 }
+        case .projectOpen:
+            ["name": .string("Help Desk")]
         case .sessionRename:
             ["name": .string("Help Desk"), "session": .string(session.uuidString)]
         case .sessionSet:
@@ -137,6 +139,8 @@ nonisolated enum ChannelFixture {
             .projectCreate(fullProject)
         case .projectEdit:
             .projectEdit(ChannelProjectEdit(target: "Help Desk", fromSession: true, project: fullProject))
+        case .projectList: .projectList
+        case .projectOpen: .projectOpen(name: "Help Desk")
         case .sessionRename: .sessionRename(ChannelSessionRename(name: "Help Desk", session: session))
         case .sessionSet:
             .sessionSet(ChannelSessionSet(color: .named("teal"), symbol: .curated("server"), theme: .both("Nord"), session: session))
@@ -274,6 +278,16 @@ nonisolated struct ChannelRequestTests {
         #expect(action(.backgroundApply, #"{"terminal-opacity":0}"#)
             == .backgroundApply(ChannelBackgroundApply(picture: nil, opacity: nil, terminalOpacity: 0, session: nil, tab: nil)))
         #expect(refused(.backgroundList, #"{"set":""}"#) == "set")
+    }
+
+    /// Another copy and another server can't be asked for.
+    @Test func projectOpenTakesOnlyAName() {
+        #expect(refused(.projectOpen, "{}") == "name")
+        #expect(refused(.projectOpen, #"{"name":" "}"#) == "name")
+        #expect(action(.projectOpen, #"{"name":" Help\nDesk "}"#) == .projectOpen(name: "Help Desk"))
+        #expect(refused(.projectOpen, #"{"name":"a","server":"x"}"#) == "server")
+        #expect(action(.projectOpen, #"{"name":"a","new":true}"#) == .projectOpen(name: "a"))
+        #expect(action(.projectList, "{}") == .projectList)
     }
 
     @Test func projectEditNeedsATargetAndSomethingToChange() {

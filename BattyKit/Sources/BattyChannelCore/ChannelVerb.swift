@@ -13,6 +13,8 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     case notify
     case projectCreate = "project.create"
     case projectEdit = "project.edit"
+    case projectList = "project.list"
+    case projectOpen = "project.open"
     case sessionRename = "session.rename"
     case sessionSet = "session.set"
     case tabRename = "tab.rename"
@@ -37,7 +39,8 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
         /// Tells or notifies, or closes a Tab or view that the asking terminal opened; done without asking.
         case tell
         /// Changes the asking terminal's own Session on this Mac or its Project, or saves it as one,
-        /// as a local `batty` does, or opens a view of the server there; done without asking.
+        /// as a local `batty` does, or opens a view of the server or a Project of it there; done
+        /// without asking.
         case edit
         /// Shows terminals of the server beside the asking one, and takes control from nobody; done
         /// without asking.
@@ -46,9 +49,9 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
 
     public var kind: Kind {
         switch self {
-        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .paneClose: .tell
+        case .hello, .id, .list, .sessionInfo, .notify, .projectList, .backgroundList, .reminderList, .paneClose: .tell
         case .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
-             .sessionMute, .sessionUnmute, .projectCreate, .projectEdit, .paneSplit,
+             .sessionMute, .sessionUnmute, .projectCreate, .projectEdit, .projectOpen, .paneSplit,
              .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow: .edit
         case .terminalShow, .tabNew: .show
         }
@@ -66,7 +69,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     /// The only arguments the verb takes, named as in `batty capabilities`.
     public var fields: [ChannelField] {
         switch self {
-        case .hello, .id:
+        case .hello, .id, .projectList:
             []
         case .list, .sessionInfo, .reminderList, .sessionMute, .sessionUnmute:
             [ChannelField("session", .id)]
@@ -84,6 +87,8 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
                 ChannelField("target", .text(ChannelLimits.projectName), required: true),
                 ChannelField("from-session", .flag),
             ] + Self.projectFields(refusesBlank: true) + [ChannelField("no-shared", .flag)]
+        case .projectOpen:
+            [ChannelField("name", .text(ChannelLimits.projectName), required: true)]
         case .sessionRename:
             [
                 ChannelField("name", .text(ChannelLimits.sessionName), refusesBlank: true),

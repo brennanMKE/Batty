@@ -17,6 +17,7 @@ struct ProgramNoQuestionTests {
         case .notify: ["title": .string("Tests passed")]
         case .projectCreate: ["from-session": .bool(true), "name": .string("Help Desk")]
         case .projectEdit: ["target": .string("Help Desk"), "color": .string("orange")]
+        case .projectOpen: ["name": .string("Help Desk")]
         case .sessionRename: ["name": .string("Billing")]
         case .sessionSet: ["color": .string("cyan")]
         case .tabRename: ["title": .string("deploy")]

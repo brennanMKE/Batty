@@ -1978,7 +1978,7 @@
         "type" : "object"
       },
       "name" : "project list",
-      "remoteTerminal" : "refused"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "Open a saved Project as a Session, or focus its Session if one is open.",
@@ -2055,7 +2055,7 @@
         "type" : "object"
       },
       "name" : "project open",
-      "remoteTerminal" : "refused"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "Save a new Project: its root, look, layout and background.",

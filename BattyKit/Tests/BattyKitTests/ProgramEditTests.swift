@@ -41,8 +41,8 @@ struct ProgramEditTests {
         }
     }
 
-    /// These change the layout or the focus and nothing of the Session: `ProgramViewTests`, `ProgramFocusTests`.
-    private nonisolated static let layout: [ChannelVerb] = [.paneSplit, .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow]
+    /// These change the layout or the focus and nothing of the Session: `ProgramViewTests`, `ProgramFocusTests`, `ProgramProjectOpenTests`.
+    private nonisolated static let layout: [ChannelVerb] = [.projectOpen, .paneSplit, .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow]
     private nonisolated static let edits = ChannelVerb.allCases.filter { $0.kind == .edit && !$0.savesProject && !layout.contains($0) }
 
     /// Something that `verb` changes here.

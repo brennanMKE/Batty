@@ -587,9 +587,9 @@ public final class WindowRuntime {
     /// Adds and selects a Session built from a Project: titled with the
     /// Project name (`titleOverride` pinned, so cwd auto-naming leaves it
     /// alone) and colored with the Project color via `setSessionColor`. Does
-    /// not touch `SessionNameCache`.
+    /// not touch `SessionNameCache`. Without `selects` the Session in front stays.
     @discardableResult
-    func addProjectSession(_ project: Project, tree: SplitTree, background: TerminalBackgroundSettings? = nil) -> SessionRuntime {
+    func addProjectSession(_ project: Project, tree: SplitTree, background: TerminalBackgroundSettings? = nil, selects: Bool = true) -> SessionRuntime {
         let session = SessionRuntime(
             title: project.name,
             tree: tree,
@@ -610,7 +610,7 @@ public final class WindowRuntime {
         // After the Panes are hidden, because hiding a Pane expands the list.
         session.isPaneListExpanded = project.paneListExpanded
         // Arrange first, select last (see `selectedSessionID`).
-        selectedSessionID = session.id
+        if selects { selectedSessionID = session.id }
         return session
     }
 

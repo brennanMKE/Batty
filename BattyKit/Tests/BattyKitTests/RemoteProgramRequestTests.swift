@@ -572,12 +572,22 @@ struct RemoteProgramRequestTests {
 
     // MARK: - Policy and refusals
 
+    /// `project.list` is answered only for a server that this Mac knows.
+    private func pairServer(in store: AppStateStore) {
+        let directory = RemoteServerDirectory(
+            calls: FakeGatewayCalls(), awaitConnected: { .disabled }, gateOn: { true }, localHostName: "x", defaults: testDefaults.defaults, localKeyHashes: { [] })
+        directory.replace(with: [GatewayPairedServer(
+            pin: Self.server.pin, name: Self.server.name, pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: nil)])
+        store.remoteServerDirectory = directory
+    }
+
     @Test func helloListsExactlyTheVerbsThatAreAnswered() throws {
         let tab = remoteTab()
         let store = makeStore([session([PaneRuntime(tabs: [tab])])])
+        pairServer(in: store)
         let hello = try #require(try ask(.hello, store, tab).result(as: ChannelHello.self))
         #expect(hello.verbs.map(\.verb) == [
-            "hello", "id", "list", "session.info", "notify", "project.create", "project.edit", "session.rename", "session.set", "tab.rename", "background.apply", "background.list",
+            "hello", "id", "list", "session.info", "notify", "project.create", "project.edit", "project.list", "project.open", "session.rename", "session.set", "tab.rename", "background.apply", "background.list",
             "session.remind", "reminder.list", "reminder.cancel", "session.mute", "session.unmute", "terminal.show", "tab.new", "pane.close", "pane.split",
             "pane.focus", "tab.focus", "session.focus", "pane.hide", "pane.show",
         ])
@@ -685,6 +695,7 @@ struct RemoteProgramRequestTests {
         let store = makeStore([mine, other])
         _ = try project(in: store, linkedTo: mine)
         store.windows[0].selectedSessionID = other.id
+        pairServer(in: store)
 
         let flag = RequestWriteFlag()
         withObservationTracking {

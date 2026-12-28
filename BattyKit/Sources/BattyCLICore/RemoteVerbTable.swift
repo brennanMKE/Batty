@@ -99,6 +99,9 @@ public nonisolated enum RemoteVerbTable {
                 because: "it would replace the layout of a Project on {host} with a Session of {app} there, not the one the user is looking at",
                 instead: "Ask the user to select this terminal's Session in Batty on their Mac, then choose Projects > Update \"Project name\"… and click Save. If that item isn't there, they can choose File > Open Project > Projects…, select the Project, click Copy from current Session and click Save."))),
 
+        "project list": change(savedProjects),
+        "project open": change(savedProjects),
+
         "terminal show": change(RemoteRefusal(
             "this terminal has no way to reach the Batty the user is looking at",
             instead: "Ask the user to choose Window > Show Remote Terminals in Batty on their Mac.")),
@@ -122,8 +125,6 @@ public nonisolated enum RemoteVerbTable {
 
         "new": .refused(newSession),
         "session close": .refused(actsOnHost),
-        "project list": .refused(savedProjects),
-        "project open": .refused(savedProjects),
         "bell list": .refused(bellFeed),
         "bell clear": .refused(bellFeed),
         "bell jump": .refused(bellFeed),

@@ -80,6 +80,79 @@ public nonisolated struct ChannelProject: Codable, Sendable, Equatable {
     }
 }
 
+/// `project.list`: the saved Projects that open on the asking server. Nothing in it tells whether
+/// there are others.
+public nonisolated struct ChannelProjectList: Codable, Sendable, Equatable {
+    public struct Project: Codable, Sendable, Equatable {
+        public let id: UUID
+        public let name: String
+        /// On the server.
+        public let folder: String
+        /// The nearest palette color.
+        public let color: String
+        public let symbol: String
+        public let panes: Int
+        /// In a Session on the asking server.
+        public let isOpen: Bool
+        /// False when it has views of the user's Mac: only the user opens it.
+        public let opens: Bool
+
+        public init(id: UUID, name: String, folder: String, color: String, symbol: String, panes: Int, isOpen: Bool, opens: Bool) {
+            self.id = id
+            self.name = name
+            self.folder = folder
+            self.color = color
+            self.symbol = symbol
+            self.panes = panes
+            self.isOpen = isOpen
+            self.opens = opens
+        }
+    }
+
+    public let projects: [Project]
+    /// The asking server's name on the Mac that answers.
+    public let server: String
+    /// How many of these `fitted` left out.
+    public let omitted: Int?
+
+    public init(projects: [Project], server: String, omitted: Int? = nil) {
+        self.projects = projects
+        self.server = server
+        self.omitted = omitted
+    }
+
+    /// The first Projects that fit an answer of `maxBytes`.
+    public func fitted(maxBytes: Int = ChannelLimits.maxBytes) -> ChannelProjectList {
+        var left = maxBytes - ChannelLimits.envelopeBytes - ((try? ChannelJSON.compactData(server).count) ?? 0)
+        let kept = projects.prefix { project in
+            // One more for the comma.
+            left -= ((try? ChannelJSON.compactData(project).count) ?? left) + 1
+            return left >= 0
+        }
+        return kept.count == projects.count ? self : ChannelProjectList(projects: Array(kept), server: server, omitted: projects.count - kept.count)
+    }
+}
+
+/// `project.open`.
+public nonisolated struct ChannelProjectOpened: Codable, Sendable, Equatable {
+    public let id: UUID
+    public let name: String
+    /// False when it was open there already.
+    public let created: Bool
+    /// Whether its Session is in front in its Window.
+    public let focused: Bool
+    /// What the program can't take for granted: not all of it runs or can be used.
+    public let note: String?
+
+    public init(id: UUID, name: String, created: Bool, focused: Bool, note: String? = nil) {
+        self.id = id
+        self.name = name
+        self.created = created
+        self.focused = focused
+        self.note = note
+    }
+}
+
 /// `session.rename` and `session.set`: only what the request named. A value that is automatic or
 /// cleared now is left out.
 public nonisolated struct ChannelSessionEdit: Codable, Sendable, Equatable {

@@ -14,6 +14,7 @@ nonisolated enum MCPRemoteTools {
         "tab close": ["self"],
         "project create": project,
         "project edit": project.union(["no-path", "no-remote"]),
+        "project open": ["new", "server"],
         "background apply": ["pane", "background-id", "background-digest", "background-file"],
         "list": ["include-dimensions"],
         "session info": ["include-dimensions"],
@@ -34,6 +35,8 @@ nonisolated enum MCPRemoteTools {
         "session focus": "Works as `pane_focus`.",
         "project create": "Always pass from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Saved at once.",
         "project edit": "Only the Project of this terminal's Session. Fields not given keep their values; from-session replaces the layout. Saved at once.",
+        "project list": "Only the Projects that open on this server.",
+        "project open": "Only a Project of `project_list`. Its startup commands must be approved already; nothing asks the user.",
     ]
 
     /// By verb and schema key. `project_edit` refers to `project_create` for these, and

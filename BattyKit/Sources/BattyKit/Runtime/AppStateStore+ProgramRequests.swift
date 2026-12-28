@@ -27,7 +27,7 @@ typealias ProgramChangePerformer = @MainActor (@escaping @MainActor (RemoteReque
 extension AppStateStore {
     /// The verbs answered here; `hello` lists exactly these. Any other is `unsupported`.
     nonisolated static let programRequestVerbs: [ChannelVerb] = [
-        .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename,
+        .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .projectEdit, .projectList, .projectOpen, .sessionRename, .sessionSet, .tabRename,
         .backgroundApply, .backgroundList, .sessionRemind, .reminderList, .reminderCancel,
         .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .paneClose, .paneSplit,
         .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow,
@@ -87,6 +87,7 @@ extension AppStateStore {
             cancelProgramRequest(id: key, from: tab.id)
         case .withdrawn:
             tab.remote?.requestOffers.withdraw()
+            endProgramOpens { $0.tabID == tab.id }
         }
     }
 
@@ -147,7 +148,7 @@ extension AppStateStore {
         default: break
         }
 
-        switch preparation(of: validated, at: location, pin: remote.server.pin) {
+        switch preparation(of: validated, requestID: key ?? validated.id, at: location, pin: remote.server.pin) {
         case .unsupported: send(.unsupported)
         case .invalid(let field): send(.invalid, field: field)
         case .unchanged(let result): send(.ok, result: result)
@@ -192,22 +193,34 @@ extension AppStateStore {
         return nil
     }
 
+    /// Counts one of the focus changes above for an open that brings its Session to the front. False
+    /// when there were too many.
+    func admitsProgramFocus(pin: String, clock: any SchedulingClock) -> Bool {
+        let now = clock.uptime
+        let recent = recentProgramFocuses[pin, default: []].filter { now - $0 < Self.programChangeWindow }
+        guard recent.count < Self.programFocusLimit else { return false }
+        recentProgramFocuses[pin] = recent + [now]
+        return true
+    }
+
     /// The request was withdrawn before it had an answer.
     func cancelProgramRequest(id: UUID, from tabID: UUID) {
         windows.lazy.compactMap { $0.locate(tabID: tabID) }.first?.tab.remote?.requestOffers.cancel(requestID: id)
+        endProgramOpens { $0.requestID == id && $0.tabID == tabID }
     }
 
     /// Call when the setting changes. A request still being looked up ends when it becomes Never.
     func programPolicyChanged(pin: String, policy: RemoteProgramRequestPolicy) {
         guard policy == .never else { return }
         for tab in remoteTabs() where tab.remote?.server.pin == pin { tab.remote?.requestOffers.turnOff() }
+        endProgramOpens(with: .declined) { $0.server.pin == pin }
     }
 
     private func preparation(
-        of request: ValidatedChannelRequest, at location: WindowRuntime.BellLocation, pin: String
+        of request: ValidatedChannelRequest, requestID: UUID, at location: WindowRuntime.BellLocation, pin: String
     ) -> ProgramChangePreparation {
         if let field = Self.foreignField(of: request, at: location, pin: pin) { return .invalid(field) }
-        return prepareProgramChange(request.action, at: location)
+        return prepareProgramChange(request.action, requestID: requestID, at: location)
     }
 
     private static func foreignField(
@@ -263,6 +276,11 @@ extension AppStateStore {
         case .list, .sessionInfo:
             result = try? ChannelJSON(encoding: channelSession(session, pin: server.pin)
                 .fitted(keeping: location.tab.id))
+        case .projectList:
+            switch programProjectList(for: server) {
+            case .listed(let list): result = try? ChannelJSON(encoding: list)
+            case .failed(let why): return answer(.failed, message: why)
+            }
         case .backgroundList(let set):
             result = try? ChannelJSON(encoding: programBackgroundList(set: set))
         case .reminderList:
@@ -278,7 +296,7 @@ extension AppStateStore {
         case .paneClose(let terminalID):
             result = try? ChannelJSON(encoding: ChannelPaneClosed(
                 closed: closeProgramTerminal(terminalID, openedBy: location.tab) || closeProgramView(terminalID, openedBy: location.tab)))
-        case .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
+        case .projectCreate, .projectEdit, .projectOpen, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
              .sessionMute, .terminalShow, .tabNew, .paneSplit, .focus, .paneVisibility:
             return answer(.unsupported)
         }

@@ -371,6 +371,14 @@ public final class SplitTree {
         }
     }
 
+    /// Starts what showing this tree would start: each visible Pane's active Tab. For a Session that an
+    /// action made and didn't select.
+    func startTerminalsInFront() {
+        for pane in visiblePanes where pane.kind == .terminal {
+            pane.activeTab.map { terminalStarter?($0, .none) }
+        }
+    }
+
     /// Called by `PaneRuntime.addTab` once the new Tab is attached. `sibling`
     /// is the Pane's active Tab before the add.
     func terminalTabAdded(_ tab: TabRuntime, sibling: UUID?) {
