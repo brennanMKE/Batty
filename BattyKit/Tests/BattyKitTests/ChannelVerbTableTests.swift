@@ -37,11 +37,11 @@ struct ChannelVerbTableTests {
         }
     }
 
-    @Test func onlyProjectsAndOtherTerminalsAsk() {
+    @Test func onlyOtherTerminalsAsk() {
         func verbs(_ kind: ChannelVerb.Kind) -> [ChannelVerb] { ChannelVerb.allCases.filter { $0.kind == kind } }
-        #expect(verbs(.change) == [.projectCreate, .projectEdit])
+        #expect(verbs(.change).isEmpty)
         #expect(verbs(.show) == [.terminalShow])
-        #expect(verbs(.edit) == [.sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute])
-        #expect(ChannelHello(handled: ChannelVerb.allCases).verbs.filter(\.asks).map(\.verb) == ["project.create", "project.edit", "terminal.show"])
+        #expect(verbs(.edit) == [.projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute])
+        #expect(ChannelHello(handled: ChannelVerb.allCases).verbs.filter(\.asks).map(\.verb) == ["terminal.show"])
     }
 }

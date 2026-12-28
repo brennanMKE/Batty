@@ -728,11 +728,56 @@ def changes(s):
         s.reply(stem)
 
 
-def nothing_saved(s):
-    """No Project without the user, and nothing done by asking whether a question is open."""
-    before, after = s.reply("projects-before"), s.reply("projects-after")
-    s.check("projects", [p.get("id") for p in rows(after.get("projects"))], [p.get("id") for p in rows(before.get("projects"))])
-    s.check("not-renamed", LOOP_PROJECT in s.text("after.json") + s.text("projects-after.json"), False)
+def project_save(s):
+    ids = s.load("ids.json")
+    session, tab, name = ids.get("session"), ids.get("tab"), ids.get("project")
+
+    def refused(stem, status, says=None):
+        answer = refused_inside(s, stem, status, 4)
+        if says:
+            s.check(f"{stem}-says", says in str(answer.get("message")), True)
+        s.check(f"{stem}-names-no-place", "/" in str(answer.get("message", "")).replace("Batty/", ""), False)
+
+    def projects_in(stem):
+        return rows(s.reply(stem).get("projects"))
+    # An app that still asks answers `waiting`, and the scenario stopped there.
+    s.check("unclear-at-once", s.load("unclear.json").get("exit", MISSING) != 12, True, needed=True)
+    refused("unclear", "failed", "Save Session as Project")
+    s.reply("close-front")
+    created = inside(s, "created")
+    s.check("created-says", [created.get(key) for key in ("created", "changed", "name", "color", "symbolName")], [True, True, name, "amber", "envelope.fill"], needed=True)
+    known = projects_in("projects-before")
+    new = [p for p in projects_in("projects-created") if p.get("id") not in [one.get("id") for one in known]]
+    s.check("one-new-project", [p.get("name") for p in new], [name], needed=True)
+    remote = new[0].get("remote") or {}
+    s.check("opens-on-the-server", [new[0].get("opensOn"), str(remote.get("rootPath")).removeprefix("/private")], ["remote", str(ids.get("folder")).removeprefix("/private")])
+    s.check("not-shared", new[0].get("shared") or False, False)
+    refused("taken", "failed", "a Project with that name exists; nothing was saved")
+    edited = inside(s, "edited")
+    s.check("edited-says", [edited.get(key) for key in ("created", "changed", "color")], [False, True, "teal"])
+    s.check("edited-again-changed", inside(s, "edited-again").get("changed", MISSING), False)
+    refused("stranger", "invalid")
+
+    after = projects_in("projects-after")
+    s.check("still-one-project", [p.get("id") for p in after if p.get("id") not in [one.get("id") for one in known]], [new[0].get("id")])
+    s.check("other-projects", [p for p in after if p.get("id") != new[0].get("id")], known)
+    s.check("saved-look", next(((p.get("look") or {}).get("color") for p in after if p.get("id") == new[0].get("id")), MISSING), "teal")
+    s.check("server-saw", [outcome(r) for r in rows(requests_on_server(s, "server").get("requests"))], [["answered", "done", None]] * 6)
+    before, end = s.reply("before"), s.reply("after")
+    s.check("session-has-its-name", [one.get("name") for one in inside_session(end, session)], [name])
+    s.check("other-sessions", session_states(end, session), session_states(before, session))
+    s.check("tabs", tab_ids(end), sorted(t for t in tab_ids(before) if t != ids.get("frontTab")))
+    seen = [b.get("id") for b in rows(s.reply("bells-before").get("entries"))]
+    s.check("no-bell", [b.get("id") for b in bells_of(s, "bells", tab) if b.get("id") not in seen], [])
+    for stem in ("close", "terminated"):
+        s.reply(stem)
+
+
+def nothing_shown(s, stem):
+    """The child runs on and has no Tab: nobody agreed to show it."""
+    row = terminals(s.reply(stem)).get(inside(s, "created").get("id"), {})
+    s.check("child-not-shown", [row.get("state"), row.get("openTabID")], ["running", None])
+    s.reply("terminated-child")
 
 
 def detached(s, stem):
@@ -742,6 +787,7 @@ def detached(s, stem):
 
 
 def ask_dropped(s):
+    s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
     refused_inside(s, "dropped-second", "busy", 4)
     detached(s, "dropped")
     # `busy` says that a new question is open: a lost connection costs no wait.
@@ -752,11 +798,12 @@ def ask_dropped(s):
     s.reply("close")
     detached(s, "frozen")
     s.check("tab-closed", pane_of(s.reply("after"), s.reply("open").get("tabID")), "no Pane")
-    nothing_saved(s)
+    nothing_shown(s, "after-remote")
     s.reply("terminated")
 
 
 def ask_unanswered(s):
+    s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
     refused_inside(s, "second", "busy", 4)
     refused_inside(s, "question", "waiting", 12)
     seconds = s.load("question.json").get("seconds")
@@ -771,7 +818,7 @@ def ask_unanswered(s):
     detached(s, "fresh")
     after = s.reply("after")
     s.check("tabs-closed", [pane_of(after, s.reply(stem).get("tabID")) for stem in ("open", "attach")], ["no Pane"] * 2)
-    nothing_saved(s)
+    nothing_shown(s, "after-remote")
     s.reply("terminated")
 
 
@@ -824,7 +871,6 @@ def child_request(s):
 
 
 LOOP_REASON = "Remote loop reason"
-LOOP_PROJECT = "Remote Loop Project"
 SHOW_BELL = "asks to show another terminal"
 
 
@@ -1155,6 +1201,7 @@ def unshown_many(s):
 
 
 def unshown_question(s):
+    s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
     ids = s.load("ids.json")
     s.check("controlled", bool(s.load(worked(s, "server-after")).get("controller")), True, needed=True)
     not_shown(s, ids)
@@ -1168,7 +1215,7 @@ def unshown_question(s):
     screen(s)
     s.reply("close")
     detached(s, "question")
-    s.check("not-renamed", LOOP_PROJECT in s.text("end.json"), False)
+    nothing_shown(s, "end-remote")
     s.reply("terminated")
 
 
@@ -1905,7 +1952,7 @@ REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path"
         "show-ask": show_ask, "split": split, "split-wait": split_wait, "show-unanswered": show_unanswered,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child, "modes-late": modes_late, "control-named": control_named,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
-        "server-back": server_back, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,
+        "server-back": server_back, "project-save": project_save, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,
         "project-relaunch-elsewhere": project_relaunch_elsewhere, "project-relaunch-closed": project_relaunch_closed,
         "project-relaunch-ended": project_relaunch_ended, "project-relaunch-away": project_relaunch_away, "project-ended": project_ended,
         "project-frozen": project_frozen, "project-dropped": project_dropped, "project-twice": project_twice, "project-elsewhere": project_elsewhere,

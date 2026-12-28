@@ -7,11 +7,9 @@ import Testing
 @testable import batty
 
 /// A command as an agent types it in a remote terminal, from its arguments through the request's
-/// bytes, the question, a download and the user's Save, to what the command prints.
+/// bytes, a download and the save, to what the command prints. Nobody clicks anything.
 @MainActor
 struct RemoteProjectEndToEndTests {
-    typealias Row = RemoteRequestQuestion.Row
-
     @Test func anAgentSavesTheSessionAsASharedProjectWithALook() async throws {
         let command = [
             "project", "create", "--from-session", "--name", "FamilyHelpDesk", "--color", "amber", "--symbol-name", "envelope.fill",
@@ -25,16 +23,8 @@ struct RemoteProjectEndToEndTests {
         let sending = ScriptedChannelTransport(.noClient)
         _ = try ChannelDispatch(command, channel: sending)
         try #require(sending.sent.count == 1)
-        try p.f.receive(sending.sent[0].body, from: p.tab, to: p.store)
-
-        #expect(try p.question().rows == [
-            Row(label: "Name", before: nil, after: "FamilyHelpDesk"), Row(label: "Color", before: nil, after: "Amber"),
-            Row(label: "Symbol", before: nil, after: "envelope.fill"), Row(label: "Sharing", before: nil, after: "Shared"),
-            Row(label: "Background", before: nil, after: "Orbit at Sunrise (Deep Space)"), Row(label: "Image Opacity", before: nil, after: "60%"),
-        ])
-        try await p.review()
-        #expect(p.projects.isEmpty && p.f.answers.isEmpty)
-        try #require(p.model.save() != nil)
+        let answer = try await p.f.answer(after: { try p.f.receive(sending.sent[0].body, from: p.tab, to: p.store) })
+        #expect(try p.shownCount == 0 && !p.f.offers(p.tab).isBusy)
 
         let saved = try #require(p.projects.first)
         #expect(p.projects.count == 1)
@@ -45,7 +35,6 @@ struct RemoteProjectEndToEndTests {
         #expect(p.other.projectID == nil)
 
         // The same command again, answered with what Batty sent.
-        let answer = try #require(p.f.answers.first)
         let answering = ScriptedChannelTransport(
             status: answer.status, field: answer.field, result: answer.result, message: answer.message,
             ignored: answer.ignored, app: answer.app, mac: answer.mac)

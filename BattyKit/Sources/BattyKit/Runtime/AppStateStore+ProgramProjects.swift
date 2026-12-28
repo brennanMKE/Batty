@@ -4,48 +4,36 @@ import BattyChannelCore
 import BattyXPCCore
 import Foundation
 
-/// `project.create` and `project.edit` from a program in a remote terminal. Both only fill in a
-/// draft: **Review…** hands it to the Project Editor, and nothing is stored until the user clicks
-/// Save there. The draft is built after that click, because building one copies pictures, and only
-/// then is a picture downloaded.
+/// `project.create` and `project.edit` from a program in a remote terminal. Both save at once,
+/// through the writer of the local `batty`, or save nothing and say why. A picture is downloaded
+/// first when it isn't here yet. `ProgramProjectWrite` has the rules on top of the local ones.
+/// Startup commands are never approved by either, so the user sees them before any runs.
 extension AppStateStore {
-    private typealias Row = RemoteRequestQuestion.Row
-
-    /// One of Batty's own pictures, by its names in the catalog, or as asked while it isn't known
-    /// whether there is one.
+    /// One of Batty's own pictures.
     private struct Picture {
         let set: String
-        let title: String
+        let image: HostedBackgroundImage
         /// Nil until its full copy is on this Mac.
         var digest: String?
-
-        var shownName: String { "\(title) (\(set))" }
-    }
-
-    private enum LoadedPicture {
-        case notNeeded, copied(Picture, path: String), unknown, failed
     }
 
     /// A request with its names looked up on this Mac.
     private struct Wanted {
         let fields: ChannelProjectFields
-        /// What the local verb would be asked for, without the picture. `ProjectWriteBuilder` applies it.
+        /// What the local verb would be asked for, without the picture.
         var request: ProjectWriteRequest
-        /// Nil also for one that Batty can't have.
-        var picture: Picture?
         /// About what was left out.
         var warnings: [String] = []
         let server: RemoteServerRef
 
         var removesPicture: Bool { fields.picture == .removed }
-        /// A picture was asked for, and Batty can't have it.
-        var leavesOutPicture: Bool {
-            if case .named? = fields.picture { picture == nil } else { false }
-        }
     }
 
-    static let unknownPictureWarning = "background-image: Batty has no picture of its own with that set and title, so it wasn't used; its Background Sets load when the user opens them there for the first time"
-    static let unloadedPictureWarning = "background-image: it couldn't be downloaded or copied on this Mac, so it wasn't used"
+    private enum PictureLookup {
+        case found(Picture?), refused(ProgramChangePreparation)
+    }
+
+    static let projectPictureNotLoaded = "the image couldn't be downloaded or copied on the user's Mac; nothing was saved"
 
     static func unknownThemeWarning(_ field: String) -> String { "\(field): not a Theme on this Mac, so it wasn't used" }
 
@@ -53,90 +41,42 @@ extension AppStateStore {
         "symbol-name: \"\(name)\" is not an SF Symbol on this Mac, so the Project shows a folder; use the exact name from Apple's SF Symbols app"
     }
 
+    /// A fixed text for each reason. The local message never goes to a server: it can hold a folder
+    /// on this Mac or another Project's name.
+    static func programOutcome(of failure: ProjectWriteFailure, server: RemoteServerRef) -> RemoteRequestOutcome {
+        switch failure.kind {
+        case .turnedOff: .declined
+        case .nameTaken: .failed("a Project with that name exists; nothing was saved")
+        case .unclearFolder:
+            .failed("not every terminal of this Session is on \(server.name), or their folder there isn't known, so nothing was saved; ask the user to choose Projects > Save Session as Project\u{2026} in Batty")
+        case .layoutLoss:
+            .failed("Panes, Tabs or startup commands that the Project has would be lost, so nothing was saved; ask the user to update the Project in Batty's Projects menu")
+        case .opensElsewhere: .failed("this Project doesn't open on \(server.name); ask the user to change that in Batty")
+        case .changedMeanwhile: .failed("the Project was changed meanwhile, so nothing was saved")
+        case .controlLost: .failed("Batty stopped controlling this terminal meanwhile, so nothing was saved")
+        case .other: .failed("the Project couldn't be saved; nothing was changed")
+        }
+    }
+
     // MARK: - Create
 
     func prepareProjectCreate(_ fields: ChannelProjectFields, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
         guard let server = location.tab.remote?.server else { return .unsupported }
         guard isNamed(server, by: fields.server) else { return .invalid("remote") }
+        let picture: Picture?
+        switch lookUp(fields.picture) {
+        case .found(let found): picture = found
+        case .refused(let refusal): return refusal
+        }
         let sessionID = location.session.id
         var wanted = wanted(fields, server: server)
-        if wanted.picture != nil, wanted.request.imageOpacityPercent == nil {
+        wanted.request.layout = .fromSession(sessionID)
+        if picture != nil, wanted.request.imageOpacityPercent == nil {
             wanted.request.imageOpacityPercent = TerminalBackgroundSettings.percent(TerminalBackgroundSettings.cliFirstImageOpacity)
         }
-        let isInProject = location.session.projectID.flatMap { projectStore.project(id: $0) } != nil
-        let question = RemoteRequestQuestion(
-            sessionID: sessionID,
-            title: isInProject
-                ? String(localized: "A program on \(server.name) wants to save this Session as a new Project")
-                : String(localized: "A program on \(server.name) wants to save this Session as a Project"),
-            rows: createRows(wanted), note: Self.downloadNote(wanted.picture), action: .review)
-
-        return .change(PreparedProgramChange(question: question, perform: { [weak self] finish in
-            guard let self else { return finish(.failed(nil)) }
-            load(wanted.picture) { [weak self] loaded in
-                guard let self else { return finish(.failed(nil)) }
-                withFolderLinks { [weak self] links in
-                    guard let self, let session = session(id: sessionID) else { return FolderQuestions() }
-                    return SaveSessionAsProject.questions(for: session, destination: .newProject, place: place(for: session, wanted), store: self, links: links)
-                } then: { [weak self] links in
-                    guard let self, let session = session(id: sessionID) else { return finish(.failed(nil)) }
-                    let draft = projectDraft(of: session, wanted, picture: loaded, links: links)
-                    review(draft, finish: finish) { saved in
-                        Self.answer(wanted, loaded, saved: saved, created: true, changed: true,
-                                    tellsName: fields.name != nil || saved.name != draft.name)
-                    }
-                }
-            }
-        }))
-    }
-
-    /// Only what the request names: a new Project has no old values.
-    private func createRows(_ wanted: Wanted) -> [Row] {
-        let (fields, request) = (wanted.fields, wanted.request)
-        var rows = [Row(label: Self.nameLabel, before: nil, after: fields.name ?? "", isAutomatic: fields.name == nil)]
-        func add(_ label: String, _ value: String) { rows.append(Row(label: label, before: nil, after: value)) }
-        if let planned = try? ProjectWriteBuilder.apply(Self.lookOnly(request), to: Project(name: "", rootPath: ""), imagePath: nil) {
-            if fields.color != nil { add(Self.colorLabel, Self.shownColor(planned)) }
-            if fields.symbol != nil { add(Self.symbolLabel, Self.shownSymbol(planned)) }
-        }
-        if request.clearTheme {
-            rows.append(Row(label: Self.themeLabel, before: nil, after: "", isAutomatic: true))
-        } else if let theme = request.themeDark, theme == request.themeLight {
-            add(Self.themeLabel, theme)
-        } else {
-            if let dark = request.themeDark { add(String(localized: "Dark Theme"), dark) }
-            if let light = request.themeLight { add(String(localized: "Light Theme"), light) }
-        }
-        if fields.shared == true { add(Self.sharingLabel, Self.sharingText(true)) }
-        if wanted.removesPicture { add(Self.backgroundLabel, "") }
-        if let picture = wanted.picture { add(Self.backgroundLabel, picture.shownName) }
-        if let percent = request.imageOpacityPercent { add(Self.opacityLabel, "\(percent)%") }
-        if let percent = request.terminalOpacityPercent { add(Self.terminalOpacityLabel, "\(percent)%") }
-        if fields.server != nil { add(Self.serverLabel, wanted.server.name) }
-        if let folder = fields.serverFolder { add(Self.serverFolderLabel, folder) }
-        if fields.opensOnServer { add(Self.opensOnLabel, wanted.server.name) }
-        return rows
-    }
-
-    private func place(for session: SessionRuntime, _ wanted: Wanted) -> SaveSessionAsProject.NewProjectPlace {
-        Self.newProjectPlace(for: session, request: wanted.request, server: wanted.server)
-    }
-
-    private func projectDraft(of session: SessionRuntime, _ wanted: Wanted, picture: LoadedPicture, links: FolderLinks) -> ProjectDraft {
-        // No name is looked up in a folder on this Mac: the server can choose the folder.
-        var draft = SaveSessionAsProject.draft(
-            for: session, destination: .newProject,
-            place: place(for: session, wanted), store: self, links: links, nameForRoot: { _ in nil })
-        if let name = wanted.fields.name {
-            // Also when it is taken: the editor says so to the user, and nothing says so to the program.
-            draft.name = name
-        } else if !session.titleOverride,
-                  !SessionTerminalHome.terminalTabs(of: session.tree).allSatisfy({ $0.remote?.server.pin == wanted.server.pin }) {
-            // An automatic name may come from a local Tab's files.
-            draft.name = SessionProjectCapture.uniqueName(ProjectEditorViewModel.untitledName, among: projectStore.projects.map(\.name))
-        }
-        apply(wanted, picture: picture, to: &draft)
-        return draft
+        return .perform(saving(wanted, picture, askedFrom: location) { written, picture in
+            Self.answer(wanted, picture, saved: written.saved, created: true, changed: true)
+        })
     }
 
     // MARK: - Edit
@@ -150,98 +90,39 @@ extension AppStateStore {
         let fields = edit.project
         guard isNamed(server, by: fields.server) else { return .invalid("remote") }
         guard fields.opacity == nil || fields.picture != nil || stored.background?.imagePath != nil else { return .invalid("opacity") }
-        let (sessionID, projectID) = (location.session.id, stored.id)
-        let wanted = wanted(fields, server: server)
+        let picture: Picture?
+        switch lookUp(fields.picture) {
+        case .found(let found): picture = found
+        case .refused(let refusal): return refusal
+        }
+        var wanted = wanted(fields, server: server)
+        if edit.fromSession { wanted.request.layout = .fromSession(location.session.id) }
+        // The writer looks again. This saves a download for nothing.
+        if wanted.request.hasRemoteFields || edit.fromSession,
+           !ProgramProjectWrite(server: server, refusal: { nil }).isHome(of: stored),
+           case .failed(let why) = Self.programOutcome(of: ProjectWriteFailure(.opensElsewhere), server: server) {
+            return .failed(why ?? "")
+        }
 
         // The copy a Project uses is in a folder named for the picture's digest.
-        let newPicture = wanted.picture.flatMap { $0.digest != nil && $0.digest == Self.digest(of: stored) ? nil : $0 }
-        // Stands in for the copy, which is made after Review….
+        let newPicture = picture.flatMap { $0.digest != nil && $0.digest == Self.digest(of: stored) ? nil : $0 }
+        // Stands in for the copy, which is made later.
         let standIn = newPicture.map { backgroundImages.hosted.imageDirectory.appendingPathComponent($0.digest ?? "new").path }
         guard var planned = try? ProjectWriteBuilder.apply(
             wanted.request, to: stored, imagePath: wanted.removesPicture ? .some(nil) : standIn.map { .some($0) }) else { return .invalid("opacity") }
-        if wanted.request.hasRemoteFields {
-            guard let placed = try? ProjectWriteBuilder.applyRemote(wanted.request, server: server, to: planned, home: NSHomeDirectory()),
-                  // A program names folders on its own server only.
-                  placed.remote?.serverKeyHash == server.pin
-            else { return .invalid(fields.serverFolder != nil ? "remote-root" : "opens-on") }
-            planned = placed
-        }
-        // An answer without a question would tell a server what `session.info` withholds from it.
-        let tellsLook = lookIsGiven([.name, .color, .symbol], of: location.session, to: server.pin)
-        var rows = editRows(from: stored, to: planned, wanted, newPicture: newPicture, tellsLook: tellsLook)
-        if edit.fromSession {
-            rows.append(Row(label: String(localized: "Layout"), before: nil, after: String(localized: "This Session's Panes and Tabs")))
-        }
-        guard !rows.isEmpty else {
-            return .unchanged(Self.answer(wanted, .notNeeded, saved: stored, created: false, changed: false, tellsName: fields.name != nil))
+        planned = Self.placed(planned, by: wanted.request, server: server)
+        // `changed` false would tell a server what `session.info` withholds from it.
+        let asksWithheld = (fields.name != nil || fields.color != nil || fields.symbol != nil)
+            && !lookIsGiven([.name, .color, .symbol], of: location.session, to: server.pin)
+        guard planned != stored || edit.fromSession || asksWithheld else {
+            return .unchanged(Self.answer(wanted, picture, saved: stored, created: false, changed: false))
         }
 
-        let question = RemoteRequestQuestion(
-            sessionID: sessionID, title: String(localized: "A program on \(server.name) wants to change this Session's Project"),
-            rows: rows, note: Self.downloadNote(newPicture), action: .review)
-        return .change(PreparedProgramChange(question: question, perform: { [weak self] finish in
-            guard let self else { return finish(.failed(nil)) }
-            load(newPicture) { [weak self] loaded in
-                guard let self else { return finish(.failed(nil)) }
-                withFolderLinks { [weak self] links in
-                    guard edit.fromSession, let self, let session = session(id: sessionID), let stored = projectStore.project(id: projectID) else { return FolderQuestions() }
-                    let (placed, sessionRemote) = placed(stored, for: session, wanted)
-                    return SaveSessionAsProject.questions(for: session, onto: placed, sessionRemote: sessionRemote, store: self, links: links)
-                } then: { [weak self] links in
-                    guard let self, let session = session(id: sessionID), session.projectID == projectID,
-                          let stored = projectStore.project(id: projectID) else { return finish(.failed(nil)) }
-                    var draft = ProjectDraft(stored: stored)
-                    if edit.fromSession { takeLayout(of: session, for: stored, wanted, links: links, into: &draft) }
-                    apply(wanted, picture: loaded, to: &draft)
-                    review(draft, finish: finish) { saved in
-                        var before = stored
-                        before.modifiedAt = saved.modifiedAt
-                        return Self.answer(wanted, loaded, saved: saved, created: false, changed: before != saved, tellsName: fields.name != nil)
-                    }
-                }
-            }
-        }))
-    }
-
-    /// Only what will differ. Without `tellsLook`, also a requested name, color or symbol that is
-    /// already so.
-    private func editRows(from stored: Project, to planned: Project, _ wanted: Wanted, newPicture: Picture?, tellsLook: Bool) -> [Row] {
-        var rows: [Row] = []
-        func add(_ label: String, _ before: String, _ after: String, if isDifferent: Bool) {
-            if isDifferent { rows.append(Row(label: label, before: before, after: after)) }
-        }
-        add(Self.nameLabel, stored.name, planned.name, if: stored.name != planned.name || (!tellsLook && wanted.fields.name != nil))
-        add(Self.colorLabel, Self.shownColor(stored), Self.shownColor(planned),
-            if: stored.color != planned.color || stored.customColorHex != planned.customColorHex || (!tellsLook && wanted.fields.color != nil))
-        add(Self.symbolLabel, Self.shownSymbol(stored), Self.shownSymbol(planned),
-            if: stored.symbol != planned.symbol || stored.customSymbolName != planned.customSymbolName || (!tellsLook && wanted.fields.symbol != nil))
-        rows += themeRows(from: stored.theme, to: planned.theme)
-        add(Self.sharingLabel, Self.sharingText(stored.isShared), Self.sharingText(planned.isShared), if: stored.isShared != planned.isShared)
-        let oldPicture = stored.background?.imagePath.map(pictureName(path:)) ?? ""
-        add(Self.backgroundLabel, oldPicture, newPicture?.shownName ?? "", if: newPicture != nil || (wanted.removesPicture && !oldPicture.isEmpty))
-        let (oldOpacity, newOpacity) = (Self.shownOpacity(stored.background), Self.shownOpacity(planned.background))
-        add(Self.opacityLabel, oldOpacity, newOpacity, if: oldOpacity != newOpacity)
-        let (oldTerminal, newTerminal) = (Self.shownTerminalOpacity(stored.background), Self.shownTerminalOpacity(planned.background))
-        // A first picture brings the default with it, which changes nothing.
-        add(Self.terminalOpacityLabel, oldTerminal, newTerminal,
-            if: oldTerminal != newTerminal && (wanted.removesPicture || wanted.fields.terminalOpacity != nil))
-        add(Self.serverLabel, stored.remote?.serverName ?? "", planned.remote?.serverName ?? "",
-            if: stored.remote?.serverKeyHash != planned.remote?.serverKeyHash)
-        add(Self.serverFolderLabel, stored.remote?.rootPath ?? "", planned.remote?.rootPath ?? "", if: stored.remote?.rootPath != planned.remote?.rootPath)
-        add(Self.opensOnLabel, Self.shownPlace(stored), Self.shownPlace(planned), if: stored.opensOn != planned.opensOn)
-        return rows
-    }
-
-    /// Only the layout: the Project's name, look and mute stay, as for the local verb.
-    private func takeLayout(of session: SessionRuntime, for project: Project, _ wanted: Wanted, links: FolderLinks, into draft: inout ProjectDraft) {
-        let (placed, sessionRemote) = placed(project, for: session, wanted)
-        let captured = SaveSessionAsProject.draft(for: session, onto: placed, sessionRemote: sessionRemote, store: self, links: links)
-        draft.takeLayout(ofCaptured: captured, older: session.projectBase(for: project.id) ?? project)
-    }
-
-    private func placed(_ project: Project, for session: SessionRuntime, _ wanted: Wanted) -> (project: Project, sessionRemote: ProjectRemote?) {
-        let placed = Self.placed(project, by: wanted.request, server: wanted.server)
-        return (placed, Self.sessionRemote(of: session, stored: project, placed: placed, request: wanted.request))
+        return .perform(saving(wanted, newPicture, editing: stored.id, askedFrom: location) { written, copied in
+            var before = written.previous
+            before?.modifiedAt = written.saved.modifiedAt
+            return Self.answer(wanted, copied ?? picture, saved: written.saved, created: false, changed: asksWithheld || before != written.saved)
+        })
     }
 
     /// By name, ignoring case, or id. `session.info` gives the name cleaned and cut, so that form counts.
@@ -252,11 +133,60 @@ extension AppStateStore {
 
     // MARK: - Both
 
+    /// Downloads and copies `picture`, then saves. What let the request through must still hold
+    /// after the last wait: the setting isn't Never, and the asking Tab controls its terminal, in
+    /// the Session that is saved, which is still one of the Project that is edited.
+    private func saving(
+        _ wanted: Wanted, _ picture: Picture?, editing projectID: UUID? = nil, askedFrom location: WindowRuntime.BellLocation,
+        answer: @escaping @MainActor (WrittenProject, Picture?) -> ChannelJSON?
+    ) -> ProgramChangePerformer {
+        let (sessionID, askingTab, server) = (location.session.id, location.tab.id, wanted.server)
+        return { [weak self] finish in
+            guard let self else { return finish(.failed(nil)) }
+            Task {
+                var program = ProgramProjectWrite(server: server, refusal: { [self] in
+                    guard RemoteHostRequestPolicyStore.programPolicy(pin: server.pin, defaults: preferences) != .never else { return .turnedOff }
+                    guard let session = controllingLocation(ofTab: askingTab)?.session, session.id == sessionID else { return .controlLost }
+                    return projectID == nil || session.projectID == projectID ? nil : .changedMeanwhile
+                })
+                var copied = picture
+                if let picture {
+                    let images = self.backgroundImages
+                    guard let path = await images.hosted.select(picture.image).value,
+                          let copy = await self.projectBackgrounds.importer.adoptImage(path: path, from: images.pickSources)
+                    else { return finish(.failed(Self.projectPictureNotLoaded)) }
+                    program.imagePath = copy
+                    copied?.digest = TerminalBackgroundImageImporter.digest(ofPath: copy)
+                }
+                switch await self.writeProject(wanted.request, editing: projectID, for: program) {
+                case .success(let written): finish(.ok(answer(written, copied), message: nil))
+                case .failure(let failure): finish(Self.programOutcome(of: failure, server: server))
+                }
+            }
+        }
+    }
+
     /// Whether `name`, if there is one, is the asking server, by the names that `batty` takes for it.
     /// Every other name gets one answer, so that it can't find out which servers this Mac is paired with.
     private func isNamed(_ server: RemoteServerRef, by name: String?) -> Bool {
         guard let name else { return true }
         return (try? RemoteViewServerMatch.resolve(name, servers: [server], hostnames: remoteServerDirectory.hostnames).get()) != nil
+    }
+
+    /// As for `background.apply`: only from the catalog that is here already, so a request never
+    /// fetches one, and only from Batty's own host.
+    private func lookUp(_ picture: ChannelProjectFields.Picture?) -> PictureLookup {
+        guard case .named(let name)? = picture else { return .found(nil) }
+        let hosted = backgroundImages.hosted
+        hosted.loadBuiltInFromDisk()
+        switch hosted.lookUpBuiltIn(set: name.set, title: name.image) {
+        case .notLoaded: return .refused(.failed(ChannelBackgroundList.notLoadedNote))
+        case .unknownSet: return .refused(.invalid("background-set"))
+        case .unknownImage: return .refused(.invalid("background-image"))
+        case .found(let found):
+            let copy = hosted.builtInImagesOnThisMac().first { $0.image == found.image }
+            return .found(Picture(set: found.set, image: found.image, digest: copy?.digest))
+        }
     }
 
     /// Looks up what only this Mac knows. Changes nothing, and reads no folder but Batty's own.
@@ -294,95 +224,18 @@ extension AppStateStore {
             wanted.request.themeDark = dark.flatMap { theme($0, "theme-dark") }
             wanted.request.themeLight = light.flatMap { theme($0, "theme-light") }
         }
-        if case .named(let name)? = fields.picture {
-            let hosted = backgroundImages.hosted
-            if let found = hosted.builtInImage(set: name.set, title: name.image) {
-                let copy = hosted.builtInImagesOnThisMac().first { $0.image == found.image }
-                wanted.picture = Picture(set: found.set, title: found.image.title, digest: copy?.digest)
-            } else if hosted.hasBrowsed {
-                // The catalog may not be loaded yet, or may have it by now. Review… finds out.
-                wanted.picture = Picture(set: name.set, title: name.image)
-            } else {
-                wanted.request.imageOpacityPercent = nil
-                wanted.warnings.append(Self.unknownPictureWarning)
-            }
-        }
+        if wanted.removesPicture { wanted.request.background = ProjectWriteRequest.BackgroundChoice.none }
         return wanted
     }
 
-    private static func downloadNote(_ picture: Picture?) -> String? {
-        guard let picture, picture.digest == nil else { return nil }
-        return String(localized: "If Batty doesn't have that background image yet, it downloads it when you click Review\u{2026}, and then opens the Project Editor.")
-    }
-
-    /// Shows `draft` and answers when the user has ended it.
-    private func review(
-        _ draft: ProjectDraft, finish: @escaping @MainActor (RemoteRequestOutcome) -> Void, answer: @escaping @MainActor (Project) -> ChannelJSON?
-    ) {
-        showProgramDraft(self, draft, ProjectReview { end in
-            switch end {
-            case .saved(let project): finish(.ok(answer(project), message: nil))
-            case .closed: finish(.declined)
-            }
-        })
-    }
-
-    /// After the user's click. Downloads a picture that isn't here yet, as `project create` does,
-    /// and copies it into the Projects folder.
-    private func load(_ picture: Picture?, then: @escaping @MainActor (LoadedPicture) -> Void) {
-        guard let picture else { return then(.notNeeded) }
-        let (images, importer) = (backgroundImages, projectBackgrounds.importer)
-        Task {
-            guard let fetched = await images.hosted.fetchBuiltInImage(set: picture.set, title: picture.title) else { return then(.unknown) }
-            guard let path = fetched.path, let copy = await importer.adoptImage(path: path, from: images.pickSources) else { return then(.failed) }
-            then(.copied(Picture(set: fetched.found.set, title: fetched.found.image.title,
-                                 digest: TerminalBackgroundImageImporter.digest(ofPath: copy)), path: copy))
-        }
-    }
-
-    /// As the local verb changes a Project, but on the draft.
-    private func apply(_ wanted: Wanted, picture: LoadedPicture, to draft: inout ProjectDraft) {
-        var request = wanted.request
-        var imagePath: String?? = wanted.removesPicture ? .some(nil) : nil
-        switch picture {
-        case .notNeeded where !wanted.leavesOutPicture:
-            break
-        case .copied(_, let path):
-            imagePath = .some(path)
-            draft.captureNotes[.background] = nil
-        case .notNeeded, .unknown, .failed:
-            // The opacity was for that picture.
-            request.imageOpacityPercent = nil
-            draft.captureNotes[.background] = draft.background?.imagePath == nil
-                ? String(localized: "The image that was asked for could not be loaded, so this Project has no image.", comment: "Project Editor: a program asked for a background image that Batty doesn't have or could not download")
-                : String(localized: "The image that was asked for could not be loaded, so the image is unchanged.", comment: "Project Editor: a program asked for a background image that Batty doesn't have or could not download")
-        }
-        // The stored picture can have gone since the question was made, and then its opacity means nothing.
-        if draft.background?.imagePath == nil, imagePath == nil { request.imageOpacityPercent = nil }
-        guard let project = try? ProjectWriteBuilder.apply(request, to: draft.makeProject(), imagePath: imagePath) else { return }
-        draft.name = project.name
-        (draft.color, draft.customColorHex) = (project.color, project.customColorHex)
-        (draft.symbol, draft.customSymbolName) = (project.symbol, project.customSymbolName)
-        draft.theme = project.theme
-        draft.isShared = project.isShared
-        (draft.background, draft.sharedImage) = (project.background, project.sharedImage)
-        guard request.hasRemoteFields,
-              let placed = try? ProjectWriteBuilder.applyRemote(request, server: wanted.server, to: project, home: NSHomeDirectory()),
-              // The stored Project can have moved to another server during the download.
-              placed.remote?.serverKeyHash == wanted.server.pin else { return }
-        draft.dropPlaceholderRoot()
-        (draft.remote, draft.opensOn) = (placed.remote, placed.opensOn)
-        draft.captureNotes[.remoteServer] = nil
-    }
-
-    /// `saved` is what the user made of the draft. A color, symbol, Theme or picture that the
-    /// request didn't name and couldn't have guessed stays between the user and Batty.
+    /// Built field by field, for what the request named only. `saved` can have another Mac's changes
+    /// too, so a value is told only where it is the one asked for.
     private static func answer(
-        _ wanted: Wanted, _ loaded: LoadedPicture, saved: Project, created: Bool, changed: Bool, tellsName: Bool
+        _ wanted: Wanted, _ picture: Picture?, saved: Project, created: Bool, changed: Bool
     ) -> ChannelJSON? {
         let (fields, request) = (wanted.fields, wanted.request)
         var answer = ChannelProject(created: created, changed: changed)
-        if tellsName { answer.name = ChannelText.clip(saved.name, to: ChannelLimits.projectName) }
+        if fields.name != nil { answer.name = ChannelText.clip(saved.name, to: ChannelLimits.projectName) }
         if fields.color != nil {
             if saved.customColorHex == nil {
                 answer.color = "\(saved.color)"
@@ -404,15 +257,8 @@ extension AppStateStore {
         if let dark = request.themeDark, saved.theme?.dark == dark { answer.themeDark = dark }
         if let light = request.themeLight, saved.theme?.light == light { answer.themeLight = light }
         if fields.shared != nil { answer.shared = saved.isShared }
-        var picture = wanted.picture
-        switch loaded {
-        case .notNeeded: break
-        case .copied(let copied, _): picture = copied
-        case .unknown: warnings.append(unknownPictureWarning)
-        case .failed: warnings.append(unloadedPictureWarning)
-        }
         if let picture, let digest = picture.digest, let background = saved.background, self.digest(of: saved) == digest {
-            answer.background = .init(set: picture.set, image: picture.title, opacity: TerminalBackgroundSettings.percent(background.imageOpacity))
+            answer.background = .init(set: picture.set, image: picture.image.title, opacity: TerminalBackgroundSettings.percent(background.imageOpacity))
         }
         if fields.terminalOpacity != nil { answer.terminalOpacity = saved.background.map { TerminalBackgroundSettings.percent($0.terminalOpacity) } }
         if request.hasRemoteFields, let remote = saved.remote, remote.serverKeyHash == wanted.server.pin {
@@ -424,49 +270,7 @@ extension AppStateStore {
         return try? ChannelJSON(encoding: answer)
     }
 
-    /// `request` without what needs a picture.
-    private static func lookOnly(_ request: ProjectWriteRequest) -> ProjectWriteRequest {
-        var look = request
-        look.imageOpacityPercent = nil
-        return look
-    }
-
     private static func digest(of project: Project) -> String? {
         project.background?.imagePath.flatMap(TerminalBackgroundImageImporter.digest(ofPath:))
     }
-
-    private static func shownColor(_ project: Project) -> String { project.customColorHex ?? project.color.displayName }
-
-    private static func shownSymbol(_ project: Project) -> String {
-        ProjectAppearance.displayName(symbol: project.symbol, customName: project.customSymbolName)
-    }
-
-    private static func shownOpacity(_ background: TerminalBackgroundSettings?) -> String {
-        guard let background, background.imagePath != nil else { return "" }
-        return "\(TerminalBackgroundSettings.percent(background.imageOpacity))%"
-    }
-
-    private static func shownTerminalOpacity(_ background: TerminalBackgroundSettings?) -> String {
-        background.map { "\(TerminalBackgroundSettings.percent($0.terminalOpacity))%" } ?? ""
-    }
-
-    private static func shownPlace(_ project: Project) -> String {
-        project.opensOn == .remote ? project.remote?.serverName ?? "" : String(localized: "This Mac")
-    }
-
-    private static func sharingText(_ isShared: Bool) -> String {
-        isShared ? String(localized: "Shared") : String(localized: "Not shared")
-    }
-
-    private static var nameLabel: String { String(localized: "Name") }
-    private static var colorLabel: String { String(localized: "Color") }
-    private static var symbolLabel: String { String(localized: "Symbol") }
-    private static var themeLabel: String { String(localized: "Theme") }
-    private static var sharingLabel: String { String(localized: "Sharing") }
-    private static var backgroundLabel: String { String(localized: "Background") }
-    private static var opacityLabel: String { String(localized: "Image Opacity") }
-    private static var terminalOpacityLabel: String { String(localized: "Terminal Opacity") }
-    private static var serverLabel: String { String(localized: "Server") }
-    private static var serverFolderLabel: String { String(localized: "Server Folder") }
-    private static var opensOnLabel: String { String(localized: "Open on") }
 }

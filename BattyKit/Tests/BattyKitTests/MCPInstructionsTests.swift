@@ -394,7 +394,7 @@ extension MCPInstructionsTests {
         let listing = Self.remote(catalog(MCPToolGroupsTests.remoteOn), all: allGroups, channel: true)
         let text = MCPInstructions.text(environment: environment, listing: listing, cliName: "batty-beta", own: .beta)
         #expect(text.contains("`batty-beta` can ask the user's Batty about this terminal's own Session"))
-        #expect(text.contains("`batty-beta project create --from-session`; the user saves it in the Project Editor."))
+        #expect(text.contains("`batty-beta project create --from-session`. It is saved at once."))
         #expect(!text.contains("Save Session as Project…"))
         #expect(!text.contains("s3cret"))
         #expect(text.contains("`batty-beta terminal show <id> --reason <text>`"))

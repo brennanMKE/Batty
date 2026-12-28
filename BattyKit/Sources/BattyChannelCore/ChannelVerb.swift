@@ -28,12 +28,12 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     public enum Kind: Sendable, Equatable {
         /// Tells or notifies; done without asking.
         case tell
-        /// Changes the asking terminal's own Session on this Mac, as a local `batty` does; done
-        /// without asking.
+        /// Changes the asking terminal's own Session on this Mac or its Project, or saves it as one,
+        /// as a local `batty` does; done without asking.
         case edit
         /// Shows something of the server's; can ask.
         case show
-        /// Saves something on this Mac beyond the Session; asks.
+        /// Asks. No verb does this any more.
         case change
     }
 
@@ -41,11 +41,12 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
         switch self {
         case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList: .tell
         case .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
-             .sessionMute, .sessionUnmute: .edit
-        case .projectCreate, .projectEdit: .change
+             .sessionMute, .sessionUnmute, .projectCreate, .projectEdit: .edit
         case .terminalShow: .show
         }
     }
+
+    public var savesProject: Bool { self == .projectCreate || self == .projectEdit }
 
     /// The verb as typed after `batty`.
     public var commandPath: String {

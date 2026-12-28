@@ -43,7 +43,7 @@
 # bring it to the front, where what somebody types would go, and what the user has
 # allowed for this Mac doesn't cover that. So --full leaves them out, and one asked
 # for by name is refused without --with-projects-in-batty-beta. Give that only when
-# the user has said yes to it: project-start, project-again, project-relaunch,
+# the user has said yes to it: project-save, project-start, project-again, project-relaunch,
 # project-relaunch-elsewhere, project-relaunch-closed, project-relaunch-ended,
 # project-relaunch-away,
 # project-ended, project-frozen, project-dropped, project-twice, project-elsewhere,
@@ -89,7 +89,7 @@ LOCK="$PRIVATE.lock"
 STATE="$PRIVATE/state"
 OPENED="$PRIVATE/tabs"
 # These save Projects in Batty Beta, and `batty project open` activates it, as a click would.
-FRONT=(project-start project-again project-relaunch project-relaunch-elsewhere project-relaunch-closed project-relaunch-ended project-relaunch-away project-ended project-frozen project-dropped project-twice project-elsewhere project-ended-tab project-detach project-arranged project-arranged-both project-arranged-away project-added project-reconnect-held project-end project-end-frozen)
+FRONT=(project-save project-start project-again project-relaunch project-relaunch-elsewhere project-relaunch-closed project-relaunch-ended project-relaunch-away project-ended project-frozen project-dropped project-twice project-elsewhere project-ended-tab project-detach project-arranged project-arranged-both project-arranged-away project-added project-reconnect-held project-end project-end-frozen)
 REAL=(create drop half-open half-open-path relaunch relaunch-quick requests changes ask-dropped ask-unanswered no-client close-keeps child-request show-ask split split-wait show-unanswered unshown unshown-elsewhere unshown-ended unshown-many unshown-question child modes-late control-named needs-you needs-you-alone ended server-back "${FRONT[@]}" server-restart server-gone view-only)
 # Batty gives an open question 100 s, and other scenarios restart the app or freeze
 # the server meanwhile, so these can't run beside them. needs-you-alone waits for

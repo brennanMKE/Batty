@@ -2,55 +2,19 @@
 
 import XCTest
 
-/// `batty project create --from-session` in a remote terminal: the question, then the Project
-/// Editor filled in and in front, and nothing stored until the user saves there.
+/// `batty project create --from-session` in a remote terminal: saved at once, without a question
+/// and without the Project Editor, and the Sidebar shows the Project's name.
 nonisolated final class RemoteRequestProjectTests: RemoteRequestUITestCase {
     private static let project: [String: any Sendable] = [
         "from-session": true, "name": "Remote Site", "color": "teal", "remote": server, "remote-root": "/srv/uitest", "opens-on": "remote",
     ]
 
-    /// Asks, clicks **Review…** and waits for the editor.
     @MainActor
-    private func askAndReview(in app: XCUIApplication) throws -> String {
-        let id = try requests.ask("project.create", Self.project)
-        waitForMark(in: app)
-        clickBubble(in: app)
-        assertQuestion(shows: [
-            "A program on UITest Server wants to save this Session as a Project", "Name: Remote Site",
-            "Nothing is saved until you click Save in the Project Editor.",
-        ], in: app)
-        let texts = questionTexts(in: app)
-        XCTAssertTrue(texts.contains { $0.hasPrefix("Color: ") && $0.lowercased().hasSuffix("teal") }, "no color row: \(texts)")
-        XCTAssertTrue(texts.contains { $0.hasSuffix(": /srv/uitest") }, "no folder row: \(texts)")
-        XCTAssertEqual(allow(in: app).label, "Review\u{2026}")
-        XCTAssertFalse(editorWindow(in: app).exists, "the editor opened before a click")
-        keepScreenshot("project")
-
-        allow(in: app).click()
-        let name = element("project-editor.name", in: app)
-        XCTAssertTrue(name.waitForExistence(timeout: 10), "Review… didn't open the Project Editor")
-        XCTAssertTrue(waitFor({ name.value as? String == "Remote Site" }, timeout: 5), "the editor holds \(String(describing: name.value))")
-        waitForNoQuestion(in: app)
-        // Keys tell which window has them, whatever is drawn on top.
-        replaceText(in: "project-editor.name", with: "Remote Site 2", app: app)
-        replaceText(in: "project-editor.name", with: "Remote Site", app: app)
-        XCTAssertFalse(requests.typed().contains("Remote"), "typing in the editor reached the terminal")
-        // The question's popover belonged to the other window, which could have come back in front.
-        XCTAssertEqual(app.windows.element(boundBy: 0).identifier, "project-editor", "the Project Editor isn't in front")
-        keepScreenshot("editor")
-        XCTAssertNil(requests.answer(to: id), "answered before the user saved")
-        XCTAssertEqual(ProjectFixture.names(in: storeFile), [], "stored before the user saved")
-        return id
-    }
-
-    @MainActor
-    func testReviewOpensTheFilledInEditorAndSaveAnswers() throws {
+    func testCreateSavesTheSessionWithoutAQuestion() throws {
         let app = try launchWithAskingTab()
         defer { app.terminate() }
-        let id = try askAndReview(in: app)
 
-        click("project-editor.save", in: app)
-        let answer = try requests.waitForAnswer(to: id)
+        let answer = try requests.waitForAnswer(to: requests.ask("project.create", Self.project))
         assertStatus("ok", of: answer)
         let result = try XCTUnwrap(answer["result"] as? [String: Any], "\(answer)")
         XCTAssertEqual(result["created"] as? Bool, true, "\(result)")
@@ -59,8 +23,11 @@ nonisolated final class RemoteRequestProjectTests: RemoteRequestUITestCase {
         XCTAssertEqual(result["remote"] as? String, Self.server, "\(result)")
 
         let stored = try XCTUnwrap(ProjectFixture.read(storeFile)?.first)
-        XCTAssertEqual(stored["name"] as? String, "Remote Site")
+        XCTAssertEqual(ProjectFixture.names(in: storeFile), ["Remote Site"])
         XCTAssertEqual((stored["remote"] as? [String: Any])?["rootPath"] as? String, "/srv/uitest", "\(stored)")
-        waitForMark(false, in: app)
+        XCTAssertTrue(BattyUITestHarness.sessionRow(named: "Remote Site", in: app).waitForExistence(timeout: 10), "the Sidebar doesn't show the Project's name")
+        XCTAssertFalse(isMarked(app), "a save shows a bubble")
+        XCTAssertFalse(editorWindow(in: app).exists, "a save opened the Project Editor")
+        keepScreenshot("project")
     }
 }

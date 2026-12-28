@@ -6,7 +6,7 @@ import BattyXPCCore
 import Foundation
 
 /// `project create --from-session` and `project edit`, sent to the Batty showing a remote
-/// terminal. It opens the Project Editor there, and the user saves.
+/// terminal, which saves at once. A Batty before 1.6.11 opens the Project Editor there instead.
 nonisolated enum RemoteChannelProject {
     static let needsFromSession = "`project create` from a remote terminal needs --from-session, which saves the Session the user is looking at. For a Project of the server's own Batty, use --on host."
 

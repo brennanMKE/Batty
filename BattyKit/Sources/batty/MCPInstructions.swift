@@ -50,7 +50,7 @@ nonisolated enum MCPInstructions {
         Hint(tools: ["notify"], arguments: ["title", "tab"], value: nil,
              line: "Attention: `notify` with `title`; it rings on the Mac showing this terminal. Leave `tab` out for this Tab."),
         Hint(tools: ["project_create", "background_list"], arguments: ["from-session", "name", "color", "symbol"], value: nil,
-             line: "Save this Session as a Project: `project_create` with `from-session`, `name`, `color`, `symbol` and a `background_list` picture; the user saves it in the Project Editor."),
+             line: "Save this Session as a Project: `project_create` with `from-session`, `name`, `color`, `symbol` and a `background_list` picture; it is saved at once."),
     ]
 
     static func applicableHints(catalog: MCPToolCatalog, remoteTerminal: Bool = false) -> [Hint] {

@@ -224,8 +224,8 @@ final class HostedBackgroundsModel {
 
     /// The pictures of the loaded built-in catalog that a program may name, in its order, downloaded
     /// or not. Nil when none is loaded, or before the user's first Browse. Loads nothing. A catalog
-    /// may give a picture an address on another host; those are left out, because the question
-    /// promises a download from Batty's own.
+    /// may give a picture an address on another host; those are left out, because a
+    /// program may cause a download only from Batty's own.
     func builtInPictures() -> [BuiltInImage]? {
         guard hasBrowsed, let catalog = catalogs.first(where: \.isBuiltIn)?.catalog else { return nil }
         return catalog.sets.flatMap { set in
@@ -247,19 +247,6 @@ final class HostedBackgroundsModel {
         guard !inSet.isEmpty else { return .unknownSet }
         let matches = inSet.filter { $0.image.title.lowercased() == title.lowercased() }
         return matches.count == 1 ? .found(matches[0]) : .unknownImage
-    }
-
-    /// `builtInImage` with its full copy on this Mac, downloaded if it isn't here yet. For a
-    /// program's request, after the user's click. Like `project create`, it checks a catalog that
-    /// lacks the picture when a check is due, and never fetches the built-in catalog before the
-    /// user's first Browse. `path` is nil when the download failed.
-    func fetchBuiltInImage(set: String, title: String) async -> (found: BuiltInImage, path: String?)? {
-        if builtInImage(set: set, title: title) == nil {
-            await loadCachedStates()
-            if builtInImage(set: set, title: title) == nil { await refreshDue([BackgroundCatalog.builtInURL]) }
-        }
-        guard let found = builtInImage(set: set, title: title) else { return nil }
-        return (found, await select(found.image).value)
     }
 
     /// A loaded image by its full-size URL. Only a URL from a loaded

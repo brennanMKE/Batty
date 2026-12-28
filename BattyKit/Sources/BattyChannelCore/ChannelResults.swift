@@ -32,8 +32,9 @@ public nonisolated struct ChannelIdentity: Codable, Sendable, Equatable {
     }
 }
 
-/// `project.create` and `project.edit`: what was saved, for what the request named. A value that
-/// the user changed to one the request couldn't name is left out. Names no path on this Mac.
+/// `project.create` and `project.edit`: what was saved, for what the request named. Names no path
+/// on this Mac. A Batty before 1.6.11 had the user save, and leaves out a value that they changed
+/// to one the request couldn't name.
 public nonisolated struct ChannelProject: Codable, Sendable, Equatable {
     public struct Background: Codable, Sendable, Equatable {
         public let set: String
@@ -52,7 +53,7 @@ public nonisolated struct ChannelProject: Codable, Sendable, Equatable {
     public let changed: Bool
     /// `this-mac`: the Mac that answers.
     public let storedOn: String
-    /// Also there when the user typed another name for a new Project.
+    /// From a Batty before 1.6.11 also there when the user typed another name for a new Project.
     public var name: String?
     /// A palette color, else `colorHex`. The same goes for `symbol` and `symbolName`.
     public var color: String?

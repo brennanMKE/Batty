@@ -53,7 +53,8 @@ struct ProgramMuteTests {
         store.windows[0].selectedSessionID = mine.id
         mine.tree.allPanes[0].activeTabID = tab.id
         mine.notificationsMuted = true
-        try f.send(.projectCreate, ["from-session": .bool(true)], from: tab, to: store)
+        store.programChangePreparer = ProgramChangeFixture.renaming(store)
+        try f.send(.projectCreate, ProgramChangeFixture.asking(), from: tab, to: store)
         #expect(try f.offers(tab).offer != nil)
         #expect(tab.remote?.notice != nil)
     }

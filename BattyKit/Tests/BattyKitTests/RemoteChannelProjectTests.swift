@@ -137,7 +137,10 @@ struct RemoteChannelProjectTests {
 
     @Test func waitingExits12() throws {
         for arguments in [Self.create, Self.edit] {
-            #expect(try ChannelDispatch(arguments, channel: ScriptedChannelTransport(status: .waiting)).exitCode == 12)
+            // Only a Batty from before 1.6.11 waits for the user.
+            let waiting = try ChannelDispatch(arguments, channel: ScriptedChannelTransport(status: .waiting))
+            #expect(waiting.exitCode == 12)
+            #expect(waiting.reports == ["batty: Batty on MacBook hasn't done it yet. It may be waiting for the user."])
             #expect(XPCExitCode.awaitingUser == 12)
             #expect(try ChannelDispatch(arguments, channel: ScriptedChannelTransport(status: .declined)).exitCode == XPCExitCode.requestFailed)
         }

@@ -110,61 +110,6 @@ struct ProgramSessionChangeTests {
         }
     }
 
-    // MARK: - The Theme rows of `project edit`
-
-    @Test func oneThemeForBothIsOneRow() {
-        #expect(store.themeRows(from: .both("Nord"), to: .both("Dracula")) == [.init(label: "Theme", before: "Nord", after: "Dracula")])
-        #expect(store.themeRows(from: .both("Dracula"), to: nil) == [.init(label: "Dark Theme", before: "Dracula", after: "TokyoNight (automatic)"),
-                                                                     .init(label: "Light Theme", before: "Dracula", after: "TokyoNight Day (automatic)")])
-    }
-
-    /// The Themes against what the Session really shows before and after, for every mix of
-    /// its own and the ones from Settings.
-    @Test func theThemeRowsAreWhatTheSessionShows() throws {
-        let defaults = f.testDefaults.defaults
-        let requests: [[String: ChannelJSON]] = [
-            ["theme": .string("Dracula")], ["dark-theme": .string("Dracula")], ["light-theme": .string("Dracula")], ["no-theme": .bool(true)],
-        ]
-        func shown(isDark: Bool) -> String {
-            ThemePreference.overrideTheme(mine.themeOverride, isDark: isDark)?.name
-                ?? "\(ThemePreference.storedTheme(isDark: isDark, defaults: defaults)?.name ?? "Default") (automatic)"
-        }
-        var changes = 0
-        for settings in [ThemePair(dark: nil, light: nil), .both("Nord"), ThemePair(dark: "TokyoNight", light: "TokyoNight Day")] {
-            for own in [nil, ThemePair.both("Nord"), ThemePair(dark: "Nord", light: nil), ThemePair(dark: "Nord", light: "Nord Light")] {
-                for request in requests {
-                    for (key, name) in [(ThemePreference.darkDefaultsKey, settings.dark), (ThemePreference.lightDefaultsKey, settings.light)] {
-                        defaults.set(name, forKey: key)
-                    }
-                    store.setSessionThemePair(own, for: mine)
-                    let before = [true, false].map(shown(isDark:))
-                    let edit = try #require(try f.answer(.sessionSet, request, from: tab, to: store).result(as: ChannelSessionEdit.self))
-                    guard edit.changed else { continue }
-                    changes += 1
-                    let rows = store.themeRows(from: own, to: mine.themeOverride)
-                    let after = [true, false].map(shown(isDark:))
-                    let expected: [Row] = if before[0] == before[1], after[0] == after[1] {
-                        [.init(label: "Theme", before: before[0], after: after[0])]
-                    } else {
-                        zip(["Dark Theme", "Light Theme"], zip(before, after)).filter { $0.1.0 != $0.1.1 }
-                            .map { .init(label: $0.0, before: $0.1.0, after: $0.1.1) }
-                    }
-                    #expect(rows == expected, "\(settings) \(String(describing: own)) \(request)")
-                }
-            }
-        }
-        #expect(changes == 45)
-    }
-
-    /// Its own Theme isn't in this version of Batty, so the one from Settings is drawn.
-    @Test func anUnavailableThemeIsNotShownAsTheCurrentOne() {
-        f.testDefaults.defaults.set("Nord", forKey: ThemePreference.darkDefaultsKey)
-        let own = ThemePair(dark: "No Such Theme", light: nil)
-        #expect(store.themeRows(from: own, to: ThemePair(dark: "Dracula", light: nil)) == [.init(label: "Dark Theme", before: "Nord (automatic)", after: "Dracula")])
-        // Nothing would look different here, so the row names what goes away.
-        #expect(store.themeRows(from: own, to: nil) == [.init(label: "Dark Theme", before: "No Such Theme", after: "Nord (automatic)")])
-    }
-
     // MARK: - What answers tell, and what is refused
 
     /// The other slot is the user's: it is kept, and it isn't in the answer.
@@ -233,20 +178,6 @@ struct ProgramSessionChangeTests {
         let edit = try #require(answer.result(as: ChannelSessionEdit.self))
         #expect(edit.color == "teal" && edit.symbol == "server" && edit.changed)
         #expect(mine.sessionColor == .teal && mine.sessionSymbolName == "server.rack")
-    }
-
-    /// Of the verbs that ask: a refused one would otherwise tell something while a question is open.
-    @Test func busyComesBeforeInvalid() throws {
-        try f.send(.projectCreate, ["from-session": .bool(true)], from: tab, to: store)
-        let offer = try #require(try f.offers(tab).offer)
-        let requests: [(ChannelVerb, [String: ChannelJSON])] = [
-            (.projectCreate, ["from-session": .bool(true), "remote": .string("gordon")]),
-            (.projectEdit, ["target": .string("No Such Project"), "color": .string("teal")]),
-        ]
-        for (verb, args) in requests { try f.send(verb, args, from: tab, to: store) }
-        #expect(f.answers.map(\.status) == [.busy, .busy])
-        #expect(f.answers.allSatisfy { $0.field == nil && $0.result == nil })
-        #expect(try f.offers(tab).offer == offer)
     }
 
     @Test func aProjectSessionRefusesASymbolAndLeavesTheProjectAlone() throws {

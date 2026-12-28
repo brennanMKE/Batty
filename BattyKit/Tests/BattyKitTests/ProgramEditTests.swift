@@ -6,7 +6,8 @@ import Foundation
 import GatewayProtocol
 import Testing
 
-/// What holds for every verb that changes the asking terminal's own Session: it is done at once,
+/// What holds for every verb that changes the asking terminal's own Session, or saves it as a Project
+/// (`ProgramProjectCreateTests`, `ProgramProjectEditTests`): it is done at once,
 /// as in a local terminal, and nothing asks the user (#1339).
 @MainActor
 struct ProgramEditTests {
@@ -40,7 +41,7 @@ struct ProgramEditTests {
         }
     }
 
-    private nonisolated static let edits = ChannelVerb.allCases.filter { $0.kind == .edit }
+    private nonisolated static let edits = ChannelVerb.allCases.filter { $0.kind == .edit && !$0.savesProject }
 
     /// Something that `verb` changes here.
     private func args(_ verb: ChannelVerb) throws -> [String: ChannelJSON] {
@@ -64,7 +65,8 @@ struct ProgramEditTests {
 
     /// Opens a question that stays open.
     private func openQuestion() throws -> RemoteRequestOffer {
-        try f.send(.projectCreate, ["from-session": .bool(true)], from: tab, to: store)
+        store.programChangePreparer = ProgramChangeFixture.renaming(store)
+        try f.send(.projectCreate, ProgramChangeFixture.asking(), from: tab, to: store)
         return try #require(try f.offers(tab).offer)
     }
 
@@ -121,8 +123,9 @@ struct ProgramEditTests {
 
     @Test func aWithdrawnQuestionDelaysNoEdit() throws {
         let offers = try f.offers(tab)
+        store.programChangePreparer = ProgramChangeFixture.renaming(store)
         let request = try ChannelRequest.validate(
-            try ChannelRequest(verb: "project.create", args: ["from-session": .bool(true)]).encoded())
+            try ChannelRequest(verb: "project.create", args: ProgramChangeFixture.asking()).encoded())
         store.receiveProgramRequest(.success(request), from: tab.id, policy: .allow, requester: nil) { _ in }
         try #require(offers.offer != nil)
         store.cancelProgramRequest(id: request.id, from: tab.id)
@@ -162,20 +165,21 @@ struct ProgramEditTests {
         #expect(try rename("Name 60").status == .ok)
     }
 
-    /// Neither can a verb lose its question by mistake, nor can one of these get one.
-    @Test func aVerbThatAsksIsNeverPerformed() throws {
+    /// Whatever its verb, a preparation that says the user has to agree is asked.
+    @Test func aPreparedQuestionIsNeverSkipped() throws {
         var performed = 0
-        store.programChangePreparer = { action, location in
-            let perform: ProgramChangePerformer = { finish in
-                performed += 1
-                finish(.ok(nil, message: nil))
-            }
-            if case .projectCreate = action { return .perform(perform) }
-            return .change(PreparedProgramChange(
-                question: RemoteRequestQuestion(sessionID: location.session.id, title: "A question", rows: [], action: .allow), perform: perform))
+        store.programChangePreparer = { _, location in
+            .change(PreparedProgramChange(
+                question: RemoteRequestQuestion(sessionID: location.session.id, title: "A question", rows: [], action: .allow),
+                perform: { finish in
+                    performed += 1
+                    finish(.ok(nil, message: nil))
+                }))
         }
-        #expect(try f.answer(.projectCreate, ["from-session": .bool(true)], from: tab, to: store).status == .unsupported)
-        #expect(try rename("Help Desk").status == .unsupported)
-        #expect(performed == 0 && mine.title == "Client work")
+        try f.send(.sessionRename, ["name": .string("Help Desk")], from: tab, to: store)
+        #expect(try f.offers(tab).offer != nil && f.answers.isEmpty && performed == 0)
+        #expect(store.recentProgramChanges.isEmpty)
+        try f.allow(tab)
+        #expect(performed == 1 && f.answers.map(\.status) == [.ok])
     }
 }

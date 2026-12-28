@@ -193,7 +193,7 @@ struct GatewayBelfryRequestEndToEndTests {
             }
         }
 
-        /// The same for a Session that can be saved as a Project, with the Project Editor's model.
+        /// The same for a Session that can be saved as a Project, in a real Projects file.
         func project() async throws -> ProgramProjectFixture {
             let fixture = try ProgramProjectFixture(live: (RemoteServerRef(pin: harness.target.pin, name: "cameron"), harness.client))
             fixture.tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
@@ -579,23 +579,17 @@ struct GatewayBelfryRequestEndToEndTests {
     }
 
     /// The command as an agent typed it, from its arguments to what it prints.
-    @Test func aCommandSavesTheSessionAsAProjectAfterReviewAndSave() async throws {
+    @Test func aCommandSavesTheSessionAsAProjectWithoutAClick() async throws {
         let world = try await World()
         let p = try await world.project()
         try await p.world.loadBuiltInPictures(into: p.store.backgroundImages.hosted, downloading: [])
         let runs = try world.command(Self.saveCommand)
-        let offers = try #require(p.tab.remote).requestOffers
-        try #require(await World.becomes { offers.offer != nil })
-        #expect(try p.question().rows.map(\.after) == ["FamilyHelpDesk", "Amber", "envelope.fill", "Shared", "Orbit at Sunrise (Deep Space)", "60%"])
-        try await p.review()
-        #expect(p.projects.isEmpty && runs.buffered.isEmpty)
-        let saved = try #require(p.model.save())
-        #expect(p.projects.map(\.id) == [saved.id])
-        #expect(saved.name == "FamilyHelpDesk" && saved.isShared && saved.opensOn == .remote && saved.remote?.serverKeyHash == world.harness.target.pin)
-        #expect(p.mine.projectID == saved.id && p.other.projectID == nil)
-
         let run = try #require(await runs.next())
         #expect(run.exitCode == 0 && run.reports.isEmpty)
+        let saved = try #require(p.projects.first)
+        #expect(p.projects.count == 1)
+        #expect(saved.name == "FamilyHelpDesk" && saved.isShared && saved.opensOn == .remote && saved.remote?.serverKeyHash == world.harness.target.pin)
+        #expect(p.mine.projectID == saved.id && p.other.projectID == nil)
         #expect(try withoutAnswerer(run.json) == .object([
             "created": .bool(true), "changed": .bool(true), "storedOn": .string("this-mac"), "name": .string("FamilyHelpDesk"),
             "color": .string("amber"), "symbolName": .string("envelope.fill"), "shared": .bool(true),
@@ -603,44 +597,17 @@ struct GatewayBelfryRequestEndToEndTests {
         ]))
 
         // The new Project is this Session's own, so the same program can now change it.
-        let edits = try world.command(["project", "edit", "familyhelpdesk", "--color", "teal", "--json"])
-        try #require(await World.becomes { offers.offer != nil })
-        #expect(try p.question().rows == [RemoteRequestQuestion.Row(label: "Color", before: "Amber", after: "Teal")])
-        try await p.review()
-        #expect(p.model.save()?.color == .teal)
-        let edited = try #require(await edits.next())
-        #expect(edited.exitCode == 0)
+        let edited = try #require(try await world.command(["project", "edit", "familyhelpdesk", "--color", "teal", "--json"]).next())
+        #expect(edited.exitCode == 0 && p.projects.first?.color == .teal)
         #expect(try withoutAnswerer(edited.json) == .object([
             "created": .bool(false), "changed": .bool(true), "storedOn": .string("this-mac"), "color": .string("teal"),
         ]))
-        p.tab.remoteBridge?.close()
-        await world.shutdown()
-    }
 
-    @Test func dontAllowDeclinesTheCommand() async throws {
-        let world = try await World()
-        let p = try await world.project()
-        let runs = try world.command(Self.saveCommand)
-        let offers = try #require(p.tab.remote).requestOffers
-        try #require(await World.becomes { offers.offer != nil })
-        offers.decline(try #require(offers.offer).id)
-        try expectDeclined(await runs.next())
-        #expect(p.shownCount == 0 && p.projects.isEmpty && p.mine.projectID == nil)
-        p.tab.remoteBridge?.close()
-        await world.shutdown()
-    }
-
-    @Test func closingTheEditorDeclinesTheCommand() async throws {
-        let world = try await World()
-        let p = try await world.project()
-        let runs = try world.command(Self.saveCommand)
-        let offers = try #require(p.tab.remote).requestOffers
-        try #require(await World.becomes { offers.offer != nil })
-        try await p.review()
-        #expect(runs.buffered.isEmpty)
-        p.model.abandonReviews()
-        try expectDeclined(await runs.next())
-        #expect(!offers.isBusy && p.projects.isEmpty && p.mine.projectID == nil)
+        // The name is taken now.
+        let again = try #require(try await world.command(["project", "create", "--from-session", "--name", "FamilyHelpDesk"]).next())
+        #expect(again.exitCode == 4 && p.projects.count == 1)
+        #expect(again.reports.contains { $0.contains("a Project with that name exists; nothing was saved") })
+        #expect(try p.shownCount == 0 && !#require(p.tab.remote).requestOffers.isBusy)
         p.tab.remoteBridge?.close()
         await world.shutdown()
     }

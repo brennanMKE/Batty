@@ -310,7 +310,7 @@ extension AgentContextNoteTests {
         #expect(note.contains("change its names, look, background, Reminder and mute, at once and without a question"))
         #expect(note.contains("`batty pane split --command <cmd>` runs a command that the user should see or type in"))
         #expect(!note.contains("can't reach the user's Batty"))
-        #expect(note.contains("To save this Session as a Project, use `batty project create --from-session`; the user saves it in the Project Editor."))
+        #expect(note.contains("To save this Session as a Project, use `batty project create --from-session`. It is saved at once."))
         #expect(!note.contains("Save Session as Project…"))
         #expect(!note.contains("s3cret"))
         #expect(note.count < 1_100, "\(note.count) characters")

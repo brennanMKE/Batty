@@ -24,8 +24,8 @@ nonisolated enum MCPRemoteTools {
     static let notes = [
         "pane split": "Beside this terminal, in the Batty the user is looking at. The command runs on this server; `wait` or `pane_wait` returns its exit status.",
         "pane close": "Only a Pane that `pane_split` opened from this terminal. The user closes the Pane of an ended command.",
-        "project create": "Always pass from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. The user saves it in the Project Editor.",
-        "project edit": "Only the Project of this terminal's Session. Fields not given keep their values; from-session replaces the layout. The user saves it in the Project Editor.",
+        "project create": "Always pass from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Saved at once.",
+        "project edit": "Only the Project of this terminal's Session. Fields not given keep their values; from-session replaces the layout. Saved at once.",
     ]
 
     /// By verb and schema key. `project_edit` refers to `project_create` for these.

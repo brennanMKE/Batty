@@ -443,10 +443,14 @@ there, also with `--path`; no file on this Mac is read for it.
 
 In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_*`) `project create
 --from-session` and `project edit` go to the Batty on the Mac that controls the
-terminal. The user clicks **Review…** and saves in the Project Editor; closing
-it exits `4`. `project edit` works only for the Project of the terminal's own
+terminal, which saves at once. A Batty before 1.6.11 there opens the Project
+Editor for the user instead (exit `4` if they close it, `12` if they don't
+decide in 100 seconds). Exit `4` says why nothing was saved: a Project with that
+name exists, the picture couldn't be loaded, or the Session also has Tabs that
+aren't on this server. `project edit` works only for the Project of the terminal's own
 Session. Options that name a command, a layout, a file or a folder on the
-user's Mac are refused, and so is moving the Project to that Mac. Name a
+user's Mac are refused, and so is moving the Project to that Mac. A Project that
+doesn't open on this server keeps its server, folder and layout. Name a
 picture from `background list` with `--background-set` and
 `--background-image`; the list is empty, with a note for the user, until they
 have opened Background Sets. If Belfry or

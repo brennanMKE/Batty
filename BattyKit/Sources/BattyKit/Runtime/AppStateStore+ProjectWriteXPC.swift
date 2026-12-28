@@ -3,6 +3,67 @@
 import BattyXPCCore
 import Foundation
 
+/// Why nothing was saved. `message` is for a `batty` on this Mac: it can hold a local folder or
+/// another Project's name. A program on a server is told only what `kind` stands for.
+struct ProjectWriteFailure: Error, ExpressibleByStringInterpolation {
+    enum Kind: Equatable {
+        case other
+        case nameTaken
+        /// Not every terminal is on the asking server, or their folder there isn't known.
+        case unclearFolder
+        /// Something in the stored layout, or a startup command, would go.
+        case layoutLoss
+        /// The Project doesn't open on the asking server.
+        case opensElsewhere
+        case changedMeanwhile
+        /// The asking terminal lost its place meanwhile.
+        case controlLost
+        case turnedOff
+    }
+
+    let kind: Kind
+    let message: String
+
+    init(_ kind: Kind, _ message: String = "") {
+        self.kind = kind
+        self.message = message
+    }
+
+    init(stringLiteral value: String) { self.init(.other, value) }
+}
+
+/// A write that a program in a terminal on `server` asked for. Nobody looks at it before it is
+/// saved, so on top of the local rules the server never gets a say in anything on this Mac: a
+/// Project it creates, or whose layout or folder it changes, opens on that server only, and names
+/// no folder here.
+struct ProgramProjectWrite {
+    let server: RemoteServerRef
+    /// Its picture, copied into the Projects folder already.
+    var imagePath: String?
+    /// Whether the request still holds. Asked after the last wait.
+    let refusal: @MainActor () -> ProjectWriteFailure.Kind?
+
+    func isHome(of project: Project) -> Bool {
+        project.opensRemotely && project.remote?.serverKeyHash == server.pin
+    }
+
+    /// Whether every terminal of `session` is on the server.
+    @MainActor
+    func hasAllTerminals(of session: SessionRuntime) -> Bool {
+        SessionTerminalHome.terminalTabs(of: session.tree).allSatisfy { $0.remote?.server.pin == server.pin }
+    }
+}
+
+/// What a write stored, and what only a caller on this Mac is told of it.
+struct WrittenProject {
+    let previous: Project?
+    let saved: Project
+    /// What was asked to be saved. `saved` can have another Mac's changes too.
+    fileprivate let asked: Project
+    fileprivate let notes: [String]
+    fileprivate let validate: @MainActor ((String) -> FolderPresence) -> ProjectEditorValidation
+}
+
 extension AppStateStore {
     /// The `projectCreate` verb. Never overwrites, never pre-approves
     /// startup commands, and saves nothing when any step fails.
@@ -29,8 +90,13 @@ extension AppStateStore {
         return head + "; change it with batty project edit \(clash.id.uuidString)\(fromSession ? " --from-session" : ""), or pick another name"
     }
 
-    private func writeProjectForXPC(_ request: ProjectWriteRequest, editing storedID: UUID?) async -> CLIOutcome<ProjectWriteReply> {
-        if let problem = projectFileProblemForXPC() { return .failure(problem) }
+    /// Saves a new Project, or an edit of the one with `storedID`, and brings the open Sessions up
+    /// to date. The only writer behind `project create` and `project edit`. `program` is nil for
+    /// the user's own `batty`.
+    func writeProject(
+        _ request: ProjectWriteRequest, editing storedID: UUID?, for program: ProgramProjectWrite? = nil
+    ) async -> Result<WrittenProject, ProjectWriteFailure> {
+        if let problem = projectFileProblemForXPC() { return .failure("\(problem)") }
 
         // Only a request that touches the remote passes the gate, so a plain
         // edit of a remote Project works with the opt-in off.
@@ -43,12 +109,15 @@ extension AppStateStore {
         }
         var document: ProjectLayoutDocument?
         if case .document(let value) = request.layout {
-            do { try value.check(flags: featureFlags) } catch { return .failure(error.message) }
+            do { try value.check(flags: featureFlags) } catch { return .failure("\(error.message)") }
             document = value
         }
 
         var remoteServer: RemoteServerRef?
-        if let typed = request.remoteServer {
+        if let program {
+            // Matched already, against that server only.
+            remoteServer = program.server
+        } else if let typed = request.remoteServer {
             switch await remoteCLIServers(named: typed) {
             case .failure(let error): return .failure("remote: \(error.message)")
             case .success(let servers): remoteServer = servers.first
@@ -68,11 +137,11 @@ extension AppStateStore {
         var resolved: [ProjectBackgroundReference: ResolvedProjectImage] = [:]
         switch await resolveBackgroundImages(references, importer: projectBackgrounds.importer, destination: "the Project") {
         case .success(let images): resolved = images
-        case .failure(let message): return .failure(message)
+        case .failure(let message): return .failure("\(message)")
         }
 
         // A new Project's draft suggests a name from what is known of its root.
-        if storedID == nil, request.name == nil, let asked = sessionID.flatMap({ self.session(id: $0) }),
+        if program == nil, storedID == nil, request.name == nil, let asked = sessionID.flatMap({ self.session(id: $0) }),
            let root = request.rootPath.flatMap({ $0.hasPrefix("/") ? Project.standardizedRoot($0) : nil }) ?? SessionProjectCapture.derivedRoot(of: asked.tree) {
             _ = await localFolders.names(of: root)
         }
@@ -85,7 +154,7 @@ extension AppStateStore {
                 guard let session = self.session(id: sessionID) else { return FolderQuestions() }
                 guard isEdit else {
                     return SaveSessionAsProject.questions(
-                        for: session, destination: .newProject, place: Self.newProjectPlace(for: session, request: request, server: remoteServer), store: self, links: links)
+                        for: session, destination: .newProject, place: Self.newProjectPlace(for: session, request: request, server: remoteServer, isForProgram: program != nil), store: self, links: links)
                 }
                 guard let stored = storedID.flatMap({ self.projectStore.project(id: $0) }) else { return FolderQuestions() }
                 let placed = Self.placed(stored, by: request, server: remoteServer)
@@ -96,11 +165,15 @@ extension AppStateStore {
 
         // No `await` from here to the save: the Project is read, changed and
         // saved in one stretch, so nothing saved during the waits is undone.
-        if let problem = projectFileProblemForXPC() { return .failure(problem) }
+        if let problem = projectFileProblemForXPC() { return .failure("\(problem)") }
+        if let refusal = program?.refusal() { return .failure(ProjectWriteFailure(refusal)) }
         var stored: Project?
         if let storedID {
             guard let current = projectStore.project(id: storedID) else {
-                return .failure("the Project was deleted while its image was loading; nothing was saved")
+                return .failure(ProjectWriteFailure(.changedMeanwhile, "the Project was deleted while its image was loading; nothing was saved"))
+            }
+            if let program, request.hasRemoteFields || sessionID != nil, !program.isHome(of: current) {
+                return .failure(ProjectWriteFailure(.opensElsewhere))
             }
             stored = current
         }
@@ -117,13 +190,16 @@ extension AppStateStore {
             guard let session = self.session(id: sessionID) else {
                 return .failure("unknown session id")
             }
+            // Those on another computer would open on this server the next time, with their startup
+            // commands. And in a Session that a new Project takes over, the user's next Tab would.
+            if program?.hasAllTerminals(of: session) == false { return .failure(ProjectWriteFailure(.unclearFolder)) }
             if var kept = stored {
                 let placed = Self.placed(kept, by: request, server: remoteServer)
                 let sessionRemote = Self.sessionRemote(of: session, stored: kept, placed: placed, request: request)
                 var draft = SaveSessionAsProject.draft(for: session, onto: placed, sessionRemote: sessionRemote, store: self, links: links)
                 let captured = draft.makeProject().layout
                 switch Self.settleSessionLayout(&draft, stored: kept, placed: placed) {
-                case .failure(let message): return .failure(message)
+                case .failure(let message): return .failure(ProjectWriteFailure(.layoutLoss, message))
                 case .success(let warning): keptLayoutWarning = warning
                 }
                 if let commands = request.startupCommands, !Self.isSameTab(forFirst: commands.count, of: draft.makeProject().layout, asIn: captured) {
@@ -142,7 +218,22 @@ extension AppStateStore {
                 kept.layout = draft.makeProject().layout
                 base = kept
             } else {
-                let draft = SaveSessionAsProject.draft(for: session, destination: .newProject, place: Self.newProjectPlace(for: session, request: request, server: remoteServer), store: self, links: links)
+                // No name is looked up in a folder on this Mac for a program.
+                let noName: @MainActor (String) -> String? = { _ in nil }
+                var draft = SaveSessionAsProject.draft(
+                    for: session, destination: .newProject,
+                    place: Self.newProjectPlace(for: session, request: request, server: remoteServer, isForProgram: program != nil), store: self, links: links,
+                    nameForRoot: program == nil ? nil : noName)
+                if program != nil {
+                    draft.rootPath = ""
+                    draft.rootNeedsChoosing = false
+                    // An automatic name may come from the files of a local Tab that has closed.
+                    if !session.titleOverride {
+                        let home = SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: session.tree))
+                        let name = draft.remote.flatMap { SessionProjectCapture.nameForRemoteFolder($0.rootPath, serverHome: home) }
+                        draft.name = SessionProjectCapture.uniqueName(name ?? ProjectEditorViewModel.untitledName, among: projectStore.projects.map(\.name))
+                    }
+                }
                 sessionSource = draft.sessionSource
                 base = draft.makeProject()
                 base.isShared = false
@@ -160,11 +251,12 @@ extension AppStateStore {
             base = Project(name: request.name ?? "", rootPath: request.rootPath ?? "", runStartupCommandsOnOpen: true, isShared: false)
         }
 
-        let imagePath: String?? = switch projectReference {
+        var imagePath: String?? = switch projectReference {
         case nil: nil
         case .some(nil): .some(nil)
         case .some(.some(let reference)): .some(resolved[reference]?.path)
         }
+        if let path = program?.imagePath { imagePath = .some(path) }
         var project: Project
         do {
             project = try ProjectWriteBuilder.apply(request, to: base, imagePath: imagePath)
@@ -181,17 +273,22 @@ extension AppStateStore {
                 project.layout = try ProjectWriteBuilder.assign(startupCommands: commands, to: project.layout)
             }
         } catch let error as ProjectWriteError {
-            return .failure(error.message)
+            return .failure("\(error.message)")
         } catch let error as ProjectLayoutMappingError {
-            return .failure(error.message)
+            return .failure("\(error.message)")
         } catch {
-            return .failure(error.localizedDescription)
+            return .failure("\(error.localizedDescription)")
+        }
+        // Whatever the Session and the request came to.
+        if let program, stored == nil || request.hasRemoteFields || sessionID != nil, !program.isHome(of: project) {
+            return .failure(ProjectWriteFailure(.unclearFolder))
         }
 
         var startupCommandWarning: String?
         if let sessionSource = sessionSource ?? mergedSource, let stored {
             let missing = stored.startupCommands(missingFrom: project.layout)
             if !missing.isEmpty {
+                if program != nil { return .failure(ProjectWriteFailure(.layoutLoss)) }
                 let places = missing.map { "Pane \($0.paneIndex + 1) \u{00B7} Tab \($0.tabIndex + 1)" }.joined(separator: ", ")
                 let unsure = session(id: sessionSource.sessionID)?.tree.allPanes.contains { $0.tabs.contains { $0.startupCommandRecord != .sure } } ?? true
                 if unsure, request.startupCommands == nil {
@@ -202,7 +299,7 @@ extension AppStateStore {
         }
 
         if let clash = projectStore.projects.first(where: { $0.id != project.id && $0.name.lowercased() == project.name.lowercased() }) {
-            return .failure(Self.nameClashMessage(clash, isOpen: openProjectIDs.contains(clash.id), creating: stored == nil, fromSession: sessionID != nil))
+            return .failure(ProjectWriteFailure(.nameTaken, Self.nameClashMessage(clash, isOpen: openProjectIDs.contains(clash.id), creating: stored == nil, fromSession: sessionID != nil)))
         }
         let projectBackgrounds = self.projectBackgrounds
         func validate(_ project: Project, presence: (String) -> FolderPresence) -> ProjectEditorValidation {
@@ -220,33 +317,50 @@ extension AppStateStore {
         // No error depends on a folder being there.
         let validation = validate(project, presence: { _ in .noAnswer })
         if !validation.isValid {
-            return .failure(Self.lines(validation.errors).joined(separator: "; "))
+            let isAboutPlace = [.root, .remoteServer, .remoteFolder].contains { validation.errors[$0] != nil }
+            return .failure(ProjectWriteFailure(isAboutPlace ? .unclearFolder : .other, Self.lines(validation.errors).joined(separator: "; ")))
         }
         do {
-            try projectStore.upsert(project)
+            if program == nil {
+                try projectStore.upsert(project)
+            } else if try !projectStore.upsert(project, replacing: stored) {
+                // Merging would mix in where another Mac just made it open.
+                return .failure(ProjectWriteFailure(.changedMeanwhile))
+            }
         } catch let error as ProjectStoreError {
-            return .failure(ProjectEditorViewModel.message(for: error))
+            let kind: ProjectWriteFailure.Kind = if case .duplicateName = error { .nameTaken } else { .other }
+            return .failure(ProjectWriteFailure(kind, ProjectEditorViewModel.message(for: error)))
         } catch {
-            return .failure(error.localizedDescription)
+            return .failure("\(error.localizedDescription)")
         }
         let saved = projectStore.project(id: project.id) ?? project
-        var appliesOnNextOpen: [String] = []
-        if let stored {
-            applyProjectSave(previous: stored, saved: saved, source: sessionSource, merged: mergedSource)
-            if stored.layout != saved.layout { appliesOnNextOpen.append("layout") }
-            if stored.remote != saved.remote || stored.opensOn != saved.opensOn { appliesOnNextOpen.append("remote") }
-        }
+        if let stored { applyProjectSave(previous: stored, saved: saved, source: sessionSource, merged: mergedSource) }
         if let sessionSource {
             linkSession(sessionSource, to: saved)
         }
+        return .success(WrittenProject(
+            previous: stored, saved: saved, asked: project,
+            notes: [Self.leftOutLine(leftOutViews), keptLayoutWarning, startupCommandWarning].compactMap(\.self),
+            validate: { validate(project, presence: $0) }))
+    }
+
+    private func writeProjectForXPC(_ request: ProjectWriteRequest, editing storedID: UUID?) async -> CLIOutcome<ProjectWriteReply> {
+        let written: WrittenProject
+        switch await writeProject(request, editing: storedID) {
+        case .success(let value): written = value
+        case .failure(let failure): return .failure(failure.message)
+        }
+        let (stored, saved) = (written.previous, written.saved)
+        var appliesOnNextOpen: [String] = []
+        if let stored {
+            if stored.layout != saved.layout { appliesOnNextOpen.append("layout") }
+            if stored.remote != saved.remote || stored.opensOn != saved.opensOn { appliesOnNextOpen.append("remote") }
+        }
         // Asked after the save, which a folder never stops: only for warnings.
-        let limits = ProjectValidator.folders(of: project, opensRemotely: remoteTerminalsEnabled && project.opensRemotely, viewsReadServers: projectViewsReadServers)
+        let limits = ProjectValidator.folders(of: written.asked, opensRemotely: remoteTerminalsEnabled && written.asked.opensRemotely, viewsReadServers: projectViewsReadServers)
             .values.map { ($0, ProjectOpenTarget.neededFolderWait) }
         let folders = await localFolders.presence(of: Dictionary(limits, uniquingKeysWith: max))
-        var warnings = Self.lines(validate(project, presence: { folders[$0] ?? .noAnswer }).warnings)
-        if let line = Self.leftOutLine(leftOutViews) { warnings.append(line) }
-        if let keptLayoutWarning { warnings.append(keptLayoutWarning) }
-        if let startupCommandWarning { warnings.append(startupCommandWarning) }
+        var warnings = Self.lines(written.validate { folders[$0] ?? .noAnswer }.warnings) + written.notes
         if request.symbolName != nil, let name = saved.customSymbolName, !ProjectSymbol.exists(name) {
             warnings.append(Self.unknownSymbolWarning(name))
         }
@@ -267,10 +381,14 @@ extension AppStateStore {
 
     /// Where a Project created from `session` opens with `request`'s options,
     /// so its layout is measured from there. An unusable option is ignored
-    /// here; the write reports it.
-    static func newProjectPlace(for session: SessionRuntime, request: ProjectWriteRequest, server: RemoteServerRef?) -> SaveSessionAsProject.NewProjectPlace {
-        let root = request.rootPath.flatMap { $0.hasPrefix("/") ? Project.standardizedRoot($0) : nil }
-        let start = Project(name: "", rootPath: root ?? SessionProjectCapture.derivedRoot(of: session.tree) ?? "")
+    /// here; the write reports it. For a program nothing is measured from a
+    /// folder on this Mac, and none is looked at: the server could choose it,
+    /// and would learn the names of the user's folders when the Project opens.
+    static func newProjectPlace(
+        for session: SessionRuntime, request: ProjectWriteRequest, server: RemoteServerRef?, isForProgram: Bool = false
+    ) -> SaveSessionAsProject.NewProjectPlace {
+        let root = isForProgram ? Project.noLocalFolderPath : request.rootPath.flatMap { $0.hasPrefix("/") ? Project.standardizedRoot($0) : nil }
+        let start = Project(name: "", rootPath: isForProgram ? "" : root ?? SessionProjectCapture.derivedRoot(of: session.tree) ?? "")
         return SaveSessionAsProject.NewProjectPlace(
             root: root,
             remoteFolder: request.remoteRoot?.trimmingCharacters(in: .whitespacesAndNewlines),

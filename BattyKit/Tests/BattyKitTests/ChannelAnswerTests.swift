@@ -129,8 +129,8 @@ nonisolated struct ChannelAnswerTests {
     }
 
     @Test func helloSaysWhichVerbsAsk() {
-        #expect(ChannelHello(handled: [.id, .projectCreate]).verbs
-            == [.init(verb: "id", asks: false), .init(verb: "project.create", asks: true)])
+        #expect(ChannelHello(handled: [.id, .terminalShow]).verbs
+            == [.init(verb: "id", asks: false), .init(verb: "terminal.show", asks: true)])
     }
 
     @Test(arguments: ChannelStatus.known)
@@ -222,7 +222,7 @@ nonisolated struct ChannelAnswerTests {
     // MARK: - Text for people
 
     private func problem(
-        _ status: ChannelStatus, field: String? = nil, message: String? = nil, mac: String? = "MacBook", verb: ChannelVerb = .projectCreate
+        _ status: ChannelStatus, field: String? = nil, message: String? = nil, mac: String? = "MacBook", verb: ChannelVerb = .terminalShow
     ) -> String? {
         ChannelAnswer(id: nil, status: status, field: field, message: message, mac: mac).problem(verb: verb)
     }
@@ -239,7 +239,7 @@ nonisolated struct ChannelAnswerTests {
         #expect(problem(.busy)
             == "Another request from this terminal is waiting for the user. This one wasn't shown.")
         #expect(problem(.unsupported)
-            == "Batty on MacBook doesn't support `project create` from a remote terminal.")
+            == "Batty on MacBook doesn't support `terminal show` from a remote terminal.")
         #expect(problem(.failed) == "Batty on MacBook couldn't do it.")
         #expect(problem(.failed, message: "The disk is full.") == "Batty on MacBook couldn't do it: The disk is full.")
         #expect(problem(ChannelStatus(rawValue: "later"))
@@ -293,7 +293,7 @@ nonisolated struct ChannelAnswerTests {
             return answer
         }
 
-        let hello = try answer(#""status":"ok","result":{"verbs":[{"verb":"hello","asks":false},{"verb":"id","asks":false},{"verb":"list","asks":false},{"verb":"session.info","asks":false},{"verb":"notify","asks":false},{"verb":"project.create","asks":true}]}"#)
+        let hello = try answer(#""status":"ok","result":{"verbs":[{"verb":"hello","asks":false},{"verb":"id","asks":false},{"verb":"list","asks":false},{"verb":"session.info","asks":false},{"verb":"notify","asks":false},{"verb":"project.create","asks":false}]}"#)
         #expect(hello.result(as: ChannelHello.self) == Self.hello)
 
         let list = try answer(#""status":"ok","result":{"id":"\#(session)","name":"Help Desk","color":"teal","symbol":"server","project":"FamilyHelpDesk","panes":[{"id":"\#(pane)","kind":"terminal","isHidden":false,"otherTabs":2,"tabs":[{"id":"\#(tab)","title":"claude - fix the login form","isActive":true,"workingDirectory":"/Users/brennan/Developer/FamilyHelpDesk"}]}]}"#)

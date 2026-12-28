@@ -7,8 +7,8 @@ import Foundation
 import GatewayProtocol
 import Testing
 
-/// `project.create` and `project.edit` from a remote Tab, answered through a real Project Editor
-/// model without a window. The requesting Tab's Session isn't the selected one.
+/// `project.create` and `project.edit` from a remote Tab, saved in a real Projects file. The
+/// requesting Tab's Session isn't the selected one.
 @MainActor
 final class ProgramProjectFixture {
     let world: ProjectBackgroundFixture
@@ -17,8 +17,7 @@ final class ProgramProjectFixture {
     let mine: SessionRuntime
     let other: SessionRuntime
     let store: AppStateStore
-    let model: ProjectEditorViewModel
-    private let shown = AsyncMailbox<Bool>()
+    /// Drafts handed to the Project Editor, which must never happen.
     private(set) var shownCount = 0
 
     var projects: [Project] { store.projectStore.projects }
@@ -46,14 +45,9 @@ final class ProgramProjectFixture {
         store.remoteServerDirectory = directory
         store.windows[0].selectedSessionID = other.id
         f.dress(mine, in: store)
-        model = ProjectEditorViewModel(
-            store: store.projectStore, backgrounds: store.projectBackgrounds, featureFlags: store.featureFlags,
-            remoteServers: { [store] in store.remoteServerDirectory.servers }, remoteGateOpen: { true })
-        ProjectEditorWindowController.connectSaves(of: model, to: store)
-        store.showProgramDraft = { [unowned self] _, draft, review in
+        store.showProgramDraft = { [unowned self] _, _, review in
             shownCount += 1
-            model.requestNavigation(.newDraft(draft, review: review))
-            shown.put(true)
+            review.end(.closed)
         }
         if live != nil { store.wireProgramRequests(tab) }
     }
@@ -81,29 +75,39 @@ final class ProgramProjectFixture {
     func send(_ verb: ChannelVerb, _ args: [String: ChannelJSON]) throws {
         let args = verb == .projectCreate ? args.merging(["from-session": .bool(true)]) { $1 } : args
         try f.send(verb, args, from: tab, to: store)
+        #expect(try f.offers(tab).offer == nil && !f.offers(tab).isBusy)
     }
 
-    func question() throws -> RemoteRequestQuestion { try #require(try f.question(tab)) }
-
-    /// Clicks **Review…** and gives the draft once the editor has it.
+    /// Sends a request and gives its answer, which comes without a question and without the editor.
     @discardableResult
-    func review() async throws -> ProjectDraft {
-        while !shown.buffered.isEmpty { _ = await shown.next() }
-        try f.allow(tab)
-        return try await nextDraft()
+    func answer(_ verb: ChannelVerb, _ args: [String: ChannelJSON]) async throws -> (status: ChannelStatus, project: ChannelProject?, answer: ChannelAnswer) {
+        let answer = try await f.answer(after: { try send(verb, args) })
+        #expect(shownCount == 0)
+        #expect(tab.remote?.notice == nil && store.bellFeed.entries.isEmpty)
+        return (answer.status, answer.result(as: ChannelProject.self), answer)
     }
 
-    /// The next draft that the editor gets.
-    func nextDraft() async throws -> ProjectDraft {
-        try #require(await shown.next() == true)
-        return try #require(model.draft)
+    static let orbit: [String: ChannelJSON] = [
+        "background-set": .string("Deep Space"), "background-image": .string("Orbit at Sunrise"), "opacity": .int(60),
+    ]
+    static let orbitURL = URL(string: "https://batty.sstools.co/backgrounds/orbit.png")!
+
+    /// Sends a request that names Orbit at Sunrise, does `meanwhile` while it downloads, and gives
+    /// the answer.
+    func whileDownloading(
+        _ verb: ChannelVerb, _ args: [String: ChannelJSON] = [:], _ meanwhile: () throws -> Void
+    ) async throws -> ChannelAnswer {
+        try await world.loadBuiltInPictures(into: store.backgroundImages.hosted, downloading: [])
+        world.catalogFetcher.hold(Self.orbitURL)
+        let fetches = world.catalogFetcher.requests.count
+        try send(verb, Self.orbit.merging(args) { $1 })
+        try #require(await world.catalogFetcher.waitForRequests(fetches + 1))
+        #expect(f.answers.isEmpty)
+        try meanwhile()
+        return try await f.answer(after: { world.catalogFetcher.release(Self.orbitURL) })
     }
 
-    /// The answer to a request that has ended by now.
-    func answer() throws -> (status: ChannelStatus, project: ChannelProject?) {
-        try #require(f.answers.count == 1)
-        return (f.answers[0].status, f.answers[0].result(as: ChannelProject.self))
-    }
+    var storedBytes: Data? { try? Data(contentsOf: world.projectsFile) }
 
     func text(at index: Int = 0) -> String { String(decoding: f.bytes[index], as: UTF8.self) }
 }

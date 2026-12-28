@@ -193,20 +193,23 @@ Drop a file on a remote terminal, or copy it in Finder and press ⌘V, and Batty
 - Each server's **Requests from programs** setting in Settings → Remote Terminals chooses **Allow** (the default) or **Never**.
 - With **Allow**, a program changes its own Session at once, as from a local terminal: the Session's name, color, symbol, Theme, background, Reminder and mute, and the name of a Tab on the same server. Nothing asks you, and there is no bubble or bell.
 - It also answers at once when a program sends a notification, or wants to know which Session it is in, the titles and folders of that Session's Tabs on the same server, whether the Session has a Reminder, or which pictures Batty's own Background Sets have.
-- **Batty still asks you** before a program shows another terminal, or saves or changes a Project.
+- **A program saves its Session as a Project at once,** with `batty project create --from-session`, and changes the Project its Session belongs to with `batty project edit`. More about that below.
+- **Batty still asks you** before a program shows another terminal.
 - With **Never**, every request is declined, `batty notify` too. A program can still ring the bell or send a notification through its terminal's output, as in a local terminal.
 - **A new Pane opens at once, as from a local terminal.** When a program in a remote terminal runs `batty pane split`, a Pane with a new terminal of the same server opens beside it. It starts a shell or the program's command there, on the server, without a question, a bell or a bubble. Batty does that only for a terminal that was just started from the asking one, belongs to this Mac, and that nobody has controlled yet, and only while you control the asking terminal. Anything else it asks to show gets a question. More than 10 new Panes in a minute from one server are refused.
-- More than 60 changes in a minute from one server are refused.
-- When a program asks for something that needs your answer, a speech bubble appears on its Tab. Click it, or Control-click the Tab and choose **Review Request…**, to see exactly what it asks for. Then choose **Allow** or **Don't Allow**, or **Review…** for a Project.
+- More than 60 changes in a minute from one server are refused, and more than 10 saved Projects.
+- When a program asks for something that needs your answer, a speech bubble appears on its Tab. Click it, or Control-click the Tab and choose **Review Request…**, to see exactly what it asks for. Then choose **Allow** or **Don't Allow**.
 - Closing the question doesn't answer it: the bubble stays. After about 100 seconds the program is told you haven't decided, but you can still answer.
 - One question waits at a time per Tab, and changes to the Session don't wait for it. The question goes away if the program stops waiting, the Tab disconnects, another device takes control, or you choose **Never**. After a program takes back a question you hadn't answered, its next one has to wait 30 seconds.
 - Only the Mac that controls the terminal gets requests. A Mac that observes never does.
-- To undo a change, rename the Session or Tab, or Control-click the Session to set or reset its color, symbol, Theme and background. For a Session opened from a Project, a program changes only the open Session this way, not the Project, and it can't change the symbol.
+- To undo a change, rename the Session or Tab, or Control-click the Session to set or reset its color, symbol, Theme and background. For a Session opened from a Project, `batty session` and `batty background` change only the open Session, not the Project, and can't change the symbol.
 - It sees the name, color and symbol of its Session only if you chose them. If they come from a Project, only the server that the Project opens on sees them.
 - It can see the names of the pictures in Batty's Background Sets, and Batty's descriptions of them, once you have opened Background Sets, and use one. If it isn't on this Mac yet, Batty downloads it at once from batty.sstools.co. It never sees My Images or pictures from catalogs you added, or which pictures you have downloaded.
-- It can ask to save its Session as a Project, or to change the Project its Session belongs to. The button is then **Review…**, which opens the Project Editor with everything filled in. Nothing is saved until you click **Save** there. Closing the editor declines.
-- For a Project, Batty downloads the picture after you click **Review…** and then opens the editor. Until you have opened Background Sets once, it leaves the picture out.
-- It can't give a Project commands, a layout of its own or a folder on this Mac, and can't make it open on this Mac. You can do all of that in the Project Editor.
+- A Project that a program saves opens on that server and names no folder on this Mac. The Session belongs to it from then on, so new Tabs in it open on the server. With **Shared** it also goes to your other Macs. If a Project has that name already, or the picture can't be loaded, nothing is saved.
+- A program changes only the Project its own Session belongs to, and every open Session of that Project shows the change. It can change the server's folder, or save the Session's layout in the Project, only if the Project opens on that server already.
+- It can't give a Project commands, a layout of its own or a folder on this Mac, and can't make it open on this Mac. You can do all of that in the Project Editor. Startup commands that a Tab already has from a Project are saved with the Session, but Batty asks you before it runs them in a new or changed Project.
+- If the Session also has Tabs of this Mac or of another server, or a startup command would be lost, nothing is saved. Then use **Projects › Save Session as Project…**.
+- To undo what a program saved, change or delete the Project in **File › Open Project › Projects…**. A layout that `batty project edit --from-session` replaced can't be brought back.
 - Nothing it changes in a Session is remembered for a folder on this Mac.
 - A program can set or cancel the Reminder of its Session. A new one replaces the one you set, and the old text is gone. Times are your Mac's. "In 30 minutes" counts from the request. When the Reminder comes due, the notification says that a program on that server set it.
 - It can see whether its Session has a Reminder and when it is due, but never what you wrote.
@@ -310,7 +313,7 @@ These exit codes have a meaning of their own in a remote terminal:
 | Code | Meaning |
 |---|---|
 | 3 | No Batty controls the terminal, or Belfry isn't answering. |
-| 4 | You declined, or closed the Project Editor without saving, or your Batty refused or couldn't do it. For the `pane` commands also: no such Pane was opened from this terminal. |
+| 4 | You declined, or your Batty refused or couldn't do it. For the `pane` commands also: no such Pane was opened from this terminal. |
 | 5 | No answer came. The message says whether it may have been done. |
 | 11 | Another request is waiting, or there were too many. |
 | 12 | You haven't decided yet. You still can. |

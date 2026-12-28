@@ -95,7 +95,7 @@ private struct AskingCommand: ParsableCommand {}
 extension AskingCommand: ChannelCommand {
     nonisolated var wantsJSON: Bool { false }
     nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
-        (.projectCreate, ["from-session": .bool(true)])
+        (.terminalShow, ["ids": .array([.string("t1")])])
     }
 
     nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? { ["saved"] }

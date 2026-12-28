@@ -97,7 +97,7 @@ public nonisolated enum AgentContextNote {
                 : "`\(cliName)` can't reach the user's Batty from here, so most of its commands are refused; `\(cliName) capabilities` says which.")
                 + " `\(cliName) server` uses \(app) on \(host), if it runs there: only when the user asks for that.",
             hasChannel
-                ? "To save this Session as a Project, use `\(cliName) project create --from-session`; the user saves it in the Project Editor."
+                ? "To save this Session as a Project, use `\(cliName) project create --from-session`. It is saved at once."
                 : "To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Server and Open on set to \(host).",
             "\(hasChannel ? "" : "But ")`\(cliName) notify` reaches the user's Mac.",
             "`belfry context` (`belfry-beta context` for Belfry Beta) says what you can do in this terminal, if that CLI is installed.",

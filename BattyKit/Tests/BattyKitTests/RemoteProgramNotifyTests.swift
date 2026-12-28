@@ -259,6 +259,7 @@ struct RemoteProgramNotifyTests {
             store.receiveProgramRequest(.success(request), from: tab.id, policy: .allow, requester: nil, mac: "Test MacBook") { sent = $0 }
             return try sent.map { try ChannelAnswer.decode($0) }
         }
+        store.programChangePreparer = ProgramChangeFixture.renaming(store)
         #expect(try receive(.projectCreate, ProgramChangeFixture.asking()) == nil)
         #expect(tab.remote?.requestOffers.isBusy == true)
         #expect(try reply(receive(.notify, ["title": .string("Done")])).result == .recorded)

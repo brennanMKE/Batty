@@ -313,6 +313,8 @@ public final class AppStateStore {
     @ObservationIgnored var recentProgramSplits: [String: [Duration]] = [:]
     /// When programs of each server, by pin, changed something without a question. On the clock's uptime.
     @ObservationIgnored var recentProgramChanges: [String: [Duration]] = [:]
+    /// The ones among them that saved a Project, or tried to.
+    @ObservationIgnored var recentProgramProjectSaves: [String: [Duration]] = [:]
     /// Tests swap in changes of their own; nil in the app.
     @ObservationIgnored var programChangePreparer: ProgramChangePreparer?
     /// The latest Project rename's tag upkeep on remote terminals; each waits for

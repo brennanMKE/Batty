@@ -95,8 +95,9 @@ extension AppStateStore {
         }
     }
 
-    /// Takes a request that arrived on `tabID`'s stream. An Edit verb is done at once. One that
-    /// needs the user's agreement is offered on that Tab, and everything else is answered at once.
+    /// Takes a request that arrived on `tabID`'s stream. An Edit verb is done at once, unless its
+    /// preparation says that the user has to agree, which none does. Then it is offered on that
+    /// Tab. Everything else is answered at once.
     /// `answer` runs at most once, and never when nothing may be sent; the bridge may have answered
     /// by then. `key` is what `cancelProgramRequest` names it by; without one, the request's own
     /// id. Event-origin only.
@@ -146,11 +147,6 @@ extension AppStateStore {
             return askToShow(show, requestID: key ?? validated.id, requester: requester, at: location, answer: { pass($0) })
         }
 
-        // Before anything else is looked at. Otherwise a program could try values while a question
-        // is open, and learn from the answers which one is set. Without a question, a wrong guess
-        // changes the value.
-        if decision == .ask, let reply = remote.requestOffers.refusalToAsk { return pass(reply) }
-
         let prepare = prepare ?? programChangePreparer ?? { [weak self] action, location in
             self?.prepareProgramChange(action, at: location) ?? .unsupported
         }
@@ -161,13 +157,16 @@ extension AppStateStore {
         case .unchanged(let result): return send(.ok, result: result)
         case .failed(let why): return send(.failed, message: why)
         case .perform(let perform) where decision == .perform:
-            if let seconds = admitProgramChange(pin: remote.server.pin, clock: remote.requestOffers.clock) {
-                return send(.failed, message: "too many changes from this server; try again in \(seconds) s")
+            if let seconds = admitProgramChange(verb, pin: remote.server.pin, clock: remote.requestOffers.clock) {
+                let what = verb.savesProject ? "Projects saved" : "changes"
+                return send(.failed, message: "too many \(what) from this server; try again in \(seconds) s")
             }
             return perform { pass(.outcome($0)) }
-        case .change(let prepared) where decision == .ask: change = prepared
-        // So that no verb loses its question by mistake.
-        case .perform, .change: return send(.unsupported)
+        case .change(let prepared):
+            if let reply = remote.requestOffers.refusalToAsk { return pass(reply) }
+            change = prepared
+        // So that no verb that asks is done without a question by mistake.
+        case .perform: return send(.unsupported)
         }
 
         // Every way of closing a Tab releases its terminal view, so no answer outlives it.
@@ -206,14 +205,23 @@ extension AppStateStore {
     static let programChangeLimit = 60
     static let programChangeWindow = Duration.seconds(60)
 
+    /// Inside the limit above: each one writes the Projects file, and can sync.
+    static let programProjectSaveLimit = 10
+
     /// Counts a change without a question, or returns the seconds until the server may make one.
-    private func admitProgramChange(pin: String, clock: any SchedulingClock) -> Int? {
+    private func admitProgramChange(_ verb: ChannelVerb, pin: String, clock: any SchedulingClock) -> Int? {
         let now = clock.uptime
-        let recent = recentProgramChanges[pin, default: []].filter { now - $0 < Self.programChangeWindow }
-        guard recent.count < Self.programChangeLimit else {
-            return Int(((Self.programChangeWindow - (now - recent[0])) / .seconds(1)).rounded(.up))
+        func recent(_ times: [Duration]?) -> [Duration] { (times ?? []).filter { now - $0 < Self.programChangeWindow } }
+        /// Until there is room for one more.
+        func wait(_ recent: [Duration], limit: Int) -> Duration? {
+            recent.count < limit ? nil : Self.programChangeWindow - (now - recent[recent.count - limit])
         }
-        recentProgramChanges[pin] = recent + [now]
+        let changes = recent(recentProgramChanges[pin])
+        let saves = recent(recentProgramProjectSaves[pin])
+        let waits = [wait(changes, limit: Self.programChangeLimit), verb.savesProject ? wait(saves, limit: Self.programProjectSaveLimit) : nil]
+        if let longest = waits.compactMap(\.self).max() { return Int((longest / .seconds(1)).rounded(.up)) }
+        recentProgramChanges[pin] = changes + [now]
+        if verb.savesProject { recentProgramProjectSaves[pin] = saves + [now] }
         return nil
     }
 

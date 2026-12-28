@@ -313,14 +313,9 @@ last_request() { /usr/bin/python3 -I -c 'import json, sys
 try: print(json.load(open(sys.argv[1]))["clientRequests"]["requests"][-1]["id"])
 except Exception: print("")' "$D/$1.json"; }
 
-# ask <name> [<batty args...>]: a question, left open; without arguments a Project with
-# every option. Returns once the app has it, or has answered it already, which the
-# checker then says.
-PROJECT="Remote Loop Project"
-ask() {
-  ask_for "$1" project create --from-session --name "$PROJECT" --color amber --symbol-name envelope.fill \
-    --background-set "Deep Space" --background-image "Orbit at Sunrise" --opacity 60 --shared --json
-}
+# ask <name>: a question, left open: may $child be shown? Returns once the app has it, or
+# has answered it already, which the checker then says.
+ask() { ask_for "$1" terminal show "$child" --reason "Remote loop reason" --json; }
 ask_for() {  # ask_for <name> <batty args...>: the same for any question
   local name=$1; shift
   record_belfry "$name-before" info "$term" --json
@@ -712,6 +707,45 @@ changes() {
   record close-front tab close --tab "$front_tab" --json
 }
 
+# The asking Session saved as a Project, at once (#1339). Batty Beta never opens it, so nothing
+# starts. Its folder on the server is the run's own, so the runner takes it away at the end, as
+# every Project of the loop (`remote-loop-helper.py projects`).
+project_saved_at_once() {
+  local folder=$dir/work
+  # The Session still has a Tab of this Mac, whose place would have to be guessed.
+  edit unclear project create --from-session --name "$project" || return 0
+  record close-front tab close --tab "$front_tab" --json
+  edit created project create --from-session --name "$project" --remote "test-loop-$(state kind)" --remote-root "$folder" --opens-on remote --color amber --symbol-name envelope.fill || return 0
+  record projects-created project list --json
+  edit taken project create --from-session --name "${(U)project}" || return 0
+  edit edited project edit "$project" --color teal || return 0
+  # Asked for once more, `changed` false says that it is set.
+  edit edited-again project edit "$project" --color teal || return 0
+  edit stranger project edit "$project of somebody else" --color red || return 0
+}
+project_save() {
+  local one
+  session_in_front
+  new_terminal "saving-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  wait_mine 20 mine
+  session=$(field open sessionID)
+  project="Remote Loop save $EPOCHSECONDS"
+  record before list --json
+  for one in $(/usr/bin/python3 -I "$HELPER" session-tabs "$D/before.json" "$session"); do
+    /usr/bin/grep -qxF "$one" "$OPENED" || err "refusing: the terminal's Session has a Tab that the loop didn't open"
+  done
+  print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"frontTab\": \"$front_tab\", \"session\": \"$session\", \"project\": \"$project\", \"folder\": \"$dir/work\"}" > "$D/ids.json"
+  record projects-before project list --json
+  record bells-before bell list --json
+  project_saved_at_once
+  record projects-after project list --json
+  record_belfry server info "$term" --json
+  record after list --json
+  record bells bell list --json
+  record close tab close --tab "$tab" --json
+  drop_terminal
+}
+
 # A question that is open when the Tab is shown for the first time stays open. In a
 # terminal of its own, so that no other scenario meets what the question leaves.
 unshown_question() {
@@ -720,13 +754,15 @@ unshown_question() {
   wait_mine 20 mine
   say "$dir" 2
   wait_screen started "$tab" "$dir"
+  make_child unseen-child || return 0
   unshown_front
   quit_app
   mark
   open_real
   # Without control nobody would hear a question, and that is the result.
-  unshown_until 30 server-after "d.get('controller')" record_belfry info "$term" --json || { record after list --json; unshown_show; record close tab close --tab "$tab" --json; drop_terminal; return 0; }
+  unshown_until 30 server-after "d.get('controller')" record_belfry info "$term" --json || { record after list --json; unshown_show; record close tab close --tab "$tab" --json; drop_child; drop_terminal; return 0; }
   record after list --json
+  WANT=$child wait_json 30 "Batty Beta lists the other terminal again" listed-again "t(want)" remote list --json
   ask question
   say "$dir" 1
   question_open second
@@ -745,6 +781,8 @@ unshown_question() {
   answered 30 question
   record_belfry question-server info "$term" --json
   record end list --json
+  record end-remote remote list --json
+  drop_child
   drop_terminal
 }
 
@@ -1338,8 +1376,9 @@ project_server_restart() {
 }
 
 project_scenario() {
-  local holding project project_id project_dir session one pid what holder n held free tab
+  local holding project project_id project_dir session one pid what holder n held free tab front_tab
   case "$1" in
+  project-save) project_save ;;
   project-start)
     project_new start "$PROJECT_TABS"
     record before list --json
@@ -1865,8 +1904,8 @@ print(next(w["selectedSessionID"] for w in json.load(open(sys.argv[1]))["windows
   ask-dropped)
     new_terminal "dropped-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
     wait_mine 20 mine
+    make_child dropped-child || return 0
     record before list --json
-    record projects-before project list --json
     # 1. The connection drops while the question is open.
     ask dropped
     question_open dropped-second
@@ -1893,13 +1932,14 @@ print(next(w["selectedSessionID"] for w in json.load(open(sys.argv[1]))["windows
     record_belfry frozen-server info "$term" --json
     wait_detached left
     record after list --json
-    record projects-after project list --json
+    record after-remote remote list --json
+    drop_child
     drop_terminal ;;
   ask-unanswered)
     new_terminal "unanswered-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
     wait_mine 20 mine
+    make_child unanswered-child || return 0
     record before list --json
-    record projects-before project list --json
     ask question
     question_open second
     answered 150 question
@@ -1921,7 +1961,8 @@ print(next(w["selectedSessionID"] for w in json.load(open(sys.argv[1]))["windows
     answered 30 fresh
     record_belfry fresh-server info "$term" --json
     record after list --json
-    record projects-after project list --json
+    record after-remote remote list --json
+    drop_child
     drop_terminal ;;
   no-client)
     new_terminal "shown-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"

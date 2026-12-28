@@ -61,10 +61,6 @@ extension AppStateStore {
         let field: String
     }
 
-    private static let automaticSuffix = String(localized: "(automatic)", comment: "After a name or color that Batty chose itself")
-
-    private static func automatic(_ value: String) -> String { "\(value) \(automaticSuffix)" }
-
     // MARK: - Session
 
     /// Checks what only the app knows: the Project, SF Symbols and Themes. `themes` holds only the
@@ -153,30 +149,6 @@ extension AppStateStore {
         let theme: Setting<ThemePair> = session.themeOverride.map { .set($0) } ?? .cleared
         if change.theme == theme { change.theme = nil }
         return change
-    }
-
-    /// For the question of `project edit`. One row when both appearances change in the same way. An
-    /// unset slot shows the Theme from Settings that it follows.
-    func themeRows(from current: ThemePair?, to planned: ThemePair?) -> [RemoteRequestQuestion.Row] {
-        func row(_ label: String, isDark: Bool) -> RemoteRequestQuestion.Row? {
-            let own = current?.name(isDark: isDark)
-            guard own != planned?.name(isDark: isDark) else { return nil }
-            let (before, after) = (shownTheme(current, isDark: isDark), shownTheme(planned, isDark: isDark))
-            // Clearing a Theme that this version doesn't have changes no color: name what goes away.
-            return .init(label: label, before: before == after ? own ?? "" : before, after: after)
-        }
-        let dark = row(String(localized: "Dark Theme"), isDark: true)
-        let light = row(String(localized: "Light Theme"), isDark: false)
-        if let dark, let light, dark.before == light.before, dark.after == light.after {
-            return [.init(label: String(localized: "Theme"), before: dark.before, after: dark.after)]
-        }
-        return [dark, light].compactMap(\.self)
-    }
-
-    private func shownTheme(_ pair: ThemePair?, isDark: Bool) -> String {
-        if let own = ThemePreference.overrideTheme(pair, isDark: isDark) { return own.name }
-        let followed = ThemePreference.storedTheme(isDark: isDark, defaults: preferences)?.name
-        return Self.automatic(followed ?? String(localized: "Default", comment: "The Theme when none is chosen in Settings"))
     }
 
     private func apply(_ change: SessionChange, toSessionID id: UUID) -> Bool {
