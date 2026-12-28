@@ -475,13 +475,13 @@ final class ProjectEditorViewModel {
     var selectedPane: ProjectPane? { panes.indices.contains(selectedSlot) ? panes[selectedSlot] : nil }
 
     /// The kind the editor shows for `pane`: a stored kind this build doesn't offer (a Logs Pane
-    /// with the `remoteViews` flag off) shows as `.unavailable`, kept as is, as the Session builds it.
+    /// with the `remoteViews` flag off, or a Storage Pane without `storageView`) shows as `.unavailable`, kept as is, as the Session builds it.
     func editorKind(of pane: ProjectPane) -> PaneContentKind {
         Self.editorKind(pane.kind, flags: featureFlags)
     }
 
     static func editorKind(_ kind: PaneContentKind, flags: FeatureFlags) -> PaneContentKind {
-        kind == .logs && !PaneContentKind.logs.isOffered(flags: flags) ? .unavailable : kind
+        kind.isOffered(flags: flags) ? kind : .unavailable
     }
     var selectedPosition: String {
         slotFrames.indices.contains(selectedSlot)
@@ -1433,7 +1433,7 @@ final class ProjectEditorViewModel {
             }
         case .gitStatus:
             return !["", "."].contains((pane.repositoryPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
-        case .processStatus, .systemMetrics, .lmStudioDashboard, .logs, .unavailable:
+        case .processStatus, .systemMetrics, .lmStudioDashboard, .logs, .storage, .unavailable:
             return true
         }
     }

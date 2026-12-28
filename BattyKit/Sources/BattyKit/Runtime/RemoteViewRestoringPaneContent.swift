@@ -69,8 +69,8 @@ public final class RemoteViewRestoringPaneContent: PaneContentLifecycle {
             return content
         case .logs(let settings):
             return LogsPaneContent(settings: settings, server: server, data: data, capabilities: capabilities)
-        case .lmStudioDashboard, .unavailable:
-            // A record of either is never read (`HostLayoutSnapshot.RemoteView.kinds`).
+        case .lmStudioDashboard, .storage, .unavailable:
+            // A record of any of them is never read (`HostLayoutSnapshot.RemoteView.kinds`).
             return RemoteViewUnavailablePaneContent(kind: restored.record.kind, server: server)
         }
     }

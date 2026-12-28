@@ -7,6 +7,12 @@ import Testing
 
 @MainActor
 struct ProjectTests {
+    @Test func aStorageSlotRoundTrips() throws {
+        let data = try ProjectsFile.encoder.encode(ProjectPane(kind: .storage))
+        #expect(String(decoding: data, as: UTF8.self).contains("\"storage\""))
+        #expect(try ProjectsFile.decoder.decode(ProjectPane.self, from: data) == ProjectPane(kind: .storage))
+    }
+
     private func roundTrip(_ project: Project) throws -> Project {
         let data = try ProjectsFile.encoder.encode(project)
         return try ProjectsFile.decoder.decode(Project.self, from: data)

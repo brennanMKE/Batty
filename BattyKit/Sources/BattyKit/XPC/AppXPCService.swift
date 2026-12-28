@@ -859,7 +859,7 @@ nonisolated final class AppXPCService: NSObject, AppServiceProtocol, Sendable {
     }
 
     /// `.unavailable` stands in only for a stored kind this build doesn't
-    /// know, and a flagged kind (`.logs`) is unknown with its flag off; no
+    /// know, and a flagged kind (`.logs`, `.storage`) is unknown with its flag off; no
     /// request can create either. This also covers a Beta `batty` talking to
     /// a Prod app.
     static func unavailableKindRefusal(_ kind: PaneContentKind, flags: FeatureFlags) -> String? {

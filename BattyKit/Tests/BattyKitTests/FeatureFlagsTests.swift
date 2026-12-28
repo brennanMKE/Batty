@@ -32,6 +32,13 @@ struct FeatureFlagsTests {
         #expect(FeatureFlags.current == .shipping(.prod))
     }
 
+    @Test func storageViewOnInBetaOnly() {
+        #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: [:]).storageView)
+        #expect(!FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:]).storageView)
+        #expect(!FeatureFlags.resolved(bundleIdentifier: "com.example.other", environment: [:]).storageView)
+        #expect(!FeatureFlags.current.storageView)
+    }
+
     @Test func remoteTerminalsOnInBothVariants() {
         #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: [:]).remoteTerminals)
         #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:]).remoteTerminals)

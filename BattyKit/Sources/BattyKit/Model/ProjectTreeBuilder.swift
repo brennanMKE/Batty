@@ -209,7 +209,7 @@ enum ProjectTreeBuilder {
             case .processStatus: .processStatus(target: nil, pinnedIdentity: nil)
             case .systemMetrics: .systemMetrics(sort: .default)
             case .logs: slot.stored.map { .logs(logsSettings($0)) }
-            case .terminal, .lmStudioDashboard, .unavailable: nil
+            case .terminal, .lmStudioDashboard, .storage, .unavailable: nil
             }
         }
 
@@ -249,6 +249,11 @@ enum ProjectTreeBuilder {
                     return Slot(kind: .unavailable, tabs: nil, path: nil, stored: pane)
                 }
                 return Slot(kind: .logs, tabs: nil, path: nil, stored: pane, server: remoteViews?.server)
+            case .storage:
+                guard PaneContentKind.storage.isOffered(flags: flags) else {
+                    return Slot(kind: .unavailable, tabs: nil, path: nil, stored: pane)
+                }
+                return Slot(kind: .storage, tabs: nil, path: nil)
             case .unavailable:
                 return Slot(kind: .unavailable, tabs: nil, path: nil, stored: pane)
             }
@@ -293,8 +298,8 @@ enum ProjectTreeBuilder {
                         return SystemMetricsPaneContent(server: server, data: remoteViews.data)
                     case .logs(let settings):
                         return LogsPaneContent(settings: settings, server: server, data: remoteViews.data, capabilities: remoteViews.capabilities)
-                    case .lmStudioDashboard, .unavailable:
-                        // `remoteSpec(for:)` gives neither.
+                    case .lmStudioDashboard, .storage, .unavailable:
+                        // `remoteSpec(for:)` gives none of them.
                         return nil
                     }
                 }

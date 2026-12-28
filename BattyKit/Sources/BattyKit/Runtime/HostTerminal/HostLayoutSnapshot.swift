@@ -32,7 +32,7 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// the remote copy but not `remoteView` drops such a Pane rather than
 /// rebuilding it as a view of this Mac.
 ///
-/// An LM Studio Dashboard and a Pane of a kind this Batty doesn't know or
+/// An LM Studio Dashboard, a Storage Pane and a Pane of a kind this Batty doesn't know or
 /// offer (#1223) go only in a fourth copy, `windowsWithAllPanes`, written only
 /// when it differs. A build without it drops a Session from the remote copy
 /// when it finds a Pane there that it can neither build nor hold back, and with
@@ -238,7 +238,7 @@ public nonisolated struct HostLayoutSnapshot: Codable, Sendable, Equatable {
 
     static func standsAlone(_ kind: PaneContentKind) -> Bool {
         switch kind {
-        case .lmStudioDashboard, .unavailable: false
+        case .lmStudioDashboard, .storage, .unavailable: false
         case .terminal, .gitStatus, .processStatus, .systemMetrics, .logs: true
         }
     }
@@ -1283,7 +1283,7 @@ extension HostLayoutSnapshot {
                 logsPredicate: settings.isPredicateBlank ? nil : settings.predicate,
                 logsLevel: settings.level == .default ? nil : settings.level.rawValue
             )
-        case .lmStudioDashboard:
+        case .lmStudioDashboard, .storage:
             return include.all ? viewPane(pane) : nil
         case .unavailable:
             guard include.all, let text = (pane.content as? UnavailableViewPaneContent)?.storedText else { return nil }
@@ -1413,8 +1413,8 @@ extension HostLayoutSnapshot {
                 self.init(metrics: sort, showsAllProcesses: showsAllProcesses)
             case .logs(let settings):
                 self.init(logs: settings)
-            case .lmStudioDashboard, .unavailable:
-                // `RemoteView.kinds` has neither.
+            case .lmStudioDashboard, .storage, .unavailable:
+                // `RemoteView.kinds` has none of them.
                 self.init()
             }
         }
@@ -1882,6 +1882,7 @@ enum HostLayoutRestorer {
         case systemMetrics(sort: ProcessRowSort, showsAllProcesses: Bool = false)
         case logs(LogsStreamSettings)
         case lmStudioDashboard
+        case storage
         /// The stored Pane of a kind this build doesn't know or offer.
         case unavailable(ProjectPane)
     }
@@ -1902,6 +1903,8 @@ enum HostLayoutRestorer {
             return LogsPaneContent(settings: settings)
         case .lmStudioDashboard:
             return PaneRuntime.makeContent(for: .lmStudioDashboard)
+        case .storage:
+            return PaneRuntime.makeContent(for: .storage)
         case .unavailable(let stored):
             return UnavailableViewPaneContent(storedPane: stored)
         }
@@ -2080,7 +2083,7 @@ enum HostLayoutRestorer {
     }
 
     /// The view kinds a restore rebuilds; a nil kind is a terminal Pane. A
-    /// Logs Pane is rebuilt only in a build that offers the kind.
+    /// Logs or Storage Pane is rebuilt only in a build that offers the kind.
     private static func viewKind(_ pane: HostLayoutSnapshot.Pane, flags: FeatureFlags) -> PaneContentKind? {
         guard let raw = pane.kind, let kind = PaneContentKind(rawValue: raw), isRestorable(kind, flags: flags) else { return nil }
         return kind
@@ -2089,7 +2092,7 @@ enum HostLayoutRestorer {
     private static func isRestorable(_ kind: PaneContentKind, flags: FeatureFlags) -> Bool {
         switch kind {
         case .gitStatus, .processStatus, .systemMetrics, .lmStudioDashboard, .unavailable: true
-        case .logs: kind.isOffered(flags: flags)
+        case .logs, .storage: kind.isOffered(flags: flags)
         case .terminal: false
         }
     }
@@ -2115,6 +2118,7 @@ enum HostLayoutRestorer {
             level: pane.logsLevel.flatMap(LogsQueryLevel.init(rawValue:)) ?? .default
         ))
         case .lmStudioDashboard: .lmStudioDashboard
+        case .storage: .storage
         case .unavailable: pane.unavailablePane.map { .unavailable($0) }
         case .terminal: nil
         }

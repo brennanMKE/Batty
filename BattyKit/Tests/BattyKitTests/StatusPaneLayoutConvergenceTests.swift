@@ -186,6 +186,39 @@ struct StatusPaneLayoutConvergenceTests {
         )
     }
 
+    /// Each tick changes the texts and the mark, and brings a volume or takes it away.
+    private func storageFixture() -> StatusFixture {
+        let source = FakeStorageSource()
+        let content = StoragePaneContent(source: source)
+        let pane = PaneRuntime(kind: .storage, contentFactory: { _ in content })
+        let tree = SplitTree(root: .leaf(pane))
+        var sample = 0
+        let tick = { @MainActor in
+            sample += 1
+            func volume(_ name: String, _ kind: StorageVolumeKind, free: Int64, important: Int64? = nil, state: StorageVolumeState = .ok) -> StorageVolume {
+                StorageVolume(name: name, mountPath: "/Volumes/\(name)", fileSystem: "APFS", kind: kind, bus: "USB", containerID: "disk3", isEjectable: true,
+                              totalBytes: 1_000_000_000_000, freeBytes: free, importantBytes: important, state: state)
+            }
+            var volumes = [
+                volume("Macintosh HD", .internal, free: 40_000_000_000 * Int64(sample % 4 + 1), important: 300_000_000_000),
+                volume("A disk with a rather long name", .external, free: 700_000_000_000),
+            ]
+            if sample.isMultiple(of: 2) { volumes.append(volume("Share", .network, free: 0, state: .notResponding)) }
+            source.deliver(StorageSnapshot(volumes: volumes, sampledAt: Date(timeIntervalSince1970: Double(sample))))
+        }
+        tick()
+        return StatusFixture(
+            name: "Storage",
+            view: AnyView(SplitContainerView(tree: tree).environment(\.windowID, WindowID())),
+            tick: tick,
+            ready: { content.snapshot.sampledAt != nil },
+            tearDown: {
+                content.tearDown()
+                self.releaseTerminals(of: pane)
+            }
+        )
+    }
+
     private func gitStatusContent() -> GitStatusPaneContent {
         GitStatusPaneContent(
             directoryPath: "/tmp/example-repo",
@@ -342,6 +375,10 @@ struct StatusPaneLayoutConvergenceTests {
 
     @Test func lmStudioDashboardPaneConverges() async {
         await sweep(lmStudioFixture(), widths: Self.widths)
+    }
+
+    @Test func storagePaneConverges() async {
+        await sweep(storageFixture(), widths: Self.widths)
     }
 
     @Test func gitStatusPaneConverges() async {

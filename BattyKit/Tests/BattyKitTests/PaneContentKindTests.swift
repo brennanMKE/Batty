@@ -32,6 +32,7 @@ struct PaneContentKindTests {
             "lm-studio-dashboard",
             "system-metrics",
             "logs",
+            "storage",
             "unavailable",
         ])
     }
@@ -48,19 +49,26 @@ struct PaneContentKindTests {
 
     private static let flagsOff = FeatureFlags(sharedProjectImages: false)
     private static let remoteViewsOn = FeatureFlags(sharedProjectImages: false, remoteViews: true)
+    private static let allOn = FeatureFlags(sharedProjectImages: false, remoteViews: true, storageView: true)
 
-    @Test func paneSplitAndProjectSlotKindsAreEveryKindButUnavailableWithTheFlagOn() {
+    @Test func paneSplitAndProjectSlotKindsAreEveryKindButUnavailableWithTheFlagsOn() {
         let offered = PaneContentKind.allCases.filter { $0 != .unavailable }
         #expect(offered.count == PaneContentKind.allCases.count - 1)
-        #expect(PaneContentKind.paneSplitKinds(flags: Self.remoteViewsOn) == offered)
-        #expect(PaneContentKind.projectSlotKinds(flags: Self.remoteViewsOn) == offered)
-        #expect(!PaneContentKind.unavailable.isOffered(flags: Self.remoteViewsOn))
+        #expect(PaneContentKind.paneSplitKinds(flags: Self.allOn) == offered)
+        #expect(PaneContentKind.projectSlotKinds(flags: Self.allOn) == offered)
+        #expect(!PaneContentKind.unavailable.isOffered(flags: Self.allOn))
+    }
+
+    @Test func storageIsOfferedOnlyWithItsFlag() {
+        #expect(!PaneContentKind.paneSplitKinds(flags: Self.remoteViewsOn).contains(.storage))
+        #expect(!PaneContentKind.projectSlotKinds(flags: Self.remoteViewsOn).contains(.storage))
+        #expect(PaneContentKind.storage.isOffered(flags: Self.allOn))
     }
 
     @Test func paneSplitKindsLeaveOutLogsWithTheFlagOff() {
         #expect(!PaneContentKind.paneSplitKinds(flags: Self.flagsOff).contains(.logs))
         #expect(!PaneContentKind.logs.isOffered(flags: Self.flagsOff))
-        #expect(PaneContentKind.paneSplitKinds(flags: Self.flagsOff) == PaneContentKind.allCases.filter { $0 != .unavailable && $0 != .logs })
+        #expect(PaneContentKind.paneSplitKinds(flags: Self.flagsOff) == PaneContentKind.allCases.filter { ![.unavailable, .logs, .storage].contains($0) })
     }
 
     @Test func paneSplitKindsListLogsWithTheFlagOn() {

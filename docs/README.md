@@ -147,6 +147,9 @@ top-level project documents at the repo root (`PRD.md`, `Concepts.md`,
   with real numeric temperature/fan tiles) and the two open SMC
   verification caveats shown directly in the UI. No code ships with
   either file.
+  [`design/storage-view.md`](design/storage-view.md) (#1009) is the Storage
+  view: which macOS calls give the numbers, how a share that hangs is kept
+  from blocking it, and which calls could cause a permission prompt.
   [`design/lmstudio-dashboard-view.md`](design/lmstudio-dashboard-view.md)
   (#0313 phase 1) is the fourth view in the family: live observability
   into a local LM Studio server. Its own verification spike ran directly

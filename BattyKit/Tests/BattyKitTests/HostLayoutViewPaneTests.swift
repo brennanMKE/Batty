@@ -1,6 +1,7 @@
 // HostLayoutViewPaneTests.swift
 
 @testable import BattyKit
+import BattyXPCCore
 import Foundation
 import Testing
 
@@ -338,6 +339,28 @@ struct HostLayoutViewPaneTests {
             return
         }
         #expect(ratio.value == 0.3)
+    }
+
+    /// Older builds would drop the Session over a kind they don't know, so
+    /// they must never find one.
+    @Test func aStoragePaneComesBackAndOlderCopiesDoNotHaveIt() throws {
+        let terminal = PaneRuntime(tabs: [tab()]), storage = PaneRuntime(kind: .storage, contentFactory: { _ in nil })
+        let storageOnly = SessionRuntime(title: "Alone", tree: SplitTree(root: .leaf(PaneRuntime(kind: .storage, contentFactory: { _ in nil }))))
+        #expect(!HostLayoutSnapshot.keepsSession(storageOnly))
+        let snapshot = try roundTrip([SessionRuntime(title: "Mixed", tree: split(terminal, storage)), storageOnly])
+        #expect(snapshot.windowsWithAllPanes?.first?.sessions.map { $0.layout.panes.map(\.kind) } == [[nil, "storage"]])
+        #expect(snapshot.windowsWithViews == nil && snapshot.windowsWithRemote == nil)
+        #expect(snapshot.windows.first?.sessions.first?.layout.panes.map(\.id) == [terminal.id])
+
+        func restored(_ flags: FeatureFlags, _ recorder: ViewContentRecorder) throws -> [UUID] {
+            let session = HostLayoutRestorer.makeSession(try onlySession(snapshot), isSelected: false, makeViewContent: recorder.make, flags: flags, makeTab: makeTab)
+            return try #require(session).tree.allPanes.map(\.id)
+        }
+        let on = ViewContentRecorder(), off = ViewContentRecorder()
+        #expect(try restored(FeatureFlags(sharedProjectImages: false, storageView: true), on) == [terminal.id, storage.id])
+        #expect(on.specs == [.storage])
+        #expect(try restored(FeatureFlags(sharedProjectImages: true, remoteViews: true), off) == [terminal.id])
+        #expect(off.specs.isEmpty)
     }
 
     @Test func anUnknownPaneComesBackAsItsPlaceholder() throws {

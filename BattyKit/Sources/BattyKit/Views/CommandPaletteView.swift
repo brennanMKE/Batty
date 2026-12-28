@@ -182,6 +182,10 @@ struct CommandPaletteView: View {
             store.keyWindowOrFirstRegistered()?.createPane(kind: .logs, direction: direction)
         }
 
+        cmds += StorageViewMenu.paletteCommands(flags: store.featureFlags) { direction in
+            store.keyWindowOrFirstRegistered()?.createPane(kind: .storage, direction: direction)
+        }
+
         cmds.append(PaletteCommand(
             id: "extra:markAllBellsSeen",
             title: String(localized: "Mark All Bells Read"),

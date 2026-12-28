@@ -984,6 +984,15 @@ struct ProjectEditorNavigationTests {
 
 @MainActor
 struct ProjectEditorLayoutTests {
+    @Test func aStorageSlotShowsAsUnavailableWithTheFlagOff() {
+        let off = FeatureFlags(sharedProjectImages: true, remoteViews: true)
+        #expect(ProjectEditorViewModel.editorKind(.storage, flags: off) == .unavailable)
+        #expect(ProjectEditorViewModel.editorKind(.storage, flags: FeatureFlags(sharedProjectImages: false, storageView: true)) == .storage)
+        for kind in PaneContentKind.allCases where kind != .storage {
+            #expect(ProjectEditorViewModel.editorKind(kind, flags: off) == kind)
+        }
+    }
+
     @Test(arguments: PaneLayout.allCases)
     func everyPresetCanBeChosen(layout: PaneLayout) throws {
         let fixture = try EditorFixture()
@@ -1138,6 +1147,7 @@ struct ProjectEditorLayoutTests {
     @Test func everyKindIsOfferedAndLMStudioUsesItsDisplayName() {
         #expect(PaneContentKind.projectSlotKinds(flags: FeatureFlags(sharedProjectImages: false)).count == 5)
         #expect(PaneContentKind.projectSlotKinds(flags: FeatureFlags(sharedProjectImages: false, remoteViews: true)).count == 6)
+        #expect(PaneContentKind.projectSlotKinds(flags: FeatureFlags(sharedProjectImages: false, remoteViews: true, storageView: true)).count == 7)
         #expect(PaneContentKind.lmStudioDashboard.displayName == "LM Studio Dashboard")
     }
 

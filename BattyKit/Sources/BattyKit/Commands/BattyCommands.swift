@@ -301,6 +301,18 @@ public struct BattyCommands: Commands {
     }
 
     @ViewBuilder
+    func storageMenuItem(_ direction: SplitDirection) -> some View {
+        if snapshot.showsStorage {
+            Button {
+                actionWindow?.createPane(kind: .storage, direction: direction)
+            } label: {
+                Label(PaneContentKind.storage.displayName, systemImage: StorageViewMenu.systemImage)
+            }
+            .disabled(!snapshot.hasSession)
+        }
+    }
+
+    @ViewBuilder
     func projectMenuItem(_ item: ProjectFileMenuModel.Item) -> some View {
         switch item {
         case .project(let id, let name, let symbol, let isOpen, let customSymbolName):
@@ -691,6 +703,7 @@ public struct BattyCommands: Commands {
                 .disabled(!snapshot.hasSession)
 
                 logsMenuItem(.horizontal)
+                storageMenuItem(.horizontal)
             }
 
             Divider()
@@ -756,6 +769,7 @@ public struct BattyCommands: Commands {
                 }
 
                 logsMenuItem(.horizontal)
+                storageMenuItem(.horizontal)
             } label: {
                 Label("Split Horizontally", systemImage: "rectangle.split.2x1")
             }
@@ -801,6 +815,7 @@ public struct BattyCommands: Commands {
                 .keyboardShortcut(snapshot.shortcut(for: .splitVerticalLMStudioDashboard))
 
                 logsMenuItem(.vertical)
+                storageMenuItem(.vertical)
             } label: {
                 Label("Split Vertically", systemImage: "rectangle.split.1x2")
             }

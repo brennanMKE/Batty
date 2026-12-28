@@ -956,4 +956,6 @@ was sized here, not required by `#0315`, and not performed by it either.
 
 ---
 
+**Storage (#1009).** `storage` is offered only with the `storageView` flag (`PaneContentKind.isOffered(flags:)`). `StoragePaneContent` publishes what a `StorageSource` delivers; `LocalStorageSource` reads through `FolderReads`, so a share that hangs costs only its own row, and `StorageMountWatcher` (DiskArbitration) makes it read again when a volume is mounted, ejected or renamed. Like the LM Studio Dashboard it reads only this Mac, and it is written only to the layout snapshot's fullest copy (`windowsWithAllPanes`), because an older build drops a Session in which it finds a kind it doesn't know. Design: [design/storage-view.md](design/storage-view.md).
+
 **View Panes over a Session's picture (#1241).** The shell that every non-terminal kind shares (`PaneView.nonTerminalShell`) paints a solid fill, except over a Session's background image: then the fill lets the picture through (`ViewPaneFill`; see [view-hierarchy.md](view-hierarchy.md), "A Session's picture behind its Panes"). A conformer's view must not cover it with a solid background of its own: check `\.viewShowsPicture`, as `LogsPaneView` does for its `List`.

@@ -70,7 +70,7 @@ public struct PaneView: View {
             switch pane.kind {
             case .terminal:
                 terminalBody
-            case .gitStatus, .processStatus, .lmStudioDashboard, .systemMetrics, .logs, .unavailable:
+            case .gitStatus, .processStatus, .lmStudioDashboard, .systemMetrics, .logs, .storage, .unavailable:
                 // #0314 merge: a single shared non-terminal arm for every
                 // kind — `nonTerminalContent` (below) resolves which real
                 // view (if any) to render via `pane.content`'s runtime
@@ -510,6 +510,8 @@ public struct PaneView: View {
             GitStatusPaneView(content: gitStatusContent)
         } else if let logsContent = pane.content as? LogsPaneContent {
             LogsPaneView(content: logsContent)
+        } else if let storageContent = pane.content as? StoragePaneContent {
+            StoragePaneView(content: storageContent)
         } else if let unavailable = pane.content as? RemoteViewUnavailablePaneContent {
             RemoteViewUnavailableView(content: unavailable)
         } else if let restoring = pane.content as? RemoteViewRestoringPaneContent {

@@ -41,6 +41,9 @@ public nonisolated enum PaneContentKind: String, Codable, Sendable, Hashable, Ca
     /// with the `remoteViews` flag, on in both variants since 1.6.1
     /// (`isOffered(flags:)`).
     case logs
+    /// #1009: this Mac's volumes and their space (`docs/design/storage-view.md`).
+    /// Offered only with the `storageView` flag.
+    case storage
     /// Stands in for a stored Pane kind this build doesn't know, which the
     /// Project keeps as it was read. No user or CLI can choose or create it:
     /// it is in neither `paneSplitKinds` nor `projectSlotKinds`, and the XPC
@@ -77,16 +80,19 @@ public nonisolated enum PaneContentKind: String, Codable, Sendable, Hashable, Ca
         case .lmStudioDashboard: return "LM Studio Dashboard"
         case .systemMetrics: return "System Metrics"
         case .logs: return "Logs"
+        case .storage: return "Storage"
         case .unavailable: return "Unavailable View"
         }
     }
 
     /// Whether a user, the CLI or a Project may choose this kind in a build
-    /// with `flags`: never `.unavailable`, and `.logs` only with `remoteViews`.
+    /// with `flags`: never `.unavailable`, `.logs` only with `remoteViews` and
+    /// `.storage` only with `storageView`.
     public func isOffered(flags: FeatureFlags) -> Bool {
         switch self {
         case .unavailable: return false
         case .logs: return flags.remoteViews
+        case .storage: return flags.storageView
         default: return true
         }
     }

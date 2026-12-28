@@ -218,6 +218,18 @@ struct CapabilitiesInputSchemaTests {
         #expect(onVerb.inputSchema.properties["server"] != nil)
     }
 
+    @Test func storageIsListedOnlyWithItsFlag() throws {
+        let on = FeatureFlags(sharedProjectImages: true, remoteTerminals: true, remoteViews: true, storageView: true)
+        func views(_ flags: FeatureFlags) throws -> [String] {
+            try #require(PaneSplitCommand.capabilitiesInputSchema(flags: flags).properties["view"]?.enumValues)
+        }
+        #expect(try views(on).contains("storage"))
+        #expect(try !views(Self.remoteFlagsOn).contains("storage"))
+        #expect(throws: (any Error).self) { try PaneSplitCommand.parse(["--view", "storage"]) }
+        #expect(makeProjectLayoutSchemaText(flags: on).contains(#""logs"|"storage", "tabs""#))
+        #expect(makeProjectLayoutSchemaText(flags: Self.remoteFlagsOn).contains(#""logs", "tabs""#))
+    }
+
     @Test func paneSplitViewEnumExcludesServer() throws {
         let view = try #require(PaneSplitCommand.capabilitiesInputSchema.properties["view"])
         #expect(!(view.enumValues ?? []).contains("server"))

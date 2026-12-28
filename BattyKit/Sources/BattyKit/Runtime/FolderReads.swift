@@ -24,6 +24,10 @@ final class FolderReads {
         case presence
         case links
         case identity
+        case mounts
+        case volumeSpace
+        case importantSpace
+        case diskDescriptions
     }
 
     /// How long a name waits for its folder, and how long a read runs before

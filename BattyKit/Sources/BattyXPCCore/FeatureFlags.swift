@@ -24,12 +24,17 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// has it start the Project. Batty Beta only, until the rest of running
     /// Projects (#1033) is in.
     public var projectRuns: Bool
+    /// #1009: the Storage Pane. Batty Beta only, until the release that ships
+    /// the view of this Mac deletes the flag.
+    public var storageView: Bool
 
-    public init(sharedProjectImages: Bool, remoteTerminals: Bool = false, remoteViews: Bool = false, projectRuns: Bool = false) {
+    public init(sharedProjectImages: Bool, remoteTerminals: Bool = false, remoteViews: Bool = false, projectRuns: Bool = false,
+                storageView: Bool = false) {
         self.sharedProjectImages = sharedProjectImages
         self.remoteTerminals = remoteTerminals
         self.remoteViews = remoteViews
         self.projectRuns = projectRuns
+        self.storageView = storageView
     }
 
     /// Whether the `batty remote` verbs and their MCP tools are listed. Listing
@@ -66,7 +71,8 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
 
     /// The flags each variant ships with, before the UI-test override.
     public static func shipping(_ variant: ServiceNames.Variant) -> FeatureFlags {
-        FeatureFlags(sharedProjectImages: variant == .beta, remoteTerminals: true, remoteViews: true, projectRuns: variant == .beta)
+        FeatureFlags(sharedProjectImages: variant == .beta, remoteTerminals: true, remoteViews: true, projectRuns: variant == .beta,
+                     storageView: variant == .beta)
     }
 
     /// For the `batty` CLI, a bare Mach-O with no `Info.plist`: derived from

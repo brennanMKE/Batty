@@ -235,7 +235,7 @@ struct SessionProjectCapture: Equatable {
             case .processStatus, .systemMetrics:
                 origins.views[slot] = CaptureOrigins.Place(pane.source.server)
                 return savedView(pane)
-            case .lmStudioDashboard:
+            case .lmStudioDashboard, .storage:
                 return savedView(pane)
             case .logs:
                 origins.views[slot] = CaptureOrigins.Place(pane.source.server)
@@ -330,7 +330,7 @@ struct SessionProjectCapture: Equatable {
     @MainActor
     static func savedView(_ pane: PaneRuntime, repositoryPath: String? = nil) -> ProjectPane {
         switch pane.kind {
-        case .terminal, .processStatus, .systemMetrics, .lmStudioDashboard:
+        case .terminal, .processStatus, .systemMetrics, .lmStudioDashboard, .storage:
             return ProjectPane(kind: pane.kind)
         case .gitStatus:
             return ProjectPane(kind: .gitStatus, repositoryPath: repositoryPath == "." ? nil : repositoryPath)

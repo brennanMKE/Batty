@@ -52,8 +52,8 @@ extension ShownArrangement {
         func content(_ pane: PaneRuntime) -> Content? {
             guard pane.kind == .terminal else {
                 switch pane.kind {
-                // Neither reads a server.
-                case .lmStudioDashboard, .unavailable: break
+                // None of them reads a server.
+                case .lmStudioDashboard, .storage, .unavailable: break
                 default: guard pane.source.server?.pin == pin else { return nil }
                 }
                 let repository = SessionProjectCapture.gitDirectory(of: pane).flatMap { SessionProjectCapture.remoteRelativePath(of: $0, in: folder, home: home) }

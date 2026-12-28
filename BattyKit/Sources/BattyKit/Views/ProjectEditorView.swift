@@ -16,6 +16,7 @@ extension PaneContentKind {
         case .systemMetrics: "\u{25A5}"
         case .lmStudioDashboard: "LM"
         case .logs: "\u{2630}"
+        case .storage: "\u{25A4}"
         case .unavailable: "?"
         }
     }
@@ -28,6 +29,7 @@ extension PaneContentKind {
         case .systemMetrics: "#B48EF0"
         case .lmStudioDashboard: "#F07FA8"
         case .logs: "#E0C060"
+        case .storage: "#8FBF6A"
         case .unavailable: "#9AA0A6"
         }
         return RGBColor(hex: hex)?.swiftUIColor ?? .gray
@@ -41,6 +43,7 @@ extension PaneContentKind {
         case .systemMetrics: String(localized: "CPU, memory and GPU load for this Mac.", comment: "Project Editor: System Metrics view blurb")
         case .lmStudioDashboard: String(localized: "Loaded models and server status from LM Studio.", comment: "Project Editor: LM Studio view blurb")
         case .logs: String(localized: "This Mac's log, filtered by a predicate.", comment: "Project Editor: Logs view blurb")
+        case .storage: String(localized: "This Mac's volumes with their used and free space.", comment: "Project Editor: Storage view blurb")
         case .unavailable: String(localized: "This view needs a newer Batty. It is kept as is.", comment: "Project Editor: blurb for a stored view kind this Batty doesn't know")
         }
     }
@@ -1051,7 +1054,7 @@ private struct PaneCard: View {
                     let relative = pane.repositoryPath.map { $0 == "." ? "" : $0 } ?? ""
                     Text(String(localized: "Repository: root/\(relative)", comment: "Project Editor: Git Status Pane card; the argument is the relative folder"))
                         .foregroundStyle(.secondary)
-                case .processStatus, .systemMetrics, .lmStudioDashboard, .logs, .unavailable:
+                case .processStatus, .systemMetrics, .lmStudioDashboard, .logs, .storage, .unavailable:
                     Text(kind.projectEditorBlurb).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -1125,7 +1128,7 @@ private struct PaneInspector: View {
                     case .logs:
                         LogsPaneSettings(model: model, validation: validation, pane: pane, arrangement: model.takenArrangements)
                             .id(model.takenArrangements)
-                    case .processStatus, .systemMetrics, .lmStudioDashboard:
+                    case .processStatus, .systemMetrics, .lmStudioDashboard, .storage:
                         Text("\(kind.projectEditorBlurb) Nothing to set up for this view.")
                             .foregroundStyle(.secondary)
                     case .unavailable:

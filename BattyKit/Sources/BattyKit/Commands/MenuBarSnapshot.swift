@@ -104,6 +104,7 @@ struct MenuBarSnapshot: Equatable {
     var cmdNumberSwitchesSessions = true
     var restartAvailable = false
     var showsLogs = false
+    var showsStorage = false
     var bindings: [ShortcutAction: ShortcutBinding] = [:]
 
     var canFocusAdjacentPane: Bool { paneCount > 1 }
@@ -186,6 +187,7 @@ struct MenuBarSnapshot: Equatable {
         snapshot.cmdNumberSwitchesSessions = (numberTarget ?? .sessions) == .sessions
         snapshot.restartAvailable = HostRestart.isAvailable(defaults: defaults)
         snapshot.showsLogs = LogsViewMenu.isVisible(flags: store.featureFlags)
+        snapshot.showsStorage = StorageViewMenu.isVisible(flags: store.featureFlags)
         snapshot.bindings = shortcuts.bindings
         return snapshot
     }

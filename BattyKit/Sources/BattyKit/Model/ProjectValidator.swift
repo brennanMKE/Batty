@@ -124,7 +124,7 @@ enum ProjectValidator {
                 if LogsQueryValidation.error(for: settings) != nil {
                     result.warnings[.logPredicate(slot: slot)] = String(localized: "The Logs Pane opens waiting for a valid predicate.", comment: "Project Editor warning: a Logs Pane's predicate is empty or Batty refuses it")
                 }
-            case .processStatus, .systemMetrics, .lmStudioDashboard, .unavailable:
+            case .processStatus, .systemMetrics, .lmStudioDashboard, .storage, .unavailable:
                 break
             }
         }
