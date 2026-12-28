@@ -31,6 +31,8 @@ public nonisolated enum ChannelLimits {
     public static let colorHex = 7
     public static let serverName = 253
     public static let serverFolder = 1_024
+    /// Belfry's limit, in bytes there.
+    public static let logsPredicate = 2_048
     public static let reminderText = 500
     /// A duration or a time of day.
     public static let reminderTime = 32

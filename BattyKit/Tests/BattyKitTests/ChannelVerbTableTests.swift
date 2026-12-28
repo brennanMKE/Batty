@@ -44,7 +44,7 @@ struct ChannelVerbTableTests {
         #expect(verbs(.change).isEmpty)
         #expect(verbs(.tell) == [.hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .paneClose])
         #expect(verbs(.show) == [.terminalShow, .tabNew])
-        #expect(verbs(.edit) == [.projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute])
+        #expect(verbs(.edit) == [.projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute, .paneSplit])
         #expect(ChannelHello(handled: ChannelVerb.allCases).verbs.allSatisfy { !$0.asks })
     }
 }

@@ -565,6 +565,31 @@ print(*(tabs.get(os.environ[one]) or "-" for one in ("FRONT", "BACK")))' "$D/dur
   [[ -z "$back" ]] || record terminated-back remote terminate "$back" --json
   drop_terminal
 }
+# A view of the server beside the asking Tab. Nobody clicks, and the focus stays.
+view_pane() {
+  local view_dir view
+  new_terminal "view-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  wait_mine 20 mine
+  view_dir="$STATE/terminals/view-in-$EPOCHSECONDS"
+  /bin/mkdir -p "$view_dir"
+  record before list --json
+  creating tell created "$dir" run "$CLI" pane split --view git-status --path "$view_dir" --json
+  view=$(split_id created)
+  print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"view\": \"$view\"}" > "$D/ids.json"
+  if [[ -n "$view" ]]; then
+    record during list --json
+    inside again "$dir" pane split --view git-status --unique --json
+    record still list --json
+    record bells bell list --json
+    inside state "$dir" pane state --pane "$view" --json
+    inside closed "$dir" pane close --pane "$view" --json
+    record left list --json
+    # A view has no Tab for the runner to close, so none is left behind here.
+    tmo 20 "$CLI" pane close --pane "$view" --json < /dev/null > /dev/null 2>&1
+  fi
+  record close tab close --tab "$tab" --json
+  drop_terminal
+}
 entry_tab() {  # entry_tab <name>: the Tab that the answer of `terminal show --json` opened
   /usr/bin/python3 -I -c 'import json,sys
 try: print(next(t["tabID"] for t in json.loads(json.load(open(sys.argv[1]))["stdout"])["terminals"] if t["state"] == "opened"))
@@ -2067,6 +2092,7 @@ print(next((t.get("openTabID") or "" for t in json.load(open(sys.argv[1]))["term
     drop_terminal ;;
   split-wait) split_wait ;;
   tab-new) tab_new ;;
+  view) view_pane ;;
   unshown) unshown ;;
   unshown-elsewhere) unshown_elsewhere ;;
   unshown-ended) unshown_ended ;;

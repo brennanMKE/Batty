@@ -182,9 +182,11 @@ struct RemotePaneSplitTests {
         let cases: [([String], String)] = [
             (["--pane", UUID().uuidString], PaneSplitCommand.remotePaneProblem),
             (["--pane", UUID().uuidString, "--command", "x", "--wait"], PaneSplitCommand.remotePaneProblem),
-            (["--view", "git-status"], PaneSplitCommand.remoteViewProblem),
-            (["--unique"], PaneSplitCommand.remoteViewProblem), (["--pid", "4"], PaneSplitCommand.remoteViewProblem),
-            (["--path", "/tmp"], PaneSplitCommand.remoteViewProblem), (["--server", "x"], PaneSplitCommand.remoteViewProblem),
+            (["--server", "x"], PaneSplitCommand.remoteServerProblem), (["--view", "logs", "--server", "x"], PaneSplitCommand.remoteServerProblem),
+            (["--view", "lm-studio-dashboard"], "--view lm-studio-dashboard can't read a server, so it can't be opened from a remote terminal"),
+            (["--unique"], "--unique requires a non-terminal --view <kind> (there is no sensible \"the terminal pane\" to find)"),
+            (["--pid", "4"], "--pid is only valid with --view process-status"),
+            (["--path", "/tmp"], "--path is not valid with --view terminal (only git-status accepts --path)"),
         ]
         for (arguments, problem) in cases {
             let f = try split(arguments)
@@ -192,6 +194,83 @@ struct RemotePaneSplitTests {
             #expect(f.belfry.calls.isEmpty && f.channel.sent.isEmpty)
         }
         #expect(try split(["--view", "terminal"]).exitCode == 0)
+    }
+
+    // MARK: - Views
+
+    private static func viewed(created: Bool = true) -> ScriptedChannelTransport {
+        .init(result: .object(["paneID": .string(id), "created": .bool(created)]))
+    }
+
+    private func view(_ arguments: [String], channel: ScriptedChannelTransport = viewed()) throws -> RemotePaneFixture {
+        try split(["--view"] + arguments, channel: channel)
+    }
+
+    private func sent(_ fixture: RemotePaneFixture) throws -> ChannelPaneSplit {
+        guard case .paneSplit(let split)? = fixture.channel.actions.first else { throw CancellationError() }
+        return split
+    }
+
+    @Test func aViewCreatesNoTerminal() throws {
+        for kind in ["git-status", "process-status", "system-metrics"] {
+            let f = try view([kind])
+            #expect(f.exitCode == 0 && f.output == [Self.id] && f.reports == [])
+            #expect(f.belfry.created == nil && f.belfry.ended.isEmpty && f.channel.sent.count == 1)
+            #expect(try sent(f).view.rawValue == kind && sent(f).direction == .horizontal && !sent(f).isUnique)
+        }
+        let pinned = try sent(view(["process-status", "--pid", "42", "-v", "--unique"]))
+        #expect(pinned.pid == 42 && pinned.direction == .vertical && pinned.isUnique && pinned.path == nil)
+        #expect(try view(["git-status", "--json"]).json == .object([
+            "paneID": .string(Self.id), "created": .bool(true),
+            "answeredBy": .object(["mac": .string("MacBook"), "app": .string("Batty/1.7.0")]),
+        ]))
+    }
+
+    @Test func aRelativePathIsMadeAbsolute() throws {
+        #expect(try sent(view(["git-status", "--path", "share/../lib"])).path == "/usr/lib")
+        #expect(try sent(view(["git-status", "--path", "/srv/x"])).path == "/srv/x")
+        // This terminal's folder, as locally.
+        #expect(try sent(view(["git-status"])).path == "/usr/share")
+        let odd = try view(["git-status", "--path", "/srv/a\nb"])
+        #expect(odd.exitCode == 1 && odd.channel.sent.isEmpty)
+        #expect(odd.reports == ["batty: `--path` can't be sent to the Batty showing this terminal"])
+    }
+
+    @Test func optionsThatDoNotGoWithAViewAreNotSent() throws {
+        let cases: [([String], String)] = [
+            (["git-status", "--command", "x"], "--command is not valid with --view git-status (non-terminal panes have no shell)"),
+            (["git-status", "--wait"], "--wait is not valid with --view git-status"),
+            (["git-status", "--timeout", "3"], "--timeout requires --wait"),
+            (["git-status", "--cwd", "/usr"], "--cwd is not valid with --view git-status (only terminal panes take --cwd; git-status takes --path)"),
+            (["git-status", "--pid", "4"], "--pid is only valid with --view process-status"),
+            (["process-status", "--pid", "0"], "--pid must be a positive integer, got 0"),
+            (["system-metrics", "--path", "/usr"], "--path is not valid with --view system-metrics (only git-status accepts --path)"),
+            (["git-status", "--pane", UUID().uuidString], PaneSplitCommand.remotePaneProblem),
+        ]
+        for (arguments, problem) in cases {
+            let f = try view(arguments)
+            #expect(f.exitCode == 1 && f.reports == ["batty: \(problem)"], "\(arguments) \(f.reports)")
+            #expect(f.belfry.calls.isEmpty && f.channel.sent.isEmpty)
+        }
+        #expect(try view(["git-status", "--notify"]).channel.sent.isEmpty)
+    }
+
+    @Test func uniqueIsSaid() throws {
+        let f = try view(["git-status", "--unique"], channel: Self.viewed(created: false))
+        #expect(f.exitCode == 0 && f.output == [Self.id])
+        #expect(f.reports == ["batty: --unique matched an existing pane; nothing created"])
+    }
+
+    @Test func anOlderBattyIsNamed() throws {
+        let f = try view(["git-status"], channel: .init(status: .unsupported))
+        #expect(f.exitCode == 1 && f.output.isEmpty)
+        #expect(f.reports == ["batty: Batty on MacBook doesn't support `pane split` from a remote terminal. Update it there."])
+        let older = try view(["git-status"], channel: .init(.clientLacksChannel(app: "Batty/1.6.4")))
+        #expect(older.exitCode == 1 && older.reports.first?.hasSuffix(RemotePane.withoutView) == true)
+        let failed = try view(["git-status"], channel: .init(status: .failed, message: "cameron doesn't offer git/1"))
+        #expect(failed.exitCode == 4 && failed.reports.first?.contains("cameron doesn't offer git/1") == true)
+        let unreadable = try view(["git-status"], channel: .init(result: .object([:])))
+        #expect(unreadable.exitCode == 5 && unreadable.output.isEmpty)
     }
 
     @Test func aLongOrMultilineCommandIsRefused() throws {

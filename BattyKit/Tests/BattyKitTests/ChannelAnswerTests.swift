@@ -109,6 +109,7 @@ nonisolated struct ChannelAnswerTests {
         case .sessionMute, .sessionUnmute:
             #expect(try roundTrip(ChannelMuteEdit(sessionID: ChannelFixture.session, muted: true, changed: true)))
         case .paneClose: #expect(try roundTrip(ChannelPaneClosed(closed: true)))
+        case .paneSplit: #expect(try roundTrip(ChannelPaneCreated(paneID: ChannelFixture.tab, created: true)))
         case .terminalShow, .tabNew:
             #expect(try roundTrip(ChannelTerminalsShown(terminals: [
                 .init(terminalID: "t1", tabID: ChannelFixture.tab, paneID: ChannelFixture.session, role: "observer", isNew: true),

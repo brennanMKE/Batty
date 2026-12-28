@@ -972,6 +972,31 @@ def split_wait(s):
         s.reply(stem)
 
 
+def view(s):
+    made = inside(s, "created")
+    ids = s.load("ids.json")
+    s.check("created-one", [made.get("paneID"), made.get("created")], [ids.get("view"), True], needed=True)
+    before, during, still = (s.reply(stem) for stem in ("before", "during", "still"))
+    of = lambda tree: [pane.get("id") for pane in panes(tree)]
+    s.check("one-new-pane", sorted(of(during)), sorted([*of(before), ids.get("view")]))
+    shown = next((pane for pane in panes(during) if pane.get("id") == ids.get("view")), {})
+    s.check("shows-git-status", [shown.get("kind"), rows(shown.get("tabs"))], ["git-status", []])
+    homes = [[one.get("id") for w in rows(during.get("windows")) for one in rows(w.get("sessions")) if t in json.dumps(one)] for t in (ids.get("tab"), ids.get("view"))]
+    s.check("same-session", homes[1], homes[0])
+    focus = lambda tree: [[pane.get("id") for pane in panes(tree) if pane.get("isFocused")], [w.get("selectedSessionID") for w in rows(tree.get("windows"))]]
+    s.check("focus-stays", focus(during), focus(before))
+    again = inside(s, "again")
+    s.check("unique-finds-it", [again.get("paneID"), again.get("created"), of(still)], [ids.get("view"), False, of(during)])
+    s.check("asked-nobody", bells_of(s, "bells", ids.get("tab")), [])
+    refused_inside(s, "state", "notFound", 4)
+    closed = inside(s, "closed")
+    s.check("closed", [closed.get(k) for k in ("ended", "closed")], [False, True])
+    left = s.reply("left")
+    s.check("view-gone", [of(left), tab_ids(left)], [of(before), tab_ids(before)])
+    s.reply("close")
+    s.reply("terminated")
+
+
 def tab_new(s):
     front = inside(s, "front")
     back = inside(s, "back")
@@ -1900,7 +1925,7 @@ def left_out(root, name, pid):
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests, "changes": changes,
         "no-client": no_client, "close-keeps": close_keeps, "child-request": child_request,
-        "show": show, "split": split, "split-wait": split_wait, "tab-new": tab_new,
+        "show": show, "split": split, "split-wait": split_wait, "tab-new": tab_new, "view": view,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "child": child, "modes-late": modes_late, "control-named": control_named,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
         "server-back": server_back, "project-save": project_save, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,

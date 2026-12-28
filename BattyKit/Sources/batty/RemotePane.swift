@@ -230,6 +230,74 @@ nonisolated struct RemotePane {
         }
     }
 
+    // MARK: - Views
+
+    static let withoutView = "Or ask the user to choose Pane > Open View in Batty on their Mac."
+
+    /// `pane split --view`: a view of this server beside this terminal. No terminal is made.
+    struct ViewSplit {
+        var kind: PaneContentKind
+        var isDown: Bool
+        /// As typed; relative to the current folder here.
+        var path: String?
+        var isUnique: Bool
+        var pid: Int32?
+        var predicate: String?
+        var level: LogsQueryLevel?
+        var json: Bool
+        /// Why the options can't be used here.
+        var problem: String?
+
+        /// `folder` is what Git Status shows.
+        func arguments(folder: String?) -> [String: ChannelJSON] {
+            var args: [String: ChannelJSON] = [
+                "view": .string(kind.rawValue),
+                "direction": .string((isDown ? ChannelPaneSplit.Direction.vertical : .horizontal).rawValue),
+            ]
+            if isUnique { args["unique"] = .bool(true) }
+            args["path"] = folder.map { .string($0) }
+            args["pid"] = pid.map { .int(Int($0)) }
+            args["predicate"] = predicate.map { .string($0) }
+            args["level"] = level.map { .string($0.rawValue) }
+            return args
+        }
+    }
+
+    func openView(_ view: ViewSplit) throws {
+        if let problem = view.problem { throw fail(problem, json: view.json) }
+        if let predicate = view.predicate, let problem = LogsPaneOptions.ruleError(predicate: predicate, level: view.level ?? .default) {
+            throw fail(problem, exitCode: ExitCode.validationFailure.rawValue, json: view.json)
+        }
+        let folder = view.kind != .gitStatus ? nil
+            : view.path.map { PathArgument.absolute($0, currentDirectory: tools.currentDirectory) } ?? sourceFolder()
+        let args = view.arguments(folder: folder)
+        do {
+            _ = try ChannelRequest.validate(ChannelRequest(verb: ChannelVerb.paneSplit.rawValue, args: args).encoded())
+        } catch {
+            throw fail("\(error.field.map { "`--\($0)`" } ?? "the request") can't be sent to the Batty showing this terminal", json: view.json)
+        }
+        let answer = RemoteChannelClient.exchange(
+            verb: .paneSplit, args: args, without: Self.withoutView, context: context, transport: channel, wait: wait,
+            waitingText: "batty: waiting for the Batty showing this terminal. Ctrl-C withdraws the request.")
+        switch answer {
+        case .failure(var failure):
+            if failure.status == ChannelStatus.unsupported.rawValue { failure.message += " Update it there." }
+            throw fail(failure, json: view.json)
+        case .success(let answer):
+            guard let pane = answer.result(as: ChannelPaneCreated.self) else {
+                throw fail("It isn't known whether the view opened.", status: "unknown", exitCode: XPCExitCode.sessionTerminated, json: view.json)
+            }
+            if view.json {
+                var fields: [String: ChannelJSON] = ["paneID": .string(pane.paneID.uuidString), "created": .bool(pane.created)]
+                fields["answeredBy"] = RemoteChannelClient.answeredBy(mac: answer.mac, app: answer.app)
+                output(RemoteChannelClient.jsonText(.object(fields)))
+            } else {
+                output(pane.paneID.uuidString)
+            }
+            if !pane.created { report("batty: --unique matched an existing pane; nothing created") }
+        }
+    }
+
     private var cli: String { ServiceNames.current.cliCommandName }
 
     /// Before anything is created: an older Belfry would start a terminal of its own instead of the
@@ -403,6 +471,8 @@ nonisolated struct RemotePane {
     // MARK: - Wait, state, output and close
 
     static let notOurs = "no Pane or Tab with that id was opened from this terminal"
+    /// Where Belfry has no such terminal: the id can also be of a view, which only Batty knows.
+    static let noTerminal = notOurs + ". If it is a view, such as Git Status: that runs no command, so it has no state and no output."
 
     /// Only a Pane or Tab that this terminal opened. A program could otherwise read or end any terminal here.
     private func find(_ id: UUID, in terminals: [BelfryTerminal]) -> BelfryTerminal? {
@@ -429,13 +499,17 @@ nonisolated struct RemotePane {
     }
 
     private func read(_ id: UUID, json: Bool) throws -> BelfryTerminal {
+        try readIfKnown(id, json: json) ?? { throw fail(Self.noTerminal, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json) }()
+    }
+
+    /// Nil when Belfry has no terminal with this id. Another's is refused.
+    private func readIfKnown(_ id: UUID, json: Bool) throws -> BelfryTerminal? {
         switch client.terminals() {
         case .failure(let problem): throw fail(failure(problem), json: json)
         case .success(let terminals):
-            guard let terminal = find(id, in: terminals) else {
-                throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
-            }
-            return terminal
+            if let terminal = find(id, in: terminals) { return terminal }
+            guard terminals.contains(where: { $0.id == id.uuidString }) else { return nil }
+            throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
         }
     }
 
@@ -480,7 +554,7 @@ nonisolated struct RemotePane {
         switch client.output(of: id.uuidString, lines: PaneOutputLimits.maximumLines) {
         case .success(let output): read = output
         case .failure(.refused(status: 404, _, _, _)):
-            throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
+            throw fail(Self.noTerminal, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
         case .failure(let problem): throw fail(failure(problem), json: json)
         }
         let tail = tail ?? PaneOutputLimits.defaultLines
@@ -521,7 +595,7 @@ nonisolated struct RemotePane {
         let seconds = timeout ?? CommandWaitDefaults.timeoutSeconds
         switch follow(id, seconds: seconds) {
         case .failed(let problem): throw fail(failure(problem), json: json)
-        case .notFound: throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
+        case .notFound(let isListed): throw fail(isListed ? Self.notOurs : Self.noTerminal, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
         case .isShell:
             throw fail("it runs a shell, not a command, so there is nothing to wait for", status: "noCommand",
                        exitCode: XPCExitCode.requestFailed, json: json)
@@ -534,7 +608,8 @@ nonisolated struct RemotePane {
         case ended(CommandWaitResult, exitCode: Int?, BelfryTerminal?)
         /// Belfry never said enough to know how the command is.
         case failed(BelfryCallFailure)
-        case notFound
+        /// `isListed`: Belfry has it, but this terminal didn't open it.
+        case notFound(isListed: Bool)
         case isShell
     }
 
@@ -551,7 +626,7 @@ nonisolated struct RemotePane {
             case .failure(let problem): unanswered = problem
             case .success(let terminals):
                 guard let terminal = find(id, in: terminals) else {
-                    return seen == nil ? .notFound : .ended(.tabClosed, exitCode: nil, seen)
+                    return seen == nil ? .notFound(isListed: terminals.contains { $0.id == id.uuidString }) : .ended(.tabClosed, exitCode: nil, seen)
                 }
                 guard isCommand(terminal) else { return .isShell }
                 seen = terminal
@@ -592,7 +667,10 @@ nonisolated struct RemotePane {
             throw fail("`--self` can't be used in a remote terminal; pass the id that `pane split` or `tab new` printed", json: json)
         }
         let id = try target(pane: pane, tab: tab, verb: tab == nil ? "pane close" : "tab close", json: json)
-        let terminal = try read(id, json: json)
+        guard let terminal = try readIfKnown(id, json: json) else {
+            guard tab == nil else { throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json) }
+            return try closeView(id, json: json)
+        }
         let isRunning = if case .exited = terminal.state { false } else { true }
         let runsCommand = isRunning && isCommand(terminal) && terminal.wasControlled
         guard force || !runsCommand else {
@@ -610,6 +688,29 @@ nonisolated struct RemotePane {
         }
         // A shell's Pane goes with its shell, and a command that never started may have none.
         if isCommand(terminal), terminal.wasControlled, let why = removal.whyNot { report("batty: the command has ended. \(why)") }
+    }
+
+    /// Belfry has no terminal with this id, so it can only be a view. The Batty showing this terminal
+    /// knows whether it opened that one for this terminal.
+    private func closeView(_ id: UUID, json: Bool) throws {
+        let answer = RemoteChannelClient.exchange(
+            verb: .paneClose, args: ["ids": .array([.string(id.uuidString)])], without: nil, context: context, transport: channel, wait: wait,
+            waitingText: "batty: waiting for the Batty showing this terminal to close the Pane…")
+        switch answer {
+        case .success(let answer):
+            switch answer.result(as: ChannelPaneClosed.self)?.closed {
+            case true?:
+                guard json else { return }
+                output(RemoteChannelClient.jsonText(.object(["paneID": .string(id.uuidString), "ended": .bool(false), "closed": .bool(true)])))
+            case false?: throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
+            case nil:
+                throw fail("It isn't known whether the Pane closed.", status: "unknown", exitCode: XPCExitCode.sessionTerminated, json: json)
+            }
+        // A Batty that can't close them opened none.
+        case .failure(let failure) where failure.status == ChannelStatus.unsupported.rawValue:
+            throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
+        case .failure(let failure): throw fail(failure, json: json)
+        }
     }
 
     /// Asks the Batty showing this terminal to close the Tab. Whatever it says, the terminal has

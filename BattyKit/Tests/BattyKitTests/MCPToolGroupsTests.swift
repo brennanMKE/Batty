@@ -229,7 +229,8 @@ struct MCPToolGroupsTests {
     @Test func aRemoteSplitListsItsWait() throws {
         let split = try #require(remoteListing(channel: true).listedTools.first { $0.name == "pane_split" })
         guard case let .object(properties)? = split.inputSchema["properties"] else { throw CancellationError() }
-        #expect(Set(properties.keys) == ["direction", "command", "cwd", "wait", "timeout", "notify"])
+        #expect(Set(properties.keys) == ["direction", "command", "cwd", "wait", "timeout", "notify", "view", "unique", "pid", "path", "predicate", "level"])
+        #expect(properties["view"]?["enum"] == .array(["terminal", "git-status", "process-status", "system-metrics", "logs"].map { .string($0) }))
         for key in ["wait", "timeout"] {
             guard case let .string(text)? = properties[key]?["description"] else { throw CancellationError() }
             #expect(!text.contains("typed") && !text.contains("Type the command"), "\(text)")
@@ -294,8 +295,8 @@ struct MCPToolGroupsTests {
         }
     }
 
-    /// Measured about 10,570 and 29,650 bytes. The five `pane_…` tools take about 4,100 of them, `tab_new` 760, `tab_close` 280, and `terminal_show`, with every group, 1,134.
-    @Test(arguments: [(false, 10_610), (true, 29_710)])
+    /// Measured about 11,760 and 30,840 bytes. The five `pane_…` tools take about 5,290 of them, `tab_new` 760, `tab_close` 280, and `terminal_show`, with every group, 1,134.
+    @Test(arguments: [(false, 11_800), (true, 30_900)])
     func remoteChannelListStaysWithinByteBudget(allGroups: Bool, budget: Int) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

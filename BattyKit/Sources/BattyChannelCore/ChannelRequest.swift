@@ -91,6 +91,10 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
                 break
             }
             if text.unicodeScalars.count <= limit { return .text(text) }
+        case (.exact(let limit), .string(let raw)):
+            if isExact(raw, limit: limit) { return .text(raw) }
+        case (.folder(let limit), .string(let raw)):
+            if isExact(raw, limit: limit), isServerFolder(raw) { return .text(raw) }
         case (.oneOf(let names), .string(let raw)):
             let text = ChannelText.clean(raw)
             if names.contains(text) { return .text(text) }
@@ -220,7 +224,26 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
         case .paneClose:
             guard let terminalID = values["ids"]?.texts?.first else { throw .invalid("ids", id: id) }
             return .paneClose(terminalID: terminalID)
+        case .paneSplit:
+            guard let view = values["view"]?.text.flatMap(PaneContentKind.init(rawValue:)) else { throw .invalid("view", id: id) }
+            for (name, owner) in ChannelPaneSplit.ownFields where values[name] != nil && view != owner { throw .invalid(name, id: id) }
+            guard values["level"] == nil || values["predicate"] != nil else { throw .invalid("level", id: id) }
+            return .paneSplit(ChannelPaneSplit(
+                view: view,
+                direction: values["direction"]?.text.flatMap(ChannelPaneSplit.Direction.init) ?? .horizontal,
+                path: values["path"]?.text, isUnique: values["unique"]?.flag ?? false,
+                pid: values["pid"]?.integer.flatMap(Int32.init(exactly:)),
+                predicate: values["predicate"]?.text, level: values["level"]?.text.flatMap(LogsQueryLevel.init(rawValue:))))
         }
+    }
+
+    private static func isExact(_ text: String, limit: Int) -> Bool {
+        !text.isEmpty && text.unicodeScalars.count <= limit && ChannelText.clean(text) == text
+    }
+
+    /// Whether `path` can only mean a folder on the server, whatever the current one is.
+    public static func isServerFolder(_ path: String) -> Bool {
+        path == "~" || path.hasPrefix("~/") || path.hasPrefix("/")
     }
 
     private static func projectFields(
@@ -250,7 +273,7 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
         project.terminalOpacity = values["terminal-opacity"]?.integer
         project.server = values["remote"]?.text
         if let folder = values["remote-root"]?.text {
-            guard folder == "~" || folder.hasPrefix("~/") || folder.hasPrefix("/") else { throw .invalid("remote-root", id: id) }
+            guard isServerFolder(folder) else { throw .invalid("remote-root", id: id) }
             project.serverFolder = folder
         }
         project.opensOnServer = values["opens-on"] != nil
@@ -383,8 +406,9 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
     case sessionMute(ChannelSessionMute)
     case terminalShow(ChannelTerminalShow)
     case tabNew(ChannelTabNew)
-    /// The Tab that shows this terminal, which the requesting one opened.
+    /// The Tab that shows this terminal, or the view with this Pane id, which the requesting one opened.
     case paneClose(terminalID: String)
+    case paneSplit(ChannelPaneSplit)
 
     public var verb: ChannelVerb {
         switch self {
@@ -407,6 +431,7 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
         case .terminalShow: .terminalShow
         case .tabNew: .tabNew
         case .paneClose: .paneClose
+        case .paneSplit: .paneSplit
         }
     }
 }
@@ -551,6 +576,31 @@ public nonisolated struct ChannelTabNew: Sendable, Equatable {
     }
 }
 
+/// A view beside the requesting Tab that reads that Tab's server. There is no way to name another
+/// server, this Mac, a Session or a Pane.
+public nonisolated struct ChannelPaneSplit: Sendable, Equatable {
+    public enum Direction: String, Sendable, CaseIterable { case horizontal, vertical }
+
+    /// The views that can read a server.
+    public static let views: [PaneContentKind] = [.gitStatus, .processStatus, .systemMetrics, .logs]
+    /// The fields that only one view takes.
+    static let ownFields: KeyValuePairs<String, PaneContentKind> = [
+        "path": .gitStatus, "pid": .processStatus, "predicate": .logs, "level": .logs,
+    ]
+
+    /// One of `views`.
+    public let view: PaneContentKind
+    public let direction: Direction
+    /// A folder on the server. Nil for the requesting Tab's.
+    public let path: String?
+    public let isUnique: Bool
+    /// A process on the server.
+    public let pid: Int32?
+    /// For the server's `log`. The app checks it by Batty's own rule, not this module.
+    public let predicate: String?
+    public let level: LogsQueryLevel?
+}
+
 /// A request that passed every check. Outside this module, `ChannelRequest.validate` is the only
 /// way to get one.
 public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
@@ -575,7 +625,7 @@ public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
         func foreign(session given: UUID?) -> String? { given == nil || given == session ? nil : "session" }
         func foreign(tab given: UUID?) -> String? { given.map(tabs.contains) ?? true ? nil : "tab" }
         switch action {
-        case .hello, .id, .backgroundList, .reminderCancel, .terminalShow, .tabNew, .paneClose:
+        case .hello, .id, .backgroundList, .reminderCancel, .terminalShow, .tabNew, .paneClose, .paneSplit:
             return nil
         case .list(let target), .sessionInfo(let target), .reminderList(let target):
             return foreign(session: target.session)

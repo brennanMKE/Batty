@@ -239,8 +239,20 @@ public nonisolated struct ChannelMuteEdit: Codable, Sendable, Equatable {
     }
 }
 
-/// `pane.close`. `closed` is false when there is no Tab that the requesting terminal opened for the
-/// one it named, whatever the reason.
+/// `pane.split`: the new view's Pane, or the one that `unique` found. Never what the view shows.
+public nonisolated struct ChannelPaneCreated: Codable, Sendable, Equatable {
+    public let paneID: UUID
+    /// False when `unique` found it.
+    public let created: Bool
+
+    public init(paneID: UUID, created: Bool) {
+        self.paneID = paneID
+        self.created = created
+    }
+}
+
+/// `pane.close`. `closed` is false when the requesting terminal opened no view with that id and no
+/// Tab for that terminal, whatever the reason.
 public nonisolated struct ChannelPaneClosed: Codable, Sendable, Equatable {
     public let closed: Bool
 

@@ -26,12 +26,13 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     case terminalShow = "terminal.show"
     case tabNew = "tab.new"
     case paneClose = "pane.close"
+    case paneSplit = "pane.split"
 
     public enum Kind: Sendable, Equatable {
-        /// Tells or notifies, or closes a Tab that the asking terminal opened; done without asking.
+        /// Tells or notifies, or closes a Tab or view that the asking terminal opened; done without asking.
         case tell
         /// Changes the asking terminal's own Session on this Mac or its Project, or saves it as one,
-        /// as a local `batty` does; done without asking.
+        /// as a local `batty` does, or opens a view of the server there; done without asking.
         case edit
         /// Shows terminals of the server beside the asking one, and takes control from nobody; done
         /// without asking.
@@ -44,7 +45,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
         switch self {
         case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .paneClose: .tell
         case .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
-             .sessionMute, .sessionUnmute, .projectCreate, .projectEdit: .edit
+             .sessionMute, .sessionUnmute, .projectCreate, .projectEdit, .paneSplit: .edit
         case .terminalShow, .tabNew: .show
         }
     }
@@ -141,6 +142,16 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
             ]
         case .paneClose:
             [ChannelField("ids", .terminalIDs(max: 1), required: true)]
+        case .paneSplit:
+            [
+                ChannelField("view", .oneOf(ChannelPaneSplit.views.map(\.rawValue)), required: true),
+                ChannelField("direction", .oneOf(ChannelPaneSplit.Direction.allCases.map(\.rawValue))),
+                ChannelField("path", .folder(ChannelLimits.serverFolder)),
+                ChannelField("unique", .flag),
+                ChannelField("pid", .integer(1...Int(Int32.max))),
+                ChannelField("predicate", .exact(ChannelLimits.logsPredicate)),
+                ChannelField("level", .oneOf(LogsQueryLevel.allCases.map(\.rawValue))),
+            ]
         }
     }
 
@@ -171,13 +182,15 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
         ]
     }
 
-    /// Arguments that name a file, a URL, a command or a target. One the verb doesn't list is
+    /// Arguments that name a file, a URL, a command or a target, or say what to do when a command
+    /// ends. One the verb doesn't list is
     /// refused instead of dropped, so a program never believes that it took effect.
     public static let refusedNames: Set<String> = [
         "path", "no-path", "dir", "url", "cwd", "command", "startup-command", "layout", "layout-json", "preset",
         "background-file", "background-id", "background-digest",
         "remote", "remote-root", "no-remote", "opens-on",
-        "server", "predicate", "pid", "target", "window", "session", "pane", "tab",
+        "server", "predicate", "level", "pid", "target", "window", "session", "pane", "tab",
+        "wait", "timeout", "notify",
     ]
 }
 
@@ -185,6 +198,10 @@ public nonisolated struct ChannelField: Sendable, Equatable {
     public enum Kind: Sendable, Equatable {
         /// Text of at most this many Unicode scalars once cleaned.
         case text(Int)
+        /// As `text`, but refused when cleaning would change it, since it would then say something else.
+        case exact(Int)
+        /// A folder on the server: absolute, `~` or `~/…`. Otherwise as `exact`.
+        case folder(Int)
         case oneOf([String])
         case integer(ClosedRange<Int>)
         case flag

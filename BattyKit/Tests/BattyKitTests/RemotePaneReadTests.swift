@@ -74,7 +74,6 @@ struct RemotePaneReadTests {
     @Test func anotherTerminalsPaneIsRefused() throws {
         let strangers = [
             RemotePaneFixture.pane(parent: "someone"), RemotePaneFixture.pane(parent: nil), RemotePaneFixture.pane(kind: nil),
-            RemotePaneFixture.pane(id: UUID()),
         ]
         for terminal in strangers {
             for verb in [["wait"], ["state"], ["close", "--force"]] {
@@ -84,6 +83,15 @@ struct RemotePaneReadTests {
             }
         }
         #expect(try run(["state", "--pane", Self.id, "--tab", UUID().uuidString], RemotePaneFixture.pane()).exitCode == 4)
+    }
+
+    /// Belfry has no terminal with the id of a view.
+    @Test func aViewHasNoState() throws {
+        for verb in ["state", "wait", "output"] {
+            let f = try run([verb, "--pane", Self.id], RemotePaneFixture.pane(id: UUID()))
+            #expect(f.exitCode == 4 && f.output.isEmpty && f.reports == ["batty: \(RemotePane.noTerminal)"], "\(verb)")
+            #expect(f.reports[0].contains("it has no state and no output") && f.channel.sent.isEmpty)
+        }
     }
 
     // MARK: - Output
@@ -126,7 +134,6 @@ struct RemotePaneReadTests {
     @Test func outputOfAnotherTerminalIsRefused() throws {
         let strangers = [
             RemotePaneFixture.pane(parent: "someone"), RemotePaneFixture.pane(parent: nil), RemotePaneFixture.pane(kind: nil),
-            RemotePaneFixture.pane(id: UUID()),
             // Opened by a Pane that this terminal opened.
             RemotePaneFixture.pane(parent: UUID().uuidString),
         ]
@@ -154,7 +161,7 @@ struct RemotePaneReadTests {
             $0.output = .failure(.refused(status: 404, code: "not_found", limit: nil, retryAfterSeconds: nil))
         }
         try between.run(["pane", "output", "--pane", Self.id, "--json"])
-        #expect(gone.exitCode == 4 && gone.reports == ["batty: \(RemotePane.notOurs)"])
+        #expect(gone.exitCode == 4 && gone.reports == ["batty: \(RemotePane.noTerminal)"])
         #expect(between.exitCode == 4 && between.reports == gone.reports && between.output == gone.output)
     }
 
@@ -281,6 +288,27 @@ struct RemotePaneReadTests {
             "paneID": .string(Self.id), "tabID": .string(Self.id), "terminalID": .string(Self.id), "command": .string("make"),
             "ended": .bool(true), "closed": .bool(true), "closedTabIDs": .array([.string(Self.id)]),
         ]))
+    }
+
+    /// Only the Batty that shows it knows who opened a view.
+    @Test func aViewIsClosedByBatty() throws {
+        func close(_ channel: ScriptedChannelTransport, _ arguments: [String] = [], verb: String = "pane") throws -> RemotePaneFixture {
+            let fixture = RemotePaneFixture(channel: channel)
+            fixture.belfry.set { $0.terminals = [.success([BelfryTerminal(id: "other")])] }
+            return try fixture.run([verb, "close", "--\(verb)", Self.id] + arguments)
+        }
+        let closed = try close(RemotePaneFixture.closed(), ["--json"])
+        #expect(closed.exitCode == 0 && closed.reports.isEmpty && closed.belfry.ended.isEmpty)
+        #expect(closed.channel.actions == [.paneClose(terminalID: Self.id)])
+        #expect(try closed.json == .object(["paneID": .string(Self.id), "ended": .bool(false), "closed": .bool(true)]))
+        for channel in [RemotePaneFixture.closed(false), .init(status: .unsupported)] {
+            let f = try close(channel)
+            #expect(f.exitCode == 4 && f.reports == ["batty: \(RemotePane.notOurs)"])
+        }
+        #expect(try close(.init(.noClient)).exitCode == 3)
+        #expect(try close(.init(result: .object([:]))).exitCode == 5)
+        let tab = try close(RemotePaneFixture.closed(), verb: "tab")
+        #expect(tab.exitCode == 4 && tab.channel.sent.isEmpty)
     }
 
     @Test func aFailedEndRemovesNothing() throws {

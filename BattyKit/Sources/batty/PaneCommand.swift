@@ -192,6 +192,37 @@ struct PaneSplitCommand: ParsableCommand {
         return "--cwd is not valid with --view \(view.rawValue) (only terminal panes take --cwd; git-status takes --path)"
     }
 
+    // Why an option doesn't go with the kind of Pane, or nil. `run()` and a split from a remote
+    // terminal share these.
+
+    nonisolated static func waitViewError(wait: Bool, unique: Bool, view: PaneContentKind?) -> String? {
+        guard wait else { return nil }
+        if let view, view != .terminal { return "--wait is not valid with --view \(view.rawValue)" }
+        return unique ? "--wait cannot be combined with --unique" : nil
+    }
+
+    nonisolated static func uniqueError(unique: Bool, view: PaneContentKind?) -> String? {
+        guard unique, view == nil || view == .terminal else { return nil }
+        return "--unique requires a non-terminal --view <kind> (there is no sensible \"the terminal pane\" to find)"
+    }
+
+    /// `-c` presumes a shell, and a view has none; it isn't dropped silently.
+    nonisolated static func commandViewError(command: String?, view: PaneContentKind?) -> String? {
+        guard command != nil, let view, view != .terminal else { return nil }
+        return "--command is not valid with --view \(view.rawValue) (non-terminal panes have no shell)"
+    }
+
+    nonisolated static func pidError(pid: Int32?, view: PaneContentKind?) -> String? {
+        guard let pid else { return nil }
+        guard view == .processStatus else { return "--pid is only valid with --view process-status" }
+        return pid > 0 ? nil : "--pid must be a positive integer, got \(pid)"
+    }
+
+    nonisolated static func pathError(path: String?, view: PaneContentKind?) -> String? {
+        guard path != nil, view != .gitStatus else { return nil }
+        return "--path is not valid with --view \(view?.rawValue ?? "terminal") (only git-status accepts --path)"
+    }
+
     nonisolated func run() throws {
         if let message = CommandWaitCLI.validationError(wait: wait, timeout: timeout, command: command) {
             fputs("batty: \(message)\n", stderr)
@@ -201,27 +232,16 @@ struct PaneSplitCommand: ParsableCommand {
             fputs("batty: \(message)\n", stderr)
             throw ExitCode.failure
         }
-        if wait, let view, view != .terminal {
-            fputs("batty: --wait is not valid with --view \(view.rawValue)\n", stderr)
-            throw ExitCode.failure
-        }
-        if wait, unique {
-            fputs("batty: --wait cannot be combined with --unique\n", stderr)
+        if let message = Self.waitViewError(wait: wait, unique: unique, view: view) {
+            fputs("batty: \(message)\n", stderr)
             throw ExitCode.failure
         }
         let targetPaneID = try resolveTargetPaneID(flag: pane)
         let wireDirection: TopologySplitDirection = direction == .vertical ? .vertical : .horizontal
         let commandOverride = command
         let resolvedKind = view
-        if unique, resolvedKind == nil || resolvedKind == .terminal {
-            fputs("batty: --unique requires a non-terminal --view <kind> (there is no sensible \"the terminal pane\" to find)\n", stderr)
-            throw ExitCode.failure
-        }
-        // `-c/--command` presumes a shell; a non-terminal pane has none —
-        // reject the combination client-side rather than silently dropping
-        // `-c` (#0315 review round 1, non-blocking item).
-        if let resolvedKind, resolvedKind != .terminal, commandOverride != nil {
-            fputs("batty: --command is not valid with --view \(resolvedKind.rawValue) (non-terminal panes have no shell)\n", stderr)
+        if let message = Self.uniqueError(unique: unique, view: resolvedKind) ?? Self.commandViewError(command: commandOverride, view: resolvedKind) {
+            fputs("batty: \(message)\n", stderr)
             throw ExitCode.failure
         }
         if let message = Self.serverValidationError(server: server, view: resolvedKind, flags: .current) {
@@ -250,29 +270,8 @@ struct PaneSplitCommand: ParsableCommand {
                 throw ExitCode.failure
             }
         }
-        if pid != nil, resolvedKind != .processStatus {
-            fputs("batty: --pid is only valid with --view process-status\n", stderr)
-            throw ExitCode.failure
-        }
-        // Review round 1 ("keep it" caveat): a non-positive pid is never
-        // a real process id and previously surfaced as a confusing
-        // permission-denied state at the app layer instead of a CLI
-        // parse error — reject it here, before any XPC round trip.
-        if let pid, pid <= 0 {
-            fputs("batty: --pid must be a positive integer, got \(pid)\n", stderr)
-            throw ExitCode.failure
-        }
-        // `--path` is `.gitStatus`-specific, not "any non-terminal kind" —
-        // review round 1, D3: the original check only rejected `--path`
-        // for terminal/omitted `--view`, so it was silently accepted (and
-        // silently dropped, since nothing read it) for every *other*
-        // non-terminal kind too (e.g. `--view process-status --path ...`).
-        // Each kind's own option key is validated against that kind
-        // specifically, mirroring `--pid`/`.processStatus` above, not
-        // against "is this a non-terminal pane at all."
-        if path != nil, resolvedKind != .gitStatus {
-            let kindDescription = resolvedKind?.rawValue ?? "terminal"
-            fputs("batty: --path is not valid with --view \(kindDescription) (only git-status accepts --path)\n", stderr)
+        if let message = Self.pidError(pid: pid, view: resolvedKind) ?? Self.pathError(path: path, view: resolvedKind) {
+            fputs("batty: \(message)\n", stderr)
             throw ExitCode.failure
         }
         let resolvedPath = Self.wirePath(path, server: server, currentDirectory: FileManager.default.currentDirectoryPath)

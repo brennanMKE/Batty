@@ -325,8 +325,8 @@ extension AgentContextNoteTests {
     @Test func remoteTerminalGuidanceSaysWhatWorksThere() {
         let guidance = AgentContextNote.remoteTerminalGuidance
         #expect(!guidance.contains("\n"))
-        #expect(guidance.count < 760)
-        for needle in ["`batty`", "`batty-beta`", "`batty notify --title", "`batty pane split --command", "`batty capabilities`", "`belfry context`", "`belfry-beta context`"] {
+        #expect(guidance.count < 820)
+        for needle in ["`batty`", "`batty-beta`", "`batty notify --title", "`batty pane split --command", "`--view git-status`", "`batty capabilities`", "`belfry context`", "`belfry-beta context`"] {
             #expect(guidance.contains(needle), "missing \(needle)")
         }
         #expect(guidance.contains("without a question") && !guidance.contains("the user allows"))

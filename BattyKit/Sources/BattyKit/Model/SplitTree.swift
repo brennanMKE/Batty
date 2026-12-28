@@ -944,6 +944,14 @@ public final class SplitTree {
         return ProcessStatusPaneContent(target: target, tabLookup: Self.tabLookup(for: self))
     }
 
+    /// A Process Status that reads `server`, for a request that says what to follow. Not from
+    /// a Pane's active Tab, which can be another one than the asking Tab, even one of this Mac.
+    func serverProcessStatusContent(
+        _ server: RemoteServerRef, target: ProcessStatusPaneContent.Target, data: any RemoteDataSubscribing
+    ) -> ProcessStatusPaneContent {
+        ProcessStatusPaneContent(server: server, target: target, tabLookup: Self.tabLookup(for: self), data: data)
+    }
+
     /// Splits the pane with `targetPaneID`, wherever it lives in the tree —
     /// not necessarily `focusedPaneID` (#0282's XPC `pane split` verb, whose
     /// target is resolved upstream via `BattyTargetResolver`'s explicit-flag

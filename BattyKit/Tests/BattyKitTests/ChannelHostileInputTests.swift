@@ -177,11 +177,11 @@ nonisolated struct ChannelHostileInputTests {
     @Test(arguments: ChannelVerb.allCases)
     func everyRefusedNameIsRefusedByEveryVerbThatDoesNotListIt(_ verb: ChannelVerb) throws {
         let names = ChannelVerb.refusedNames.subtracting(verb.fields.map(\.name))
-        // `background.apply` takes a Session or a Tab, and the Project verbs a server and a folder
-        // there; every other verb at most one target.
+        // `background.apply` takes a Session or a Tab, the Project verbs a server and a folder
+        // there, and `pane.split` what its views can be pointed at; every other verb at most one target.
         let listed = switch verb {
         case .projectEdit: 5
-        case .projectCreate: 4
+        case .projectCreate, .paneSplit: 4
         case .backgroundApply: 2
         default: 1
         }

@@ -17,6 +17,8 @@ extension AppStateStore {
         // `terminal.show` and `tab.new` change nothing here and have their own path, `showForProgram`.
         case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .terminalShow, .tabNew, .paneClose:
             .unsupported
+        case .paneSplit(let split):
+            prepareProgramView(split, at: location)
         case .projectCreate(let project):
             prepareProjectCreate(project, at: location)
         case .projectEdit(let edit):

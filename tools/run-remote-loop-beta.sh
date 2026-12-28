@@ -32,7 +32,7 @@
 #   tools/run-remote-loop-beta.sh --restore-app     # back to the app that --app replaced
 #
 # Scenarios: create, drop, half-open, half-open-path, relaunch, relaunch-quick, requests, changes, unshown-many, needs-you-alone and server-back
-# (two minutes each: only with --full or by name), no-client, close-keeps, child-request, show, split, split-wait, tab-new, unshown,
+# (two minutes each: only with --full or by name), no-client, close-keeps, child-request, show, split, split-wait, tab-new, view, unshown,
 # unshown-elsewhere, unshown-ended, child, modes-late, control-named, needs-you, ended, server-gone,
 # view-only. server-restart kills the run's own test server and starts it again on its folder,
 # twice; only by name.
@@ -88,7 +88,7 @@ STATE="$PRIVATE/state"
 OPENED="$PRIVATE/tabs"
 # These save Projects in Batty Beta, and `batty project open` activates it, as a click would.
 FRONT=(project-save project-start project-again project-relaunch project-relaunch-elsewhere project-relaunch-closed project-relaunch-ended project-relaunch-away project-ended project-frozen project-dropped project-twice project-elsewhere project-ended-tab project-detach project-arranged project-arranged-both project-arranged-away project-added project-reconnect-held project-end project-end-frozen)
-REAL=(create drop half-open half-open-path relaunch relaunch-quick requests changes no-client close-keeps child-request show split split-wait tab-new unshown unshown-elsewhere unshown-ended unshown-many child modes-late control-named needs-you needs-you-alone ended server-back "${FRONT[@]}" server-restart server-gone view-only)
+REAL=(create drop half-open half-open-path relaunch relaunch-quick requests changes no-client close-keeps child-request show split split-wait tab-new view unshown unshown-elsewhere unshown-ended unshown-many child modes-late control-named needs-you needs-you-alone ended server-back "${FRONT[@]}" server-restart server-gone view-only)
 # needs-you-alone waits for the app's own poll, twice, and server-back for its last
 # try and then the poll. A server makes only six new terminals a minute, and unshown-many needs eleven.
 SLOW=(unshown-many needs-you-alone server-back)

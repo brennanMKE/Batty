@@ -47,6 +47,12 @@ nonisolated enum ChannelFixture {
             return sets
         case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .paneClose:
             return [full]
+        case .paneSplit:
+            return [
+                full,
+                with(["view": .string("process-status"), "pid": .int(4_242)], without: "path"),
+                with(["view": .string("logs"), "predicate": .string("process == \"make\""), "level": .string("info")], without: "path"),
+            ]
         case .sessionRemind:
             return [
                 full,
@@ -106,6 +112,8 @@ nonisolated enum ChannelFixture {
             ["ids": .array([.string("Ab9._-")]), "background": .bool(true), "reason": .string("wants to edit files")]
         case .paneClose:
             ["ids": .array([.string("Ab9._-")])]
+        case .paneSplit:
+            ["view": .string("git-status"), "direction": .string("vertical"), "path": .string("~/Developer/Desk"), "unique": .bool(true)]
         }
     }
 
@@ -138,6 +146,9 @@ nonisolated enum ChannelFixture {
         case .terminalShow: .terminalShow(ChannelTerminalShow(terminalIDs: ["Ab9._-"], mode: .observe, placement: .down, reason: "wants to edit files"))
         case .tabNew: .tabNew(ChannelTabNew(terminalID: "Ab9._-", isBackground: true, reason: "wants to edit files"))
         case .paneClose: .paneClose(terminalID: "Ab9._-")
+        case .paneSplit:
+            .paneSplit(ChannelPaneSplit(
+                view: .gitStatus, direction: .vertical, path: "~/Developer/Desk", isUnique: true, pid: nil, predicate: nil, level: nil))
         }
     }
 
@@ -492,6 +503,67 @@ nonisolated struct ChannelRequestTests {
         let odd = try? ChannelRequest.validate(ChannelFixture.body(verb: "tab.new", args: #"{"ids":["a"],"placement":"right","mode":"observe"}"#))
         #expect(odd?.ignored == ["mode", "placement"])
         #expect(odd?.action == .tabNew(ChannelTabNew(terminalID: "a", isBackground: false, reason: nil)))
+    }
+
+    // MARK: - pane.split
+
+    private func view(_ args: String) throws -> ChannelPaneSplit? {
+        guard case .paneSplit(let split) = try ChannelRequest.validate(ChannelFixture.body(verb: "pane.split", args: args)).action else { return nil }
+        return split
+    }
+
+    private func refusal(ofView args: String) -> ChannelRefusal? { ChannelFixture.refusal(ChannelFixture.body(verb: "pane.split", args: args)) }
+
+    @Test func aViewIsRequired() throws {
+        #expect(ChannelVerb.paneSplit.kind == .edit)
+        #expect(refusal(ofView: "{}") == ChannelFixture.invalid("view"))
+        #expect(refusal(ofView: #"{"unique":true,"path":"/srv"}"#) == ChannelFixture.invalid("view"))
+        #expect(try view(#"{"view":"system-metrics"}"#)
+            == ChannelPaneSplit(view: .systemMetrics, direction: .horizontal, path: nil, isUnique: false, pid: nil, predicate: nil, level: nil))
+    }
+
+    @Test(arguments: ["terminal", "lm-studio-dashboard", "storage", "unavailable", "Git-Status", ""])
+    func viewsThatCannotReadAServerAreInvalid(_ name: String) {
+        #expect(refusal(ofView: #"{"view":"\#(name)"}"#) == ChannelFixture.invalid("view"))
+    }
+
+    @Test(arguments: ["command", "cwd", "server", "pane", "tab", "session", "window", "wait", "notify", "timeout"])
+    func optionsThatRunOrWaitAreRefused(_ name: String) {
+        #expect(refusal(ofView: #"{"view":"git-status","\#(name)":"x"}"#) == ChannelFixture.invalid(name))
+    }
+
+    @Test func optionsBelongToTheirView() throws {
+        let owners = ["path": ("git-status", #""/srv""#), "pid": ("process-status", "7"), "predicate": ("logs", #""x""#)]
+        for (name, (owner, value)) in owners {
+            for kind in ChannelPaneSplit.views.map(\.rawValue) {
+                let args = #"{"view":"\#(kind)","\#(name)":\#(value)}"#
+                if kind == owner { #expect(try view(args) != nil) } else { #expect(refusal(ofView: args) == ChannelFixture.invalid(name), "\(args)") }
+            }
+        }
+        #expect(try view(#"{"view":"logs","predicate":"x","level":"debug"}"#)?.level == .debug)
+        #expect(refusal(ofView: #"{"view":"logs","level":"debug"}"#) == ChannelFixture.invalid("level"))
+        #expect(refusal(ofView: #"{"view":"git-status","level":"debug"}"#) == ChannelFixture.invalid("level"))
+        for pid in ["0", "-1", "2147483648", "1.5", #""7""#] {
+            #expect(refusal(ofView: #"{"view":"process-status","pid":\#(pid)}"#) == ChannelFixture.invalid("pid"), "\(pid)")
+        }
+    }
+
+    @Test(arguments: ["", ".", "src", "../x", "./x", "~me/x", "~~", "C:/x"])
+    func aRelativePathIsInvalid(_ path: String) throws {
+        #expect(refusal(ofView: #"{"view":"git-status","path":"\#(path)"}"#) == ChannelFixture.invalid("path"))
+        for good in ["/", "~", "~/", "/srv/a b", "/srv/../x"] {
+            #expect(try view(#"{"view":"git-status","path":"\#(good)"}"#)?.path == good)
+        }
+    }
+
+    /// It would then be another folder. A predicate would match something else.
+    @Test(arguments: ["/srv/a\\nb", "/srv/a ", " /srv", "/srv/\\u202ex", "/srv/\\u0007", "/srv/a\\tb"])
+    func aPathThatCleaningWouldChangeIsInvalid(_ path: String) throws {
+        #expect(refusal(ofView: #"{"view":"git-status","path":"\#(path)"}"#) == ChannelFixture.invalid("path"))
+        #expect(refusal(ofView: #"{"view":"logs","predicate":"\#(path)"}"#) == ChannelFixture.invalid("predicate"))
+        let longest = "/" + String(repeating: "a", count: 1_023)
+        #expect(try view(#"{"view":"git-status","path":"\#(longest)"}"#)?.path == longest)
+        #expect(refusal(ofView: #"{"view":"git-status","path":"\#(longest)a"}"#) == ChannelFixture.invalid("path"))
     }
 
     // MARK: - terminal.show

@@ -31,7 +31,8 @@ final class ProgramShowFixture {
     private(set) var answers: [ChannelAnswer] = []
     private(set) var bytes: [Data] = []
 
-    init(server: RemoteServerRef = server, data: any RemoteDataSubscribing = GatewayRemoteData.shared, asksTheUser: Bool = false) {
+    init(server: RemoteServerRef = server, data: any RemoteDataSubscribing = GatewayRemoteData.shared, asksTheUser: Bool = false,
+         remoteViews: Bool = false) {
         self.asksTheUser = asksTheUser
         func local() -> TabRuntime { TabRuntime(workingDirectory: "/Users/me", hostBridgeFactory: .disabled) }
         var spec = RemoteTabSpec(server: server, request: .attach(terminalID: "asking", role: .controller), channel: channel, clock: clock)
@@ -47,7 +48,7 @@ final class ProgramShowFixture {
         defaults.set(false, forKey: SettingsPreference.systemNotificationsKey)
         store = AppStateStore(sessions: [front, session], preferences: defaults,
                               projectsFileURL: URL(fileURLWithPath: testDefaults.suiteName + "-projects/projects.json"),
-                              featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true),
+                              featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true, remoteViews: remoteViews),
                               remoteViewData: data)
         store.isBattyActiveProvider = { false }
         store.nameSuggester = nil

@@ -34,7 +34,7 @@ extension AppStateStore {
     nonisolated static let programRequestVerbs: [ChannelVerb] = [
         .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename,
         .backgroundApply, .backgroundList, .sessionRemind, .reminderList, .reminderCancel,
-        .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .paneClose,
+        .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .paneClose, .paneSplit,
     ]
 
     /// Given for every Session name that the user or a Project didn't set.
@@ -325,9 +325,10 @@ extension AppStateStore {
             else { return answer(.failed) }
             result = try? ChannelJSON(encoding: reply)
         case .paneClose(let terminalID):
-            result = try? ChannelJSON(encoding: ChannelPaneClosed(closed: closeProgramTerminal(terminalID, openedBy: location.tab)))
+            result = try? ChannelJSON(encoding: ChannelPaneClosed(
+                closed: closeProgramTerminal(terminalID, openedBy: location.tab) || closeProgramView(terminalID, openedBy: location.tab)))
         case .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
-             .sessionMute, .terminalShow, .tabNew:
+             .sessionMute, .terminalShow, .tabNew, .paneSplit:
             return answer(.unsupported)
         }
         guard let result else { return answer(.failed) }
@@ -413,7 +414,7 @@ extension AppStateStore {
         TabTitleFormatter.chipTitle(for: tab, usesSuggestedName: false)
     }
 
-    private static func serverFolder(of tab: TabRuntime) -> String? {
+    static func serverFolder(of tab: TabRuntime) -> String? {
         [tab.workingDirectory, tab.remote?.metadata?.workingDirectory].lazy.compactMap(\.self).first { !$0.isEmpty }
     }
 }

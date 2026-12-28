@@ -91,6 +91,13 @@ public final class PaneRuntime: Identifiable {
     /// `contentFactory` (`makeContent(for:source:)`).
     public private(set) var source: PaneSource
 
+    /// Belfry's id of the remote terminal whose program opened this view (`pane.split`), which may
+    /// close it again. In memory only.
+    @ObservationIgnored var openedFor: String?
+    /// The Logs predicate that program chose. Read from doesn't take it to another computer.
+    /// In memory only.
+    @ObservationIgnored var programPredicate: String?
+
     /// This Pane's terminal background. `nil` follows the Session's override,
     /// then the app-wide default; a non-nil value is complete and ignores later
     /// changes to either. `snapshot()` doesn't carry it; a Project restores it

@@ -10,7 +10,7 @@ A view that reads a server shows a network symbol in its header; hover over it t
 
 - Right-click the view's header and choose **Read from** to switch the view between **This Mac** and each Paired Server, in place. System Metrics, Process Status and Logs can switch. A Process Status pinned to one process, or showing a dev server, stays where it is.
 - `batty pane split --view <kind> --server <name>` opens a Git Status, Process Status, System Metrics or Logs Pane that reads a server. `<name>` is a short name, a full host name, or at least 8 characters of the server's key pin. In Batty Beta the command is `batty-beta`.
-- A split from a remote Tab reads that Tab's server: Git Status shows the Tab's folder there, Process Status follows the Tab's terminal, and System Metrics shows the server. A view split from a view that reads a server reads the same server.
+- A split from a remote Tab reads that Tab's server: Git Status shows the Tab's folder there, Process Status follows the Tab's terminal, and System Metrics shows the server. A view split from a view that reads a server reads the same server. Run in a remote terminal, `batty pane split --view <kind>` opens such a view beside it.
 
 System Metrics shows a server's CPU temperature and fans when its Belfry reports them; a server on an older Belfry shows neither tile.
 

@@ -25,6 +25,12 @@
                 Both close only what <code>batty pane split</code> or <code>batty tab new</code> opened from the same
                 terminal, and Tabs you added to that Pane stay. It needs Batty 1.6.11 on the server and on your Mac; a Pane
                 that an older Batty opened stays. (#0986)</li>
+                <li><strong><code>batty pane split --view</code> works in a remote terminal.</strong> Git Status, Process
+                Status, System Metrics or Logs of that server opens beside the terminal, at once and without taking the
+                focus. <code>--unique</code>, <code>--path</code>, <code>--pid</code>, <code>--predicate</code> and
+                <code>--level</code> work, and <code>batty pane close</code> closes a view that was opened from the same
+                terminal. The view reads the server, never your Mac, and the program isn&rsquo;t told what it shows. It needs
+                Batty 1.6.11 on the server and on your Mac. (#1049)</li>
                 <li><strong><code>batty pane output</code> works in a remote terminal.</strong> An agent can read the last
                 lines of a Pane or Tab that it opened there, also after the command has ended, as in a local terminal. Any
                 other terminal is refused. It needs Batty 1.6.11 on the server only. (#1339)</li>

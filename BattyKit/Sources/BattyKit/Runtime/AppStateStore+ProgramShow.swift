@@ -114,12 +114,12 @@ extension AppStateStore {
     }
 
     /// Belfry lets a terminal's programs start fewer (3 at once, 6 a minute). This holds also for
-    /// a server that doesn't. Panes and Tabs count together.
+    /// a server that doesn't. Panes, Tabs and views count together.
     static let programSplitLimit = 10
     static let programSplitWindow = Duration.seconds(60)
 
     /// The seconds until the server may open `count` more, or nil when it may now.
-    private func programSplitWait(for count: Int, pin: String, clock: any SchedulingClock) -> Int? {
+    func programSplitWait(for count: Int, pin: String, clock: any SchedulingClock) -> Int? {
         let now = clock.uptime
         let recent = recentProgramSplits[pin, default: []].filter { now - $0 < Self.programSplitWindow }
         let over = recent.count + count - Self.programSplitLimit
@@ -127,13 +127,13 @@ extension AppStateStore {
         return Int(((Self.programSplitWindow - (now - recent[min(over, recent.count) - 1])) / .seconds(1)).rounded(.up))
     }
 
-    private func noteProgramSplits(_ count: Int, pin: String, clock: any SchedulingClock) {
+    func noteProgramSplits(_ count: Int, pin: String, clock: any SchedulingClock) {
         let now = clock.uptime
         recentProgramSplits[pin] = recentProgramSplits[pin, default: []].filter { now - $0 < Self.programSplitWindow }
             + Array(repeating: now, count: count)
     }
 
-    private static func tooManySplits(_ seconds: Int) -> RemoteRequestOutcome {
+    static func tooManySplits(_ seconds: Int) -> RemoteRequestOutcome {
         .failed("too many new Panes and Tabs from this server; try again in \(seconds) s")
     }
 

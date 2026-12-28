@@ -1,5 +1,6 @@
 // MCPRemoteTools.swift
 
+import BattyChannelCore
 import BattyXPCCore
 
 /// How a tool is listed where its verb goes to the Batty showing a remote terminal: without the
@@ -8,7 +9,7 @@ import BattyXPCCore
 nonisolated enum MCPRemoteTools {
     /// By verb: what it refuses there, or leaves out with a note.
     static let unavailable: [String: Set<String>] = [
-        "pane split": ["pane", "view", "unique", "pid", "path", "server", "predicate", "level"],
+        "pane split": ["pane", "server"],
         "tab new": ["pane"],
         "pane close": ["self"],
         "tab close": ["self"],
@@ -24,7 +25,7 @@ nonisolated enum MCPRemoteTools {
     ]
 
     static let notes = [
-        "pane split": "Beside this terminal, in the Batty the user is looking at. The command runs on this server; `wait` or `pane_wait` returns its exit status.",
+        "pane split": "Beside this terminal, in the Batty the user is looking at. The command runs on this server; `wait` or `pane_wait` returns its exit status. A `view` reads this server and doesn't take the focus; you get its id, not what it shows.",
         "tab new": "The last Tab of this terminal's Pane. `command`, `cwd`, `wait` and `timeout` work as in `pane_split`.",
         "pane output": "Only what this terminal opened. Not for full-screen programs.",
         "pane close": "Only what `pane_split` or `tab_new` opened from this terminal. Tabs the user added stay.",
@@ -41,6 +42,12 @@ nonisolated enum MCPRemoteTools {
             "cwd": "Working directory on this server; defaults to this terminal's.",
             "wait": "Wait for the command to finish; the reply carries exitCode and waitResult. Pass a `timeout` below your client's tool-call limit. Not for a command that needs the user's input.",
             "timeout": "Seconds `wait` waits, counted from the command's start, at most 86400. Defaults to 600. The command keeps running after a timeout.",
+            "view": "Open this view of the server instead of a terminal.",
+            "unique": "With `view`: return the id of a visible one instead of opening another.",
+            "pid": "process-status: this process on the server, instead of what this terminal runs.",
+            "path": "git-status: the folder on this server; defaults to this terminal's.",
+            "predicate": "logs: a predicate for the server's `log`.",
+            "level": "logs, with `predicate`: the least severe level shown.",
         ],
         "tab new": ["command": "", "cwd": "", "wait": "", "timeout": ""],
         "pane close": ["force": "End a command that still runs, instead of refusing."],
@@ -54,6 +61,7 @@ nonisolated enum MCPRemoteTools {
 
     /// By verb and schema key.
     static let enumValues = [
+        "pane split": ["view": ([.terminal] + ChannelPaneSplit.views).map(\.rawValue)],
         "project create": ["opens-on": [ProjectOpensOnOption.remote.rawValue]],
         "project edit": ["opens-on": [ProjectOpensOnOption.remote.rawValue]],
     ]
