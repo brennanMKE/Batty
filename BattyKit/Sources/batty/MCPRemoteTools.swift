@@ -6,8 +6,10 @@ import BattyXPCCore
 /// parameters that can't be sent there. Only the list is shorter. A call that passes one all the
 /// same gets the command's own message.
 nonisolated enum MCPRemoteTools {
-    /// By verb: what its `channelRequest()` refuses, or leaves out with a note.
+    /// By verb: what it refuses there, or leaves out with a note.
     static let unavailable: [String: Set<String>] = [
+        "pane split": ["pane", "view", "unique", "pid", "path", "server", "predicate", "level", "wait", "timeout", "notify"],
+        "pane close": ["self"],
         "project create": project,
         "project edit": project.union(["no-path", "no-remote"]),
         "background apply": ["pane", "background-id", "background-digest", "background-file"],
@@ -20,12 +22,19 @@ nonisolated enum MCPRemoteTools {
     ]
 
     static let notes = [
+        "pane split": "Beside this terminal, in the Batty the user is looking at. The command runs on this server; `pane_wait` returns its exit status.",
+        "pane close": "Only a Pane that `pane_split` opened from this terminal. The user closes the Pane of an ended command.",
         "project create": "Always pass from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. The user saves it in the Project Editor.",
         "project edit": "Only the Project of this terminal's Session. Fields not given keep their values; from-session replaces the layout. The user saves it in the Project Editor.",
     ]
 
     /// By verb and schema key. `project_edit` refers to `project_create` for these.
     static let descriptions = [
+        "pane split": [
+            "command": "Run this instead of a shell, via your login shell; the pane stays open after it exits. One line; for several commands, run a script.",
+            "cwd": "Working directory on this server; defaults to this terminal's.",
+        ],
+        "pane close": ["force": "End a command that still runs, instead of refusing."],
         "project create": [
             "remote": "This server's name.",
             "remote-root": "The Project's folder on this server: ~/… or absolute. From a Session all on it, defaults to its folder.",

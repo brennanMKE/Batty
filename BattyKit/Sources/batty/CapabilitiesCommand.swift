@@ -142,6 +142,7 @@ struct CapabilitiesCommand: ParsableCommand {
 
     private static func collectVerbs(from type: ParsableCommand.Type, prefix: [String], flags: FeatureFlags, channelIsBuilt: Bool) -> [CapabilitiesVerbPayload] {
         let config = type.configuration
+        guard config.shouldDisplay else { return [] }
         let name = config.commandName ?? String(describing: type)
         let path = prefix + [name]
         guard !config.subcommands.isEmpty else {

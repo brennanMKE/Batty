@@ -36,9 +36,11 @@ struct BattyCLI: ParsableCommand {
 
     private static func runOrExit(_ arguments: [String]?) {
         do {
+            let environment = ProcessInfo.processInfo.environment
             try dispatch(
-                arguments, channel: RemoteChannel.live(environment: ProcessInfo.processInfo.environment),
-                terminal: { RemoteNotify.live(context: $0, environment: $1) })
+                arguments, environment: environment, channel: RemoteChannel.live(environment: environment),
+                terminal: { RemoteNotify.live(context: $0, environment: $1) },
+                panes: RemotePaneTools.live(environment: environment))
         } catch {
             exit(withError: error)
         }
@@ -47,21 +49,29 @@ struct BattyCLI: ParsableCommand {
     /// ArgumentParser's `main(_:)` with the remote-terminal check between
     /// parsing and running. `channel` and `terminal` have no defaults: a test
     /// run in a remote terminal would otherwise ask the user's own Batty or
-    /// write to that terminal.
+    /// write to that terminal. Without `panes`, the verbs that need it are refused.
     static func dispatch(
         _ arguments: [String]?,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         channel: (any RemoteChannelTransport)?,
         terminal: (BelfryTerminalContext, [String: String]) -> RemoteNotify,
+        panes: RemotePaneTools? = nil,
         wait: RemoteChannelWaitNotice = .live,
         output: (String) -> Void = { print($0) },
         report: (String) -> Void = { fputs($0 + "\n", stderr) },
         execute: (inout ParsableCommand) throws -> Void = { try $0.run() }
     ) throws {
         var command = try parseAsRoot(arguments)
-        switch try RemoteTerminalRouter.route(command, environment: environment, channel: channel, report: report) {
+        switch try RemoteTerminalRouter.route(command, environment: environment, channel: channel, opensPanes: panes != nil, report: report) {
         case .run:
             try execute(&command)
+        case let .pane(pane, context):
+            guard let channel, let panes else { throw ExitCode.failure }
+            try withoutActuallyEscaping(output) { output in
+                try withoutActuallyEscaping(report) { report in
+                    try pane.run(in: RemotePane(context: context, tools: panes, channel: channel, wait: wait, output: output, report: report))
+                }
+            }
         case let .send(sendable, context, without):
             guard let channel else { throw ExitCode.failure }
             try RemoteChannelClient.run(
@@ -87,7 +97,7 @@ struct BattyCLI: ParsableCommand {
         ]
         if flags.listsRemoteCLI { commands += [RemoteNounCommand.self, TerminalNounCommand.self] }
         commands += [IDCommand.self, NotifyCommand.self, MCPCommand.self, AgentNounCommand.self]
-        commands.append(CapabilitiesCommand.self)
+        commands += [CapabilitiesCommand.self, PaneGateCommand.self]
         return commands
     }
 }

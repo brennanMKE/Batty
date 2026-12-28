@@ -83,6 +83,8 @@ public final class TabRuntime: Identifiable {
     /// `--notify` (#0709). A `let`, so every config re-apply renders the
     /// same token.
     let commandExitReport: CommandPaneLaunch.ExitReport?
+    /// `RemoteTabSpec.holdsAfterExit`; false for a local Tab, which its `-c` command holds.
+    @ObservationIgnored let holdsAfterExit: Bool
 
     /// How this Tab's command ran, for `pane wait` and `pane state`. Lives as
     /// long as the Tab, and over a relaunch in the saved layout. After `init`
@@ -368,6 +370,7 @@ public final class TabRuntime: Identifiable {
         self.titleOverride = titleOverride
         self.workingDirectory = workingDirectory
         self.commandOverride = command
+        self.holdsAfterExit = remote?.holdsAfterExit == true
         if let command, !command.isEmpty {
             let report = CommandPaneLaunch.ExitReport(token: UUID(), label: CommandExitNotice.label(for: command), printsExitLine: notifyOnExit)
             self.commandExitReport = report
@@ -447,7 +450,7 @@ public final class TabRuntime: Identifiable {
         if let workingDirectory {
             self.terminal.configuration.workingDirectory = workingDirectory
         }
-        Self.applyShellAndAppearancePreferences(to: self.terminal, tabID: id, paneID: nil, sessionID: nil, command: command, exitReport: commandExitReport, background: .forTerminal(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: backgroundGate.settings(), isPictureShown: isSessionPictureShown, programSetsColor: false))
+        Self.applyShellAndAppearancePreferences(to: self.terminal, tabID: id, paneID: nil, sessionID: nil, command: command, exitReport: commandExitReport, holdsAfterExit: holdsAfterExit, background: .forTerminal(tab: backgroundOverride, pane: paneBackgroundOverride, session: sessionBackgroundOverride, appWide: backgroundGate.settings(), isPictureShown: isSessionPictureShown, programSetsColor: false))
         self.bellCount = bellCount
         self.unseenBellCount = unseenBellCount
         self.lastBellAt = lastBellAt
@@ -523,7 +526,7 @@ public final class TabRuntime: Identifiable {
         let observing = grid != nil
         if observing != observerCursor {
             observerCursor = observing
-            Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: surfaceBackground(appWide: backgroundGate.settings()), appearance: lastAppearance ?? .resolved(defaults: .standard), observerCursor: observing)
+            Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, holdsAfterExit: holdsAfterExit, background: surfaceBackground(appWide: backgroundGate.settings()), appearance: lastAppearance ?? .resolved(defaults: .standard), observerCursor: observing)
         }
         TerminalHostStore.shared.setObservedGrid(grid, forTabID: id)
     }
@@ -724,7 +727,7 @@ public final class TabRuntime: Identifiable {
             inputs.paneID = paneID
             inputs.sessionID = sessionID
         }
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: surfaceBackground(appWide: backgroundGate.settings()), observerCursor: observerCursor)
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, holdsAfterExit: holdsAfterExit, background: surfaceBackground(appWide: backgroundGate.settings()), observerCursor: observerCursor)
     }
 
     /// Goes through this Tab's own builder, so the per-Tab lines
@@ -792,14 +795,14 @@ public final class TabRuntime: Identifiable {
     }
 
     private func render() {
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: surfaceBackground(appWide: backgroundGate.settings()), observerCursor: observerCursor)
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, holdsAfterExit: holdsAfterExit, background: surfaceBackground(appWide: backgroundGate.settings()), observerCursor: observerCursor)
     }
 
     /// A new app-wide value, through this Tab's own builder for the same
     /// reason as ``setBackgroundOverrides(pane:session:)``.
     func refreshAppWideBackground(_ appWide: TerminalBackgroundSettings) {
         guard backgroundOverride == nil else { return }
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: surfaceBackground(appWide: appWide), observerCursor: observerCursor)
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, holdsAfterExit: holdsAfterExit, background: surfaceBackground(appWide: appWide), observerCursor: observerCursor)
     }
 
     /// New font and cursor values, through this Tab's own builder for the same
@@ -807,7 +810,7 @@ public final class TabRuntime: Identifiable {
     /// from the store, whose `UserDefaults` and gate may not be this Tab's.
     func refreshAppearance(_ appearance: TerminalAppearance, appWide: TerminalBackgroundSettings) {
         lastAppearance = appearance
-        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, background: surfaceBackground(appWide: appWide), appearance: appearance, observerCursor: observerCursor)
+        Self.applyShellAndAppearancePreferences(to: terminal, tabID: id, paneID: paneID, sessionID: sessionID, command: commandOverride, exitReport: commandExitReport, holdsAfterExit: holdsAfterExit, background: surfaceBackground(appWide: appWide), appearance: appearance, observerCursor: observerCursor)
     }
 
     /// Whether the Session's image is drawn behind this Tab's terminal. Pushed
@@ -866,6 +869,7 @@ public final class TabRuntime: Identifiable {
         sessionID: UUID?,
         command: String? = nil,
         exitReport: CommandPaneLaunch.ExitReport? = nil,
+        holdsAfterExit: Bool,
         background: TerminalBackgroundSettings,
         appearance: TerminalAppearance = .resolved(defaults: .standard),
         observerCursor: Bool = false
@@ -930,8 +934,13 @@ public final class TabRuntime: Identifiable {
                 // implausible); `wait-after-command` still holds the pane
                 // open. Shell panes keep the default.
                 builder.withCustom("abnormal-command-exit-runtime", "0")
-            } else if !shell.isEmpty {
-                builder.withCustom("command", shell)
+            } else {
+                if !shell.isEmpty { builder.withCustom("command", shell) }
+                if holdsAfterExit {
+                    // As above, for a command that the server runs.
+                    builder.withCustom("wait-after-command", "true")
+                    builder.withCustom("abnormal-command-exit-runtime", "0")
+                }
             }
             // Agent context (#0257/#0281): libghostty's `env` config
             // directive sets the spawned process's environment directly —

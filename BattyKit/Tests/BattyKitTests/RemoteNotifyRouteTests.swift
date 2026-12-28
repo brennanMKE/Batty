@@ -135,10 +135,10 @@ struct RemoteNotifyRouteTests {
     }
 
     @Test func neverDoesNotFallBack() throws {
-        for status in [ChannelStatus.off, .declined] {
+        for (status, text) in [(ChannelStatus.off, ChannelAnswer.offProblem), (.declined, "Declined in Batty on the Mac showing this terminal.")] {
             let fixture = RemoteNotifyFixture()
             let run = try notify(channel: ScriptedChannelTransport(status: status, app: nil, mac: nil), fixture: fixture)
-            #expect(run.reports == ["batty: Declined in Batty on the Mac showing this terminal."])
+            #expect(run.reports == ["batty: \(text)"])
             #expect(run.output.isEmpty)
             #expect(run.exitCode == 4)
             #expect(fixture.reads == 0)

@@ -1,5 +1,6 @@
 // CommandPaneLaunch.swift
 
+import BattyCLICore
 import Foundation
 
 /// The `command = …` line for a `--command` Tab. libghostty runs the value
@@ -8,10 +9,6 @@ import Foundation
 /// one `-c` argument, run as a login, interactive shell so the profile and
 /// rc PATH apply.
 public nonisolated enum CommandPaneLaunch {
-    /// Shells known to accept `-l -i -c`. csh and tcsh accept `-l` only as
-    /// the sole flag; others are unverified and keep the direct command.
-    static let wrappedShells: Set<String> = ["zsh", "bash", "fish", "sh", "dash"]
-
     public static func commandLine(for command: String, shell: String) -> String {
         guard loginShellFlagsSupported(shell) else { return command }
         return "\(shell) -l -i -c \(shellQuoted(command))"
@@ -61,6 +58,6 @@ public nonisolated enum CommandPaneLaunch {
     }
 
     public static func loginShellFlagsSupported(_ shell: String) -> Bool {
-        wrappedShells.contains(CommandWaitShell.basename(shell))
+        CommandShell.acceptsLoginFlags(shell)
     }
 }

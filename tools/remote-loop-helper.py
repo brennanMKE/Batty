@@ -55,7 +55,7 @@ and `session-of` the Session that has a Tab.
 `display-wait` exits 0 when a `sample` of the app shows its main thread waiting for the
 window server to show a frame, and 1 for anything else.
 
-`retry-after` prints the seconds to wait when a saved `belfry create` was refused by the
+`retry-after` prints the seconds to wait when a saved `belfry create` or `batty pane split` was refused by the
 server's create rate limit, and nothing for any other answer.
 
 `settings` and `files` keep what Batty Beta and its gateway write about remote
@@ -378,7 +378,8 @@ def sessions(tree):
 REMOTE_SETTINGS = ("co.sstools.Batty.remote", "co.sstools.Batty.gitStatus.recentFoldersByServer")
 
 
-RATE_LIMIT = re.compile(r"[\w-]+: create rate limit; retry in (\d+) s\n?")
+RATE_LIMIT = re.compile(r"[\w-]+: create rate limit; retry in (\d+) s\n?"
+                        r"|batty: Too many new terminals; try again in (\d+) s\. Nothing was opened\.\n?")
 
 
 def retry_after(path):
@@ -393,7 +394,7 @@ def retry_after(path):
     else:
         code, said = int(path.with_suffix(".rc").read_text()), path.with_suffix(".err").read_text()
     found = RATE_LIMIT.fullmatch(said)
-    return max(1, int(found[1])) if code and found else None
+    return max(1, int(found[1] or found[2])) if code and found else None
 
 
 def remote_settings(domain):

@@ -9,7 +9,7 @@ import Testing
 @testable import batty
 
 /// A connection to Belfry that takes every byte and then gives the scripted replies.
-private nonisolated final class ScriptedConnection: BelfryConnection {
+nonisolated final class ScriptedConnection: BelfryConnection {
     enum Event: Equatable {
         case send(Data, until: ContinuousClock.Instant)
         case receive(until: ContinuousClock.Instant)

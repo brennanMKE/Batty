@@ -172,6 +172,17 @@ struct HostLayoutRemoteTabTests {
         #expect(json.components(separatedBy: "\"agreedToControl\"").count == 2)
     }
 
+    /// The Pane of a program's command stays after its end, also when that comes after a relaunch.
+    @Test func whatStaysAfterItsEndIsSaved() throws {
+        var command = attachSpec("t7")
+        command.holdsAfterExit = true
+        let pane = remoteOnlyPane([command, attachSpec("t8")])
+        let snapshot = try roundTrip([window([SessionRuntime(tree: SplitTree(root: .leaf(pane)))])])
+        #expect(onlyPane(snapshot.windowsWithRemote)?.tabs.map { $0.remote?.holdsAfterExit } == [true, nil])
+        let json = try #require(String(data: try snapshot.encoded(), encoding: .utf8))
+        #expect(json.components(separatedBy: "\"holdsAfterExit\"").count == 2)
+    }
+
     private func marks(_ windows: [WindowRuntime]) -> [String: Bool] {
         let tabs = windows.flatMap(\.sessions).flatMap { $0.tree.allPanes }.flatMap(\.tabs)
         return Dictionary(uniqueKeysWithValues: tabs.compactMap { tab in tab.remoteBridge?.persistedRecord.map { ($0.terminalID, tab.openedByAgent) } })

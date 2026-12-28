@@ -152,7 +152,7 @@ struct RemoteTerminalRouterTests {
     @Test func everyVerbHasItsOwnCommandType() {
         let types = leaves(BattyCLI.self)
         #expect(Set(types.map { ObjectIdentifier($0) }).count == types.count)
-        #expect(types.map { RemoteTerminalRouter.verbPath(of: $0) } == CapabilitiesCommand.verbs().map(\.name))
+        #expect(types.filter { $0.configuration.shouldDisplay }.map { RemoteTerminalRouter.verbPath(of: $0) } == CapabilitiesCommand.verbs().map(\.name))
     }
 
     /// `dispatch` replaces ArgumentParser's own check for this.

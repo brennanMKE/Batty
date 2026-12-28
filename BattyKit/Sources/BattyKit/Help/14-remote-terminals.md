@@ -164,9 +164,10 @@ Drop a file on a remote terminal, or copy it in Finder and press ⌘V, and Batty
 
 - With a server whose Belfry supports it, a program in a remote terminal, such as an agent running `batty`, can ask the Batty you are looking at for something. It can only ask about the Session its terminal is in, or to show another terminal of that server.
 - Each server's **Requests from programs** setting in Settings → Remote Terminals chooses **Ask First** (the default) or **Never**.
-- With **Ask First**, Batty asks you before it changes anything. It answers without asking when a program sends a notification, or wants to know which Session it is in, the titles and folders of that Session's Tabs on the same server, whether the Session has a Reminder, or which pictures Batty's own Background Sets have.
+- With **Ask First**, Batty asks you before it changes anything. The one exception is a new Pane that a program opens for its own work, see below. It answers without asking when a program sends a notification, or wants to know which Session it is in, the titles and folders of that Session's Tabs on the same server, whether the Session has a Reminder, or which pictures Batty's own Background Sets have.
 - With **Never**, every request is declined, `batty notify` too. A program can still ring the bell or send a notification through its terminal's output, as in a local terminal.
-- No setting lets a program change something without asking you.
+- **A new Pane opens at once, as from a local terminal.** When a program in a remote terminal runs `batty pane split`, a Pane with a new terminal of the same server opens beside it. It starts a shell or the program's command there, on the server, without a question, a bell or a bubble. Batty does that only for a terminal that was just started from the asking one, belongs to this Mac, and that nobody has controlled yet, and only while you control the asking terminal. Anything else it asks to show gets a question. More than 10 new Panes in a minute from one server are refused.
+- Apart from that, no setting lets a program change something without asking you.
 - When a program asks to change something, a speech bubble appears on its Tab. Click it, or Control-click the Tab and choose **Review Request…**, to see exactly what would change. Then choose **Allow** or **Don't Allow**.
 - Closing the question doesn't answer it: the bubble stays. After about 100 seconds the program is told you haven't decided, but you can still answer.
 - One request waits at a time per Tab. It goes away if the program stops waiting, the Tab disconnects, another device takes control, or you choose **Never**. After a program takes back a question you hadn't answered, its next one has to wait 30 seconds.
@@ -188,7 +189,7 @@ Drop a file on a remote terminal, or copy it in Finder and press ⌘V, and Batty
 - If typing needs you to sign in to the server's account, **Allow** shows the sign-in page once, then opens the terminals. If you cancel it, they open to watch.
 - A terminal that this Session shows already stays where it is. One that has ended, or that your Mac can't see, isn't opened, and the question says so. If something changed before you clicked **Allow**, a notice in the Pane names what you didn't get.
 - What a terminal shows, its name, and the reason a program gives, come from programs on the server. Check them before you type a password or approve anything.
-- Closing the Tab or Pane doesn't end the terminal.
+- Closing the Tab or Pane doesn't end the terminal. That is also so for a Pane that a program opened: its command runs on.
 - After **Don't Allow**, that Tab can't ask again for a minute, and not for any of those terminals for 10 minutes.
 - If Belfry on the server was just updated, close the Tab and open the terminal again, or reconnect it, so that programs in it can ask.
 
@@ -253,14 +254,16 @@ These commands need Belfry with request support on the server, and this version 
 | `batty session remind`, `batty reminder list`, `batty reminder cancel` | Reaches your Mac | |
 | `batty tab rename` | Reaches your Mac | |
 | `batty terminal show` | Reaches your Mac | It shows other terminals of the same server, and works only in a remote terminal |
-| `batty new`, `batty tab new`, `batty pane split` | Refused | **File > New Remote Terminal** on your Mac |
+| `batty pane split` | Reaches your Mac | It opens a terminal of the same server beside this one. `--view`, `--pane`, `--wait` and `--notify` are refused there |
+| `batty pane wait`, `batty pane state`, `batty pane close` | Reaches your Mac | Only for a Pane that `batty pane split` opened from this terminal |
+| `batty new`, `batty tab new` | Refused | **File > New Remote Terminal** on your Mac |
 | `batty background list`, `batty background apply` | Reaches your Mac | |
 | `batty project create` | Reaches your Mac | Only with `--from-session`, which saves the terminal's Session. For any other Project, **File > Open Project > Projects…** on your Mac |
 | `batty project edit` | Reaches your Mac | Only for the Project that the terminal's Session belongs to. For others, **File > Open Project > Projects…** on your Mac |
 | `batty project list`, `batty project open` | Refused | **File > Open Project** on your Mac |
-| `batty session focus`, `batty session close`, `batty tab focus`, `batty tab close`, `batty pane focus`, `batty pane hide`, `batty pane show`, `batty pane close` | Refused | `batty notify`, to get your attention |
+| `batty session focus`, `batty session close`, `batty tab focus`, `batty tab close`, `batty pane focus`, `batty pane hide`, `batty pane show` | Refused | `batty notify`, to get your attention |
 | `batty bell list`, `batty bell clear`, `batty bell jump` | Refused | `batty notify`, to get your attention |
-| `batty pane wait`, `batty pane state`, `batty pane output` | Refused | `belfry wait`, `belfry info` and `belfry output`, for terminals Belfry runs on the server |
+| `batty pane output` | Refused | What you typed or saw in a Pane isn't read for a program |
 | `batty remote servers`, `batty remote list`, `batty remote output`, `batty remote usage`, `batty remote open`, `batty remote attach`, `batty remote set`, `batty remote terminate` | Refused | `belfry list`, `belfry output`, `belfry limits`, `belfry create`, `belfry tag`, `belfry describe` and `belfry close` on the server; **Window > Show Remote Terminals** on your Mac to open a terminal in a Tab |
 
 `batty new`, `batty project list`, `batty project open`, `batty project create` and `batty project edit` take `--on host`, which uses the server's Batty on purpose; the command says so, and doesn't start Batty there if it isn't running. With `--from-session` it also needs `--session` and the id of a Session in that Batty, because a remote terminal isn't in one.
@@ -269,6 +272,8 @@ From a remote terminal, `batty project create --from-session` and `batty project
 
 `batty terminal show <id>` asks you to open that terminal beside the one it runs in. `<id>` is the full id that `belfry create` prints; up to eight can follow each other in one command. `--observe` asks only to watch, and `--reason` says why you are needed. `--split right` splits the Pane and stacks one for each terminal on the right, instead of opening Tabs; `--split down` opens one terminal in a Pane below. It prints the new Tab's id, or with several ids a line for each terminal with its id and its Tab's. An agent starts such a terminal with `belfry create --as-parent -- <command>`, so that it belongs to your Mac; a terminal started without `--as-parent` belongs to the server, and your Mac usually can't see it. That needs Belfry 0.4.0 or later on the server.
 
+`batty pane split --command "make test"` opens a Pane beside the terminal and runs the command there, on the server, in your login shell. It prints the Pane's id. `--horizontal` and `--vertical` choose the side, and `--cwd` the folder; without it the Pane starts in the terminal's folder. `batty pane wait --pane <id>` waits for the command and gives its exit code, and `batty pane state --pane <id>` says whether it runs. The Pane stays open with the output after the command has ended. `batty pane close --pane <id>` ends what runs in it, a command only with `--force`; the Pane of a command stays until you close it. The command starts only once your Mac controls the new terminal, so nothing runs that you can't see. It needs Belfry 0.4.0 or later on the server. With **Requests from programs** set to **Never** nothing opens, and `batty` names the setting. A server starts only a few new terminals at once and then a few each minute; over that, the command says when to try again.
+
 `batty status` and `batty ping` also say whether a Batty answers requests from the terminal. With `--json`, an answer from your Mac has `answeredBy`, with the Mac's name and its Batty version.
 
 These exit codes have a meaning of their own in a remote terminal:
@@ -276,7 +281,7 @@ These exit codes have a meaning of their own in a remote terminal:
 | Code | Meaning |
 |---|---|
 | 3 | No Batty controls the terminal, or Belfry isn't answering. |
-| 4 | You declined, or closed the Project Editor without saving, or your Batty refused or couldn't do it. |
+| 4 | You declined, or closed the Project Editor without saving, or your Batty refused or couldn't do it. For the `pane` commands also: no such Pane was opened from this terminal. |
 | 5 | No answer came. The message says whether it may have been done. |
 | 11 | Another request is waiting, or there were too many. |
 | 12 | You haven't decided yet. You still can. |

@@ -398,9 +398,10 @@ extension MCPInstructionsTests {
         #expect(!text.contains("Save Session as Project…"))
         #expect(!text.contains("s3cret"))
         #expect(text.contains("`batty-beta terminal show <id> --reason <text>`"))
+        #expect(text.contains("`batty-beta pane split --command <cmd>`"))
         #expect(!MCPInstructions.text(environment: Self.belfry, listing: Self.remote(catalog(MCPToolGroupsTests.remoteOn), all: allGroups), cliName: "batty-beta", own: .beta).contains("terminal show"))
         #expect(listing.unloadedGroups == (allGroups ? [] : MCPToolGroup.allCases))
-        #expect(text.count <= (allGroups ? 1_420 : 1_530), "\(text.count) characters")
+        #expect(text.count <= (allGroups ? 1_600 : 1_710), "\(text.count) characters")
     }
 
     /// The hint comes with the group its tools are in.

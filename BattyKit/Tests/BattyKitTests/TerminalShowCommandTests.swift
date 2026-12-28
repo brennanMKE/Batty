@@ -119,7 +119,7 @@ struct TerminalShowCommandTests {
     @Test func eachAnswerHasItsTextAndExitCode() throws {
         let cases: [(ChannelStatus, String?, Int32, String)] = [
             (.declined, nil, 4, "Declined in Batty on the Mac showing this terminal."),
-            (.off, nil, 4, "Declined in Batty on the Mac showing this terminal."),
+            (.off, nil, 4, ChannelAnswer.offProblem),
             (.busy, nil, 4, "Another request from this terminal is waiting for the user. This one wasn't shown."),
             (.failed, "that terminal has ended", 4, "Batty on MacBook couldn't do it: that terminal has ended."),
             (.waiting, nil, 12, "Waiting for the user in Batty on MacBook. It isn't done yet."),

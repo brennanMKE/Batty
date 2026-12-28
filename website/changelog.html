@@ -17,11 +17,19 @@
     <main class="changelog">
         <article id="v1-6-10">
             <h2>1.6.10 — 2026-12-28</h2>
-            <p class="meta">⌘K switches Sessions, agents in remote terminals can ask Batty to help you, and bells that rang while Batty was closed are kept.</p>
+            <p class="meta">Agents in remote terminals can split Panes, ⌘K switches Sessions, and bells that rang while Batty was closed are kept.</p>
             <p><strong>Updating from 1.6.6 or earlier:</strong> quit programs that matter before you update, because the old terminal
             helper still leads this one update, and in a very rare case running terminals could end.</p>
             <h3>New</h3>
             <ul>
+                <li><strong>An agent in a remote terminal can split Panes.</strong> <code>batty pane split</code> was refused
+                there. Now it works as in a local terminal: a Pane opens at once beside the agent's, with a shell or the command
+                it gives, which runs on the server. Nothing asks you first while you control the agent's terminal and it was
+                opened from your Mac. <code>batty pane wait</code> returns the command's exit code, <code>batty pane state</code>
+                says whether it runs, and <code>batty pane close</code> ends it; the Pane of a command stays until you close it.
+                Views, <code>--wait</code>, <code>--notify</code>, <code>--pane</code> and <code>batty tab new</code> don't work
+                there yet. A server whose Requests from programs is set to Never opens none. <strong>Update Batty on both
+                Macs.</strong> The server also needs Belfry 0.4.0 or later. (#0986)</li>
                 <li><strong>⌘K switches Sessions.</strong> It lists the Sessions of all your windows, the last used first, so
                 ⌘K Return goes back to the one before. Type to find a Session by its name, folder, server or a Tab's title.
                 It is also Session &gt; Switch Session…. An action that you put on ⌘K yourself keeps it, and you can change the
@@ -29,7 +37,7 @@
                 <li><strong>An agent in a remote terminal can use the Batty you are looking at.</strong> Ask it to name the
                 Session, set its color, symbol, Theme or background, set a Reminder or mute it. A speech bubble on the Tab
                 shows that a program is asking. Click it to see each old and new value, then choose Allow or Don't Allow;
-                nothing changes without you. <code>batty id</code>, <code>list</code>, <code>session info</code> and
+                none of these changes without you. <code>batty id</code>, <code>list</code>, <code>session info</code> and
                 <code>background list</code> answer without asking, and <code>batty notify</code> says whether the
                 notification was shown. Settings &gt; Remote Terminals has Requests from programs for each server: Ask First
                 or Never. The agent can also list Batty's Background Sets and ask for a picture that you haven't downloaded yet:

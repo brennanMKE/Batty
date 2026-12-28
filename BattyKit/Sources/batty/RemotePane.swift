@@ -1,0 +1,479 @@
+// RemotePane.swift
+
+import ArgumentParser
+import BattyChannelCore
+import BattyCLICore
+import BattyXPCCore
+import Darwin
+import Foundation
+import os
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "RemotePane")
+
+/// A `pane` verb that works on terminals of the server when it runs in a remote terminal. It never
+/// reaches `run()` there, so no failure can end at the server's own Batty.
+protocol RemotePaneCommand: ParsableCommand {
+    nonisolated func run(in remote: RemotePane) throws
+}
+
+/// What `RemotePane` needs from outside the process.
+nonisolated struct RemotePaneTools {
+    var client: any BelfryLocalClient
+    /// This program, which the new terminal starts as its gate.
+    var executable: String
+    var currentDirectory: String
+    /// What a Pane without a command is called.
+    var shellName: String
+    var makeID: () -> UUID = UUID.init
+    var pause: (Duration) -> Void
+    var now: () -> ContinuousClock.Instant
+    var interrupts: RemotePaneInterrupts
+
+    /// Nil when the environment has no way to Belfry.
+    static func live(environment: [String: String]) -> RemotePaneTools? {
+        guard let client = BelfryLocalSocket.make(environment: environment),
+              let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().path else { return nil }
+        return RemotePaneTools(
+            client: client, executable: executable, currentDirectory: FileManager.default.currentDirectoryPath,
+            shellName: (PaneGate.shell(environment: environment) as NSString).lastPathComponent,
+            pause: pauseThread, now: { .now }, interrupts: .live)
+    }
+
+    static func pauseThread(_ duration: Duration) {
+        usleep(useconds_t(duration / .microseconds(1)))
+    }
+}
+
+/// Ctrl-C and the like, which must not leave a terminal behind that nobody was shown.
+nonisolated struct RemotePaneInterrupts {
+    /// Calls the closure, on another thread, with the exit code for a signal. The result stops that.
+    var watch: (@escaping @Sendable (Int32) -> Void) -> () -> Void
+    var exit: @Sendable (Int32) -> Void
+
+    static var live: RemotePaneInterrupts { RemotePaneInterrupts(
+        watch: { handler in
+            let queue = DispatchQueue(label: "co.sstools.batty.cli.interrupts")
+            let sources = [SIGINT, SIGTERM, SIGHUP].map { number in
+                signal(number, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: number, queue: queue)
+                source.setEventHandler { handler(128 + number) }
+                source.resume()
+                return (number, source)
+            }
+            return {
+                for (number, source) in sources {
+                    source.cancel()
+                    signal(number, SIG_DFL)
+                }
+            }
+        },
+        exit: { _exit($0) }) }
+}
+
+nonisolated struct RemotePane {
+    /// Belfry's name for a create in the name of the Mac that opened the calling terminal.
+    static let createAsParent = "local.createAsParent"
+    static let without = "Or run `belfry create --as-parent -- <command>` and ask the user to choose Window > Show Remote Terminals in Batty on their Mac."
+
+    let context: BelfryTerminalContext
+    let tools: RemotePaneTools
+    let channel: any RemoteChannelTransport
+    let wait: RemoteChannelWaitNotice
+    let output: (String) -> Void
+    let report: (String) -> Void
+
+    private var client: any BelfryLocalClient { tools.client }
+
+    // MARK: - Failures
+
+    private func fail(_ message: String, status: String = "refused", exitCode: Int32 = ExitCode.failure.rawValue, json: Bool) -> ExitCode {
+        fail(RemoteChannelClient.Failure(status: status, exitCode: exitCode, message: message), json: json)
+    }
+
+    private func fail(_ failure: RemoteChannelClient.Failure, json: Bool) -> ExitCode {
+        report("batty: \(failure.message)")
+        if json { output(RemoteChannelClient.jsonText(RemoteChannelClient.json(for: failure))) }
+        return ExitCode(failure.exitCode)
+    }
+
+    private func failure(_ failure: BelfryCallFailure) -> RemoteChannelClient.Failure {
+        switch failure {
+        case .unreachable, .noReply:
+            return RemoteChannelClient.failure(for: .unreachable, verb: .terminalShow, host: context.hostLabel, without: nil)
+        case .unsafeSocket:
+            return RemoteChannelClient.failure(for: .unsafeSocket, verb: .terminalShow, host: context.hostLabel, without: nil)
+        case .refused(let status, let code, let limit, let seconds):
+            let host = context.hostLabel
+            if status == 429 {
+                let message = code == "limit_reached"
+                    ? "Belfry on \(host) runs as many terminals\(limit.map { " (\($0))" } ?? "") as it allows. Close some first."
+                    : "Too many new terminals; try again \(seconds.map { "in \($0) s" } ?? "later")."
+                return .init(status: "limited", exitCode: XPCExitCode.remoteLimitReached, message: message, retryAfterSeconds: seconds)
+            }
+            if code == "not_in_terminal" {
+                return RemoteChannelClient.failure(for: .notPermitted, verb: .terminalShow, host: host, without: nil)
+            }
+            let message = status == 409
+                ? "Belfry on \(host) can't open a Pane from this terminal, because no paired Mac opened it."
+                : "Belfry on \(host) refused the request (\(status))."
+            return .init(status: "refused", exitCode: ExitCode.failure.rawValue, message: message)
+        }
+    }
+
+    // MARK: - Split
+
+    struct Split {
+        var command: String?
+        var cwd: String?
+        var isVertical: Bool
+        var json: Bool
+        /// Why the options can't be used here.
+        var problem: String?
+    }
+
+    static func commandProblem(_ command: String?) -> String? {
+        guard let command else { return nil }
+        if let refusal = LaunchCommandRule.refusal(command) { return refusal }
+        guard command.unicodeScalars.count > ChannelPane.commandLimit else { return nil }
+        return "--command can have \(ChannelPane.commandLimit) characters in a remote terminal; put it in a script file and run that"
+    }
+
+    func split(_ split: Split) throws {
+        if let problem = split.problem ?? Self.commandProblem(split.command) { throw fail(problem, json: split.json) }
+        var folder: String?
+        if let cwd = split.cwd {
+            switch WorkingDirectoryArgument.resolve(cwd, currentDirectory: tools.currentDirectory) {
+            case .success(let path): folder = path
+            case .failure(let error): throw fail(error.message, json: split.json)
+            }
+        }
+        try checkSupport(json: split.json)
+
+        let id = tools.makeID().uuidString
+        let withdrawal = Withdrawal(id: id, client: client, exit: tools.interrupts.exit)
+        let unwatch = tools.interrupts.watch { withdrawal.interrupt($0) }
+        defer { unwatch() }
+
+        let create = BelfryCreate(
+            id: id,
+            arguments: [tools.executable, PaneGateCommand.name] + (split.command.map { ["--command=\($0)"] } ?? []),
+            environment: [:],
+            workingDirectory: folder ?? sourceFolder(),
+            displayName: split.command ?? tools.shellName,
+            labels: [ChannelPane.label: (split.command == nil ? ChannelPane.Kind.shell : .command).rawValue])
+        try withdrawal.begin()
+        let created = client.create(create)
+        logger.notice("split: create -> \(String(describing: created), privacy: .public)")
+        if case .failure(let problem) = created {
+            guard problem == .noReply else {
+                try withdrawal.finish()
+                var failure = failure(problem)
+                failure.message += " Nothing was opened."
+                throw fail(failure, json: split.json)
+            }
+            try withdrawal.created()
+            throw try giveUp(
+                .init(status: "unknown", exitCode: XPCExitCode.sessionTerminated,
+                      message: "Belfry on \(context.hostLabel) didn't say whether it started the Pane's terminal."),
+                id: id, withdrawal: withdrawal, split: split)
+        }
+        try withdrawal.created()
+
+        let answer = RemoteChannelClient.exchange(
+            verb: .terminalShow,
+            args: [
+                "ids": .array([.string(id)]),
+                "placement": .string(split.isVertical ? "down" : "right"),
+                "reason": .string(split.command == nil ? "A new shell for you." : "The command starts when you can type in the Pane."),
+            ],
+            without: Self.without, context: context, transport: channel, wait: wait,
+            waitingText: "batty: waiting for the Batty showing this terminal. Ctrl-C withdraws the Pane.")
+        switch answer {
+        case .success(let answer):
+            try finish(answer, id: id, withdrawal: withdrawal, split: split)
+        case .failure(let failure) where failure.status == ChannelStatus.waiting.rawValue:
+            try withdrawal.finish()
+            printID(id, split: split, status: failure.status)
+            report("batty: The user hasn't decided yet. If they allow it in the next \(PaneGate.limitMinutes) minutes, it starts then. `\(cli) pane wait --pane \(id)` waits for it; `\(cli) pane close --pane \(id)` withdraws it.")
+            throw ExitCode(XPCExitCode.awaitingUser)
+        case .failure(let failure) where ["pending", "unknown", "unreadable"].contains(failure.status):
+            try withdrawal.finish()
+            throw unknownOutcome(id, split: split)
+        case .failure(let failure):
+            throw try giveUp(failure, id: id, withdrawal: withdrawal, split: split)
+        }
+    }
+
+    private var cli: String { ServiceNames.current.cliCommandName }
+
+    /// Before anything is created: an older Belfry would start a terminal of its own instead of the
+    /// Mac's, and an older Batty would never be asked.
+    private func checkSupport(json: Bool) throws {
+        switch client.capabilities() {
+        case .failure(let problem): throw fail(failure(problem), json: json)
+        case .success(let capabilities):
+            guard capabilities.contains(Self.createAsParent) else {
+                throw fail("Belfry on \(context.hostLabel) can't start a terminal for the Mac that opened this one. Update it.",
+                           status: "hostLacksCreateAsParent", json: json)
+            }
+        }
+        switch client.controller(of: context.terminalID) {
+        case .failure(let problem): throw fail(failure(problem), json: json)
+        case .success(let controller):
+            let outcome: RemoteChannelOutcome? = !controller.controlled ? .noClient
+                : controller.accepts.contains(ChannelLimits.token) ? nil : .clientLacksChannel(app: controller.app)
+            guard let outcome else { return }
+            throw fail(RemoteChannelClient.failure(for: outcome, verb: .terminalShow, host: context.hostLabel, without: Self.without), json: json)
+        }
+    }
+
+    /// As locally: where the shell of the Pane that is split is now, not where the caller is.
+    private func sourceFolder() -> String {
+        guard case .success(let terminals) = client.terminals(),
+              let folder = terminals.first(where: { $0.id == context.terminalID })?.workingDirectory,
+              case .success(let path) = WorkingDirectoryArgument.resolve(folder, currentDirectory: tools.currentDirectory)
+        else { return tools.currentDirectory }
+        return path
+    }
+
+    private func finish(_ answer: ChannelAnswer, id: String, withdrawal: Withdrawal, split: Split) throws {
+        guard let shown = answer.result(as: ChannelTerminalsShown.self)?.terminals.first(where: { $0.terminalID == id }) else {
+            try withdrawal.finish()
+            throw unknownOutcome(id, split: split)
+        }
+        guard shown.tabID != nil else {
+            throw try giveUp(
+                .init(status: shown.reason ?? "notShown", exitCode: XPCExitCode.requestFailed,
+                      message: "The Pane wasn't opened: \(shown.message ?? "Batty didn't say why")", mac: answer.mac, app: answer.app),
+                id: id, withdrawal: withdrawal, split: split)
+        }
+        try withdrawal.finish()
+        printID(id, split: split, answer: answer)
+        if shown.role != "controller" {
+            let what = split.command == nil ? "the shell" : "the command"
+            report("batty: the Pane can only watch for now; \(what) starts when the user clicks Take Control there")
+        }
+    }
+
+    private func printID(_ id: String, split: Split, answer: ChannelAnswer? = nil, status: String? = nil) {
+        guard split.json else { return output(id) }
+        var fields: [String: ChannelJSON] = [
+            "paneID": .string(id), "tabID": .string(id), "terminalID": .string(id), "created": .bool(true),
+        ]
+        fields["status"] = status.map { .string($0) }
+        fields["answeredBy"] = RemoteChannelClient.answeredBy(mac: answer?.mac, app: answer?.app)
+        output(RemoteChannelClient.jsonText(.object(fields)))
+    }
+
+    private func unknownOutcome(_ id: String, split: Split) -> ExitCode {
+        printID(id, split: split, status: "unknown")
+        report("batty: It isn't known whether the Pane opened. \(split.command == nil ? "The shell" : "The command") starts only if the user can type in it. `\(cli) pane state --pane \(id)` says whether it did.")
+        return ExitCode(XPCExitCode.sessionTerminated)
+    }
+
+    /// Nobody was shown the terminal, so it goes.
+    private func giveUp(_ failure: RemoteChannelClient.Failure, id: String, withdrawal: Withdrawal, split: Split) throws -> ExitCode {
+        try withdrawal.finish()
+        var failure = failure
+        if let last = failure.message.last, !".!?".contains(last) { failure.message += "." }
+        switch client.end(id) {
+        case .success:
+            if split.command != nil { failure.message += " The command wasn't run." }
+        case .failure:
+            failure.message += " Terminal \(id) is still there; it ends by itself within \(PaneGate.limitMinutes) minutes without running \(split.command == nil ? "a shell" : "the command")."
+        }
+        return fail(failure, json: split.json)
+    }
+
+    /// Ends the terminal when the user or the caller interrupts the split. A signal that comes while
+    /// the terminal is being made waits for Belfry's reply: ended before that, it would stay.
+    private final class Withdrawal: @unchecked Sendable {
+        private enum Phase { case idle, creating, created, finished }
+
+        private let id: String
+        private let client: any BelfryLocalClient
+        private let exit: @Sendable (Int32) -> Void
+        private let lock = NSLock()
+        private var phase = Phase.idle
+        private var interruption: Int32?
+
+        init(id: String, client: any BelfryLocalClient, exit: @escaping @Sendable (Int32) -> Void) {
+            (self.id, self.client, self.exit) = (id, client, exit)
+        }
+
+        func interrupt(_ code: Int32) {
+            lock.withLock {
+                guard interruption == nil else { return }
+                interruption = code
+                guard phase != .creating else { return }
+                if phase == .created { _ = client.end(id) }
+                exit(code)
+            }
+        }
+
+        func begin() throws { try move(to: .creating) }
+
+        func created() throws {
+            try lock.withLock {
+                phase = .created
+                guard let interruption else { return }
+                _ = client.end(id)
+                exit(interruption)
+                throw ExitCode(interruption)
+            }
+        }
+
+        func finish() throws { try move(to: .finished) }
+
+        private func move(to next: Phase) throws {
+            try lock.withLock {
+                if let interruption {
+                    exit(interruption)
+                    throw ExitCode(interruption)
+                }
+                phase = next
+            }
+        }
+    }
+
+    // MARK: - Wait, state and close
+
+    static let notOurs = "no Pane with that id was opened from this terminal"
+
+    /// Only a Pane that this terminal opened. A program could otherwise read or end any terminal here.
+    private func find(_ id: UUID, in terminals: [BelfryTerminal]) -> BelfryTerminal? {
+        terminals.first { $0.id == id.uuidString && $0.parent == context.terminalID && $0.labels[ChannelPane.label] != nil }
+    }
+
+    private func isCommand(_ terminal: BelfryTerminal) -> Bool { terminal.labels[ChannelPane.label] == ChannelPane.Kind.command.rawValue }
+
+    /// A Pane has one Tab here, with the same id. The ids of other terminals needn't be UUIDs; no
+    /// Pane of this one has such an id.
+    private func target(pane: String?, tab: String?, verb: String, json: Bool) throws -> UUID {
+        let given = [pane, tab].compactMap { $0 }
+        if given.allSatisfy(ChannelRequest.isTerminalID), given.contains(where: { UUID(uuidString: $0) == nil }) {
+            throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
+        }
+        switch PaneCommandTargetCLI.validate(pane: pane, tab: tab, verb: verb) {
+        case .failure(let error): throw fail(error.message, json: json)
+        case .success(let ids):
+            guard let id = ids.paneID ?? ids.tabID, ids.tabID == nil || ids.tabID == id else {
+                throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
+            }
+            return id
+        }
+    }
+
+    private func read(_ id: UUID, json: Bool) throws -> BelfryTerminal {
+        switch client.terminals() {
+        case .failure(let problem): throw fail(failure(problem), json: json)
+        case .success(let terminals):
+            guard let terminal = find(id, in: terminals) else {
+                throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
+            }
+            return terminal
+        }
+    }
+
+    private func fields(_ id: UUID, _ terminal: BelfryTerminal?) -> [String: ChannelJSON] {
+        var fields: [String: ChannelJSON] = [
+            "paneID": .string(id.uuidString), "tabID": .string(id.uuidString), "terminalID": .string(id.uuidString),
+        ]
+        if let terminal, isCommand(terminal) { fields["command"] = terminal.command.map { .string($0) } }
+        return fields
+    }
+
+    func state(pane: String?, tab: String?, json: Bool) throws {
+        let id = try target(pane: pane, tab: tab, verb: "pane state", json: json)
+        let terminal = try read(id, json: json)
+        let state: CommandRunStateName
+        var exitCode: Int?
+        switch terminal.state {
+        case _ where !isCommand(terminal): state = .none
+        case .exited where !terminal.wasControlled: state = .notRun
+        case .exited(let code): (state, exitCode) = (.exited, code)
+        case .running, .unknown: state = terminal.wasControlled ? .running : .pending
+        }
+        if json {
+            var fields = fields(id, terminal)
+            fields["state"] = .string(state.rawValue)
+            fields["exitCode"] = exitCode.map { .int($0) }
+            return output(RemoteChannelClient.jsonText(.object(fields)))
+        }
+        output(PaneStateCLI.line(
+            for: PaneStateReply(sessionID: id, paneID: id, tabID: id, state: state, exitCode: exitCode), calendar: .current, locale: .current))
+    }
+
+    static let waitPause = Duration.seconds(1)
+
+    func wait(pane: String?, tab: String?, timeout: Double?, json: Bool) throws {
+        let id = try target(pane: pane, tab: tab, verb: "pane wait", json: json)
+        if let message = PaneWaitCommand.timeoutError(timeout) { throw fail(message, json: json) }
+        let seconds = timeout ?? CommandWaitDefaults.timeoutSeconds
+        let deadline = tools.now() + .seconds(seconds)
+        var seen: BelfryTerminal?
+        var unanswered: BelfryCallFailure?
+        while true {
+            switch client.terminals() {
+            case .failure(.unsafeSocket): throw fail(failure(.unsafeSocket), json: json)
+            case .failure(let problem): unanswered = problem
+            case .success(let terminals):
+                unanswered = nil
+                guard let terminal = find(id, in: terminals) else {
+                    guard seen != nil else { throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json) }
+                    return try end(.tabClosed, nil, id: id, terminal: seen, seconds: seconds, json: json)
+                }
+                guard isCommand(terminal) else {
+                    throw fail("that Pane runs a shell, not a command, so there is nothing to wait for", status: "noCommand",
+                               exitCode: XPCExitCode.requestFailed, json: json)
+                }
+                seen = terminal
+                if case .exited(let code) = terminal.state {
+                    return try end(terminal.wasControlled ? .exited : .notStarted, terminal.wasControlled ? code : nil,
+                                   id: id, terminal: terminal, seconds: seconds, json: json)
+                }
+            }
+            let left = deadline - tools.now()
+            guard left > .zero else {
+                // Nothing was ever read, so there is no command that is known to be running.
+                if seen == nil, let unanswered { throw fail(failure(unanswered), json: json) }
+                return try end(.timedOut, nil, id: id, terminal: seen, seconds: seconds, json: json)
+            }
+            tools.pause(min(left, Self.waitPause))
+        }
+    }
+
+    private func end(_ result: CommandWaitResult, _ exitCode: Int?, id: UUID, terminal: BelfryTerminal?, seconds: Double, json: Bool) throws {
+        if json {
+            var fields = fields(id, terminal)
+            fields["waitResult"] = .string(result.rawValue)
+            fields["exitCode"] = exitCode.map { .int($0) }
+            output(RemoteChannelClient.jsonText(.object(fields)))
+        }
+        let outcome = CommandWaitCLI.exit(for: result, exitCode: exitCode, timeoutSeconds: seconds)
+        if let message = outcome.message { report("batty: \(message)") }
+        if outcome.status != 0 { throw ExitCode(outcome.status) }
+    }
+
+    func close(pane: String?, isSelf: Bool, force: Bool, json: Bool) throws {
+        guard !isSelf else {
+            throw fail("`--self` can't be used in a remote terminal; pass the id that `pane split` printed", json: json)
+        }
+        let id = try target(pane: pane, tab: nil, verb: "pane close", json: json)
+        let terminal = try read(id, json: json)
+        let isRunning = if case .exited = terminal.state { false } else { true }
+        let runsCommand = isRunning && isCommand(terminal) && terminal.wasControlled
+        guard force || !runsCommand else {
+            throw fail("the Pane's command is still running; use --force to end it", status: "running", exitCode: XPCExitCode.requestFailed, json: json)
+        }
+        if isRunning, case .failure(let problem) = client.end(id.uuidString) { throw fail(failure(problem), json: json) }
+        if json {
+            var fields = fields(id, terminal)
+            fields["ended"] = .bool(isRunning)
+            output(RemoteChannelClient.jsonText(.object(fields)))
+        }
+        if isCommand(terminal), terminal.wasControlled {
+            report("batty: the command has ended; its Pane stays in the user's window until they close it")
+        }
+    }
+}

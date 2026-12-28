@@ -428,6 +428,7 @@ struct CapabilitiesInputSchemaTests {
         // way a verb missing from BattyCLI's tree would fail #0384's own
         // roster tests.
         func leafTypes(from type: ParsableCommand.Type) -> [ParsableCommand.Type] {
+            guard type.configuration.shouldDisplay else { return [] }
             let subcommands = type.configuration.subcommands
             guard !subcommands.isEmpty else { return [type] }
             return subcommands.flatMap(leafTypes)
@@ -724,6 +725,7 @@ struct CapabilitiesInputSchemaTests {
     private func shippedVerbPaths(flags: FeatureFlags) -> Set<String> {
         func verbPaths(from type: ParsableCommand.Type, prefix: [String]) -> [String] {
             let config = type.configuration
+            guard config.shouldDisplay else { return [] }
             let name = config.commandName ?? String(describing: type)
             let path = prefix + [name]
             guard !config.subcommands.isEmpty else { return [path.joined(separator: " ")] }

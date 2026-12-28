@@ -129,11 +129,20 @@ struct ProgramShowTests {
         #expect(f.row("Started")?.hasSuffix(", by another program") == true)
     }
 
+    /// A Pane's command may be as long as this, and is shown whole.
+    @Test func aCommandAsLongAsAPanesIsShownWhole() async throws {
+        let command = "/bin/first " + String(repeating: "x", count: ChannelPane.commandLimit - 16) + " last"
+        #expect(command.unicodeScalars.count == ChannelPane.commandLimit)
+        f.serve([Fixture.terminal(command: command)])
+        try await f.ask()
+        #expect(f.row("Runs") == command)
+    }
+
     @Test func aLongCommandIsCutInTheMiddle() async throws {
         f.serve([Fixture.terminal(command: "/bin/first " + String(repeating: "x", count: 5_000) + " last")])
         try await f.ask()
         let runs = try #require(f.row("Runs"))
-        #expect(runs.unicodeScalars.count <= 200)
+        #expect(runs.unicodeScalars.count <= ChannelPane.commandLimit)
         #expect(runs.hasPrefix("/bin/first xx"))
         #expect(runs.contains("x…x"))
         #expect(runs.hasSuffix("xx last"))

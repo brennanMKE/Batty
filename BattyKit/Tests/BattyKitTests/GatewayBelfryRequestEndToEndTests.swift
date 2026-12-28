@@ -8,6 +8,7 @@ import BattyXPCCore
 import BelfryIdentity
 import BelfryProtocol
 import BelfryServer
+import BelfryShell
 import Darwin
 import Foundation
 import GatewayProtocol
@@ -31,19 +32,43 @@ struct GatewayBelfryRequestEndToEndTests {
         private let local: Task<Void, any Error>
         /// The Tab holds its store weakly, as in the app.
         private var stores: [AppStateStore] = []
+        /// Runs real programs in PTYs, with `shellScript`.
+        private(set) var shells: ShellProvider?
 
-        init(permissions: DevicePermissions = .standard, attachesIfUncontrolled: Bool = false, tracksOutputOffsets: Bool = false) async throws {
-            harness = try await EndToEndHarness(permissions: permissions, tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled)
-            var template = Array((NSTemporaryDirectory() + "btXXXXXX").utf8CString)
-            folder = try #require(mkdtemp(&template).map { String(cString: $0) })
+        /// t1 runs `shellScript` in a PTY, with this build's `batty` as `$1` and `folder` as `$2`,
+        /// and the server starts what its programs ask for. `prepare` gets the folder before that.
+        init(shellScript: String, prepare: (String) throws -> Void) async throws {
+            folder = try Self.makeFolder()
+            try prepare(folder)
             socket = folder + "/s"
+            let shells = ShellProvider(configuration: .init(
+                shell: "/bin/sh", loginShell: false,
+                environment: ["SHELL": "/bin/sh", "HOME": folder, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color",
+                              "BELFRY_SOCKET": socket, "BELFRY_HOST": "cameron"],
+                homeDirectory: folder))
+            harness = try await EndToEndHarness(serving: shells)
+            (local, stop) = try await Self.serve(shells, harness: harness, socket: socket)
+            self.shells = shells
+            let batty = Bundle(for: EndToEndHarness.self).bundleURL.deletingLastPathComponent().appendingPathComponent("batty").path
+            _ = try await shells.createLocal(
+                LocalCreateRequest(arguments: ["/bin/sh", "-c", shellScript, "sh", batty, folder], environment: [:], workingDirectory: folder,
+                                   id: "t1", exportSecrets: [.status]),
+                for: ClientIdentity(deviceName: "Batty", keyHash: harness.gateway.pin.hex, localClient: "batty"))
+        }
+
+        private static func makeFolder() throws -> String {
+            var template = Array((NSTemporaryDirectory() + "btXXXXXX").utf8CString)
+            return try #require(mkdtemp(&template).map { String(cString: $0) })
+        }
+
+        private static func serve(_ provider: any PTYProvider, harness: EndToEndHarness, socket: String) async throws
+            -> (Task<Void, any Error>, AsyncStream<Void>.Continuation) {
             let server = BelfryLocalServer(
                 configuration: .init(socketPath: socket, info: ServerInfo(name: "loopback", serverVersion: "test", keyHash: harness.serverIdentity.pin.hex)),
-                provider: harness.provider, api: harness.server)
+                provider: provider, api: harness.server)
             let (listening, listened) = AsyncStream<Void>.makeStream()
             let (stopped, stop) = AsyncStream<Void>.makeStream()
-            self.stop = stop
-            local = Task {
+            let local = Task {
                 defer { listened.finish() }
                 try await server.run(onListening: { _ in listened.yield(()) }) { for await _ in stopped { return } }
             }
@@ -52,11 +77,20 @@ struct GatewayBelfryRequestEndToEndTests {
                 return await iterator.next() != nil
             }
             try #require(isListening == true)
+            return (local, stop)
+        }
+
+        init(permissions: DevicePermissions = .standard, attachesIfUncontrolled: Bool = false, tracksOutputOffsets: Bool = false) async throws {
+            harness = try await EndToEndHarness(permissions: permissions, tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled)
+            folder = try Self.makeFolder()
+            socket = folder + "/s"
+            (local, stop) = try await Self.serve(harness.provider, harness: harness, socket: socket)
             harness.provider.add("t1", creator: harness.creator, replay: Data("x".utf8), outputOffset: 1,
                                  shell: getpid(), createdAt: Date(), secrets: secrets)
         }
 
         func shutdown() async {
+            for terminal in await shells?.terminals() ?? [] where terminal.state == .running { try? await shells?.terminate(terminal.id, by: ClientIdentity(deviceName: "Batty", keyHash: harness.gateway.pin.hex)) }
             stop.yield(())
             let local = local
             if !(await awaitBounded { _ = try? await local.value }) { Issue.record("the local server did not stop") }
@@ -264,6 +298,57 @@ struct GatewayBelfryRequestEndToEndTests {
             throw CancellationError()
         }
         return try ChannelAnswer.decode(data)
+    }
+
+    /// `pane split --command` and `pane wait` in a real terminal: the `batty` program, a real Belfry
+    /// server, the gateway and Batty. Nobody answers anything.
+    @Test func aSplitOpensAPaneAndItsCommandEndsWithItsOwnStatus() async throws {
+        let command = #"printf '%s|' "a  b" '$HOME' "$PWD" "$-" >"$HOME/out"; stty size >>"$HOME/out"; env >"$HOME/env"; ps -o command= -p $$ >"$HOME/ps"; exit 7"#
+        let world = try await World(shellScript: #"""
+            read go <"$2/go"
+            AGENT=1 "$1" pane split -v --command "$(cat "$2/command")" >"$2/id" 2>"$2/errors"
+            echo "split $?" >"$2/codes"
+            "$1" pane wait --pane "$(cat "$2/id")" 2>>"$2/errors"
+            echo "wait $?" >>"$2/codes"
+            "$1" pane state --pane "$(cat "$2/id")" >>"$2/codes" 2>>"$2/errors"
+            echo done >"$2/done"
+            read end
+            """#, prepare: { folder in
+                try command.write(toFile: folder + "/command", atomically: true, encoding: .utf8)
+                ChildProcessReadiness.makeFIFO(at: folder + "/go")
+                ChildProcessReadiness.makeFIFO(at: folder + "/done")
+            })
+        let file = { world.folder + "/" + $0 }
+        let (tab, session, _) = try await world.showingTab()
+        let offers = try #require(tab.remote).requestOffers
+        let donePath = file("done")
+        let done = Task { await ChildProcessReadiness.waitForFIFOReady(at: donePath) }
+
+        func read(_ name: String) -> String { (try? String(contentsOfFile: file(name), encoding: .utf8)) ?? "" }
+        let handle = try FileHandle(forUpdating: URL(fileURLWithPath: file("go")))
+        try handle.write(contentsOf: Data("go\n".utf8))
+        #expect(await World.becomes { session.tree.allPanes.count == 2 }, "\(read("codes"))\(read("errors"))")
+        #expect(offers.offer == nil)
+        let opened = try #require(session.tree.allPanes.flatMap(\.tabs).first { $0.remote != nil && $0.id != tab.id })
+        opened.remoteBridge?.handleResize(TerminalGrid(columns: 101, rows: 33))
+        #expect(await done.value)
+        try handle.close()
+
+        let id = read("id").trimmingCharacters(in: .newlines)
+        #expect(id == opened.remote?.terminalID)
+        #expect(read("codes") == "split 0\nwait 9\nexited 7\n")
+        #expect(read("errors") == "batty: command exited 7\n")
+        let out = read("out").split(separator: "|").map(String.init)
+        #expect(out.count == 5 && Array(out.prefix(2)) == ["a  b", "$HOME"] && out[2].hasSuffix(world.folder) && out.last == "33 101\n", "\(out)")
+        // The gate left nothing in the command's process, and the caller's variables stayed out.
+        #expect(read("ps").hasPrefix("/bin/sh -l -i -c printf"), "\(read("ps"))")
+        let names = Set(read("env").split(separator: "\n").compactMap { $0.split(separator: "=").first.map(String.init) })
+        #expect(!names.contains("AGENT"))
+        #expect(names.isSuperset(of: ["BELFRY_TERMINAL_ID", "BELFRY_STATUS_SECRET", "SHELL"]), "\(names)")
+        #expect(names.filter { $0.uppercased().contains("BATTY") } == [])
+        opened.remoteBridge?.close()
+        tab.remoteBridge?.close()
+        await world.shutdown()
     }
 
     @Test func idReturnsTheTabsIDs() async throws {

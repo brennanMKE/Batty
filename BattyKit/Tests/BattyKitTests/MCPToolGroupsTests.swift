@@ -169,9 +169,10 @@ struct MCPToolGroupsTests {
     @Test func aChannelListsItsOwnTools() {
         let all = Set(MCPToolGroup.allCases)
         func names(_ listing: MCPToolListing) -> Set<String> { Set(listing.listedTools.map(\.name)) }
-        let own = Set(RemoteVerbTableTests.channelClient.map { $0.replacingOccurrences(of: " ", with: "_") })
+        let own = Set(RemoteVerbTableTests.channelClient.union(RemoteVerbTableTests.paneClient).map { $0.replacingOccurrences(of: " ", with: "_") })
         #expect(names(remoteListing(all, channel: true)).subtracting(names(remoteListing(all))) == own)
-        let core: Set<String> = ["id", "list", "session_info", "session_rename", "session_set", "tab_rename"]
+        let core: Set<String> = ["id", "list", "session_info", "session_rename", "session_set", "tab_rename",
+                                 "pane_split", "pane_close", "pane_wait", "pane_state"]
         #expect(names(remoteListing(channel: true)).subtracting(names(remoteListing())) == core)
         #expect(remoteListing(channel: true).offered == MCPToolGroup.allCases)
         #expect(remoteListing(channel: true).loading([.bells]).channelIsBuilt)
@@ -254,8 +255,8 @@ struct MCPToolGroupsTests {
         }
     }
 
-    /// Measured 5,412 and 24,564 bytes. With every group, `terminal_show` takes 1,134 of them.
-    @Test(arguments: [(false, 5_500), (true, 24_650)])
+    /// Measured about 8,120 and 27,270 bytes. The four `pane_…` tools take about 2,700 of them, and `terminal_show`, with every group, 1,134.
+    @Test(arguments: [(false, 8_200), (true, 27_350)])
     func remoteChannelListStaysWithinByteBudget(allGroups: Bool, budget: Int) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

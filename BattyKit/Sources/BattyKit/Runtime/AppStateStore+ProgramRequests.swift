@@ -133,16 +133,14 @@ extension AppStateStore {
             }
         }
 
-        // Before anything else is looked at. Otherwise a program could try values while a question
-        // is open, and learn from the answers which one is set.
-        if let seconds = remote.requestOffers.pauseSeconds {
-            return send(.failed, message: "the last question was withdrawn; try again in \(seconds) s")
-        }
-        guard !remote.requestOffers.isBusy else { return send(.busy) }
-
+        // It looks at the same pauses, but a new Pane needs no question and so doesn't wait for one.
         if case .terminalShow(let show) = validated.action {
             return askToShow(show, requestID: key ?? validated.id, requester: requester, at: location, answer: { pass($0) })
         }
+
+        // Before anything else is looked at. Otherwise a program could try values while a question
+        // is open, and learn from the answers which one is set.
+        if let reply = remote.requestOffers.refusalToAsk { return pass(reply) }
 
         let prepare = prepare ?? { [weak self] action, location in
             self?.prepareProgramChange(action, at: location) ?? .unsupported

@@ -13,13 +13,15 @@ nonisolated struct BelfryHTTPReply: Equatable, Sendable {
 
     /// Head and body. An answer of 16 KiB can grow sixfold inside a JSON string.
     static let maxBytes = 128 * 1024
+    /// For the list of all of a server's terminals.
+    static let maxListBytes = 4 * 1024 * 1024
 
     var status: Int
     var retryAfterSeconds: Int?
     var body: Data
 
     /// Reads all bytes received so far. A body without a `Content-Length` lasts until the stream has `ended`.
-    static func read(_ data: Data, ended: Bool) -> Reading {
+    static func read(_ data: Data, ended: Bool, maxBytes: Int = maxBytes) -> Reading {
         guard data.count <= maxBytes else { return .unreadable }
         guard let headEnd = data.range(of: Data("\r\n\r\n".utf8)) else { return ended ? .unreadable : .incomplete }
         guard let head = String(data: data[data.startIndex..<headEnd.lowerBound], encoding: .utf8) else { return .unreadable }

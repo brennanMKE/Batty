@@ -43,6 +43,9 @@ public nonisolated enum RemoteVerbRule: Equatable, Sendable {
         /// Sent to that Batty. The refusal is for when there is no channel;
         /// `without` ends the message when Belfry or that Batty is too old for one.
         case channel(RemoteRefusal, without: String)
+        /// A Pane beside the terminal, which shows another terminal of the server. The refusal is
+        /// for when there is no channel.
+        case pane(RemoteRefusal)
         /// Sent to that Batty when there is a channel, otherwise through the terminal's output.
         case terminalOutput
     }
@@ -69,8 +72,11 @@ public nonisolated enum RemoteVerbTable {
         "tab rename": change(RemoteRefusal(
             "it would rename a Tab of {app} on {host}, not the one the user is looking at",
             instead: "Ask the user to right-click this Tab in Batty on their Mac and choose Rename….")),
-        "tab new": .client(.notBuilt(newTerminal("it would open in {app} on {host}, where the user isn't looking"))),
-        "pane split": .client(.notBuilt(newTerminal("it would open in {app} on {host}, where the user isn't looking"))),
+        "tab new": .client(.notBuilt(newTabOrSession("it would open in {app} on {host}, where the user isn't looking"))),
+        "pane split": .client(.pane(newTerminal("it would open in {app} on {host}, where the user isn't looking"))),
+        "pane close": .client(.pane(actsOnHost)),
+        "pane wait": .client(.pane(paneRead)),
+        "pane state": .client(.pane(paneRead)),
         "background list": change(backgrounds("Ask the user to select this terminal in Batty on their Mac and choose Pane > Background Images…, which lists them.")),
         "background apply": change(backgrounds("Ask the user to set it there: right-click this terminal's Session in the Sidebar (View > Toggle Sidebar if it is hidden) and choose Set Session Background…, right-click its Tab and choose Background…, or select it and choose Pane > Background Images… for its Pane.")),
         "project create": change(RemoteRefusal(
@@ -107,18 +113,16 @@ public nonisolated enum RemoteVerbTable {
         "agent install": .local,
         "agent context": .local,
 
-        "new": .refused(newTerminal("it would open a Session in {app} on {host}, where the user isn't looking")),
+        "new": .refused(newTabOrSession("it would open a Session in {app} on {host}, where the user isn't looking")),
         "session focus": .refused(actsOnHost),
         "session close": .refused(actsOnHost),
-        "pane close": .refused(actsOnHost),
         "pane focus": .refused(actsOnHost),
         "pane hide": .refused(actsOnHost),
         "pane show": .refused(actsOnHost),
         "tab focus": .refused(actsOnHost),
         "tab close": .refused(actsOnHost),
-        "pane wait": .refused(paneRead),
-        "pane state": .refused(paneRead),
-        "pane output": .refused(paneRead),
+        "pane output": .refused(RemoteRefusal(
+            "what the user typed or saw in a Pane isn't read for you", instead: "`{cli} pane wait --pane <id>` gives a command's exit status; for more, ask the user.")),
         "project list": .refused(savedProjects),
         "project open": .refused(savedProjects),
         "bell list": .refused(bellFeed),
@@ -187,6 +191,10 @@ public nonisolated enum RemoteVerbTable {
         RemoteRefusal(because, instead: askForNewTerminal)
     }
 
+    private static func newTabOrSession(_ because: String) -> RemoteRefusal {
+        RemoteRefusal(because, instead: "`{cli} pane split` opens a Pane beside this terminal instead. Or: \(askForNewTerminal)")
+    }
+
     /// Not the Belfry verb of the same name: `belfry attach` starts a terminal on another machine.
     private static func pairedServers(_ instead: String) -> RemoteRefusal {
         RemoteRefusal("it would use the servers paired with {app} on {host}, not the user's", instead: instead)
@@ -196,7 +204,7 @@ public nonisolated enum RemoteVerbTable {
     private static func refusal(for path: String) -> RemoteRefusal? {
         switch rules[path] {
         case .host, .local, .client(.terminalOutput): nil
-        case let .refused(refusal), let .client(.notBuilt(refusal)), let .client(.channel(refusal, _)): refusal
+        case let .refused(refusal), let .client(.notBuilt(refusal)), let .client(.pane(refusal)), let .client(.channel(refusal, _)): refusal
         case nil: noRule
         }
     }
@@ -209,7 +217,7 @@ public nonisolated enum RemoteVerbTable {
     /// What the verb does today, so a `client` verb that isn't built is `refused`.
     public static func place(for path: String, channelIsBuilt: Bool = channelIsBuilt) -> RemoteTerminalPlace {
         switch rules[path] {
-        case .client(.channel): channelIsBuilt ? .client : .refused
+        case .client(.channel), .client(.pane): channelIsBuilt ? .client : .refused
         case .client(.terminalOutput): .client
         case .host: .host
         case .local: .local
